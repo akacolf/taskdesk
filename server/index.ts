@@ -15,6 +15,7 @@ import { handleChromeBridgePair, handleChromeBridgeUpgrade } from './chromebridg
 import { startMacAgent } from './macagent.ts';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import type net from 'node:net';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
@@ -25,7 +26,7 @@ import { handleVaultMcp } from './vaultmcp.ts';
 import { handleEngineMcp } from './enginemcp.ts';
 import { runMigrations } from './migrate.ts';
 import { DATA_DIR, broadcast, getTask, indexPrs, isHiddenTask, onChange } from './store.ts';
-import { attachTerminal } from './terminal.ts';
+import { attachTerminal, isPersonTerminal, personTerminalPids } from './terminal.ts';
 import { startMobile } from './mobile.ts';
 import { notifyPerson, notifyTodo, startPush } from './push.ts';
 import { startWhatsApp } from './whatsapp.ts';
@@ -35,8 +36,9 @@ import { startSystem } from './system.ts';
 import { startCleanup } from './cleanup.ts';
 import { isServer } from './mode.ts';
 import { handleLiveView, planBrowsers, startBrowsers, stopBrowsers } from './browser.ts';
-import { LOCAL_CTX, type Ctx } from './ctx.ts';
-import { fromThisMachine, localRefused, resolveCtx, viaUnixSocket } from './identity.ts';
+import { LOCAL_CTX, byAgent, type Ctx } from './ctx.ts';
+import { fromThisMachine, localRefused, resolveCtx, viaUnixSocket, withLocalCaller } from './identity.ts';
+import { noteConnection, ownCgroup, type Rules } from './localcaller.ts';
 import { getPerson, isMultiplayer, listPeople, personByLogin } from './people.ts';
 import { asPerson } from './settings.ts';
 import { MCP_TOKEN_HEADER, can, canAttachTerminal, isAdmin, mcpAllowed, visibleTo } from './authz.ts';
@@ -154,6 +156,17 @@ function ctxOf(req: http.IncomingMessage, opts: { allowLocal?: boolean } = {}): 
   }
   return resolveCtx(req, opts);
 }
+
+/** What tells a local caller apart (identity.ts withLocalCaller, localcaller.ts): browsers Taskdesk runs for agents keep
+ *  their profiles in its data folder (the server browser, the re-login Chrome) or in the Mac's Taskdesk Chrome profile. */
+const AGENT_DIRS = [DATA_DIR, process.env.TASKDESK_CHROME_PROFILE || path.join(os.homedir(), 'Library/Application Support/Taskdesk/chrome-profile')];
+let agentCgroups: string[] = [];
+void ownCgroup().then((cg) => {
+  // The service's own unit, and the browser host's next to it (its Chromes are the agents' server browser).
+  if (cg) agentCgroups = [cg, path.posix.join(path.posix.dirname(cg), 'taskdesk-browser.service')];
+});
+const callerRules = (): Rules => ({ self: process.pid, personTerminals: personTerminalPids(), knownTask: (id) => !!getTask(id), agentDirs: AGENT_DIRS, agentCgroups });
+const exactCtx = (req: http.IncomingMessage, ctx: Ctx) => withLocalCaller(req, ctx, callerRules);
 
 const isLoopback = (req: http.IncomingMessage) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
 
@@ -276,7 +289,10 @@ const onRequest: http.RequestListener = (req, res) => {
       json(res, 403, { error: 'Forbidden' });
       return;
     }
-    api(ctx, req, res, url).catch((err) => json(res, 500, { error: err instanceof Error ? err.message : String(err) }));
+    // A local process (Mac, single-user server) acts as the person only when it is the person's own (identity.ts).
+    exactCtx(req, ctx)
+      .then((c) => api(c, req, res, url))
+      .catch((err) => json(res, 500, { error: err instanceof Error ? err.message : String(err) }));
     return;
   }
   // Server mode: the UI too only under a known name (the Mac serves it to any Host, as before).
@@ -326,6 +342,10 @@ function handleMcpRequest(req: http.IncomingMessage, res: http.ServerResponse, u
     .catch((err) => json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: err instanceof Error ? err.message : String(err) } }));
 }
 const server = http.createServer(onRequest);
+// Each new connection on the TCP port is looked up once (localcaller.ts); keep-alive spares the app new lookups.
+server.on('connection', noteConnection);
+server.keepAliveTimeout = 60_000;
+server.headersTimeout = 65_000;
 
 const wss = new WebSocketServer({ noServer: true });
 const browserWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
@@ -349,11 +369,18 @@ const onUpgrade = (req: http.IncomingMessage, socket: import('node:stream').Dupl
     socket.destroy();
     return;
   }
-  const ctx = ctxOf(req);
-  if (ctx === 'forbidden') {
+  const first = ctxOf(req);
+  if (first === 'forbidden') {
     socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
     return;
   }
+  // A local process acts as the person only when it is the person's own (identity.ts), here too.
+  exactCtx(req, first)
+    .then((ctx) => upgradeAs(ctx, req, socket, head, url))
+    .catch(() => socket.destroy());
+};
+
+function upgradeAs(ctx: Ctx, req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer, url: URL) {
   const origin = req.headers.origin ?? '';
   // The person's Chrome extension connects here (server mode; authenticated via Tailscale ctx + 0600 per-person token).
   // Checked before allowedOrigin because Chrome extensions send Origin: chrome-extension://<id>.
@@ -412,12 +439,13 @@ const onUpgrade = (req: http.IncomingMessage, socket: import('node:stream').Dupl
       });
     } else if (url.pathname.startsWith('/pty/')) {
       const id = url.pathname.slice(5);
-      // A terminal runs code as its owner: only they see its output and type into it.
-      if (!canAttachTerminal(ctx, id)) ws.close(4403, 'forbidden');
+      // A terminal runs code as its owner: only they see its output and type into it. One the person opened runs as
+      // the person (localcaller.ts): an agent may not type into it.
+      if (!canAttachTerminal(ctx, id) || (byAgent(ctx) && isPersonTerminal(id))) ws.close(4403, 'forbidden');
       else attachTerminal(id, ws);
     } else ws.close();
   });
-};
+}
 server.on('upgrade', onUpgrade);
 
 // Heartbeat of the app windows' sockets. A window whose network went away (sleep, Wi-Fi switch, VPN down) leaves a

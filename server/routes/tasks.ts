@@ -30,7 +30,7 @@ import { openTerminal, plainTail } from '../terminal.ts';
 import { botsShown, currentPerson, getSettings, noteGitFolder, userName } from '../settings.ts';
 import { getPlace, listPlaces } from '../places.ts';
 import { AUTO, choosePlace } from '../auto.ts';
-import type { Ctx } from '../ctx.ts';
+import { byAgent, type Ctx } from '../ctx.ts';
 import { actorPerson, can, ctxPerson, deniedMessage, dropMcpToken, insideHome, isAdmin, personHome, trackTerminal, type Action } from '../authz.ts';
 import { getPerson, isMultiplayer, type Person } from '../people.ts';
 import { purgeBox, runAs, stopRunAs, unitForTask } from '../runas.ts';
@@ -328,7 +328,7 @@ function setTaskModel(ctx: Ctx, task: Task, provider: string, model: string) {
 }
 
 /** Run a command in the embedded terminal. `card`: the question card it belongs to; the card stays open until all its commands ran. */
-function runCommand(taskId: string, cmd: Command, card?: { askId: string; index: number }): string {
+function runCommand(ctx: Ctx, taskId: string, cmd: Command, card?: { askId: string; index: number }): string {
   const task = getTask(taskId);
   if (!task) throw new Error('No such task');
   // Multiplayer: the terminal runs as the task's owner, so ~ is their home and the folder must be in it.
@@ -338,6 +338,7 @@ function runCommand(taskId: string, cmd: Command, card?: { askId: string; index:
     cwd: owner && !insideHome(owner, want) ? task.cwd : want,
     taskId,
     command: cmd.command,
+    person: !byAgent(ctx),
     onExit: (code, output) => {
       const tail = cmd.secret ? undefined : plainTail(output, 1500);
       addEvent(taskId, { kind: 'command', label: cmd.label, command: cmd.command, exitCode: code, secret: cmd.secret, output: tail, ...card });
@@ -1449,7 +1450,7 @@ export function register(router: Router) {
               return json(res, 400, { error: (e as Error).message });
             }
           }
-          return json(res, 200, { terminalId: track(ctx, runCommand(task.id, cmd, { askId: ask.id, index })) });
+          return json(res, 200, { terminalId: track(ctx, runCommand(ctx, task.id, cmd, { askId: ask.id, index })) });
         }
         if (action === 'command') {
           // A command of a question card: run the command the agent put on the card, and remember which one it was.
@@ -1468,9 +1469,9 @@ export function register(router: Router) {
                 return json(res, 400, { error: (e as Error).message });
               }
             }
-            return json(res, 200, { terminalId: track(ctx, runCommand(task.id, cmd, { askId: body.askId, index })) });
+            return json(res, 200, { terminalId: track(ctx, runCommand(ctx, task.id, cmd, { askId: body.askId, index })) });
           }
-          const id = runCommand(task.id, {
+          const id = runCommand(ctx, task.id, {
             label: String(body.label ?? ''),
             command: String(body.command ?? ''),
             cwd: body.cwd ? String(body.cwd) : undefined,
@@ -1479,13 +1480,13 @@ export function register(router: Router) {
           return json(res, 200, { terminalId: track(ctx, id) });
         }
         if (action === 'terminal') {
-          return json(res, 200, { terminalId: track(ctx, openTerminal({ cwd: task.cwd, taskId: task.id })) });
+          return json(res, 200, { terminalId: track(ctx, openTerminal({ cwd: task.cwd, taskId: task.id, person: !byAgent(ctx) })) });
         }
         if (action === 'open-claude') {
           // A real terminal with the same session, for when the person wants the full Claude Code TUI.
           if (!task.sessionId) return json(res, 400, { error: 'The session has not started yet.' });
           stop(task.id);
-          const id = openTerminal({ cwd: task.cwd, taskId: task.id, command: `claude --resume ${task.sessionId}` });
+          const id = openTerminal({ cwd: task.cwd, taskId: task.id, command: `claude --resume ${task.sessionId}`, person: !byAgent(ctx) });
           return json(res, 200, { terminalId: track(ctx, id) });
         }
       }

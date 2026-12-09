@@ -37,7 +37,7 @@ import {
   connections,
   hasKit,
 } from '../accounts.ts';
-import type { Ctx } from '../ctx.ts';
+import { byAgent, type Ctx } from '../ctx.ts';
 import type http from 'node:http';
 /** Anthropic's installer for Claude Code (into ~/.local/bin), the command scripts/install.sh names. */
 export const CLAUDE_INSTALL = 'curl -fsSL https://claude.ai/install.sh | bash';
@@ -209,7 +209,7 @@ export function register(router: Router) {
     // app, into the person's ~/.local/bin, as scripts/install.sh tells; the desktop app's service has that on its PATH.
     if (parts[1] === 'accounts' && parts[2] === 'install-claude' && method === 'POST') {
       if (DEMO || isServer()) return json(res, 400, { error: 'Claude Code is installed on the server by its admin.' });
-      return json(res, 200, { terminalId: openTerminal({ cwd: os.homedir(), command: CLAUDE_INSTALL }) });
+      return json(res, 200, { terminalId: openTerminal({ cwd: os.homedir(), command: CLAUDE_INSTALL, person: !byAgent(ctx) }) });
     }
     if (parts[1] === 'accounts' && parts[2] === 'login' && method === 'POST') {
       if (DEMO) return json(res, 400, { error: 'Account sign-in is not available in demo mode.' });
@@ -218,6 +218,7 @@ export function register(router: Router) {
         return json(res, 200, { terminalId: openTerminal({
           cwd: os.homedir(),
           command: accountLoginCommand(String(body.email ?? ''), body.method),
+          person: !byAgent(ctx),
           onExit: (code) => { if (code === 0) invalidateClaudeLogin(); },
         }) });
       } catch (e) {
@@ -321,13 +322,13 @@ export function register(router: Router) {
             return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
           }
           if (typeof body.value === 'string') return json(res, 501, { error: 'On this server keys go into /etc/taskdesk/env.' });
-          return json(res, 200, { terminalId: openTerminal({ cwd: os.homedir(), command: keyCommand(p.key) }) });
+          return json(res, 200, { terminalId: openTerminal({ cwd: os.homedir(), command: keyCommand(p.key), person: !byAgent(ctx) }) });
         }
         if (parts[3] === 'login') {
           if (!st.loginCommand) return json(res, 400, { error: 'This provider has no sign-in.' });
           // Multiplayer: the terminal runs as the person, in their home.
           const who = isMultiplayer() && ctx.person ? getPerson(ctx.person) : undefined;
-          return json(res, 200, { terminalId: openTerminal({ cwd: who ? personHome(who) : os.homedir(), command: st.loginCommand }) });
+          return json(res, 200, { terminalId: openTerminal({ cwd: who ? personHome(who) : os.homedir(), command: st.loginCommand, person: !byAgent(ctx) }) });
         }
         if (parts[3] !== undefined) return json(res, 404, { error: 'Not found' });
         if (!editsProviders(ctx)) return json(res, 403, { error: PROVIDERS_ADMIN });
