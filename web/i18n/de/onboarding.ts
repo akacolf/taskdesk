@@ -178,6 +178,7 @@ export const DE_ONBOARDING: Record<string, string> = {
   "{n} later": "{n} später",
   "{n} not wanted": "{n} nicht gewünscht",
   "Done by the setup agent": "Vom Einrichtungs-Agenten erledigt",
+  "Running in background": "Läuft im Hintergrund",
   "Done by you": "Von dir erledigt",
   "Later: skipped for now": "Später: vorerst übersprungen",
   "Not wanted": "Nicht gewünscht",

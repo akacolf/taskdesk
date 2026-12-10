@@ -10,7 +10,7 @@ import { Button, Progress } from "./ui.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 import { SETUP_ITEMS_EVENT, forDevice, progress, progressLine, railGroups, stateLine, withBrowser } from "./setupItems.ts";
 import { clientOs } from "./device.ts";
-import { useT } from "./i18n.ts";
+import { t, useT } from "./i18n.ts";
 
 const permission = () => (typeof Notification === "undefined" ? null : Notification.permission);
 
@@ -50,6 +50,7 @@ function Mark({ i }: { i: SetupItemView }) {
         <I.check />
       </span>
     );
+  if (i.state === "running") return <span className="mark spin" aria-label={t("Running in background")} />;
   if (i.state === "skipped") return <span className="sc-mark skip">–</span>;
   if (i.state === "declined") return <span className="sc-mark no">×</span>;
   return <span className="mark ring" />;

@@ -249,3 +249,35 @@ test('#1334: setup prompt and security item keep internal notes and tool names o
   assert.match(sec.agent.how, /Tell the person in one plain line that hardening has started/);
   assert.match(sec.agent.how, /without writing internal notes or tool names to the chat/);
 });
+
+test('background setup work: start marks running, detected check promotes to done, prompt teaches overlap (#1234)', async () => {
+  const { hasBackgroundWork } = await import('./setupitems.ts');
+  const { setupAgentPrompt } = await import('./setupPrompt.ts');
+
+  const started = applyAction(empty, 'security', 'start', 'agent', 'Hardening server in the background', 100);
+  assert.deepEqual(resolveOne('security', { ok: false }, started), {
+    id: 'security',
+    state: 'running',
+    detail: 'Hardening server in the background',
+    at: 100,
+  });
+  // Running items stay open for the setup agent until finished.
+  const server = itemsFor('server');
+  const open = openItems(server, resolve(server, {}, started)).map((i) => i.id);
+  assert.ok(open.includes('security'));
+  // Once the real check passes, running promotes straight to done.
+  assert.equal(resolveOne('security', { ok: true, detail: 'Hardened' }, started).state, 'done');
+  // Explicit done / skip / decline / undone clears running.
+  assert.equal(applyAction(started, 'security', 'done', 'agent', 'Hardened').running?.security, undefined);
+  assert.equal(applyAction(started, 'security', 'skip', 'person').running?.security, undefined);
+  assert.equal(applyAction(started, 'security', 'decline', 'person').running?.security, undefined);
+  assert.equal(applyAction(started, 'security', 'undone', 'person').running?.security, undefined);
+  assert.equal(applyAction(started, 'security', 'unskip', 'person').running?.security, undefined);
+
+  const sec = server.find((i) => i.id === 'security')!;
+  assert.equal(hasBackgroundWork(sec), true);
+  const prompt = setupAgentPrompt({ platform: 'server', items: [sec], name: 'Alice' });
+  assert.match(prompt, /Work in the background while asking simpler questions/);
+  assert.match(prompt, /"action": "start"/);
+  assert.match(prompt, /- Background:/);
+});

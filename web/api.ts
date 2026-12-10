@@ -487,7 +487,7 @@ async function upload(file: File): Promise<Upload> {
   return data as Upload;
 }
 
-export type SetupAction = 'done' | 'undone' | 'skip' | 'decline' | 'unskip';
+export type SetupAction = 'done' | 'undone' | 'skip' | 'decline' | 'unskip' | 'start';
 export type SetupItemView = {
   id: string;
   title: string;
@@ -499,7 +499,7 @@ export type SetupItemView = {
   manual: { open?: string; label: string; steps: string[]; terminal?: 'github' };
   /** What the person still does when the agent does it. */
   you: string;
-  state: 'done' | 'todo' | 'skipped' | 'declined' | 'na';
+  state: 'done' | 'running' | 'todo' | 'skipped' | 'declined' | 'na';
   by?: 'agent' | 'person' | 'detected';
   detail?: string;
   at?: number;

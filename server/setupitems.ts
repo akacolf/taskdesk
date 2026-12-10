@@ -10,7 +10,7 @@ import { DATA_DIR } from './store.ts';
 import { type ManagerId, labelOf } from './pwmanagers.ts';
 
 export type ItemId = 'model' | 'security' | 'import' | 'github' | 'place' | 'desktop' | 'folders' | 'connectors' | 'chrome' | 'logins' | 'mail' | 'cua' | 'dictation' | 'mac' | 'iphone' | 'whatsapp' | 'awake' | 'notify';
-export type ItemState = 'done' | 'todo' | 'skipped' | 'declined' | 'na';
+export type ItemState = 'done' | 'running' | 'todo' | 'skipped' | 'declined' | 'na';
 export type DoneBy = 'agent' | 'person' | 'detected';
 export type Platform = 'mac' | 'server';
 
@@ -27,8 +27,8 @@ export type SetupItem = {
   only?: Platform;
   /** The manual path: the Settings section that does it (web `SettingsId`), and short steps. */
   manual: { open?: string; label: string; steps: string[]; terminal?: 'github' };
-  /** For the setup agent: what it does, what the person still does, and how it checks. */
-  agent: { how: string; you: string; check: string };
+  /** For the setup agent: what it does, what the person still does, how it checks, and optional slow work that can run in the background while asking simpler questions (#1234). */
+  agent: { how: string; you: string; check: string; background?: string };
   /** Other words on a server (`itemsFor('server')`): the base item is for a local install (the desktop app's own service). */
   server?: Partial<Pick<SetupItem, 'title' | 'about' | 'recommended' | 'manual' | 'agent'>>;
 };
@@ -70,10 +70,11 @@ export const SETUP_ITEMS: SetupItem[] = [
       how: [
         'Offer it on one `ask_user` card, "Harden the server (Recommended)" first, then Later and No. In two short lines: a firewall that lets in only what Taskdesk needs (on the Taskdesk network: its relay 443/tcp, 3478/udp, 41642/udp; on Tailscale: nothing but Tailscale), every other way in only over the private network, automatic security updates, fail2ban while SSH stays public, and a check of the open ports afterwards. It never locks anyone out: it closes public SSH only when SSH over the private network works, and puts it back by itself if the check after that fails.',
         '`GET /api/server-security` first: `network` says which network the server uses. On Tailscale or the Taskdesk network: closing public SSH (SSH only over the private network) is only for the person to click: `POST /api/server-security {action: "apply", closeSsh: true}` from you only puts the card of Taskdesk for it up (202), so do not make a card of your own for it; the run checks first that SSH over the private network works and else leaves public SSH open (keys only, fail2ban) and says why, and public SSH opens again by itself after 10 minutes unless the person logs in over it or confirms (`{action: "confirm"}`, again a card). On the Taskdesk network, suggest closing public SSH once a computer has joined and the person has tested the SSH command in Settings › Places › Taskdesk network.',
-        'Do it: `POST /api/server-security {action: "apply"}` (an admin\'s session; it runs as root through the server\'s own job, no sudo needed). Tell the person in one plain line that hardening has started and takes a few minutes, then read `GET /api/server-security` every 20 s until `state` is done or failed without writing internal notes or tool names to the chat. Report in a few short lines: what it set up, how SSH is reached now, and each port in `ports` with `exposure: open` (what listens there). Failed: say why from `message` in one line and offer to try again or Later. Undo on request: `{action: "undo"}`.',
+        'Do it: `POST /api/server-security {action: "apply"}` (an admin\'s session; it runs as root through the server\'s own job, no sudo needed). Mark `security` running (`POST /api/setup-items/security` `{"action": "start", "note": "Hardening server in the background"}`). Tell the person in one plain line that hardening has started in the background (a few minutes) and move on to the simpler items instead of waiting. Check `GET /api/server-security` between items and before Step 3 until `state` is done or failed without writing internal notes or tool names to the chat. When done, report in a few short lines: what it set up, how SSH is reached now, and each port in `ports` with `exposure: open` (what listens there). Failed: say why from `message` in one line and offer to try again or Later. Undo on request: `{action: "undo"}`.',
       ].join('\n     '),
       you: 'Choose; nothing else',
       check: '`GET /api/server-security`: hardened, firewall and updates on; `GET /api/setup-items`: security done',
+      background: 'Start `POST /api/server-security {action: "apply"}` and continue with quick items while packages and firewall rules apply; check `GET /api/server-security` between cards.',
     },
   },
   {
@@ -120,6 +121,7 @@ export const SETUP_ITEMS: SetupItem[] = [
       ].join('\n     '),
       you: 'Choose; for a server: rent the machine at the cloud provider and paste the user data, then confirm the join',
       check: '`GET /api/setup-items`: place done (the desktop app has a server, or a place is online); on the server, its welcome tour opens',
+      background: 'While the new server installs (10–15 min), mark `place` running and continue with the simpler checklist items; return once the join code is ready.',
     },
     server: {
       title: 'Where agents run',
@@ -432,6 +434,8 @@ export type Stored = {
   skipped: Partial<Record<ItemId, number>>;
   /** "No, I don't need it": the person turned the item down (shown as not wanted; the agent never offers it again). */
   declined?: Partial<Record<ItemId, number>>;
+  /** Slow setup work started in the background by the setup agent while asking simpler questions (#1234). */
+  running?: Partial<Record<ItemId, { at: number; note?: string }>>;
   done: Partial<Record<ItemId, { by: 'agent' | 'person'; at: number; note?: string }>>;
   /** The person's setup task (the session that sets up the rest), kept so the app can show the checklist next to it. */
   task?: string;
@@ -440,7 +444,7 @@ export type Stored = {
 };
 export type ItemStatus = { id: ItemId; state: ItemState; by?: DoneBy; detail?: string; at?: number };
 
-/** One item's state: a passing check wins (done, by whoever marked it, else "detected"), then a mark, then "no", then a skip. */
+/** One item's state: a passing check wins (done, by whoever marked it, else "detected"), then a mark, then "no", then a skip, then running in the background. */
 export function resolveOne(id: ItemId, det: Detected | undefined, stored: Stored): ItemStatus {
   if (det?.na) return { id, state: 'na', detail: det.na };
   const mark = stored.done[id];
@@ -448,6 +452,8 @@ export function resolveOne(id: ItemId, det: Detected | undefined, stored: Stored
   if (mark) return { id, state: 'done', by: mark.by, detail: mark.note ?? det?.detail, at: mark.at };
   if (stored.declined?.[id]) return { id, state: 'declined', detail: det?.detail, at: stored.declined[id] };
   if (stored.skipped[id]) return { id, state: 'skipped', detail: det?.detail, at: stored.skipped[id] };
+  const run = stored.running?.[id];
+  if (run) return { id, state: 'running', detail: run.note ?? det?.detail, at: run.at };
   return { id, state: 'todo', detail: det?.detail };
 }
 
@@ -496,31 +502,49 @@ export function loginsState(vaults: { manager?: ManagerId }[]): Detected {
   return { ok: true, detail: `${labelOf(kinds[0])} connected` };
 }
 
-/** The items the setup agent still has to do: open, not skipped, not marked. */
-export const openItems = (items: SetupItem[], statuses: ItemStatus[]) => items.filter((i) => statuses.find((s) => s.id === i.id)?.state === 'todo');
+/** The items the setup agent still has to do: open (todo or running in the background), not skipped, not marked. */
+export const openItems = (items: SetupItem[], statuses: ItemStatus[]) =>
+  items.filter((i) => {
+    const st = statuses.find((s) => s.id === i.id)?.state;
+    return st === 'todo' || st === 'running';
+  });
 
-export type Action = 'done' | 'undone' | 'skip' | 'decline' | 'unskip';
-export const ACTIONS: Action[] = ['done', 'undone', 'skip', 'decline', 'unskip'];
+/** Whether an item has slow work that can run in the background while asking simpler questions (#1234). */
+export const hasBackgroundWork = (item: SetupItem): boolean => !!item.agent.background;
+
+export type Action = 'done' | 'undone' | 'skip' | 'decline' | 'unskip' | 'start';
+export const ACTIONS: Action[] = ['done', 'undone', 'skip', 'decline', 'unskip', 'start'];
 /** A change to the stored part. `by` only for done. */
 export function applyAction(s: Stored, id: ItemId, action: Action, by: 'agent' | 'person', note?: string, now = Date.now()): Stored {
   const skipped = { ...s.skipped };
   const declined = { ...(s.declined ?? {}) };
+  const running = { ...(s.running ?? {}) };
   const done = { ...s.done };
   if (action === 'done') {
     done[id] = { by, at: now, ...(note?.trim() ? { note: note.trim().slice(0, 200) } : {}) };
     delete skipped[id];
     delete declined[id];
-  } else if (action === 'undone') delete done[id];
-  else if (action === 'skip' || action === 'decline') {
+    delete running[id];
+  } else if (action === 'start') {
+    running[id] = { at: now, ...(note?.trim() ? { note: note.trim().slice(0, 200) } : {}) };
+    delete skipped[id];
+    delete declined[id];
+    delete done[id];
+  } else if (action === 'undone') {
+    delete done[id];
+    delete running[id];
+  } else if (action === 'skip' || action === 'decline') {
     (action === 'skip' ? skipped : declined)[id] = now;
     delete (action === 'skip' ? declined : skipped)[id];
     delete done[id];
+    delete running[id];
   } else {
     // unskip: back on the list, from "later" and from "no".
     delete skipped[id];
     delete declined[id];
+    delete running[id];
   }
-  return { ...s, skipped, declined, done };
+  return { ...s, skipped, declined, running, done };
 }
 
 // The file: <data>/setup-items.json (single user) or <data>/people/<person>/setup-items.json.
@@ -529,7 +553,14 @@ const fileOf = (person: string | null) => (person ? path.join(DATA_DIR, 'people'
 export function loadStored(person: string | null): Stored {
   try {
     const raw = JSON.parse(fs.readFileSync(fileOf(person), 'utf8')) as Partial<Stored>;
-    return { skipped: raw.skipped ?? {}, declined: raw.declined ?? {}, done: raw.done ?? {}, ...(typeof raw.task === 'string' ? { task: raw.task } : {}), ...(typeof raw.desktopAt === 'number' ? { desktopAt: raw.desktopAt } : {}) };
+    return {
+      skipped: raw.skipped ?? {},
+      declined: raw.declined ?? {},
+      running: raw.running ?? {},
+      done: raw.done ?? {},
+      ...(typeof raw.task === 'string' ? { task: raw.task } : {}),
+      ...(typeof raw.desktopAt === 'number' ? { desktopAt: raw.desktopAt } : {}),
+    };
   } catch {
     return { skipped: {}, done: {} };
   }
