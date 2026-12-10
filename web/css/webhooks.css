@@ -1,3 +1,0 @@
-/* Settings › Webhooks: subtle tinted destructive Revoke button using Taskdesk's danger tokens. */
-.wh-revoke.btn.danger { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
-.wh-revoke.btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 20%, transparent); }

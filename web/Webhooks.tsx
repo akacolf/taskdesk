@@ -5,7 +5,6 @@ import { api, type WebhookItem } from "./api.ts";
 import { useT } from "./i18n.ts";
 import { SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
 import { Badge, Button } from "./ui.tsx";
-import "./css/webhooks.css";
 
 function curlExample(url: string): string {
   return `curl -X POST '${url}' -H 'Content-Type: application/json' -d '{"title":"CI failed","text":"Build #42 failed on main"}'`;
@@ -193,7 +192,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
               >
                 {item.allowReply ? tr("Replies: on") : tr("Replies: off")}
               </Button>
-              <Button className="wh-revoke" variant="danger" size="sm" disabled={revoking === item.id} onClick={() => void revoke(item)}>
+              <Button variant="danger" size="sm" disabled={revoking === item.id} onClick={() => void revoke(item)}>
                 {revoking === item.id ? tr("Revoking…") : tr("Revoke")}
               </Button>
             </SetRow>
