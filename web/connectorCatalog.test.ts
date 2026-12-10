@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { CATALOG, byAgent, connectedAs, connectPrompt, logoOf, newName } from "./connectorCatalog.ts";
+import { CATALOG, byAgent, connectedAs, connectPrompt, logoOf, newName, protectedGoogleSetupPrompt } from "./connectorCatalog.ts";
 
 const e = (id: string) => CATALOG.find((x) => x.id === id)!;
 
@@ -38,6 +38,7 @@ test("Cloudflare is its API server with a sign-in, not the docs server", () => {
 test("keys, own OAuth apps and accounts go to a task; sign-ins stay on the page", () => {
   assert.equal(byAgent(e("hubspot")), true);
   assert.equal(byAgent(e("zoom")), true);
+  assert.equal(byAgent(e("dropbox")), true);
   assert.equal(byAgent(e("google")), true);
   assert.equal(byAgent(e("cloudflare")), false);
   assert.equal(byAgent(e("context7")), false);
@@ -52,6 +53,10 @@ test("keys, own OAuth apps and accounts go to a task; sign-ins stay on the page"
   assert.match(p, /ASANA_OAUTH_CLIENT_SECRET --stdin/);
   assert.match(p, /failed: x/);
   assert.match(connectPrompt(e("slack")), /--stdin/);
+  const pg = protectedGoogleSetupPrompt("dev.taskdesk.mobile");
+  assert.match(pg, /dev\.taskdesk\.mobile/);
+  assert.match(pg, /POST \/api\/logins\/vault-client/);
+  assert.match(pg, /\.apps\.googleusercontent\.com/);
 });
 
 test("no service whose sign-in refuses every app Taskdesk can register (#1320)", () => {

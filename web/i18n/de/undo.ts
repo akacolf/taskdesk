@@ -170,6 +170,8 @@ export const DE_UNDO: Record<string, string> = {
   'Deleted a key': 'Schlüssel gelöscht',
   'Replaced a key': 'Schlüssel ersetzt',
   'Signed in again': 'Erneut angemeldet',
+  'Saved a Protected client': 'Geschützten Client gespeichert',
+  'Removed a Protected client': 'Geschützten Client entfernt',
 
   // Server browser
   'Changed where a site goes out': 'Geändert, worüber eine Website rausgeht',

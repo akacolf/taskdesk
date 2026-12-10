@@ -108,7 +108,7 @@ import { GithubSettings } from "./GithubSettings.tsx";
 import { ImportComputer } from "./ImportComputer.tsx";
 import { vaultAction } from "./PasswordVaults.tsx";
 import { SETUP_ITEMS_EVENT, progress, setupBoxShown, showSetup } from "./setupItems.ts";
-import { connectPrompt, type CatalogEntry } from "./connectorCatalog.ts";
+import { connectPrompt, protectedGoogleSetupPrompt, type CatalogEntry } from "./connectorCatalog.ts";
 import { NEW_TODO, TODOS_EVENT, YourTodos } from "./Todos.tsx";
 import { DONE_WINDOWS, GROUPINGS, ORDER_FIELDS, WHO } from "./issues.ts";
 import { FolderPick, SideSort } from "./SideSort.tsx";
@@ -5137,6 +5137,17 @@ export function App() {
       })
       .catch((err) => flash((err as Error).message));
   };
+  const setupProtectedGoogleByAgent = (bundleId: string) => {
+    return api
+      .create({ prompt: protectedGoogleSetupPrompt(bundleId), cwd: "~", model: "" })
+      .then((t) => {
+        setSettings(null);
+        setTasks((l) => (l.some((x) => x.id === t.id) ? l : [t, ...l]));
+        setTab("working");
+        setSelected(t.id);
+      })
+      .catch((err) => flash((err as Error).message));
+  };
   const folderConnectors = (
         <Connectors
           server={server && !mp}
@@ -5587,6 +5598,7 @@ export function App() {
           <Logins
             notice={connectorNotice}
             onAgent={(e, failed) => connectByAgent(e, failed)}
+            onProtectedGoogleSetup={setupProtectedGoogleByAgent}
             onFolders={() => {
               setConnectorNotice(null);
               setSettings("folders");

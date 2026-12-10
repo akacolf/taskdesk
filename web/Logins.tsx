@@ -135,12 +135,15 @@ export function Logins({
   notice,
   onFolders,
   onAgent,
+  onProtectedGoogleSetup,
 }: {
   onClose: () => void;
   notice?: { ok: boolean; text: string } | null;
   onFolders?: () => void;
   /** Hands a service to a new Taskdesk task that connects it (a key, an own OAuth app, an account, or a failed try). */
   onAgent?: (e: CatalogEntry, failed?: string) => Promise<void>;
+  /** Starts a Taskdesk task that creates the server's own Google iOS OAuth client for Protected Google. */
+  onProtectedGoogleSetup?: (bundleId: string) => Promise<void>;
 }) {
   const tr = useT();
   const [data, setData] = useState<LoginsPage | null>(null);
@@ -159,6 +162,9 @@ export function Logins({
   const searchRef = useRef<HTMLInputElement>(null);
   const [keyAsk, setKeyAsk] = useState<(KeyAsk & { name: string }) | null>(null);
   const [rowNote, setRowNote] = useState<RowNote | null>(null);
+  const [googleGuide, setGoogleGuide] = useState(false);
+  const [googleClientId, setGoogleClientId] = useState('');
+  const [copiedBundle, setCopiedBundle] = useState(false);
   const newRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => {
@@ -273,6 +279,25 @@ export function Logins({
       setNewValue('');
       setData(await api.logins());
       setNote({ ok: true, text: tr('{name} saved. Connectors that waited for it are set up now.', { name }) });
+    });
+  };
+  const saveVaultGoogle = (clientId: string | null) =>
+    void run('vault:google', async () => {
+      const next = await api.setVaultClient('google', clientId);
+      setData(next);
+      setGoogleGuide(false);
+      setGoogleClientId('');
+      setNote({
+        ok: true,
+        text: clientId
+          ? tr('Protected Google client saved. You can now add your Google account on your phone under Settings › Protected.')
+          : tr('Protected Google client removed.'),
+      });
+    });
+  const copyBundleId = (bundleId: string) => {
+    void navigator.clipboard?.writeText(bundleId).then(() => {
+      setCopiedBundle(true);
+      setTimeout(() => setCopiedBundle(false), 1800);
     });
   };
   // A failed sign-in shows in its row (the page's error line is far above a long list: the click looked dead).
@@ -627,13 +652,153 @@ export function Logins({
           {data &&
             GROUPS.map((g) => {
               const rows = data.connectors.filter((c) => groupOf(c) === g.id && !needsYou.has(c.name));
-              if (!rows.length) return null;
+              const vc = g.id === 'protected' ? data.vaultClients : undefined;
+              const needGoogleClient = !!vc && !vc.google.configured && vc.google.source !== 'off';
+              const savedGoogleClient = !!vc && vc.canEdit && vc.google.source === 'saved' && !!vc.google.clientId;
+              if (!rows.length && !needGoogleClient && !savedGoogleClient) return null;
               return (
                 <div className="mgroup" key={g.id}>
                   <div className="mgroup-head" data-tip={tr(g.about)}>
                     {tr(g.title)}
                   </div>
                   {rows.map((c) => connectorRow(data, c))}
+                  {needGoogleClient && vc && (
+                    <div className="mrow">
+                      {vc.canEdit ? (
+                        <>
+                          <div className="mrow-main">
+                            <Dot tone="wait" />
+                            <span className="mrow-name">{tr('Protected Google')}</span>
+                            <span className="mrow-usage logins-desc">
+                              {tr('Needs your own Google OAuth client on this server (takes effect at once)')}
+                            </span>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              disabled={!!busy}
+                              onClick={() => setGoogleGuide((v) => !v)}
+                            >
+                              {googleGuide ? tr('Hide steps') : tr('Set up')}
+                            </Button>
+                            {onProtectedGoogleSetup && (
+                              <Button
+                                size="sm"
+                                disabled={!!busy}
+                                onClick={() => void run('vault:agent', () => onProtectedGoogleSetup(vc.google.bundleId))}
+                                tip={tr('A Taskdesk task creates the Google OAuth client with you')}
+                              >
+                                {tr('Let an agent do it')}
+                              </Button>
+                            )}
+                          </div>
+                          {googleGuide && (
+                            <div className="logins-guide">
+                              <ol>
+                                <li>
+                                  {tr('Open')}{' '}
+                                  <a href="https://console.cloud.google.com" target="_blank" rel="noreferrer">
+                                    console.cloud.google.com
+                                  </a>{' '}
+                                  {tr('and create or pick a project.')}
+                                </li>
+                                <li>{tr('Enable the APIs you want: Gmail, Google Calendar, Google Drive, Google Docs, Google Sheets, Google Slides.')}</li>
+                                <li>{tr('Under Google Auth Platform › Audience, pick External and add your Google account as a test user (or publish the app).')}</li>
+                                <li>
+                                  {tr('Under Clients › Create client, pick iOS and enter bundle ID')}{' '}
+                                  <code>{vc.google.bundleId}</code>{' '}
+                                  <Button variant="ghost" size="sm" onClick={() => copyBundleId(vc.google.bundleId)}>
+                                    {copiedBundle ? tr('Copied') : tr('Copy')}
+                                  </Button>
+                                </li>
+                              </ol>
+                              <div className="mrow-form team-keyform">
+                                <input
+                                  className="plain"
+                                  value={googleClientId}
+                                  onChange={(e) => setGoogleClientId(e.target.value)}
+                                  onKeyDown={(e) => e.key === 'Enter' && googleClientId.trim() && (e.preventDefault(), saveVaultGoogle(googleClientId.trim()))}
+                                  placeholder="123456789-abc.apps.googleusercontent.com" // i18n-ignore
+                                  spellCheck={false}
+                                  aria-label={tr('Google OAuth client ID')}
+                                />
+                                <Button variant="ghost" size="sm" onClick={() => setGoogleGuide(false)}>
+                                  {tr('Cancel')}
+                                </Button>
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  kbd="↵"
+                                  disabled={!googleClientId.trim() || !!busy}
+                                  onClick={() => saveVaultGoogle(googleClientId.trim())}
+                                >
+                                  {busy === 'vault:google' ? tr('Saving…') : tr('Save')}
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="mrow-main muted">
+                          {tr('Protected Google is not set up on this server yet. Ask an admin to add a Google OAuth client here.')}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {savedGoogleClient && vc && (
+                    <div className="mrow">
+                      <div className="mrow-main">
+                        <Dot tone="ok" />
+                        <span className="mrow-name">{tr('Protected Google client')}</span>
+                        <span className="mrow-usage logins-desc mono" title={vc.google.clientId}>
+                          {vc.google.clientId}
+                        </span>
+                        <RowMenu
+                          label={tr('Protected Google client')}
+                          items={[
+                            {
+                              label: tr('Change'),
+                              run: () => {
+                                setGoogleClientId(vc.google.clientId ?? '');
+                                setGoogleGuide(true);
+                              },
+                            },
+                            {
+                              label: tr('Remove'),
+                              danger: true,
+                              confirm: tr('Click again to remove'),
+                              run: () => saveVaultGoogle(null),
+                            },
+                          ]}
+                        />
+                      </div>
+                      {googleGuide && (
+                        <div className="mrow-form team-keyform">
+                          <input
+                            className="plain"
+                            value={googleClientId}
+                            autoFocus
+                            onChange={(e) => setGoogleClientId(e.target.value)}
+                            onKeyDown={(e) => e.key === 'Enter' && googleClientId.trim() && (e.preventDefault(), saveVaultGoogle(googleClientId.trim()))}
+                            placeholder="123456789-abc.apps.googleusercontent.com" // i18n-ignore
+                            spellCheck={false}
+                            aria-label={tr('Google OAuth client ID')}
+                          />
+                          <Button variant="ghost" size="sm" onClick={() => setGoogleGuide(false)}>
+                            {tr('Cancel')}
+                          </Button>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            kbd="↵"
+                            disabled={!googleClientId.trim() || !!busy}
+                            onClick={() => saveVaultGoogle(googleClientId.trim())}
+                          >
+                            {busy === 'vault:google' ? tr('Saving…') : tr('Save')}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
