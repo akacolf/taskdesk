@@ -1,0 +1,31 @@
+/* mac-phone: loaded after styles.css (web/featurestyles.ts imports every file in web/css). */
+/* A Mac app window narrower than 700 px switches to the phone layout, which hides frame-nav (App.tsx `!phone`)
+   while macOS still draws its window buttons (hiddenInset, --mac-buttons: 84px) in the top-left corner. Keep the
+   title-bar strip on the list page and reserve --mac-buttons on every top bar that reaches the window's top-left
+   corner so nothing starts under red/yellow/green. Windows, Linux and mobile browsers are untouched (--mac-buttons
+   is only set on .electron.mac-app). */
+@media (max-width: 700px) {
+  /* List page (Tasks / To-dos): keep the draggable title-bar strip above the large heading. */
+  .electron.mac-app .app.phone .side-top { display: flex; height: var(--bar-h); }
+  .electron.mac-app .app.phone .phone-head { padding-top: 4px; }
+
+  /* Every page top bar in the main column leaves room for the macOS window buttons. */
+  .electron.mac-app .app.phone .chat-head,
+  .electron.mac-app .app.phone .phone-new-head,
+  .electron.mac-app .app.phone .preview-head,
+  .electron.mac-app .app.phone .page-top,
+  .electron.mac-app .app.phone .is-top,
+  .electron.mac-app .app.phone .ib-head,
+  .electron.mac-app .app.phone .ib-thread-head,
+  .electron.mac-app .app.phone .ib-nosession-head { padding-left: var(--mac-buttons); }
+
+  /* Top bars that are not drag strips on desktop/phone still act as the window drag strip here,
+     with their controls clickable. */
+  .electron.mac-app .app.phone .phone-new-head,
+  .electron.mac-app .app.phone .is-top { -webkit-app-region: drag; }
+  .electron.mac-app .app.phone .phone-new-head > *,
+  .electron.mac-app .app.phone .is-top > * { -webkit-app-region: no-drag; }
+
+  /* The Bots board head has no full-width bar above it: start below the window buttons. */
+  .electron.mac-app .app.phone .bots-board-head { margin-top: 28px; }
+}
