@@ -10,7 +10,7 @@ import QRCode from "qrcode";
 import { api, type MeshDevice } from "./api.ts";
 import { SetGroup, SetRow, SetTitle } from "./Settings.tsx";
 import { isTyping } from "./typing.ts";
-import { Notice, Button } from "./ui.tsx";
+import { Button, Notice } from "./ui.tsx";
 import { GetAppTile, QrTile } from "./GetPhoneApp.tsx";
 import { uiLocale, useT } from "./i18n.ts";
 
@@ -150,9 +150,9 @@ export function NetworkPage({ flash }: { flash: (text: string) => void }) {
         >
           <div className="mrow join-code">
             <code className="mono">{ssh.command}</code>
-            <button type="button" className="btn sm" onClick={() => void copySsh()} data-tip={tr("Copy the SSH command for this computer")}>
+            <Button size="sm" onClick={() => void copySsh()} tip={tr("Copy the SSH command for this computer")}>
               {tr("Copy")}
-            </button>
+            </Button>
           </div>
         </SetGroup>
       )}
