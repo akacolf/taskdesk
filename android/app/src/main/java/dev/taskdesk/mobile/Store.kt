@@ -204,6 +204,8 @@ class Store(app: Application) : AndroidViewModel(app) {
         browserChecked = false; hasBrowser.value = false; issuesChecked = false; issues.value = null; if (tab.value == Tab.BROWSER || tab.value == Tab.ISSUES) tab.value = Tab.TASKS
         p.save(ctx)
         pairing.value = p
+        starting.clear()
+        error.value = null
         tasks.value = emptyList()
         resetList()
         resetHeadsUp()
@@ -218,6 +220,8 @@ class Store(app: Application) : AndroidViewModel(app) {
         Demo.reset()
         Pairing.demo.save(ctx)
         pairing.value = Pairing.demo
+        starting.clear()
+        error.value = null
         tasks.value = emptyList()
         resetList()
         resetHeadsUp()
@@ -235,6 +239,8 @@ class Store(app: Application) : AndroidViewModel(app) {
         cache.clear()
         Drafts.clear(ctx); VoiceOutbox.clear()
         pairing.value = null
+        starting.clear()
+        error.value = null
         tasks.value = emptyList()
         resetList()
         resetHeadsUp()
@@ -243,7 +249,7 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     fun open(id: String?) {
         openTask.value = id
-        id?.let { i -> tasks.value.firstOrNull { it.id == i }?.let { markSeen(it, false) } }
+        id?.takeIf { NewTaskRules.shouldMarkSeen(it, starting.keys) }?.let { i -> tasks.value.firstOrNull { it.id == i }?.let { markSeen(it, false) } }
         if (id != null && headsUp.value?.id == id) headsUp.value = null
         events.value = id?.let { cache.events(it) }.orEmpty()
         refresh()
@@ -297,9 +303,9 @@ class Store(app: Application) : AndroidViewModel(app) {
                 cache.saveTasks(list)
             }
             loaded.value = true
-            val list = tasks.value
-            openTask.value?.takeIf { it !in starting || list.any { t -> t.id == it } }?.let { id -> val ev = api.events(id); VoiceOutbox.settle(id, ev); if (openTask.value == id) { events.value = ev; cache.saveEvents(id, ev) } }
-            if (offline.value) error.value = null
+            val serverIds = got?.mapTo(hashSetOf()) { it.id }
+            openTask.value?.takeIf { NewTaskRules.shouldLoadEvents(it, starting.keys, serverIds) }?.let { id -> val ev = api.events(id); VoiceOutbox.settle(id, ev); if (openTask.value == id) { events.value = ev; cache.saveEvents(id, ev) } }
+            error.value = null
             offline.value = false
             if (me.value == null) runCatching { me.value = api.me(); readTeam(api); todos.value = api.todos() }
             if (!browserChecked) runCatching { hasBrowser.value = api.hasBrowser() || me.value?.multiplayer == true; browserChecked = true }
@@ -967,7 +973,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         val id = keptNewTask?.takeIf { it.first == text && files.isEmpty() }?.second ?: NewTaskRules.newId()
         keptNewTask = null
         val now = System.currentTimeMillis().toDouble()
-        starting[id] = TaskItem(id = id, title = NewTaskRules.title(text), cwd = if (cwd == "auto" || incognito) "~" else cwd, status = "working", busy = true, updatedAt = now, incognito = incognito.takeIf { it })
+        starting[id] = TaskItem(id = id, title = NewTaskRules.title(text), cwd = if (cwd == "auto" || incognito) "~" else cwd, status = "working", busy = true, updatedAt = now, seen = mapOf((viewer.person ?: "") to now), incognito = incognito.takeIf { it })
         tasks.value = withStarting(tasks.value)
         shared.value = null
         done()
@@ -1040,6 +1046,7 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     /** Mark a task read (looked at) or unread for me (POST /api/tasks/<id>/seen {unread}); the title turns bold or plain at once. */
     fun markSeen(t: TaskItem, unread: Boolean) {
+        if (!NewTaskRules.shouldMarkSeen(t.id, starting.keys)) return
         val who = viewer.person ?: ""
         if (Unread.isUnread(t, who) == unread) return
         val seen = (t.seen ?: emptyMap()) + (who to if (unread) -1.0 else System.currentTimeMillis().toDouble())

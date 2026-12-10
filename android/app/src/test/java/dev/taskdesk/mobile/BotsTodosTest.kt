@@ -72,6 +72,14 @@ class BotsTodosTest {
         assertEquals("New task", NewTaskRules.title("  \n"))
         assertEquals("Fix the login", NewTaskRules.title("Fix the login\nand the tests"))
         assertEquals("x".repeat(77) + "…", NewTaskRules.title("x".repeat(100)))
+        // Starting task: skip /events and /seen until POST /api/tasks finishes or the server's list includes it.
+        assertFalse(NewTaskRules.shouldLoadEvents(null, emptySet(), null))
+        assertFalse(NewTaskRules.shouldLoadEvents("abc12345", setOf("abc12345"), null))
+        assertFalse(NewTaskRules.shouldLoadEvents("abc12345", setOf("abc12345"), setOf("other001")))
+        assertTrue(NewTaskRules.shouldLoadEvents("abc12345", setOf("abc12345"), setOf("abc12345")))
+        assertTrue(NewTaskRules.shouldLoadEvents("abc12345", emptySet(), null))
+        assertFalse(NewTaskRules.shouldMarkSeen("abc12345", setOf("abc12345")))
+        assertTrue(NewTaskRules.shouldMarkSeen("abc12345", emptySet()))
     }
 
     @Test fun doneTodos() {
