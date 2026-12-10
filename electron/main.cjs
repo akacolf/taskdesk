@@ -2260,7 +2260,18 @@ if (process.env.TASKDESK_SMOKE === '1') {
       clearInterval(check);
       clearTimeout(fail);
       const title = await win.webContents.executeJavaScript('document.title').catch(() => '');
-      console.log(`[smoke] ok: ${process.platform}, ${app.getVersion()}, page drawn (${drawn} chars, ${onStart ? 'start page' : `service${MESH ? ' over the Taskdesk network' : ''}`}, "${title}")`);
+      const shown = appVersion.readShown(app);
+      const pageVersion = onStart
+        ? ''
+        : await win.webContents
+            .executeJavaScript('window.taskdeskApp && window.taskdeskApp.appVersion ? window.taskdeskApp.appVersion().then((v) => (v && v.label) || "") : ""')
+            .catch(() => '');
+      if (wantService && pageVersion && pageVersion !== shown.label) {
+        console.log(`[smoke] version mismatch: page "${pageVersion}", app "${shown.label}"`);
+        app.exit(1);
+        return;
+      }
+      console.log(`[smoke] ok: ${process.platform}, ${app.getVersion()}, page drawn (${drawn} chars, ${onStart ? 'start page' : `service${MESH ? ' over the Taskdesk network' : ''}`}, "${title}")${pageVersion ? `, version "${pageVersion}"` : ''}`);
       app.exit(0);
     }, 500);
   });

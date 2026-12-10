@@ -168,6 +168,47 @@ A stable release is made by promotion (above). By hand, without the workflow:
 2. Squash-merge it, then tag the merge commit on `master`: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 3. Create the GitHub release from the tag with the CHANGELOG section as its notes.
 
+## Release test strategy
+
+Releases are verified in five layers so promoting a beta does not depend on one long manual pass:
+
+1. **Fast (every PR):** `pnpm test` and `pnpm typecheck` (`ci.yml`). Flaky tests are fixed or quarantined within a day; a red `master` blocks the merge queue.
+2. **Server smoke on every beta (automated):** fresh install of the service on a clean Ubuntu environment (install script, setup session, first start, API health, version name matches across platforms), and an upgrade from the last stable release keeping tasks, cards, to-dos, bots, and passwords.
+3. **Desktop smoke on three OS (automated, `.github/workflows/desktop-smoke.yml`, `scripts/desktop-smoke.mjs`):** runs on macOS, Windows, and Linux runners after a promotion (`Promote` / `Desktop channel`) or by hand. Starts a real local Taskdesk server, launches the packaged app against it (`TASKDESK_SMOKE=1 TASKDESK_SMOKE_SERVICE=1`), checks that it reaches the server (service page, not the start page) and reports the expected version, and tests auto-update from the previous published build on all three platforms.
+4. **Phone connection tests (automated where possible):** iOS UI tests (`ios/TaskdeskUITests`) and Android instrumented tests covering pairing, new task, reopen while a request runs, network switch, and notification tap.
+5. **Manual release checklist (short, below):** only what cannot be automated — fresh Mac first start with macOS permissions, TestFlight and Google Play installs, store review notes, and screen recording.
+
+**Rules:**
+- Every bug found in a beta gets a test before or with the fix; open issues with the `regression` label block promotion to stable.
+- A beta is promoted to stable only when layers 1 to 4 are green and the manual checklist below is ticked.
+- Copy the checklist below into the release issue for each release.
+
+### Release test checklist (template)
+
+```markdown
+## Test matrix (on the X.Y.Z beta builds)
+
+**Automated layers (must be green)**
+- [ ] Layer 1: `ci.yml` green on the beta commit (`pnpm test`, `pnpm typecheck`)
+- [ ] Layer 2: server fresh-install and upgrade-from-stable smoke green
+- [ ] Layer 3: `Desktop smoke (Mac, Windows, Linux)` (`desktop-smoke.yml`) green on `desktop-beta`
+- [ ] Layer 4: iOS and Android connection tests green
+
+**Manual — fresh start / onboarding**
+- [ ] Taskdesk Cloud path in the tour ("Create my server")
+- [ ] Desktop app first start on a clean Mac (disk image, Install window, macOS permissions, joining a server)
+- [ ] iPhone: fresh install from TestFlight Public Beta, "Try the demo", pairing by QR, push, notification tap, reopen while loading, Wi-Fi ↔ mobile switch
+- [ ] Android: fresh install from Play open testing, same flow
+
+**Manual — daily use (existing installs updating to X.Y.Z)**
+- [ ] Phone apps on an updated server: Settings › Server shows the same version X.Y.Z
+- [ ] Task with a card, reply, done report, archive; to-dos; inbox; dictation
+
+**Store readiness**
+- [ ] App Store: version X.Y.Z with the X.Y.Z build, review notes, screen recording on a physical iPhone in demo mode, reply in Resolution Center if needed
+- [ ] Google Play: X.Y.Z to production + open testing in one submission, then hold changes until approved
+```
+
 ## The desktop app (Mac, Windows, Linux)
 
 The desktop app for macOS, Windows and Linux is built by CI without a person and moves through the same channels as
