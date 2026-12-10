@@ -363,9 +363,9 @@ function VaultView({ vault, all, flash, reload, onGone, phone }: { vault: Vault;
         <div className="pw-actions">
           <span className="small muted">{tr("{n} items look like banking, shopping or cards.", { n: suggestions.length })}</span>
           <span className="mrow-fill" />
-          <button type="button" className="btn sm" onClick={() => setSplitting(true)}>
+          <Button size="sm" onClick={() => setSplitting(true)}>
             {tr("Move to a protected vault…")}
-          </button>
+          </Button>
         </div>
       )}
       {splitting && suggestions.length > 0 && (
@@ -919,12 +919,12 @@ function GuidedSplit({
       <div className="pw-import-head">
         <span className="set-label">{tr("Protect banking, shopping and cards?")}</span>
         <span className="mrow-fill" />
-        <button type="button" className="btn sm ghost" onClick={() => setPicked(new Set(suggestions.map((s) => s.id)))}>
+        <Button variant="ghost" size="sm" onClick={() => setPicked(new Set(suggestions.map((s) => s.id)))}>
           {tr("Select all")}
-        </button>
-        <button type="button" className="btn sm ghost" onClick={() => setPicked(new Set())}>
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => setPicked(new Set())}>
           {tr("Select none")}
-        </button>
+        </Button>
       </div>
       <div className="small muted">
         {tr("These {n} items are in {vault} (agents fill without asking). Uncheck any you want to keep there, then move the rest in one step.", { n: suggestions.length, vault: fromName })}
@@ -973,12 +973,12 @@ function GuidedSplit({
       {error && <Notice tone="danger" inline>{error}</Notice>}
       <div className="pw-actions">
         <span className="mrow-fill" />
-        <button type="button" className="btn sm ghost" onClick={() => onDone(false)} data-tip="Esc">
+        <Button variant="ghost" size="sm" onClick={() => onDone(false)} tip="Esc">
           {tr("Keep all here")}
-        </button>
-        <button type="button" className="btn sm primary" disabled={!canMove} onClick={move}>
+        </Button>
+        <Button variant="primary" size="sm" disabled={!canMove} onClick={move}>
           {busy ? tr("Moving…") : tr("Move {n} items", { n: picked.size })}
-        </button>
+        </Button>
       </div>
     </div>
   );

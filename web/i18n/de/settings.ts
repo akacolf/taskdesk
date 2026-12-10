@@ -631,7 +631,7 @@ export const DE_SETTINGS: Record<string, string> = {
   "Shopping": "Shopping",
   "Protected": "Geschützt",
   "Protect banking, shopping and cards?": "Banking, Shopping und Karten schützen?",
-  "Select all": "Alle auswählen",
+  "Select all": "Alles auswählen",
   "Select none": "Keine auswählen",
   "These {n} items are in {vault} (agents fill without asking). Uncheck any you want to keep there, then move the rest in one step.": "Diese {n} Einträge sind in {vault} (Agenten füllen sie ohne Rückfrage aus). Wähle ab, was dort bleiben soll, und verschiebe den Rest in einem Schritt.",
   "Move into": "Verschieben in",
