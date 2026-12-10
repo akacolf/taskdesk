@@ -33,8 +33,10 @@ final class Store: ObservableObject {
     /// True from opening the app until the list from the Mac is in: the list on screen may be old.
     @Published var updating = false
     /// When the last list came in from the server (nil before the first): while no new one comes in, the list
-    /// says how old it is (`staleSince`), so an old copy never looks current.
-    @Published private(set) var listAt: Date?
+    /// says how old it is (`staleSince`), so an old copy never looks current. Not `@Published`: `staleSince` is only
+    /// non-nil while `updating || offline` (both `@Published`), so ticking it on every 4-second poll would otherwise
+    /// trigger redundant `List` updates in the same run loop turn (#1006).
+    private(set) var listAt: Date?
 
     /// The time of the list on screen when it is old: no new list since the app opened (or the server is away) and the
     /// one shown is older than `staleAfter`. nil: the list is current, or there is none yet.
@@ -212,7 +214,7 @@ final class Store: ObservableObject {
     /// The badge: how many logins or keys are broken (the server's last state).
     func loadLogins() async {
         guard let api, multiplayer, let n = try? await api.loginsBroken() else { return }
-        brokenLogins = n
+        if brokenLogins != n { brokenLogins = n }
     }
 
     /// Who the phone acts as, and the people on a shared server.
@@ -220,13 +222,19 @@ final class Store: ObservableObject {
         guard let api else { return }
         do {
             let m = try await api.me()
-            me = m
+            if me != m { me = m }
             if let l = m.language, let lang = Lang(rawValue: l) { L10n.shared.set(lang) }
             Host.isServer = m.multiplayer
-            if m.multiplayer, let list = try? await api.people() { people = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+            if m.multiplayer, let list = try? await api.people() {
+                let map = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                if people != map { people = map }
+            }
             if m.multiplayer { await loadLogins() }
-            if let b = try? await api.serverBrowser() { serverBrowser = b.enabled && !b.profiles.isEmpty }
-            withAnimation(.snappy) { publish() }
+            if let b = try? await api.serverBrowser() {
+                let on = b.enabled && !b.profiles.isEmpty
+                if serverBrowser != on { serverBrowser = on }
+            }
+            publish()
         } catch {
             // offline: try again on the next open
         }
@@ -340,15 +348,21 @@ final class Store: ObservableObject {
             if let list = got.tasks {
                 server = Store.mergeLoaded(server, list)
                 if let p = pairing, !p.isDemo { ListCache.save(list, for: p.label) }
-                withAnimation(.snappy) { fetched = true; publish() }
+                withAnimation(.snappy) {
+                    if !fetched { fetched = true }
+                    publish()
+                }
                 ChatCache.prefetch(list, api: api)
             }
-            if let page = try? await api.todos(), page.todos != ownTodos || page.groups != todoGroups { ownTodos = page.todos; todoGroups = page.groups }
+            if let page = try? await api.todos() {
+                if page.todos != ownTodos { ownTodos = page.todos }
+                if page.groups != todoGroups { todoGroups = page.groups }
+            }
             await loadIssues()
             if me?.caps?.bots == true, let b = try? await api.bots(), b != bots { withAnimation(.snappy) { bots = b } }
-            error = nil
+            if error != nil { error = nil }
             if offline { offline = false }
-            withAnimation(.snappy) { updating = false }
+            if updating { withAnimation(.snappy) { updating = false } }
             listAt = Date()
             if let p = pairing, !p.isDemo { ListCache.touch() }
             ok = true
@@ -359,10 +373,11 @@ final class Store: ObservableObject {
             // Away after the request's whole wait (API.perform): the offline line says it once, calmly; no second
             // red line under it.
             if case APIError.offline = error {
-                self.error = nil
+                if self.error != nil { self.error = nil }
                 if !offline { offline = true }
             } else {
-                self.error = error.localizedDescription
+                let msg = error.localizedDescription
+                if self.error != msg { self.error = msg }
             }
         }
         loaded = true
@@ -379,19 +394,33 @@ final class Store: ObservableObject {
 
     /// The list without the archive replaces the one the app has; archived tasks it loaded in pages stay, unless the
     /// new list has them (unarchived, or archived lately). Same rule as the web (web/tasksync.ts mergeLoaded).
+    /// Deduplicates by id so UIKit-backed `List` / `ForEach` never sees duplicate row identities (#1006).
     nonisolated static func mergeLoaded(_ have: [TaskItem], _ loaded: [TaskItem]) -> [TaskItem] {
-        let ids = Set(loaded.map(\.id))
-        return loaded + have.filter { $0.status == "archived" && !ids.contains($0.id) }
+        var seen = Set<String>()
+        var out: [TaskItem] = []
+        out.reserveCapacity(loaded.count)
+        for t in loaded where seen.insert(t.id).inserted { out.append(t) }
+        for t in have where t.status == "archived" && seen.insert(t.id).inserted { out.append(t) }
+        return out
     }
 
     /// Tasks loaded on their own (a page of the archive): added, or in place of an older copy (web/tasksync.ts mergeSome).
+    /// Consumes each new id once so duplicate entries in a page never produce duplicate rows (#1006).
     nonisolated static func mergeSome(_ have: [TaskItem], _ got: [TaskItem]) -> [TaskItem] {
         var byId = Dictionary(got.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var out = have.map { t -> TaskItem in
-            guard let g = byId.removeValue(forKey: t.id) else { return t }
-            return g.updatedAt >= t.updatedAt ? g : t
+        var seen = Set<String>()
+        var out: [TaskItem] = []
+        out.reserveCapacity(have.count + got.count)
+        for t in have where seen.insert(t.id).inserted {
+            if let g = byId.removeValue(forKey: t.id) {
+                out.append(g.updatedAt >= t.updatedAt ? g : t)
+            } else {
+                out.append(t)
+            }
         }
-        out += got.filter { byId[$0.id] != nil }
+        for g in got where byId.removeValue(forKey: g.id) != nil && seen.insert(g.id).inserted {
+            out.append(g)
+        }
         return out
     }
 
@@ -407,8 +436,11 @@ final class Store: ObservableObject {
         }
         server = Store.mergeSome(server, page.tasks)
         archiveCursor = page.next
-        archiveMore = page.next != nil
-        withAnimation(.snappy) { publish() }
+        let more = page.next != nil
+        withAnimation(.snappy) {
+            if archiveMore != more { archiveMore = more }
+            publish()
+        }
     }
 
     private func resetList() {
@@ -522,10 +554,13 @@ final class Store: ObservableObject {
     }
 
     /// The list on screen: the Mac's tasks with the local changes the Mac does not show yet.
+    /// Only assigns `tasks` when the published array actually changed, avoiding redundant UIKit `List` diffs (#1006).
     private func publish() {
         let now = Date()
         local = local.filter { id, l in now.timeIntervalSince(l.at) < Self.keep && !l.patch.shown(in: server.first { $0.id == id }) }
-        tasks = server.compactMap { t in
+        var seen = Set<String>()
+        let next: [TaskItem] = server.compactMap { t in
+            guard seen.insert(t.id).inserted else { return nil }
             guard let l = local[t.id] else { return t }
             if l.patch.deleted { return nil }
             var c = t
@@ -533,6 +568,7 @@ final class Store: ObservableObject {
             c.updatedAt = max(c.updatedAt, l.at.timeIntervalSince1970 * 1000)
             return c
         }
+        if next != tasks { tasks = next }
     }
 
     /// A task the Mac just created: in the list at once, before the next poll.
