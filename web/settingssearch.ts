@@ -269,6 +269,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "webhooks", label: "Create webhook", group: "Webhooks", words: "add new incoming webhook token" }, // i18n-ignore
   { section: "webhooks", label: "Name", group: "Create webhook", words: "webhook label title" }, // i18n-ignore
   { section: "webhooks", label: "Default folder", group: "Create webhook", words: "cwd directory path repo" }, // i18n-ignore
+  { section: "webhooks", label: "May reply to existing tasks", group: "Create webhook", words: "reply taskId existing task allowReply" }, // i18n-ignore
   { section: "webhooks", label: "Secret token", group: "Create webhook", words: "generate create token key" }, // i18n-ignore
   { section: "webhooks", label: "Active webhooks", group: "Webhooks", words: "list revoke active tokens" }, // i18n-ignore
   { section: "webhooks", label: "No incoming webhooks yet", group: "Active webhooks", words: "empty off" }, // i18n-ignore

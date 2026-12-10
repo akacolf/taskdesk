@@ -1,9 +1,9 @@
-// Settings › Webhooks: create and revoke per-person incoming webhook URLs (server/routes/webhooks.ts).
+// Settings › Webhooks: create, configure, and revoke per-person incoming webhook URLs (server/routes/webhooks.ts).
 // Tokens are shown once on creation and never retrievable afterwards.
 import { useEffect, useState } from "react";
 import { api, type WebhookItem } from "./api.ts";
 import { useT } from "./i18n.ts";
-import { SetGroup, SetRow, SetTitle } from "./Settings.tsx";
+import { SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
 import { Badge, Button } from "./ui.tsx";
 
 function curlExample(url: string): string {
@@ -16,11 +16,13 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
   const [cwd, setCwd] = useState("");
+  const [allowReply, setAllowReply] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ name: string; url: string } | null>(null);
   const [sessionUrls, setSessionUrls] = useState<Record<string, string>>({});
   const [revoking, setRevoking] = useState<string | null>(null);
+  const [updating, setUpdating] = useState<string | null>(null);
 
   const load = () => {
     setLoading(true);
@@ -44,16 +46,32 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
     setBusy(true);
     setError(null);
     try {
-      const res = await api.createWebhook({ name: trimmed, ...(cwd.trim() ? { cwd: cwd.trim() } : {}) });
+      const res = await api.createWebhook({ name: trimmed, ...(cwd.trim() ? { cwd: cwd.trim() } : {}), allowReply });
       setItems((prev) => [res.webhook, ...prev]);
       setCreated({ name: res.webhook.name, url: res.url });
       setSessionUrls((prev) => ({ ...prev, [res.webhook.id]: res.url }));
       setName("");
       setCwd("");
+      setAllowReply(false);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const toggleReply = async (item: WebhookItem) => {
+    if (updating) return;
+    setUpdating(item.id);
+    setError(null);
+    try {
+      const res = await api.updateWebhook(item.id, { allowReply: !item.allowReply });
+      setItems((prev) => prev.map((w) => (w.id === item.id ? res.webhook : w)));
+      onFlash(res.webhook.allowReply ? tr("Replies enabled for “{name}”", { name: item.name }) : tr("Replies disabled for “{name}”", { name: item.name }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setUpdating(null);
     }
   };
 
@@ -90,7 +108,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
     <>
       <SetTitle
         title={tr("Webhooks")}
-        sub={tr("Start a task or message an existing one from CI, Sentry, or a form. Off by default; reachable only where you expose Taskdesk (Tailscale Funnel or your own proxy).")}
+        sub={tr("Start a task from CI, Sentry, or a form. A webhook runs with your full agent rights and is as powerful as you are — payloads from public sources (issue titles, alert text) can carry instructions. Off by default; reachable only where you expose Taskdesk (Tailscale Funnel or your own proxy).")}
       />
 
       {created && (
@@ -107,7 +125,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
             <Button variant="primary" size="sm" onClick={() => void copy(created.url, tr("Webhook URL copied"))}>
               {tr("Copy URL")}
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => void copy(curlExample(created.url), tr("curl example copied"))}>
+            <Button variant="outline" size="sm" onClick={() => void copy(curlExample(created.url), tr("curl example copied"))}>
               {tr("Copy curl")}
             </Button>
           </SetRow>
@@ -116,7 +134,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
 
       <SetGroup
         title={tr("Create webhook")}
-        note={tr("POST JSON with text (required), plus optional title, cwd, taskId, and source. Limited to 10 requests per minute and 64 KiB per payload; text is marked as untrusted input for the agent.")}
+        note={tr("POST JSON with text (required), plus optional title, cwd, taskId, and source. Limited to 10 requests per minute per valid token and 64 KiB per payload; text is marked as untrusted input for the agent.")}
       >
         <SetRow label={tr("Name")} sub={tr("Shown on tasks started by this webhook")}>
           <input
@@ -147,6 +165,12 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
             }}
           />
         </SetRow>
+        <SetSwitch
+          label={tr("May reply to existing tasks")}
+          tip={tr("Off by default so an external payload cannot inject messages into unrelated active tasks.")}
+          on={allowReply}
+          onChange={setAllowReply}
+        />
         <SetRow label={tr("Secret token")} sub={error ? error : tr("Generated once and never shown again")}>
           <Button variant="primary" size="sm" disabled={busy || !name.trim()} onClick={() => void create()}>
             {busy ? tr("Creating…") : tr("Create webhook")}
@@ -170,9 +194,18 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
                 label={item.name}
                 sub={`${item.prefix}…${item.cwd ? ` · ${item.cwd}` : ""} · ${tr("{n} uses", { n: item.useCount })}`}
               >
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={updating === item.id}
+                  tip={tr("Toggle whether this webhook may reply to existing tasks via taskId")}
+                  onClick={() => void toggleReply(item)}
+                >
+                  {item.allowReply ? tr("Replies: on") : tr("Replies: off")}
+                </Button>
                 {url && (
                   <>
-                    <Button variant="outline" size="sm" onClick={() => void copy(url, tr("Webhook URL copied"))}>
+                    <Button variant="primary" size="sm" onClick={() => void copy(url, tr("Webhook URL copied"))}>
                       {tr("Copy URL")}
                     </Button>
                     <Button variant="outline" size="sm" onClick={() => void copy(curlExample(url), tr("curl example copied"))}>

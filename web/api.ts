@@ -1030,7 +1030,8 @@ const rawApi = {
   addAccountCancel: (id: string) => call<unknown>('POST', `/api/accounts/add/${encodeURIComponent(id)}/cancel`, {}),
   // Incoming webhooks (server/routes/webhooks.ts): per-person secret URLs that start or reply to tasks.
   webhooks: () => call<{ webhooks: WebhookItem[]; baseUrl: string }>('GET', '/api/webhooks'),
-  createWebhook: (body: { name: string; cwd?: string }) => call<{ webhook: WebhookItem; token: string; url: string }>('POST', '/api/webhooks', body),
+  createWebhook: (body: { name: string; cwd?: string; allowReply?: boolean }) => call<{ webhook: WebhookItem; token: string; url: string }>('POST', '/api/webhooks', body),
+  updateWebhook: (id: string, body: { allowReply: boolean }) => call<{ webhook: WebhookItem }>('PATCH', `/api/webhooks/${encodeURIComponent(id)}`, body),
   revokeWebhook: (id: string) => call<{ ok: boolean }>('DELETE', `/api/webhooks/${encodeURIComponent(id)}`),
 };
 
@@ -1294,4 +1295,4 @@ export type ChatSummary = { taskId: string | null; via: ChannelId | null; channe
 /** A messenger's state: `bot` is the account Taskdesk writes as (the bot's username, the mailbox); `code`/`link` only right after a link request. */
 export type ChannelStatus = { available: boolean; state: 'off' | 'connecting' | 'connected' | 'error'; bot: string | null; /** Slack: the workspace. */ team?: string | null; /** Slack: the link that creates the app from Taskdesk's manifest. */ manifest?: string; /** Discord: the page that adds the bot to a server. */ invite?: string; allow: string[]; /** How each allowed account calls itself, when known. */ names?: Record<string, string>; linked: boolean; error?: string; code?: string; link?: string; until?: number };
 export type WhatsAppSummary = { available: boolean; linked: boolean; state: WhatsAppStatus['state']; number: string | null; allowed: number };
-export type WebhookItem = { id: string; person: string | null; name: string; prefix: string; cwd?: string; createdAt: number; lastUsedAt?: number; useCount: number };
+export type WebhookItem = { id: string; person: string | null; name: string; prefix: string; cwd?: string; allowReply: boolean; createdAt: number; lastUsedAt?: number; useCount: number };

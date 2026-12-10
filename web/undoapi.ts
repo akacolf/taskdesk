@@ -239,6 +239,10 @@ export const UNDO_TABLE: Record<string, Entry> = {
   webPushSubscribe: { what: () => t("Turned on notifications in this browser"), why: () => t("Turn them off again in Settings › Notifications.") },
   webPushRemove: { what: () => t("Turned off notifications in this browser"), why: () => t("Turn them on again in Settings › Notifications.") },
   onboardingFinish: { what: () => t("Finished the welcome tour"), why: () => t("Open it again with ⌘K › Welcome tour.") },
+  // Incoming webhooks (Settings › Webhooks): secret tokens and reply permissions stay explicit clicks.
+  createWebhook: { what: () => t("Created a webhook"), why: SECURITY },
+  updateWebhook: { what: () => t("Changed a webhook"), why: SECURITY },
+  revokeWebhook: { what: () => t("Revoked a webhook"), why: SECURITY },
   // To-do labels (the To-dos page)
   importLinear: { what: () => t("Imported from Linear"), why: () => t("Delete the to-dos you do not want.") },
   deleteIssueLabel: { what: () => t("Deleted a label"), why: () => t("Make it again; to-dos lost it.") },

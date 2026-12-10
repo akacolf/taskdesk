@@ -269,4 +269,7 @@ export const DE_UNDO: Record<string, string> = {
   "The agent already has them.": "Der Agent hat sie schon.",
   "Sent {name} to the agent": "{name} an den Agenten gesendet",
   "Changed the schedule of {name}": "Zeitplan von {name} geändert",
+  "Created a webhook": "Webhook erstellt",
+  "Changed a webhook": "Webhook geändert",
+  "Revoked a webhook": "Webhook widerrufen",
 };

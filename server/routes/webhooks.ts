@@ -19,6 +19,7 @@ import {
   parseWebhookPayload,
   recordWebhookUse,
   revokeWebhook,
+  updateWebhook,
   verifyWebhookToken,
   webhookTaskNote,
 } from '../webhooks.ts';
@@ -122,6 +123,9 @@ export async function handleIncomingWebhook(
 
   const result = await asPerson(rec.person, async () => {
     if (payload.taskId) {
+      if (!rec.allowReply) {
+        return { status: 403, body: { error: 'This webhook is not allowed to reply to existing tasks.' } };
+      }
       return replyTask(ctx, payload.taskId, { prompt, webhookName: rec.name });
     }
     return startTask(ctx, {
@@ -170,12 +174,22 @@ export function register(router: Router) {
       }
 
       try {
-        const { webhook, token } = createWebhook(ctx.person, { name, cwd });
+        const { webhook, token } = createWebhook(ctx.person, { name, cwd, allowReply: body.allowReply === true });
         const urlStr = `${webhookBaseUrl(req)}${WEBHOOK_PREFIX}${token}`;
         return json(res, 201, { webhook, token, url: urlStr });
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });
       }
+    }
+
+    if (parts.length === 3 && method === 'PATCH') {
+      if (byAgent(ctx)) return json(res, 403, { error: 'Only the person can change an incoming webhook (Settings › Webhooks).' });
+      const id = decodeURIComponent(parts[2]);
+      const body = await readBody(req);
+      if (typeof body.allowReply !== 'boolean') return json(res, 400, { error: 'Field "allowReply" must be true or false.' });
+      const webhook = updateWebhook(ctx.person, id, { allowReply: body.allowReply });
+      if (!webhook) return json(res, 404, { error: 'Webhook not found.' });
+      return json(res, 200, { webhook });
     }
 
     if (parts.length === 3 && method === 'DELETE') {

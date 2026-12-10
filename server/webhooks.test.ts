@@ -207,7 +207,17 @@ describe('HTTP trigger & management routes', () => {
         assert.match(started[0].prompt, /untrusted input/i);
         assert.match(started[0].note, /CI Hook/);
 
-        // Reply to an existing task using Authorization: Bearer
+        // Reply to an existing task is refused when allowReply is off (the default)
+        const rReplyDenied = await fetch(`${baseUrl}/webhook`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({ taskId: 'task-existing-9', text: 'New logs attached' }),
+        });
+        assert.equal(rReplyDenied.status, 403);
+        assert.equal(replied.length, 0);
+
+        // Once allowReply is enabled for this webhook, replying succeeds
+        assert(webhooks.updateWebhook(null, webhook.id, { allowReply: true })?.allowReply === true);
         const rReply = await fetch(`${baseUrl}/webhook`, {
           method: 'POST',
           headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
@@ -291,6 +301,26 @@ describe('HTTP trigger & management routes', () => {
         assert.equal(listBody.webhooks.length, 1);
         assert.equal('token' in listBody.webhooks[0], false);
         assert.equal('tokenHash' in listBody.webhooks[0], false);
+
+        // Agent cannot toggle allowReply
+        currentCtx = { person: null, actor: { kind: 'system' }, via: 'task-1' };
+        const rAgentPatch = await fetch(`${baseUrl}/api/webhooks/${body.webhook.id}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ allowReply: true }),
+        });
+        assert.equal(rAgentPatch.status, 403);
+
+        // Person toggles allowReply
+        currentCtx = { person: null, actor: { kind: 'system' } };
+        const rPatch = await fetch(`${baseUrl}/api/webhooks/${body.webhook.id}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ allowReply: true }),
+        });
+        assert.equal(rPatch.status, 200);
+        const patchBody = (await rPatch.json()) as { webhook: { allowReply: boolean } };
+        assert.equal(patchBody.webhook.allowReply, true);
 
         // Agent cannot revoke
         currentCtx = { person: null, actor: { kind: 'system' }, via: 'task-1' };

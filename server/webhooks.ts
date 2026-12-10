@@ -37,6 +37,8 @@ export type WebhookRecord = {
   tokenHash: string;
   /** Optional default folder for tasks started by this webhook. */
   cwd?: string;
+  /** Whether this webhook may send messages into existing tasks via `taskId` (off by default). */
+  allowReply: boolean;
   createdAt: number;
   lastUsedAt?: number;
   useCount: number;
@@ -70,19 +72,21 @@ function loadRecords(): WebhookRecord[] {
     const raw = fs.readFileSync(storePath(), 'utf8');
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (r): r is WebhookRecord =>
-        !!r &&
-        typeof r === 'object' &&
-        typeof r.id === 'string' &&
-        (r.person === null || typeof r.person === 'string') &&
-        typeof r.name === 'string' &&
-        typeof r.prefix === 'string' &&
-        typeof r.tokenHash === 'string' &&
-        /^[0-9a-f]{64}$/.test(r.tokenHash) &&
-        typeof r.createdAt === 'number' &&
-        typeof r.useCount === 'number',
-    );
+    return parsed
+      .filter(
+        (r): r is WebhookRecord =>
+          !!r &&
+          typeof r === 'object' &&
+          typeof r.id === 'string' &&
+          (r.person === null || typeof r.person === 'string') &&
+          typeof r.name === 'string' &&
+          typeof r.prefix === 'string' &&
+          typeof r.tokenHash === 'string' &&
+          /^[0-9a-f]{64}$/.test(r.tokenHash) &&
+          typeof r.createdAt === 'number' &&
+          typeof r.useCount === 'number',
+      )
+      .map((r) => ({ ...r, allowReply: r.allowReply === true }));
   } catch {
     return [];
   }
@@ -120,7 +124,7 @@ export function listWebhooks(person: string | null): PublicWebhook[] {
 
 export function createWebhook(
   person: string | null,
-  opts: { name: string; cwd?: string },
+  opts: { name: string; cwd?: string; allowReply?: boolean },
   now = Date.now(),
 ): { webhook: PublicWebhook; token: string } {
   const name = opts.name.trim().slice(0, WEBHOOK_MAX_NAME);
@@ -139,12 +143,26 @@ export function createWebhook(
     prefix: token.slice(0, TOKEN_PREFIX.length + 6),
     tokenHash: hashToken(token),
     ...(cwd ? { cwd } : {}),
+    allowReply: opts.allowReply === true,
     createdAt: now,
     useCount: 0,
   };
   records.push(rec);
   saveRecords(records);
   return { webhook: toPublic(rec), token };
+}
+
+export function updateWebhook(
+  person: string | null,
+  id: string,
+  patch: { allowReply?: boolean },
+): PublicWebhook | null {
+  const records = loadRecords();
+  const rec = records.find((r) => r.id === id && r.person === person);
+  if (!rec) return null;
+  if (typeof patch.allowReply === 'boolean') rec.allowReply = patch.allowReply;
+  saveRecords(records);
+  return toPublic(rec);
 }
 
 export function revokeWebhook(person: string | null, id: string): boolean {
