@@ -1669,6 +1669,72 @@ export async function startGithubReport(ctx: Ctx, report: Report, from?: Task | 
 /** The report of a manual "Take it to GitHub" from the report dialog. */
 export const githubReportOf = (input: BuildInput) => buildReport({ ...input, include: { ...input.include, screenshot: false }, screenshot: null });
 
+/** Starts a new task from a verified incoming webhook (server/routes/webhooks.ts). */
+export async function startTaskFromWebhook(
+  ctx: Ctx,
+  opts: { title?: string; prompt: string; cwd?: string; note: string; webhookName: string },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const me = ctxPerson(ctx);
+  if (ctx.person !== null && !me) return { status: 403, body: { error: 'Webhook owner is not a person of this server.' } };
+  const home = me ? personHome(me) : os.homedir();
+  const cwd = opts.cwd ? expandHome(opts.cwd, home) : home;
+  if (me && !insideHome(me, cwd)) return { status: 400, body: { error: 'Folder must be inside the person\'s home folder.' } };
+  let isDir = false;
+  try {
+    isDir = fs.statSync(cwd).isDirectory();
+  } catch {
+    isDir = false;
+  }
+  if (!isDir) return { status: 400, body: { error: 'This folder does not exist.' } };
+
+  const use = getSettings().use;
+  const def = defaultProvider(currentPerson());
+  const start = autoStart(currentPerson());
+  const auto = !!start && !use;
+  const provider = auto ? start!.provider : (use?.provider || def.provider);
+  if (!listProviders().some((p) => p.id === provider)) {
+    return { status: 400, body: { error: `No provider "${provider}" is configured.` } };
+  }
+  const model = auto ? start!.model : await modelFor(getProvider(provider), provider === use?.provider ? use.model : undefined);
+  if (model === null) return { status: 400, body: { error: `Pick a model for ${getProvider(provider).name} first.` } };
+
+  const rawPlace = me ? 'mac' : String(getSettings().place || 'mac');
+  const place = rawPlace !== AUTO && listPlaces().some((x) => x.id === rawPlace) ? rawPlace : 'mac';
+  const task = createTask({
+    prompt: opts.prompt,
+    cwd,
+    provider,
+    model,
+    ...(opts.title ? { title: opts.title.slice(0, 90) } : {}),
+    ...(auto ? { route: { pick: 'pending' } as const } : {}),
+    ...(place !== 'mac' ? { place } : {}),
+    ...origin(ctx),
+  });
+  updateTask(task.id, { notes: [opts.note] });
+  addEvent(task.id, { kind: 'status', text: `Started by incoming webhook “${opts.webhookName}”.` });
+  void sendAs(ctx, task.id, opts.prompt, 'continue');
+  if (!opts.title) void summarize(task.id);
+  return { status: 201, body: { ok: true, taskId: task.id, created: true } };
+}
+
+/** Sends a message from a verified incoming webhook to an existing task (server/routes/webhooks.ts). */
+export function replyTaskFromWebhook(
+  ctx: Ctx,
+  taskId: string,
+  opts: { prompt: string; webhookName: string },
+): { status: number; body: Record<string, unknown> } {
+  const task = getTask(taskId);
+  if (!task) return { status: 404, body: { error: 'No such task.' } };
+  if (!can(ctx, task, 'reply')) return { status: 403, body: { error: deniedMessage(task, 'reply') } };
+  if (task.incognito) return { status: 400, body: { error: 'Incoming webhooks cannot send messages to an incognito task.' } };
+  if (task.status === 'archived' || task.remindAt) {
+    updateTask(task.id, { status: task.status === 'archived' ? 'input' : task.status, remindAt: null });
+  }
+  activity(task.id, 'reply', `Incoming webhook “${opts.webhookName}”`);
+  void sendAs(ctx, task.id, opts.prompt, 'continue');
+  return { status: 200, body: { ok: true, taskId: task.id, created: false } };
+}
+
 /** Why a message that starts with a command ("/compact", a skill) may not go into this task's session, or ''. Claude
  *  Code runs such a message as the command, so only who may change the task (its owner) sends one. A teammate's
  *  message in an owned task goes in behind a "[… wrote this, not …]" line (deliver in runner.ts), so Claude Code reads

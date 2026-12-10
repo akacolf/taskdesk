@@ -137,6 +137,7 @@ import { emptyNav, visit as navVisit, step as navStep, canBack as navCanBack, ca
 import { parseRoute, routeHash, sameRoute, type Route } from "./route.ts";
 import { catalogEntries, hitWhere, searchSettings, settingsRows } from "./settingssearch.ts";
 import { BrowserNotify, WebPushRow, LinkWhere, NameField, Settings, SetGroup, SetRow, SetSwitch, SetTitle, type SettingsId, type SettingsSection } from "./Settings.tsx";
+import { WebhooksPane } from "./Webhooks.tsx";
 import { MemoryPage } from "./Memory.tsx";
 import { history as undoHistory, isMuted, quote, record, recordCant, undoLast } from "./undo.ts";
 import { SideHide } from "./SideHide.tsx";
@@ -5151,6 +5152,7 @@ export function App() {
       : [{ id: "connectors" as const, label: devOn ? tr("Connectors per folder") : tr("Connectors"), group: "Access", keys: "⇧M" }]),
     { id: "github" as const, label: "GitHub", group: "Access" },
     ...(pwEntry ? [{ id: "passwords" as const, label: tr("Passwords"), group: "Access", ...pwEntry }] : []),
+    { id: "webhooks" as const, label: tr("Webhooks"), group: "Access" },
     ...(has("browser", caps) ? [{ id: "browser" as const, label: server ? tr("Server browser") : tr("Taskdesk Chrome"), group: "Access", keys: "⇧B" }] : []),
     ...(server ? [{ id: "mac" as const, label: tr("Your computer"), group: "Devices", keys: "⇧D", state: macPage?.side === "server" && macPage.pending ? "Wants to connect" : macState, warn: macPage?.side === "server" && !!macPage.pending }] : []),
     ...(server ? [{ id: "import" as const, label: tr("Import from your computer"), group: "Devices", parent: "mac" as const, keys: "⇧D, I" }] : []),
@@ -5614,6 +5616,8 @@ export function App() {
         return <MessengerPage id="discord" onChanged={loadChat} flash={flash} />;
       case "email":
         return <MessengerPage id="email" onChanged={loadChat} flash={flash} />;
+      case "webhooks":
+        return <WebhooksPane onFlash={flash} />;
       case "browser":
         return server ? (
           <>

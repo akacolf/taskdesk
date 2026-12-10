@@ -49,6 +49,7 @@ const SECTION_WORDS: Partial<Record<SettingsId, string>> = {
   discord: "discord bot server direct message chat messenger assistant",
   email: "email mail mailbox imap smtp gmail icloud app password assistant",
   browser: "browser chrome live view server browser",
+  webhooks: "webhooks incoming webhook trigger url token ci sentry form funnel api post",
   memory: "memory remember notes forget facts what agents know",
 };
 
@@ -262,6 +263,15 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   // Browser
   { section: "browser", label: "Live view", group: "Server browser", words: "watch browser sign in screen", only: ["server"] }, // i18n-ignore
   { section: "browser", label: "Taskdesk Chrome and the server", words: "chrome profile send login share", find: "Taskdesk Chrome", only: ["mac"] }, // i18n-ignore
+  // Webhooks
+  { section: "webhooks", label: "Webhooks", words: "incoming webhook url token ci sentry form funnel" }, // i18n-ignore
+  { section: "webhooks", label: "New webhook URL", group: "Webhooks", words: "secret url token copy curl" }, // i18n-ignore
+  { section: "webhooks", label: "Create webhook", group: "Webhooks", words: "add new incoming webhook token" }, // i18n-ignore
+  { section: "webhooks", label: "Name", group: "Create webhook", words: "webhook label title" }, // i18n-ignore
+  { section: "webhooks", label: "Default folder", group: "Create webhook", words: "cwd directory path repo" }, // i18n-ignore
+  { section: "webhooks", label: "Secret token", group: "Create webhook", words: "generate create token key" }, // i18n-ignore
+  { section: "webhooks", label: "Active webhooks", group: "Webhooks", words: "list revoke active tokens" }, // i18n-ignore
+  { section: "webhooks", label: "No incoming webhooks yet", group: "Active webhooks", words: "empty off" }, // i18n-ignore
 ];
 
 /** The connectors one click adds (Connectors page): "slack" finds Slack. */

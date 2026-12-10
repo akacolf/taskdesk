@@ -93,6 +93,8 @@ import * as computerImportRoutes from './routes/computerimport.ts';
 import * as joinHandoverRoutes from './routes/joinhandover.ts';
 import * as devServerRoutes from './routes/devservers.ts';
 import { watchDevServers } from './devservers.ts';
+import * as webhookRoutes from './routes/webhooks.ts';
+import { WEBHOOK_PREFIX } from './webhooks.ts';
 import { flushUsage } from './usagelog.ts';
 import { startPrices } from './prices.ts';
 import { startPlanPrices } from './fees.ts';
@@ -127,7 +129,7 @@ if (SOCKET && (await probeSocket(SOCKET)) === 'live') {
 }
 
 const router = new Router();
-for (const m of [publishRoutes, devServerRoutes, tasks, system, speechRoutes, media, accounts, places, settings, mac, connectors, logins, browser, agents, notify, mobilePair, siteLogins, passwordRoutes, todosRoutes, soundRoutes, inboxSendRoutes, inboxRoutes, snippetRoutes, issuesRoutes, whatsappRoutes, channelRoutes, usageRoutes, botRoutes, setupRoutes, updateRoutes, errorRoutes, reportRoutes, meshRoutes, memoryRoutes, careRoutes, computerImportRoutes, joinHandoverRoutes]) m.register(router);
+for (const m of [publishRoutes, devServerRoutes, tasks, system, speechRoutes, media, accounts, places, settings, mac, connectors, logins, browser, agents, notify, mobilePair, siteLogins, passwordRoutes, todosRoutes, soundRoutes, inboxSendRoutes, inboxRoutes, snippetRoutes, issuesRoutes, whatsappRoutes, channelRoutes, usageRoutes, botRoutes, setupRoutes, updateRoutes, errorRoutes, reportRoutes, meshRoutes, memoryRoutes, careRoutes, computerImportRoutes, joinHandoverRoutes, webhookRoutes]) m.register(router);
 
 /** Server-wide changes that are the admin's in multiplayer (in route modules that do not check it themselves). */
 const adminOnly = (method: string, parts: string[]) => parts[1] === 'places' && method !== 'GET';
@@ -218,6 +220,12 @@ const onRequest: http.RequestListener = (req, res) => {
   }
   if (url.pathname.startsWith('/mcp/')) return handleMcpRequest(req, res, url);
   if (url.pathname.startsWith('/vaultmcp/')) return handleMcpRequest(req, res, url, true);
+  // Incoming webhooks (routes/webhooks.ts): authenticated by per-person secret token so external tools can trigger
+  // tasks over Tailscale Funnel or a reverse proxy where Tailscale-User-Login is absent. Off by default.
+  if (url.pathname === '/webhook' || url.pathname.startsWith(WEBHOOK_PREFIX)) {
+    void webhookRoutes.handleIncomingWebhook(req, res, url).catch(() => res.headersSent || json(res, 500, { error: 'Webhook failed.' }));
+    return;
+  }
   const ctx = ctxOf(req, { allowLocal: url.pathname.startsWith('/oauth/cb/') });
   // A connector sign-in finished in the server browser on a node without an owner (tagged): no login to name, so
   // only the started sign-in's state can make it a person's (routes/connectors.ts oauthCallback, takeSignin).

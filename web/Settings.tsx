@@ -25,6 +25,7 @@ export type SettingsId =
   | "passwords"
   | "github"
   | "connectors"
+  | "webhooks"
   | "folders"
   | "mac"
   | "import"
