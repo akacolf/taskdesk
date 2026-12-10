@@ -180,7 +180,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
                     </Button>
                   </>
                 )}
-                <Button variant="danger" size="sm" disabled={revoking === item.id} onClick={() => void revoke(item)}>
+                <Button variant="danger-solid" size="sm" disabled={revoking === item.id} onClick={() => void revoke(item)}>
                   {revoking === item.id ? tr("Revoking…") : tr("Revoke")}
                 </Button>
               </SetRow>
