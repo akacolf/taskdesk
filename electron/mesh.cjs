@@ -70,6 +70,16 @@ function parseJoin(text) {
 /** The server's name as the person reads it (the target without the port 80). */
 const serverName = (target) => String(target || '').replace(/:80$/, '');
 
+/** The server's SSH target on the mesh (its host on port 22). */
+const sshTarget = (target) => `${String(target || '').replace(/:\d+$/, '')}:22`;
+
+/** A ready-to-copy ssh command for the local TCP forward (127.0.0.1:<port>). */
+function sshCommand(addr, user = 'root') {
+  const m = /^127\.0\.0\.1:(\d+)$/.exec(String(addr || ''));
+  if (!m) return '';
+  return `ssh -p ${m[1]} ${user}@127.0.0.1`;
+}
+
 /** One state folder per server (its control host): the node's keys stay when the person switches servers and back. */
 function stateDir(userData, control) {
   const host = new URL(control).host.toLowerCase().replace(/[^a-z0-9.-]/g, '_');
@@ -205,18 +215,24 @@ async function freePort(preferred, { random = Math.random, isFree = portFree } =
 }
 
 /** The helper's arguments (the key never: it goes on stdin, `ps` shows the command line). */
-function helperArgs({ control, target, state, hostname, port, key }) {
+function helperArgs({ control, target, state, hostname, port, sshListen, sshTarget: sshT, key }) {
   const a = ['--control', control, '--state', state, '--target', target, '--hostname', hostname, '--listen', `127.0.0.1:${port}`];
+  if (sshListen) {
+    a.push('--ssh-listen', sshListen);
+    if (sshT) a.push('--ssh-target', sshT);
+  }
   if (key) a.push('--authkey-stdin');
   return a;
 }
 
-/** The helper's first line: {listen, secret, ip}, checked; null when it is not that. */
+/** The helper's first line: {listen, secret, ip, ssh?}, checked; null when it is not that. */
 function parseReady(line) {
   try {
     const j = JSON.parse(String(line).trim());
     if (!/^127\.0\.0\.1:\d+$/.test(j.listen) || !/^[0-9a-f]{32,128}$/i.test(j.secret)) return null;
-    return { listen: j.listen, secret: j.secret, ip: typeof j.ip === 'string' ? j.ip : '' };
+    const out = { listen: j.listen, secret: j.secret, ip: typeof j.ip === 'string' ? j.ip : '' };
+    if (typeof j.ssh === 'string' && /^127\.0\.0\.1:\d+$/.test(j.ssh)) out.ssh = j.ssh;
+    return out;
   } catch {
     return null;
   }
@@ -239,11 +255,11 @@ function errorText(stderr, code) {
  * when it exits or says nothing for `timeoutMs` (the first join can take a while on a slow network).
  * The key (first start only) goes as the first line of stdin; stdin stays open: closing it ends the helper.
  */
-function start({ bin, control, target, state, hostname = deviceName(), port, key = '', timeoutMs = 90_000, spawnImpl = spawn, log = () => {} }) {
+function start({ bin, control, target, state, hostname = deviceName(), port, sshListen = '', sshTarget: sshT = '', key = '', timeoutMs = 90_000, spawnImpl = spawn, log = () => {} }) {
   return new Promise((resolve, reject) => {
     if (!bin) return reject(new Error('This build of the app has no Taskdesk network helper. Install the newest Taskdesk app.'));
     fs.mkdirSync(state, { recursive: true, mode: 0o700 });
-    const child = spawnImpl(bin, helperArgs({ control, target, state, hostname, port, key }), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawnImpl(bin, helperArgs({ control, target, state, hostname, port, sshListen, sshTarget: sshT, key }), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let out = '';
     let err = '';
     let done = false;
@@ -330,6 +346,8 @@ module.exports = {
   looksLikeJoin,
   parseJoin,
   serverName,
+  sshTarget,
+  sshCommand,
   stateDir,
   joinDir,
   hasNode,

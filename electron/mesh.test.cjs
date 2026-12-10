@@ -27,6 +27,9 @@ test('a join code: control, target and key, checked', () => {
 test('names, folders and ports', () => {
   assert.equal(m.serverName('taskdesk.mesh.internal:80'), 'taskdesk.mesh.internal');
   assert.equal(m.serverName('taskdesk.mesh.internal:5272'), 'taskdesk.mesh.internal:5272');
+  assert.equal(m.sshTarget('taskdesk.mesh.internal:80'), 'taskdesk.mesh.internal:22');
+  assert.equal(m.sshCommand('127.0.0.1:22222'), 'ssh -p 22222 root@127.0.0.1');
+  assert.equal(m.sshCommand('0.0.0.0:22222'), '');
   assert.equal(m.stateDir('/u', 'https://Mesh.Example.com:8443'), path.join('/u', 'mesh', 'mesh.example.com_8443'));
   assert.equal(m.deviceName('Janiks-MacBook-Pro.local'), 'janiks-macbook-pro');
   assert.equal(m.deviceName('DESKTOP_42 ÄB'), 'desktop-42-b');
@@ -55,11 +58,15 @@ test('the key never goes on the command line', () => {
   assert.ok(a.includes('--authkey-stdin'));
   assert.deepEqual(a.slice(-3), ['--listen', '127.0.0.1:31000', '--authkey-stdin']);
   assert.ok(!m.helperArgs({ control: 'c', target: 't:80', state: '/s', hostname: 'pc', port: 1 }).includes('--authkey-stdin'));
+  const withSsh = m.helperArgs({ control: 'c', target: 't:80', state: '/s', hostname: 'pc', port: 1, sshListen: '127.0.0.1:0', sshTarget: 't:22' });
+  assert.deepEqual(withSsh.slice(-4), ['--ssh-listen', '127.0.0.1:0', '--ssh-target', 't:22']);
 });
 
 test('the helper\'s first line and its errors', () => {
   const secret = 'ab'.repeat(32);
   assert.deepEqual(m.parseReady(`{"listen":"127.0.0.1:31000","secret":"${secret}","ip":"100.64.0.5"}\n`), { listen: '127.0.0.1:31000', secret, ip: '100.64.0.5' });
+  assert.deepEqual(m.parseReady(`{"listen":"127.0.0.1:31000","secret":"${secret}","ip":"100.64.0.5","ssh":"127.0.0.1:22222"}\n`), { listen: '127.0.0.1:31000', secret, ip: '100.64.0.5', ssh: '127.0.0.1:22222' });
+  assert.equal(m.parseReady(`{"listen":"127.0.0.1:31000","secret":"${secret}","ip":"100.64.0.5","ssh":"0.0.0.0:22222"}\n`).ssh, undefined);
   assert.equal(m.parseReady('{"listen":"0.0.0.0:1","secret":"ab"}'), null);
   assert.equal(m.parseReady('hello'), null);
   assert.match(m.errorText('2026/12/07 10:00:00 meshclient: up: invalid key: authkey expired\n', 1), /expired/);

@@ -211,6 +211,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   // Taskdesk network
   { section: "places", label: "Add a device", group: "Taskdesk network", words: "join code add computer add phone", find: "Taskdesk network" }, // i18n-ignore
   { section: "places", label: "My devices", words: "devices network remove" }, // i18n-ignore
+  { section: "places", label: "SSH over the Taskdesk network", words: "ssh port 22 lockdown mesh terminal" }, // i18n-ignore
   // Telegram (Messenger.tsx)
   { section: "telegram", label: "Connect a bot", words: "telegram bot token botfather connect", find: "Connect a bot" }, // i18n-ignore
   { section: "telegram", label: "Bot token", group: "Connect a bot", words: "token key botfather" }, // i18n-ignore

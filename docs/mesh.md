@@ -13,7 +13,8 @@ It is an option next to Tailscale, not instead of it. A server can run both; a p
  │   → http://127.0.0.1:N   │   WireGuard        │   coordination + relay (DERP), Let's Encrypt cert   │
  │ taskdesk-net (mesh/, Go) │ ═════════════════► │ taskdesk-mesh  (tailscaled, userspace, tag:taskdesk)│
  │   userspace node + proxy │   direct or relay  │   serve :80   → /run/taskdesk/http.sock (web + API) │
- └──────────────────────────┘                    │   serve :5272 → 127.0.0.1:5272 (phone listener)     │
+ │   + loopback SSH forward │                    │   serve :5272 → 127.0.0.1:5272 (phone listener)     │
+ └──────────────────────────┘                    │   serve :22   → 127.0.0.1:22 (sshd, key-only)       │
                                                  └─────────────────────────────────────────────────────┘
 ```
 

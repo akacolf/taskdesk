@@ -15,11 +15,15 @@ import { GetAppTile, QrTile } from "./GetPhoneApp.tsx";
 import { uiLocale, useT } from "./i18n.ts";
 
 type Join = { kind: "desktop" | "phone"; code: string; expires: string; qr?: string };
+type MeshSsh = { addr: string; host: string; command: string };
+
+const desktopMeshSsh = () => (window as Window & { taskdeskApp?: { meshSsh?: () => Promise<MeshSsh | null> } }).taskdeskApp?.meshSsh;
 
 export function NetworkPage({ flash }: { flash: (text: string) => void }) {
   const tr = useT();
   const [devices, setDevices] = useState<MeshDevice[] | null>(null);
   const [join, setJoin] = useState<Join | null>(null);
+  const [ssh, setSsh] = useState<MeshSsh | null>(null);
   const [error, setError] = useState("");
 
   const load = useCallback(() => {
@@ -29,6 +33,14 @@ export function NetworkPage({ flash }: { flash: (text: string) => void }) {
       .catch((e) => setError((e as Error).message));
   }, []);
   useEffect(load, [load]);
+
+  useEffect(() => {
+    const fn = desktopMeshSsh();
+    if (!fn) return;
+    fn()
+      .then((r) => setSsh(r))
+      .catch(() => {});
+  }, []);
 
   const add = useCallback(async (kind: Join["kind"]) => {
     setError("");
@@ -78,6 +90,12 @@ export function NetworkPage({ flash }: { flash: (text: string) => void }) {
     flash(tr("Code copied"));
   };
 
+  const copySsh = async () => {
+    if (!ssh) return;
+    await navigator.clipboard.writeText(ssh.command);
+    flash(tr("SSH command copied"));
+  };
+
   return (
     <>
       <SetTitle title={tr("Taskdesk network")}>
@@ -124,6 +142,20 @@ export function NetworkPage({ flash }: { flash: (text: string) => void }) {
           </SetRow>
         ))}
       </SetGroup>
+      {ssh && (
+        <SetGroup
+          title={tr("SSH over the Taskdesk network")}
+          tip={tr("Reaches this server's SSH port through the desktop app while it is open; your SSH key still decides access")}
+          note={tr("Once this works, you can close public port 22 with harden.sh --lockdown.")}
+        >
+          <div className="mrow join-code">
+            <code className="mono">{ssh.command}</code>
+            <button type="button" className="btn sm" onClick={() => void copySsh()} data-tip={tr("Copy the SSH command for this computer")}>
+              {tr("Copy")}
+            </button>
+          </div>
+        </SetGroup>
+      )}
     </>
   );
 }

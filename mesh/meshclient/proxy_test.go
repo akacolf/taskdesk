@@ -113,3 +113,67 @@ func TestProxyListensAgainOnTheSameAddress(t *testing.T) {
 		t.Fatal("the proxy answered after Close")
 	}
 }
+
+func TestTCPForwardPipesBytesAndStopsOnClose(t *testing.T) {
+	// Echo server standing in for sshd on the mesh.
+	up, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.Close()
+	go func() {
+		for {
+			c, err := up.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_, _ = io.Copy(c, c)
+			}(c)
+		}
+	}()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var done atomic.Bool
+	go serveTCP(ln, func(ctx context.Context) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", up.Addr().String())
+	}, done.Load, t.Logf)
+
+	c, err := net.DialTimeout("tcp", ln.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "SSH-2.0-OpenSSH_9.6\r\n"
+	if _, err := io.WriteString(c, want); err != nil {
+		t.Fatal(err)
+	}
+	closeWrite(c)
+	got, err := io.ReadAll(c)
+	c.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	done.Store(true)
+	ln.Close()
+	if _, err := net.DialTimeout("tcp", ln.Addr().String(), 500*time.Millisecond); err == nil {
+		t.Fatal("TCP forward still accepted after Close")
+	}
+}
+
+func TestSSHListenRejectsNonLoopback(t *testing.T) {
+	_, err := Start(context.Background(), Config{
+		ControlURL: "https://mesh.example.com",
+		StateDir:   t.TempDir(),
+		Target:     "taskdesk.mesh.internal:80",
+		SSHListen:  "0.0.0.0:2222",
+	})
+	if err == nil {
+		t.Fatal("expected non-loopback SSHListen to be rejected")
+	}
+}

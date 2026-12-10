@@ -582,6 +582,11 @@ ipcMain.handle('create:open', (e, preset) => {
 });
 // The window lost the server (web/App.tsx's bottom bar): is this computer offline, or only the server? netcheck.cjs.
 ipcMain.handle('net:check', (e) => (fromTaskdesk(e) ? netReport(true) : null));
+// SSH over the Taskdesk network: the local loopback forward the running mesh helper opened for port 22, or null.
+ipcMain.handle('mesh:ssh', (e) => {
+  if (!fromTaskdesk(e) || !MESH || !meshNode?.ssh) return null;
+  return { addr: meshNode.ssh, host: mesh.serverName(MESH.target), command: mesh.sshCommand(meshNode.ssh) };
+});
 // The page's language (web/i18n.ts, at start and on every change): the menus and dialogs follow it.
 ipcMain.on('app:lang', (e, lang) => {
   if (!fromTaskdesk(e)) return;
@@ -848,6 +853,7 @@ function ensureMesh() {
         target: MESH.target,
         state: mesh.stateDir(app.getPath('userData'), MESH.control),
         port,
+        sshListen: '127.0.0.1:0',
         log: (l) => console.log('[mesh]', l),
       });
       node.child.on('exit', (code) => {
@@ -858,7 +864,7 @@ function ensureMesh() {
       // Up only after the quit began: it ends with the app.
       if (quitting()) return void node.stop();
       meshNode = node;
-      console.log(`[mesh] up: ${mesh.serverName(MESH.target)} as ${node.ip || '?'} on ${node.listen}`);
+      console.log(`[mesh] up: ${mesh.serverName(MESH.target)} as ${node.ip || '?'} on ${node.listen}${node.ssh ? ` (ssh ${node.ssh})` : ''}`);
       if (MAC) mesh.writeLive(MESH_LIVE, { url: URL, secret: node.secret });
       if (!meshHooked) {
         meshHooked = true;
