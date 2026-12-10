@@ -21,6 +21,8 @@ export type PublishedPage = { key: string; title: string; at: number; url: strin
 
 /** One of my devices on the Taskdesk network (server/mesh.ts). */
 export type MeshDevice = { id: string; name: string; ip: string | null; online: boolean; lastSeen: string | null };
+/** A network-only share link for a local port on the server (server/meshshare.ts, #1240). */
+export type MeshShare = { id: string; port: number; label: string; owner: string; people: string[]; task?: string; createdAt: number; path: string; link: string };
 
 export type Status = 'working' | 'input' | 'archived';
 export type Pending = 'ask' | 'done' | 'reply' | 'stopped' | 'error' | 'limit' | null;
@@ -1004,6 +1006,9 @@ const rawApi = {
   mesh: () => call<{ on: boolean; control: string | null; devices: MeshDevice[] }>('GET', '/api/mesh'),
   meshJoin: (kind: 'desktop' | 'phone') => call<{ code: string; control: string; target: string; expires: string }>('POST', '/api/mesh/join', { kind }),
   meshRemove: (id: string) => call<{ ok: boolean }>('DELETE', `/api/mesh/devices/${encodeURIComponent(id)}`),
+  meshShares: () => call<{ shares: MeshShare[] }>('GET', '/api/mesh/shares'),
+  createMeshShare: (body: { port: number; label?: string; people?: string[] }) => call<{ share: MeshShare; path: string; link: string }>('POST', '/api/mesh/shares', body),
+  deleteMeshShare: (id: string) => call<{ ok: boolean }>('DELETE', `/api/mesh/shares/${encodeURIComponent(id)}`),
   // Published pages (server/publish.ts, like Conductor's Publish): a widget page made public by the person's click.
   published: (taskId: string) => call<{ available: boolean; pages: PublishedPage[] }>('GET', `/api/tasks/${taskId}/published`),
   publish: (taskId: string, event: string) => call<PublishedPage & { version: number; added: boolean }>('POST', `/api/tasks/${taskId}/publish`, { event }),

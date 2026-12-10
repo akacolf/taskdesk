@@ -44,6 +44,7 @@ import { getPerson, isMultiplayer, listPeople, personByLogin } from './people.ts
 import { asPerson } from './settings.ts';
 import { MCP_TOKEN_HEADER, can, canAttachTerminal, isAdmin, mcpAllowed, visibleTo } from './authz.ts';
 import { PREVIEW_PREFIX, servePreview } from './preview.ts';
+import { SHARE_PREFIX, canAccessShare, getShare, parseSharePath, proxyShare } from './meshshare.ts';
 import { DEMO, DIST, Router, allowedHost, allowedOrigin, json, markSocketConn, readBody, requestHost, requestUrl, viaSocket } from './routes/router.ts';
 import { serveMedia, sendMedia } from './routes/media.ts';
 import { MAIL_IMG, serveMailImage } from './mailimg.ts';
@@ -255,6 +256,26 @@ const onRequest: http.RequestListener = (req, res) => {
   }
   if (url.pathname === '/media') {
     serveMedia(ctx, req, res, url);
+    return;
+  }
+  if (url.pathname.startsWith(SHARE_PREFIX)) {
+    // Network-only share links (meshshare.ts, #1240): served only over Taskdesk's authenticated surface to the
+    // link's owner or named people on this server; never exposed publicly.
+    if (!allowedHost(req)) {
+      res.writeHead(403).end();
+      return;
+    }
+    const parsed = parseSharePath(url.pathname);
+    const share = parsed ? getShare(parsed.id) : undefined;
+    if (!parsed || !share) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Share link not found.');
+      return;
+    }
+    if (!canAccessShare(share, ctx.person, isMultiplayer())) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }).end('Forbidden');
+      return;
+    }
+    proxyShare(req, res, share, parsed.rest, url.search);
     return;
   }
   if (url.pathname.startsWith(PREVIEW_PREFIX)) {

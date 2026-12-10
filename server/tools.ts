@@ -11,6 +11,7 @@ import { activity } from './activity.ts';
 import { noteToolCall } from './toolcalls.ts';
 import { getPlace, isMacPlace, isRemote, listPlaces } from './places.ts';
 import { fileTarget, previewUrlFor } from './preview.ts';
+import { createShare, deleteShare, shareDeepLink, sharePath } from './meshshare.ts';
 import { getProvider } from './providers.ts';
 import type http from 'node:http';
 import { Readable } from 'node:stream';
@@ -837,6 +838,37 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
         if ((args.action === 'open_artifact' || args.action === 'open_browser') && args.url && !ownSettings && target && (!multi || target.owner === owner)) pageRow(target.id, args.url, args.label ?? '', args.action === 'open_browser' ? 'browser' : 'preview');
         broadcast({ type: 'ui', ...args, taskId: args.taskId ?? taskId, from: taskId, ...(multi && owner ? { person: owner } : {}) });
         return text(`Sent to the Taskdesk window. It acts only while ${n} has this task open; otherwise ${n} sees a short notice and nothing moves.`);
+      },
+    ),
+    def(
+      'share_port',
+      `Publish a local TCP port running on this server (e.g. a dev server on 5173 or a dashboard) as a network-only share link (/s/<id>/ and taskdesk://share/<id>) that only devices on this server's network can open. Scoped to ${n} by default, or also to named people on this server (\`people\`). Use \`action: "stop"\` with \`id\` when done.`,
+      {
+        action: z.enum(['share', 'stop']).optional().describe('"share" (default) publishes a port; "stop" ends an existing share link by id'),
+        port: z.number().int().min(1024).max(65535).optional().describe('Local port on 127.0.0.1 to publish (required for action "share")'),
+        label: z.string().optional().describe('Short label shown in Settings › Places › Taskdesk network'),
+        people: z.array(z.string()).optional().describe('Additional person ids on this server who may open the link (empty = owner only)'),
+        id: z.string().optional().describe('Share link id (required for action "stop")'),
+      },
+      async (args) => {
+        const t = getTask(taskId);
+        const owner = t?.owner ?? '';
+        const multi = isMultiplayer();
+        if (args.action === 'stop') {
+          if (!args.id) return text('Pass id to stop a share link.', true);
+          const out = deleteShare(args.id, owner, multi, false);
+          if (out === 'not_found') return text('No such share link.', true);
+          if (out === 'forbidden') return text('Only the owner can stop this share link.', true);
+          return text(`Stopped share link ${args.id}.`);
+        }
+        if (!args.port) return text('Pass port (1024–65535) to share.', true);
+        try {
+          const blocked = [Number(process.env.TASKDESK_PORT || 5270), Number(process.env.TASKDESK_MOBILE_PORT || 5272)].filter((p) => Number.isInteger(p) && p > 0);
+          const share = createShare({ port: args.port, label: args.label, owner, people: args.people, task: taskId, blockedPorts: blocked });
+          return text(`Shared port ${share.port} (${share.label}) on the network: ${sharePath(share.id)} (${shareDeepLink(share.id)}). Scope: ${share.people.length ? `${owner || 'owner'} + ${share.people.join(', ')}` : 'owner only'}. Stop with share_port action "stop" id "${share.id}".`);
+        } catch (e) {
+          return text((e as Error).message, true);
+        }
       },
     ),
     ...vaultTools(taskId, n),

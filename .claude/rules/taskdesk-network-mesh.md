@@ -6,6 +6,8 @@ paths:
   - "deploy/taskdesk-mesh.service"
   - "server/identity.ts"
   - "server/mesh.ts"
+  - "server/meshshare.ts"
+  - "server/meshshare.test.ts"
   - "server/routes/mesh.ts"
   - "web/Network.tsx"
   - "ios/Taskdesk/DevicesView.swift"

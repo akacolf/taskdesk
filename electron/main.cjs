@@ -1827,6 +1827,17 @@ async function openProtocol(url) {
       return void openSetup(null, { error: String(err?.message || err) });
     }
   }
+  // taskdesk://share/<id>: open a network-only share link (/s/<id>/) through this app's proxy (#1240).
+  const shareMatch = /^taskdesk:\/\/share\/([a-f0-9]{12,32})\/?$/i.exec(url.trim());
+  if (shareMatch && URL) {
+    const shareWin = new BrowserWindow({
+      width: 1120,
+      height: 780,
+      webPreferences: { contextIsolation: true, nodeIntegration: false },
+    });
+    void shareWin.loadURL(`${URL.replace(/\/$/, '')}/s/${shareMatch[1]}/`);
+    return;
+  }
   if (!mesh.looksLikeJoin(url)) return;
   // A link can come from anywhere (a web page, a mail): switching the app's server needs the person's own yes.
   if (await confirmJoin(url)) void joinServer(url);

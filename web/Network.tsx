@@ -7,7 +7,7 @@
 import { keyAway } from "./surface.tsx";
 import { useCallback, useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { api, type MeshDevice } from "./api.ts";
+import { api, type MeshDevice, type MeshShare } from "./api.ts";
 import { SetGroup, SetRow, SetTitle } from "./Settings.tsx";
 import { isTyping } from "./typing.ts";
 import { Button, Notice } from "./ui.tsx";
@@ -22,6 +22,7 @@ const desktopMeshSsh = () => (window as Window & { taskdeskApp?: { meshSsh?: () 
 export function NetworkPage({ flash }: { flash: (text: string) => void }) {
   const tr = useT();
   const [devices, setDevices] = useState<MeshDevice[] | null>(null);
+  const [shares, setShares] = useState<MeshShare[] | null>(null);
   const [join, setJoin] = useState<Join | null>(null);
   const [ssh, setSsh] = useState<MeshSsh | null>(null);
   const [error, setError] = useState("");
@@ -31,6 +32,10 @@ export function NetworkPage({ flash }: { flash: (text: string) => void }) {
       .mesh()
       .then((r) => setDevices(r.devices))
       .catch((e) => setError((e as Error).message));
+    api
+      .meshShares()
+      .then((r) => setShares(r.shares))
+      .catch(() => {});
   }, []);
   useEffect(load, [load]);
 
@@ -82,6 +87,21 @@ export function NetworkPage({ flash }: { flash: (text: string) => void }) {
     } catch (e) {
       setError((e as Error).message);
     }
+  };
+
+  const stopShare = async (s: MeshShare) => {
+    try {
+      await api.deleteMeshShare(s.id);
+      flash(tr("Stopped sharing {label}", { label: s.label }));
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const copyShare = async (s: MeshShare) => {
+    await navigator.clipboard.writeText(s.link);
+    flash(tr("Link copied"));
   };
 
   const copy = async () => {
@@ -156,6 +176,28 @@ export function NetworkPage({ flash }: { flash: (text: string) => void }) {
           </div>
         </SetGroup>
       )}
+      <SetGroup title={tr("Shared links")} tip={tr("Local ports shared only on this server's network. They do not work outside the network.")}>
+        {shares === null && <span className="skel-line w40" />}
+        {shares?.length === 0 && <div className="mrow set-row muted">{tr("No shared links open.")}</div>}
+        {shares?.map((s) => (
+          <SetRow
+            key={s.id}
+            label={<>{s.label}</>}
+            sub={s.people.length ? tr("Port {port} · {people}", { port: s.port, people: s.people.join(", ") }) : tr("Port {port} · Only you", { port: s.port })}
+            tip={s.link}
+          >
+            <a className="btn sm" href={s.path} target="_blank" rel="noreferrer">
+              {tr("Open")}
+            </a>
+            <button type="button" className="btn sm ghost" onClick={() => void copyShare(s)}>
+              {tr("Copy link")}
+            </button>
+            <button type="button" className="btn sm ghost" onClick={() => void stopShare(s)}>
+              {tr("Stop")}
+            </button>
+          </SetRow>
+        ))}
+      </SetGroup>
     </>
   );
 }
