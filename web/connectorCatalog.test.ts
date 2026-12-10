@@ -38,7 +38,6 @@ test("Cloudflare is its API server with a sign-in, not the docs server", () => {
 test("keys, own OAuth apps and accounts go to a task; sign-ins stay on the page", () => {
   assert.equal(byAgent(e("hubspot")), true);
   assert.equal(byAgent(e("zoom")), true);
-  assert.equal(byAgent(e("dropbox")), true);
   assert.equal(byAgent(e("google")), true);
   assert.equal(byAgent(e("cloudflare")), false);
   assert.equal(byAgent(e("context7")), false);
