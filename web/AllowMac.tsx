@@ -65,7 +65,7 @@ export function AllowMac({ only }: { only?: 'computer' } = {}) {
 
   const ask = (kind: string) => void app()?.askPermission?.(kind).then(load);
   const rows: Row[] = [
-    { key: 'ax', label: tr('Accessibility'), why: tr('Taskdesk pastes dictated text into other apps and puts Chrome next to its window.'), on: own?.accessibility ?? null, act: () => ask('accessibility') },
+    { key: 'ax', label: tr('Accessibility'), why: tr('Taskdesk pastes dictated text into other apps.'), on: own?.accessibility ?? null, act: () => ask('accessibility') },
     { key: 'im', label: tr('Input Monitoring'), why: tr('Taskdesk sees the fn key, so you can hold it and speak.'), on: own?.inputMonitoring ?? null, act: () => ask('inputMonitoring') },
     { key: 'mic', label: tr('Microphone'), why: tr('Dictation: your voice becomes text on this computer.'), on: own?.microphone ?? null, act: () => ask('microphone') },
     {

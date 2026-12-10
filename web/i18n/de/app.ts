@@ -551,7 +551,7 @@ export const DE_APP: Record<string, string> = {
   'Drag to resize · double-click resets · ← → when focused': 'Ziehen zum Ändern der Breite · Doppelklick setzt zurück · ← → mit Fokus',
   'More for {label}': 'Mehr für {label}',
   'Accessibility': 'Bedienungshilfen',
-  'Taskdesk pastes dictated text into other apps and puts Chrome next to its window.': 'Taskdesk fügt diktierten Text in andere Apps ein und stellt Chrome neben sein Fenster.',
+  'Taskdesk pastes dictated text into other apps.': 'Taskdesk fügt diktierten Text in andere Apps ein.',
   'Input Monitoring': 'Eingabeüberwachung',
   'Taskdesk sees the fn key, so you can hold it and speak.': 'Taskdesk erkennt die fn-Taste, damit du sie halten und sprechen kannst.',
   'Microphone': 'Mikrofon',

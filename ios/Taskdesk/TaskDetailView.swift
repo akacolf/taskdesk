@@ -714,7 +714,10 @@ struct TaskDetailView: View {
                 Text(now.text).font(.footnote).foregroundStyle(Palette.inkMuted).lineLimit(1)
                 if let step = now.stepText { Text("· \(step)").font(.caption).foregroundStyle(Palette.inkFaint).fixedSize() }
             } else {
-                Text(busy ? tr("Working…") : tr("Waiting for the orchestrator…")).font(.footnote).foregroundStyle(Palette.inkMuted)
+                // Between turns: a message no turn has picked up yet (a new task) is a turn starting; after the
+                // agent's own text it is the orchestrator deciding (web Chat.tsx `turnStarting`).
+                let starting = events.last(where: { ["user", "assistant", "ask", "done", "tool"].contains($0.kind) }).map { $0.kind == "user" } ?? true
+                Text(busy ? tr("Working…") : starting ? tr("Starting…") : tr("Waiting for the orchestrator…")).font(.footnote).foregroundStyle(Palette.inkMuted)
             }
             Spacer(minLength: 6)
             if task?.placeWait != nil, task?.busy != true {
@@ -1393,6 +1396,8 @@ struct TaskDetailView: View {
             error = nil
         } catch {
             if error is DecodingError { ErrorLog.add("Chat did not decode: \(error)") }
+            // A load the view itself ended (it closed) is no failure.
+            if error is CancellationError { return }
             self.error = error.localizedDescription
         }
     }
@@ -1843,7 +1848,7 @@ struct AskCard: View {
                             .padding(.leading, 10).overlay(alignment: .leading) { Rectangle().fill(Palette.line).frame(width: 2) }
                     }
                 } else {
-                    Text(tr("Answered in your message below")).font(.footnote).foregroundStyle(Palette.inkMuted)
+                    Text(tr("You replied below")).font(.footnote).foregroundStyle(Palette.inkMuted)
                 }
             }
             // Video, links and commands stay after the answer, as on the Mac; only the answer buttons go.

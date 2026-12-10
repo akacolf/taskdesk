@@ -86,7 +86,7 @@ export function popupFor(mark: string | null, name: string, now = Date.now()): b
 
 /**
  * A small window for a sign-in, opened right at the click (browsers block one opened after a wait); the address
- * follows once the server has it. Null in the desktop app (it opens other sites in Chrome) or when blocked: then the
+ * follows once the server has it. Null in the desktop app (it opens other sites in the default browser) or when blocked: then the
  * sign-in takes the whole page, as before.
  */
 function openSignInWindow(): Window | null {

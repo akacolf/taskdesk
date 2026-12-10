@@ -28,7 +28,7 @@ import { isOwnVault } from '../pwstore.ts';
 import { slugOf } from '../sitelogins.ts';
 import { askOnMac, dismissAllOnMac, macTrusted } from '../loginsonmac.ts';
 import { setUpComputer, shareToPhone } from '../computerkey.ts';
-import { askItemsOnMac, macCanAnswer, macNoteOf, onMacNote, syncItemVaultsNow } from '../itemsonmac.ts';
+import { askItemsOnMac, forgetOnMac, macCanAnswer, macNoteOf, onMacNote, syncItemVaultsNow } from '../itemsonmac.ts';
 import { accountsOf, deny as denyVault, getGrant as getVaultGrant, grantsOf as vaultGrantsOf, onGrantChange as onVaultGrantChange } from '../vault.ts';
 import { denySms, getSms, onSmsChange, smsView } from '../smscode.ts';
 import { notifyVault } from '../push.ts';
@@ -115,7 +115,12 @@ export function register(router: Router) {
         console.log(`[logins] ${p || 'single'}: vault "${v.name}" set up (${v.tier}, ${v.index?.length ?? '?'} logins)`);
         return json(res, 200, { vault: { slug: v.slug, name: v.name, tier: v.tier, items: v.index?.length ?? null } });
       }
-      if (what === 'remove') return json(res, 200, { ok: removeVault(p, body.slug) });
+      if (what === 'remove') {
+        const ok = removeVault(p, body.slug, { keepOnComputer: body.keepOnComputer === true });
+        // The computer forgets its token for it now (or when it connects next).
+        if (ok && typeof body.slug === 'string') forgetOnMac(p, [body.slug]);
+        return json(res, 200, { ok });
+      }
       // An item vault's token for the iPhone (the setup on the Mac): sealed to the phone's key, never in the clear.
       if (what === 'phone-token') {
         const v = setPhoneToken(p, { name: body.name, account: body.account, sealed: body.sealed });

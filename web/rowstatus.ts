@@ -25,7 +25,9 @@ export type RowTask = {
 };
 
 export function rowKind(t: RowTask, view: string, needsYou: boolean): RowKind {
-  if (t.busy) return 'work';
+  // At work also between the agent's own turns (status working: a new task before its first turn, the orchestrator
+  // deciding after a stop) and while its turn waits for room: never a "Done" check before the task really stopped.
+  if (t.busy || t.placeWait || (t.status === 'working' && !needsYou)) return 'work';
   if (view === 'reminders') return 'later';
   if (view === 'workflows' && !needsYou) return 'flow';
   if (t.status === 'input' && t.pending === 'error') return 'bad';
@@ -33,7 +35,7 @@ export function rowKind(t: RowTask, view: string, needsYou: boolean): RowKind {
   if (t.status === 'input' && t.pending === 'done') return 'done';
   if (needsYou) return 'need';
   // A reply to read sits in Needs input until the person sends it back: their turn too.
-  if (view === 'input' && t.pending === 'reply' && !t.placeWait) return 'need';
+  if (view === 'input' && t.pending === 'reply') return 'need';
   return 'idle';
 }
 

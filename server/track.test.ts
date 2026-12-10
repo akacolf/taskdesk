@@ -9,6 +9,9 @@ test('the builds a release names', () => {
   assert.deepEqual(buildsOfNotes(NOTES), { ios: 2116, android: 182 });
   assert.deepEqual(buildsOfNotes('Beta of 0.3.3. iPhone build: -. Android: -. Desktop app: -.'), {});
   assert.deepEqual(buildsOfNotes(null), {});
+  // Since #1008 the versionName is package.json's ("Android: 0.3.4 (201)", release-lib buildsLine); "(build 201)" reads too.
+  assert.deepEqual(buildsOfNotes('Beta of 0.3.4. iPhone build: 2140. Android: 0.3.4 (201). Desktop app: desktop-v0.3.120.'), { ios: 2140, android: 201 });
+  assert.deepEqual(buildsOfNotes('Beta of 0.3.4. iPhone build: 2140. Android: 0.3.4 (build 201). Desktop app: desktop-v0.3.120.'), { ios: 2140, android: 201 });
 });
 
 test('channel builds: stable is the newest release, beta the newest beta or release', () => {

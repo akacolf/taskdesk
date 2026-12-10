@@ -109,7 +109,9 @@ const lastWords = (j: WorkflowJob, tr: Tr) => {
  */
 export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: Task[]; flash: (m: string) => void; onNew: () => void }) {
   const tr = useT();
-  const rank = (t: Task, j: WorkflowJob) => (t.busy ? 0 : t.status === "input" ? 1 : j.paused ? 3 : 2);
+  // Running also between its own turns (the orchestrator deciding after a run), never shown as idle meanwhile.
+  const running = (t: Task) => t.busy || (t.status === "working" && !needsYou(t));
+  const rank = (t: Task, j: WorkflowJob) => (running(t) ? 0 : needsYou(t) ? 1 : j.paused ? 3 : 2);
   const rows: JobRow[] = tasks
     .flatMap((t) => (t.workflow?.jobs ?? []).map((j) => ({ t, j })))
     .sort((a, b) => rank(a.t, a.j) - rank(b.t, b.j) || a.j.nextRunAt - b.j.nextRunAt);
@@ -194,7 +196,7 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
                   <span className="tp-text">
                     <span className="tp-title">{name}</span>
                     <span className="tp-meta">
-                      {t.busy ? <Badge tone="ok" size="sm">{tr("Running")}</Badge> : t.status === "input" ? <Badge tone="now" size="sm">{tr("Needs you")}</Badge> : j.paused ? <Badge tone="bad" size="sm">{tr("Paused")}</Badge> : null}
+                      {running(t) ? <Badge tone="ok" size="sm">{tr("Running")}</Badge> : needsYou(t) ? <Badge tone="now" size="sm">{tr("Needs you")}</Badge> : j.paused ? <Badge tone="bad" size="sm">{tr("Paused")}</Badge> : null}
                       <span className="sch-when">{cronWords(j.cron, tr)}</span>
                       {taskName !== name && <span className="tp-where">{taskName}</span>}
                       {who && <span>{who}</span>}

@@ -25,5 +25,10 @@ export function slackForView(v: SlackView, sign: (address: string) => string): S
     const files = m.files.map((f) => (f.image && !/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(f.image) ? { ...f, image: undefined } : f));
     return { ...rest, ...(i ? { icon: i } : {}), files };
   });
-  return { ...v, people, emoji, messages };
+  const members = v.members?.map((m) => {
+    const { avatar, ...rest } = m;
+    const a = img(avatar);
+    return a ? { ...rest, avatar: a } : rest;
+  });
+  return { ...v, people, emoji, messages, ...(members ? { members } : {}) };
 }

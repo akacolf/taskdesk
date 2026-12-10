@@ -90,6 +90,7 @@ cat > "$PLIST" <<PL
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array><string>$NODE</string><string>$ROOT/server/index.ts</string></array>
+  <key>AssociatedBundleIdentifiers</key><array><string>dev.taskdesk.app</string></array>
   <key>WorkingDirectory</key><string>$ROOT</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

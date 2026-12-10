@@ -13,6 +13,8 @@ export type InboxMessage = {
   id: string;
   from: string;
   fromMe?: boolean;
+  /** Mail: the sender's address (New mail's recipients come from the people the person mailed with). */
+  addr?: string;
   /** ms */
   at: number;
   text: string;

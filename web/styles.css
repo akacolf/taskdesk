@@ -898,7 +898,7 @@ button.media-tile:focus-visible { outline: 2px solid var(--ink); outline-offset:
 /* AI models and providers (⇧A) */
 .acct-section { padding: 6px 2px 0; font-size: var(--fs-2xs); font-weight: 600; color: var(--ink-faint); }
 /* Models page (⇧A on a shared server, ModelsPage.tsx): one quiet list; details sit in each row's ⋯ menu. */
-.models-page { gap: 14px; }
+.models-page { gap: 14px; container-type: inline-size; container-name: mpage; }
 .mpage-head { display: flex; align-items: center; gap: 8px; }
 .mrow-fill { flex: 1; }
 /* "What ran" in Your computer (⇧D): folded by default, the head opens it (W). */
@@ -936,7 +936,7 @@ button.media-tile:focus-visible { outline: 2px solid var(--ink); outline-offset:
 .rowact:disabled { opacity: .3; cursor: default; }
 .rowact.danger:hover:not(:disabled), .rowact.armed { color: var(--danger); }
 .rowact.armed { border-color: var(--danger); }
-.mpicker { position: absolute; top: calc(100% + 4px); right: 0; z-index: 40; width: 360px; }
+.mpicker { position: absolute; top: calc(100% + 4px); left: 0; z-index: 40; width: min(360px, calc(100vw - 16px)); }
 .models-select { display: inline-flex; align-items: center; gap: 6px; height: var(--control-h-sm); padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: var(--surface-hover); box-shadow: 0 0 0 1px var(--line); font-size: var(--fs-sm); }
 .models-select:hover { background: var(--surface-strong); }
 .models-edit { display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-xs); color: var(--ink-muted); }

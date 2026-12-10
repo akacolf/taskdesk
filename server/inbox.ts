@@ -246,6 +246,7 @@ function cleanMessage(m: Record<string, unknown>, i: number): InboxMessage | nul
     at,
     text,
     to: str(m.to, 400),
+    addr: typeof m.addr === 'string' && m.addr.includes('@') ? str(m.addr, 200) : undefined,
     reply: str(m.reply, 200),
     url: str(m.url, 1000),
     files: Array.isArray(m.files) ? m.files.filter((f): f is string => typeof f === 'string').slice(0, 20) : undefined,

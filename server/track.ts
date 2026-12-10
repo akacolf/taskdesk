@@ -7,7 +7,7 @@
 // on the server's track, and what to do when it can not.
 //
 // Which channel a phone build belongs to is read from the releases: the notes of every promotion end with
-// "iPhone build: <n>. Android: <versionName> (<versionCode>)." (scripts/promote.mjs). The newest stable release
+// "iPhone build: <n>. Android: <versionName> (<versionCode>)." (scripts/release-lib.mjs buildsLine, a form older servers read too). The newest stable release
 // and the newest beta (or release) give the build numbers; a build above both is on edge.
 import { STAR_REPO } from './githubstar.ts';
 import type { Channel } from './serverupdate.ts';
@@ -46,13 +46,16 @@ export const INVITE_DISCUSSIONS = 'https://github.com/taskdeskdev/taskdesk/discu
 
 const NAMES: Record<Channel, string> = { stable: 'Stable', beta: 'Beta', edge: 'Edge' };
 
-/** The phone builds a release's notes name ("iPhone build: 2116. Android: 1.0.182 (182)."), as far as they are there. */
+/**
+ * The phone builds a release's notes name ("iPhone build: 2120. Android: 0.3.3 (195)."; older releases
+ * "Android: 1.0.182 (182)."; "(build 195)" is read too), as far as they are there.
+ */
 export function buildsOfNotes(notes: string | null | undefined): PhoneBuilds {
   const out: PhoneBuilds = {};
   const text = notes ?? '';
   const ios = /iPhone build:\s*(\d+)/i.exec(text);
   if (ios) out.ios = Number(ios[1]);
-  const android = /Android:\s*[\d.]+\s*\((\d+)\)/i.exec(text);
+  const android = /Android:\s*[\d.?]+\s*\((?:build\s+)?(\d+)\)/i.exec(text);
   if (android) out.android = Number(android[1]);
   return out;
 }

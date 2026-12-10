@@ -150,9 +150,7 @@
     "button-raw": 1
   },
   "web/ModelsPage.tsx": {
-    "btn-class": 1,
-    "button-raw": 1,
-    "part-class": 2
+    "button-raw": 1
   },
   "web/Network.tsx": {
     "btn-class": 4
@@ -191,6 +189,9 @@
     "btn-class": 4,
     "button-raw": 1,
     "dialog-raw": 1
+  },
+  "web/ProviderCard.tsx": {
+    "button-raw": 1
   },
   "web/Repeat.tsx": {
     "btn-class": 1,
@@ -343,8 +344,7 @@
     "selector-dup": 6
   },
   "web/dialogs.tsx": {
-    "button-raw": 6,
-    "part-class": 1
+    "button-raw": 2
   },
   "web/jobs.tsx": {
     "button-raw": 2

@@ -137,7 +137,7 @@ export const SETUP_ITEMS: SetupItem[] = [
     id: 'desktop',
     title: 'Desktop app',
     optional: true,
-    about: 'The Taskdesk desktop app for Mac, Windows and Linux: its own window, keys and Chrome next to it. Recommended over the browser tab.',
+    about: 'The Taskdesk desktop app for Mac, Windows and Linux: its own window and keys. Recommended over the browser tab.',
     manual: {
       label: 'Show steps',
       steps: [
@@ -369,10 +369,12 @@ export const SERVER_FIRST: ItemId[] = ['model', 'github', 'security', 'logins', 
 
 export const itemsFor = (platform: Platform, list: SetupItem[] = SETUP_ITEMS) => {
   const here = list.filter((i) => !i.only || i.only === platform).map(({ server, ...i }): SetupItem => (server && platform === 'server' ? { ...i, ...server } : i));
-  return platform === 'server' ? orderServer(here) : here;
+  // A computer's list follows the setup session's order too (the model from the tour first), so the checklist beside
+  // the session ticks from the top down.
+  return orderBy(here, platform === 'server' ? SERVER_FIRST : ['model', ...COMPUTER_FIRST]);
 };
-const orderServer = (here: SetupItem[]) => {
-  const rank = (i: SetupItem) => (SERVER_FIRST.includes(i.id) ? SERVER_FIRST.indexOf(i.id) : SERVER_FIRST.length);
+const orderBy = (here: SetupItem[], first: ItemId[]) => {
+  const rank = (i: SetupItem) => (first.includes(i.id) ? first.indexOf(i.id) : first.length);
   return here.map((i, n) => ({ i, n })).sort((a, b) => rank(a.i) - rank(b.i) || a.n - b.n).map((x) => x.i);
 };
 /** Not asked in the setup session (they stay on the checklist and in its "Set up the rest later" step): a notification

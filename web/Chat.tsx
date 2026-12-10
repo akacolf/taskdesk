@@ -612,7 +612,7 @@ export function LinkChips({ links: all }: { links: Link[] }) {
   // Artifacts get their own card above.
   const links = all.filter((l) => !isArtifact(l.url));
   if (!links.length) return null;
-  // Server mode: a click asks where to open the link (the server browser or Chrome on this device), unless the
+  // Server mode: a click asks where to open the link (the server browser or the browser on this device), unless the
   // person told it to remember. ⌥-click or a right click always asks.
   if (isServerMode()) return <ChoiceChips links={links} />;
   return (
@@ -810,7 +810,7 @@ function AnsweredWith({ ev, answer }: { ev: Ev<"ask">; answer?: CardAnswer }) {
       </div>
     );
   // A written answer stays a message of its own, right below the card.
-  return <div className="fold-answer muted">{tr("Answered in your message below")}</div>;
+  return <div className="fold-answer muted">{tr("You replied below")}</div>;
 }
 
 /** A question card that is no longer open (answered or closed): it stays in the chat, folded to the question and what
@@ -2107,6 +2107,13 @@ export function Chat(props: {
     [events, live],
   );
 
+  // Between turns (status working, not busy): a message no turn has picked up yet (a new task, a reply while the
+  // placement decides) is a turn starting; after the agent's own text it is the orchestrator deciding.
+  const turnStarting = useMemo(() => {
+    const last = [...(events ?? [])].reverse().find((e) => !e.hidden && (e.kind === "user" || e.kind === "assistant" || e.kind === "ask" || e.kind === "done" || e.kind === "tool"));
+    return !last || last.kind === "user";
+  }, [events]);
+
   // The turn answers an "Explain" click: the open card stays below, the label says what runs.
   const explaining = useMemo(() => {
     const last = [...(events ?? [])].reverse().find((e): e is Ev<"user"> => e.kind === "user" && e.by !== "system");
@@ -2271,7 +2278,7 @@ export function Chat(props: {
         )}
         {!task.busy && task.status === "working" && (
           <div className="working">
-            <span className="muted">{task.placeWait ? tr("Waiting for room…") : tr("Waiting for the orchestrator…")}</span>
+            <span className="muted">{task.placeWait ? tr("Waiting for room…") : turnStarting ? tr("Starting…") : tr("Waiting for the orchestrator…")}</span>
           </div>
         )}
     </>

@@ -94,7 +94,9 @@ export type MacVaults = { slugs: string[]; at: number };
 export type MacPairing = { phoneKey: string; loginsKey: string | null; host: string; at: number };
 /** `paused`: vault slug → until when 1Password limits its reads (a rate limit the iPhone or the Mac hit): no device is
  *  asked to read it before then, the agent is told at once (vaulterrors.ts). */
-type PersonCfg = { key?: PhoneKey; mac?: MacKey; paired?: MacPairing; vaults: VaultCfg[]; minutes?: number; macVaults?: MacVaults; paused?: Record<string, number> };
+/** `removed`: 1Password vault slug → when the person removed it (Settings › Passwords). The computer forgets its token
+ *  for it (items-forget) and its lists no longer bring the vault back, unless it was set up there again since. */
+type PersonCfg = { key?: PhoneKey; mac?: MacKey; paired?: MacPairing; vaults: VaultCfg[]; minutes?: number; macVaults?: MacVaults; paused?: Record<string, number>; removed?: Record<string, number> };
 
 export type Fill = { at: number; item: string; site: string; kind: 'login' | 'otp' | 'card'; status: 'ok' | 'refused' | 'error'; detail?: string };
 export type LoginGrant = {
@@ -458,6 +460,8 @@ export function putVault(person: string, input: { /** Taskdesk's own vaults (pws
   const slug = input.slug !== undefined && input.manager === 'taskdesk' ? input.slug : slugOf(name);
   if (!SLUG.test(slug)) throw new Error('Bad vault name.');
   const c = cfgOf(person);
+  // Set up again by the person: no longer removed.
+  if (c.removed?.[slug] !== undefined) delete c.removed[slug];
   const had = c.vaults.find((x) => x.slug === slug);
   if (had && had.tier !== tier) throw new Error(`${had.name} is ${had.tier === 'free' ? 'free' : 'on request'} now. To change its tier, remove it first (POST /api/site-logins/remove), then set it up again.`);
   if (input.manager !== undefined && !isManagerId(input.manager)) throw new Error('Unknown password manager.');
@@ -565,11 +569,13 @@ export function syncItemVaults(person: string, input: unknown): { vaults: number
   const list = Array.isArray(input) ? input.slice(0, 20) : [];
   for (const raw of list) {
     // `name`: the vault as the Mac set it up (its id, the slug); `title`: its name in 1Password now (renamed there).
-    const r = raw as { name?: unknown; title?: unknown; account?: unknown; index?: unknown; cards?: unknown };
+    const r = raw as { name?: unknown; title?: unknown; account?: unknown; addedAt?: unknown; index?: unknown; cards?: unknown };
     const name = String(r.name ?? '').trim();
     const slug = slugOf(name);
     if (!name || name.length > 100 || !SLUG.test(slug)) continue;
     let v = c.vaults.find((x) => x.slug === slug);
+    // Removed by the person: the computer's list does not bring it back (it forgets the token, items-forget).
+    if (!v && stillRemoved(c, slug, r.addedAt)) continue;
     if (v && v.tier !== 'item') continue; // a free or token vault of the same name stays as it is
     if (!v && ownVaultFile(person, slug)) continue; // a Taskdesk vault (pwstore.ts) has that name: it stays the one agents change
     if (!v) {
@@ -594,11 +600,14 @@ export function syncItemVaults(person: string, input: unknown): { vaults: number
  *  (items-share: companion mode, the Mac seals its own tokens to the phone key the iPhone signed) or from the iPhone's
  *  own setup (no Mac). With it the iPhone reads, changes and lists the vault itself, also while the Mac is offline.
  *  An item vault is made if nobody listed it yet; a free vault must exist (its read-only token is the server's). */
-export function setPhoneToken(person: string, input: { name: unknown; account: unknown; sealed: unknown }): VaultCfg {
+export function setPhoneToken(person: string, input: { name: unknown; account: unknown; sealed: unknown; addedAt?: unknown }, fromComputer = false): VaultCfg {
   const c = cfgOf(person);
   const name = String(input.name ?? '').trim();
   const slug = slugOf(name);
   if (!name || name.length > 100 || !SLUG.test(slug)) throw new Error('A vault name is needed.');
+  // The computer's own share (items-share) of a vault the person removed: refused. A setup (the person) adds it again.
+  if (fromComputer && !c.vaults.some((x) => x.slug === slug) && stillRemoved(c, slug, input.addedAt)) throw new Error(`${name} was removed in Settings › Passwords.`);
+  if (!fromComputer && c.removed?.[slug] !== undefined) delete c.removed[slug];
   if (!c.key) throw new Error('No phone key yet: on the phone, Settings → Protected → Website logins → Set up.');
   if (!isSealed(input.sealed, c.key.publicKey)) throw new Error('The sealed token does not fit the phone key the server has.');
   let v = c.vaults.find((x) => x.slug === slug);
@@ -638,14 +647,35 @@ export function phoneNeeds(person: string): string[] {
   return c.vaults.filter((v) => (v.tier === 'item' || v.tier === 'free') && !isSealed(v.sealed, c.key!.publicKey)).map((v) => v.slug);
 }
 
-export function removeVault(person: string, slug: unknown): boolean {
+/** Removes a vault. A 1Password vault (item or free) is also marked removed, so the computer forgets its token there
+ *  and its next list does not add it back (itemsonmac.ts sends items-forget). `keepOnComputer`: the setup script
+ *  replaces a vault of the same name and keeps the computer's token. */
+export function removeVault(person: string, slug: unknown, opts: { keepOnComputer?: boolean; now?: number } = {}): boolean {
   const c = load().people[person];
   if (!c || typeof slug !== 'string') return false;
-  const had = c.vaults.some((v) => v.slug === slug);
-  c.vaults = c.vaults.filter((v) => v.slug !== slug);
+  const v = c.vaults.find((x) => x.slug === slug);
+  c.vaults = c.vaults.filter((x) => x.slug !== slug);
+  if (v && !opts.keepOnComputer && (v.tier === 'item' || v.tier === 'free') && (v.manager ?? 'onepassword') === 'onepassword') {
+    c.removed = { ...c.removed, [slug]: opts.now ?? Date.now() };
+  }
   deleteLoginToken(person, slug);
   save();
-  return had;
+  return !!v;
+}
+
+/** The 1Password vaults the person removed, by slug, with when: the computer forgets its tokens for these. */
+export const removedVaults = (person: string): Record<string, number> => ({ ...load().people[person]?.removed });
+
+/** Whether a computer's vault was removed by the person after it was set up there (`addedAt`, the computer's own
+ *  time; missing on computers from before: then it is older). A newer setup ends the mark. */
+function stillRemoved(c: PersonCfg, slug: string, addedAt: unknown): boolean {
+  const at = c.removed?.[slug];
+  if (at === undefined) return false;
+  if (typeof addedAt === 'number' && addedAt > at) {
+    delete c.removed![slug];
+    return false;
+  }
+  return true;
 }
 
 // ---------- grants ----------

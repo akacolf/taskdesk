@@ -49,6 +49,12 @@ suspend fun loadServer(api: Api, build: Long = 0): ServerState {
     return ServerState(v, u, t)
 }
 
+/** This app's version as every app shows it, "0.3.3 (build 195)": versionName (package.json's) and versionCode. */
+fun appVersionLabel(context: android.content.Context): String? = runCatching {
+    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+    ServerInfo.appVersion(info.versionName, appBuild(context).takeIf { it > 0 }?.toString())
+}.getOrNull()
+
 /** This app's versionCode, the build the server compares with its channels (server/track.ts). */
 fun appBuild(context: android.content.Context): Long = runCatching {
     val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -124,7 +130,8 @@ fun ServerPage(api: Api, pairing: Pairing, me: Me?, offline: Boolean, onDisconne
         val v = s?.update?.version ?: s?.version
         if (v?.commit != null) {
             item { Head(tr("Version")) }
-            item { InfoRow(tr("Running"), v.commit.take(7) + (v.at?.let { " · " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it.toLong())) } ?: "")) }
+            item { InfoRow(tr("Running"), (ServerInfo.serverVersion(v.version, v.commit) ?: v.commit.take(7)) + (v.at?.let { " · " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it.toLong())) } ?: "")) }
+            appVersionLabel(context)?.let { a -> item { InfoRow(tr("This app"), a) } }
             item { InfoRow(tr("Channel"), ServerInfo.channelName(s?.update?.channel ?: v.channel)) }
             item { InfoRow(tr("Newest"), ServerInfo.behindLabel(v.behind?.commits) ?: tr("Up to date")) }
             v.behind?.takeIf { it.commits > 0 }?.latest?.let { l -> item { SetFoot(tr("Compared with the newest Taskdesk of its channel on GitHub ({version}).", "version" to l)) } }

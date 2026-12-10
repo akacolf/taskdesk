@@ -8,7 +8,10 @@ settings:
     DEVELOPMENT_TEAM: ${TASKDESK_TEAM}
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.0"
+    # The version name (CFBundleShortVersionString): package.json's version, on every platform the same (docs/RELEASING.md,
+    # "Version names"). Kept equal to package.json (release-lib.test.mjs; promote.mjs raises both); testflight.yml sets it
+    # from package.json too. The build number (CURRENT_PROJECT_VERSION) is the counter.
+    MARKETING_VERSION: "0.4.0"
     CURRENT_PROJECT_VERSION: "1"
     # Defaults for a plain `xcodegen generate` without the TASKDESK_* variables: xcodegen leaves an unset ${VAR} as is and
     # Xcode resolves it from these. Without a bundle id the app's Info.plist has no CFBundleIdentifier and Xcode's
@@ -80,7 +83,8 @@ targets:
         TDPushKeychainGroup: $(AppIdentifierPrefix)$(TASKDESK_PUSH_GROUP)  # PushSeal.swift: the sealing key, shared with TaskdeskNotify
         TDPasswordsKeychainGroup: $(AppIdentifierPrefix)$(TASKDESK_PW_GROUP)  # PasswordShared.swift, shared with TaskdeskAutoFill
         TDShareGroup: $(TASKDESK_SHARE_GROUP)  # ShareInbox.swift: the App Group shared with TaskdeskShare
-        UIBackgroundModes: [remote-notification]  # silent pushes: a task no longer waits, its notification goes (push.ts retractTask)
+        UIBackgroundModes: [remote-notification, fetch]  # silent pushes (push.ts retractTask) and notifications wake the app to load the list; fetch: BackgroundRefresh
+        BGTaskSchedulerPermittedIdentifiers: [dev.taskdesk.refresh]  # BackgroundRefresh.id (TaskdeskApp.swift)
         ITSAppUsesNonExemptEncryption: false  # only HTTPS/TLS: TestFlight then asks no export-compliance question per build
   TaskdeskNotify:
     # Notification service extension: opens notifications that came sealed through the Taskdesk push relay
@@ -196,6 +200,8 @@ targets:
     sources:
       - TaskdeskTests
       - path: ../web/view.cases.json  # the same cases as web/view.test.ts
+        buildPhase: resources
+      - path: ../web/connection.cases.json  # the request rule, the same cases as Android's ConnectionRulesTest
         buildPhase: resources
       - path: ../web/rowstatus.cases.json  # a task row's status line, the same cases as web/rowstatus.test.ts
         buildPhase: resources

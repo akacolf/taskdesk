@@ -250,6 +250,9 @@ class Store(app: Application) : AndroidViewModel(app) {
         // The demo answers /api/vault itself (its card payment asks for an approval).
         vault.start()
         if (poller?.isActive == true) return
+        // What the app knew before it went away is old: sends wait for the connection (Api.sendRaw) instead of being
+        // refused as view only, until a list load that waited and failed says the server is really away.
+        offline.value = false
         updating.value = true
         poller = viewModelScope.launch {
             // The phone changed networks (MeshNode.changed): load the list and the open chat at once and a few times
@@ -929,6 +932,9 @@ class Store(app: Application) : AndroidViewModel(app) {
         archiveMore.value = true
     }
 
+    /** The text and id of the last new task that did not start (`newTask`). */
+    private var keptNewTask: Pair<String, String>? = null
+
     private fun withStarting(list: List<TaskItem>): List<TaskItem> =
         starting.values.filter { s -> list.none { it.id == s.id } } + list
 
@@ -942,9 +948,12 @@ class Store(app: Application) : AndroidViewModel(app) {
         val p = pairing.value ?: return
         if ((prompt.isBlank() && voice == null && files.isEmpty()) || (cwd.isBlank() && !incognito)) return
         if (voice != null) { newVoiceTask(prompt, cwd, place, provider, model, files, voice, done); return }
-        val id = NewTaskRules.newId()
-        val now = System.currentTimeMillis().toDouble()
         val text = prompt.trim()
+        // The same text as a task that did not start keeps its id (and so its Idempotency-Key): if that one did start
+        // and only its answer was lost, the server answers with it instead of starting a second task (#984).
+        val id = keptNewTask?.takeIf { it.first == text && files.isEmpty() }?.second ?: NewTaskRules.newId()
+        keptNewTask = null
+        val now = System.currentTimeMillis().toDouble()
         starting[id] = TaskItem(id = id, title = NewTaskRules.title(text), cwd = if (cwd == "auto" || incognito) "~" else cwd, status = "working", busy = true, updatedAt = now, incognito = incognito.takeIf { it })
         tasks.value = withStarting(tasks.value)
         shared.value = null
@@ -959,9 +968,12 @@ class Store(app: Application) : AndroidViewModel(app) {
                 starting.remove(id)
                 refreshNow()
             } catch (e: Exception) {
+                // The answer may be what got lost: when the server knows the id, the task did start.
+                if (Api(p).taskExists(id) == true) { starting.remove(id); refreshNow(); return@launch }
                 starting.remove(id)
                 tasks.value = tasks.value.filter { it.id != id }
                 if (openTask.value == id) open(null)
+                if (files.isEmpty()) keptNewTask = text to id
                 notStarted.value = NotStarted(tr("The task did not start: {error}", "error" to (e.message ?: tr("no answer."))), Shared(prompt, files))
             }
         }

@@ -51,6 +51,40 @@ final class Store: ObservableObject {
         return Store.staleSince(listAt: listAt, waiting: updating || offline, now: now)
     }
 
+    /// The app waited `shadowFor` seconds after opening and no new list came in: the old one shows again, with its
+    /// time (StaleNote), so a slow network never leaves only shadow rows.
+    @Published private(set) var waitedLong = false
+    nonisolated static let shadowFor: TimeInterval = 8
+    /// The list on screen is old and a new one is on its way: shadow rows in place of the whole list (TaskListView),
+    /// so old tasks never look current. Not offline (then the old list shows with OfflineNote).
+    var shadowing: Bool {
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "demoShadow") != nil { return true }
+        if UserDefaults.standard.string(forKey: "demoStaleList") != nil { return false }
+        #endif
+        return Store.shadowing(updating: updating, waitedLong: waitedLong, offline: offline, stale: staleSince() != nil)
+    }
+    nonisolated static func shadowing(updating: Bool, waitedLong: Bool, offline: Bool, stale: Bool) -> Bool {
+        updating && !waitedLong && !offline && stale
+    }
+
+    /// The Store the app shows (a push or a background refresh in AppDelegate loads the list into it).
+    static weak var live: Store?
+
+    init() {
+        Store.live = self
+        loadSaved()
+    }
+
+    /// The list as last loaded (ListCache), so the app opens on it, also after iOS ended it in the background.
+    private func loadSaved() {
+        guard let p = pairing, !p.isDemo, let saved = ListCache.load(for: p.label) else { return }
+        server = saved.tasks
+        listAt = saved.at
+        fetched = true
+        publish()
+    }
+
     /// Who the phone acts as (from /api/me); nil until known.
     @Published var me: Me?
     /// The person's Bots with their stats (only while Bots are on for them, `caps.bots`).
@@ -75,6 +109,8 @@ final class Store: ObservableObject {
     @Published var failure: String?
     /// The text of a new task that did not start: the New task sheet opens with it again.
     var newTaskDraft: String?
+    /// That task's id: sent again with the same text, it keeps the id, so the server never starts it twice.
+    var newTaskDraftId: String?
     /// What another app shared (the share sheet, ShareInbox.swift): New task opens with its text and files.
     @Published var shared: SharedDraft?
     struct SharedDraft: Equatable { var text: String; var files: [URL] }
@@ -131,7 +167,7 @@ final class Store: ObservableObject {
     func pair(_ p: Pairing) {
         p.save()
         pairing = p
-        server = []; local = [:]; tasks = []; resetList(); listAt = nil
+        server = []; local = [:]; tasks = []; resetList(); listAt = nil; ListCache.clear()
         me = nil; people = [:]
         loaded = false
         fetched = false
@@ -149,7 +185,7 @@ final class Store: ObservableObject {
         Pairing.clear(after: told)
         PwShared.clear()  // the vaults as last seen, waiting saves and the extension's server go with the pairing
         pairing = nil
-        server = []; local = [:]; tasks = []; resetList(); listAt = nil
+        server = []; local = [:]; tasks = []; resetList(); listAt = nil; ListCache.clear()
         me = nil; people = [:]
     }
 
@@ -211,13 +247,23 @@ final class Store: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.refresh() }
         }
-        API.resetConnections()
+        // Tailscale: connections kept alive from before may be dead now. The Taskdesk network needs no reset (its
+        // connections go to the node on 127.0.0.1); cancelling them only turned requests under way into errors.
+        if pairing?.mesh == nil { API.resetConnections() }
+        // What the app knew before it went away is old: sends wait for the connection (API.perform) instead of being
+        // refused as view only, until a list load that waited and failed says the server is really away.
+        if offline { offline = false }
         if network == nil {
             network = NotificationCenter.default.addObserver(forName: MeshNet.changed, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in await self?.afterNetworkChange() }
             }
         }
         updating = true
+        waitedLong = false
+        Task {
+            try? await Task.sleep(for: .seconds(Store.shadowFor))
+            if updating { withAnimation(.snappy) { waitedLong = true } }
+        }
         Task { await loadMe() }
         Task { await refreshAfterOpen() }
         #if DEBUG
@@ -230,6 +276,16 @@ final class Store: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+    }
+
+    /// A wake-up in the background (a notification, a silent push, iOS's background refresh): the newest list into
+    /// the app and its cache, so the app opens on a current list. Ends the Taskdesk network again when the app is
+    /// still in the background.
+    func backgroundRefresh() async -> Bool {
+        guard let p = pairing, !p.isDemo else { return false }
+        let ok = await refresh()
+        if UIApplication.shared.applicationState == .background { MeshNet.stop() }
+        return ok
     }
 
     /// The phone changed networks (MeshNet.changed): load the list at once and a few times more while the new path
@@ -273,6 +329,7 @@ final class Store: ObservableObject {
             listEtag = got.etag
             if let list = got.tasks {
                 server = Store.mergeLoaded(server, list)
+                if let p = pairing, !p.isDemo { ListCache.save(list, for: p.label) }
                 withAnimation(.snappy) { fetched = true; publish() }
                 ChatCache.prefetch(list, api: api)
             }
@@ -281,13 +338,22 @@ final class Store: ObservableObject {
             if me?.caps?.bots == true, let b = try? await api.bots(), b != bots { withAnimation(.snappy) { bots = b } }
             error = nil
             if offline { offline = false }
-            updating = false
+            withAnimation(.snappy) { updating = false }
             listAt = Date()
+            if let p = pairing, !p.isDemo { ListCache.touch() }
             ok = true
+        } catch is CancellationError {
+            // The load was ended (the app went away): nothing failed.
         } catch {
-            self.error = error.localizedDescription
             if error is DecodingError { ErrorLog.add("Task list did not decode: \(error)") }
-            if case APIError.offline = error, !offline { offline = true }
+            // Away after the request's whole wait (API.perform): the offline line says it once, calmly; no second
+            // red line under it.
+            if case APIError.offline = error {
+                self.error = nil
+                if !offline { offline = true }
+            } else {
+                self.error = error.localizedDescription
+            }
         }
         loaded = true
         #if DEBUG
@@ -502,5 +568,36 @@ final class Store: ObservableObject {
             self.error = error.localizedDescription
         }
         return false
+    }
+}
+
+/// The task list as last loaded, on disk (Caches, not backed up): the app opens on it, also after iOS ended it. With
+/// the time it was last current (`touch`: a 304 means the list is still right). One list, for the paired Taskdesk.
+enum ListCache {
+    struct Saved: Codable { var key: String; var at: Date; var tasks: [TaskItem] }
+    private static let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("task-list.json")
+    private static let atKey = "listCacheAt"
+
+    static func load(for key: String) -> Saved? {
+        guard let data = try? Data(contentsOf: file), var s = try? JSONDecoder().decode(Saved.self, from: data), s.key == key else { return nil }
+        let at = UserDefaults.standard.double(forKey: atKey)
+        if at > 0 { s.at = max(s.at, Date(timeIntervalSince1970: at)) }
+        return s
+    }
+
+    static func save(_ tasks: [TaskItem], for key: String) {
+        let s = Saved(key: key, at: Date(), tasks: tasks), url = file
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(s) else { return }
+            try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+    }
+
+    /// The list on disk is still current (an unchanged list, 304).
+    static func touch() { UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: atKey) }
+
+    static func clear() {
+        try? FileManager.default.removeItem(at: file)
+        UserDefaults.standard.removeObject(forKey: atKey)
     }
 }

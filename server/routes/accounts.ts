@@ -8,8 +8,8 @@ import { serverAccountsHere } from '../privatelogin.ts';
 import { DEMO, DEMO_CONNECTIONS, DEMO_LOGIN, allowedOrigin, json, readBody, route } from './router.ts';
 import { providerLimitedUntil, resumeLimited, resumeOnServerAccount } from '../runner.ts';
 import { agentSpec } from '../acpagents.ts';
-import { type Provider, type ProviderStatus, KINDS, addProvider, allModels, getProvider, providerModels, keyCommand, listProviders, providerStatus, removeProvider, updateProvider } from '../providers.ts';
-import { openAgent } from '../acpprobe.ts';
+import { type Provider, type ProviderStatus, KINDS, addProvider, allModels, demoPending, demoSignIn, getProvider, providerCatalog, providerModels, keyCommand, listProviders, providerStatus, removeProvider, updateProvider } from '../providers.ts';
+import { forgetProbe, openAgent } from '../acpprobe.ts';
 import {
   reloginNow,
   Forbidden,
@@ -262,7 +262,7 @@ export function register(router: Router) {
             keyless: body.keyless === true,
             models: Array.isArray(body.models) ? body.models.map(String) : undefined,
             agent: typeof body.agent === 'string' ? body.agent : undefined,
-          });
+          }, ctx.person);
           if (p.kind === 'acp' && p.agent) openAgent(p.agent, ctx.person);
           return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
         } catch (e) {
@@ -276,6 +276,18 @@ export function register(router: Router) {
       return json(res, 200, await refreshOpenModels());
     }
     if (parts[1] === 'providers' && parts[3] === 'open-models' && method === 'GET') return json(res, 200, openState());
+    // The add-provider wizard's list: every kind and ACP agent, whether its CLI is here, and for an admin the exact
+    // install command (the pinned scripts; the app never installs as root itself). `canEdit`: may add any provider.
+    if (parts[1] === 'providers' && parts[2] === 'catalog' && parts.length === 3 && method === 'GET') {
+      const admin = isAdmin(ctx);
+      return json(res, 200, {
+        entries: providerCatalog().map((e) => (admin ? e : { ...e, install: undefined })),
+        admin,
+        canEdit: editsProviders(ctx),
+        server: isServer(),
+        shared: mp(),
+      });
+    }
     if (parts[1] === 'providers' && parts[2] && method === 'POST') {
       const p = listProviders().find((x) => x.id === parts[2]);
       if (!p || p.id === 'claude') return json(res, 404, { error: 'No such provider' });
@@ -300,10 +312,17 @@ export function register(router: Router) {
         try {
           if (value.trim()) writeProviderKey(ctx.person, p.key, value);
           else deleteProviderKey(ctx.person, p.key);
+          if (p.kind === 'acp' && p.agent) forgetProbe(p.agent);
         } catch (e) {
           return json(res, 400, { error: (e as Error).message });
         }
         return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
+      }
+      // The demo (providers.ts demoPending): a sign-in or a key only marks the provider signed in; nothing runs or is kept.
+      if (demoPending(p.id) && (parts[3] === 'login' || parts[3] === 'key')) {
+        demoSignIn(p.id);
+        if (parts[3] === 'key') return json(res, 200, await providerStatus(p, ctx.person));
+        return json(res, 200, { terminalId: openTerminal({ cwd: os.homedir(), command: "echo 'Demo: signed in. Nothing was sent anywhere.'" }) });
       }
       const st = await providerStatus(p, ctx.person);
       try {
@@ -325,18 +344,24 @@ export function register(router: Router) {
           const body = await readBody(req);
           if (typeof body.value === 'string' && !isServer()) {
             setLocalKey(p.key, body.value);
+            if (p.kind === 'acp' && p.agent) forgetProbe(p.agent);
             return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
           }
           if (typeof body.value === 'string') return json(res, 501, { error: 'On this server keys go into /etc/taskdesk/env.' });
           return json(res, 200, { terminalId: openTerminal({ cwd: os.homedir(), command: keyCommand(p.key) }) });
         }
         if (parts[3] === 'login') {
-          if (!st.loginCommand) return json(res, 400, { error: 'This provider has no sign-in.' });
+          // `method`: one of the provider's loginMethods (the wizard's pick); without one, the first sign-in command.
+          const body = await readBody(req);
+          const picked = typeof body.method === 'string' ? st.loginMethods.find((m) => m.id === body.method && m.command && m.kind !== 'key') : undefined;
+          if (typeof body.method === 'string' && !picked) return json(res, 400, { error: 'Unknown sign-in method.' });
+          const command = picked?.command ?? st.loginCommand;
+          if (!command) return json(res, 400, { error: 'This provider has no sign-in.' });
           // An ACP agent: this person uses it, so their status checks start it from now on (acpprobe.ts mayProbe).
-          if (p.kind === 'acp' && p.agent) openAgent(p.agent, ctx.person);
+          if (p.kind === 'acp' && p.agent) (openAgent(p.agent, ctx.person), forgetProbe(p.agent));
           // Multiplayer: the terminal runs as the person, in their home.
           const who = isMultiplayer() && ctx.person ? getPerson(ctx.person) : undefined;
-          return json(res, 200, { terminalId: openTerminal({ cwd: who ? personHome(who) : os.homedir(), command: st.loginCommand }) });
+          return json(res, 200, { terminalId: openTerminal({ cwd: who ? personHome(who) : os.homedir(), command }) });
         }
         if (parts[3] !== undefined) return json(res, 404, { error: 'Not found' });
         if (!editsProviders(ctx)) return json(res, 403, { error: PROVIDERS_ADMIN });
@@ -348,7 +373,7 @@ export function register(router: Router) {
           ...(typeof body.keyless === 'boolean' ? { keyless: body.keyless } : {}),
           ...(Array.isArray(body.models) ? { models: body.models.map(String) } : {}),
           ...(typeof body.loop === 'boolean' ? { loop: body.loop } : {}),
-        });
+        }, ctx.person);
         return json(res, 200, withLimit(await providerStatus(next, ctx.person), ctx.person));
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });

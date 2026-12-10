@@ -186,4 +186,46 @@ final class MeshNetTests: XCTestCase {
         MeshNet.restart(server, reason: "test")
         XCTAssertNil(MeshNet.current)
     }
+
+    /// The app goes to the background while a send is on its way: the node ends only once that send is done
+    /// (docs/mesh.md "Requests and the connection"); back in front before that, it keeps running.
+    func testBackgroundStopWaitsForSendsUnderWay() {
+        MeshNet.resetWatchForTests(front: true)
+        let keep = MeshNet.tell
+        MeshNet.tell = { _ in }
+        defer { MeshNet.tell = keep }
+        let server = MeshServer(control: "https://mesh.example.com", target: "taskdesk:5272")
+        let node = MeshNet.Endpoint(listen: "127.0.0.1:50123", secret: String(repeating: "cd", count: 32), ip: "")
+        MeshNet.setCurrentForTests(node, server: server)
+        XCTAssertEqual(MeshNet.state, .ready)
+        MeshNet.began()
+        MeshNet.stop()
+        XCTAssertEqual(MeshNet.current, node, "a send is on its way")
+        XCTAssertFalse(MeshNet.isInFront)
+        MeshNet.ended()
+        XCTAssertNil(MeshNet.current, "the last send is done: the node ends")
+        XCTAssertEqual(MeshNet.state, .stopped)
+
+        MeshNet.setCurrentForTests(node, server: server)
+        MeshNet.began()
+        MeshNet.stop()
+        MeshNet.cameToFront()
+        MeshNet.ended()
+        XCTAssertEqual(MeshNet.current, node, "back in front: the node stays")
+        XCTAssertTrue(MeshNet.isInFront)
+
+        MeshNet.stop()
+        XCTAssertNil(MeshNet.current, "nothing on its way: it ends at once")
+    }
+
+    /// Requests that failed a moment ago (or a network change) make the state "recovering"; an answer makes it ready.
+    func testStateFollowsAnswers() {
+        MeshNet.resetWatchForTests(front: true)
+        let server = MeshServer(control: "https://mesh.example.com", target: "taskdesk:5272")
+        MeshNet.setCurrentForTests(MeshNet.Endpoint(listen: "127.0.0.1:50123", secret: String(repeating: "cd", count: 32), ip: ""), server: server)
+        MeshNet.noAnswer()
+        XCTAssertEqual(MeshNet.state, .recovering)
+        MeshNet.answered()
+        XCTAssertEqual(MeshNet.state, .ready)
+    }
 }

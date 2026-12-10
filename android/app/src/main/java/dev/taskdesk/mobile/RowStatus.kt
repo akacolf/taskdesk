@@ -21,14 +21,16 @@ object RowStatus {
     )
 
     fun kind(t: Input): Kind = when {
-        t.busy -> Kind.WORK
+        // At work also between the agent's own turns (a new task before its first turn, the orchestrator deciding)
+        // and while its turn waits for room: never a "Done" check before the task really stopped.
+        t.busy || t.placeWait || (t.status == "working" && !t.needsYou) -> Kind.WORK
         t.view == View.REMINDERS -> Kind.LATER
         t.view == View.WORKFLOWS && !t.needsYou -> Kind.FLOW
         t.status == "input" && t.pending == "error" -> Kind.BAD
         t.status == "input" && t.pending == "limit" -> Kind.LIMIT
         t.status == "input" && t.pending == "done" -> Kind.DONE
         t.needsYou -> Kind.NEED
-        t.view == View.INPUT && t.pending == "reply" && !t.placeWait -> Kind.NEED
+        t.view == View.INPUT && t.pending == "reply" -> Kind.NEED
         else -> Kind.IDLE
     }
 

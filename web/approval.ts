@@ -1,6 +1,6 @@
 // Approval cards (server/approval.ts): a passkey OK on a page of another site. The passkey belongs to that page's
-// origin, so the page opens in a window of its own on this device: in the Mac app a small Chrome app window
-// (electron/approval.cjs), in a browser a popup. When the card is answered (Taskdesk saw the approval, or the person
+// origin, so the page opens in a window of its own on this device: in the desktop app a small Chrome app window when
+// Chrome is there, else the default browser (electron/approval.cjs), in a browser a popup. When the card is answered (Taskdesk saw the approval, or the person
 // tapped Approved), the window closes again.
 import { useEffect, useState } from "react";
 import type { ChatEvent } from "./api.ts";

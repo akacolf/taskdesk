@@ -139,10 +139,11 @@ const AUTO_LABELS = ['CATEGORY_UPDATES', 'CATEGORY_FORUMS']
 const AUTO_FROM = /(^|[.+_-])(no-?reply|do-?not-?reply|notifications?|mailer-daemon|bounce|alerts?)([.+_-]|@)/i
 
 /** One Gmail thread (threads.get, format full) → the Inbox's thread, or null when it is not for the Inbox. */
-export function gmailThread(th, me) {
+export function gmailThread(th, me, { any = false } = {}) {
   const msgs = th?.messages ?? []
   if (!msgs.length) return null
-  if (!msgs.some(m => (m.labelIds ?? []).includes('INBOX'))) return null
+  // `any`: a thread the person opened from a search of the whole mailbox (fetchThread), also when it is not in the inbox.
+  if (!any && !msgs.some(m => (m.labelIds ?? []).includes('INBOX'))) return null
   const mine = m => (m.labelIds ?? []).includes('SENT') || parseAddress(header(m.payload, 'From')).email === me
   // The Inbox mirrors the Gmail inbox: also a thread the person wrote last (`mine`: it waits on the others), and the
   // Promotions and Social tabs (automatic mail, sorted like any other).
@@ -156,10 +157,17 @@ export function gmailThread(th, me) {
     return {
       id: m.id,
       from: f.name || f.email,
+      // The sender's address: New mail's recipients come from the people the person mailed with.
+      ...(f.email.includes('@') ? { addr: f.email.slice(0, 200) } : {}),
       fromMe: mine(m),
       at: Number(m.internalDate) || Date.now(),
       text: clip(stripQuoted(bodyOf(m.payload)) || tidyText(decodeEntities(m.snippet ?? ''))),
       to: header(m.payload, 'To').slice(0, 400) || undefined,
+      // Attachment names (the Inbox's search: has:attachment), only when there are some.
+      ...(() => {
+        const files = mailParts(m.payload).files.map(f => String(f.name).slice(0, 200)).slice(0, 20)
+        return files.length ? { files } : {}
+      })(),
     }
   })
   const people = [...new Set(msgs.filter(m => !mine(m)).map(m => parseAddress(header(m.payload, 'From')).name))].slice(0, 10)
@@ -570,20 +578,29 @@ export async function syncSlack(src, c, { fetcher = fetch, now = Date.now() } = 
   const catchup = !src.cursor || !complete || all.length > MAX_THREADS
   const convs = all.slice(0, MAX_THREADS)
   const raw = []
-  for (const cv of convs) {
-    const r = cv.thread
-      ? await slackCall(fetcher, token, 'conversations.replies', { channel: cv.channel.id, ts: cv.thread, limit: 50 })
-      : await slackCall(fetcher, token, 'conversations.history', { channel: cv.channel.id, limit: 20 })
-    const msgs = (r.messages ?? []).filter(m => m.ts && (m.text || m.files || m.attachments?.length))
-    // A DM: the sub-thread replies of its newest messages too (Slack's history leaves them out), so an answer given in
-    // a thread shows under its message and the DM counts as answered.
-    if (!cv.thread)
-      for (const root of msgs.filter(m => Number(m.reply_count) > 0).sort((a, b) => Number(b.ts) - Number(a.ts)).slice(0, DM_THREADS)) {
-        const rr = await slackCall(fetcher, token, 'conversations.replies', { channel: cv.channel.id, ts: root.ts, limit: 50 })
-        for (const m of rr.messages ?? []) if (m.ts && m.ts !== root.ts && (m.text || m.files || m.attachments?.length) && !msgs.some(x => x.ts === m.ts)) msgs.push(m)
-      }
-    raw.push({ cv, msgs })
-  }
+  for (const cv of convs) raw.push({ cv, msgs: await slackMessages(fetcher, token, cv) })
+  return { cursor, threads: await slackThreads(fetcher, token, auth, raw), ...(catchup ? { catchup: true } : {}) }
+}
+
+/** One conversation's messages as the sync reads them: a thread's replies, or a DM's newest messages with the
+ *  sub-thread replies of its newest messages (Slack's history leaves them out), so an answer given in a thread shows
+ *  under its message and the DM counts as answered. */
+async function slackMessages(fetcher, token, cv) {
+  const r = cv.thread
+    ? await slackCall(fetcher, token, 'conversations.replies', { channel: cv.channel.id, ts: cv.thread, limit: 50 })
+    : await slackCall(fetcher, token, 'conversations.history', { channel: cv.channel.id, limit: 20 })
+  const msgs = (r.messages ?? []).filter(m => m.ts && (m.text || m.files || m.attachments?.length))
+  if (!cv.thread)
+    for (const root of msgs.filter(m => Number(m.reply_count) > 0).sort((a, b) => Number(b.ts) - Number(a.ts)).slice(0, DM_THREADS)) {
+      const rr = await slackCall(fetcher, token, 'conversations.replies', { channel: cv.channel.id, ts: root.ts, limit: 50 })
+      for (const m of rr.messages ?? []) if (m.ts && m.ts !== root.ts && (m.text || m.files || m.attachments?.length) && !msgs.some(x => x.ts === m.ts)) msgs.push(m)
+    }
+  return msgs
+}
+
+/** Read conversations → the Inbox's threads (the names of everyone in them read once). */
+async function slackThreads(fetcher, token, auth, raw) {
+  const me = auth.user_id
   const ids = new Set([me])
   for (const { cv, msgs } of raw) {
     for (const m of msgs) {
@@ -593,8 +610,32 @@ export async function syncSlack(src, c, { fetcher = fetch, now = Date.now() } = 
     if (cv.channel.is_im && cv.channel.user) ids.add(cv.channel.user)
   }
   const names = await slackNames(fetcher, token, auth.team_id ?? 'team', [...ids])
-  const threads = raw.map(({ cv, msgs }) => slackThread(cv, msgs, me, names, auth.url))
-  return { cursor, threads, ...(catchup ? { catchup: true } : {}) }
+  return raw.map(({ cv, msgs }) => slackThread(cv, msgs, me, names, auth.url))
+}
+
+/** A Slack conversation key (a search hit's `ext`: channel:ts or a DM's channel) → its channel and thread, or null.
+ *  Pure. */
+export function slackExt(ext) {
+  const m = /^([CDG][A-Z0-9]{1,30})(?::(\d{6,12}\.\d{1,8}))?$/.exec(String(ext ?? ''))
+  return m ? { channel: m[1], ts: m[2] ?? null } : null
+}
+
+/** One Slack conversation read whole by its key, also when the Inbox does not have it (a search result the person
+ *  opens): the Inbox's thread, read like the sync. */
+async function fetchSlack(a, c, fetcher) {
+  const k = slackExt(a.ext)
+  if (!k) return { ok: false, error: 'not a Slack conversation' }
+  const token = slackToken(c)
+  const auth = await slackCall(fetcher, token, 'auth.test')
+  const channel = (await slackCall(fetcher, token, 'conversations.info', { channel: k.channel })).channel ?? { id: k.channel }
+  const dm = Boolean(channel.is_im || channel.is_mpim)
+  // A DM's own key is its channel; a message in a DM's sub-thread or a channel opens its thread.
+  if (!k.ts && !dm) return { ok: false, error: 'not a Slack conversation' }
+  const cv = { ext: a.ext, channel, thread: k.ts, permalink: '' }
+  const msgs = await slackMessages(fetcher, token, cv)
+  if (!msgs.length) return { ok: false, error: 'This Slack conversation is empty.' }
+  const [t] = await slackThreads(fetcher, token, auth, [{ cv, msgs }])
+  return { ok: true, thread: { ...t, inbox: false, unread: false } }
 }
 
 /** One Slack conversation → the Inbox's thread. Thread replies carry `reply` = the thread's root ts. */
@@ -810,7 +851,8 @@ async function sendSlack(s, c, { fetcher }) {
     const r = await fetcher(`${SLACK}chat.postMessage`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/x-www-form-urlencoded; charset=utf-8' },
-      body: new URLSearchParams({ channel: s.channelId, thread_ts: s.threadTs, text: s.text, unfurl_links: 'false' }),
+      // "Also send to the channel": the person's own pick in the compose (a thread reply shown in the channel too).
+      body: new URLSearchParams({ channel: s.channelId, thread_ts: s.threadTs, text: s.text, unfurl_links: 'false', ...(s.broadcast ? { reply_broadcast: 'true' } : {}) }),
       signal: AbortSignal.timeout(20_000),
     })
     const j = await r.json().catch(() => null)
@@ -831,6 +873,75 @@ async function sendSlack(s, c, { fetcher }) {
     url = (await slackCall(fetcher, token, 'chat.getPermalink', { channel: s.channelId, message_ts: j.ts })).permalink
   } catch {}
   return { messageId: j.ts, url }
+}
+
+// ---- a new mail (the Inbox's New mail, C): outside any thread, through the same Gmail send ----
+
+/** At most this many recipients in To, Cc and Bcc together. */
+export const MAX_RECIPIENTS = 100
+const EMAIL = /^[^\s@<>",;()\\[\]]+@[^\s@<>",;()\\[\]]+\.[^\s@<>",;()\\[\]]+$/
+
+/** The recipients the person typed in one field: each a plain address or "Name <address>", never the same address
+ *  twice across the fields (`seen`). Throws on one that is not an address. Pure. */
+function recipients(v, seen) {
+  const out = []
+  for (const a of splitAddresses(noBreaks(v))) {
+    const { name, email: e } = parseAddress(a)
+    if (!EMAIL.test(e)) throw new Error(`not a mail address: ${a.slice(0, 80)}`)
+    if (seen.has(e)) continue
+    seen.add(e)
+    // The name as typed, quoted when it has specials, as an RFC 2047 word when it is not plain ASCII.
+    const n = /</.test(a) && name && name.toLowerCase() !== e ? name.replace(/["\\]/g, '').slice(0, 200) : ''
+    out.push(!n ? e : /^[\x20-\x7e]*$/.test(n) ? `${/[(),.:;<>@[\]]/.test(n) ? `"${n}"` : n} <${e}>` : `${mimeWord(n)} <${e}>`)
+  }
+  return out
+}
+
+/** A new mail as Gmail's raw message: To, Cc, Bcc (Gmail delivers to Bcc and leaves the header out of what the others
+ *  get), the subject, the exact text. Gmail adds From (the account), Date and Message-ID. Pure, tested. */
+export function gmailNew(m) {
+  const seen = new Set()
+  const to = recipients(m?.to, seen)
+  const cc = recipients(m?.cc, seen)
+  const bcc = recipients(m?.bcc, seen)
+  if (!to.length) throw new Error('name who it goes to')
+  if (to.length + cc.length + bcc.length > MAX_RECIPIENTS) throw new Error(`at most ${MAX_RECIPIENTS} recipients`)
+  const subject = noBreaks(m?.subject).slice(0, 500)
+  const body = String(m?.text ?? '')
+  const lines = [
+    `To: ${to.join(', ')}`,
+    ...(cc.length ? [`Cc: ${cc.join(', ')}`] : []),
+    ...(bcc.length ? [`Bcc: ${bcc.join(', ')}`] : []),
+    `Subject: ${mimeWord(subject)}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    Buffer.from(body.replace(/\r?\n/g, '\r\n'), 'utf8').toString('base64').replace(/.{76}/g, '$&\r\n'),
+  ]
+  const mime = lines.join('\r\n')
+  return { raw: Buffer.from(mime, 'utf8').toString('base64url'), mime, to, cc, bcc }
+}
+
+/** The person's New mail: {connector, account, to, cc?, bcc?, subject?, text}, sent as a new Gmail thread. */
+export async function composeMail(s, { fetcher = fetch, dir = CONFIG_DIR } = {}) {
+  if (!String(s?.text ?? '').trim() && !String(s?.subject ?? '').trim()) return { ok: false, error: 'nothing to send' }
+  const c = s?.connector ? connectorsOf(dir)[s.connector] : null
+  if (adapterOf({ channel: 'email', ...s }, c) !== 'gmail') return { ok: false, unsupported: true, error: c ? `cannot send through ${c.recipe ?? s.connector}` : `no connector ${s?.connector ?? ''}` }
+  let mail
+  try {
+    mail = gmailNew(s)
+  } catch (e) {
+    return { ok: false, error: e.message }
+  }
+  try {
+    const token = await googleToken(c, fetcher, dir)
+    const me = String((await getJson(fetcher, `${GMAIL}/profile`, token)).emailAddress ?? s.account ?? '').toLowerCase()
+    const sent = await posted(() => getJson(fetcher, `${GMAIL}/messages/send`, token, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ raw: mail.raw }) }))
+    return { ok: true, messageId: sent.id, threadId: sent.threadId, url: `https://mail.google.com/mail/?authuser=${encodeURIComponent(me)}#all/${sent.threadId ?? sent.id}`, to: [...mail.to, ...mail.cc, ...mail.bcc] }
+  } catch (e) {
+    return { ok: false, error: e.message }
+  }
 }
 
 /** One Send: {channel, connector, account, text, ext (Gmail thread) | channelId + threadTs (Slack), to?}. */
@@ -993,14 +1104,127 @@ export async function readMail(a, { fetcher = fetch, dir = CONFIG_DIR } = {}) {
   }
 }
 
+// ---- search: the whole mailbox (the Inbox's search, docs/inbox.md "Search") ----
+
+/** Results one search gives per channel, at most. */
+export const SEARCH_MAX = 20
+/** Gmail units one search may spend: threads.list (10) + a metadata read per thread (10 each). */
+const SEARCH_UNITS = 10 + SEARCH_MAX * 10
+
+/** Runs `fn` over `items`, `n` at a time, in order. */
+async function inBatches(items, n, fn) {
+  const out = []
+  for (let i = 0; i < items.length; i += n) out.push(...(await Promise.all(items.slice(i, i + n).map(fn))))
+  return out
+}
+
+/** One Gmail thread read as metadata (format=metadata) → a search result. Pure. */
+export function gmailHit(th, me) {
+  const msgs = th?.messages ?? []
+  if (!msgs.length) return null
+  const last = msgs.at(-1)
+  const labels = new Set(msgs.flatMap(m => m.labelIds ?? []))
+  const people = [...new Set(msgs.map(m => parseAddress(header(m.payload, 'From'))).filter(f => f.email !== me).map(f => f.name || f.email))].slice(0, 5)
+  const from = parseAddress(header(last.payload, 'From'))
+  return {
+    ext: th.id,
+    subject: header(msgs[0].payload, 'Subject') || '(no subject)',
+    from: people.join(', ') || from.name || from.email || '',
+    at: Number(last.internalDate) || 0,
+    snippet: tidyText(decodeEntities(last.snippet ?? '')).slice(0, 300),
+    url: `https://mail.google.com/mail/?authuser=${encodeURIComponent(me)}#all/${th.id}`,
+    count: msgs.length,
+    ...(labels.has('UNREAD') ? { unread: true } : {}),
+    ...(labels.has('STARRED') ? { starred: true } : {}),
+    ...(labels.has('INBOX') ? { inbox: true } : {}),
+  }
+}
+
+/** One Slack search hit → a search result (its conversation key, where, who, the text, the permalink). Pure. */
+export function slackHit(m) {
+  const ch = m.channel ?? {}
+  const who = m.username || m.user || ''
+  const where = ch.is_im ? `${who} (DM)` : ch.is_mpim ? 'Group DM' : `#${ch.name ?? ch.id}`
+  return { ext: slackKey(m), subject: where, from: who, at: Math.round(Number(m.ts) * 1000), snippet: slackPlain(slackText(m.text)).replace(/\s+/g, ' ').trim().slice(0, 300), url: m.permalink || '' }
+}
+
+/** The whole mailbox, searched with the channel's own search: Gmail's threads.list with the query as typed (Gmail's
+ *  operators work) and a light metadata read of each thread; Slack's search.messages. Read only.
+ *  {channel, connector, account, q} → {ok, hits: [{ext, subject, from, at, snippet, url, count?, unread?, starred?, inbox?}]} */
+export async function searchMail(a, { fetcher = fetch, dir = CONFIG_DIR, clock = Date.now, sleep } = {}) {
+  const c = a?.connector ? connectorsOf(dir)[a.connector] : null
+  const kind = adapterOf(a ?? {}, c)
+  const q = String(a?.q ?? '').trim().slice(0, 500)
+  if (!kind) return { ok: false, unsupported: true }
+  if (!q) return { ok: true, hits: [] }
+  try {
+    if (kind === 'gmail') {
+      const token = await googleToken(c, fetcher, dir)
+      // The same pacing as the sync (Gmail's quota per minute): one search spends at most SEARCH_UNITS, within 20 s.
+      const pacer = gmailPacer({ clock, sleep, budget: SEARCH_UNITS + GMAIL_COST.profile, deadline: clock() + 20_000 })
+      const get = (p, cost) => gmailCall(fetcher, token, pacer, p, cost)
+      const me = String(a.account ?? '').toLowerCase()
+      const l = await get(`/threads?maxResults=${SEARCH_MAX}&q=${encodeURIComponent(q)}`, GMAIL_COST.list)
+      const ids = (l.threads ?? []).map(t => t.id).filter(Boolean).slice(0, SEARCH_MAX)
+      const meta = '&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date'
+      const hits = await inBatches(ids, 5, async id => {
+        try {
+          return gmailHit(await get(`/threads/${encodeURIComponent(id)}?format=metadata${meta}`, GMAIL_COST.thread), me)
+        } catch (e) {
+          if (e.status === 404 || e.limited) return null
+          throw e
+        }
+      })
+      return { ok: true, hits: hits.filter(Boolean) }
+    }
+    const token = slackToken(c)
+    const r = await slackCall(fetcher, token, 'search.messages', { query: q, sort: 'timestamp', sort_dir: 'desc', count: SEARCH_MAX })
+    const seen = new Map()
+    for (const m of r.messages?.matches ?? []) {
+      if (!m?.ts || !m.channel?.id) continue
+      const h = slackHit(m)
+      if (!seen.has(h.ext)) seen.set(h.ext, h)
+    }
+    return { ok: true, hits: [...seen.values()] }
+  } catch (e) {
+    return { ok: false, error: String(e.message ?? e).slice(0, 300) }
+  }
+}
+
+/** One Gmail thread or Slack conversation read whole, also when it is not in the inbox (a search result the person
+ *  opens): the Inbox's thread plus `inbox` / `unread` (Gmail: from its labels; Slack: neither). {channel, connector,
+ *  account, ext} */
+export async function fetchThread(a, { fetcher = fetch, dir = CONFIG_DIR } = {}) {
+  const c = a?.connector ? connectorsOf(dir)[a.connector] : null
+  const kind = adapterOf(a ?? {}, c)
+  if (!kind) return { ok: false, unsupported: true }
+  if (!a.ext) return { ok: false, error: 'no mail thread' }
+  try {
+    if (kind === 'slack') return await fetchSlack(a, c, fetcher)
+    const token = await googleToken(c, fetcher, dir)
+    const profile = await getJson(fetcher, `${GMAIL}/profile`, token)
+    const me = String(profile.emailAddress ?? a.account ?? '').toLowerCase()
+    const th = await getJson(fetcher, `${GMAIL}/threads/${encodeURIComponent(a.ext)}?format=full`, token)
+    const t = gmailThread(th, me, { any: true })
+    if (!t) return { ok: false, error: 'This mail thread is empty.' }
+    const labels = new Set((th.messages ?? []).flatMap(m => m.labelIds ?? []))
+    return { ok: true, thread: { ...t, inbox: labels.has('INBOX'), unread: labels.has('UNREAD') } }
+  } catch (e) {
+    return { ok: false, error: String(e.message ?? e).slice(0, 300) }
+  }
+}
+
 export async function runSync(input, { fetcher = fetch, dir = CONFIG_DIR, now = Date.now(), clock = Date.now, sleep } = {}) {
   if (input?.list) return readable({ fetcher, dir })
   if (input?.send) return sendReply(input.send, { fetcher, dir })
+  if (input?.compose) return composeMail(input.compose, { fetcher, dir })
   if (input?.mirror) return mirrorAction(input.mirror, { fetcher, dir })
   if (input?.mail) return readMail(input.mail, { fetcher, dir })
   if (input?.gmail) return gmailAction(input.gmail, { fetcher, dir })
   // The Slack thread view and the person's own Slack actions (kit/lib/slackview.mjs).
   if (input?.slack) return (await import('./slackview.mjs')).slackView(input.slack, { fetcher, dir })
+  if (input?.search) return searchMail(input.search, { fetcher, dir, clock, sleep })
+  if (input?.fetch) return fetchThread(input.fetch, { fetcher, dir })
   const conns = connectorsOf(dir)
   const results = []
   // One deadline for the whole run, so several Gmail accounts together stay within the server's time for the kit.

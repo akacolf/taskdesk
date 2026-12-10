@@ -41,11 +41,12 @@ struct ServerView: View {
                     if let c = v.commit {
                         LabeledContent(tr("Running")) {
                             HStack(spacing: 6) {
-                                Text(String(c.prefix(7))).font(.body.monospaced())
+                                Text(ServerInfo.serverVersion(v.version, commit: c) ?? String(c.prefix(7))).font(.body.monospaced())
                                 if let at = v.at { Text("· \(Date(timeIntervalSince1970: at / 1000), format: .dateTime.day().month())") } // i18n-ignore: a date only
                             }
                         }
                     }
+                    if let app = ServerInfo.thisApp { LabeledContent(tr("This app"), value: app) }
                     LabeledContent(tr("Channel"), value: ServerInfo.channelName(update?.channel ?? v.channel))
                     LabeledContent(tr("Newest"), value: ServerInfo.behindLabel(v.behind?.commits) ?? tr("Up to date"))
                 } header: { Text(tr("Version")) } footer: {

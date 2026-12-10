@@ -18,7 +18,12 @@ name: Desktop release (Mac, Windows, Linux)
 # (desktop-channel.yml): the pointer releases desktop-beta and desktop-stable, and for stable the release `desktop`
 # with the files under fixed names (https://github.com/taskdeskdev/taskdesk/releases/download/desktop/<file>) and
 # the package repositories.
-# Versions: major.minor of package.json, then this workflow's run number (always higher than the one before).
+# Versions (docs/RELEASING.md, "Version names"): what a person sees is package.json's version and the build, "0.3.3
+# (build 195)" (the release's title, About, Settings; electron/appversion.cjs), the same version name as the server and
+# the phone apps. The updaters compare a technical version instead: major.minor of package.json, then this workflow's
+# run number (desktop-v0.3.195; the build N is that run number). It must only grow: Squirrel.Mac (NSNumericSearch on
+# the version), Squirrel.Windows (NuGet SemanticVersion), the AppImage updater (electron/updater.cjs), apt and dnf
+# all order by it, and the installed apps are already at desktop-v0.3.94, above any 0.3.<patch>.<n>.
 # Package repositories (Linux): the publish job signs the .rpm files and SHA256SUMS (SHA256SUMS.asc) with the secret
 # LINUX_SIGNING_KEY of the environment "desktop-release" (an armored private key without passphrase; its public half is
 # deploy/linux/taskdesk.asc, fingerprint REPO_KEY in scripts/desktop-linux.mjs). The apt index and the dnf repodata of
@@ -95,6 +100,8 @@ jobs:
       version: ${{ steps.decide.outputs.version }}
       fingerprint: ${{ steps.decide.outputs.fingerprint }}
       mac: ${{ steps.decide.outputs.mac }}
+      shown: ${{ steps.decide.outputs.shown }}
+      build: ${{ steps.decide.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
@@ -117,6 +124,9 @@ jobs:
           fi
           version="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${GITHUB_RUN_NUMBER}"
           echo "publish=true" >> "$GITHUB_OUTPUT"
+          # What a person sees: package.json's version and the build (the run number, the technical version's last part).
+          echo "shown=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "previous=$last" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
@@ -182,7 +192,7 @@ jobs:
       - name: Build, start once, zip, installer
         env:
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-        run: node scripts/build-desktop.mjs --out dist-desktop --version ${{ needs.decide.outputs.version }} --smoke --zip --installer --require-net
+        run: node scripts/build-desktop.mjs --out dist-desktop --version ${{ needs.decide.outputs.version }} --build ${{ needs.decide.outputs.build }} --smoke --zip --installer --require-net
       - name: Signatures are valid
         shell: pwsh
         run: |
@@ -240,7 +250,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: node node_modules/electron/install.js
       - name: Build (unsigned, ${{ matrix.arch }})
-        run: node scripts/build-desktop.mjs --out dist-desktop --version ${{ needs.decide.outputs.version }} --mac --mac-arch ${{ matrix.arch }} --require-net
+        run: node scripts/build-desktop.mjs --out dist-desktop --version ${{ needs.decide.outputs.version }} --build ${{ needs.decide.outputs.build }} --mac --mac-arch ${{ matrix.arch }} --require-net
       - name: Sign, notarize, staple, check
         env:
           MAC_CSC_P12_B64: ${{ secrets.MAC_CSC_P12_B64 }}
@@ -343,7 +353,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: node node_modules/electron/install.js
       - name: Build, start once, AppImage, .deb, .rpm
-        run: xvfb-run -a node scripts/build-desktop.mjs --out dist-desktop --version ${{ needs.decide.outputs.version }} --smoke --linux --require-net
+        run: xvfb-run -a node scripts/build-desktop.mjs --out dist-desktop --version ${{ needs.decide.outputs.version }} --build ${{ needs.decide.outputs.build }} --smoke --linux --require-net
       - name: Install and start
         run: xvfb-run -a scripts/linux-install-check.sh -A dist-desktop -VersionA ${{ needs.decide.outputs.version }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -407,6 +417,8 @@ jobs:
         run: |
           v="${{ needs.decide.outputs.version }}"
           tag="desktop-v$v"
+          # The name a person reads: the Taskdesk version and the build (the tag keeps the updaters' number).
+          shown="${{ needs.decide.outputs.shown }} (build ${{ needs.decide.outputs.build }})"
           cd out
           files=(TaskdeskSetup.exe RELEASES *-full.nupkg Taskdesk-win32-x64.zip Taskdesk-x86_64.AppImage Taskdesk-aarch64.AppImage taskdesk_amd64.deb taskdesk_arm64.deb taskdesk-x86_64.rpm taskdesk-aarch64.rpm)
           mac_download=()
@@ -424,9 +436,9 @@ jobs:
           # The signature of SHA256SUMS (scripts/linux-repo.mjs); the repository indexes are made by desktop-channel.yml.
           node ../src/scripts/linux-repo.mjs sign --key "$LINUX_KEY" SHA256SUMS
           repo="https://github.com/${{ github.repository }}/releases/download/desktop"
-          notes="$(printf 'Taskdesk desktop %s release.\n\n**macOS**: %s\n\n**Windows**: download **TaskdeskSetup.exe** and run it (per person, no admin; code-signed). The app updates itself; File › Update Now gets a new version at once. Taskdesk-win32-x64.zip is the same app without installer and without updates.\n\n**Linux**: download **Taskdesk-x86_64.AppImage** (or -aarch64), make it executable and start it; it adds itself to the menu, starts at sign-in and updates itself (File › Update Now). Or install **taskdesk_amd64.deb** / **taskdesk-x86_64.rpm** (also arm64/aarch64) with apt or dnf: the package adds our signed repository, so `sudo apt upgrade` / `sudo dnf upgrade` keeps it current (SETUP.md 6b3).\n\nThe newest stable version is always at %s/<file>; this build is on the edge channel until it is promoted (docs/RELEASING.md). SHA256SUMS lists every file, SHA256SUMS.asc is its signature (key: taskdesk.asc on the release desktop).\n\nCommit: %s\nFingerprint: `%s`\n' "$v" "$mac_notes" "$repo" "$GITHUB_SHA" "${{ needs.decide.outputs.fingerprint }}")"
+          notes="$(printf 'Taskdesk desktop %s.\n\n**macOS**: %s\n\n**Windows**: download **TaskdeskSetup.exe** and run it (per person, no admin; code-signed). The app updates itself; File › Update Now gets a new version at once. Taskdesk-win32-x64.zip is the same app without installer and without updates.\n\n**Linux**: download **Taskdesk-x86_64.AppImage** (or -aarch64), make it executable and start it; it adds itself to the menu, starts at sign-in and updates itself (File › Update Now). Or install **taskdesk_amd64.deb** / **taskdesk-x86_64.rpm** (also arm64/aarch64) with apt or dnf: the package adds our signed repository, so `sudo apt upgrade` / `sudo dnf upgrade` keeps it current (SETUP.md 6b3).\n\nThe newest stable version is always at %s/<file>; this build is on the edge channel until it is promoted (docs/RELEASING.md). SHA256SUMS lists every file, SHA256SUMS.asc is its signature (key: taskdesk.asc on the release desktop).\n\nVersion: %s (the updaters compare %s)\nCommit: %s\nFingerprint: `%s`\n' "$shown" "$mac_notes" "$repo" "$shown" "$v" "$GITHUB_SHA" "${{ needs.decide.outputs.fingerprint }}")"
           # A draft first: the installed apps see the release only once every file is there.
-          gh release create "$tag" -R "${{ github.repository }}" --draft --target "$GITHUB_SHA" --title "Taskdesk desktop $v" --notes "$notes" "${files[@]}" SHA256SUMS SHA256SUMS.asc
+          gh release create "$tag" -R "${{ github.repository }}" --draft --target "$GITHUB_SHA" --title "Taskdesk desktop $shown" --notes "$notes" "${files[@]}" SHA256SUMS SHA256SUMS.asc
           gh release edit "$tag" -R "${{ github.repository }}" --draft=false --latest=false
           # The fixed download links (the release "desktop") and the apt/dnf repositories follow the stable channel:
           # desktop-channel.yml fills them when promote.yml makes this build (or a later one) stable. A new build is

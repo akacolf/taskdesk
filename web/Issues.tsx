@@ -14,7 +14,7 @@ import { api, type Issue, type IssueFields, type IssueGroup, type IssueList, typ
 import { I } from "./icons.tsx";
 import { Badge, Button, Chip, Dot, Empty, IconButton, Menu, Segmented, Select } from "./ui.tsx";
 import { needsYou } from "./view.ts";
-import { LANES, LIST_ORDER, PRIORITY_NAMES, STATUS_NAMES, WHO, ORDERINGS, addFieldsFor, byDone, cleanOrderBy, cleanWho, nextOrderBy, sorter, type OrderBy, dropInto, issueBack, issueChangeText, laneOf, lanesFor, matches, nextWho, quickAddHow, shownFor, type AddTarget, type LaneId, type Who } from "./issues.ts";
+import { LANES, STATUS_NAMES, PRIORITY_NAMES, WHO, NO_LABEL, ORDER_FIELDS, PROPS, DEFAULT_GROUP, FIXED_KEYS, addFieldsFor, byDone, cleanGroupBy, cleanHidden, cleanOrderDir, cleanOrderField, cleanWho, displayChanged, doneLast, dropFields, groupingsFor, groupIssues, hasDirection, nextGroupBy, orderSorter, recentEnough, uniqueOrder, type GroupBy, type Layout, type OrderDir, type OrderField, type Prop, dropInto, issueBack, issueChangeText, laneOf, lanesFor, matches, nextWho, quickAddHow, shownFor, type AddTarget, type LaneId, type Who } from "./issues.ts";
 import { GROUP_COLORS, REMIND_STEPS, dueLabel, hasTime, remindLabel } from "./todos.ts";
 import { NEW_TODO, TODOS_EVENT } from "./Todos.tsx";
 import { record, undoable } from "./undo.ts";
@@ -45,6 +45,9 @@ const store = {
 export const TODOS_WHO = "taskdesk:todos-who";
 /** The page's ordering from App.tsx: ⌘K "To-dos: order by …" sends it as `detail`. */
 export const TODOS_ORDER = "taskdesk:todos-order";
+/** ⌘K "To-dos: group by …" sends the grouping as `detail`; "To-dos: display options" opens the Display popover. */
+export const TODOS_GROUP = "taskdesk:todos-group";
+export const TODOS_DISPLAY = "taskdesk:todos-display";
 
 const STATUS_ORDER: IssueStatus[] = ["backlog", "todo", "progress", "review", "done", "canceled"];
 const DAY = 86_400_000;
@@ -224,18 +227,24 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   }, [side]);
   const [group, setGroup] = useState<string>(() => store.get("issues:group") ?? "all");
   const [who, setWho] = useState<Who>(() => cleanWho(store.get("issues:who"), store.get("issues:mine")));
-  const [listBy, setListBy] = useState<"status" | "who">(() => (store.get("issues:listBy") === "who" ? "who" : "status"));
-  /** How open to-dos are ordered (Linear's Display › Ordering; this device): priority by default. */
-  const [orderBy, setOrderBy] = useState<OrderBy>(() => cleanOrderBy(store.get("issues:orderBy")));
+  // Display (D, like Linear's Display options; this device): the Grouping of each layout (the list's sections, the
+  // board's columns), one Ordering with its direction (tie-breakers inside it) and the properties a row shows.
+  const [listBy, setListBy] = useState<GroupBy>(() => cleanGroupBy(store.get("issues:listBy"), "list"));
+  const [boardBy, setBoardBy] = useState<GroupBy>(() => cleanGroupBy(store.get("issues:boardBy"), "board"));
+  const [orderBy, setOrderBy] = useState<OrderField>(() => cleanOrderField(store.get("issues:orderBy")));
+  const [orderDir, setOrderDir] = useState<OrderDir>(() => cleanOrderDir(store.get("issues:orderDir")));
+  /** The board's Done column (or Done ones in other columns): older than 14 days too, after "Show N older". */
+  const [allDone, setAllDone] = useState(false);
+  const [hidden, setHidden] = useState<Prop[]>(() => cleanHidden(store.get("issues:hide")));
+  const shows = (p: Prop) => !hidden.includes(p);
   const [orderOpen, setOrderOpen] = useState(false);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const [showOldDone, setShowOldDone] = useState(false);
-  /** Board columns folded to a thin strip (this device), e.g. Done. */
-  const [shutLanes, setShutLanes] = useState<LaneId[]>(() => (store.get("issues:folded") ?? "").split(",").filter((x): x is LaneId => LANES.some((l) => l.id === x)));
+  /** Board columns folded to a thin strip (this device), e.g. Done: a lane's id, or `<grouping>:<key>` for the others. */
+  const [shutLanes, setShutLanes] = useState<string[]>(() => (store.get("issues:folded") ?? "").split(",").filter(Boolean));
   useEffect(() => store.set("issues:folded", shutLanes.join(",")), [shutLanes]);
-  const toggleFold = (id: LaneId) => setShutLanes((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]));
+  const toggleFold = (id: string) => setShutLanes((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]));
   const [menu, setMenu] = useState(false);
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [addingAt, setAddingAt] = useState<string | null>(null);
@@ -270,12 +279,31 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     window.addEventListener(TODOS_WHO, on);
     return () => window.removeEventListener(TODOS_WHO, on);
   }, []);
-  useEffect(() => store.set("issues:listBy", listBy), [listBy]);
-  useEffect(() => store.set("issues:orderBy", orderBy), [orderBy]);
   useEffect(() => {
-    const on = (e: Event) => setOrderBy(cleanOrderBy((e as CustomEvent<string>).detail));
-    window.addEventListener(TODOS_ORDER, on);
-    return () => window.removeEventListener(TODOS_ORDER, on);
+    store.set("issues:listBy", listBy);
+    store.set("issues:boardBy", boardBy);
+    store.set("issues:orderBy", orderBy);
+    store.set("issues:orderDir", orderDir);
+    store.set("issues:hide", hidden.join(","));
+  }, [listBy, boardBy, orderBy, orderDir, hidden]);
+  const resetDisplay = () => (setListBy(DEFAULT_GROUP.list), setBoardBy(DEFAULT_GROUP.board), setOrderBy("priority"), setOrderDir("asc"), setHidden([]));
+  /** The grouping of the layout on screen, and its change (Display › Grouping, G). */
+  const layout: Layout = view;
+  const groupBy = layout === "board" ? boardBy : listBy;
+  const setGroupBy = (g: GroupBy) => (layout === "board" ? setBoardBy(cleanGroupBy(g, "board")) : setListBy(g));
+  useEffect(() => {
+    // ⌘K "To-dos: order by …", "group by …" (the layout on screen; "no grouping" shows the list) and "display options".
+    const order = (e: Event) => (setOrderBy(cleanOrderField((e as CustomEvent<string>).detail)), setOrderDir("asc"));
+    const grp = (e: Event) => {
+      const g = cleanGroupBy((e as CustomEvent<string>).detail);
+      if (store.get("issues:view") === "board" && g !== "none") setBoardBy(g);
+      else (setListBy(g), setView("list"));
+    };
+    const disp = () => setOrderOpen(true);
+    window.addEventListener(TODOS_ORDER, order);
+    window.addEventListener(TODOS_GROUP, grp);
+    window.addEventListener(TODOS_DISPLAY, disp);
+    return () => (window.removeEventListener(TODOS_ORDER, order), window.removeEventListener(TODOS_GROUP, grp), window.removeEventListener(TODOS_DISPLAY, disp));
   }, []);
 
   const me = data?.me ?? "me";
@@ -364,31 +392,74 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   const lanes = useMemo(() => {
     const by: Record<LaneId, Issue[]> = { backlog: [], people: [], agents: [], done: [] };
     for (const i of shown) by[laneOf(i)].push(i);
-    const cmp = sorter<Issue>(orderBy);
+    const cmp = orderSorter<Issue>(orderBy, orderDir);
     by.backlog.sort(cmp);
     by.people.sort(cmp);
     by.agents.sort(cmp);
     by.done.sort(byDone);
     return by;
-  }, [shown, orderBy]);
-  const recentDone = (i: Issue) => Date.now() - (i.doneAt ?? i.updatedAt) < 14 * DAY;
-  const doneShown = showOldDone ? lanes.done : lanes.done.filter(recentDone);
+  }, [shown, orderBy, orderDir]);
+  const recentDone = (i: Issue) => recentEnough(i, Date.now());
+  // The board's Done lane: the last 14 days, all after "Show N older".
+  const doneShown = allDone ? lanes.done : lanes.done.filter(recentDone);
+  const boardLanes = shownLanes;
 
-  // The list's sections.
-  const sections = useMemo(() => {
-    const cmp = sorter<Issue>(orderBy);
-    if (listBy === "status")
-      return LIST_ORDER.map((s) => ({ id: s, title: tr(STATUS_NAMES[s]), icon: <StatusIcon s={s} />, items: shown.filter((i) => i.status === s).sort(s === "done" || s === "canceled" ? byDone : cmp) }));
-    const who = [{ id: "agent", name: tr("An agent") }, ...people.map((p) => ({ id: p.id, name: p.id === me ? tr("You") : p.name })), { id: "", name: tr("Nobody yet") }];
-    return who.map((w) => ({ id: w.id || "none", title: w.name, icon: <Avatar who={w.id || null} people={people} />, items: shown.filter((i) => (i.assignee ?? "") === w.id && i.status !== "done" && i.status !== "canceled").sort(cmp) }));
-  }, [listBy, shown, people, me, tr, orderBy]);
-  const [folded, setFolded] = useState<Record<string, boolean>>({ done: true, canceled: true });
+  // What a group shows as its head, where + adds into it (Display › Grouping), for list sections and board columns.
+  type Sec = { id: string; title: string; icon: ReactNode; items: Issue[]; target: AddTarget; agent?: boolean };
+  const metaOf = useCallback(
+    (by: GroupBy, k: string, labelOf: (k: string) => string): Omit<Sec, "items" | "id"> => {
+      if (by === "status") return { title: tr(STATUS_NAMES[k as IssueStatus]), icon: <StatusIcon s={k as IssueStatus} />, target: { kind: "status", status: k as IssueStatus } };
+      if (by === "priority") return { title: tr(PRIORITY_NAMES[Number(k)]), icon: <PriorityIcon p={Number(k)} />, target: { kind: "priority", priority: Number(k) } };
+      if (by === "label") {
+        const name = k === NO_LABEL ? NO_LABEL : labelOf(k);
+        return { title: k === NO_LABEL ? tr("No label") : name, icon: <span className={`is-lbl-dot ${k === NO_LABEL ? "none" : ""}`} style={k === NO_LABEL ? undefined : { background: data?.labels.find((l) => l.name === name)?.color ?? "var(--ink-disabled)" }} />, target: { kind: "label", label: name } };
+      }
+      if (by === "group") {
+        const g = groups.find((x) => x.id === k);
+        return { title: g ? g.name : tr("No group"), icon: <span className={`is-gdot ${g ? "" : "none"}`} style={g ? { background: g.color } : undefined} />, target: { kind: "fields", fields: g ? { group: g.id } : {} } };
+      }
+      if (by === "who") {
+        const name = k === "agent" ? tr("An agent") : !k ? tr("Nobody yet") : k === me ? tr("You") : (people.find((p) => p.id === k)?.name ?? k);
+        return { title: name, icon: <Avatar who={k || null} people={people} />, target: { kind: "who", who: k || "none" }, agent: k === "agent" };
+      }
+      return { title: tr("To-dos"), icon: <StatusIcon s="todo" />, target: { kind: "all" } };
+    },
+    [tr, data, groups, me, people],
+  );
+  /** Groups of `by` over `items` (done ones last; `empty`: every group of a fixed grouping). */
+  const groupsOf = useCallback(
+    (items: Issue[], by: GroupBy, empty: boolean): Sec[] => {
+      const cmp = doneLast(orderSorter<Issue>(orderBy, orderDir));
+      const ctx = { me, people: people.map((p) => p.id), groups: groups.map((g) => g.id), labels: (data?.labels ?? []).map((l) => l.name) };
+      const labelOf = (k: string) => data?.labels.find((l) => l.name.toLowerCase() === k)?.name ?? items.flatMap((i) => i.labels).find((l) => l.toLowerCase() === k) ?? k;
+      return groupIssues(items, by, ctx, cmp, empty).map((g) => ({ id: g.key, items: g.items, ...metaOf(by, g.key, labelOf) }));
+    },
+    [orderBy, orderDir, me, people, groups, data, metaOf],
+  );
+  // The list's sections (done ones of the last 14 days, last in each; a to-do with several labels is in each label's).
+  const sections = useMemo(() => groupsOf(shown.filter(recentDone), listBy, false), [groupsOf, shown, listBy]);
+  // The board's columns when it is grouped other than by who does it (its classic lanes). Status and priority keep their
+  // empty columns, so a card can go there; "Won't do" only when something is in it.
+  const lanesBoard = boardBy === "who";
+  const cols = useMemo(() => (lanesBoard ? [] : groupsOf(shown.filter((i) => allDone || recentDone(i)), boardBy, FIXED_KEYS.includes(boardBy)).filter((c) => c.items.length || !(boardBy === "status" && c.id === "canceled"))), [lanesBoard, groupsOf, shown, boardBy, allDone]);
+  const olderDone = useMemo(() => shown.filter((i) => !recentDone(i)).length, [shown]);
+  /** Folded list sections (this device), keyed by grouping and section: Done and Won't do start folded. */
+  const [folded, setFolded] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(store.get("issues:secFolded") ?? "") as Record<string, boolean>;
+    } catch {
+      return { "status:done": true, "status:canceled": true };
+    }
+  });
+  useEffect(() => store.set("issues:secFolded", JSON.stringify(folded)), [folded]);
 
-  // The order J/K walks: what is on screen, top to bottom, lane by lane.
+  // The order J/K walks: what is on screen, top to bottom, column by column.
+  const colKey = (id: string) => `${boardBy}:${id}`;
   const order = useMemo(() => {
-    if (view === "board") return shownLanes.flatMap((l) => (l.id === "done" ? doneShown : lanes[l.id])).map((i) => i.id);
-    return sections.flatMap((s) => (folded[s.id] ? [] : s.items)).map((i) => i.id);
-  }, [view, lanes, doneShown, sections, folded, shownLanes]);
+    if (view === "board" && lanesBoard) return shownLanes.flatMap((l) => (l.id === "done" ? doneShown : lanes[l.id])).map((i) => i.id);
+    if (view === "board") return uniqueOrder(cols.flatMap((c) => (shutLanes.includes(`${boardBy}:${c.id}`) ? [] : c.items)).map((i) => i.id));
+    return uniqueOrder(sections.flatMap((s) => (folded[`${listBy}:${s.id}`] ? [] : s.items)).map((i) => i.id));
+  }, [view, lanesBoard, lanes, doneShown, cols, shutLanes, boardBy, sections, folded, shownLanes, listBy]);
   const byId = useCallback((id: string | null) => (id ? data?.issues.find((x) => x.id === id) : undefined), [data]);
   const current = byId(open);
 
@@ -415,7 +486,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     if (!title) return;
     const g = group !== "all" && group !== "none" ? group : undefined;
     const init = addFieldsFor(target, me);
-    const fields: IssueFields & { title: string } = { title, tidy: true, ...(g ? { group: g } : {}), status: init.status, assignee: init.assignee };
+    const fields: IssueFields & { title: string } = { title, tidy: true, ...(g ? { group: g } : {}), status: init.status, assignee: init.assignee, ...(init.labels ? { labels: init.labels } : {}), ...(init.priority !== undefined ? { priority: init.priority } : {}) };
     undoable(tr("Added “{text}”", { text: title.slice(0, 40) }), () => api.addIssue(fields), (i) => api.deleteIssue(i.id).then(reloadTodos)).then(
       (i) => {
         setData((d) => (d ? { ...d, issues: [...d.issues.filter((x) => x.id !== i.id), i] } : d));
@@ -433,11 +504,23 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   };
 
   // Page keys: before the app's own (capture), only when not typing and no dialog is open.
-  const keyState = useRef({ order, sel, open, view, data });
-  keyState.current = { order, sel, open, view, data };
+  const keyState = useRef({ order, sel, open, view, data, orderBy, layout });
+  keyState.current = { order, sel, open, view, data, orderBy, layout };
   useEffect(() => {
     const typing = () => isTyping();
     const on = (e: KeyboardEvent) => {
+      // Display's own keys while it is open (each shows in its row's tooltip): G grouping, O ordering, R direction, 0 back
+      // to the defaults; V, F, D and Esc as on the page.
+      if (orderOpen && !e.metaKey && !e.ctrlKey && !e.altKey && !typing() && !(e.target instanceof Element && e.target.closest(".select.open"))) {
+        const take = () => (e.preventDefault(), e.stopImmediatePropagation());
+        const k = e.key;
+        const step = <T,>(list: { id: T }[], cur: T) => list[(list.findIndex((x) => x.id === cur) + 1) % list.length].id;
+        if (k === "g") return take(), keyState.current.layout === "board" ? setBoardBy((g) => nextGroupBy(g, "board")) : setListBy((g) => nextGroupBy(g, "list"));
+        if (k === "o") return take(), setOrderBy((x) => step(ORDER_FIELDS, x));
+        if (k === "r") return take(), setOrderDir((d) => (d === "asc" ? "desc" : "asc"));
+        if (k === "0") return take(), resetDisplay();
+        if (k === "d") return take(), setOrderOpen(false);
+      }
       if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".scrim")) return;
       if (e.target instanceof Element && e.target.closest(".select.open")) return; // an open dropdown or calendar has its own keys
       if (!active.current && !rootRef.current?.contains(document.activeElement)) return;
@@ -482,7 +565,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       if (k === "/") return take(), searchRef.current?.focus();
       if (k === "v") return take(), setView((v) => (v === "board" ? "list" : "board"));
       if (k === "f") return take(), setWho(nextWho);
-      if (k === "o") return take(), setOrderOpen((o) => !o);
+      if (k === "d" || k === "o") return take(), setOrderOpen((o) => !o);
       if (!i) return;
       if (k === "Enter") return take(), setOpen(i.id);
       if (k === "s") return take(), void edit(i, { status: STATUS_ORDER[(STATUS_ORDER.indexOf(i.status) + 1) % 5] });
@@ -498,12 +581,16 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
 
   // Drag and drop on the board.
   const [drag, setDrag] = useState<string | null>(null);
-  const [over, setOver] = useState<{ lane: LaneId; before: string | null } | null>(null);
-  const drop = (lane: LaneId, before: string | null) => {
+  /** The column a card is dragged from (a grouped board: the label it leaves) and the place it would land. */
+  const [dragFrom, setDragFrom] = useState<string | null>(null);
+  const [over, setOver] = useState<{ lane: string; before: string | null } | null>(null);
+  const drop = (col: string, before: string | null) => {
     const i = byId(drag);
     setDrag(null);
     setOver(null);
     if (!i) return;
+    if (!lanesBoard) return dropInCol(i, col, before);
+    const lane = col as LaneId;
     const list = (lane === "done" ? doneShown : lanes[lane]).filter((x) => x.id !== i.id);
     const at = before ? list.findIndex((x) => x.id === before) : list.length;
     const prev = list[at - 1]?.order;
@@ -512,7 +599,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     if (lane === laneOf(i)) {
       if (lane === "done") return;
       // Your own order only shows under Order: Manual (Linear's rule); elsewhere the drop would seem to do nothing.
-      if (orderBy !== "manual") return flash(tr("To drag into your own order, pick Order › Manual · O"));
+      if (orderBy !== "manual") return flash(tr("To drag into your own order, pick Display › Ordering › Manual · D"));
       void edit(i, { order: ord });
       return;
     }
@@ -521,6 +608,22 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       return;
     }
     void edit(i, { ...dropInto(lane, i, me), order: ord });
+  };
+
+  /** A drop on a board grouped by status, priority, label or group: the card takes the column's value (a label column
+   *  swaps the label it came from); inside its own column it only moves under Ordering › Manual. */
+  const dropInCol = (i: Issue, col: string, before: string | null) => {
+    const list = (cols.find((c) => c.id === col)?.items ?? []).filter((x) => x.id !== i.id);
+    const at = before ? list.findIndex((x) => x.id === before) : list.length;
+    const prev = list[at - 1]?.order;
+    const next = list[at]?.order;
+    const ord = prev === undefined && next === undefined ? i.order : prev === undefined ? next! - 1 : next === undefined ? prev + 1 : (prev + next) / 2;
+    const f = dragFrom === null ? null : dropFields(i, boardBy, dragFrom, col);
+    if (!f) {
+      if (orderBy !== "manual") return flash(tr("To drag into your own order, pick Display › Ordering › Manual · D"));
+      return void edit(i, { order: ord });
+    }
+    void edit(i, { ...f, ...(orderBy === "manual" ? { order: ord } : {}) });
   };
 
   const groupOf = (id?: string) => (id ? groups.find((g) => g.id === id) : undefined);
@@ -539,6 +642,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
           e.dataTransfer.setData("text/plain", i.key);
           e.dataTransfer.effectAllowed = "move";
           setDrag(i.id);
+          setDragFrom(laneOfEl(e.currentTarget as HTMLElement) ?? null);
         }}
         onDragEnd={() => {
           setDrag(null);
@@ -558,15 +662,15 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
         }}
       >
         <div className="is-card-top">
-          {g && (
+          {g && shows("group") && (
             <span className="is-card-group">
               <span className="is-gdot" style={{ background: g.color }} />
               {g.name}
             </span>
           )}
           <span className="sp" />
-          {i.priority > 0 && <PriorityIcon p={i.priority} />}
-          <Avatar who={i.assignee} people={people} task={t} />
+          {i.priority > 0 && shows("priority") && <PriorityIcon p={i.priority} />}
+          {shows("assignee") && <Avatar who={i.assignee} people={people} task={t} />}
         </div>
         <div className="is-card-title">{i.text}</div>
         {i.assignee === "agent" && t && i.status !== "done" && (
@@ -575,19 +679,19 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
             {t.now?.text && (t.busy || t.status === "working") && <span className="is-now">{serverText(t.now.text)}</span>}
           </div>
         )}
-        {(i.labels.length > 0 || i.due || (i.card && taskOf(i.taskId)) || (i.status !== "backlog" && i.status !== "todo" && i.status !== "done" && i.assignee !== "agent")) && (
+        {((shows("labels") && i.labels.length > 0) || (shows("due") && i.due) || (shows("task") && i.card && taskOf(i.taskId)) || (shows("status") && i.status !== "backlog" && i.status !== "todo" && i.status !== "done" && i.assignee !== "agent")) && (
           <div className="is-card-meta">
-            {i.status === "review" || (i.status === "progress" && i.assignee !== "agent") ? (
+            {shows("status") && (i.status === "review" || (i.status === "progress" && i.assignee !== "agent")) ? (
               <span className="is-stchip">
                 <StatusIcon s={i.status} size={12} />
                 {tr(STATUS_NAMES[i.status])}
               </span>
             ) : null}
-            {i.labels.map((l) => (
+            {shows("labels") && i.labels.map((l) => (
               <Lbl key={l} name={l} labels={data?.labels} />
             ))}
-            <Due due={i.due} done={i.status === "done"} />
-            {i.card && taskOf(i.taskId) && (
+            {shows("due") && <Due due={i.due} done={i.status === "done"} />}
+            {shows("task") && i.card && taskOf(i.taskId) && (
               <span className="is-from" title={tr("From this task's done card")}>
                 {taskOf(i.taskId)!.title}
               </span>
@@ -597,9 +701,9 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       </div>
     );
   };
-  const laneOfEl = (el: HTMLElement) => (el.closest("[data-lane]") as HTMLElement | null)?.dataset.lane as LaneId | undefined;
-  const nextIdIn = (lane: LaneId, id: string) => {
-    const l = lane === "done" ? doneShown : lanes[lane];
+  const laneOfEl = (el: HTMLElement) => (el.closest("[data-lane]") as HTMLElement | null)?.dataset.lane;
+  const nextIdIn = (lane: string, id: string) => {
+    const l = !lanesBoard ? (cols.find((c) => c.id === lane)?.items ?? []) : lane === "done" ? doneShown : lanes[lane as LaneId];
     const k = l.findIndex((x) => x.id === id);
     return l[k + 1]?.id ?? null;
   };
@@ -627,11 +731,11 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       </>
     ),
   };
-  const laneHint: Record<LaneId, string> = { backlog: tr("not started"), people: tr("by due date"), agents: tr("working on it"), done: showOldDone ? tr("all") : tr("last 14 days") };
+  const laneHint: Record<LaneId, string> = { backlog: tr("not started"), people: tr("by {name}", { name: tr(ORDER_FIELDS.find((o) => o.id === orderBy)!.name).toLowerCase() }), agents: tr("working on it"), done: allDone ? tr("all") : tr("last 14 days") };
 
-  const board = (
-    <div className="is-board" style={{ gridTemplateColumns: shownLanes.map((l) => (shutLanes.includes(l.id) ? "44px" : "var(--lane-w)")).join(" ") }}>
-      {shownLanes.map((l) => {
+  const laneBoard = (
+    <div className="is-board" style={{ gridTemplateColumns: boardLanes.map((l) => (shutLanes.includes(l.id) ? "44px" : "var(--lane-w)")).join(" ") }}>
+      {boardLanes.map((l) => {
         const items = l.id === "done" ? doneShown : lanes[l.id];
         const n = items.length;
         const shut = shutLanes.includes(l.id);
@@ -695,12 +799,12 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
               {items.map(card)}
               {l.id === "agents" && <div className={`is-drophint ${drag && byId(drag) && laneOf(byId(drag)!) !== "agents" ? "on" : ""}`}>{tr("Drop here: an agent starts on it")}</div>}
               {l.id === "done" && lanes.done.length > doneShown.length && (
-                <Button variant="ghost" size="sm" className="is-more" onClick={() => setShowOldDone(true)}>
+                <Button variant="ghost" size="sm" className="is-more" onClick={() => setAllDone(true)}>
                   {tr("Show {n} older", { n: lanes.done.length - doneShown.length })}
                 </Button>
               )}
-              {l.id === "done" && showOldDone && lanes.done.some((i) => !recentDone(i)) && (
-                <Button variant="ghost" size="sm" className="is-more" onClick={() => setShowOldDone(false)}>
+              {l.id === "done" && allDone && lanes.done.some((i) => !recentDone(i)) && (
+                <Button variant="ghost" size="sm" className="is-more" onClick={() => setAllDone(false)}>
                   {tr("Only the last 14 days")}
                 </Button>
               )}
@@ -711,6 +815,71 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       })}
     </div>
   );
+
+  // The board grouped by status, priority, label or group: one column per group, the same cards, + and fold per column.
+  const colBoard = (
+    <div className="is-board" style={{ gridTemplateColumns: cols.map((c) => (shutLanes.includes(colKey(c.id)) ? "44px" : "var(--lane-w)")).join(" ") }}>
+      {cols.map((c) => {
+        const key = colKey(c.id);
+        const shut = shutLanes.includes(key);
+        const n = c.items.length;
+        const title = (
+          <>
+            {c.icon} {c.title}
+          </>
+        );
+        return (
+          <section
+            key={key}
+            className={`is-lane ${shut ? "folded" : ""} ${over?.lane === c.id ? "over" : ""}`}
+            data-lane={c.id}
+            onDragOver={(e) => {
+              if (!drag) return;
+              e.preventDefault();
+              if ((over?.lane !== c.id || over.before !== null) && !(e.target as HTMLElement).closest(".is-card")) setOver({ lane: c.id, before: null });
+            }}
+            onDragLeave={(e) => {
+              if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOver((o) => (o?.lane === c.id ? null : o));
+            }}
+            onDrop={(e: DragEvent) => {
+              e.preventDefault();
+              drop(c.id, over?.lane === c.id ? over.before : null);
+            }}
+          >
+            {shut ? (
+              <button type="button" className="is-lane-strip" onClick={() => toggleFold(key)} aria-label={tr("Show the column {name}", { name: c.title })} data-tip={tr("Show {name}", { name: c.title })}>{/* design-lint: allow the same fold strip as the lanes' */}
+                <I.chevron />
+                <span className="n">{n}</span>
+                <span className="is-lane-vname">{title}</span>
+              </button>
+            ) : (
+              <header className="is-lane-head">
+                <span className="is-lane-title">{title}</span>
+                <span className="n">{n}</span>
+                <span className="sp" />
+                <span className="is-lane-acts">
+                  <IconButton size="sm" className="is-lane-add" on={addingAt === key} onClick={() => openInlineAdd(key)} label={tr("Add to {name}", { name: c.title })} tip={tr("Add to {name}", { name: c.title })}>
+                    <I.plus />
+                  </IconButton>
+                  <IconButton size="sm" className="is-lane-fold" onClick={() => toggleFold(key)} label={tr("Fold the column {name}", { name: c.title })} tip={tr("Fold this column")}>
+                    <I.chevron />
+                  </IconButton>
+                </span>
+              </header>
+            )}
+            {!shut && (
+              <div className="is-lane-body">
+                {addingAt === key && <InlineAdd variant="card" placeholder={tr("Add to {name}…", { name: c.title })} submitLabel={tr("Add")} group={groupOf(group)} onAdd={(t) => addAt(t, c.target, c.title)} onClose={() => setAddingAt(null)} />}
+                {c.items.map(card)}
+                {!n && addingAt !== key && <Empty size="sm" center boxed>{tr("No to-dos")}</Empty>}
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+  const board = lanesBoard ? laneBoard : colBoard;
 
   const row = (i: Issue) => {
     const g = groupOf(i.group);
@@ -725,8 +894,8 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
           setOpen(i.id);
         }}
       >
-        <PriorityIcon p={i.priority} />
-        <button
+        {shows("priority") && <PriorityIcon p={i.priority} />}
+        {shows("status") && <button
           type="button"
           className="is-st-btn"
           data-tip={tr("Next status · S")}
@@ -736,21 +905,21 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
           }}
         >
           <StatusIcon s={i.status} />
-        </button>
+        </button>}
         <span className="is-row-title">{i.text}</span>
         {i.assignee === "agent" && t && i.status !== "done" && <AgentState task={t} />}
         <span className="is-row-meta">
-          {i.labels.map((l) => (
+          {shows("labels") && i.labels.map((l) => (
             <Lbl key={l} name={l} labels={data?.labels} />
           ))}
-          {g && (
+          {g && shows("group") && (
             <span className="is-gchip">
               <span className="is-gdot" style={{ background: g.color }} />
               {g.name}
             </span>
           )}
-          <Due due={i.due} done={i.status === "done"} />
-          {i.card && taskOf(i.taskId) && (
+          {shows("due") && <Due due={i.due} done={i.status === "done"} />}
+          {shows("task") && i.card && taskOf(i.taskId) && (
             <span className="is-from" title={tr("From this task's done card")}>
               {taskOf(i.taskId)!.title}
             </span>
@@ -769,51 +938,54 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
             <I.play /> {tr("Agent")}
           </button>
         )}
-        <Avatar who={i.assignee} people={people} task={t} />
+        {shows("assignee") && <Avatar who={i.assignee} people={people} task={t} />}
       </div>
     );
   };
 
+  // One section of the list: its head (folds, + adds into it) and its rows.
+  const section = (s: Sec): ReactNode => {
+    const key = `${listBy}:${s.id}`;
+    const openAdd = addingAt === key;
+    const shut = !!folded[key];
+    const n = s.items.length;
+    return (
+      <section key={key} className="is-sec">
+        <div className="is-sec-head">
+          <button type="button" className="is-sec-toggle" onClick={() => setFolded((f) => ({ ...f, [key]: !f[key] }))} aria-expanded={!shut} data-tip={shut ? tr("Show") : tr("Fold")}>
+            <span className={`chev ${shut ? "" : "down"}`}>
+              <I.chevron />
+            </span>
+            {s.icon}
+            <span className="is-sec-title">{s.title}</span>
+            <span className="n">{n}</span>
+          </button>
+          <IconButton size="sm" className="is-sec-add" on={openAdd} onClick={() => openInlineAdd(key, key)} label={tr("Add to {name}", { name: s.title })} tip={tr("Add to {name}", { name: s.title })}>
+            <I.plus />
+          </IconButton>
+        </div>
+        {!shut && (
+          <>
+            {openAdd && (
+              <InlineAdd
+                variant="row"
+                placeholder={s.agent ? tr("Start an agent on…") : tr("Add to {name}…", { name: s.title })}
+                submitLabel={s.agent ? tr("Start##verb") : tr("Add")}
+                agent={!!s.agent}
+                group={groupOf(group)}
+                onAdd={(t) => addAt(t, s.target, s.title)}
+                onClose={() => setAddingAt(null)}
+              />
+            )}
+            {s.items.map(row)}
+          </>
+        )}
+      </section>
+    );
+  };
   const list = (
     <div className="is-list">
-      {sections.map((s) => {
-        const key = `${listBy}:${s.id}`;
-        const openAdd = addingAt === key;
-        const target: AddTarget = listBy === "status" ? { kind: "status", status: s.id as IssueStatus } : { kind: "who", who: s.id };
-        return s.items.length || openAdd ? (
-          <section key={s.id} className="is-sec">
-            <div className="is-sec-head">
-              <button type="button" className="is-sec-toggle" onClick={() => setFolded((f) => ({ ...f, [s.id]: !f[s.id] }))} aria-expanded={!folded[s.id]}>
-                <span className={`chev ${folded[s.id] ? "" : "down"}`}>
-                  <I.chevron />
-                </span>
-                {s.icon}
-                <span className="is-sec-title">{s.title}</span>
-                <span className="n">{s.items.length}</span>
-              </button>
-              <IconButton size="sm" className="is-sec-add" on={openAdd} onClick={() => openInlineAdd(key, s.id)} label={tr("Add to {name}", { name: s.title })} tip={tr("Add to {name}", { name: s.title })}>
-                <I.plus />
-              </IconButton>
-            </div>
-            {!folded[s.id] && (
-              <>
-                {openAdd && (
-                  <InlineAdd
-                    variant="row"
-                    placeholder={listBy === "who" && s.id === "agent" ? tr("Start an agent on…") : tr("Add to {name}…", { name: s.title })}
-                    submitLabel={listBy === "who" && s.id === "agent" ? tr("Start##verb") : tr("Add")}
-                    agent={listBy === "who" && s.id === "agent"}
-                    group={groupOf(group)}
-                    onAdd={(t) => addAt(t, target, s.title)}
-                    onClose={() => setAddingAt(null)}
-                  />
-                )}
-                {s.items.map(row)}
-              </>
-            )}
-          </section>
-        ) : null;
-      })}
+      {sections.map(section)}
       {!shown.length && data && <Empty page boxed>{q ? tr("Nothing matches “{q}”.", { q }) : who === "agents" ? tr("No agent works on a to-do.") : tr("Nothing here yet. Add a to-do above.")}</Empty>}
     </div>
   );
@@ -824,37 +996,29 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
         {!side && <h1>{tr("To-dos")}</h1>}
         <Segmented tabs className="is-seg is-who" label={tr("Whose to-dos")} value={who} onChange={setWho} options={WHO.map((w) => ({ value: w.id, label: tr(w.name), tip: `${tr(w.tip)} · F` }))} />
         <span className="is-count">{tr("{n} open", { n: counts.open })}</span>
-        {!side && <Segmented tabs className="is-seg" label={tr("View")} value={view} onChange={setView} options={[{ value: "board", label: tr("Board"), tip: tr("Board · V") }, { value: "list", label: tr("List"), tip: tr("List · V") }]} />}
         <div className="is-order-wrap">
-          <Button size="sm" className={`is-order ${orderBy !== "priority" ? "on" : ""}`} aria-label={tr("Order: {name}", { name: tr(ORDERINGS.find((o) => o.id === orderBy)!.name) })} aria-haspopup="menu" aria-expanded={orderOpen} onClick={() => setOrderOpen((o) => !o)} tip={tr("Order the to-dos · O")}>
-            <I.filter /> <span className="is-order-lbl">{tr(ORDERINGS.find((o) => o.id === orderBy)!.name)}</span>
+          <Button size="sm" className={`is-order ${displayChanged({ order: orderBy, dir: orderDir, listBy, boardBy, hidden }) ? "on" : ""}`} aria-label={tr("Display options")} aria-haspopup="true" aria-expanded={orderOpen} onClick={() => setOrderOpen((o) => !o)} tip={tr("Display options: layout, grouping, ordering · D")}>
+            <I.sliders /> <span className="is-order-lbl">{tr("Display")}</span>
           </Button>
           {orderOpen && (
-            <Menu className="is-menu is-order-menu" onMouseLeave={() => setOrderOpen(false)}>
-              <div className="menu-label">{tr("Ordering")}</div>
-              {ORDERINGS.map((o) => (
-                <button
-                  type="button"
-                  key={o.id}
-                  role="menuitemradio"
-                  aria-checked={orderBy === o.id}
-                  data-tip={tr(o.tip)}
-                  onClick={() => {
-                    setOrderBy(o.id);
-                    setOrderOpen(false);
-                  }}
-                >
-                  <span>{tr(o.name)}</span>
-                  {o.id === "priority" && <span className="is-order-def">{tr("Default")}</span>}
-                  {orderBy === o.id && <span className="side-sort-check"><I.check /></span>}
-                </button>
-              ))}
-            </Menu>
+            <DisplayPop
+              view={view}
+              side={side}
+              setView={setView}
+              by={groupBy}
+              setBy={setGroupBy}
+              order={orderBy}
+              setOrder={setOrderBy}
+              dir={orderDir}
+              setDir={setOrderDir}
+              hidden={hidden}
+              setHidden={setHidden}
+              changed={displayChanged({ order: orderBy, dir: orderDir, listBy, boardBy, hidden })}
+              onReset={resetDisplay}
+              onClose={() => setOrderOpen(false)}
+            />
           )}
         </div>
-        {view === "list" && (
-          <Select className="is-select" value={listBy} onChange={(v) => setListBy(v as "status" | "who")} ariaLabel={tr("Group the list by")} options={[{ value: "status", label: tr("By status") }, { value: "who", label: tr("By who") }]} />
-        )}
         <span className="sp" />
         {onBeside && (
           <Button size="sm" className="is-beside" onClick={onBeside} aria-label={tr("Beside the task")} tip={tr("Show the to-dos beside the task instead · ⇧J")}>
@@ -945,6 +1109,78 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       </div>
       {groupsOpen && data && <GroupsPanel data={data} multi={multi} onClose={() => setGroupsOpen(false)} onReload={load} flash={flash} />}
     </section>
+  );
+}
+
+/** Display options (D), like Linear's: the layout (List · Board) on top, then Grouping and Ordering (with its
+ *  direction) as rows with a dropdown on the right, and Display properties as chips. The grouping is the layout's own:
+ *  the list's sections or the board's columns. Its keys are handled by the page while it is open (in the tooltips). */
+function DisplayPop(p: {
+  view: Layout; side: boolean; setView: (v: Layout) => void;
+  by: GroupBy; setBy: (g: GroupBy) => void;
+  order: OrderField; setOrder: (o: OrderField) => void; dir: OrderDir; setDir: (d: OrderDir) => void;
+  hidden: Prop[]; setHidden: (h: Prop[]) => void; changed: boolean; onReset: () => void; onClose: () => void;
+}) {
+  const tr = useT();
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Closes on a click outside (its dropdowns open past its edge, so not on leaving it). The Display button toggles.
+    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && !(e.target as Element).closest?.(".is-order") && p.onClose();
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [p]);
+  const groupIcon: Record<GroupBy, ReactNode> = { status: <StatusIcon s="progress" />, who: <I.user />, priority: <PriorityIcon p={2} />, label: <I.tag />, group: <I.folder />, none: <I.close /> };
+  const orderIcon: Record<OrderField, ReactNode> = { priority: <PriorityIcon p={2} />, due: <I.calendar />, updated: <I.pencil />, created: <I.plus />, status: <StatusIcon s="progress" />, title: <I.textT />, manual: <I.pin /> };
+  const dirName = p.dir === "asc" ? tr("Ascending") : tr("Descending");
+  return (
+    <Menu className="is-menu is-order-menu is-display" role="group" label={tr("Display options")} ref={box}>
+      {!p.side && (
+        <Segmented
+          className="is-disp-layout"
+          label={tr("Layout")}
+          value={p.view}
+          onChange={p.setView}
+          options={(["list", "board"] as const).map((v) => ({ value: v, tip: `${v === "list" ? tr("List") : tr("Board")} · V`, label: (<>{v === "list" ? <I.listView /> : <I.boardView />} {v === "list" ? tr("List") : tr("Board")}</>) }))}
+        />
+      )}
+      <div className="is-disp-rows">
+        <div className="is-disp-row">
+          <span className="is-disp-name">{p.view === "board" ? tr("Columns") : tr("Grouping")}</span>
+          <Select className="is-disp-sel" withIcon ariaLabel={tr("Grouping")} tip={`${p.view === "board" ? tr("The board's columns") : tr("The list's sections")} · G`} value={p.by} onChange={(v) => p.setBy(v as GroupBy)} options={groupingsFor(p.view).map((g) => ({ value: g.id, label: tr(g.name), icon: groupIcon[g.id] }))} />
+        </div>
+        <div className="is-disp-row">
+          <span className="is-disp-name">{tr("Ordering")}</span>
+          <span className="is-disp-order">
+            {hasDirection(p.order) && (
+              <IconButton size="sm" className={`is-disp-dir ${p.dir}`} label={tr("Direction: {dir}", { dir: dirName })} tip={`${tr("Reverse the order")} · R`} onClick={() => p.setDir(p.dir === "asc" ? "desc" : "asc")}>
+                <I.sortDir />
+              </IconButton>
+            )}
+            <Select className="is-disp-sel" withIcon ariaLabel={tr("Ordering")} tip={`${tr(ORDER_FIELDS.find((o) => o.id === p.order)!.then)} · O`} value={p.order} onChange={(v) => p.setOrder(v as OrderField)} options={ORDER_FIELDS.map((o) => ({ value: o.id, label: tr(o.name), icon: orderIcon[o.id] }))} />
+          </span>
+        </div>
+      </div>
+      <div className="is-disp-props">
+        <div className="is-disp-sub">{tr("Display properties")}</div>
+        <div className="is-disp-chips">
+          {PROPS.map((x) => {
+            const on = !p.hidden.includes(x.id);
+            return (
+              <Chip key={x.id} size="sm" on={on} className="is-disp-chip" onClick={() => p.setHidden(on ? [...p.hidden, x.id] : p.hidden.filter((h) => h !== x.id))}>
+                {tr(x.name)}
+              </Chip>
+            );
+          })}
+        </div>
+      </div>
+      {p.changed && (
+        <div className="is-disp-foot">
+          <Button variant="ghost" size="sm" onClick={p.onReset} tip={tr("Back to the defaults · 0")}>
+            {tr("Reset to default")}
+          </Button>
+        </div>
+      )}
+    </Menu>
   );
 }
 

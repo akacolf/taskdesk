@@ -121,7 +121,9 @@ async function detect(ctx: Ctx): Promise<Partial<Record<ItemId, Detected>>> {
   } else {
     out.chrome = s.chrome ? (s.connections.some((c) => /chrome-devtools/i.test(c)) ? { ok: true, detail: 'Chrome and its connector' } : { ok: false, detail: 'Connector not added (taskdesk add chrome-devtools)' }) : { ok: false, detail: 'Google Chrome is not installed' };
     out.dictation = dictationStatus().installed ? { ok: true, detail: 'Installed' } : { ok: false, detail: 'Not installed (the setup session installs it)' };
-    out.cua = await cuaState(s.connections.some((c) => /cua/i.test(c)));
+    // Cua Driver is not touched before the person's yes to computer use: running it (even its read-only status) makes
+    // macOS attribute app access to Taskdesk, and its notice came in the middle of the first-start tour.
+    out.cua = getSettings(ctx.person ?? null).features.computerUse === true ? await cuaState(s.connections.some((c) => /cua/i.test(c))) : { ok: false, detail: 'Waiting for your yes to computer use' };
     out.awake = getSettings().keepAwake ? { ok: true, detail: 'On' } : { ok: false };
   }
   return out;

@@ -79,3 +79,39 @@ test("emojify: known shortcodes in plain text", async () => {
   assert.equal(emojify("Launch :rocket: at 10:30:00 :nope:", { rocket: "🚀" }), "Launch 🚀 at 10:30:00 :nope:");
   assert.equal(emojify(":rocket:", null), ":rocket:");
 });
+
+test("toggleReaction and searchEmoji", async () => {
+  const { toggleReaction, searchEmoji } = await import("./slackview.ts");
+  const list = [{ name: "eyes", count: 2, users: ["U1", "U2"], mine: false }];
+  const on = toggleReaction(list, "eyes", "ME", true);
+  assert.deepEqual(on, [{ name: "eyes", count: 3, users: ["U1", "U2", "ME"], mine: true }]);
+  assert.deepEqual(toggleReaction(on, "eyes", "ME", false), [{ name: "eyes", count: 2, users: ["U1", "U2"], mine: false }]);
+  assert.deepEqual(toggleReaction(list, "tada", "ME", true).at(-1), { name: "tada", count: 1, users: ["ME"], mine: true });
+  assert.deepEqual(toggleReaction([{ name: "tada", count: 1, users: ["ME"], mine: true }], "tada", "ME", false), []);
+  assert.equal(toggleReaction(list, "eyes", "ME", false), list, "nothing to take away");
+  const map = { thumbsup: "👍", "+1": "👍", smile: "😄", smiley_cat: "😺", heart: "❤️", "skin-tone-2": "🏻" };
+  assert.deepEqual(searchEmoji(map, { partyparrot: "/p.gif" }, "par"), ["partyparrot"]);
+  assert.deepEqual(searchEmoji(map, {}, ":smi"), ["smile", "smiley_cat"]);
+  assert.deepEqual(searchEmoji(map, {}, "cat"), ["smiley_cat"]);
+  assert.equal(searchEmoji(map, {}, "").length, 8);
+  assert.deepEqual(searchEmoji(map, {}, "skin"), []);
+});
+
+test("compose: mention query, match, insert, Slack's form, wrap", async () => {
+  const { mentionQuery, matchMembers, insertMention, toSlackText, wrapSelection, hasMarkup } = await import("./slackview.ts");
+  assert.deepEqual(mentionQuery("hi @an", 6), { start: 3, q: "an" });
+  assert.deepEqual(mentionQuery("@", 1), { start: 0, q: "" });
+  assert.equal(mentionQuery("mail me@ex", 10), null, "not inside an address");
+  assert.equal(mentionQuery("hi @ana there", 13), null);
+  const ms = [{ id: "U1", name: "Ana", full: "Ana Diaz" }, { id: "U2", name: "Bo Chen" }, { id: "U3", name: "dana", full: "Dana Smith" }];
+  assert.deepEqual(matchMembers(ms, "an").map((m) => m.id), ["U1"]);
+  assert.deepEqual(matchMembers(ms, "ch").map((m) => m.id), ["U2"]);
+  assert.deepEqual(matchMembers(ms, "").map((m) => m.id), ["U1", "U2", "U3"]);
+  assert.deepEqual(insertMention("hi @an thanks", 3, 6, "Ana"), { text: "hi @Ana thanks", caret: 8 });
+  assert.equal(toSlackText("@Ana Diaz and @Bo Chen: 1 < 2 & @here, not ana@example.com or @Anabel", ms), "<@U1> and <@U2>: 1 &lt; 2 &amp; <!here>, not ana@example.com or @Anabel");
+  assert.equal(toSlackText("> quoted\nsee <https://x.example> and <@U9>", ms), "> quoted\nsee <https://x.example> and <@U9>");
+  assert.deepEqual(wrapSelection("make bold", 5, 9, "*"), { text: "make *bold*", s: 6, e: 10 });
+  assert.deepEqual(wrapSelection("make *bold*", 6, 10, "*"), { text: "make bold", s: 5, e: 9 });
+  assert.equal(hasMarkup("plain words"), false);
+  assert.equal(hasMarkup("a *b*"), true);
+});

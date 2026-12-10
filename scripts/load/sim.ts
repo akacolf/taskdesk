@@ -77,6 +77,7 @@ setInterval(() => {
     eldP99: +(h.percentile(99) / 1e6).toFixed(1),
     eldMax: +(h.max / 1e6).toFixed(1),
     working: WORKING,
+    ...store.saveStats(),
   };
   h.reset();
   console.log(`LOAD ${JSON.stringify(line)}`);

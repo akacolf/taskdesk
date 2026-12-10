@@ -243,7 +243,7 @@ fun PastAskCard(e: ChatEvent, answer: Cards.Answer?) {
         answer == null && e.answered != true -> tr("Not answered")
         answer == null -> tr("Answered")
         answer.picked.isNotEmpty() -> "→ " + answer.picked.joinToString(", ") { opts[it].label }
-        else -> tr("Answered in your message below")
+        else -> tr("You replied below")
     }
     Column(
         Modifier.fillMaxWidth().border(0.5.dp, p.line, RoundedCornerShape(12.dp)).clickable { open = !open }.padding(12.dp),

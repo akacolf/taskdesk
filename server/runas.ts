@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import type { SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import { RelayChild } from './relaychild.ts';
 import { WRAPPER_MODES } from './acpagents.ts';
+import { agentEnvOk } from './loginmethods.ts';
 
 /** What runAs needs of a person (people.ts `Person` fits). */
 export type RunAsPerson = { linuxUser: string };
@@ -46,6 +47,10 @@ export const SECRET_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'GH_
 const SECRET_KEY = new Set<string>(SECRET_KEYS);
 /** Never as plain env, even when the key would pass ENV_KEY (CLAUDE_CODE_OAUTH_TOKEN, TASKDESK_SECRET_*, …). */
 const SECRET_LIKE = /(^TASKDESK_(SECRET|ACCOUNT)_)|(_(TOKEN|KEY|SECRET|PASSWORD)$)/;
+/** An agent mode (Antigravity, an ACP agent): it may also get its own API key as a secret (KIRO_API_KEY, GEMINI_API_KEY;
+ *  loginmethods.ts agentEnvOk, the same rule as the wrapper's SECRET_SHIM). */
+const agentMode = (mode: RunAsMode) => mode === 'agy' || mode.startsWith('acp-');
+export const secretAllowed = (mode: RunAsMode, k: string) => SECRET_KEY.has(k) || (agentMode(mode) && agentEnvOk(k));
 
 /** systemd unit for a task: "td-task-<id>", lower case, only [a-z0-9-]; long or changed ids get a hash so they stay unique. */
 export function unitForTask(taskId: string): string {
@@ -76,7 +81,7 @@ export function runAsCommand(person: RunAsPerson, mode: RunAsMode, argv: string[
   }
   const lines: string[] = [];
   for (const [k, v] of Object.entries(opts.secrets ?? {})) {
-    if (!SECRET_KEY.has(k)) throw new Error(`runAs: secret key not allowed: ${k}`);
+    if (!secretAllowed(mode, k)) throw new Error(`runAs: secret key not allowed: ${k}`);
     if (!v || /[\0\r\n]/.test(v)) throw new Error(`runAs: secret ${k} is empty or has a newline`);
     lines.push(`${k}=${v}\n`);
   }
@@ -150,6 +155,16 @@ export function wrapperHasIncognito(file = wrapperPath()): boolean {
 export function wrapperHasEngineRelay(file = wrapperPath(), relay = relayPath()): boolean {
   try {
     return fs.readFileSync(file, 'utf8').includes('(relay-modes)') && fs.existsSync(relay);
+  } catch {
+    return false;
+  }
+}
+
+/** The wrapper takes an agent's own API key as a secret in the modes agy and acp-* (an older one refuses it, and the
+ *  agent would not start at all): only then does a shared server offer and pass agent keys. */
+export function wrapperHasAgentKeys(file = wrapperPath()): boolean {
+  try {
+    return fs.readFileSync(file, 'utf8').includes('agent=$2');
   } catch {
     return false;
   }

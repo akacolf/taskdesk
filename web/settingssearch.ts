@@ -110,6 +110,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "care", label: "Offer a report when Taskdesk hits an error", words: "error crash automatic report" }, // i18n-ignore
   // Care (docs/care.md)
   { section: "care", label: "Keeps itself healthy", words: "care health self heal repair maintenance" }, // i18n-ignore
+  { section: "care", label: "Version", words: "version build number about release desktop app server which version" }, // i18n-ignore
   { section: "care", label: "Repair failures at once", words: "repair fix failed run gate paused stuck bot" }, // i18n-ignore
   { section: "care", label: "Nightly care", words: "nightly retro night maintenance update check" }, // i18n-ignore
   { section: "care", label: "Report problems in Taskdesk", words: "report upstream github issue pull request pr bug automatic" }, // i18n-ignore
@@ -117,11 +118,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "care", label: "Show all reported bugs", words: "your sent reports history status list" }, // i18n-ignore
   { section: "care", label: "Reported bugs", words: "your sent reports history status list" }, // i18n-ignore
   // Models (accounts)
-  { section: "accounts", label: "New tasks use", words: "default model opus sonnet haiku fable choose model" }, // i18n-ignore
+  { section: "accounts", label: "AI models", words: "models providers accounts page", find: "AI models" }, // i18n-ignore
+  { section: "accounts", label: "Preferred AI model", words: "new tasks use default model opus sonnet haiku fable choose model" }, // i18n-ignore
   { section: "accounts", label: "Automatic leans to", words: "automatic auto routing cheaper faster quality" }, // i18n-ignore
   { section: "accounts", label: "Your subscriptions", words: "subscriptions order next one most room left usage fallback limit runs out claude chatgpt codex google antigravity" }, // i18n-ignore
   { section: "accounts", label: "Claude accounts", words: "claude anthropic account login subscription max pro plan usage limit switch", find: "Claude" }, // i18n-ignore
-  { section: "accounts", label: "Add a provider", words: "add provider model api key" }, // i18n-ignore
+  { section: "accounts", label: "Add a provider", words: "add provider model api key agent acp coding agent sign in login wizard", find: "Add provider" }, // i18n-ignore
+  { section: "accounts", label: "Add a Claude account", words: "add claude account new email sign in browser second another", find: "Add a Claude account" }, // i18n-ignore
+  { section: "accounts", label: "Get more usage", words: "fable weekly limit extra usage reset limits credits buy more usage claude.ai out of usage limited", find: "Claude" }, // i18n-ignore
   { section: "accounts", label: "Google Antigravity", group: "Providers", words: "gemini google agy antigravity", find: "Google" }, // i18n-ignore
   { section: "accounts", label: "OpenAI Codex", group: "Providers", words: "openai codex gpt chatgpt", find: "OpenAI" }, // i18n-ignore
   { section: "accounts", label: "OpenRouter", group: "Providers", words: "openrouter open models api key", find: "Open source" }, // i18n-ignore

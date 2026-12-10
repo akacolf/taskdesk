@@ -94,7 +94,7 @@ test('the order on a local install: model, GitHub, then the server offer (securi
 
 test('on a server: model, GitHub, its security, passwords and the phone first, then the rest in the list order', () => {
   assert.deepEqual(itemsFor('server').map((i) => i.id), ['model', 'github', 'security', 'logins', 'iphone', 'place', 'desktop', 'folders', 'import', 'connectors', 'mail', 'mac', 'whatsapp', 'notify']);
-  assert.deepEqual(itemsFor('mac').slice(0, 4).map((i) => i.id), ['model', 'github', 'place', 'desktop']);
+  assert.deepEqual(itemsFor('mac').slice(0, 4).map((i) => i.id), ['model', 'place', 'github', 'mail'], 'a computer: the order of the setup session');
   assert.ok(SETUP_ITEMS.filter((i) => i.recommended).every((i) => i.optional));
 });
 

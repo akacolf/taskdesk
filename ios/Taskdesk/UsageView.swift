@@ -118,12 +118,13 @@ struct ProviderUsage: Codable, Identifiable {
         }
     }
 
-    /// The order of the sections (web/vendors.ts `vendorOrder`): no provider comes first by itself. Sections with
-    /// something ready to use first, then the rest, each part by name. Empty sections are left out by the caller.
+    /// The order of the sections (web/vendors.ts `vendorOrder`): Claude always first (ready or not), then sections
+    /// with something ready to use, then the rest, each part by name. Empty sections are left out by the caller.
     static func vendorOrder<S>(_ sections: [S], label: (S) -> String, ready: (S) -> Bool) -> [S] {
-        sections.enumerated().sorted { a, b in
-            let ra = ready(a.element), rb = ready(b.element)
-            if ra != rb { return ra }
+        func rank(_ s: S) -> Int { label(s) == "Claude" ? 0 : ready(s) ? 1 : 2 }
+        return sections.enumerated().sorted { a, b in
+            let ra = rank(a.element), rb = rank(b.element)
+            if ra != rb { return ra < rb }
             // The same name key as web/vendors.ts `nameKey`: lower case, no spaces ("OpenAI" before "Open source").
             let ka = label(a.element).lowercased().filter { !$0.isWhitespace }, kb = label(b.element).lowercased().filter { !$0.isWhitespace }
             if ka != kb { return ka < kb }

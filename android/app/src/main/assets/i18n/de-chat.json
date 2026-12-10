@@ -11,7 +11,7 @@
   "Answer below: {hint}": "Antworte unten: {hint}",
   "Answer in the reply box below.": "Antworte unten im Antwortfeld.",
   "Answered": "Beantwortet",
-  "Answered in your message below": "In deiner Nachricht unten beantwortet",
+  "You replied below": "Du hast unten geantwortet",
   "Approve: {label}": "Freigeben: {label}",
   "The request expired at {time}. Pick New request below for a fresh one.": "Die Anfrage ist um {time} abgelaufen. Wähle unten „New request“ für eine neue.",
   "Valid until {time}.": "Gültig bis {time}.",

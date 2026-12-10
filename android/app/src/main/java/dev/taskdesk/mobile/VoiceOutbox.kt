@@ -162,7 +162,8 @@ object VoiceOutbox {
         var it = items.value.firstOrNull { it.id == id } ?: return
         if (it.voiceId == null) {
             val wav = withContext(Dispatchers.IO) { File(dir, it.file).readBytes() }
-            val up = retrying { api.voice(wav) }
+            // One key per recording: a try whose answer was lost saves it once (server/idempotency.ts).
+            val up = retrying { api.voice(wav, key = "voice:$id") }
             change(id) { i -> i.copy(voiceId = up.id) }
             it = it.copy(voiceId = up.id)
         }

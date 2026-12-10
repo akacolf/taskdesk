@@ -21,7 +21,7 @@ process.env.PATH = `${dir}:${process.env.PATH}`
 process.env.FAKE_GH_FIXTURE = fixture
 process.env.GITHUB_REPOSITORY = 'acme/app'
 process.env.RELEASE_BRANCH = 'master'
-const { planNightly } = await import('./release-gh.mjs')
+const { planBeta, planNightly, planStable } = await import('./release-gh.mjs')
 test.after(() => rmSync(dir, { recursive: true, force: true }))
 
 const R = 'repos/acme/app'
@@ -69,4 +69,71 @@ test('with no beta tag yet a skipped night submits nothing (never the stable\'s 
   const p = await planNightly()
   assert.ok(p.skip)
   assert.equal(p.ios, null)
+})
+
+// A commit's files as the contents API gives them.
+const file = (text) => ({ content: Buffer.from(text).toString('base64') })
+const pkg = (version) => file(JSON.stringify({ name: 'taskdesk', version }))
+const yml = (version) => file(`settings:\n  base:\n    MARKETING_VERSION: "${version}"\n`)
+const green = [
+  { name: 'Typecheck, test, build', status: 'completed', conclusion: 'success', started_at: hoursAgo(2) },
+  { name: 'Server mode (Linux)', status: 'completed', conclusion: 'success', started_at: hoursAgo(2) },
+  { name: 'Private data scan', status: 'completed', conclusion: 'success', started_at: hoursAgo(2) },
+]
+
+/** The stable v0.3.2 on A (with its beta), master at B whose package.json says `version`. */
+function afterStable({ version = '0.3.2', pr = [{ number: 1012, url: 'https://github.com/acme/app/pull/1012' }] } = {}) {
+  writeFileSync(fixture, JSON.stringify({
+    [`${R}/git/matching-refs/tags/?per_page=100`]: [
+      { ref: 'refs/tags/v0.3.2', sha: sha('a'), type: 'commit' },
+      { ref: 'refs/tags/v0.3.2-beta.2', sha: sha('a'), type: 'commit' },
+    ],
+    [`${R}/commits/master`]: [{ sha: sha('b'), date: hoursAgo(1), subject: 'B' }],
+    [`${R}/commits/${sha('b')}`]: [{ sha: sha('b'), date: hoursAgo(1), subject: 'B' }],
+    [`${R}/compare/${sha('a')}...${sha('b')}?per_page=1`]: [{ status: 'ahead' }],
+    [`${R}/commits/${sha('b')}/check-runs?per_page=100`]: green,
+    [`${R}/commits/${sha('b')}/pulls`]: [],
+    [`${R}/contents/package.json?ref=${sha('b')}`]: pkg(version),
+    [`${R}/pulls?state=open&head=acme:changelog-v0.3.2`]: pr,
+  }))
+}
+
+test('a beta whose package.json is already a stable release is refused: merge the version bump first, with its pull request', async () => {
+  afterStable()
+  await assert.rejects(planBeta({ commit: sha('b') }), (e) => /package\.json is 0\.3\.2, which is already released as the stable v0\.3\.2: merge the version bump first/.test(e.message) && /#1012/.test(e.message))
+  afterStable({ pr: [] })
+  await assert.rejects(planBeta({ commit: sha('b') }), (e) => /merge the version bump first/.test(e.message) && !/#\d/.test(e.message))
+})
+
+/** The stable v0.3.2 on A, the beta v0.3.3-beta.1 on B with its iPhone build ios-b2120. */
+function betaToStable({ pkgAtB = '0.3.3', iosAtB = '0.3.3' } = {}) {
+  writeFileSync(fixture, JSON.stringify({
+    [`${R}/git/matching-refs/tags/?per_page=100`]: [
+      { ref: 'refs/tags/v0.3.2', sha: sha('a'), type: 'commit' },
+      { ref: 'refs/tags/v0.3.3-beta.1', sha: sha('b'), type: 'commit' },
+      { ref: 'refs/tags/ios-b2120', sha: sha('b'), type: 'commit' },
+    ],
+    [`${R}/commits/${sha('b')}`]: [{ sha: sha('b'), date: hoursAgo(80), subject: 'B' }],
+    [`${R}/compare/${sha('a')}...${sha('b')}?per_page=100`]: [{ sha: sha('b'), subject: 'B' }],
+    [`${R}/releases/tags/v0.3.3-beta.1`]: { published_at: hoursAgo(80), assets: [] },
+    [`${R}/contents/package.json?ref=${sha('b')}`]: pkg(pkgAtB),
+    [`${R}/contents/ios/project.yml?ref=${sha('b')}`]: yml(iosAtB),
+  }))
+}
+
+test('a stable plan: the beta\'s commit and its iPhone build carry the release\'s version', async () => {
+  betaToStable()
+  const p = await planStable({ commit: sha('b') })
+  assert.equal(p.tag, 'v0.3.3')
+  assert.deepEqual(p.ios, { build: 2120, version: '0.3.3', tag: 'ios-b2120', sha: sha('b') })
+})
+
+test('a stable plan whose iPhone build is another version fails before any tag (not in the App Store job)', async () => {
+  betaToStable({ iosAtB: '0.3.2' })
+  await assert.rejects(planStable({ commit: sha('b') }), /iPhone build 2120 \(ios-b2120\) on v0\.3\.3-beta\.1 is version 0\.3\.2, not 0\.3\.3: the App Store takes only a build of 0\.3\.3/)
+})
+
+test('a stable plan never tags a commit whose package.json says another version', async () => {
+  betaToStable({ pkgAtB: '0.3.2' })
+  await assert.rejects(planStable({ commit: sha('b') }), /commit bbbbbbbb carries version 0\.3\.2 \(package\.json\), not 0\.3\.3/)
 })

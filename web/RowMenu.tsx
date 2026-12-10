@@ -16,7 +16,8 @@ const buttonWidth = (it: Item) => (it.icon ? 28 : it.label.length * 6.6 + 22) + 
 
 /** A row's actions: direct buttons when the row has room, else a ⋯ menu. A dangerous item asks once
  * more in place ("Remove" → "Click again to remove"). */
-export function RowMenu({ items, label }: { items: Item[]; label: string }) {
+/** `menu`: always the ⋯ menu, also on a wide row (a card's corner). */
+export function RowMenu({ items, label, menu = false }: { items: Item[]; label: string; menu?: boolean }) {
   const tr = useT();
   const [open, setOpen] = useState(false);
   const [armed, setArmed] = useState<string | null>(null);
@@ -46,7 +47,7 @@ export function RowMenu({ items, label }: { items: Item[]; label: string }) {
     return () => (document.removeEventListener('mousedown', off), window.removeEventListener('keydown', esc, true));
   }, [open]);
   if (!items.length) return null;
-  if (wide)
+  if (wide && !menu)
     return (
       <span className="rowacts" ref={ref} onMouseLeave={() => setArmed(null)}>
         {items.map((it) => (

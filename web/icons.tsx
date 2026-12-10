@@ -18,6 +18,50 @@ export const I = {
       <path d="M3 6h18M6 12h12M10 18h4" />
     </Svg>
   ),
+  // A drag handle (the subscription order in the Models page's provider list): two columns of three dots.
+  grip: () => (
+    <svg width={12} height={12} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="9" cy="6" r="1.8" />
+      <circle cx="15" cy="6" r="1.8" />
+      <circle cx="9" cy="12" r="1.8" />
+      <circle cx="15" cy="12" r="1.8" />
+      <circle cx="9" cy="18" r="1.8" />
+      <circle cx="15" cy="18" r="1.8" />
+    </svg>
+  ),
+  // The To-dos page's Display options (web/Issues.tsx, like Linear's): its button, the layout's List and Board, the
+  // ordering's direction and the Title ordering.
+  sliders: () => (
+    <Svg size={15}>
+      <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+      <circle cx="16" cy="7" r="2" />
+      <circle cx="10" cy="17" r="2" />
+    </Svg>
+  ),
+  listView: () => (
+    <Svg>
+      <path d="M8 6h12M8 12h12M8 18h12" />
+      <path d="M4 6h.01M4 12h.01M4 18h.01" />
+    </Svg>
+  ),
+  boardView: () => (
+    <Svg>
+      <rect x="3" y="4" width="5" height="16" rx="1.5" />
+      <rect x="10" y="4" width="5" height="11" rx="1.5" />
+      <rect x="17" y="4" width="4" height="7" rx="1.5" />
+    </Svg>
+  ),
+  sortDir: () => (
+    <Svg size={14}>
+      <path d="M4 6h9M4 12h6M4 18h3" />
+      <path d="M17 5v14M14 16l3 3 3-3" />
+    </Svg>
+  ),
+  textT: () => (
+    <Svg size={14}>
+      <path d="M5 6V5h14v1M12 5v14M9 19h6" />
+    </Svg>
+  ),
   // The ⋯ of row and header menus: drawn, so it sits in the middle of its button (a text glyph sits on the baseline).
   more: () => (
     <svg width={16} height={16} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

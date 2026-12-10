@@ -1,6 +1,6 @@
 // The providers on the Models page and ⇧A, grouped by who makes the models: Claude (its own list of accounts),
-// Google, OpenAI, the makers of the ACP agents (Amazon, Meta, Cursor, GitHub, Alibaba) and open source, all as equals
-// (`vendorOrder`). One rule for both lists; pure, tested in vendors.test.ts.
+// Google, OpenAI, the makers of the ACP agents (Amazon, Meta, Cursor, GitHub, Alibaba) and open source; Claude first,
+// then the rest as equals (`vendorOrder`). One rule for both lists; pure, tested in vendors.test.ts.
 import type { ProviderKind, ProviderStatus } from './api.ts';
 
 export type Vendor = 'google' | 'openai' | 'amazon' | 'meta' | 'cursor' | 'github' | 'alibaba' | 'open';
@@ -41,13 +41,14 @@ export function byVendor<P extends Pick<ProviderStatus, 'kind'> & { agent?: stri
 /** One section of the Models page or ⇧A: the Claude accounts (`claude`) or a vendor of providers. */
 export type Section = { id: 'claude' | Vendor; label: string; ready: boolean };
 
-/** The order of the sections: no provider comes first by itself. Sections with something ready to use first, then
- * the rest, each part by name. A section with nothing in it is not shown at all (the caller leaves it out). */
 /** The name a section sorts by: lower case, no spaces, so every platform sorts the same ("OpenAI" before "Open source"). */
 export const nameKey = (label: string) => label.toLowerCase().replace(/\s+/g, '');
 
+/** The order of the sections: Claude always first (ready or not), then sections with something ready to use, then
+ * the rest, each part by name. A section with nothing in it is not shown at all (the caller leaves it out). */
 export function vendorOrder<S extends Section>(sections: S[]): S[] {
-  return [...sections].sort((a, b) => Number(b.ready) - Number(a.ready) || (nameKey(a.label) < nameKey(b.label) ? -1 : nameKey(a.label) > nameKey(b.label) ? 1 : 0));
+  const rank = (s: S) => (s.id === 'claude' ? 0 : s.ready ? 1 : 2);
+  return [...sections].sort((a, b) => rank(a) - rank(b) || (nameKey(a.label) < nameKey(b.label) ? -1 : nameKey(a.label) > nameKey(b.label) ? 1 : 0));
 }
 
 /** The text a list shows while no AI provider is set up: every provider named, none first. */

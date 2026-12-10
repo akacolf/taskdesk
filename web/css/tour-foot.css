@@ -1,0 +1,3 @@
+/* The welcome tour's buttons (web/Onboarding.tsx, web/TourWhere.tsx): on a short window (a small screen, the Dock) they
+   stay in view at the bottom while the card scrolls under them. */
+.tour .tour-foot { position: sticky; bottom: 0; z-index: 1; background: var(--bg); padding: 10px 0 14px; margin-top: 0; }

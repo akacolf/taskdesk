@@ -1,3 +1,4 @@
+import BackgroundTasks
 import SwiftUI
 
 @main
@@ -57,6 +58,7 @@ struct TaskdeskApp: App {
             }
             .onChange(of: phase, initial: true) { _, p in
                 if p == .active {
+                    WarmNetwork.back()
                     MeshNet.cameToFront()
                     store.start()
                     // A share the extension could not open the app for: it waits in the App Group.
@@ -72,8 +74,12 @@ struct TaskdeskApp: App {
                 } else {
                     store.stop()
                     ApprovalCenter.shared.stop()
-                    // The Taskdesk network's node ends in the background (the next request starts it again).
-                    if p == .background { MeshNet.stop() }
+                    // The Taskdesk network's node ends in the background (the next request starts it again), after
+                    // a short while: a quick look at another app comes back to a running node and a current list.
+                    if p == .background {
+                        WarmNetwork.leave()
+                        BackgroundRefresh.schedule()
+                    }
                 }
             }
         }
@@ -201,5 +207,65 @@ struct BadCodeLink: View {
             ContentUnavailableView(tr("Not a code Taskdesk can keep"), systemImage: "exclamationmark.triangle", description: Text(tr("Only time-based one-time codes (TOTP) work. Ask the site for an authenticator-app code.")))
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
         }
+    }
+}
+
+/// The Taskdesk network after the app leaves the front: it keeps running `keep` seconds (a background task), so
+/// coming back from a quick look at another app needs no new start (about 5 s on a good network). Then it ends.
+@MainActor
+enum WarmNetwork {
+    static let keep: TimeInterval = 20
+    private static var gen = 0
+    private static var task: UIBackgroundTaskIdentifier = .invalid
+
+    static func leave() {
+        gen += 1
+        let g = gen
+        end()
+        task = UIApplication.shared.beginBackgroundTask(withName: "Taskdesk network") {
+            MainActor.assumeIsolated { MeshNet.stop(); end() }
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(keep))
+            guard gen == g else { return }
+            MeshNet.stop()
+            end()
+        }
+    }
+
+    /// The app is in front again: the node stays.
+    static func back() {
+        gen += 1
+        end()
+    }
+
+    private static func end() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+    }
+}
+
+/// iOS's background refresh (BGAppRefreshTask): now and then, while the app is in the background, it loads the newest
+/// list (Store.backgroundRefresh), so the app opens on a current list. iOS decides when (often every 15 min to hours).
+enum BackgroundRefresh {
+    static let id = "dev.taskdesk.refresh"
+
+    /// In application(_:didFinishLaunchingWithOptions:), before the launch ends (iOS's rule).
+    static func register() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
+            schedule()
+            let work = Task { @MainActor in
+                let ok = await (Store.live ?? Store()).backgroundRefresh()
+                task.setTaskCompleted(success: ok)
+            }
+            task.expirationHandler = { work.cancel() }
+        }
+    }
+
+    static func schedule() {
+        let r = BGAppRefreshTaskRequest(identifier: id)
+        r.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(r)
     }
 }

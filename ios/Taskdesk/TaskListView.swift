@@ -412,6 +412,20 @@ struct TaskListView: View {
     @ViewBuilder private var rows: some View {
         picker
         if store.multiplayer { whoseFilter }
+        if store.shadowing {
+            // The list on screen is old and a new one is on its way (Store.shadowing): shadow rows in its place.
+            ForEach(0 ..< 8, id: \.self) { i in
+                TaskRowSkeleton(index: i)
+                    .listRowBackground(Palette.surface)
+                    .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 14))
+            }
+            .transition(.opacity)
+        } else {
+            listRows
+        }
+    }
+
+    @ViewBuilder private var listRows: some View {
         if !store.offline, let since = store.staleSince() {
             StaleNote(since: since).listRowBackground(Color.clear).listRowSeparator(.hidden)
         } else if store.updating {

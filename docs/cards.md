@@ -29,7 +29,7 @@ happened. There is no pinned dock and no Questions column: the open card is the 
 - **Past cards** stay where they were in the chat. An older done card folds to the summary's first sentence and the
   picked step(s) with the note; a click shows it whole (`DoneCard` in `web/Chat.tsx`, `doneAnswers` in `web/dock.ts`). The
   message that picked the step is not shown again as a bubble. A past question card (so the person sees how they interacted with the cards) folds to the
-  question and how it was answered: the picked option(s) with the note, "Answered in your message below" for a
+  question and how it was answered: the picked option(s) with the note, "You replied below" for a
   written answer, or "No longer needed · reason". A click shows the whole card with its options, the pick ticked, the
   note below (`AskCard`; `cardAnswers`/`readAnswer` in `web/dock.ts`). A message that only picked an option is not
   shown again as a bubble; a written answer stays a message. The iPhone does the same (`FoldedCard`, `PastAnswer`).
@@ -91,7 +91,7 @@ On the iPhone, the one place in a task that needs the person: pinned between the
   newest, then the next after an answer.
 - **iPhone: the dock sits between the chat and the reply box** (`ios/Taskdesk/Dock.swift`). It is as tall as its card, up to right below the navigation bar, and scrolls inside when the card is longer. The ↓ in the card's head folds the dock to one line ("Needs you · <question>", "Done · <summary>"); the ↑ on that line opens it again. A new card comes in open. The question's context and the Done summary always show whole.
 - Answered and closed cards leave the dock. In the chat they stay where they were, folded to the question and the
-  pick with the note (or "Answered in your message below", or "No longer needed · reason"); a tap unfolds them.
+  pick with the note (or "You replied below", or "No longer needed · reason"); a tap unfolds them.
 - **The reply box answers the open card** (send its `askId`), also with a side question (see "One open card").
 
 ### Question card in the dock

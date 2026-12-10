@@ -44,6 +44,8 @@ const calls = {
   // will show a notice; Windows and Linux have it already and answer false).
   startAtLogin: () => ipcRenderer.invoke('app:start-at-login'),
   ...updateProgress,
+  // This app's version as a person reads it: { version, build, label } ("0.3.3 (build 195)", appversion.cjs).
+  appVersion: () => ipcRenderer.invoke('app:version'),
   // The channel this app updates on (stable, beta, edge) and its switch. The page keeps it equal to the server's (web/App.tsx).
   updateChannel: () => ipcRenderer.invoke('update:channel'),
   setUpdateChannel: (channel) => ipcRenderer.invoke('update:set-channel', String(channel)),

@@ -44,6 +44,10 @@ export type AcpAgentSpec = {
    *  read-only one-shots (the orchestrator, summaries); those fail and the caller goes on without them. */
   oneShot?: false;
   hint: string;
+  /** The agent's own docs (the registry's website), the wizard's "Open docs". */
+  docs?: string;
+  /** An API key the agent reads from this environment variable instead of a sign-in (KIRO_API_KEY, CURSOR_API_KEY, …). */
+  keyEnv?: string;
 };
 
 /** Where install-acp-agent.sh puts the pinned agents (root-owned; the wrapper starts only files in here). */
@@ -67,6 +71,8 @@ export const AGENTS: AcpAgentSpec[] = [
     // Autopilot: no review of a turn's changes before it ends (Supervised asks).
     fullAccess: { autopilot: 'on' },
     hint: 'Amazon\'s Kiro agent: sign in with kiro-cli login (AWS Builder ID or your company login).',
+    docs: 'https://kiro.dev/docs/cli/acp/',
+    keyEnv: 'KIRO_API_KEY',
   },
   {
     id: 'opencode',
@@ -77,6 +83,7 @@ export const AGENTS: AcpAgentSpec[] = [
     args: ['acp'],
     login: ['auth', 'login'],
     hint: 'The open-source OpenCode agent with the providers you connect in it (opencode auth login).',
+    docs: 'https://opencode.ai/docs/',
   },
   {
     id: 'cursor',
@@ -88,6 +95,8 @@ export const AGENTS: AcpAgentSpec[] = [
     login: ['login'],
     status: ['status'],
     hint: 'Cursor\'s coding agent with your Cursor plan (cursor-agent login).',
+    docs: 'https://cursor.com/docs/cli/acp',
+    keyEnv: 'CURSOR_API_KEY',
   },
   {
     id: 'gemini',
@@ -100,6 +109,8 @@ export const AGENTS: AcpAgentSpec[] = [
     login: [],
     fullAccessModes: ['yolo'],
     hint: 'Google\'s Gemini CLI: sign in with your Google account or a Gemini API key.',
+    docs: 'https://geminicli.com',
+    keyEnv: 'GEMINI_API_KEY',
   },
   {
     id: 'github-copilot-cli',
@@ -110,6 +121,7 @@ export const AGENTS: AcpAgentSpec[] = [
     args: ['--acp'],
     login: [],
     hint: 'GitHub Copilot\'s agent with your Copilot plan (start copilot and type /login).',
+    docs: 'https://github.com/features/copilot/cli/',
   },
   {
     id: 'pi-acp',
@@ -124,6 +136,7 @@ export const AGENTS: AcpAgentSpec[] = [
     path: [`${AGENTS_ROOT}/pi-acp/path`],
     login: [],
     hint: 'The Pi coding agent through its ACP adapter (start pi and type /login).',
+    docs: 'https://github.com/svkozak/pi-acp',
   },
   {
     id: 'muse-code',
@@ -135,6 +148,7 @@ export const AGENTS: AcpAgentSpec[] = [
     env: { MUSE_EXPERIMENTAL_ACP: 'on', MUSE_NO_AUTO_UPDATE: '1' },
     login: ['login'],
     hint: 'Meta\'s Muse Code agent (muse login).',
+    docs: 'https://dev.meta.ai/docs/muse-code',
   },
   {
     id: 'goose',
@@ -148,6 +162,7 @@ export const AGENTS: AcpAgentSpec[] = [
     login: ['configure'],
     oneShot: false,
     hint: 'Block\'s open-source goose agent with the provider you set up in it (goose configure).',
+    docs: 'https://block.github.io/goose/',
   },
   {
     id: 'qwen-code',
@@ -159,6 +174,7 @@ export const AGENTS: AcpAgentSpec[] = [
     login: [],
     fullAccessModes: ['yolo'],
     hint: 'Alibaba\'s Qwen Code agent: sign in with Qwen OAuth or an API key (start qwen).',
+    docs: 'https://qwenlm.github.io/qwen-code-docs/en/users/overview',
   },
 ];
 

@@ -3,8 +3,9 @@
 Taskdesk's own vaults are the default way now (docs/passwords.md); they plug into everything below as the manager
 `taskdesk`. This page covers the connected password managers and the approvals both share.
 
-Agents in the server browser sign in to websites with logins from the person's 1Password. Taskdesk types the
-username, password and one-time code into the form of the agent's own tab; the agent never sees them. This is the
+Agents sign in to websites with logins from the person's 1Password, in the server browser and in the person's own
+Chrome on their computer (`browser_mac` through the Taskdesk extension). Taskdesk types the username, password and
+one-time code into the form of the agent's own tab; the agent never sees them. This is the
 way to give agents website logins (the server browser loads no password manager extension).
 
 Code: `server/sitelogins.ts` (tiers, approvals, the in-memory secrets), `server/loginflow.ts` (what the tools do),
@@ -30,8 +31,10 @@ Everything outside these vaults cannot be reached (service accounts cannot read 
 
 ## How a fill works
 
-1. The agent calls `login_fill {reason, url?, item_id?}` (or `login_otp`, `login_list`). Taskdesk takes the task's
-   tab in the person's server browser (the one the agent used last, or the one whose address contains `url`).
+1. The agent calls `login_fill {reason, url?, item_id?, browser?}` (or `login_otp`, `login_list`). Taskdesk takes
+   the task's tab (the one the agent used last, or the one whose address contains `url`): `browser: "server"` in the
+   person's server browser, `"computer"` in the person's own Chrome (below); without it, of the two the tab the agent
+   used last (`pickTab` in `loginfill.ts`; `loginTab` in `browser.ts`).
 2. It finds the login items whose website host fits the tab's host (`hostMatch`), best fit first: the same host
    (`www.` counts as the same), then the tab on a subdomain of the item's host, then any host on the same registrable
    domain (a `dashboard.stripe.com` login fills on `connect.stripe.com`, so that a login is not
@@ -45,13 +48,51 @@ Everything outside these vaults cannot be reached (service accounts cannot read 
 4. The fill: Taskdesk's own CDP client attaches to the tab, makes an isolated world in its main frame and calls one
    function there with the values as its argument. The function checks `location` again (a navigation since the
    server's check gets nothing), fills username + password, or the one-time code when the page shows a 2FA field
-   (also one box per digit), or only the username on a first step, fires input/change events and sends the form. It
-   returns only which kinds of fields it filled.
+   (also one box per digit), or only the username on a first step, fires input/change events and sends the form. The
+   isolated world keeps the function from the page's own scripts, not from the agent: an agent with DevTools on the
+   same tab sees the world's context and could use it. The form is sent only when it goes to https on the tab's site
+   (the button's `formaction`, else the form's `action`: the tab's host, the item's hosts or the same registrable
+   domain); else the fields stay filled, nothing is sent and the agent is told where the form would go (`notSent`).
+   It returns only which kinds of fields it filled.
 5. Each fill is logged (site, item title, tier, task; never a value): an activity row in the task, the grant's list
    on the iPhone, a line in the service log.
 
 The one-time code is made by Taskdesk from the item's TOTP secret (RFC 6238), so `login_otp` needs no new 1Password
 call.
+
+### In the person's own Chrome (browser_mac)
+
+Sites that block the server browser (shops, banks) are opened by the agent in the person's own Chrome through the
+Taskdesk extension (`browser_mac`, `server/chromebridge.ts`). `login_fill` and `login_otp` work there the same way:
+host match, approvals, the in-page address check (`fillTab`) and the activity row are unchanged.
+
+- Which tab: only a tab a live `browser_mac` connection of this task has an open session on (a tab the agent opened,
+  its popups, or one of the person's tabs shared with this task), newest use first (`bridgeTaskTab`). The person's
+  other tabs and other tasks' tabs are never filled.
+- Taskdesk's own calls: the fill runs on the server (`bridgeFill`), not through the agent's MCP server. The extension
+  lets one client drive a tab at a time, so the calls go as the task's client that holds the tab, in its session on
+  the tab, with ids of Taskdesk's own (`td-<random>-n`): their answers go to Taskdesk only, never to the client, and a
+  client may not use such ids, and a late answer is dropped too. Only `Page.getFrameTree`, `Page.createIsolatedWorld`
+  and `Runtime.callFunctionOn` go to the tab; attach and detach keep the agent's session.
+- The agent shares the debugger session: Chrome gives the extension one debugger per tab, and the fill's calls run in
+  the agent's own session. So the agent sees the events of the fill (the isolated world's context appears) and could
+  act in that world. What keeps the values from it is the scrub below, and while the scrub holds values the bridge
+  refuses `Debugger.*` (pausing the fill's function to read its argument) and `Fetch.*` (reading or changing the sent
+  request) to every agent client of the person.
+- Reconnects: when the extension reconnects or goes away, every client's sessions end (told with
+  `Target.detachedFromTarget`); a tab is offered for a fill again only after the client attached anew. When the
+  extension connects, the plain tunnel connections of that person's agents (below) are closed.
+- Scrub: before the first value is typed, the bridge's `Redactor` (the same as the server browser's, `cdpmux.ts`)
+  replaces the password for 30 minutes and the one-time code for 10 minutes in every frame the bridge sends to any
+  agent client of the person, and drops posted form bodies (`postData`, `postDataEntries`). The same scrub covers the
+  tab titles and addresses of the tabs API (`GET /api/chromebridge/tabs`, sharing errors) and of the claims in the
+  bridge's status: an agent could set a title or an address to the filled value and read it back there.
+- Limits: frames of another site in their own process (cross-origin iframes) are not reached there (the extension
+  shows no frame targets); the main frame and same-process frames are. Cards (`card_fill`) and `sms_code` fill only
+  in the server browser.
+- The Taskdesk Chrome profile shared over the SSH tunnel (`macbrowser.ts`, used only while the extension is not
+  connected) gets no fill: an agent's `browser_mac` there is a plain DevTools connection to that Chrome, with no tabs
+  per task and no place to scrub. `login_fill` then says so (`TUNNEL_NO_FILL`).
 
 ### Sign in with Google, Microsoft or Apple
 
@@ -304,7 +345,14 @@ tokens are sealed for the purpose `keep` and open only as that, never as an on-r
   `~/.taskdesk/logins-tokens.json` lists the vaults, no token, refused for file.read/file.write), and the same token
   sealed to the iPhone's Secure Enclave key goes to the server (`POST /api/site-logins/phone-token`, `setPhoneToken`,
   the vault's `sealed`, purpose `keep`, "Sealed tokens" below). Only the phone opens it, after Face ID, to use it
-  itself; it never comes back, and it never opens as an on-request token to hand out. `--phone` hands a token this Mac has already to the phone (vaults set up before). The Mac uses the SDK in Node
+  itself; it never comes back, and it never opens as an on-request token to hand out. `--phone` hands a token this Mac has already to the phone (vaults set up before).
+  Removing a 1Password vault (item or free) in Settings › Passwords marks it removed on the server (`removed` in the
+  person's config): the computer gets `items-forget` (at once, or when it connects next) and deletes its token from
+  the Keychain (`forgetVault`, the helper's `token-del`, which asks nothing), and its lists and its shares for the phone
+  do not add the vault back. A setup run on the computer after the removal (its vault's `addedAt` is newer) brings it
+  back and ends the mark. The setup script's own replacement of a vault of the same name sends `keepOnComputer`.
+  The sync reads only the tokens of the item vaults it lists: each read is a Keychain read, and macOS asks again for
+  every item each time the helper's code changed (an unsigned build is a new program to the Keychain). The Mac uses the SDK in Node
   (officially supported); the iPhone runs it in a hidden WKWebView (`OnePassword.swift`): the SDK targets Node, so a
   small loader gives it its modules and instantiates its WebAssembly core asynchronously, and its requests go through
   URLSession (1Password's servers allow browsers only from their own sites), only over https to 1Password's own hosts.
@@ -382,7 +430,8 @@ Agents can pay with a card from the same vaults: `card_list` (title, last 4 digi
 number or the code) and `card_fill {reason, item_id?, url?, amount?, submit?}`. Code: `server/cardfill.ts` (the fill),
 the card parts of `server/sitelogins.ts` (`requestCard`, `activeCard`, `useCard`) and `server/loginflow.ts`
 (`cardList`, `cardFill`), `parseCard` in `server/onepass.ts`. Tests: `server/cardfill.test.ts` (with a real Chrome
-and a cross-origin payment iframe).
+and a cross-origin payment iframe). Only in the server browser: card fields sit in payment iframes of another site,
+which the extension in the person's own Chrome does not reach as targets of their own.
 
 - Always on request: a card fills only from an on-request vault (a card in a free vault is listed but refused), and
   every fill needs an approval on the iPhone (Face ID) or the Mac (Touch ID). The approval shows the site, the card's
@@ -449,10 +498,13 @@ and a cross-origin payment iframe).
   phone keeps for itself ("Sealed tokens" below).
 - The agent never gets a password, a TOTP secret or code, or a token: not in tool results, events, logs or API
   responses. The page itself gets the values (that is what a login is), and the agent drives that page. So for 30
-  minutes after a fill the browser's mux (`redact` in `cdpmux.ts`) replaces the password in everything it sends to
+  minutes after a fill the browser's mux (`Redactor` in `cdpmux.ts`) replaces the password in everything it sends to
   agents (reading the field with evaluate, the sent form in the network panel: raw, JSON- and URL-encoded) and drops
-  posted form bytes. What this does not stop: a script the agent puts into the page that changes the value (e.g.
-  base64) and sends it somewhere, or shows it on screen. Usernames and one-time codes are not scrubbed. Treat a login an
+  posted form bytes. In the person's own Chrome the extension bridge does the same with a `Redactor` of its own, for
+  every frame to any agent client of that person (`chromebridge.ts`); the tunnel profile gets no fill at all. What this does not stop: a script the agent puts into the page that changes the value (e.g.
+  base64) and sends it somewhere, or shows it on screen. Usernames are not scrubbed; one-time codes only where they
+  stand as a whole value. On the computer, other ways an agent may have there are not scrubbed either: `cua_mac`
+  (screenshots, Cua Driver's own browser tools) and `run_on_mac` while it runs without asking. Treat a login an
   agent may fill as one it could learn if it tried; the tiers decide which logins that is.
 - Other people's messages: a person who may reply to a task (another admin) can make its agent use the owner's free
   logins and approvals of that task. Same as everything else such a person can do in that task.

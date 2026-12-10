@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { relayPasskey } from './macbrowser.ts';
 import { hasLoginsHelper, loginsAskHere, loginsDismissHere, loginsKeyFile, loginsKeyForPairing, registerHere, shareHere, canBindHere, refreshBind } from './loginsmac.ts';
-import { dismissAsk, onAsk, onChange, onRead, doneFile, onRun, setConfig, startItems, syncNow, tokensFile, shareWithPhone, configDue, trustedLoginsKey } from './macitemlogins.ts';
+import { dismissAsk, onAsk, onChange, onRead, doneFile, onRun, setConfig, startItems, syncNow, tokensFile, shareWithPhone, configDue, trustedLoginsKey, forgetVault, changeable } from './macitemlogins.ts';
 import { channelServer, meshHeaders, refusePrivatePath } from './private.ts';
 import { ACTIONS, actionArgv, checkAction } from './macactions.ts';
 import { availableMb } from './places.ts';
@@ -327,7 +327,12 @@ function connect(server: string) {
       void (m.t === 'items-read' ? onRead(m as Record<string, unknown>) : m.t === 'items-run' ? onRun(m as Record<string, unknown>, sendNow) : onChange(m as Record<string, unknown>, sendNow)).then((r) => sendNow({ t: 'items-result', id, ...r }));
     } else if (m.t === 'items-ask') void onAsk(m as Record<string, unknown>, sendNow);
     // A change the iPhone made itself: read that vault's list now (no secrets leave this Mac).
-    else if (m.t === 'items-sync-now') {
+    // The person removed a vault: its token leaves this computer, its sync stops.
+    else if (m.t === 'items-forget') {
+      const { vault, before } = m as Record<string, unknown>;
+      if (typeof vault === 'string' && vault.length <= 80 && typeof before === 'number')
+        void forgetVault(vault, before).then((gone) => gone && sendNow({ t: 'items-sync', vaults: [], changeable: changeable() }));
+    } else if (m.t === 'items-sync-now') {
       const v = (m as Record<string, unknown>).vault;
       if (typeof v === 'string' && v.length <= 80) void syncNow(sendNow, v);
     }
@@ -442,6 +447,8 @@ export function installChromeExtension(
     fs.writeFileSync(target, content, { mode });
     fs.chmodSync(target, mode);
   }
+  // Chrome by name on purpose: this installs the Taskdesk Chrome extension (Your Chrome, server/chromebridge.ts), which
+  // only Chrome loads (chrome://extensions). Without Chrome it only writes the files and says so (hasChrome false).
   const hasChrome = process.platform === 'darwin' && fs.existsSync('/Applications/Google Chrome.app');
   let openedChrome = false;
   if (openChrome && process.platform === 'darwin') {

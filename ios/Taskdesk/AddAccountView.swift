@@ -56,7 +56,7 @@ struct AddAccountsView: View {
         }
     }
 
-    /// All rows in name order, as equals (web/vendors.ts: no provider comes first by itself).
+    /// All rows in name order, as equals (an add list; the sections of Usage put Claude first, web/vendors.ts).
     private var rows: [AddRow] {
         let all: [AddRow] = [.claude] + keyed.map { .key($0) } + missingKinds.map { .missing(kind: $0.kind, name: $0.name) }
         return all.enumerated().sorted { a, b in

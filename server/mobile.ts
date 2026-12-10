@@ -23,6 +23,7 @@ import { PREVIEW_PREFIX, servePreview } from './preview.ts';
 import { isServer } from './mode.ts';
 import { meshConfig } from './mesh.ts';
 import { jsonCached, jsonCachedBy, requestUrl } from './routes/router.ts';
+import { idempotent, IDEMPOTENT_SERVER_HEADER, tapBody } from './idempotency.ts';
 import { forgetPhoneSeen, notePhoneSeen, notifyTest, previewOf, registerPhone, removeDevice } from './push.ts';
 import { quietAway, viewOf } from '../web/view.ts';
 import { accountsOf, addAccount, approve, deny, end, fail as failGrant, grantsOf, providers, removeAccount, retry as retryGrant } from './vault.ts';
@@ -34,7 +35,7 @@ import { macSignedKey, failLogin, retryLogin, approveLogin, checkFreeToken, chec
 import { dismissAllOnMac } from './loginsonmac.ts';
 import { shareToPhone } from './computerkey.ts';
 import { approveSms, denySms, smsView } from './smscode.ts';
-import { approveOnPhone } from './itemsonmac.ts';
+import { approveOnPhone, forgetOnMac } from './itemsonmac.ts';
 import { macGuardShown, macHasCap, macStatus } from './macchannel.ts';
 import { approveMacGrant, denyMacGrant, endMacGrant, macGrantsOf, pairBegin, pairMac, unpairMac, unpairQueued } from './macguard.ts';
 
@@ -479,7 +480,10 @@ export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.
       // A Taskdesk vault goes with the vault itself (Settings › Passwords), never as a website-logins entry.
       if (parts.length === 4 && parts[3] === 'remove') {
         if (isOwnVault(person, body.vault)) return json(res, 400, { error: 'Delete this vault in Settings › Passwords.' });
-        return json(res, 200, { ok: removeVault(person, body.vault) });
+        const ok = removeVault(person, body.vault);
+        // The computer forgets its token for it too (now, or when it connects next).
+        if (ok && typeof body.vault === 'string') forgetOnMac(person, [body.vault]);
+        return json(res, 200, { ok });
       }
       if (parts.length === 5 && parts[4] === 'approve') return json(res, 200, { grant: await approveOnPhone(person, parts[3], body as Record<string, unknown>) });
       if (parts.length === 5 && parts[4] === 'deny') return json(res, 200, { grant: denyLogin(person, parts[3]) });
@@ -547,6 +551,8 @@ export async function previewCtx(req: http.IncomingMessage, whois: Whois): Promi
 export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = tailscaleWhois): http.RequestListener {
   return (req, res) => {
     if (!fromTailnet(req)) return void req.socket.destroy();
+    // Before anything awaits: the body's hash, so a repeated send with another body is told apart (idempotency.ts).
+    if (req.headers['idempotency-key']) tapBody(req);
     const url = requestUrl(req);
     if (!url) return void res.writeHead(400).end();
     // A task's files in the phone's web view (preview.ts): a web view cannot send the bearer token with a page's
@@ -567,6 +573,8 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
     mobileCtxFor(req, whois)
       .then((ctx) => {
         if (!ctx) return json(res, 401, { error: 'Unauthorized' });
+        // Tells the phone this server dedups repeated sends (idempotency.ts), so it may send a lost one again.
+        res.setHeader(IDEMPOTENT_SERVER_HEADER, '1');
         if (!(url.pathname.startsWith('/api/push/remove'))) notePhoneSeen(ctx.person);
         const limit = url.pathname === '/api/dictate' || url.pathname === '/api/voice' ? AUDIO_LIMIT : url.pathname === '/api/upload' ? UPLOAD_LIMIT : BODY_LIMIT;
         if (Number(req.headers['content-length'] ?? 0) > limit) return json(res, 413, { error: 'Too large' });
@@ -595,10 +603,14 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
           if (!task || !can(ctx, task, 'read')) return json(res, 404, { error: 'No such task' });
           return json(res, 200, slimEvents(getEvents(task.id)));
         }
-        if (parts[0] === 'api' && parts[1] === 'push' && parts.length <= 3 && method === 'POST') return pushRoute(ctx, req, res, parts[2]);
-        if (parts[0] === 'api' && parts[1] === 'vault' && parts.length <= 5) return vaultRoute(ctx, req, res, method, parts);
-        if (!allowed(method, parts)) return json(res, 404, { error: 'Not found' });
-        return Promise.resolve(api(ctx, req, res, url));
+        // A send the app repeats after it lost the answer (same Idempotency-Key) gets the first answer again instead of
+        // running twice (idempotency.ts; docs/mesh.md "Requests and the connection").
+        return idempotent(ctx.person ?? '', req, res, () => {
+          if (parts[0] === 'api' && parts[1] === 'push' && parts.length <= 3 && method === 'POST') return pushRoute(ctx, req, res, parts[2]);
+          if (parts[0] === 'api' && parts[1] === 'vault' && parts.length <= 5) return vaultRoute(ctx, req, res, method, parts);
+          if (!allowed(method, parts)) return json(res, 404, { error: 'Not found' });
+          return api(ctx, req, res, url);
+        });
       })
       .catch((err) => json(res, 500, { error: err instanceof Error ? err.message : String(err) }));
   };

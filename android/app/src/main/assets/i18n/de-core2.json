@@ -349,5 +349,10 @@
  "In progress": "In Arbeit",
  "No model": "Kein Modell",
  "Connect a model": "Modell verbinden",
- "No AI model is connected yet. Connect one (a Claude account, Codex, OpenRouter or a local model), then reply to go on.": "Noch ist kein KI-Modell verbunden. Verbinde eins (ein Claude-Konto, Codex, OpenRouter oder ein lokales Modell), dann antworte, damit es weitergeht."
+ "No AI model is connected yet. Connect one (a Claude account, Codex, OpenRouter or a local model), then reply to go on.": "Noch ist kein KI-Modell verbunden. Verbinde eins (ein Claude-Konto, Codex, OpenRouter oder ein lokales Modell), dann antworte, damit es weitergeht.",
+ "it is still starting": "es startet noch",
+ "Taskdesk is not reachable right now. Check your phone's connection.": "Taskdesk ist gerade nicht erreichbar. Prüf die Verbindung deines Handys.",
+ "Taskdesk is not reachable right now. Is Tailscale on?": "Taskdesk ist gerade nicht erreichbar. Ist Tailscale an?",
+ "{version} (build {build})": "{version} (Build {build})",
+ "This app": "Diese App"
 }

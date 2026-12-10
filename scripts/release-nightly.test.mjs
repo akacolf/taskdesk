@@ -122,17 +122,29 @@ test('the status text names the stable candidate, or why there is none', () => {
   const base = { edge: null, beta: null, stable: null, edgeToBeta: [], betaToStable: [] }
   assert.match(statusText({ ...base, stableCandidate: { tag: 'v0.3.3-beta.2', hours: 78 } }), /stable candidate: v0\.3\.3-beta\.2 \(78 h on beta\)/)
   assert.match(statusText({ ...base, stableCandidate: { tag: null, reason: 'No beta is 72 h old yet.' } }), /stable candidate: none \(No beta is 72 h old yet\.\)/)
+  // After a stable the version bump pull request still open: the status says so, with the pull request.
+  const reason = 'package.json is 0.3.2, which is already released as the stable v0.3.2: merge the version bump first.'
+  assert.match(statusText({ ...base, versionBump: { version: '0.3.2', stable: 'v0.3.2', reason, pr: { number: 1012, url: 'https://github.com/o/r/pull/1012' } } }), /version bump missing: package\.json is 0\.3\.2.*Open pull request: #1012/)
+  assert.match(statusText({ ...base, versionBump: { version: '0.3.2', stable: 'v0.3.2', reason, pr: null } }), /version bump missing: .*No pull request is open for it yet\./)
+  assert.doesNotMatch(statusText(base), /version bump/)
 })
 
-test('after a stable from an older beta, the newest beta is tagged again as the next patch, so beta keeps the newest code', () => {
+test('after a stable from an older beta, the newest beta is tagged again as the next minor only when its commit carries that version', () => {
   const betas = [
-    { tag: 'v0.3.3-beta.7', version: '0.3.3', beta: 7, sha: 'c'.repeat(40) },
-    { tag: 'v0.3.3-beta.4', version: '0.3.3', beta: 4, sha: 'a'.repeat(40) },
+    { tag: 'v0.4.0-beta.7', version: '0.4.0', beta: 7, sha: 'c'.repeat(40) },
+    { tag: 'v0.4.0-beta.4', version: '0.4.0', beta: 4, sha: 'a'.repeat(40) },
   ]
-  const names = ['v0.3.2', 'v0.3.3-beta.4', 'v0.3.3-beta.7']
-  assert.deepEqual(retagAfterStable({ betas, version: '0.3.3', sha: 'a'.repeat(40), names }), { tag: 'v0.3.4-beta.1', sha: 'c'.repeat(40), from: 'v0.3.3-beta.7' })
-  assert.equal(retagAfterStable({ betas, version: '0.3.3', sha: 'c'.repeat(40), names }), null)
+  const names = ['v0.3.2', 'v0.4.0-beta.4', 'v0.4.0-beta.7']
+  // The newest beta's commit says 0.4.0 (as every beta of 0.4.0 does): no tag of 0.5.0 on it, the reason instead.
+  const blocked = retagAfterStable({ betas, version: '0.4.0', sha: 'a'.repeat(40), names, versionAt: () => '0.4.0' })
+  assert.equal(blocked.tag, undefined)
+  assert.equal(blocked.from, 'v0.4.0-beta.7')
+  assert.match(blocked.blocked, /carries version 0\.4\.0, not 0\.5\.0.*beta installs get the stable 0\.4\.0/)
+  assert.ok(retagAfterStable({ betas, version: '0.4.0', sha: 'a'.repeat(40), names }).blocked, 'an unknown version never gets a tag')
+  // Its commit says 0.5.0: tagged again as 0.5.0-beta.1.
+  assert.deepEqual(retagAfterStable({ betas, version: '0.4.0', sha: 'a'.repeat(40), names, versionAt: () => '0.5.0' }), { tag: 'v0.5.0-beta.1', sha: 'c'.repeat(40), from: 'v0.4.0-beta.7' })
+  assert.equal(retagAfterStable({ betas, version: '0.4.0', sha: 'a'.repeat(40), names: [...names, 'v0.5.0-beta.1'], versionAt: () => '0.5.0' }).tag, 'v0.5.0-beta.2')
+  assert.equal(retagAfterStable({ betas, version: '0.4.0', sha: 'c'.repeat(40), names }), null)
   // A newer version's beta sorts after the stable already: nothing to do.
-  assert.equal(retagAfterStable({ betas: [{ tag: 'v0.3.4-beta.1', version: '0.3.4', beta: 1, sha: 'd'.repeat(40) }, ...betas], version: '0.3.3', sha: 'a'.repeat(40), names }), null)
-  assert.equal(retagAfterStable({ betas, version: '0.3.3', sha: 'a'.repeat(40), names: [...names, 'v0.3.4-beta.1'] }).tag, 'v0.3.4-beta.2')
+  assert.equal(retagAfterStable({ betas: [{ tag: 'v0.5.0-beta.1', version: '0.5.0', beta: 1, sha: 'd'.repeat(40) }, ...betas], version: '0.4.0', sha: 'a'.repeat(40), names }), null)
 })

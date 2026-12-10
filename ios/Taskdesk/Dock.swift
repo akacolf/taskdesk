@@ -573,7 +573,7 @@ struct PastAnswerLine: View {
                 + Text(a.note.isEmpty ? "" : "  " + a.note).font(.footnote).foregroundStyle(Palette.inkMuted))
                 .foregroundStyle(Palette.ink).lineLimit(3)
         } else if answer != nil {
-            Text(tr("Answered in your message below")).font(.footnote).foregroundStyle(Palette.inkMuted)
+            Text(tr("You replied below")).font(.footnote).foregroundStyle(Palette.inkMuted)
         }
     }
 }

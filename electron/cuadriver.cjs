@@ -526,7 +526,9 @@ function createKeeper({ platform, arch = process.arch, env = process.env, stateF
     // Not there yet: only after the person's yes to computer use (an installed one keeps its updates).
     if (!version && !request && !(await consent())) return { did: 'nothing', skipped: 'no yes to computer use yet' };
     // Installed but unreadable (a broken install): install again like a missing one.
-    if (have && version && (!want.update || (!request && !due(state, now())))) return { did: 'nothing', version };
+    // A request (the welcome tour) only installs a missing one: replacing an installed app (Cua AI's, not ours) is what
+    // macOS' "App Management" guards, so its notice must not come in the middle of the tour; updates keep their day.
+    if (have && version && (!want.update || !due(state, now()))) return { did: 'nothing', version };
     // Missing (or broken): at once, but after a failed try only the next day.
     if (!version && state.failed && !request && !due(state, now())) return { did: 'nothing' };
     writeState({ ...state, checked: now() });

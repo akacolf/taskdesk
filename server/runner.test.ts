@@ -452,6 +452,16 @@ test('neverStarted: a new task whose start a restart cut off (folder or place ch
   assert.equal(neverStarted({ ...base, pending: 'limit' }), false);
 });
 
+test('cutBetweenTurns: a restart while the orchestrator decided (or the placement ran) does not leave the task working for good', async () => {
+  const { cutBetweenTurns } = await import('./runner.ts');
+  const base = { status: 'working' as const, busy: false, sessionId: 'abc', placeWait: null, macWait: null };
+  assert.equal(cutBetweenTurns(base), true);
+  assert.equal(cutBetweenTurns({ ...base, busy: true }), false, 'a turn: resumed as before');
+  assert.equal(cutBetweenTurns({ ...base, sessionId: null }), false, 'never started: neverStarted starts it');
+  assert.equal(cutBetweenTurns({ ...base, status: 'input' }), false);
+  assert.equal(cutBetweenTurns({ ...base, placeWait: { since: 1, reason: 'busy', text: 'x', mode: 'continue' } } as never), false, 'waits for room on purpose');
+});
+
 test('an incognito task runs in its box: no Taskdesk prompt, tools or name; Taskdesk\'s own messages become one neutral line', async () => {
   const { boxFor, incognitoAvailable, INCOGNITO_CONTINUE } = await import('./incognito.ts');
   assert.equal(incognitoAvailable(), true);

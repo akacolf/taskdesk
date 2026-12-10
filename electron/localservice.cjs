@@ -97,6 +97,10 @@ function serviceEnv({ bundle, home, port = DEFAULT_PORT, version, base = {}, pla
   return env;
 }
 
+// The app's bundle id: macOS' Login Items and its "can run in the background" notice then name the job Taskdesk, with
+// its icon, instead of the signer of the bundled node ("Node.js Foundation").
+const APP_ID = 'dev.taskdesk.app';
+
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** The launchd job of the app's service (the same label and log as install.sh's, ~/.taskdesk/service.log). */
@@ -111,6 +115,7 @@ function launchdPlist({ bundle, env, home }) {
 <plist version="1.0"><dict>
   <key>Label</key><string>${LABEL}</string>
   <key>ProgramArguments</key><array><string>${xml(bundle.node)}</string><string>${xml(bundle.index)}</string></array>
+  <key>AssociatedBundleIdentifiers</key><array><string>${APP_ID}</string></array>
   <key>WorkingDirectory</key><string>${xml(bundle.root)}</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

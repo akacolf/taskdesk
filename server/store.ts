@@ -17,7 +17,7 @@ import { addPrs, prsIn } from '../web/prs.ts';
 import { doneTodosOf, isPlanTool, nowOf, openTodosOf, planOf, type PlanItem } from './now.ts';
 
 import type { SessionCommand } from '../web/slash.ts';
-import { fromDisk, intern, keepOnly, listsKey, toDisk } from './taskfile.ts';
+import { fromDisk, intern, keepOnly, listsKey, TaskFileCache } from './taskfile.ts';
 
 export const DATA_DIR = process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk');
 import type { Reaction } from '../web/reactions.ts';
@@ -286,9 +286,10 @@ export type Proposal = { kind: 'merge'; other: string } | { kind: 'split'; title
  *  Send now; the agent's step is being stopped and it reads the message at once (the clients show "Sending now…"). */
 export type SessionRef = { uuid?: string; parentUuid?: string | null; sessionId?: string; queued?: boolean; sendingNow?: boolean };
 
-/** `hidden`: the person rewound the conversation to before this event, or cancelled this queued message. Hidden events
+/** `hidden`: the person rewound the conversation to before this event, or cancelled this queued message, or the agent
+ *  replaced this card in the same turn before the person answered it (asks.ts replacedUnseen). Hidden events
  *  stay in the file but getEvents leaves them out. */
-export type ChatEvent = { id: string; at: number; hidden?: 'rewound' | 'cancelled'; /** emoji reactions (web/reactions.ts) */ reactions?: Reaction[] } & (
+export type ChatEvent = { id: string; at: number; hidden?: 'rewound' | 'cancelled' | 'replaced'; /** emoji reactions (web/reactions.ts) */ reactions?: Reaction[] } & (
   /** Events written before multiplayer say `by: 'tim'` for 'person'; getEvents reads them through normalizeEvent. */
   | ({ kind: 'user'; text: string; codexPosition?: { threadId: string; parentId?: string; turnId?: string }; by: UserBy; mode: 'wait' | 'continue'; person?: string; fromTask?: string; fromOwner?: string; hop?: number; /** an "Explain this option" click (asks.ts explainText): answers no card */ explain?: boolean; /** the turn it started only answered a question (runner.ts: asked): the open done card stays, as after an Explain */ asks?: boolean; /** Taskdesk's note of a person's act that hands this task new work (a merge, streams.ts mergeMessage): it moves the work on like the person's own message, so an open done card closes (web/dock.ts movesOn) */ handover?: boolean; /** a voice message (voice.ts): text is the typed part plus the transcript once it is ready */ voice?: VoiceMeta } & SessionRef)
   | { kind: 'assistant'; text: string }
@@ -368,7 +369,15 @@ function load(): Task[] {
 let tasksDirty = false;
 /** The set of lists task-commands.json has (listsKey), so it is written only when that changes. */
 let commandsKey: string | null = null;
-function writeAtomic(file: string, text: string) {
+/** tasks.json one task at a time (taskfile.ts): a write stringifies only the tasks changed since the last one. */
+const missed = new Set<string>();
+const taskFile = new TaskFileCache<Task>(60, (id) => {
+  // A change made past the store's functions: written now by the net, but it may have waited a minute.
+  if (missed.has(id)) return;
+  missed.add(id);
+  console.error(`store: task ${id} changed without updateTask; written by the check in turn`);
+});
+function writeAtomic(file: string, text: string | Buffer) {
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, file);
@@ -404,7 +413,9 @@ function flush(withTasks = true): boolean {
       unwritten.delete(taskId);
     }
     if (tasksDirty && withTasks) {
-      const disk = toDisk(tasks);
+      const started = performance.now();
+      const disk = taskFile.build(tasks);
+      const built = performance.now();
       const key = listsKey(disk.commands);
       // The lists first: a tasks.json on disk never names a list task-commands.json does not have.
       if (key !== commandsKey) {
@@ -413,8 +424,10 @@ function flush(withTasks = true): boolean {
         keepOnly(disk.commands);
       }
       // No indent: the file is rewritten after every task change, and the indent was a fifth of its size and time.
-      writeAtomic(TASKS_FILE, JSON.stringify(disk.tasks));
+      writeAtomic(TASKS_FILE, disk.data);
+      disk.done();
       tasksDirty = false;
+      noteSave(built - started, performance.now() - built, disk.stringified);
     }
     if (lastWriteError) console.error('store: writes work again');
     lastWriteError = '';
@@ -423,6 +436,24 @@ function flush(withTasks = true): boolean {
     writeFailed(e);
     return false;
   }
+}
+
+/** How long the tasks.json writes took (the load test prints it): count, time to build the text and to write it,
+ *  the longest, in ms, and how many tasks were stringified. */
+const saves = { n: 0, build: 0, write: 0, max: 0, tasks: 0 };
+function noteSave(build: number, write: number, stringified: number) {
+  saves.n++;
+  saves.build += build;
+  saves.write += write;
+  saves.max = Math.max(saves.max, build + write);
+  saves.tasks += stringified;
+}
+/** The tasks.json writes since the last call (and resets the numbers). */
+export function saveStats() {
+  const avg = (x: number) => (saves.n ? +(x / saves.n).toFixed(2) : 0);
+  const out = { saves: saves.n, saveBuildMs: avg(saves.build), saveWriteMs: avg(saves.write), saveMaxMs: +saves.max.toFixed(2), saveTasks: avg(saves.tasks) };
+  Object.assign(saves, { n: 0, build: 0, write: 0, max: 0, tasks: 0 });
+  return out;
 }
 
 /** Events of a task go to disk in order: a line waits behind the ones that could not be written yet. */
@@ -439,7 +470,10 @@ function appendEventLine(taskId: string, line: string) {
  *  this much of the task list's own fields; a normal exit writes at once (the 'exit' hook below). */
 const SAVE_EVERY = Number(process.env.TASKDESK_SAVE_MS ?? 1000);
 let saveTimer: NodeJS.Timeout | null = null;
-function save() {
+/** Marks the task `id` as changed (its JSON is made again at the next write); without an id every task's is. */
+function save(id?: string) {
+  if (id) taskFile.changed(id);
+  else taskFile.all();
   tasksDirty = true;
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
@@ -449,8 +483,18 @@ function save() {
 }
 /** Whatever is still unsaved goes to disk when the process ends (process.exit after a drain, a crash's exit). */
 process.on('exit', () => {
-  if (tasksDirty || unwritten.size) flush();
+  if (!tasksDirty && !unwritten.size) return;
+  // Every task stringified again: also a change made past the store's functions is on disk.
+  if (tasksDirty) taskFile.all();
+  flush();
 });
+
+/** Writes tasks.json now (tests). */
+export function flushTasks(): boolean {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  return flush();
+}
 
 export function onChange(fn: Listener) {
   listeners.add(fn);
@@ -522,7 +566,7 @@ export function createTask(input: { id?: string; prompt: string; cwd: string; mo
   if (followers.length) task.followers = followers;
   tasks.unshift(task);
   byId.set(task.id, task);
-  save();
+  save(task.id);
   emit({ type: 'task', task });
   return task;
 }
@@ -563,7 +607,7 @@ export function updateTask(id: string, patch: Partial<Task>): Task | undefined {
   // open card would stay under Needs input (viewOf in push.ts, the apps' `view`). A card a later run puts up still shows.
   const closing = !wasArchived && task.status === 'archived' && !!task.workflow?.jobs?.length;
   if (closing && task.asking) task.asking = false;
-  save();
+  save(id);
   emit({ type: 'task', task });
   if (closing) {
     for (const e of storedEvents(id)) if (e.kind === 'ask' && !e.answered && !e.closed) patchEvent(id, e.id, { answered: true, closed: 'Archived', mac: {} });
@@ -579,6 +623,7 @@ export function migrateTasks(fn: (task: Task) => boolean): number {
   if (changed) {
     version++;
     tasksDirty = true;
+    taskFile.all();
     flush();
   }
   return changed;
@@ -589,11 +634,12 @@ export function deleteTask(id: string) {
   byId = new Map(tasks.map((t) => [t.id, t]));
   dropEvents(id);
   for (const m of [askIndex, lastAt, revs]) m.delete(id);
+  taskFile.forget(id);
   // Its published pages (publish.ts) go with it: their links stop working.
   try {
     unpublishTask(path.join(DATA_DIR, 'published'), id);
   } catch {}
-  save();
+  save(id);
   emit({ type: 'task-deleted', id });
 }
 
@@ -796,7 +842,7 @@ function syncPrs(taskId: string, text: string) {
   const next = task && addPrs(task.prs, found);
   if (!task || !next) return;
   task.prs = next;
-  save();
+  save(taskId);
   emit({ type: 'task', task });
 }
 
@@ -872,7 +918,7 @@ export function syncTodos(taskId: string) {
   else delete task.openTodos;
   if (done.length) task.doneTodos = done;
   else delete task.doneTodos;
-  save();
+  save(taskId);
   emit({ type: 'task', task });
 }
 
@@ -892,12 +938,25 @@ function syncNow(taskId: string, ev: Extract<ChatEvent, { kind: 'tool' }>) {
   const now = nowOf(plan, isPlanTool(ev.name) ? null : ev) ?? task.now ?? null;
   if (!now || (task.now && task.now.text === now.text && task.now.step === now.step && task.now.of === now.of)) return;
   task.now = now;
-  save();
+  save(taskId);
   emit({ type: 'task', task });
 }
 
 /** Whether a card of the task waits for the person: not answered, not closed, not still with the orchestrator. */
 export const hasOpenCard = (taskId: string) => askEvents(taskId).some((e) => e.kind === 'ask' && !e.answered && !e.closed && !e.deciding);
+
+/** The recent sign-in cards (ask_user `browser`, open or not) of one person's tasks (null: every task, single-user), all
+ *  tasks: the sensitive-site wipe keeps an open one's site for 2 h from the first card for it (sensitive.ts
+ *  `cardHolds`). Only tasks changed in the last `since` ms can have a card that counts. */
+export function openSignInCards(person: string | null, since = 4 * 60 * 60_000): { url: string; at: number; open: boolean }[] {
+  const out: { url: string; at: number; open: boolean }[] = [];
+  const from = Date.now() - since;
+  for (const t of tasks) {
+    if ((t.updatedAt ?? 0) < from || (person !== null && t.owner !== person)) continue;
+    for (const e of askEvents(t.id)) if (e.kind === 'ask' && e.browser && e.at >= from) out.push({ url: e.browser, at: e.at, open: !e.answered && !e.closed && !e.deciding });
+  }
+  return out;
+}
 
 /** Keeps Task.asking in step with the task's cards (the lists show a task with an open card under Needs input). A card
  *  that opens while the task waits in Later ends the reminder: the task needs the person now and comes back to Needs

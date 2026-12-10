@@ -1,7 +1,7 @@
 // Multiplayer screens (a shared server with people.json): the person's own connectors and keys (their taskdesk on
 // the server), and the Claude accounts with their owners, sharing and the person's own order. Single-user Taskdesk
 // never shows these; it keeps Connectors.tsx and the ⇧A dialog in dialogs.tsx. The Models page (⇧A) is ModelsPage.tsx.
-import { keyAway } from './surface.tsx';
+import { Embedded, Surface, keyAway } from './surface.tsx';
 import { CopySignInLink } from './CopySignInLink.tsx';
 import { reserveLoginTab } from './tourSignIn.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -91,7 +91,8 @@ export function Sharing({ a, onSaved, onError, onChange }: { a: TeamAccount; onS
 }
 
 /** Add a Claude account (or sign one in again): its email address, then Claude's sign-in page, then the code it shows. No name: accounts show as their email. */
-export function AddAccount({ again, openBrowser = false, onDone, onCancel }: { again?: TeamAccount; openBrowser?: boolean; onDone: (message: string) => void; onCancel: () => void }) {
+/** `dialog`: its own window over the page (the AI models page); Esc or a click outside cancels. */
+export function AddAccount({ again, openBrowser = false, dialog = false, onDone, onCancel }: { again?: TeamAccount; openBrowser?: boolean; dialog?: boolean; onDone: (message: string) => void; onCancel: () => void }) {
   const tr = useT();
   const [email, setEmail] = useState('');
   const loginTab = useRef<Window | null>(null);
@@ -171,8 +172,16 @@ export function AddAccount({ again, openBrowser = false, onDone, onCancel }: { a
       .finally(() => setBusy(false));
   };
   const step = !flow ? 1 : state === 'url' ? 2 : 3;
-  return (
-    <div className="team-add" onMouseDown={(e) => e.stopPropagation()}>
+  const cancelRef = useRef(cancel);
+  cancelRef.current = cancel;
+  useEffect(() => {
+    if (!dialog) return;
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && (e.preventDefault(), e.stopImmediatePropagation(), cancelRef.current());
+    window.addEventListener('keydown', esc, true);
+    return () => window.removeEventListener('keydown', esc, true);
+  }, [dialog]);
+  const body = (
+    <div className={`team-add ${dialog ? 'in-dialog' : ''}`} onMouseDown={(e) => e.stopPropagation()}>
       <div className="team-add-head">
         {again ? tr('Sign {name} in again', { name: again.name }) : tr('Add a Claude account')}
         <span className="team-steps">
@@ -260,5 +269,14 @@ export function AddAccount({ again, openBrowser = false, onDone, onCancel }: { a
         </button>
       </div>
     </div>
+  );
+  if (!dialog) return body;
+  // Its own dialog over the page, also inside Settings (Embedded would draw it in place).
+  return (
+    <Embedded.Provider value={false}>
+      <Surface onClose={() => cancelRef.current()} className="acct-dialog add-claude" aria-label={again ? tr('Sign {name} in again', { name: again.name }) : tr('Add a Claude account')}>
+        {body}
+      </Surface>
+    </Embedded.Provider>
   );
 }

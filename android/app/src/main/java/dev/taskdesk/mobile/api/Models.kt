@@ -484,6 +484,8 @@ data class ChatEvent(
 @Serializable data class VersionInfo(
     val mode: String? = null,
     val channel: String? = null,
+    /** The Taskdesk version (package.json), the same name on every platform (docs/RELEASING.md, "Version names"). */
+    val version: String? = null,
     val commit: String? = null,
     val at: Double? = null,
     val behind: Behind? = null,

@@ -58,6 +58,15 @@ Each conversation's agent decides where it belongs, every time it works on it: N
 - The list: one thin line per conversation (channel logo, sender, a pill only when something is going on, subject, the summary in gray, time; ✓ and snooze on hover), grouped Needs you, Drafts ready, Handled by the agent, FYI. A conversation whose session you wrote to also shows that session's mark before the subject, the same as in the task lists: the wave while its agent works on your message, "?" when it is your turn again.
 - A conversation: the subject big on top, the messages as one stack like Superhuman (`foldThread` in `web/inbox-rules.ts`: the newest message and the ones not answered yet open, older ones one line each, a long run folded into "N more messages"; chats show every message), and the draft right under it as the reply (To, the text, Send ⌘↵, Shorter, More formal, Other changes).
 
+## Search
+
+Like Superhuman's: `/` in the list (or the search button in its header) opens a search bar at the top; Esc closes it and the list is back as it was.
+
+- Instantly, while typing: every conversation the Inbox knows, in every view (Inbox, Archive, Later), newest first (`web/inboxsearch.ts`, tests `web/inboxsearch.test.ts`). It looks at the subject, the people, the summary, the messages' text, senders and attachment names. Plain words must all match, in any order; upper and lower case and accents do not count (`é` = `e`). Operators: `"a phrase"`, `-word`, `from:` (`from:me`), `to:` / `cc:`, `subject:`, `is:unread` / `is:read`, `is:starred`, `has:attachment`, `in:inbox`, `in:done` (`in:archive`), `in:later`; a value may be quoted (`from:"Jane Weber"`). The rows mark the found words and show the message text around them.
+- Then the whole mailbox, about 350 ms after the last key (or at once with Enter): `GET /api/inbox/search?q=` (read only; agents may call it too). The service matches the known threads again over their whole history (the page has only each thread's newest message) and asks each Gmail and Slack channel's own search, as the person, in code (`searchMail` in `kit/lib/inboxsync.mjs`, through `kit()` like the sync): Gmail `threads.list` with the query as typed (Gmail's own operators work, `after:`, `label:`, …; `in:done` becomes `-in:inbox`), at most 20 threads, each read as metadata (From, Subject, Date, snippet, labels), paced like the sync (its quota helpers); Slack `search.messages` with the plain words and phrases. A hit the Inbox already has shows once, among the conversations (also when only Gmail knew it matched, e.g. `is:starred`); the others come under "In your mailbox", with "Searching your mailbox…" while it runs. The same query again within a minute is answered from memory.
+- Opening a hit from the mailbox: a Gmail thread or a Slack conversation comes into the Inbox and opens (`POST /api/inbox/open {source, ext}`: `fetchThread` reads it whole, also outside the Gmail inbox; a Slack hit by its conversation key, `slackExt`: the thread of a channel message, or a DM with its newest messages, read like the sync; it goes to the Archive unless Gmail has it in the inbox, and no session starts for it). It then reads and answers like any Slack conversation ("Reading Slack", "Answering in Slack"). A hit of a channel the Inbox does not read in code opens in that app.
+- Keys: J/K or ↑/↓ move over the results (the conversations first, then the mailbox's), ↵ opens, E and H act on a conversation as in the list (the row stays and shows its new state), `/` goes back to the field, Esc closes. In the field ↑/↓ move too and Enter runs the mailbox search at once and hands the keys to the results. The search stays as it was when you open a result and come back.
+
 ## Reading mail
 
 Mail looks like in Superhuman and Gmail (`web/MailBody.tsx`, pure rules in `web/mailview.ts`, tests `web/mailview.test.ts`):
@@ -78,7 +87,17 @@ A Slack conversation looks like in Slack (`web/SlackBody.tsx`, pure rules in `we
 - Slack's format renders like Slack (`parseMrkdwn`): *bold*, _italic_, ~strike~, `code`, code blocks, "> " and `>>>` quotes, line lists, links (http, https and mailto only), mentions of people (the person's own highlighted), channels, @here / @channel / @everyone and user groups, dates by their fallback text. Emoji: Slack's standard shortcodes (`web/slackemoji.json`, made by `scripts/slack-emoji.mjs` from emoji-datasource, MIT; loaded when the first Slack conversation opens) with skin tones, the workspace's own as pictures; a message of only emoji shows them big. Subjects show their emoji too (`emojify`), the stored subject has no `*_~` markers (`slackPlain`).
 - Each message: avatar (or the app's icon), name, an APP tag for apps, "also sent to the channel" for a broadcast reply, "(edited)" at the end of the last line, "N replies" under a DM message with a thread, the time and ↗ as links to the message in Slack (a reply links into its thread). The conversation's place shows above: "#channel · Thread", "Direct message with Ana", "Group DM with Ana, Bo", a lock for a private channel, and the workspace.
 - Files: images show inline and open full screen; the kit fetches their thumbnails with the token, only from `files.slack.com`, only PNG, JPEG, GIF or WebP up to 1.5 MB, at most 12 per conversation, and hands them over as `data:` addresses (the token never leaves the kit). Other files are chips with type and size that open in Slack; a deleted file says so.
+- Reactions: a click on a reaction adds the person's own or takes it back; the smiley (on hover, next to ↗, and after the reactions) opens a picker with Slack's quick reactions and a search over every standard emoji and the workspace's own emoji the conversation uses (↑↓←→, ↵, Esc; `web/SlackReact.tsx`). It shows at once and goes to Slack in code (`POST /api/inbox/threads/:id/slack {op: react, ts, name, on}`, `react` in `kit/lib/slackview.mjs`: `reactions.add` / `reactions.remove`; one that is there already counts as done), only on a message of that conversation, the person's own click only (agents get 403, like Send). Z takes it back.
+- Read state: opening or closing a DM or group DM marks it read in Slack up to its newest message (`conversations.mark`, see "The Inbox mirrors the real mailbox"). A thread in a channel stays as it is: Slack's API has no call to mark one thread read, and `conversations.mark` on the channel would mark every other message of it read too.
 - Avatars, app icons and custom emoji are public addresses on Slack's CDN: the server signs them for the person and the page loads them through the image proxy (`slackForView` in `server/slackview.ts`, `server/mailimg.ts`), so Slack's CDN never sees the person's browser. Anything not https is dropped.
+
+## Answering in Slack
+
+The reply box of a Slack conversation works like Slack's (`web/SlackCompose.tsx`, pure rules in `web/slackview.ts`):
+
+- @ opens the workspace's people (↑↓, ↵ or Tab picks, Esc closes): the conversation's own people first, then everyone of the workspace (`GET /api/inbox/threads/:id/slack-members`, `members` in `kit/lib/slackview.mjs`: `users.list` without deleted users, apps and Slackbot, up to 3000, cached a day per workspace; avatars through the image proxy). The pick stays "@Name" in the box and becomes a real mention (`<@U…>`) when it is sent (`toSlackText`); @here, @channel and @everyone become Slack's own; `&`, `<` and `>` are escaped.
+- ⌘B, ⌘I and ⌘⇧X wrap the selection in `*`, `_` and `~`. While the text has Slack formatting, a preview under the box shows how it will look.
+- "Also send to #channel" (a thread reply only): the reply shows in the channel too (`reply_broadcast`, `broadcast` of the send route; off after each send).
 
 ## Drafts and Send
 
@@ -101,4 +120,20 @@ People write differently in mail and in Slack, so every channel (channel + accou
 
 ## Keys
 
-J/K move, ↵ opens; in a thread ⌘↵ sends, R replies to the sender, ↵ or ⇧R replies to all, F forwards (mail), U marks it unread and goes back, A asks the conversation's agent (focuses its reply box), E done, H snooze (1–4), Esc back.
+J/K move, ↵ opens, `/` searches (see Search); in a thread ⌘↵ sends, R replies to the sender, ↵ or ⇧R replies to all, F forwards (mail), U marks it unread and goes back, A asks the conversation's agent (focuses its reply box), E done, H snooze (1–4), Esc back.
+
+## New mail
+
+Like Superhuman's compose: C in the Inbox (or the pencil in its header, or ⌘K › New mail) raises a panel from the bottom (about 150 ms, ease-out; none with reduced motion). `web/MailCompose.tsx`, pure rules in `web/mailcompose.ts` (tests `web/mailcompose.test.ts`).
+
+- From: with several Gmail channels a picker; the default is the channel the list is filtered to, else the first Gmail channel. A started draft keeps its channel.
+- To, Cc and Bcc (Cc Bcc shows the two) suggest the people of the synced mail as you type, most mailed first: whom the person wrote to counts most, then who wrote to them and who else was on the mail, never the person (`GET /api/inbox/contacts`, `contactsOf`; each synced Gmail message keeps its sender's address, `addr`). ↑/↓ move, ↵ or Tab pick.
+- ⌘↵ sends, in code: `POST /api/inbox/compose {source, to, cc?, bcc?, subject?, text}` → `composeInCode` in `server/inboxsync.ts` → `composeMail` / `gmailNew` in `kit/lib/inboxsync.mjs`, Gmail's `messages.send` without a thread (a new thread). Only the person's own click sends: agents get 403. Recipients are checked before Gmail is asked (each a mail address, someone in To, at most 100); line breaks never reach a header. A lost answer says "Not sure it went out" (502 with `unsure`); the panel then keeps the draft and only "Send anyway" sends again. Each attempt carries a `key`: a repeat with the same key (a double click, a retry) gets the first answer and never sends twice. Fields that are too long are refused, never cut.
+- The new thread is read in at once (`openResult`) and goes to the Archive (it is not in the Gmail inbox); a reply brings it back to the Inbox.
+- Esc closes the panel and keeps the draft on this device (`inbox:compose` in local storage); the trash button discards it.
+- No attachments yet: the existing upload path only takes a forwarded message's own files from Gmail.
+
+## Keys and ⌘K
+
+While the Inbox shows, ⌘K (the app's one palette) lists the Inbox's commands first, for the selected conversation (the list's cursor, the search's or the open thread), each with its key: Done (E), Snooze (H), Reply (R), Reply all (↵), Forward (F), Star (S), Label (L), Trash (#), Mark read/unread (U), Open in Gmail or Slack (⇧O), New mail (C), Search (/), and Go to a view or a channel. `web/inboxcommands.ts` (tests `web/inboxcommands.test.ts`): the list and the thread say what is selected (`setInboxSel`), a picked command reaches them as the `INBOX_ACT` event, and one only the open thread can run (Reply, Star, Label, Trash) opens the conversation first and runs there. In the list, U marks read or unread and ⇧O opens the conversation in its channel.
+

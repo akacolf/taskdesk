@@ -70,7 +70,7 @@ Run independent work while you wait for ${who} (for example clone repos while a 
 
 Only now ask what to start with. \`report_done\` with:
 - summary: one line "Taskdesk is ready." and then one line per item (set up and checked / later / not wanted / not possible and why), and in one sentence what ${who} can do now.
-- next_steps (kind "here", at most 6 in all): up to four first tasks that fit what ${who} told you (their goal from the chat first; else for everyday work e.g. "Research a question", "Draft a document", "Plan a project"; for software development "Work on code" with one of their repositories), each with a one-line description; then one "Set up the rest later" step whose description lists every item still open, plus these, which the session does not ask: ${laterList}.
+- next_steps (kind "here", at most 6 in all): up to four first tasks that fit what ${who} told you (their goal from the chat first; else for everyday work e.g. "Research a question", "Draft a document", "Plan a project"; for software development "Work on code" with one of their repositories), each with a one-line description; then one "Set up the rest later" step whose description lists every item still open, plus these, which the session does not ask: ${laterList}. Read \`GET /api/setup-items\` right before: an item that is done by now (also one of these) is not listed.
 - no open_todos.
 
 Write in plain, short words, in the language ${who} writes in.`;

@@ -156,7 +156,8 @@ final class VoiceOutbox: ObservableObject {
         guard var it = items.first(where: { $0.id == id }) else { return }
         if it.voiceId == nil {
             let wav = try Data(contentsOf: Self.dir.appendingPathComponent(it.file))
-            let up = try await Self.retrying { try await api.voice(wav: wav) }
+            // One key per recording: a try whose answer was lost saves it once (server/idempotency.ts).
+            let up = try await Self.retrying { try await api.voice(wav: wav, key: "voice:\(id)") }
             it.voiceId = up.id
             update(id) { $0.voiceId = up.id }
         }

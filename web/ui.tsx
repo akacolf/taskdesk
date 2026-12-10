@@ -34,8 +34,8 @@ export type SelectOption = { value: string; label: ReactNode; /** shorter text f
  *  Keys: Enter, Space or ↓ open it; ↑ ↓ move, Home and End jump to the first and last option, Enter picks, Esc closes;
  *  typing a letter jumps to the next match. Focus stays on the button, so it names the highlighted option for a
  *  screen reader (role combobox with aria-activedescendant, which a plain button may not carry). The rules for the
- *  highlight are in ui/select.ts. */
-export function Select({ value, options, onChange, ariaLabel, className = "", disabled, placeholder, tip, invalid }: { value: string; options: SelectOption[]; onChange: (v: string) => void; ariaLabel: string; className?: string; disabled?: boolean; placeholder?: string; tip?: string; invalid?: boolean }) {
+ *  highlight are in ui/select.ts. `withIcon` shows the picked option's icon on the closed button too. */
+export function Select({ value, options, onChange, ariaLabel, className = "", disabled, placeholder, tip, invalid, withIcon }: { value: string; options: SelectOption[]; onChange: (v: string) => void; ariaLabel: string; className?: string; disabled?: boolean; placeholder?: string; tip?: string; invalid?: boolean; withIcon?: boolean }) {
   const tr = useT();
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
@@ -91,6 +91,7 @@ export function Select({ value, options, onChange, ariaLabel, className = "", di
         <span id={`${uid}n`} hidden>
           {ariaLabel}
         </span>
+        {withIcon && cur?.icon && <span className="select-ico" aria-hidden="true">{cur.icon}</span>}
         <span id={`${uid}v`} className={`select-val ${cur ? "" : "ph"}`}>{cur ? (cur.short ?? cur.label) : (placeholder ?? tr("Choose…"))}</span>
         <I.chevronDown />
       </button>

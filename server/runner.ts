@@ -28,12 +28,13 @@ import { afterRun, doneBackToWorkflows, gateDecision, gateFailure, isFailedEnd, 
 import { jobLast } from './worklist.ts';
 import { uploadCopyName, uploadPaths } from './uploadpaths.ts';
 import { isAgentCommand, shownCommands, type SessionCommand } from '../web/slash.ts';
-import { type AskEv, answerNote, cardBeforeAnswer, closedNote, asksSomething, leftNote, stateBefore } from './asks.ts';
+import { type AskEv, answerNote, cardBeforeAnswer, closedNote, asksQuestion, leftNote, stateBefore } from './asks.ts';
 import { asPerson, currentPerson, getSettings, useMacOf, userName } from './settings.ts';
 import { RANK_MAX, RANK_SYSTEM, rankPatches, rankPrompt, readRank } from './rank.ts';
 import { viewOf } from '../web/view.ts';
 import { isPriority } from '../web/priority.ts';
 import { getPerson, isMultiplayer, type Person } from './people.ts';
+import { CONFIG_DIR, chainParent, placeConfigDir, sessionGrepScript, uuidNeedle } from './sessionfile.ts';
 import { claudeSpawnerFor, engineRelay, freeUnit, runAs, stopRunAs, unitForTask, withRefusal, wrapperExit, wrapperHasEngineRelay, wrapperHasRelay, wrapperRefusal, type RelayStart } from './runas.ts';
 import type { RelayChild } from './relaychild.ts';
 import { ownerName, taskdeskTools } from './tools.ts';
@@ -67,7 +68,7 @@ import { LoopHttpError, askOnce, runLoop, type ExternalTool, type LoopOptions, t
 import { loopFunctionName, loopEndpoint, loopInstructions, loopWindow, LOOP_NOTE, loopIntro } from './loopturn.ts';
 import { loopGuard } from './loophooks.ts';
 import { limitIsAccountWide, noteRateLimit } from './accounts.ts';
-import { MAC, type Place, type PlaceSecrets, fetchFiles, getPlace, isMacPlace, isRemote, prepareFolder, remoteCwd, remoteHome, remoteSpawner, syncMemory, syncMirror } from './places.ts';
+import { MAC, MIRROR, type Place, type PlaceSecrets, fetchFiles, getPlace, isMacPlace, isRemote, prepareFolder, remoteCwd, remoteHome, remoteSpawner, sshRun, syncMemory, syncMirror } from './places.ts';
 import { MAC_PLACE, macCwd, macPlace, macSpawner, prepareMacFolder, sendUploadsToMac } from './macplace.ts';
 import { busyReason, decide, macRoom, placementDeps, serverNeed, startLoadSampler, waitText, type Decision as PlaceDecision } from './placement.ts';
 import { Codex, type ThreadEvent, type ThreadOptions } from '@openai/codex-sdk';
@@ -75,7 +76,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { Acp, Updates, agyBin, allowPermission, bridgeServer, rejectPermission, type AcpChild } from './antigravity.ts';
 import { agentSpec, fullAccessCalls, modelCall, readOnlyCalls, resumeWay, traitCalls, withConfig, withInstructions, type AcpAgentSpec, type AcpCall, type AcpSession } from './acpagents.ts';
 import { acpSpawn, remember } from './acpprobe.ts';
-import { type Provider, KINDS, agyRun, needsKey, providerStatus, tierModelsFor, claudeEnv, claudeSettings, codexBin, codexCli, elsewhereProblem, engineOf, getProvider, listProviders, ownerSession, portableSession, readKey, readKeyFor } from './providers.ts';
+import { type Provider, KINDS, agentKeyEnv, agyRun, needsKey, providerStatus, tierModelsFor, claudeEnv, claudeSettings, codexBin, codexCli, elsewhereProblem, engineOf, getProvider, listProviders, ownerSession, portableSession, readKey, readKeyFor } from './providers.ts';
 import { LimitBook, byRoom, quotaText, resetsIn, roomOf, signedOutError } from './fallback.ts';
 import { looksReady, smallAskProvider, subscriptionOf, subscriptionsFor } from './modelready.ts';
 import {
@@ -1285,6 +1286,8 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
   }
   // Server first, then the person's computer (placement.ts): a turn a person's message starts may go to their computer
   // or wait for room. Never a turn in the middle of work (the orchestrator's, a restart's, a scheduled run's).
+  // The state from before the message: a question the agent answers puts the task back there (stateBefore).
+  const before = { status: task0.status, pending: task0.pending };
   if (by === 'person' && !redelivered && !explain && !placeOk.delete(task0.id)) {
     if (placeStarts.has(task0.id) || task0.placeWait) return holdStart(task0, { text, mode, by, askId, who, evIds });
     // A message that comes while the placement is being decided (no session yet, so `deliver` sends it here again)
@@ -1292,6 +1295,9 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
     const along = placing.get(task0.id);
     if (along) return void along.push({ text, mode, by, askId, who, evIds });
     placing.set(task0.id, []);
+    // The decision can take seconds (a clone on the computer): the task shows at work meanwhile, as the turn will set
+    // it, never still as the stop before (a "Done" row right after the person sent something).
+    if (mode === 'continue' && task0.status !== 'archived' && !running.has(task0.id)) updateTask(task0.id, { status: 'working', pending: null });
     const d = await placeDecision(task0, text).catch((e) => (console.error(`[${task0.id}] placement: ${String(e)}`), null));
     const more = placing.get(task0.id);
     placing.delete(task0.id);
@@ -1316,7 +1322,7 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
     live: new Set(),
     tools: new Set(),
     idle: false,
-    ...(by === 'person' && !redelivered ? { before: { status: task0.status, pending: task0.pending }, asked: explain || asksSomething(text), askedIds: evIds } : {}),
+    ...(by === 'person' && !redelivered ? { before, asked: explain || asksQuestion(text), askedIds: evIds } : {}),
     ...(by === 'system' && scheduledRuns.has(task0.id) ? { prior: { status: task0.status, pending: task0.pending } } : {}),
   };
   running.set(task.id, run);
@@ -2527,16 +2533,19 @@ function agyProcess(task: Task, run: Run | null, unit = unitForTask(task.id)): A
   if (isMultiplayer()) {
     const owner = taskOwner(task);
     if (run) run.unit = unit;
+    // The owner's own Gemini API key, when the provider keeps one: a secret on stdin, never argv (agentKeyEnv).
+    const secrets = agentKeyEnv(getProvider(task.provider), task.owner ?? null);
     if (run && engineRelayOn()) {
-      const rc = engineRelay(owner, 'agy', args, { cwd: task.cwd, unit });
+      const rc = engineRelay(owner, 'agy', args, { cwd: task.cwd, unit, ...(secrets ? { secrets } : {}) });
       run.relay = rc;
       return rc;
     }
-    return runAs(owner, 'agy', args, { cwd: task.cwd, unit });
+    return runAs(owner, 'agy', args, { cwd: task.cwd, unit, ...(secrets ? { secrets } : {}) });
   }
   const bin = agyBin();
   if (!bin) throw new Error('Google Antigravity is not installed on this machine (scripts/install-agy.sh, or Antigravity\'s own install).');
-  const env = Object.fromEntries(Object.entries(cleanEnv()).filter(([k]) => !/^ANTHROPIC_|^OPENROUTER_|^CLAUDE_CODE_OAUTH/.test(k))) as NodeJS.ProcessEnv;
+  // The provider's own Gemini API key, when it keeps one (agentKeyEnv).
+  const env = { ...Object.fromEntries(Object.entries(cleanEnv()).filter(([k]) => !/^ANTHROPIC_|^OPENROUTER_|^CLAUDE_CODE_OAUTH/.test(k))), ...(agentKeyEnv(getProvider(task.provider), task.owner ?? null) ?? {}) } as NodeJS.ProcessEnv;
   return spawn(bin, args, { cwd: task.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
@@ -2550,7 +2559,8 @@ function acpFlavor(spec: AcpAgentSpec): AcpFlavor {
     spec,
     process: (task, run, unit = unitForTask(task.id)) => {
       if (isMultiplayer() && run) run.unit = unit;
-      return acpSpawn(spec, task.owner ?? null, { cwd: task.cwd, ...(isMultiplayer() ? { unit } : {}) });
+      const env = agentKeyEnv(getProvider(task.provider), task.owner ?? null);
+      return acpSpawn(spec, task.owner ?? null, { cwd: task.cwd, ...(isMultiplayer() ? { unit } : {}), ...(env ? { env } : {}) });
     },
     note: otherEngineNote(spec.label, 'its plan tool'),
   };
@@ -3093,18 +3103,15 @@ function handleMessage(taskId: string, m: SDKMessage, run: Run, toolEvents: Map<
  * here, after the turn: read as the person (their home; their user is the only one who may read it). A miss is fine —
  * the row then shows the sizes alone.
  */
-async function compactionSummary(task: Task): Promise<string | null> {
-  const sid = task.sessionId;
-  if (!sid || !/^[0-9a-f-]{8,64}$/i.test(sid)) return null;
-  // The newest summary row of the session file: {"type":"user","isCompactSummary":true,"message":{"content":[…]}}
-  const script = `f=$(ls -t "$HOME"/.claude/projects/*/${sid}.jsonl 2>/dev/null | head -1); [ -n "$f" ] && grep -h '"isCompactSummary":true' "$f" | tail -1`;
-  let out = '';
+/** What a shell script prints that reads the task's session file: as the task's owner on a shared server (through
+ *  the wrapper: the service user may not read the person's home), else directly. '' when it fails. */
+async function readSessionFile(task: Task, script: string, label: string): Promise<string> {
   try {
     const owner = isMultiplayer() ? taskOwner(task) : null;
     if (owner) {
-      // Through the wrapper: the service user may not read the person's home. `bash -l` may print its profile first.
-      out = await new Promise<string>((resolve) => {
-        const child = runAs(owner, 'pty', ['-c', script, 'taskdesk-summary'], { cwd: task.cwd, unit: `td-sum-${randomUUID().replace(/-/g, '').slice(0, 12)}` });
+      // `bash -l` may print its profile first: the readers skip lines that are not theirs.
+      return await new Promise<string>((resolve) => {
+        const child = runAs(owner, 'pty', ['-c', script, label], { cwd: task.cwd, unit: `td-sum-${randomUUID().replace(/-/g, '').slice(0, 12)}` });
         let buf = '';
         const done = (v: string) => resolve(v);
         child.stdout?.on('data', (d: Buffer) => { buf += d.toString(); });
@@ -3114,12 +3121,20 @@ async function compactionSummary(task: Task): Promise<string | null> {
         child.once('exit', () => done(buf));
         setTimeout(() => { child.kill(); done(buf); }, 15_000).unref();
       });
-    } else {
-      out = execFileSync('bash', ['-c', script], { encoding: 'utf8', timeout: 15_000, maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] });
     }
+    return execFileSync('bash', ['-c', script], { encoding: 'utf8', timeout: 15_000, maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
-    return null;
+    return '';
   }
+}
+
+async function compactionSummary(task: Task): Promise<string | null> {
+  const sid = task.sessionId;
+  if (!sid || !/^[0-9a-f-]{8,64}$/i.test(sid)) return null;
+  // The newest summary row of the session file: {"type":"user","isCompactSummary":true,"message":{"content":[…]}}
+  const script = `f=$(ls -t "$HOME"/.claude/projects/*/${sid}.jsonl 2>/dev/null | head -1); [ -n "$f" ] && grep -h '"isCompactSummary":true' "$f" | tail -1`;
+  const out = await readSessionFile(task, script, 'taskdesk-summary');
+  if (!out) return null;
   // The last line that is the summary row: a login profile may have written lines before it.
   for (const line of out.split('\n').reverse()) {
     const s = line.trim();
@@ -4038,12 +4053,38 @@ async function withSession<T>(task: Task, fn: (q: ReturnType<typeof query>) => P
   }
 }
 
-/** The entry before a message in the session. Local sessions: from the session file (it is the truth: a stopped turn,
- *  a compaction or a message folded into a running turn all show there). Else from what the chat event recorded.
- *  null: the message started the session. undefined: not known. */
+/** The parent of a person's message as Claude Code wrote it in the session file, where the session runs. undefined:
+ *  not found (the file or the place is not reachable, or the entry is not there). Never null (a chain start): the
+ *  caller then keeps what it noted, which knows about compactions. */
+async function parentFromSessionFile(task: Task, place: Place, ev: UserEv): Promise<string | undefined> {
+  const needle = ev.uuid ? uuidNeedle(ev.uuid) : null;
+  const remote = isRemote(place);
+  const script = needle ? sessionGrepScript(task.sessionId!, needle, remote ? placeConfigDir(MIRROR) : CONFIG_DIR) : null;
+  if (!script) return undefined;
+  let out = '';
+  if (remote) out = (await sshRun(place, script, 20_000).catch(() => null))?.out ?? '';
+  else if (isMacPlace(place)) {
+    const person = isMultiplayer() ? (taskOwner(task)?.id ?? null) : null;
+    const r = await execOnMac(person, { script, cwd: '~', taskId: task.id, label: 'find the rewind point', timeoutMs: 20_000, maxBytes: 8 << 20 }).catch(() => null);
+    out = r?.out.toString('utf8') ?? '';
+  } else out = await readSessionFile(task, script, 'taskdesk-rewind');
+  return chainParent(out, ev.uuid!) ?? undefined;
+}
+
+/** The entry before a message in the session, from the session file (it is the truth: a stopped turn, a compaction
+ *  or a message folded into a running turn all show there); what the chat event recorded only when the file cannot be
+ *  read. null: the message started the session. undefined: not known. */
 async function parentOf(task: Task, ev: UserEv): Promise<string | null | undefined> {
-  const local = !isMultiplayer() && !isRemote(getPlace(task.place)) && !isMacPlace(getPlace(task.place)) && !!task.sessionId;
-  if (!local) return ev.parentUuid;
+  if (!task.sessionId) return ev.parentUuid;
+  const place = getPlace(task.place);
+  // Where the session file is not the service's to read with the SDK (a shared server: the person's home; another
+  // place; the person's computer), read the entry from the file where the session runs. The parent noted from the
+  // stream is only the fallback: it can name an entry Claude Code never wrote (after a stopped turn), and resuming at
+  // it fails with "No message found with message.uuid".
+  if (isMultiplayer() || isRemote(place) || isMacPlace(place)) {
+    const fromFile = await parentFromSessionFile(task, place, ev);
+    return fromFile ?? ev.parentUuid;
+  }
   const msgs = await getSessionMessages(task.sessionId!, { dir: task.cwd }).catch(() => null);
   if (!msgs) return ev.parentUuid;
   const i = msgs.findIndex((m) => m.uuid === ev.uuid);
@@ -4608,6 +4649,13 @@ export function neverStarted(t: Pick<Task, 'status' | 'busy' | 'sessionId' | 'pe
   return t.status === 'working' && !t.busy && !t.sessionId && !t.pending && !t.queue.length && !t.placeWait;
 }
 
+/** A task in Working with a session but no turn after a restart: the service stopped between two turns (the
+ *  orchestrator deciding after a stop, or the placement of the person's next message). Nothing in memory goes on with
+ *  it, so it would show as working for good. Waits that start by themselves (room, the person's computer) are no cut. */
+export function cutBetweenTurns(t: Pick<Task, 'status' | 'busy' | 'sessionId' | 'placeWait' | 'macWait'>): boolean {
+  return t.status === 'working' && !t.busy && !!t.sessionId && !t.placeWait && !t.macWait;
+}
+
 /** After a service restart: tasks that were mid-turn go on. */
 export function recover() {
   // A card changed while the service was down: the lists need Task.asking right.
@@ -4647,7 +4695,10 @@ export function recover() {
     const snap = (t.relay ?? null) as RelaySnap | null;
     if (snap) updateTask(t.id, { relay: null });
     if (snap?.token) restoreMcpToken(t.id, snap.token);
-    if (!t.busy) continue;
+    if (!t.busy) {
+      if (cutBetweenTurns(t)) settleCut(t);
+      continue;
+    }
     updateTask(t.id, { busy: false });
     const queued = t.queue.map((q) => q.text);
     updateTask(t.id, { queue: [] });
@@ -4660,6 +4711,18 @@ export function recover() {
     }
     resumeAfterRestart(t, queued, asked);
   }
+}
+
+/** After a restart cut a task off between two turns (cutBetweenTurns): a message of the person no turn read yet goes to
+ *  the agent now; else the stop the orchestrator was looking at waits for the person, as an escalation would. */
+function settleCut(t: Task) {
+  const last = getEvents(t.id).findLast((e) => e.kind === 'user' || e.kind === 'assistant' || e.kind === 'ask' || e.kind === 'done' || e.kind === 'tool');
+  if (last?.kind === 'user' && last.by === 'person' && !last.explain) {
+    void deliver(t, last, last.text, last.text, last.mode ?? 'continue', 'person', undefined, last.person ?? null, {});
+    return;
+  }
+  addEvent(t.id, { kind: 'status', text: 'Taskdesk restarted while the orchestrator looked at this stop, so it waits for you.' });
+  updateTask(t.id, { status: 'input', pending: openAsks(t.id).length ? 'ask' : 'reply' });
 }
 
 /** A snapshot this start can attach to: a session (Claude Code, Codex, agy) of a person on this server, of the engine

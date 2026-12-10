@@ -238,6 +238,19 @@ test('Mac: the welcome tour\'s request installs at once (the click is the yes) a
   assert.deepEqual(w.ran, []);
 });
 
+test('Mac: the tour\'s request leaves an installed app alone (no "App Management" notice mid-tour); updates keep their day', { skip: POSIX_ONLY }, async () => {
+  const w = macWorld();
+  w.makeApp(w.app, '0.72.0');
+  fs.writeFileSync(path.join(w.dir, 'state.json'), JSON.stringify({ checked: NOW }));
+  fs.writeFileSync(path.join(w.home, c.REQUEST_FILE), JSON.stringify({ at: NOW }));
+  await w.keeper.serveRequest();
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(w.home, c.RESULT_FILE), 'utf8')), { request: NOW, state: 'done', version: '0.72.0' });
+  assert.equal(versionIn(w), '0.72.0');
+  assert.deepEqual(w.fetched, [], 'not even a look at GitHub');
+  w.tick(25 * 3600_000);
+  assert.deepEqual(await w.keeper.check(), { did: 'updated', version: '0.73.0' });
+});
+
 test('Mac: an update replaces the app and stops the app\'s old daemon only when no session uses it', { skip: POSIX_ONLY }, async () => {
   const w = macWorld({ mcpRunning: true });
   w.makeApp(w.app, '0.72.0');

@@ -453,7 +453,7 @@ export function Onboarding({
                 </TourChoice>
               ))}
             </div>
-            {onMac && inElectron && <p className="tour-note">{tr('When you continue, macOS shows a notice that Taskdesk can run in the background. That is expected: it keeps your agents working while the window is closed.')}</p>}
+            {onMac && inElectron && !askWhere && <p className="tour-note">{tr('When you continue, macOS shows a notice that Taskdesk can run in the background. That is expected: it keeps your agents working while the window is closed.')}</p>}
             <Footer onNext={next} onBack={askWhere ? back : undefined} />
           </section>
         )}

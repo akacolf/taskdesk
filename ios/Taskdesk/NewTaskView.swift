@@ -5,6 +5,9 @@ struct NewTaskView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
     @State private var prompt = ""
+    /// The id of a new task that did not start, with its text: the same text sent again keeps the id (and so the
+    /// Idempotency-Key), so a try whose answer was lost never becomes a second task (#984).
+    @State private var kept: (id: String, text: String)?
     @State private var folders: [Folder] = []
     /// "auto": Taskdesk picks the folder from the task, or makes a new one. The default for every new task.
     @State private var cwd = "auto"
@@ -112,7 +115,12 @@ struct NewTaskView: View {
             // A share that came while New task is open already.
             .onChange(of: store.shared) { _, _ in takeShared() }
             .task {
-                if let d = store.newTaskDraft, prompt.isEmpty { prompt = d; store.newTaskDraft = nil }
+                if let d = store.newTaskDraft, prompt.isEmpty {
+                    prompt = d
+                    if let id = store.newTaskDraftId { kept = (id, d) }
+                    store.newTaskDraft = nil
+                    store.newTaskDraftId = nil
+                }
                 takeShared()
                 #if DEBUG
                 // `-demoNewVoice holding|locked`: the voice states on this screen for screenshots (no microphone in the simulator).
@@ -198,7 +206,7 @@ struct NewTaskView: View {
     /// the task cannot start.
     private func create(voice file: URL? = nil) {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let id = String(format: "%08x", UInt32.random(in: .min ... .max))
+        let id = kept.flatMap { $0.text == text ? $0.id : nil } ?? String(format: "%08x", UInt32.random(in: .min ... .max))
         let t = pendingTask(id: id, text: text, voice: file != nil, cwd: cwd, place: place, incognito: incognito)
         let files = self.files
         let cwd = self.cwd, place = self.place, incognito = self.incognito
@@ -223,8 +231,14 @@ struct NewTaskView: View {
                 _ = try await api.newTask(prompt: full, cwd: incognito ? "" : cwd, place: place.isEmpty ? nil : place, id: id, incognito: incognito)
                 _ = await store.refresh()
             } catch {
+                // The answer may be what got lost: when the server knows the id, the task did start.
+                if await api.taskExists(id) == true {
+                    _ = await store.refresh()
+                    return
+                }
                 store.drop(id)
                 store.newTaskDraft = text
+                store.newTaskDraftId = id
                 store.failure = tr("The task did not start: {message}", ["message": error.localizedDescription])
             }
         }

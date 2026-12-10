@@ -23,14 +23,16 @@ enum RowStatus {
     }
 
     static func kind(_ t: Input) -> Kind {
-        if t.busy { return .work }
+        // At work also between the agent's own turns (a new task before its first turn, the orchestrator deciding)
+        // and while its turn waits for room: never a "Done" check before the task really stopped.
+        if t.busy || t.placeWait || (t.status == "working" && !t.needsYou) { return .work }
         if t.view == "reminders" { return .later }
         if t.view == "workflows" && !t.needsYou { return .flow }
         if t.status == "input" && t.pending == "error" { return .bad }
         if t.status == "input" && t.pending == "limit" { return .limit }
         if t.status == "input" && t.pending == "done" { return .done }
         if t.needsYou { return .need }
-        if t.view == "input" && t.pending == "reply" && !t.placeWait { return .need }
+        if t.view == "input" && t.pending == "reply" { return .need }
         return .idle
     }
 

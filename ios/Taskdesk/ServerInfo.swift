@@ -28,6 +28,8 @@ struct VersionInfo: Codable, Equatable {
     }
     var mode: String?
     var channel: String?
+    /// The Taskdesk version (package.json), the same name on every platform (docs/RELEASING.md, "Version names").
+    var version: String?
     var commit: String?
     var at: Double?
     var behind: Behind?
@@ -91,6 +93,27 @@ enum ServerInfo {
     }
 
     static func connectionWord(mesh: Bool) -> String { mesh ? tr("Taskdesk network") : "Tailscale" }
+
+    /// An app's version as every app shows it (web/serverinfo.ts appVersionLabel): the Taskdesk version, the same on
+    /// every platform, and the build that counts up: "0.3.3 (build 2120)".
+    static func appVersion(_ version: String?, build: String?) -> String? {
+        guard let version, !version.isEmpty else { return nil }
+        guard let build, !build.isEmpty else { return version }
+        return tr("{version} (build {build})", ["version": version, "build": build])
+    }
+
+    /// The server's version (web/serverinfo.ts serverVersionLabel): the Taskdesk version and the commit it runs.
+    static func serverVersion(_ version: String?, commit: String?) -> String? {
+        let c = commit.map { String($0.prefix(7)) } ?? ""
+        guard let version, !version.isEmpty else { return c.isEmpty ? nil : c }
+        return c.isEmpty ? version : "\(version) · \(c)"
+    }
+
+    /// This app's own: CFBundleShortVersionString (package.json's version, testflight.yml) and CFBundleVersion.
+    static var thisApp: String? {
+        let info = Bundle.main.infoDictionary
+        return appVersion(info?["CFBundleShortVersionString"] as? String, build: info?["CFBundleVersion"] as? String)
+    }
 
     /// The channel's name, as the web's channelName (web/care.ts); `trunk` is edge's old name.
     static func channelName(_ c: String?) -> String {
