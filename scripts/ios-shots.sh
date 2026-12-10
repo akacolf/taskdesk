@@ -391,12 +391,12 @@ dark_shots() { # the main screens in dark mode (contrast: nothing light on light
   xcrun simctl ui "$DEV" appearance light
 }
 # SHOTS_ONLY=share: "Share to…" after a share from another app, and the chat of the picked task with it in the reply box.
-if [ "${SHOTS_ONLY:-}" = share ]; then
-  ICON="$ROOT/ios/Taskdesk/Assets.xcassets/AppIcon.appiconset/icon.png"
-  shot 80-share-picker 8 -demoShare "https://example.com/invoice-march" -demoShareFile "$ICON"
-  shot 81-share-into-task 10 -demoShare "https://example.com/invoice-march" -demoShareFile "$ICON" -demoShareInto demo-remind-done
-  kill %1 2>/dev/null || true; exit 0
-fi
+share_shots() {
+  local icon="$ROOT/ios/Taskdesk/Assets.xcassets/AppIcon.appiconset/icon.png"
+  shot 80-share-picker 8 -demoShare "https://example.com/invoice-march" -demoShareFile "$icon"
+  shot 81-share-into-task 10 -demoShare "https://example.com/invoice-march" -demoShareFile "$icon" -demoShareInto demo-remind-done
+}
+if [ "${SHOTS_ONLY:-}" = share ]; then share_shots; kill %1 2>/dev/null || true; exit 0; fi
 if [ "${SHOTS_ONLY:-}" = dark ]; then dark_shots; kill %1 2>/dev/null || true; exit 0; fi
 # SHOTS_ONLY=bots: the Bots section of the list and a Bot's stat tiles.
 bot_shots() {
@@ -504,6 +504,7 @@ if full; then cards_shots; fi
 if full; then approval_shots; fi
 if full; then dark_shots; fi
 if full; then bot_shots; fi
+if full; then share_shots; fi
 shot 12-text-ask-sent 12 -demoOpen demo-text -demoDraft "Acme Support" -demoSend 1
 ev demo-text | node -e '
 const ev = JSON.parse(require("fs").readFileSync(0, "utf8"));
