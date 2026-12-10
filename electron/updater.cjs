@@ -244,7 +244,7 @@ function pickRelease(releases, current, repo = REPO) {
 // signed by the same Developer ID and swaps the app at the next start (or at once with Update Now). The service the app
 // carries (electron/localservice.cjs) updates with it. An unsigned app (a local build) cannot update: 'error'.
 // The earlier releases were one universal app (Taskdesk-darwin-universal.zip, RELEASES.json) and the apps installed from
-// them look for exactly these two names: the release keeps publishing them until 2027-03-09 (LEGACY_UNIVERSAL_UNTIL in
+// them look for exactly these two names: the release keeps publishing them until 2026-12-20 (LEGACY_UNIVERSAL_UNTIL in
 // scripts/mac-sign.mjs); the app inside already updates into its own architecture's zip.
 const MAC_ZIP = 'Taskdesk-darwin-universal.zip';
 const MAC_FEED = 'RELEASES.json';

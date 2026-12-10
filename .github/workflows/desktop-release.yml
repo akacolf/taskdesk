@@ -7,7 +7,7 @@ name: Desktop release (Mac, Windows, Linux)
 #   macOS:   one app per architecture, signed with Developer ID, notarized, stapled: Taskdesk-arm64.dmg and
 #            Taskdesk-x64.dmg, Taskdesk-darwin-arm64.zip and -x64.zip with RELEASES-darwin-arm64.json and
 #            RELEASES-darwin-x64.json (the installed app's update: Electron's autoUpdater, Squirrel.Mac, serverType
-#            json). Until 2027-03-09 also Taskdesk-darwin-universal.zip and RELEASES.json, the bridge for apps
+#            json). Until 2026-12-20 also Taskdesk-darwin-universal.zip and RELEASES.json, the bridge for apps
 #            installed from the earlier universal releases (they look for these two names; no dmg);
 #   Windows: TaskdeskSetup.exe, the portable zip, and RELEASES + the full .nupkg the installed apps update from;
 #   Linux:   Taskdesk-x86_64.AppImage and Taskdesk-aarch64.AppImage (they update themselves), taskdesk_amd64.deb,
@@ -223,7 +223,7 @@ jobs:
   # One app per architecture (about half the size of a universal one: docs/RELEASING.md, "One build per architecture"),
   # each on a runner of its own architecture, so the smoke test runs the very binary people get. `universal` is the
   # bridge for apps installed from the earlier universal releases: they look for Taskdesk-darwin-universal.zip and
-  # RELEASES.json, so those two keep going out (no dmg) until 2027-03-09 (LEGACY_UNIVERSAL_UNTIL in
+  # RELEASES.json, so those two keep going out (no dmg) until 2026-12-20 (LEGACY_UNIVERSAL_UNTIL in
   # scripts/mac-sign.mjs); the app inside already updates into its own architecture's zip.
   mac:
     needs: decide

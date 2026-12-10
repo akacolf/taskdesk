@@ -175,7 +175,7 @@ everything else. `.github/workflows/desktop-release.yml` publishes `desktop-v<ma
 "Taskdesk desktop <package.json version> (build <run number>)" (above, "Version names"), whenever the app changed on `master` (electron/, the icons, the build and packaging scripts, the Electron version, the
 service the Mac and Linux apps carry), never marked "Latest" (that stays the service's `vX.Y.Z`). One release carries
 every platform: the macOS `Taskdesk-arm64.dmg` and `Taskdesk-x64.dmg` with each one's zip and feed (`Taskdesk-darwin-<arch>.zip`,
-`RELEASES-darwin-<arch>.json`), and until 2027-03-09 the bridge `Taskdesk-darwin-universal.zip` + `RELEASES.json` (below); the Windows
+`RELEASES-darwin-<arch>.json`), and until 2026-12-20 the bridge `Taskdesk-darwin-universal.zip` + `RELEASES.json` (below); the Windows
 installer, zip, RELEASES and .nupkg; the Linux AppImages (x86_64, aarch64), .deb and .rpm (amd64/x86_64,
 arm64/aarch64); and `SHA256SUMS` of every file. A draft is filled first and published only when every file is there.
 After publishing, the previous release, installed from GitHub, updates itself to the new one on Windows and as an
@@ -296,7 +296,7 @@ Node twice. Each architecture now has its own dmg (about 220 MB, installed about
 website and README link both (Apple silicon, Intel). The app picks its feed by `process.arch` (`macAssets` in
 `electron/updater.cjs`). **The bridge:** apps installed from the earlier universal releases look for exactly
 `Taskdesk-darwin-universal.zip` and `RELEASES.json` in the newest release and would never update without them, so
-`desktop-release.yml` keeps building a universal app (zip and feed only, no dmg) until **2027-03-09**
+`desktop-release.yml` keeps building a universal app (zip and feed only, no dmg) until **2026-12-20**
 (`LEGACY_UNIVERSAL_UNTIL` in `scripts/mac-sign.mjs`, tested). That app already updates into its own architecture's
 zip. On that date delete the `universal` entry of the workflow's matrix, its two names in the publish step and
 `MAC_ZIP`/`MAC_FEED` in `electron/updater.cjs`. The old fixed link `Taskdesk.dmg` keeps working until

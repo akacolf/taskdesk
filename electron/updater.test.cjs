@@ -228,7 +228,7 @@ test('pickMacRelease: the newest release with this architecture\'s Mac zip and f
   assert.equal(pickMacRelease(null, '0.0.1'), null);
 });
 
-test('the universal bridge: the names apps of the earlier universal releases look for stay in the signing script until 2027-03-09', () => {
+test('the universal bridge: the names apps of the earlier universal releases look for stay in the signing script until 2026-12-20', () => {
   const { MAC_ZIP, MAC_FEED } = require('./updater.cjs');
   assert.equal(MAC_ZIP, 'Taskdesk-darwin-universal.zip');
   assert.equal(MAC_FEED, 'RELEASES.json');
