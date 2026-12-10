@@ -1,0 +1,2 @@
+/* Settings › Webhooks: white label on the solid destructive Revoke button across light and dark modes. */
+.wh-revoke.btn.danger.solid { color: #fff; } /* design-lint: allow white text on solid danger surface */
