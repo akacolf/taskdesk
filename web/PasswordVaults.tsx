@@ -6,7 +6,7 @@
 // / search the open vault, Esc closes the open item.
 import { keyAway } from "./surface.tsx";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { api, type PwItem, type PwLevel, type PwPage, type PwPreview, type PwSecrets } from "./api.ts";
+import { api, type PwItem, type PwLevel, type PwPage, type PwPreview, type PwSecrets, type PwSplitSuggestion } from "./api.ts";
 import { SetGroup, SetRow } from "./Settings.tsx";
 import { Select, Notice, Segmented, Badge, Button, Kbd, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -301,13 +301,25 @@ type Vault = Extract<PwPage, { available: true }>["vaults"][number];
 function VaultView({ vault, all, flash, reload, onGone, phone }: { vault: Vault; all: Vault[]; flash: (t: string) => void; reload: () => void; onGone: () => void; phone: boolean }) {
   const tr = useT();
   const [items, setItems] = useState<PwItem[] | null>(null);
+  const [suggestions, setSuggestions] = useState<PwSplitSuggestion[]>([]);
+  const [splitting, setSplitting] = useState(false);
   const [q, setQ] = useState("");
   const [edit, setEdit] = useState<PwItem | "new" | null>(null);
   const [archive, setArchive] = useState(false);
   const [drop, setDrop] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const search = useRef<HTMLInputElement | null>(null);
-  const load = useCallback(() => void api.passwordItems(vault.slug).then((r) => setItems(r.items)).catch((e) => flash((e as Error).message)), [vault.slug, flash]);
+  const load = useCallback(
+    () =>
+      void api
+        .passwordItems(vault.slug)
+        .then((r) => {
+          setItems(r.items);
+          setSuggestions(r.suggestions ?? []);
+        })
+        .catch((e) => flash((e as Error).message)),
+    [vault.slug, flash],
+  );
   useEffect(load, [load]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -347,6 +359,29 @@ function VaultView({ vault, all, flash, reload, onGone, phone }: { vault: Vault;
         </Button>
       </div>
       {renaming && <RenameVault vault={vault} onDone={(done) => (setRenaming(false), done && (flash(done), reload()))} />}
+      {vault.level === "free" && suggestions.length > 0 && !splitting && (
+        <div className="pw-actions">
+          <span className="small muted">{tr("{n} items look like banking, shopping or cards.", { n: suggestions.length })}</span>
+          <span className="mrow-fill" />
+          <button type="button" className="btn sm" onClick={() => setSplitting(true)}>
+            {tr("Move to a protected vault…")}
+          </button>
+        </div>
+      )}
+      {splitting && suggestions.length > 0 && (
+        <GuidedSplit
+          fromSlug={vault.slug}
+          fromName={vault.name}
+          suggestions={suggestions}
+          vaults={all}
+          phone={phone}
+          flash={flash}
+          onDone={(moved) => {
+            setSplitting(false);
+            if (moved) after();
+          }}
+        />
+      )}
       <div className="pw-actions">
         <Input ref={search} className="plain" placeholder={tr("Search title, site, username · /")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={tr("Search")} />
         <Button size="sm" onClick={() => setEdit("new")} tip={tr("Add a login, card or note")}>
@@ -619,6 +654,7 @@ function ImportFile({ page, onClose, flash, reload }: { page: Extract<PwPage, { 
   const [reading, setReading] = useState(false);
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState("");
+  const [split, setSplit] = useState<{ slug: string; name: string; suggestions: PwSplitSuggestion[] } | null>(null);
   const last = (() => {
     try {
       return localStorage.getItem(LAST_APP);
@@ -668,7 +704,12 @@ function ImportFile({ page, onClose, flash, reload }: { page: Extract<PwPage, { 
         flash(tr(r.skipped ? "Imported: {added} new, {updated} updated, {skipped} skipped (nothing to keep). Delete the export file now: it holds every password in the clear." : "Imported: {added} new, {updated} updated. Delete the export file now: it holds every password in the clear.", { added: r.added, updated: r.updated, skipped: r.skipped }));
         setFile(null);
         reload();
-        onClose();
+        const dest = page.vaults.find((v) => v.slug === target);
+        if (dest?.level === "free" && r.suggestions && r.suggestions.length > 0) {
+          setSplit({ slug: dest.slug, name: dest.name, suggestions: r.suggestions });
+        } else {
+          onClose();
+        }
       })
       .catch((e) => setError((e as Error).message))
       .finally(() => setBusy(false));
@@ -689,6 +730,23 @@ function ImportFile({ page, onClose, flash, reload }: { page: Extract<PwPage, { 
     }
   };
   const other = app && preview && !app.formats.includes(preview.format) && app.id !== "other";
+
+  if (split) {
+    return (
+      <GuidedSplit
+        fromSlug={split.slug}
+        fromName={split.name}
+        suggestions={split.suggestions}
+        vaults={page.vaults}
+        phone={page.phone || !!page.computer}
+        flash={flash}
+        onDone={(moved) => {
+          if (moved) reload();
+          onClose();
+        }}
+      />
+    );
+  }
 
   if (!app)
     return (
@@ -779,6 +837,148 @@ function ImportFile({ page, onClose, flash, reload }: { page: Extract<PwPage, { 
         <Button busy={busy} variant="primary" size="sm" disabled={!preview || busy} onClick={run} tip="Enter">
           {busy ? tr("Importing…") : preview ? tr("Import {n}", { n: preview.logins + preview.cards + preview.notes }) : tr("Import")}
         </Button>
+      </div>
+    </div>
+  );
+}
+
+const SPLIT_CAT: Record<PwSplitSuggestion["category"], string> = {
+  // i18n-ignore: translated at render
+  card: "Card",
+  // i18n-ignore: translated at render
+  banking: "Banking",
+  // i18n-ignore: translated at render
+  shopping: "Shopping",
+};
+
+/** Guided split (#927): after an import into a free vault (or from that vault), suggest cards, banking, and shopping
+ *  logins and let the person move the selected ones into a protected vault in one confirmed step. */
+function GuidedSplit({
+  fromSlug,
+  fromName,
+  suggestions,
+  vaults,
+  phone,
+  onDone,
+  flash,
+}: {
+  fromSlug: string;
+  fromName: string;
+  suggestions: PwSplitSuggestion[];
+  vaults: Vault[];
+  phone: boolean;
+  onDone: (moved: boolean) => void;
+  flash: (t: string) => void;
+}) {
+  const tr = useT();
+  const protectedVaults = vaults.filter((v) => v.level !== "free" && v.slug !== fromSlug);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(suggestions.map((s) => s.id)));
+  const [dest, setDest] = useState<string>(protectedVaults[0]?.slug ?? "__new__");
+  const [newName, setNewName] = useState(() => tr("Protected"));
+  const [newLevel, setNewLevel] = useState<"approval" | "never">("approval");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const toggle = (id: string) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const creating = dest === "__new__";
+  const canMove = picked.size > 0 && !busy && (!creating || (phone && newName.trim().length > 0));
+
+  const move = () => {
+    if (!canMove) return;
+    setBusy(true);
+    setError("");
+    const target = creating ? { newVault: { name: newName.trim(), level: newLevel } } : { to: dest };
+    api
+      .passwordMoveMany(fromSlug, [...picked], target)
+      .then((r) => {
+        const name = r.vault?.name ?? protectedVaults.find((v) => v.slug === r.to)?.name ?? r.to;
+        flash(tr("Moved {n} items to {name}.", { n: r.moved, name }));
+        onDone(true);
+      })
+      .catch((e) => setError((e as Error).message))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div
+      className="pw-form pw-import"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onDone(false);
+        }
+      }}
+    >
+      <div className="pw-import-head">
+        <span className="set-label">{tr("Protect banking, shopping and cards?")}</span>
+        <span className="mrow-fill" />
+        <button type="button" className="btn sm ghost" onClick={() => setPicked(new Set(suggestions.map((s) => s.id)))}>
+          {tr("Select all")}
+        </button>
+        <button type="button" className="btn sm ghost" onClick={() => setPicked(new Set())}>
+          {tr("Select none")}
+        </button>
+      </div>
+      <div className="small muted">
+        {tr("These {n} items are in {vault} (agents fill without asking). Uncheck any you want to keep there, then move the rest in one step.", { n: suggestions.length, vault: fromName })}
+      </div>
+      <div className="pw-split-list" role="list">
+        {suggestions.map((s) => (
+          <label key={s.id} className="pw-split-row" role="listitem">
+            <input type="checkbox" checked={picked.has(s.id)} onChange={() => toggle(s.id)} />
+            <span className="pw-split-title">{s.title}</span>
+            <span className="pw-split-host muted">{s.host ?? ""}</span>
+            <Badge tone="outline">{tr(SPLIT_CAT[s.category])}</Badge>
+          </label>
+        ))}
+      </div>
+      <div className="pw-actions">
+        <span className="small">{tr("Move into")}</span>
+        <Select
+          value={dest}
+          onChange={setDest}
+          ariaLabel={tr("Protected vault")}
+          options={[
+            ...protectedVaults.map((v) => ({ value: v.slug, label: `${v.name} (${tr(LEVEL[v.level].label)})` })),
+            { value: "__new__", label: tr("New protected vault…") },
+          ]}
+        />
+        {creating && (
+          <>
+            <input className="plain" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={tr("Vault name")} aria-label={tr("Vault name")} />
+            <Segmented
+              label={tr("Level")}
+              value={newLevel}
+              onChange={(v) => setNewLevel(v as "approval" | "never")}
+              options={[
+                { value: "approval", label: tr(LEVEL.approval.label), disabled: !phone, tip: tr(LEVEL.approval.tip) },
+                { value: "never", label: tr(LEVEL.never.label), disabled: !phone, tip: tr(LEVEL.never.tip) },
+              ]}
+            />
+          </>
+        )}
+      </div>
+      {creating && !phone && (
+        <div className="muted small">
+          {tr("“Asks you” and “Never for agents” need a device that holds their key: set up this computer above, or the phone app (Settings › Protected).")}
+        </div>
+      )}
+      {error && <Notice tone="danger" inline>{error}</Notice>}
+      <div className="pw-actions">
+        <span className="mrow-fill" />
+        <button type="button" className="btn sm ghost" onClick={() => onDone(false)} data-tip="Esc">
+          {tr("Keep all here")}
+        </button>
+        <button type="button" className="btn sm primary" disabled={!canMove} onClick={move}>
+          {busy ? tr("Moving…") : tr("Move {n} items", { n: picked.size })}
+        </button>
       </div>
     </div>
   );

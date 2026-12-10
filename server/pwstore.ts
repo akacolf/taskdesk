@@ -36,6 +36,7 @@ import { type CardMeta, type CardSecrets, type ItemMeta, type ItemSecrets, hostO
 import { byName, macKeyOf, phoneKeyOf, putVault, setPhoneRelease, removeVault as removeLoginVault, renameVault as renameLoginVault, setIndex, tokenHashOf, vaultsOf as loginVaultsOf } from './sitelogins.ts';
 import { readLoginToken as readVaultToken } from './tokenstore.ts';
 import type { ImportedItem } from './pwimport.ts';
+import { suggestProtected, type SplitSuggestion } from './pwsplit.ts';
 
 export type Level = 'free' | 'approval' | 'never';
 export const LEVELS: Level[] = ['free', 'approval', 'never'];
@@ -514,6 +515,68 @@ export function moveItem(person: string, from: unknown, id: unknown, to: unknown
   const made = putItem(person, dst.slug, { kind: it.kind, title: it.title, urls: it.urls, folder: it.folder ?? '', ...s, card: s.card ?? undefined, passkey: s.passkey ?? undefined });
   if (!copy) deleteItem(person, src.slug, it.id);
   return made;
+}
+
+/** Moves many items out of a free vault into another vault in one write per vault (guided split after import, #927).
+ *  Unlike single-item delete, moved items are removed from the free vault rather than archived there, so the server no
+ *  longer holds a server-readable copy of items the person chose to protect. Writes destination first. */
+export function moveItems(person: string, from: unknown, ids: unknown, to: unknown): { moved: number; missing: number } {
+  const src = mustRead(person, from);
+  const dst = mustRead(person, to);
+  if (src.slug === dst.slug) throw new Error('That is the same vault.');
+  if (!Array.isArray(ids) || ids.length === 0) throw new Error('Pick at least one item to move.');
+  const unique = [...new Set(ids.filter((x): x is string => typeof x === 'string' && x.length > 0))].slice(0, 5000);
+  if (unique.length === 0) throw new Error('Pick at least one item to move.');
+  const priv = privOf(person, src);
+  const movedIds = new Set<string>();
+  let missing = 0;
+  const now = Date.now();
+  for (const id of unique) {
+    const it = src.items.find((i) => i.id === id && !i.archivedAt);
+    if (!it) {
+      missing++;
+      continue;
+    }
+    const s: Record<string, unknown> = {};
+    for (const f of FIELDS) {
+      const val = openField(person, src, priv, it, f);
+      if (val !== undefined) s[f] = f === 'card' || f === 'passkey' ? JSON.parse(val) : val;
+    }
+    applyItem(
+      person,
+      dst,
+      {
+        kind: it.kind,
+        title: it.title,
+        urls: it.urls,
+        folder: it.folder ?? '',
+        username: (s.username as string | undefined) ?? '',
+        password: (s.password as string | undefined) ?? '',
+        otp: (s.otp as string | undefined) ?? '',
+        notes: (s.notes as string | undefined) ?? '',
+        card: (s.card as Card | undefined) ?? null,
+        passkey: (s.passkey as Passkey | undefined) ?? null,
+      },
+      it.source,
+      now,
+    );
+    movedIds.add(it.id);
+  }
+  if (movedIds.size > 0) {
+    write(person, dst);
+    publishIndex(person, dst);
+    src.items = src.items.filter((i) => !movedIds.has(i.id));
+    write(person, src);
+    publishIndex(person, src);
+  }
+  return { moved: movedIds.size, missing };
+}
+
+/** Banking, shopping, and card items currently in a free vault that could be moved to a protected vault (#927). */
+export function splitSuggestionsOf(person: string, slug: unknown): SplitSuggestion[] {
+  const v = mustRead(person, slug);
+  if (v.level !== 'free') return [];
+  return suggestProtected(v.items.filter((i) => !i.archivedAt));
 }
 
 // ---------- vaults ----------

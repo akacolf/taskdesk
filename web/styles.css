@@ -2454,6 +2454,12 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .pw-drop.has { border-style: solid; }
 .pw-drop input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .pw-note { margin-bottom: 4px; color: var(--info); }
+.pw-split-list { max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.pw-split-row { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: var(--fs-sm); cursor: pointer; border-bottom: 1px solid var(--line); }
+.pw-split-row:last-child { border-bottom: 0; }
+.pw-split-row:hover { background: var(--surface-hover); }
+.pw-split-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pw-split-host { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* A Bot's work list (WorkList.tsx) */
 .work-item, .work-routine { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; padding: 7px 9px; margin-bottom: 5px; border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-card); }
