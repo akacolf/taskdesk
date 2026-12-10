@@ -193,7 +193,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
               >
                 {item.allowReply ? tr("Replies: on") : tr("Replies: off")}
               </Button>
-              <Button className="wh-revoke" variant="danger-solid" size="sm" disabled={revoking === item.id} onClick={() => void revoke(item)}>
+              <Button className="wh-revoke" variant="danger" size="sm" disabled={revoking === item.id} onClick={() => void revoke(item)}>
                 {revoking === item.id ? tr("Revoking…") : tr("Revoke")}
               </Button>
             </SetRow>
