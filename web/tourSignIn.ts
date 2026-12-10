@@ -37,6 +37,15 @@ export function tourSignIn(output: string, provider: BrowserProvider): (SignIn &
   };
 }
 
+/** Wait before showing the manual code field for Claude so automatic sign-in detection handles the normal path. */
+export const CLAUDE_CODE_FALLBACK_MS = 15_000;
+
+/** Milliseconds to wait before showing the manual code fallback (`null`: never show, `0`: show immediately). */
+export function pasteCodeDelayMs(provider: BrowserProvider, pasteCode: boolean): number | null {
+  if (!pasteCode) return null;
+  return provider === 'claude' ? CLAUDE_CODE_FALLBACK_MS : 0;
+}
+
 /** Open from the click in a web browser. Electron opens the actual provider URL in the user's browser instead. */
 export function reserveLoginTab(): Window | null {
   if (navigator.userAgent.includes('Electron')) return null;

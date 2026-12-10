@@ -233,3 +233,51 @@ console.log(JSON.stringify({ moved, again, provider: after.provider, model: afte
 `);
   assert.deepEqual(r, { moved: true, again: false, provider: 'openrouter', model: 'z-ai/glm-5.4' });
 });
+
+test('local mode: modelsReady detects Claude from `claude auth status` even without ~/.claude.json oauthAccount, and rejects stale config when loggedIn is false', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-fake-claude-'));
+  const stateFile = path.join(dir, 'state.json');
+  const fakeClaude = path.join(dir, 'claude');
+  fs.writeFileSync(
+    fakeClaude,
+    `#!${process.execPath}\n` +
+      `import fs from 'node:fs';\n` +
+      `if (process.argv[2] === 'auth' && process.argv[3] === 'status') {\n` +
+      `  process.stdout.write(fs.readFileSync(${JSON.stringify(stateFile)}, 'utf8'));\n` +
+      `}\n`,
+    { mode: 0o755 },
+  );
+  try {
+    // 1. No ~/.claude.json oauthAccount, but `claude auth status` reports loggedIn: true -> ready.
+    fs.writeFileSync(stateFile, JSON.stringify({ loggedIn: true }));
+    const loggedIn = run({ TASKDESK_MODE: 'mac', BIN: fakeClaude }, [], `
+      const m = await import('./modelready.ts');
+      console.log(JSON.stringify(await m.modelsReady(null, process.env.BIN)));
+    `);
+    assert.deepEqual(loggedIn, { ready: true, which: ['Claude'] });
+
+    // 2. Stale ~/.claude.json oauthAccount, but `claude auth status` reports loggedIn: false -> not ready.
+    fs.writeFileSync(stateFile, JSON.stringify({ loggedIn: false }));
+    const stale = run({ TASKDESK_MODE: 'mac', BIN: fakeClaude }, [], `
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      fs.writeFileSync(path.join(process.env.HOME, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'old@example.com' } }));
+      const m = await import('./modelready.ts');
+      console.log(JSON.stringify(await m.modelsReady(null, process.env.BIN)));
+    `);
+    assert.deepEqual(stale, { ready: false, which: [] });
+
+    // 3. Old CLI (unparseable auth status) falls back to claudeConfigured (~/.claude.json).
+    fs.writeFileSync(stateFile, 'not json');
+    const fallback = run({ TASKDESK_MODE: 'mac', BIN: fakeClaude }, [], `
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      fs.writeFileSync(path.join(process.env.HOME, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'ok@example.com' } }));
+      const m = await import('./modelready.ts');
+      console.log(JSON.stringify(await m.modelsReady(null, process.env.BIN)));
+    `);
+    assert.deepEqual(fallback, { ready: true, which: ['Claude'] });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

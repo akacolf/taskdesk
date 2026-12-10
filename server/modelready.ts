@@ -35,6 +35,8 @@ export function parseAuthStatus(out: string): boolean | null {
   }
 }
 
+const AUTH_CACHE_OK_MS = 10_000;
+const AUTH_CACHE_NO_MS = 2_500;
 let authCache: { bin: string; at: number; value: boolean | null } | null = null;
 let authGeneration = 0;
 
@@ -47,10 +49,12 @@ export function invalidateClaudeLogin() {
 /**
  * Does Claude Code's own login work right now (Mac mode)? An account name in ~/.claude.json stays after the token has
  * expired or was revoked, so "configured" is not enough: ask the CLI. Null when it cannot say (an old CLI, no answer):
- * the caller then goes by "configured". Cached for 10 s (the first-start screen asks every 3 s).
+ * the caller then goes by "configured". Positive answers stay cached for 10 s; negative ones for 2.5 s so the tour's
+ * 3 s poll notices a finished browser sign-in right away.
  */
 export function claudeLoginWorks(bin: string): Promise<boolean | null> {
-  if (authCache && authCache.bin === bin && Date.now() - authCache.at < 10_000) return Promise.resolve(authCache.value);
+  const ttl = authCache?.value === true ? AUTH_CACHE_OK_MS : AUTH_CACHE_NO_MS;
+  if (authCache && authCache.bin === bin && Date.now() - authCache.at < ttl) return Promise.resolve(authCache.value);
   const generation = authGeneration;
   return new Promise((resolve) =>
     execFile(bin, ['auth', 'status'], { timeout: 8000 }, (_e, stdout) => {
@@ -139,10 +143,14 @@ export async function modelsReady(person: string | null, claudeBin: string): Pro
       // Providers on the Claude Code engine need it (without it the loop-capable ones run on the loop engine instead).
       if (engineOf(p) === 'claude' && !installed) return null;
       if (p.kind === 'claude') {
-        if (!claudeConfigured(person)) return null;
-        // A name without a working login does not count (Mac mode; a server judges its tokens itself: rejected ones drop out).
-        if (!isServer() && (await claudeLoginWorks(claudeBin)) === false) return null;
-        return p.name;
+        // Server mode judges its tokens itself (rejected ones drop out).
+        if (isServer()) return claudeConfigured(person) ? p.name : null;
+        // Local mode: ask the CLI directly, so a finished browser sign-in is detected even before ~/.claude.json has
+        // oauthAccount (or with Console/SSO), and a stale oauthAccount without a working login does not count.
+        const works = await claudeLoginWorks(claudeBin);
+        if (works === true) return p.name;
+        if (works === false) return null;
+        return claudeConfigured(person) ? p.name : null;
       }
       const s = await providerStatus(p, person).catch(() => null);
       return s?.ready ? p.name : null;
