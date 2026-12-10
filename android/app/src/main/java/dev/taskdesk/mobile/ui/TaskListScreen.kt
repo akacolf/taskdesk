@@ -392,7 +392,7 @@ private fun TaskRowSkeleton(index: Int) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TaskRow(t: TaskItem, v: View, unread: Boolean = false, owner: dev.taskdesk.mobile.api.PersonItem? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+internal fun TaskRow(t: TaskItem, v: View, unread: Boolean = false, owner: dev.taskdesk.mobile.api.PersonItem? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     val p = LocalPalette.current
     val text = RowStatus.text(t, v)
     val since = if (t.busy) t.turnStartedAt else null

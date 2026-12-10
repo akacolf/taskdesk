@@ -88,8 +88,12 @@ class Store(app: Application) : AndroidViewModel(app) {
     /** A connector's sign-in page sent the browser back (taskdesk://logins): the Connectors page shows how it went. */
     val loginReturn = MutableStateFlow<LoginReturn?>(null)
     val providers = MutableStateFlow<List<ProviderUsage>>(emptyList())
-    /** What another app shared to Taskdesk (the share sheet): it starts a new task with it. */
+    /** What New task opens with: a share sent to New task ("Share to…"), or a new task that did not start. */
     val shared = MutableStateFlow<Shared?>(null)
+    /** What another app shared to Taskdesk (the share sheet), while "Share to…" (ui/SharePickerScreen.kt) asks where it goes. */
+    val sharePick = MutableStateFlow<Shared?>(null)
+    /** A share sent into one of my tasks: that task's chat puts it into its reply box (ChatScreen `sharedIn`). */
+    val sharedInto = MutableStateFlow<Pair<String, Shared>?>(null)
     /** Settings › Behavior: open the next task in Needs you after Archive or a reminder (this device, off by default). */
     val autoNext = MutableStateFlow(prefs.getBoolean("autoNext", false))
     /** Settings › Bug reports: the sent reports and whether Taskdesk offers reports on errors. */
@@ -608,8 +612,17 @@ class Store(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Another app shared text or files (the share sheet): a new task with them. */
-    fun share(s: Shared) { shared.value = s }
+    /** Another app shared text or files (the share sheet): "Share to…" asks for New task or one of my tasks. */
+    fun share(s: Shared) { sharePick.value = s }
+    /** "Share to…" picked New task. */
+    fun shareToNew() { val s = sharePick.value ?: return; sharePick.value = null; shared.value = s }
+    /** "Share to…" picked one of my tasks: its chat opens with the share in the reply box. */
+    fun shareInto(id: String) {
+        val s = sharePick.value ?: return
+        sharePick.value = null
+        sharedInto.value = id to s
+        open(id)
+    }
 
     data class Toast(val text: String, val undo: (() -> Unit)? = null, val next: String? = null, val at: Long = System.currentTimeMillis())
 

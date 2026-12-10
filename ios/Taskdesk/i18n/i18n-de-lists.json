@@ -14,7 +14,6 @@
  "Access": "Zugriff",
  "Active": "Aktiv",
  "Add": "Hinzufügen",
- "Added. Open Taskdesk to start the task.": "Hinzugefügt. Öffne Taskdesk, um die Aufgabe zu starten.",
  "Adding to Taskdesk…": "Wird zu Taskdesk hinzugefügt…",
  "Address, e.g. 100.64.0.1": "Adresse, z. B. 100.64.0.1",
  "After a decision": "Nach einer Entscheidung",
@@ -361,5 +360,12 @@
  "Created": "Erstellt",
  "Updated": "Geändert",
  "Group the to-dos": "To-dos gruppieren",
- "By priority": "Nach Priorität"
+ "By priority": "Nach Priorität",
+ "Starts a new task with what you shared": "Startet eine neue Aufgabe mit dem Geteilten",
+ "Add to a task": "Zu einer Aufgabe hinzufügen",
+ "No task matches “{query}”.": "Keine Aufgabe passt zu „{query}“.",
+ "Search tasks": "Aufgaben suchen",
+ "Share to…": "Teilen mit…",
+ "{count} files": "{count} Dateien",
+ "Added. Open Taskdesk to pick a task for it.": "Hinzugefügt. Öffne Taskdesk und wähle eine Aufgabe dafür."
 }

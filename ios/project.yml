@@ -218,6 +218,8 @@ targets:
         buildPhase: resources
       - path: ../web/care.cases.json  # Settings › Care's words, the same cases as web/care.test.ts
         buildPhase: resources
+      - path: ../web/sharetargets.cases.json  # "Share to…": the tasks it lists, the same cases as web/sharetargets.test.ts
+        buildPhase: resources
       - path: ../web/ui/parts.cases.json  # Notice, Chip, Dot and Progress, the same spec as web/ui/parts.test.ts
         buildPhase: resources
       - path: ../web/cardfold.cases.json  # the open card's fold, the same cases as web/dock.test.ts

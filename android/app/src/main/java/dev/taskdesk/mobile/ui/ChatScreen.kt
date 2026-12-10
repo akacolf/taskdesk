@@ -171,6 +171,9 @@ fun ChatScreen(
     wide: WideToggle? = null,
     /** Counts up when Ctrl+R asks for the reply box (a hardware keyboard, Wide.kt `Shortcuts`). */
     replyFocus: Int = 0,
+    /** Shared into this task from another app ("Share to…", SharePickerScreen.kt): its text and files go into the reply box. */
+    sharedIn: dev.taskdesk.mobile.Store.Shared? = null,
+    onSharedTaken: () -> Unit = {},
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val p = LocalPalette.current
@@ -194,6 +197,14 @@ fun ChatScreen(
     var picking by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
     var files by remember(task?.id) { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    // A share sent into this task: the files attached, the text in the box, ready for my message (like WhatsApp).
+    LaunchedEffect(task?.id, sharedIn) {
+        val s = sharedIn ?: return@LaunchedEffect
+        if (task == null) return@LaunchedEffect
+        if (s.text.isNotBlank()) draft = if (draft.isBlank()) s.text else draft.trimEnd() + "\n\n" + s.text
+        files = files + s.uris.filter { it !in files }
+        onSharedTaken()
+    }
     // Reply to one earlier message (web/quote.ts, like WhatsApp): the quote sits above the reply box until it is sent or
     // removed, and is kept per task like the draft.
     val savedQuote = remember(task?.id) { task?.let { Drafts.quote(ctx, it.id) } }

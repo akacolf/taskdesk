@@ -130,6 +130,8 @@ class MainActivity : ComponentActivity() {
                 val providers by store.providers.collectAsState()
                 val usageRefreshing by store.usageRefreshing.collectAsState()
                 val shared by store.shared.collectAsState()
+                val sharePick by store.sharePick.collectAsState()
+                val sharedInto by store.sharedInto.collectAsState()
                 val autoNext by store.autoNext.collectAsState()
                 val sub by subpage.collectAsState()
                 val bugSheet by store.bugSheet.collectAsState()
@@ -171,8 +173,9 @@ class MainActivity : ComponentActivity() {
                 var usageReport by rememberSaveable { mutableStateOf(false) }
                 var addAccount by rememberSaveable { mutableStateOf(false) }
                 var notifications by rememberSaveable { mutableStateOf(false) }
-                // Something shared from another app starts a new task with it.
+                // Something shared from another app: "Share to…" first (below), then New task opens with it when picked.
                 LaunchedEffect(shared) { if (shared != null && pairing != null) { store.loadNewTask(); newTask = true } }
+                LaunchedEffect(sharePick) { if (sharePick != null && pairing != null) store.setTab(Store.Tab.TASKS) }
                 // A new task that did not start (like the iPhone): its text and files go back into New task on a tap.
                 val notStarted by store.notStarted.collectAsState()
                 notStarted?.let { ns ->
@@ -311,6 +314,16 @@ class MainActivity : ComponentActivity() {
                             else if (sub == "connectors") dev.taskdesk.mobile.ui.ConnectorsScreen(Api(pairing!!), loginReturn, offline, onBroken = { store.brokenLogins.value = it }) { subpage.value = null }
                             else dev.taskdesk.mobile.ui.ProtectedScreen(store.vault) { subpage.value = null }
                         }
+                        // "Share to…": what another app shared, for New task or one of my tasks (like WhatsApp's chat picker).
+                        sharePick != null && pairing != null -> {
+                            BackHandler { store.sharePick.value = null }
+                            dev.taskdesk.mobile.ui.SharePickerScreen(
+                                sharePick!!, tasks, Viewer.of(me),
+                                onNewTask = { store.shareToNew() },
+                                onInto = { tid -> newTask = false; store.shareInto(tid) },
+                                onCancel = { store.sharePick.value = null },
+                            )
+                        }
                         // On a wide window the new task and the chat take the right column, beside the list (Tasks only).
                         newTask && (!frame || tab == Store.Tab.TASKS) -> {
                             val close = { newTask = false; store.shared.value = null }
@@ -330,6 +343,8 @@ class MainActivity : ComponentActivity() {
                             val chat: @Composable () -> Unit = {
                                 ChatScreen(
                                     tasks.firstOrNull { it.id == id }, events, sending, error,
+                                    sharedIn = sharedInto?.takeIf { it.first == id }?.second,
+                                    onSharedTaken = { store.sharedInto.value = null },
                                     cards = cardActions(id) { u -> liveUrl = u.orEmpty() },
                                     openBrowser = if (hasBrowser) ({ liveUrl = "" }) else null,
                                     openPreview = { pv -> preview = pv },

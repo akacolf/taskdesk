@@ -674,6 +674,19 @@ struct TaskDetailView: View {
         }
         .onChange(of: draft) { _, t in Drafts.set(taskId, t) }
         .onChange(of: quote) { _, q in QuoteDrafts.set(taskId, q) }
+        // Shared into this task ("Share to…", SharePicker.swift): the files attached, the text in the box, ready for my message.
+        .onChange(of: store.sharedInto, initial: true) { _, s in takeShared(s) }
+    }
+
+    private func takeShared(_ s: Store.SharedInto?) {
+        guard let s, s.task == taskId else { return }
+        store.sharedInto = nil
+        if !s.draft.text.isEmpty { draft = draft.isEmpty ? s.draft.text : draft + "\n\n" + s.draft.text }
+        if !s.draft.files.isEmpty {
+            files.addFiles(s.draft.files, api: store.api)
+            for f in s.draft.files { try? FileManager.default.removeItem(at: f) }
+        }
+        focused = true
     }
 
     // MARK: Reply to one message (Quote.swift)

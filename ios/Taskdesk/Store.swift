@@ -111,9 +111,19 @@ final class Store: ObservableObject {
     var newTaskDraft: String?
     /// That task's id: sent again with the same text, it keeps the id, so the server never starts it twice.
     var newTaskDraftId: String?
-    /// What another app shared (the share sheet, ShareInbox.swift): New task opens with its text and files.
+    /// What another app shared (the share sheet, ShareInbox.swift): "Share to…" (SharePicker.swift) opens with it, and
+    /// New task or the picked task's chat takes its text and files.
     @Published var shared: SharedDraft?
     struct SharedDraft: Equatable { var text: String; var files: [URL] }
+    /// A share the person sent into one of their tasks: that task's chat puts it into its reply box (TaskDetailView).
+    @Published var sharedInto: SharedInto?
+    struct SharedInto: Equatable { var task: String; var draft: SharedDraft }
+
+    /// A share the person did not use (Cancel in "Share to…"): its copied files go.
+    func dropShared() {
+        for f in shared?.files ?? [] { try? FileManager.default.removeItem(at: f) }
+        shared = nil
+    }
 
     /// Takes a share the share extension left (taskdesk://share?id=…, or any waiting one when the app comes to the front).
     func takeShared(id: String? = nil) {

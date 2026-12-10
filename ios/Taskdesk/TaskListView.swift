@@ -27,6 +27,10 @@ struct TaskListView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var section: Section4 = .input
     @State private var showNew = false
+    /// "Share to…" (SharePicker.swift): something another app shared, for New task or one of my tasks.
+    @State private var showShare = false
+    /// What "Share to…" picked, done once its sheet is gone (New task is a sheet of its own).
+    @State private var afterShare: (() -> Void)?
     @State private var showSettings = false
     @State private var showLogins = false
     @State private var showVault = false
@@ -159,12 +163,34 @@ struct TaskListView: View {
             if new == nil { columns = .all } else if old == nil && chatFullscreen { columns = .detailOnly }
         }
         .sheet(isPresented: $showNew) { NewTaskView { id in open(id) } }
-        // Text, links or files shared from another app (TaskdeskShare): New task with them, as on Android.
+        // Text, links or files shared from another app (TaskdeskShare): "Share to…" picks New task or one of my tasks,
+        // like WhatsApp's chat picker (as on Android). A share while New task is open goes into it (NewTaskView).
         .onChange(of: store.shared, initial: true) { _, s in
-            guard s != nil, !showNew else { return }
+            guard s != nil, !showNew, !showShare else { return }
             showSettings = false; showLogins = false; showVault = false; showMac = false
             tab = .tasks
-            showNew = true
+            showShare = true
+        }
+        .sheet(isPresented: $showShare, onDismiss: {
+            let then = afterShare
+            afterShare = nil
+            if let then { then() } else if store.shared != nil { store.dropShared() }
+        }) {
+            if let s = store.shared {
+                SharePicker(share: s, newTask: {
+                    afterShare = { showNew = true }
+                    showShare = false
+                }, into: { id in
+                    store.sharedInto = Store.SharedInto(task: id, draft: s)
+                    store.shared = nil
+                    afterShare = {
+                        section = chipOf(store.task(id)?.view ?? .input)
+                        open(id)
+                    }
+                    showShare = false
+                }, cancel: { showShare = false })
+                .environmentObject(store)
+            }
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .fullScreenCover(isPresented: $showQuickLink) { if let u = QuickLink.url(quickLink) { SafariView(url: u).ignoresSafeArea() } }

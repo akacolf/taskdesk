@@ -2,7 +2,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// The share sheet's Taskdesk: takes the shared text, links and files, leaves them in the App Group (ShareInbox.swift)
-/// and opens the app on New task with them (taskdesk://share?id=…). When the system does not let it open the app, the
+/// and opens the app on "Share to…" with them (taskdesk://share?id=…: New task or one of my tasks, SharePicker.swift). When the system does not let it open the app, the
 /// app takes the share the next time it comes to the front.
 final class ShareViewController: UIViewController {
     private let label = UILabel()
@@ -65,7 +65,7 @@ final class ShareViewController: UIViewController {
         if open(URL(string: "taskdesk://share?id=\(id)")!) {
             extensionContext?.completeRequest(returningItems: nil)
         } else {
-            finish(tr("Added. Open Taskdesk to start the task."))
+            finish(tr("Added. Open Taskdesk to pick a task for it."))
         }
     }
 
