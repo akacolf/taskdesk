@@ -84,6 +84,14 @@ export const ACTIVE_MS = 8_000;
 export const RESUME_MS = 3_000;
 /** A message for a frozen tab (tabfreeze.ts) waits at most this long for the tab to be active again, then goes anyway. */
 export const THAW_MS = 5_000;
+/**
+ * Calls Chrome answers at once on a frozen page (each tested on one): what an agent's client (chrome-devtools-mcp,
+ * Puppeteer) and Taskdesk's watchers send to every tab when they attach. They neither thaw a tab nor count as its use,
+ * so a new agent session does not wake every tab. Everything else thaws (also CSS.enable and screenshots, which hang
+ * on a frozen page, and DOM reads, whose layout would be stale).
+ */
+export const NO_THAW =
+  /^((Page|Runtime|Network|Log|Performance|Accessibility|DOM|Audits|Fetch|Debugger|Security|Inspector|ServiceWorker)\.(enable|disable)|Page\.(getFrameTree|getResourceTree|getNavigationHistory|setLifecycleEventsEnabled|addScriptToEvaluateOnNewDocument|createIsolatedWorld|setInterceptFileChooserDialog|setBypassCSP)|Runtime\.(runIfWaitingForDebugger|addBinding)|Network\.(setCacheDisabled|setExtraHTTPHeaders|setUserAgentOverride)|Emulation\.(setUserAgentOverride|setFocusEmulationEnabled)|Target\.(setAutoAttach|getTargetInfo|attachToTarget|detachFromTarget))$/;
 
 export class MuxClient extends EventEmitter {
   browserSession = '';
@@ -422,9 +430,9 @@ export class CdpMux extends EventEmitter {
     let sessionId = m.sessionId;
     if (!sessionId) sessionId = c.browserSession;
     else if (sessionId !== c.browserSession && !c.sessions.has(sessionId)) return answer('Session not found');
-    // A frozen tab is made active before the message reaches it (tabfreeze.ts); the client's later messages keep
-    // their order behind it.
-    const tab = c.exempt ? undefined : this.tabOf(sessionId === c.browserSession ? undefined : sessionId, m.params);
+    // A frozen tab is made active before a message that needs it running reaches it (tabfreeze.ts); the client's later
+    // messages keep their order behind it.
+    const tab = c.exempt || NO_THAW.test(m.method) ? undefined : this.tabOf(sessionId === c.browserSession ? undefined : sessionId, m.params);
     if (tab) this.lastUse.set(tab, Date.now());
     const thaw = tab ? this.thaw(tab) : null;
     if (c.kind === 'agent') {

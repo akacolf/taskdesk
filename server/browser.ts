@@ -2432,7 +2432,7 @@ function sweepAllSoon(ms = 3_000) {
   sweepSoon.unref();
 }
 
-/** Tabs with a download running, per profile (never frozen). */
+/** Frames (a tab's main frame id is the tab's id) with a download running, per profile: their tabs are never frozen. */
 const downloading = new Map<string, string[]>();
 /** The idle-tab freezer per profile (tabfreeze.ts). */
 const freezers = new Map<string, TabFreezer>();
@@ -2664,7 +2664,7 @@ export async function startBrowsers() {
       freezers.delete(name);
       const idle = freezeIdleMs();
       if (idle > 0) {
-        const freezer = new TabFreezer({ mux: m, idleMs: idle, keep: () => freezeKeep(name, p.view), onLog: (l) => console.log(`[browser ${name}] ${l}`) });
+        const freezer = new TabFreezer({ mux: m, idleMs: idle, keep: () => freezeKeep(name, p.view), busyFrames: () => downloading.get(name) ?? [], onLog: (l) => console.log(`[browser ${name}] ${l}`) });
         freezers.set(name, freezer);
         void freezer.start().catch((e) => console.error(`[browser ${name}] freezing idle tabs: ${(e as Error).message}`));
       }

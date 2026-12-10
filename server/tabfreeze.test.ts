@@ -1,38 +1,43 @@
 // Freezing idle tabs (tabfreeze.ts) and the mux's thaw before any message reaches a frozen tab (cdpmux.ts): the rules,
-// the mux with a fake Chrome, and a real Chrome (skipped when none is installed).
+// the mux with a fake Chrome, and a real Chrome in a window on Xvfb, as the server browser runs (skipped without
+// Chrome or Xvfb).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import type { CdpMux as CdpMuxT } from './cdpmux.ts';
+import type { CdpCaller, CdpMux as CdpMuxT } from './cdpmux.ts';
 import type { ServerBrowser as ServerBrowserT } from './browser.ts';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'td-tabfreeze-test-'));
 process.env.TASKDESK_DATA = path.join(TMP, 'data');
-const { CdpMux } = await import('./cdpmux.ts');
+const { CdpMux, NO_THAW } = await import('./cdpmux.ts');
 const { ServerBrowser, findChrome } = await import('./browser.ts');
 const { TabFreezer, freezeIdleMs, tabsToFreeze } = await import('./tabfreeze.ts');
 
 const BIN = findChrome();
-const skip = BIN ? false : 'no Chrome or Chromium on this machine';
+const have = (b: string) => (process.env.PATH ?? '').split(':').some((d) => d && fs.existsSync(path.join(d, b)));
+const skip = !BIN ? 'no Chrome or Chromium on this machine' : !have('Xvfb') ? 'no Xvfb on this machine' : false;
 let browser: ServerBrowserT | null = null;
+let xvfb: ChildProcess | null = null;
 
-// A page that counts while it runs (a frozen page stops counting).
-const PAGE = `<!doctype html><title>count</title><script>window.n = 0; setInterval(() => n++, 20);</script>`;
-const site = http.createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE));
+// A page that counts while it runs (a frozen page stops counting) and counts its animation frames (only a visible,
+// running page gets them). /frame has a same-site iframe.
+const PAGE = `<!doctype html><title>count</title><script>window.n = 0; setInterval(() => n++, 20); window.raf = 0; (function f() { raf++; requestAnimationFrame(f); })();</script>`;
+const site = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(req.url?.startsWith('/frame') ? `${PAGE}<iframe src="/inner"></iframe>` : PAGE));
 
 after(async () => {
   await browser?.stop();
+  xvfb?.kill('SIGKILL');
   site.closeAllConnections();
   site.close();
   fs.rmSync(TMP, { recursive: true, force: true });
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 test('freeze after: 5 minutes by default, 0 or off never, minutes as given', () => {
   assert.equal(freezeIdleMs({}), 5 * 60_000);
   assert.equal(freezeIdleMs({ TASKDESK_TAB_FREEZE_MIN: 'off' }), 0);
@@ -108,17 +113,78 @@ test('the mux: a message for a frozen tab waits for the thaw, the order stays, o
   assert.equal(sent().at(-1), `Target.activateTarget@${agent.browserSession}`);
 });
 
-test('real Chrome: an idle tab is frozen; an agent call to it thaws it first and succeeds; the live view thaws it; the watched tab stays', { skip }, async () => {
+
+test("the mux: an agent's setup on attach (Page.enable, getFrameTree, ...) neither waits for nor thaws a frozen tab", async () => {
+  const chrome = new FakeChrome();
+  const mux = new CdpMux(chrome);
+  const agent = await mux.addClient('agent', () => {});
+  agent.send(JSON.stringify({ id: 100, method: 'Target.attachToTarget', params: { targetId: 'tab-a', flatten: true } }));
+  await sleep(20);
+  let thawed = 0;
+  mux.markFrozen('tab-a', async () => void thawed++);
+  const used = mux.lastUse.get('tab-a');
+  for (const [i, method] of ['Page.enable', 'Page.getFrameTree', 'Runtime.enable', 'Network.enable', 'Target.setAutoAttach', 'Runtime.runIfWaitingForDebugger', 'Page.addScriptToEvaluateOnNewDocument'].entries())
+    agent.send(JSON.stringify({ id: i + 1, method, params: {}, sessionId: 's-tab-a' }));
+  await sleep(20);
+  assert.equal(thawed, 0);
+  assert.ok(mux.isFrozen('tab-a'));
+  assert.equal(mux.lastUse.get('tab-a'), used, 'setup is not use');
+  for (const m of ['Runtime.evaluate', 'Input.dispatchMouseEvent', 'Page.navigate', 'Page.captureScreenshot', 'CSS.enable', 'DOM.getDocument', 'Target.activateTarget', 'Target.closeTarget']) assert.equal(NO_THAW.test(m), false, m);
+  agent.send(JSON.stringify({ id: 50, method: 'Runtime.evaluate', params: {}, sessionId: 's-tab-a' }));
+  await sleep(20);
+  assert.equal(thawed, 1);
+});
+
+/** A windowed Chrome on its own Xvfb display (the server browser's way: a real window, background throttling off). */
+async function windowed(): Promise<CdpMuxT> {
+  if (browser?.mux && !browser.mux.dead) return browser.mux;
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
-  const url = `http://127.0.0.1:${(site.address() as { port: number }).port}/`;
-  browser = new ServerBrowser({ name: 'default', bin: BIN!, dir: path.join(TMP, 'profile'), sandbox: process.env.CI ? false : undefined,
-    // Background tabs unthrottled, as in the server browser's window (browser.ts args()).
-    extraArgs: ['--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] });
-  const mux = (await browser.start()) as CdpMuxT;
+  // Xvfb picks a free display itself (-displayfd): never one another test or service uses.
+  xvfb = spawn('Xvfb', ['-displayfd', '3', '-screen', '0', '1280x800x24', '-nolisten', 'tcp'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
+  const display = await new Promise<string>((resolve, reject) => {
+    let buf = '';
+    (xvfb!.stdio[3] as NodeJS.ReadableStream).on('data', (d: Buffer) => {
+      buf += d.toString();
+      const n = /(\d+)\s*$/.exec(buf.trim());
+      if (buf.includes('\n') && n) resolve(`:${n[1]}`);
+    });
+    setTimeout(() => reject(new Error('Xvfb did not start')), 10_000);
+  });
+  browser = new ServerBrowser({ name: 'default', bin: BIN!, dir: path.join(TMP, 'profile'), sandbox: process.env.CI ? false : undefined, headless: false, display });
+  const mux = await browser.start();
   assert.ok(mux, `Chrome did not start: ${browser.error}`);
+  return mux;
+}
+const url = () => `http://127.0.0.1:${(site.address() as { port: number }).port}/`;
+
+/** An observer that does not thaw (like the freezer): reads a value of a tab's page. */
+async function observer(mux: CdpMuxT) {
+  const obs = await mux.caller('internal');
+  obs.client.exempt = true;
+  const read = async (t: string, expr: string) => {
+    const { sessionId } = await obs.cdp.call<{ sessionId: string }>('Target.attachToTarget', { targetId: t, flatten: true });
+    try {
+      return (await obs.cdp.call<{ result: { value: any } }>('Runtime.evaluate', { expression: expr, returnByValue: true }, sessionId)).result.value;
+    } finally {
+      void obs.cdp.call('Target.detachFromTarget', { sessionId }).catch(() => {});
+    }
+  };
+  /** The value grows over `ms` (the page runs). */
+  const grows = async (t: string, expr: string, ms = 400) => {
+    const a = await read(t, expr);
+    await sleep(ms);
+    return (await read(t, expr)) > a;
+  };
+  return { read, grows, close: () => obs.client.close() };
+}
+
+const newTab = async (cdp: CdpCaller, path: string, background = true) => (await cdp.call<{ targetId: string }>('Target.createTarget', { url: `${url()}${path}`, background })).targetId;
+
+test('real Chrome: an idle tab is frozen; an agent call to it thaws it first and succeeds; the live view thaws it; the watched tab stays', { skip }, async () => {
+  const mux = await windowed();
   const agent = await mux.caller('agent');
-  const a = (await agent.cdp.call<{ targetId: string }>('Target.createTarget', { url: `${url}a`, background: true })).targetId;
-  const b = (await agent.cdp.call<{ targetId: string }>('Target.createTarget', { url: `${url}b`, background: true })).targetId;
+  const a = await newTab(agent.cdp, 'a');
+  const b = await newTab(agent.cdp, 'b');
   const sa = (await agent.cdp.call<{ sessionId: string }>('Target.attachToTarget', { targetId: a, flatten: true })).sessionId;
   await sleep(500);
 
@@ -127,45 +193,40 @@ test('real Chrome: an idle tab is frozen; an agent call to it thaws it first and
   // Tabs open at the start may be frozen from an earlier run: they count as frozen until used or frozen again.
   assert.ok(mux.isFrozen(a));
   await sleep(400);
-  assert.equal(await freezer.tick(), 1, 'only the idle tab, not the watched one');
+  assert.equal(await freezer.tick(), 1, 'only the idle tab, not the watched one (nor the front one)');
   assert.ok(mux.isFrozen(a));
+  const obs = await observer(mux);
+  assert.equal(await obs.grows(a, 'n'), false, 'frozen: the page stops counting');
+  assert.ok(await obs.grows(b, 'n'));
 
-  // An exempt observer (like the freezer) sees the frozen page without thawing it: it does not count.
-  const obs = await mux.caller('internal');
-  obs.client.exempt = true;
-  const count = async (t: string) => {
-    const { sessionId } = await obs.cdp.call<{ sessionId: string }>('Target.attachToTarget', { targetId: t, flatten: true });
-    try {
-      return (await obs.cdp.call<{ result: { value: number } }>('Runtime.evaluate', { expression: 'n', returnByValue: true }, sessionId)).result.value;
-    } finally {
-      void obs.cdp.call('Target.detachFromTarget', { sessionId }).catch(() => {});
-    }
-  };
-  const c1 = await count(a);
-  await sleep(300);
-  assert.equal(await count(a), c1, 'frozen: the page stops counting');
-  assert.ok((await count(b)) > 0);
+  // An agent's setup on attach is answered on the frozen page and leaves it frozen.
+  await agent.cdp.call('Page.enable', {}, sa, 3_000);
+  await agent.cdp.call('Page.getFrameTree', {}, sa, 3_000);
+  assert.ok(mux.isFrozen(a));
+  assert.equal(await obs.grows(a, 'n'), false);
 
   // The agent's call needs a running timer: on a frozen page it would never end. It thaws first and succeeds.
   const r = await agent.cdp.call<{ result: { value: number } }>('Runtime.evaluate', { expression: 'new Promise((r) => setTimeout(() => r(n), 50))', awaitPromise: true, returnByValue: true }, sa, 5_000);
-  assert.ok(r.result.value >= c1);
+  assert.ok(r.result.value >= 0);
   assert.equal(mux.isFrozen(a), false);
-  const c2 = await count(a);
-  await sleep(300);
-  assert.ok((await count(a)) > c2, 'active again: it counts');
+  assert.ok(await obs.grows(a, 'n'), 'active again: it counts');
 
-  // Frozen again after the idle time; a live view attaching to it thaws it.
+  // Frozen again after the idle time; a live view attaching to it and showing it thaws it: it is visible and draws.
   await sleep(400);
   assert.equal(await freezer.tick(), 1);
   assert.ok(mux.isFrozen(a));
   const view = await mux.caller('view');
-  await view.cdp.call('Target.attachToTarget', { targetId: a, flatten: true });
+  const sv = (await view.cdp.call<{ sessionId: string }>('Target.attachToTarget', { targetId: a, flatten: true })).sessionId;
+  await view.cdp.call('Target.activateTarget', { targetId: a });
+  await view.cdp.call('Page.bringToFront', {}, sv);
   assert.equal(mux.isFrozen(a), false);
-  const c3 = await count(a);
   await sleep(300);
-  assert.ok((await count(a)) > c3, 'the view thawed it');
+  assert.equal(await obs.read(a, 'document.visibilityState'), 'visible');
+  assert.ok(await obs.grows(a, 'raf'), 'animation frames run again');
+  assert.ok(await obs.grows(a, 'n'));
 
   // A page that is busy (a call still running) is not frozen.
+  await view.cdp.call('Target.activateTarget', { targetId: b });
   await sleep(400);
   const pending = agent.cdp.call('Runtime.evaluate', { expression: 'new Promise((r) => setTimeout(r, 800))', awaitPromise: true }, sa, 5_000);
   await sleep(50);
@@ -174,6 +235,55 @@ test('real Chrome: an idle tab is frozen; an agent call to it thaws it first and
 
   freezer.stop();
   view.client.close();
-  obs.client.close();
+  obs.close();
   agent.client.close();
+  for (const t of [a, b]) await (await mux.caller()).cdp.call('Target.closeTarget', { targetId: t }).catch(() => {});
+});
+
+test('real Chrome: the front tab of the window is never frozen and keeps drawing', { skip }, async () => {
+  const mux = await windowed();
+  const { cdp } = await mux.caller('agent');
+  const front = await newTab(cdp, 'front', false);
+  await cdp.call('Target.activateTarget', { targetId: front });
+  const back = await newTab(cdp, 'back');
+  await sleep(500);
+  const freezer = new TabFreezer({ mux, idleMs: 200, keep: () => [], tickMs: 3_600_000 });
+  await freezer.start();
+  await sleep(300);
+  await freezer.tick();
+  const obs = await observer(mux);
+  assert.equal(await obs.read(front, 'document.visibilityState'), 'visible');
+  assert.ok(await obs.grows(front, 'raf'), 'the visible tab draws');
+  assert.ok(await obs.grows(front, 'n'));
+  assert.ok(mux.isFrozen(back) && !(await obs.grows(back, 'n')), 'the hidden one is frozen');
+  freezer.stop();
+  obs.close();
+  for (const t of [front, back]) await cdp.call('Target.closeTarget', { targetId: t }).catch(() => {});
+});
+
+test("real Chrome: a tab whose iframe has a download running is not frozen", { skip }, async () => {
+  const mux = await windowed();
+  const { cdp } = await mux.caller('agent');
+  const front = await newTab(cdp, 'front', false);
+  await cdp.call('Target.activateTarget', { targetId: front });
+  const t = await newTab(cdp, 'frame');
+  await sleep(800);
+  const { sessionId } = await cdp.call<{ sessionId: string }>('Target.attachToTarget', { targetId: t, flatten: true });
+  const { frameTree } = await cdp.call<{ frameTree: { childFrames?: { frame: { id: string } }[] } }>('Page.getFrameTree', {}, sessionId);
+  const inner = frameTree.childFrames?.[0]?.frame.id;
+  assert.ok(inner, 'the iframe is there');
+  let busy = [inner!];
+  const freezer = new TabFreezer({ mux, idleMs: 200, keep: () => [], busyFrames: () => busy, tickMs: 3_600_000 });
+  await freezer.start();
+  await sleep(300);
+  await freezer.tick();
+  // the freezer counted it as "maybe frozen" at its start; it was not frozen by the tick
+  const obs = await observer(mux);
+  assert.ok(await obs.grows(t, 'n'), 'still running while its iframe downloads');
+  busy = [];
+  assert.equal(await freezer.tick(), 1);
+  assert.equal(await obs.grows(t, 'n'), false);
+  freezer.stop();
+  obs.close();
+  for (const x of [t, front]) await cdp.call('Target.closeTarget', { targetId: x }).catch(() => {});
 });
