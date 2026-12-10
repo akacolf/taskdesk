@@ -41,11 +41,50 @@ export async function finishCallback(input: string): Promise<{ ok: boolean; mess
 // state, exchanges the code with its own PKCE verifier and stores the login. No code or token is kept here.
 const SEGMENT = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
 
+/** A mesh-internal name (`*.mesh.internal` or `TASKDESK_MESH_NAME`): only resolves inside the app's own proxy,
+ *  never in a system browser, so it cannot be an OAuth redirect host. */
+export function isMeshHost(host: string, mesh?: string | null): boolean {
+  const h = host.trim().toLowerCase();
+  if (!h) return false;
+  const m = mesh?.trim().toLowerCase();
+  return (!!m && h === m) || h === 'mesh.internal' || h.endsWith('.mesh.internal');
+}
+
 /** The redirect address for a person's connector sign-in, on the public name the request came in on. */
 export function gatewayRedirect(host: string, person: string, connector: string): string | null {
   const h = host.toLowerCase();
-  if (!/^[a-z0-9.-]+$/.test(h) || !SEGMENT.test(person) || !SEGMENT.test(connector)) return null;
+  if (!/^[a-z0-9.-]+$/.test(h) || isMeshHost(h) || !SEGMENT.test(person) || !SEGMENT.test(connector)) return null;
   return `https://${h}/oauth/cb/${encodeURIComponent(person)}/${encodeURIComponent(connector)}`;
+}
+
+/** A loopback redirect URI for a desktop app finishing a connector sign-in locally (`http://127.0.0.1:<port>/oauth/cb`). */
+export function loopbackRedirect(input: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(input.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'http:' || u.hostname !== '127.0.0.1') return null;
+  const port = Number(u.port);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535 || OWN_PORTS().has(port)) return null;
+  if (u.username || u.password || u.search || u.hash || u.pathname !== '/oauth/cb') return null;
+  return `${u.origin}${u.pathname}`;
+}
+
+/** A full loopback callback address the desktop app received (`http://127.0.0.1:<port>/oauth/cb?code&state`), or null. */
+export function loopbackCallback(input: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(input.trim());
+  } catch {
+    return null;
+  }
+  if (!loopbackRedirect(`${u.origin}${u.pathname}`)) return null;
+  if (u.username || u.password || u.hash || u.search.length > 8192 || /[\s\0]/.test(u.search)) return null;
+  const q = u.searchParams;
+  if (!q.get('state') || (!q.get('code') && !q.get('error'))) return null;
+  return `${u.origin}${u.pathname}${u.search}`;
 }
 
 /** The pieces of /oauth/cb/<person>/<connector>?… and the full address the kit gets, or null for anything else. */

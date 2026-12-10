@@ -27,7 +27,7 @@ const [cmd, sub, name] = pos;
 const out = (o) => process.stdout.write(JSON.stringify(o));
 if (cmd === 'list') out({ connectors: Object.entries(st.connectors).map(([n, c]) => ({ name: n, type: 'http', kind: c.kind, state: c.state, waitsFor: c.waitsFor ?? [], describe: n + ' thing' })) });
 else if (cmd === 'gateway' && sub === 'status') out({ person: user.slice(3), port: 7391, connectors: Object.entries(st.connectors).map(([n, c]) => ({ name: n, kind: c.kind, ...(c.kind === 'login' ? { signedIn: !!st.logins[n], renews: true } : {}) })) });
-else if (cmd === 'gateway' && sub === 'login' && args.includes('--start')) out({ connector: name, url: 'https://auth.example.com/authorize?redirect_uri=' + encodeURIComponent(opt('--redirect')), state: 's1', expiresAt: '2030-01-01T00:00:00Z' });
+else if (cmd === 'gateway' && sub === 'login' && args.includes('--start')) out({ connector: name, url: 'https://auth.example.com/authorize?redirect_uri=' + encodeURIComponent(opt('--redirect')) + (String(opt('--redirect') || '').startsWith('http://127.0.0.1:') ? '&state=s1' : ''), state: 's1', expiresAt: '2030-01-01T00:00:00Z' });
 else if (cmd === 'gateway' && sub === 'login' && opt('--finish')) {
   const u = new URL(opt('--finish'));
   if (u.searchParams.get('state') !== 's1') { out({ ok: false, connector: name, error: 'Unknown or expired sign-in.' }); process.exit(1); }
@@ -270,6 +270,32 @@ test('logins: the page, a key of another service on stdin, checks, and a sign-in
   assert.equal(back.location, 'taskdesk://logins?connectorLogin=notion&ok=1');
   const again = await call('alice', 'GET', '/oauth/cb/alice/notion?code=c&state=s1');
   assert.equal(again.location, '/?connectorLogin=notion&ok=1', 'the app return is used once');
+});
+
+test('loopback sign-in for a mesh-joined desktop app: start with 127.0.0.1 redirect and finish via POST /api/logins/finish', async () => {
+  // Non-loopback or disallowed redirects are rejected.
+  assert.equal((await call('alice', 'POST', '/api/logins/login', { name: 'notion', redirect: 'https://evil.example.com/cb' })).status, 400);
+  assert.equal((await call('alice', 'POST', '/api/logins/login', { name: 'notion', redirect: 'http://127.0.0.1:5270/oauth/cb' })).status, 400);
+
+  const redirect = 'http://127.0.0.1:43210/oauth/cb';
+  const start = await call('alice', 'POST', '/api/logins/login', { name: 'notion', redirect });
+  assert.equal(start.status, 200);
+  assert.match(String(start.json.url), /redirect_uri=http%3A%2F%2F127\.0\.0\.1%3A43210%2Foauth%2Fcb&state=s1$/);
+
+  const cbUrl = `${redirect}?code=c&state=s1`;
+  // Unauthenticated, wrong person, or wrong connector cannot finish Alice's sign-in.
+  assert.equal((await call(null, 'POST', '/api/logins/finish', { name: 'notion', url: cbUrl })).status, 403);
+  assert.equal((await call('bob', 'POST', '/api/logins/finish', { name: 'notion', url: cbUrl })).status, 403);
+
+  // Start a fresh sign-in (bob's attempt above did not match alice, so s1 is still valid? takeSignin deletes on state lookup, so start again).
+  const start2 = await call('alice', 'POST', '/api/logins/login', { name: 'notion', redirect });
+  assert.equal(start2.status, 200);
+  const ok = await call('alice', 'POST', '/api/logins/finish', { name: 'notion', url: cbUrl });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.ok, true);
+  assert.equal(state('td-alice').finished, cbUrl);
+  // Single use: replaying the same state is rejected.
+  assert.equal((await call('alice', 'POST', '/api/logins/finish', { name: 'notion', url: cbUrl })).status, 403);
 });
 
 test('folder rules are per person; a session gets its own gateway only under a limit', async () => {

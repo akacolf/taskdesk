@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { signinResultPage } from './routes/connectors.ts';
-import { callbackUrl, finishCallback, rememberSignin, takeSignin } from './oauthcallback.ts';
+import { publicHost, signinResultPage } from './routes/connectors.ts';
+import { callbackUrl, finishCallback, isMeshHost, loopbackCallback, loopbackRedirect, rememberSignin, takeSignin } from './oauthcallback.ts';
 
 test('only http://localhost callbacks on a free port are opened', () => {
   assert.ok('url' in callbackUrl('http://localhost:54123/callback?code=abc&state=x'));
@@ -51,6 +51,9 @@ test('gateway sign-in: the redirect and the callback address the kit gets', asyn
   assert.equal(gatewayRedirect('TD.example.com', 'alice', 'notion'), 'https://td.example.com/oauth/cb/alice/notion');
   for (const [h, p, c] of [
     ['td.example.com/x', 'alice', 'notion'],
+    ['taskdesk.mesh.internal', 'alice', 'cloudflare'],
+    ['mybox.mesh.internal', 'alice', 'cloudflare'],
+    ['mesh.internal', 'alice', 'cloudflare'],
     ['td.example.com', '../bob', 'notion'],
     ['td.example.com', 'alice', 'no/tion'],
     ['', 'alice', 'notion'],
@@ -92,4 +95,57 @@ test('signinResultPage: says how a server-browser sign-in went, in the title too
   assert.match(bad, /<title>Sign-in to &#60;x&#62; failed<\/title>/);
   assert.match(bad, /code &#34;expired&#34; &#38; &#60;b&#62;/);
   assert.doesNotMatch(bad, /<b>|<x>/);
+});
+
+test('isMeshHost and publicHost: never pick a mesh-internal name for a browser OAuth redirect', () => {
+  assert.equal(isMeshHost('taskdesk.mesh.internal'), true);
+  assert.equal(isMeshHost('MyBox.Mesh.Internal'), true);
+  assert.equal(isMeshHost('mesh.internal'), true);
+  assert.equal(isMeshHost('custom.internal', 'custom.internal'), true);
+  assert.equal(isMeshHost('td.example.com', 'taskdesk.mesh.internal'), false);
+  assert.equal(isMeshHost('box.tailxxxx.ts.net', 'taskdesk.mesh.internal'), false);
+
+  const fakeReq = (host: string) => ({ headers: { host }, socket: {} }) as unknown as http.IncomingMessage;
+  const hybridEnv: NodeJS.ProcessEnv = {
+    TASKDESK_MODE: 'server',
+    TASKDESK_PUBLIC_HOSTS: 'box.tailxxxx.ts.net,taskdesk.mesh.internal',
+    TASKDESK_MESH_CONTROL: 'https://mesh.example.com',
+    TASKDESK_MESH_NAME: 'taskdesk.mesh.internal',
+  };
+  assert.equal(publicHost(fakeReq('taskdesk.mesh.internal'), hybridEnv), 'box.tailxxxx.ts.net');
+  assert.equal(publicHost(fakeReq('box.tailxxxx.ts.net'), hybridEnv), 'box.tailxxxx.ts.net');
+
+  const meshOnlyEnv: NodeJS.ProcessEnv = {
+    TASKDESK_MODE: 'server',
+    TASKDESK_PUBLIC_HOSTS: 'taskdesk.mesh.internal',
+    TASKDESK_MESH_CONTROL: 'https://mesh.example.com',
+    TASKDESK_MESH_NAME: 'taskdesk.mesh.internal',
+  };
+  assert.equal(publicHost(fakeReq('taskdesk.mesh.internal'), meshOnlyEnv), null);
+});
+
+test('loopbackRedirect and loopbackCallback: only 127.0.0.1:<free-port>/oauth/cb', () => {
+  assert.equal(loopbackRedirect('http://127.0.0.1:43210/oauth/cb'), 'http://127.0.0.1:43210/oauth/cb');
+  for (const bad of [
+    'https://127.0.0.1:43210/oauth/cb',
+    'http://localhost:43210/oauth/cb',
+    'http://[::1]:43210/oauth/cb',
+    'http://evil.example.com:43210/oauth/cb',
+    'http://127.0.0.1:5270/oauth/cb',
+    'http://127.0.0.1:5272/oauth/cb',
+    'http://127.0.0.1:80/oauth/cb',
+    'http://127.0.0.1/oauth/cb',
+    'http://127.0.0.1:43210/other',
+    'http://127.0.0.1:43210/oauth/cb?x=1',
+    'http://127.0.0.1:43210/oauth/cb#frag',
+    'http://user:pw@127.0.0.1:43210/oauth/cb',
+    'not a url',
+  ])
+    assert.equal(loopbackRedirect(bad), null, bad);
+
+  assert.equal(loopbackCallback('http://127.0.0.1:43210/oauth/cb?code=abc&state=s1'), 'http://127.0.0.1:43210/oauth/cb?code=abc&state=s1');
+  assert.equal(loopbackCallback('http://127.0.0.1:43210/oauth/cb?error=access_denied&state=s1'), 'http://127.0.0.1:43210/oauth/cb?error=access_denied&state=s1');
+  assert.equal(loopbackCallback('http://127.0.0.1:43210/oauth/cb?code=abc'), null);
+  assert.equal(loopbackCallback('http://127.0.0.1:43210/oauth/cb?state=s1'), null);
+  assert.equal(loopbackCallback('https://evil.example.com/oauth/cb?code=abc&state=s1'), null);
 });

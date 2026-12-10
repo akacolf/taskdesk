@@ -6,9 +6,9 @@ import { openRouterCallback } from './accounts.ts';
 import { actingPerson } from '../authz.ts';
 import type http from 'node:http';
 import type { Router } from './router.ts';
-import { DEMO, DEMO_SERVERS, json, readBody, requestHost, route } from './router.ts';
+import { DEMO, DEMO_SERVERS, json, meshName, readBody, requestHost, route } from './router.ts';
 import type { Ctx } from '../ctx.ts';
-import { finishCallback, gatewayCallback, gatewayRedirect, takeSignin } from '../oauthcallback.ts';
+import { finishCallback, gatewayCallback, gatewayRedirect, isMeshHost, loopbackRedirect, takeSignin } from '../oauthcallback.ts';
 import { fromThisMachine, localRefused } from '../identity.ts';
 import { cleanMcp, getSettings, saveSettings } from '../settings.ts';
 import { forgetPersonServers, personRules, savePersonRules, userServers } from '../mcp.ts';
@@ -24,9 +24,12 @@ function me(ctx: Ctx): Person | null {
   return actingPerson(ctx) ?? null;
 }
 
-/** The public name for a sign-in redirect: the one the request came in on, else the first configured one. */
-export function publicHost(req: http.IncomingMessage): string | null {
-  const hosts = publicHosts();
+/** The public name for a sign-in redirect: the one the request came in on, else the first configured one.
+ *  Mesh-internal names (`*.mesh.internal`, `TASKDESK_MESH_NAME`) are skipped: they only resolve inside the app's
+ *  own proxy, never in a system browser. */
+export function publicHost(req: http.IncomingMessage, env: NodeJS.ProcessEnv = process.env): string | null {
+  const mesh = meshName(env);
+  const hosts = publicHosts(env).filter((x) => !isMeshHost(x, mesh));
   const h = requestHost(req).toLowerCase();
   return hosts.includes(h) ? h : (hosts[0] ?? null);
 }
@@ -66,6 +69,12 @@ async function kitRoutes(p: Person, req: http.IncomingMessage, res: http.ServerR
     if (what === 'login' && method === 'POST') {
       const body = await readBody(req);
       const name = String(body.name ?? '');
+      const local = typeof body.redirect === 'string' && body.redirect ? body.redirect : null;
+      if (local) {
+        const redirect = loopbackRedirect(local);
+        if (!redirect) return json(res, 400, { error: 'Invalid redirect address.' });
+        return json(res, 200, await loginStart(p, name, redirect));
+      }
       const host = publicHost(req);
       const redirect = host ? gatewayRedirect(host, p.id, name) : null;
       if (!host) return json(res, 400, { error: 'This server has no public name for the sign-in to come back to (TASKDESK_PUBLIC_HOSTS).' });

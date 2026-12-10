@@ -28,6 +28,7 @@ const cuaDriver = require('./cuadriver.cjs');
 const serverVersion = require('./serverversion.cjs');
 const linux = require('./linux.cjs');
 const mesh = require('./mesh.cjs');
+const oauthCallbackMod = require('./oauthcallback.cjs');
 const joinhandover = require('./joinhandover.cjs');
 const setupClaim = require('./setupclaim.cjs');
 const setupPageMod = require('./setuppage.cjs');
@@ -326,6 +327,48 @@ ipcMain.handle('approval:close', async (e, raw) => {
   // Only Chrome's app window can be closed from here; a tab of the default browser stays for the person to close.
   if (!script || !platform.findChrome()) return false;
   return (await osa(script)) !== null;
+});
+// Mesh-joined desktop app: connector OAuth sign-in returns to a temporary loopback listener here instead of the
+// unresolvable *.mesh.internal host, then forwards the callback to the server over the mesh proxy.
+let activeOAuthCallback = null;
+function stopOAuthCallback() {
+  activeOAuthCallback?.close();
+  activeOAuthCallback = null;
+}
+ipcMain.handle('oauth-callback:start', async (e, rawName) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!MESH) return null;
+  const connector = String(rawName || '');
+  if (!oauthCallbackMod.CONNECTOR_NAME.test(connector)) return null;
+  stopOAuthCallback();
+  const srv = await oauthCallbackMod.createCallbackServer({
+    connector,
+    onFinish: async (callbackUrl) => {
+      const r = await fetch(`${URL}/api/logins/finish`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-taskdesk': '1', ...meshHeaders() },
+        body: JSON.stringify({ name: connector, url: callbackUrl }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return { ok: false, error: j.error || `Server answered ${r.status}.` };
+      return { ok: j.ok === true, error: j.error || '' };
+    },
+    onDone: (result) => {
+      if (activeOAuthCallback === srv) activeOAuthCallback = null;
+      if (win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.webContents.send('oauth-callback:done', result);
+      }
+    },
+  });
+  activeOAuthCallback = srv;
+  return { redirect: srv.redirect };
+});
+ipcMain.handle('oauth-callback:cancel', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  stopOAuthCallback();
 });
 // Chrome's Secure DNS in "secure" mode (a public resolver, no fallback) cannot find a tailnet name (*.ts.net is not in
 // public DNS): the approval window then stays empty. Say so once per app start, with the setting that fixes it.
@@ -2345,7 +2388,7 @@ app.whenReady().then(async () => {
     openProtocol(linux.protocolUrl(process.argv));
   }
 });
-app.on('before-quit', () => (quitGuard.begin('quit'), dict?.quit(), cua?.stop(), computer?.stop(), stopMesh(), local?.stop(), allowProc?.kill('SIGTERM')));
+app.on('before-quit', () => (quitGuard.begin('quit'), stopOAuthCallback(), dict?.quit(), cua?.stop(), computer?.stop(), stopMesh(), local?.stop(), allowProc?.kill('SIGTERM')));
 // app.exit() (every restart: a join, Change Server, a new port) skips before-quit: the helper gets its SIGTERM here, so
 // it never outlives the app holding its port and node (the app that starts again needs both).
 process.on('exit', () => {

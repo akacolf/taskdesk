@@ -12,8 +12,8 @@ import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
 import type { Ctx } from '../ctx.ts';
 import { getPerson, isMultiplayer, type Person } from '../people.ts';
-import { KitError, checkConnector, checkSecretItem, loginStart, setSecretItem } from '../kit.ts';
-import { gatewayRedirect } from '../oauthcallback.ts';
+import { CONNECTOR_NAME, KitError, checkConnector, checkSecretItem, loginFinish, loginStart, setSecretItem } from '../kit.ts';
+import { gatewayRedirect, loopbackCallback, loopbackRedirect, takeSignin } from '../oauthcallback.ts';
 import { lastLogins, markAppLogin, refreshLogins } from '../logins.ts';
 import { forgetPersonServers } from '../mcp.ts';
 import { publicHost } from './connectors.ts';
@@ -51,21 +51,44 @@ export function register(router: Router) {
       if (what === 'login' && method === 'POST') {
         const body = await readBody(req);
         const name = String(body.name ?? '');
-        const host = publicHost(req);
-        if (!host) return json(res, 400, { error: 'This server has no public name for the sign-in to come back to (TASKDESK_PUBLIC_HOSTS).' });
+        const local = typeof body.redirect === 'string' && body.redirect ? body.redirect : null;
         // A Google account the kit keeps (googlesignin.ts): the server signs in itself in the person's browser; the
         // sign-in's own redirect (localhost) is out of reach for a phone.
         const row = (lastLogins(p.id) ?? (await refreshLogins(p, { notify: false }))).connectors.find((c) => c.name === name);
         if (row?.group === 'account' && row.canLogin && row.email) {
+          const host = publicHost(req);
+          if (!host) return json(res, 400, { error: 'This server has no public name for the sign-in to come back to (TASKDESK_PUBLIC_HOSTS).' });
           const t = googleTicket(p.id, name, row.email);
           if (body.app === true) markAppLogin(p.id, name);
           return json(res, 200, { url: `https://${host}/oauth/google/${encodeURIComponent(name)}?t=${t}`, ...(body.app === true ? { callbackScheme: 'taskdesk' } : {}) });
         }
-        const redirect = gatewayRedirect(host, p.id, name);
-        if (!redirect) return json(res, 400, { error: 'No such connector.' });
+        let redirect: string | null;
+        if (local) {
+          redirect = loopbackRedirect(local);
+          if (!redirect) return json(res, 400, { error: 'Invalid redirect address.' });
+        } else {
+          const host = publicHost(req);
+          if (!host) return json(res, 400, { error: 'This server has no public name for the sign-in to come back to (TASKDESK_PUBLIC_HOSTS).' });
+          redirect = gatewayRedirect(host, p.id, name);
+          if (!redirect) return json(res, 400, { error: 'No such connector.' });
+        }
         const r = await loginStart(p, name, redirect);
         if (body.app === true) markAppLogin(p.id, name);
         return json(res, 200, { ...r, ...(body.app === true ? { callbackScheme: 'taskdesk' } : {}) });
+      }
+      // POST /api/logins/finish { name, url }: a desktop app on the mesh received the provider's loopback callback
+      // locally (http://127.0.0.1:<port>/oauth/cb?code&state) and hands it to the person's kit to finish.
+      if (what === 'finish' && method === 'POST') {
+        const body = await readBody(req);
+        const name = String(body.name ?? '');
+        const cb = typeof body.url === 'string' ? loopbackCallback(body.url) : null;
+        if (!CONNECTOR_NAME.test(name) || !cb || !takeSignin(cb, p.id, name)) {
+          return json(res, 403, { error: 'This sign-in is not yours or has expired. Start it again in Taskdesk.' });
+        }
+        const r = await loginFinish(p, name, cb);
+        forgetPersonServers(p.id);
+        void refreshLogins(p, { notify: false }).catch(() => {});
+        return json(res, 200, { ok: r.ok, ...(r.error ? { error: r.error } : {}) });
       }
       if (what === 'check' && method === 'POST') {
         const body = await readBody(req);

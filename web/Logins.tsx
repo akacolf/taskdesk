@@ -260,9 +260,26 @@ export function Logins({
   // A failed sign-in shows in its row (the page's error line is far above a long list: the click looked dead).
   const [rowError, setRowError] = useState<{ name: string; text: string } | null>(null);
   // The sign-in in a small window when there is one (it reports back on SIGNIN_CHANNEL and closes), else the whole
-  // page goes there and comes back to /?connectorLogin=<name> (App opens Connectors again for it).
+  // page goes there and comes back to /?connectorLogin=<name> (App opens Connectors again for it). In a mesh-joined
+  // desktop app, the app listens on 127.0.0.1 for the callback instead of the unresolvable *.mesh.internal host.
+  type DesktopOAuthApp = {
+    oauthCallbackStart?: (name: string) => Promise<{ redirect: string } | null>;
+    oauthCallbackCancel?: () => Promise<void>;
+    onOAuthCallbackDone?: (cb: (r: { name?: string; ok?: boolean; error?: string }) => void) => () => void;
+  };
+  const desktopOAuth = () => (window as Window & { taskdeskApp?: DesktopOAuthApp }).taskdeskApp;
   const signIn = async (name: string, popup?: Window | null, entry?: string) => {
-    const r = await api.loginAgain(name);
+    const app = desktopOAuth();
+    const local = await app?.oauthCallbackStart?.(name).catch(() => null);
+    let r: { url: string; expiresAt?: string };
+    try {
+      r = await api.loginAgain(name, local?.redirect ? { redirect: local.redirect } : undefined);
+    } catch (e) {
+      if (local) void app?.oauthCallbackCancel?.().catch(() => {});
+      throw e;
+    }
+    const usedLocal = !!(local?.redirect && r.url.includes(encodeURIComponent(local.redirect)));
+    if (local && !usedLocal) void app?.oauthCallbackCancel?.().catch(() => {});
     try {
       if (popup && !popup.closed) {
         localStorage.setItem(SIGNIN_POPUP, JSON.stringify({ name, at: Date.now() }));
@@ -272,6 +289,11 @@ export function Logins({
         if (entry) setRowNote({ entry, ok: true, text });
         else setNote({ ok: true, text: `${name}: ${text}` });
         return;
+      }
+      if (usedLocal) {
+        const text = tr('Sign in in the window that opened; it closes by itself when you are done.');
+        if (entry) setRowNote({ entry, ok: true, text });
+        else setNote({ ok: true, text: `${name}: ${text}` });
       }
       localStorage.setItem('loginsReturn', name);
       localStorage.removeItem(SIGNIN_POPUP);
@@ -293,12 +315,10 @@ export function Logins({
       ),
     );
   };
-  // A sign-in window came home: say how it went, in the row of the service when it was a Connect.
+  // A sign-in window (or the mesh desktop app's local callback listener) came home: say how it went.
   useEffect(() => {
-    if (typeof BroadcastChannel === 'undefined') return;
-    const ch = new BroadcastChannel(SIGNIN_CHANNEL);
-    ch.onmessage = (m: MessageEvent<{ name?: string; ok?: boolean; error?: string }>) => {
-      const { name, ok, error: err } = m.data ?? {};
+    const onDone = (data: { name?: string; ok?: boolean; error?: string } | null | undefined) => {
+      const { name, ok, error: err } = data ?? {};
       if (!name) return;
       const entry = CATALOG.find((x) => x.id === name) ?? CATALOG.find((x) => connectedAs(x, [name]) === name);
       const text = ok ? tr('{name} is connected. Your sessions get it from their next turn.', { name: entry?.title ?? name }) : tr('The sign-in did not finish: {why}.', { why: err || tr('no answer') });
@@ -307,7 +327,13 @@ export function Logins({
       setNote({ ok: !!ok, text: ok ? tr('{name}: signed in. Your sessions use it from their next turn.', { name }) : `${name}: ${err || tr('the sign-in did not finish.')}` });
       load();
     };
-    return () => ch.close();
+    const ch = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(SIGNIN_CHANNEL) : null;
+    if (ch) ch.onmessage = (m: MessageEvent<{ name?: string; ok?: boolean; error?: string }>) => onDone(m.data);
+    const offApp = desktopOAuth()?.onOAuthCallbackDone?.(onDone);
+    return () => {
+      ch?.close();
+      offApp?.();
+    };
   }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
   // A real check, not only "the connector answers": the gateway's MCP handshake (for a browser login it reaches the
   // service with the token), then one request to the service with each key the connector uses, where a check is known.

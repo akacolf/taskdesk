@@ -49,9 +49,10 @@ export const allowedHost = (req: http.IncomingMessage) => {
 };
 /** The server's name on its Taskdesk network (docs/mesh.md), when it has one. */
 const MESH_NAME = meshName();
-export function meshName(env = process.env): string | null {
+export function meshName(env: NodeJS.ProcessEnv = process.env): string | null {
+  const isSrv = env === process.env ? isServer() : env.TASKDESK_MODE === 'server';
   const name = env.TASKDESK_MESH_NAME?.trim().toLowerCase();
-  return isServer() && env.TASKDESK_MESH_CONTROL?.trim() && name && /^[a-z0-9.-]+$/.test(name) ? name : null;
+  return isSrv && env.TASKDESK_MESH_CONTROL?.trim() && name && /^[a-z0-9.-]+$/.test(name) ? name : null;
 }
 /**
  * Pages served from this service: localhost, (server mode) the public names over https, and the server's name on its

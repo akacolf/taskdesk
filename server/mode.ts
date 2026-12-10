@@ -37,9 +37,10 @@ export const hubName = () => (server ? os.hostname() : 'This Mac');
 
 /** Extra Host names the API and the web UI answer to in server mode (TASKDESK_PUBLIC_HOSTS, comma list),
  * for example the tailnet name that `tailscale serve` forwards. Empty on the Mac. */
-export function publicHosts(): string[] {
-  if (!server) return [];
-  return (process.env.TASKDESK_PUBLIC_HOSTS ?? '')
+export function publicHosts(env: NodeJS.ProcessEnv = process.env): string[] {
+  const isSrv = env === process.env ? server : env.TASKDESK_MODE === 'server';
+  if (!isSrv) return [];
+  return (env.TASKDESK_PUBLIC_HOSTS ?? '')
     .split(',')
     .map((h) => h.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, ''))
     .filter((h) => /^[a-z0-9.-]+$/.test(h));

@@ -858,7 +858,7 @@ const rawApi = {
   kitSearch: (q: string) => call<{ results: KitSearchHit[] }>('GET', `/api/connectors/search?q=${encodeURIComponent(q)}`),
   kitAdd: (input: string, name?: string) => call<{ ok: boolean; output: string; connectors: KitConnector[] }>('POST', '/api/connectors/add', { input, ...(name ? { name } : {}) }),
   kitRemove: (name: string) => call<{ ok: boolean; connectors: KitConnector[] }>('POST', '/api/connectors/remove', { name }),
-  kitLogin: (name: string) => call<{ url: string; expiresAt?: string }>('POST', '/api/connectors/login', { name }),
+  kitLogin: (name: string, opts?: { redirect?: string }) => call<{ url: string; expiresAt?: string }>('POST', '/api/connectors/login', { name, ...(opts?.redirect ? { redirect: opts.redirect } : {}) }),
   keys: () => call<KitKeys>('GET', '/api/connectors/keys'),
   setKey: (name: string, value: string) => call<KitKeys & { ok: boolean }>('POST', '/api/connectors/keys', { name, value }),
   deleteKey: (name: string) => call<KitKeys & { ok: boolean }>('DELETE', `/api/connectors/keys/${encodeURIComponent(name)}`),
@@ -875,7 +875,7 @@ const rawApi = {
   // Multiplayer: my logins (connector sign-ins and stored keys, names only) from any device.
   logins: () => call<LoginsPage>('GET', '/api/logins'),
   loginsSummary: () => call<{ broken: number; at: string }>('GET', '/api/logins/summary'),
-  loginAgain: (name: string) => call<{ url: string; expiresAt?: string }>('POST', '/api/logins/login', { name }),
+  loginAgain: (name: string, opts?: { redirect?: string }) => call<{ url: string; expiresAt?: string }>('POST', '/api/logins/login', { name, ...(opts?.redirect ? { redirect: opts.redirect } : {}) }),
   checkLogin: (target: { connector: string } | { service: string; name: string }) => call<LoginsPage & { result: { ok: boolean | null; error?: string; detail?: string } }>('POST', '/api/logins/check', target),
   replaceSecret: (service: string, name: string, value: string) => call<LoginsPage & { ok: boolean; result?: { ok: boolean | null; detail: string } }>('POST', '/api/logins/secret', { service, name, value }),
   // Multiplayer: Claude accounts with owners and sharing.
