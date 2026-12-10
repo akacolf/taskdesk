@@ -19,6 +19,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ name: string; url: string } | null>(null);
+  const [sessionUrls, setSessionUrls] = useState<Record<string, string>>({});
   const [revoking, setRevoking] = useState<string | null>(null);
 
   const load = () => {
@@ -46,6 +47,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
       const res = await api.createWebhook({ name: trimmed, ...(cwd.trim() ? { cwd: cwd.trim() } : {}) });
       setItems((prev) => [res.webhook, ...prev]);
       setCreated({ name: res.webhook.name, url: res.url });
+      setSessionUrls((prev) => ({ ...prev, [res.webhook.id]: res.url }));
       setName("");
       setCwd("");
     } catch (e) {
@@ -62,6 +64,11 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
     try {
       await api.revokeWebhook(item.id);
       setItems((prev) => prev.filter((w) => w.id !== item.id));
+      setSessionUrls((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
       onFlash(tr("Webhook “{name}” revoked", { name: item.name }));
     } catch (e) {
       setError((e as Error).message);
@@ -155,17 +162,30 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
             <Badge>{tr("Off")}</Badge>
           </SetRow>
         ) : (
-          items.map((item) => (
-            <SetRow
-              key={item.id}
-              label={item.name}
-              sub={`${item.prefix}…${item.cwd ? ` · ${item.cwd}` : ""} · ${tr("{n} uses", { n: item.useCount })}`}
-            >
-              <Button variant="ghost" size="sm" disabled={revoking === item.id} onClick={() => void revoke(item)}>
-                {revoking === item.id ? tr("Revoking…") : tr("Revoke")}
-              </Button>
-            </SetRow>
-          ))
+          items.map((item) => {
+            const url = sessionUrls[item.id];
+            return (
+              <SetRow
+                key={item.id}
+                label={item.name}
+                sub={`${item.prefix}…${item.cwd ? ` · ${item.cwd}` : ""} · ${tr("{n} uses", { n: item.useCount })}`}
+              >
+                {url && (
+                  <>
+                    <Button variant="outline" size="sm" onClick={() => void copy(url, tr("Webhook URL copied"))}>
+                      {tr("Copy URL")}
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => void copy(curlExample(url), tr("curl example copied"))}>
+                      {tr("Copy curl")}
+                    </Button>
+                  </>
+                )}
+                <Button variant="danger" size="sm" disabled={revoking === item.id} onClick={() => void revoke(item)}>
+                  {revoking === item.id ? tr("Revoking…") : tr("Revoke")}
+                </Button>
+              </SetRow>
+            );
+          })
         )}
       </SetGroup>
     </>
