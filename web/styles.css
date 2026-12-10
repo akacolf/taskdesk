@@ -3439,3 +3439,51 @@ button.sound-chip { padding: 0 11px; }
 .sound-chip .sound-x { padding: 0 9px 0 2px; opacity: 0.7; }
 .sound-chip .sound-x:hover { opacity: 1; }
 .sound-add { box-shadow: inset 0 0 0 1px var(--line); background: none; }
+
+/* Settings › Voice (web/VoiceSettings.tsx), laid out like T3 Code's: rows with a description line, one grouped
+   "Transcribe with" dropdown, a dictionary card. */
+.row-form { display: inline-flex; align-items: center; gap: 6px; }
+.select-list li.select-heading { padding: 8px 10px 4px; font-size: var(--fs-xs); color: var(--ink-muted); cursor: default; background: none; }
+.speech-engine .select-btn { min-width: 180px; }
+.speech-engine .select-list { min-width: 260px; right: 0; left: auto; max-height: 420px; }
+.speech-opt { display: inline-flex; flex-direction: column; align-items: flex-start; text-align: left; line-height: 1.25; }
+.speech-opt-sub { font-size: var(--fs-xs); color: var(--ink-muted); }
+.speech-section { margin: 28px 0 -4px; font-size: var(--fs-lg); font-weight: 600; }
+.speech-dict-head { padding: 12px 14px 4px; }
+/* The page's parts stay the settings pane's own children (its gap); a long description shrinks instead of pushing the
+   switch or the dropdown below it, until the row is too narrow for both. */
+.speech-page { display: contents; }
+.speech-page .set-row > .set-label-2 { flex: 1 1 14rem; }
+.speech-section.first { margin-top: 8px; }
+.speech-section-sub { margin: -8px 0 -4px; color: var(--ink-muted); font-size: var(--fs-sm); }
+.speech-mic-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.speech-mics { list-style: none; margin: 4px 14px 14px; padding: 0; border: 1px solid var(--line-soft); border-radius: 10px; overflow: hidden; }
+.speech-mics li { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 8px 4px 12px; }
+.speech-mics li + li { border-top: 1px solid var(--line-soft); }
+.speech-mics li.gone .speech-mic-name { color: var(--ink-muted); }
+.speech-mic-n { width: 16px; color: var(--ink-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.speech-mic-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.speech-mic-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.speech-mic-use, .speech-mic-gone { flex: none;  padding: 1px 6px; border-radius: 6px; font-size: var(--fs-xs, 11px); }
+.speech-mic-use { background: color-mix(in srgb, var(--ok, #2f9e5b) 14%, transparent); color: var(--ok, #2f9e5b); }
+.speech-mic-gone { background: var(--surface-hover); color: var(--ink-muted); }
+.speech-mic-btn { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--ink-muted); cursor: pointer; }
+.speech-mic-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+.speech-mic-btn:disabled { opacity: 0.3; cursor: default; }
+.speech-mic-btn-space { width: 26px; flex: none; }
+.speech-mics li { cursor: grab; position: relative; background: var(--surface, transparent); }
+.speech-mics li.dragging { opacity: 0.45; }
+.speech-mics li.gap-before::before, .speech-mics li.gap-after::after { content: ""; position: absolute; left: 8px; right: 8px; height: 2px; border-radius: 2px; background: var(--accent, #3b6ef5); }
+.speech-mics li.gap-before::before { top: -1px; }
+.speech-mics li.gap-after::after { bottom: -1px; }
+.speech-mic-grip { display: inline-grid; place-items: center; width: 22px; height: 26px; color: var(--ink-muted); cursor: grab; }
+.speech-mic-btn svg { width: 14px; height: 14px; }
+.speech-mic-btn.down svg { transform: rotate(180deg); }
+.speech-mic-allow { padding: 0 14px 12px; }
+.speech-dict-add { display: flex; gap: 8px; padding: 8px 14px 12px; }
+.speech-dict-add .set-input { flex: 1; width: auto; }
+.speech-words { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 14px; }
+.speech-word { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 10px; border-radius: 999px; background: var(--surface-hover); font-size: var(--fs-sm); }
+.speech-word-x { display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink-muted); cursor: pointer; }
+.speech-word-x:hover { background: var(--line-soft); color: var(--ink); }
+.speech-word-x svg { width: 12px; height: 12px; }

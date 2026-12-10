@@ -17,7 +17,8 @@ import { claudeInstalled } from '../claudebin.ts';
 import { activeAccount, chromeProfiles, cliLogin, connections, hasKit } from '../accounts.ts';
 import { broadcast, createTask, getEvents, getTask, listTasks } from '../store.ts';
 import { readRoutes, routeOutcomes } from '../routelog.ts';
-import { cleanup, dictationStatus, guessLanguage, transcribe } from '../dictate.ts';
+import { cleanup, dictationStatus, finishText, guessLanguage, transcribe } from '../dictate.ts';
+import { speechPrefs } from '../speech/prefs.ts';
 import { saveVoice } from '../voice.ts';
 import { openTerminal } from '../terminal.ts';
 import { botsShown, getSettings, userName } from '../settings.ts';
@@ -262,9 +263,14 @@ export function register(router: Router) {
   router.add(async (ctx, req, res, url) => {
     const { parts, method } = route(req, url);
     if (parts[1] === 'dictate' && parts[2] === 'cleanup' && method === 'POST') {
-      const text = String((await readBody(req)).text ?? '').slice(0, 20000);
+      const body = await readBody(req);
+      let text = String(body.text ?? '').slice(0, 20000);
+      // `finish`: text made on the person's device (Apple Speech on their Mac or phone): it gets the fixes every engine
+      // here gets first (their dictionary, filler words), then the clean-up.
+      if (body.finish === true) text = finishText(text, speechPrefs(ctx.person), /^[a-z]{2,3}$/.test(String(body.language)) ? String(body.language) : 'auto');
+      if (body.polish === false) return json(res, 200, { text });
       try {
-        return json(res, 200, { text: await cleanup(text) });
+        return json(res, 200, { text: await cleanup(text, ctx.person) });
       } catch (e) {
         return json(res, 503, { error: (e as Error).message, text });
       }
@@ -292,7 +298,8 @@ export function register(router: Router) {
       if (method === 'GET') {
         const s = dictationStatus(ctx.person);
         const off = !getSettings().voice;
-        return json(res, 200, { ...s, installed: s.installed && !off, off });
+        // `languages`: the person's dictation languages, for engines on their device (Apple Speech needs one).
+        return json(res, 200, { ...s, installed: s.installed && !off, off, languages: speechPrefs(ctx.person).languages });
       }
       if (method === 'POST') {
         if (!getSettings().voice) return json(res, 403, { error: 'Voice input is off (Settings › Behavior).' });
@@ -305,7 +312,7 @@ export function register(router: Router) {
         }
         const lang = url.searchParams.get('lang') ?? 'auto';
         try {
-          const text = await transcribe(Buffer.concat(chunks), /^(auto|de|en)$/.test(lang) ? lang : 'auto');
+          const text = await transcribe(Buffer.concat(chunks), /^(auto|[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)$/.test(lang) ? lang : 'auto', { person: ctx.person });
           // `language`: what the text is in, so the next request of the same dictation can skip detection.
           return json(res, 200, { text, language: guessLanguage(text) });
         } catch (e) {

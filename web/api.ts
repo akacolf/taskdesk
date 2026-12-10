@@ -376,6 +376,52 @@ async function voice(wav: Blob): Promise<{ id: string; seconds: number }> {
   return data as { id: string; seconds: number };
 }
 
+/** Settings › Voice (server/routes/speech.ts). */
+export type SpeechWord = { term: string; aliases: string[] };
+export type SpeechPrefs = {
+  engine: 'auto' | 'local' | 'apple' | 'cloud' | 'off';
+  model: string | null;
+  cloud: { provider: SpeechCloudId; model?: string; url?: string } | null;
+  language: string;
+  languages: string[];
+  translate: boolean;
+  filterSilence: boolean;
+  removeFillers: boolean;
+  words: SpeechWord[];
+  cleanup: { on: boolean; model: { provider: string; model: string } | null; prompt: string };
+};
+export type SpeechCloudId = 'openai' | 'openrouter' | 'xai' | 'elevenlabs' | 'custom';
+export type SpeechModelRow = {
+  id: string; name: string; description: string; size: number; license: string; languages: string[];
+  benchmark?: { accuracy: Record<string, { grade: string; errorPercent: number }>; secondsPer30s: { cpu?: number | null; accelerated: number | null } };
+  supportsStreaming: boolean; supportsLanguageDetection: boolean; supportsTranslation: boolean;
+  state: 'downloadable' | 'downloading' | 'verifying' | 'installed'; downloaded?: number; error?: string; active: boolean; role?: 'recommended' | 'faster' | 'accurate';
+};
+export type SpeechStatus = {
+  supported: boolean; reason?: string; tier?: 'cpu' | 'accelerated';
+  devices: { name: string; type: string }[];
+  machine: { acceleration: 'auto' | 'cpu' | 'gpu'; unload: number; editable: boolean; loaded: boolean; used: number; dir?: string };
+  canDownload: boolean;
+  prefs: SpeechPrefs;
+  route: { engine: string; label: string };
+  status: { engine: string; installed: boolean; cleanup: boolean };
+  models: SpeechModelRow[];
+  apple: { available: boolean; locales: string[] };
+  cloud: { id: SpeechCloudId; label: string; key: string; hasKey: boolean; defaultModel: string }[];
+  keysHere: boolean;
+  cleanupChoices: { provider: string; name: string; kind: string; models: string[] }[];
+  defaultPrompt: string;
+};
+
+/** A test recording through the person's speech engine (Settings › Voice). */
+async function speechTest(wav: Blob): Promise<{ text: string; ms: number; engine: string }> {
+  if (viewOnly) throw new Error(VIEW_ONLY);
+  const res = await fetch('/api/speech/test', { method: 'POST', headers: { 'x-taskdesk': '1', 'content-type': 'audio/wav' }, body: wav });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((data as { error?: string }).error ?? `HTTP ${res.status}`);
+  return data as { text: string; ms: number; engine: string };
+}
+
 /** A sound everyone on this Taskdesk can pick for "Sound when a task needs you" (server/sounds.ts). */
 export type SharedSound = { id: string; name: string; by?: string; at: number; mine: boolean; /** the one who added it, or an admin */ removable?: boolean };
 
@@ -450,6 +496,13 @@ const rawApi = {
   removeSound: (id: string) => call('DELETE', `/api/sounds/${encodeURIComponent(id)}`),
   /** Whether this Taskdesk has speech to text (voice messages need it). */
   speech: () => call<{ installed: boolean }>('GET', '/api/dictate'),
+  speechStatus: () => call<SpeechStatus>('GET', '/api/speech'),
+  speechPrefs: (patch: Partial<SpeechPrefs>) => call<{ prefs: SpeechPrefs }>('POST', '/api/speech/prefs', patch),
+  speechMachine: (patch: { acceleration?: 'auto' | 'cpu' | 'gpu'; unload?: number }) => call('POST', '/api/speech/machine', patch),
+  speechModel: (id: string, action: 'download' | 'cancel' | 'delete' | 'use') => call('POST', `/api/speech/models/${encodeURIComponent(id)}/${action}`),
+  speechKey: (provider: SpeechCloudId, value: string) => call<{ hasKey: boolean }>('POST', '/api/speech/key', { provider, value }),
+  speechOpenRouterModels: () => call<{ models: { id: string; name: string }[] }>('GET', '/api/speech/openrouter-models'),
+  speechTest,
   replyVoice: (id: string, text: string, mode: 'wait' | 'continue', askId: string | undefined, voice: string) => call('POST', `/api/tasks/${id}/reply`, { text, mode, askId, voice }),
   /** "Transcribe again" on a voice message whose transcription failed (`event`: its chat row). */
   retryVoice: (id: string, event: string) => call<{ ok: true }>('POST', `/api/tasks/${id}/voice-retry`, { event }),

@@ -52,6 +52,14 @@ export const UNDO_TABLE: Record<string, Entry> = {
     what: (a) => (a[2] ? t("Ticked a to-do") : t("Unticked a to-do")),
     inverse: (api, a) => () => api.todo(...([a[0], a[1], !a[2]] as never[])),
   },
+  // Settings › Voice: the choices record at the click (VoiceSettings.tsx); a model's use too.
+  speechModel: {
+    what: (a) => (a[1] === "download" ? t("Downloaded a speech model") : a[1] === "delete" ? t("Deleted a speech model") : t("Stopped a model download")),
+    skip: (a) => a[1] === "use",
+    why: (a) => (a[1] === "download" ? t("Delete it in Settings › Voice.") : t("Download it again in Settings › Voice.")),
+    inverse: (api, a) => (a[1] === "cancel" ? () => api.speechModel(...([a[0], "download"] as never[])) : null),
+  },
+  speechKey: { what: () => t("Saved a speech to text key"), why: SECRET },
   editCardTodo: { what: () => t("Changed a to-do of a card"), why: () => t("Change it again on the card.") },
   cancelQueued: { what: () => t("Took back a message"), why: () => t("Write it again.") },
   command: { what: () => t("Ran a command"), why: () => t("It already ran.") },
@@ -223,6 +231,7 @@ export const AT_CLICK = [
   "remind", "fork", "setBot", "nameJob", "cronJob", "setWork", "rename", "saveSettings", "accountOrder",
   "addTodo", "editTodo", "deleteTodo", "addTodoGroup", "editTodoGroup", "deleteTodoGroup",
   "addIssue", "editIssue", "deleteIssue", "restoreIssue", "addIssueGroup", "editIssueGroup", "deleteIssueGroup",
+  "speechPrefs", "speechMachine",
   "inboxSetRules", "inboxSetAuto", "inboxAddSource", "inboxEditSource", "inboxEditThread", "inboxGmail", "inboxSlackReact",
 ];
 /** Calls that change nothing a person would take back: they read, check, open or preview something, or keep an edit

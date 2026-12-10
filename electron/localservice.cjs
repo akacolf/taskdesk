@@ -77,7 +77,8 @@ const PASS = ['USER', 'LOGNAME', 'LANG', 'LC_ALL', 'DISPLAY', 'WAYLAND_DISPLAY',
 /**
  * The service's environment. PATH: the app's Node (node, npm, npx for connectors) and `taskdesk` first, then the
  * person's ~/.local/bin (Claude Code's installer puts `claude` there), Homebrew and the system. `helpers`: the Mac's
- * Touch ID helpers inside the app, when the build has them (server/macguardmac.ts, server/loginsmac.ts).
+ * Touch ID helpers and the Apple speech helper inside the app, when the build has them (server/macguardmac.ts,
+ * server/loginsmac.ts, server/speech/apple.ts).
  */
 function serviceEnv({ bundle, home, port = DEFAULT_PORT, version, base = {}, platform = process.platform, helpers = {} }) {
   const env = {};
@@ -94,6 +95,8 @@ function serviceEnv({ bundle, home, port = DEFAULT_PORT, version, base = {}, pla
   if (port !== DEFAULT_PORT) env.TASKDESK_PORT = String(port);
   if (helpers.guard) env.TASKDESK_GUARD_HELPER = helpers.guard;
   if (helpers.logins) env.TASKDESK_LOGINS_HELPER = helpers.logins;
+  // Apple's on-device speech to text (native/applespeech.swift, server/speech/apple.ts), when the build has it.
+  if (helpers.speech) env.TASKDESK_APPLE_SPEECH_BIN = helpers.speech;
   return env;
 }
 
@@ -184,7 +187,7 @@ function start({ bundle, url, version, home, platform = process.platform, appPat
   const helpers = {};
   // The logins helper is a signed bundle (its keychain group binds the key to it, docs/logins.md); an older build had a
   // plain binary.
-  for (const [k, f] of [['guard', 'taskdesk-guard'], ['logins', 'TaskdeskLogins.app/Contents/MacOS/taskdesk-logins'], ['logins', 'taskdesk-logins']]) {
+  for (const [k, f] of [['guard', 'taskdesk-guard'], ['logins', 'TaskdeskLogins.app/Contents/MacOS/taskdesk-logins'], ['logins', 'taskdesk-logins'], ['speech', 'taskdesk-applespeech']]) {
     if (helpers[k]) continue;
     const p = path.join(bundle.bin, f);
     if (platform === 'darwin' && fsx.existsSync(p)) helpers[k] = p;

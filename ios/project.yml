@@ -62,7 +62,7 @@ targets:
         INFOPLIST_KEY_NSFaceIDUsageDescription: Face ID unlocks a protected account or a website login when you approve an agent's request.
         INFOPLIST_KEY_NSCameraUsageDescription: Scan the pairing QR code from Taskdesk, and take photos to attach to a task.
         INFOPLIST_KEY_NSMicrophoneUsageDescription: Dictation records your voice and turns it into text, on this device or in Taskdesk.
-        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Dictation shows your words live while you speak.
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Dictation shows your words live while you speak, and can make the final text on this device.
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Save images and videos from a task to your photos.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:

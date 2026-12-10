@@ -5287,7 +5287,9 @@ export async function nameJobs(taskId?: string): Promise<void> {
  * Multiplayer: about a task it runs as the task's owner on their account (like the orchestrator); without a task it
  * uses the first usable account the company owns or shares with everyone, and gives no answer when there is none.
  */
-export async function askSmall(system: string, prompt: string, task?: Task): Promise<string> {
+export async function askSmall(system: string, prompt: string, task?: Task, opts: { model?: string } = {}): Promise<string> {
+  // The Claude model: haiku for Taskdesk's own quick decisions; a caller may ask for another (the dictation clean-up: sonnet).
+  const small = opts.model ?? 'haiku';
   const other = async (t: Task) => {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 20_000);
@@ -5324,9 +5326,9 @@ export async function askSmall(system: string, prompt: string, task?: Task): Pro
   } else if (mp) {
     const login = sharedLogin();
     if (!login) return '';
-    env = providerEnv(p, 'haiku', login.secrets);
+    env = providerEnv(p, small, login.secrets);
   } else {
-    env = providerEnv(p, 'haiku', fromServer?.env);
+    env = providerEnv(p, small, fromServer?.env);
   }
   let text = '';
   const ac = new AbortController();
@@ -5337,7 +5339,7 @@ export async function askSmall(system: string, prompt: string, task?: Task): Pro
       abortController: ac,
       cwd: owner && task ? task.cwd : os.homedir(),
       ...(spawner ? { spawnClaudeCodeProcess: spawner.spawn } : {}),
-      model: 'haiku',
+      model: small,
       // Router and folder picks are short classifications: low effort answers fast and seldom hits the timeout.
       effort: 'low',
       pathToClaudeCodeExecutable: claudeBin(),

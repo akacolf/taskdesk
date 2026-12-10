@@ -1,5 +1,6 @@
 // Voice messages on the web and in the Mac app: record in the page, send at once, Taskdesk transcribes afterwards
 // (server/voice.ts). The recording becomes a 16 kHz mono 16-bit WAV, the format the speech to text takes.
+import { firstMic, loadOrder } from './mics.ts';
 
 export type Recording = { wav: Blob; seconds: number; heard: boolean };
 
@@ -64,7 +65,10 @@ export class Recorder {
   }
 
   async start(): Promise<void> {
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    // Settings › Voice › Microphone: the first connected microphone of this device's order (web/mics.ts).
+    const order = loadOrder();
+    const chosen = order.length ? firstMic(order, await navigator.mediaDevices.enumerateDevices().catch(() => [])).deviceId : null;
+    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(chosen ? { deviceId: { ideal: chosen } } : {}) } });
     this.ctx = new AudioContext();
     const src = this.ctx.createMediaStreamSource(this.stream);
     // ScriptProcessor: deprecated but everywhere, and no worklet file to serve.

@@ -87,9 +87,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "behavior", label: "Open the next task after Archive or a reminder", words: "auto next inbox flow" }, // i18n-ignore
   { section: "behavior", label: "Shortcut hints", words: "key hints tips keyboard" }, // i18n-ignore
   { section: "behavior", label: "Voice input", words: "mic microphone dictation speech voice messages transcribe fn" }, // i18n-ignore
-  { section: "behavior", label: "Speech to text on this server", words: "dictation whisper voice mic transcribe install local", only: ["server"] }, // i18n-ignore
-  { section: "behavior", label: "Local speech to text", group: "Speech to text on this server", words: "whisper dictation mic voice speech", only: ["server"] }, // i18n-ignore
-  { section: "behavior", label: "Install on this server", group: "Speech to text on this server", words: "whisper dictation install root sudo TASKDESK_DICTATION mic", only: ["server"] }, // i18n-ignore
+  { section: "voice", label: "Voice", words: "speech to text transcription dictation whisper parakeet model mic" }, // i18n-ignore
+  { section: "voice", label: "Transcribe with", words: "engine local model apple speech openai openrouter xai grok elevenlabs custom whisper server cloud off download parakeet canary" }, // i18n-ignore
+  { section: "voice", label: "Silence filtering", words: "vad voice activity silero noise hallucination" }, // i18n-ignore
+  { section: "voice", label: "Remove filler words", words: "um uh äh filler" }, // i18n-ignore
+  { section: "voice", label: "Clean up transcripts", words: "cleanup clean-up polish punctuation ai sonnet haiku model" }, // i18n-ignore
+  { section: "voice", label: "Microphone", words: "mic microphone input headset airpods usb order", find: "Voice input uses the first" }, // i18n-ignore
+  { section: "voice", label: "Apple Speech", words: "apple speech mac on device local siri dictation", find: "Transcribe with" }, // i18n-ignore
+  { section: "voice", label: "Your dictionary", words: "dictionary custom words names vocabulary spelling" }, // i18n-ignore
   { section: "behavior", label: "Show Bots", words: "bots agents hide" }, // i18n-ignore
   { section: "behavior", label: "Task names in the app's language", words: "task title name language english german deutsch rename" }, // i18n-ignore
   { section: "behavior", label: "Compact at", words: "context window compaction 400k 1m tokens compact summary" }, // i18n-ignore

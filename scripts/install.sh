@@ -161,6 +161,23 @@ if [ "$(cat "$LOGINS_BIN.build" 2>/dev/null)" != "$LOGINS_STAMP" ] || [ ! -x "$L
   fi
 fi
 
+# Apple speech helper: Apple's built-in on-device speech to text as a dictation engine (native/applespeech.swift,
+# run by the service: server/speech/apple.ts). It needs the macOS 26 SDK to build (Xcode 26 or its command line tools)
+# and macOS 26 to run; without them dictation keeps its other engines. Never fails the install.
+SPEECH_BIN="$HOME/.taskdesk/bin/taskdesk-applespeech"
+SPEECH_STAMP="$(shasum native/applespeech.swift | cut -c1-40)"
+if [ "$(cat "$SPEECH_BIN.build" 2>/dev/null)" != "$SPEECH_STAMP" ] || [ ! -x "$SPEECH_BIN" ]; then
+  mkdir -p "$(dirname "$SPEECH_BIN")"
+  if swiftc -O native/applespeech.swift -o "$SPEECH_BIN.new" 2>/dev/null; then
+    mv "$SPEECH_BIN.new" "$SPEECH_BIN"
+    printf '%s\n' "$SPEECH_STAMP" > "$SPEECH_BIN.build"
+    ok "Apple speech to text: built (needs macOS 26 to run)"
+  else
+    rm -f "$SPEECH_BIN.new"
+    warn "Apple speech to text: needs the macOS 26 SDK (Xcode 26); dictation keeps its other engines"
+  fi
+fi
+
 # 1a''. The signed logins helper (docs/logins.md, "Bound to the signed helper"): each desktop release publishes the
 # helper signed with Taskdesk's Developer ID and its keychain group (scripts/mac-sign.mjs step 7). Its key lives in
 # that group, so no other program on this Mac can use it, and its Touch ID approvals count without the Computer

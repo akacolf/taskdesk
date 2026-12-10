@@ -403,5 +403,18 @@
  "Show the whole card": "Ganze Karte zeigen",
  "Shows the whole card": "Zeigt die ganze Karte",
  "{version} (build {build})": "{version} (Build {build})",
- "This app": "Diese App"
+ "This app": "Diese App",
+ "Apple's speech to text needs iOS 26.": "Apples Spracherkennung braucht iOS 26.",
+ "Apple's speech to text does not support this language.": "Apples Spracherkennung unterstützt diese Sprache nicht.",
+ "Apple's speech model could not be downloaded.": "Apples Sprachmodell konnte nicht geladen werden.",
+ "Downloading Apple's speech model…": "Apples Sprachmodell wird geladen…",
+ "Transcribing on this {device}…": "Wird auf diesem {device} transkribiert…",
+ "Apple's speech to text failed · cleaning up the live text…": "Apples Spracherkennung fehlgeschlagen · Live-Text wird aufgeräumt…",
+ "Speech to text": "Sprache zu Text",
+ "Taskdesk (server)": "Taskdesk (Server)",
+ "Taskdesk (your computer)": "Taskdesk (dein Computer)",
+ "This {device} (Apple, on device)": "Dieses {device} (Apple, auf dem Gerät)",
+ "This {device} · Needs iOS 26": "Dieses {device} · Braucht iOS 26",
+ "Speech to text: who makes the final text of a dictation. This {device}: Apple's speech to text makes it on this {device} (the first time in a language it downloads Apple's speech model); Taskdesk gets only the text, for the clean-up. Voice messages are always transcribed by Taskdesk. This device only.": "Sprache zu Text: wer den fertigen Text eines Diktats macht. Dieses {device}: Apples Spracherkennung macht ihn auf diesem {device} (beim ersten Mal in einer Sprache lädt sie Apples Sprachmodell); Taskdesk bekommt nur den Text, zum Aufräumen. Sprachnachrichten transkribiert immer Taskdesk. Nur dieses Gerät.",
+ "Needs iOS 26.": "Braucht iOS 26."
 }

@@ -152,7 +152,7 @@ let runner = defaultRun;
 async function defaultRun(wav: Buffer, lang: string, person: string | null): Promise<string> {
   const raw = await transcribe(wav, lang, { person, voice: true });
   if (!raw) return '';
-  return cleanup(raw).catch(() => raw);
+  return cleanup(raw, person).catch(() => raw);
 }
 
 /** The event's voice field for a result. */

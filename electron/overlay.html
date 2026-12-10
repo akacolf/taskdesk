@@ -93,7 +93,10 @@ async function startMic(deviceId, tried = []) {
   let myStream, myCtx;
   const stale = () => run !== micRun;
   try {
-    myStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(deviceId ? { deviceId: { exact: deviceId } } : goodDevice ? { deviceId: { ideal: goodDevice } } : {}) } });
+    // The person's first connected microphone, else the one that heard last time, else the system's.
+    const chosen = !deviceId && micOrder.length ? micpick.firstMic(micOrder, await navigator.mediaDevices.enumerateDevices()) : null;
+    if (stale()) return;
+    myStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(deviceId ? { deviceId: { exact: deviceId } } : chosen ? { deviceId: { ideal: chosen } } : goodDevice ? { deviceId: { ideal: goodDevice } } : {}) } });
     const usedId = myStream.getAudioTracks()[0]?.getSettings().deviceId;
     if (stale()) return myStream.getTracks().forEach((t) => t.stop());
     myCtx = new AudioContext({ sampleRate: RATE });
@@ -136,7 +139,10 @@ function closeMic(m = { stream, ctx, src, node }) {
   if (m.ctx === ctx) ctx = stream = node = src = null;
 }
 
-dict.on('dict:start', ({ mode }) => {
+// Settings › Voice › Microphone: the person's order on this computer (labels; micpick.firstMic).
+let micOrder = [];
+dict.on('dict:start', ({ mode, mics }) => {
+  micOrder = Array.isArray(mics) ? mics : [];
   pill.className = 'pill on';
   modeEl.hidden = mode !== 'free';
   if (!running) {

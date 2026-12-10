@@ -56,6 +56,8 @@ import { startComputerKeys } from './computerkey.ts';
 import * as places from './routes/places.ts';
 import * as browser from './routes/browser.ts';
 import * as system from './routes/system.ts';
+import * as speechRoutes from './routes/speech.ts';
+import { speechFirstRun } from './dictate.ts';
 import * as settings from './routes/settings.ts';
 import * as mac from './routes/mac.ts';
 import * as media from './routes/media.ts';
@@ -120,7 +122,7 @@ if (SOCKET && (await probeSocket(SOCKET)) === 'live') {
 }
 
 const router = new Router();
-for (const m of [publishRoutes, tasks, system, media, accounts, places, settings, mac, connectors, logins, browser, agents, notify, mobilePair, siteLogins, passwordRoutes, todosRoutes, soundRoutes, inboxRoutes, issuesRoutes, whatsappRoutes, channelRoutes, usageRoutes, botRoutes, setupRoutes, updateRoutes, errorRoutes, reportRoutes, meshRoutes, memoryRoutes, careRoutes, computerImportRoutes, joinHandoverRoutes]) m.register(router);
+for (const m of [publishRoutes, tasks, system, speechRoutes, media, accounts, places, settings, mac, connectors, logins, browser, agents, notify, mobilePair, siteLogins, passwordRoutes, todosRoutes, soundRoutes, inboxRoutes, issuesRoutes, whatsappRoutes, channelRoutes, usageRoutes, botRoutes, setupRoutes, updateRoutes, errorRoutes, reportRoutes, meshRoutes, memoryRoutes, careRoutes, computerImportRoutes, joinHandoverRoutes]) m.register(router);
 
 /** Server-wide changes that are the admin's in multiplayer (in route modules that do not check it themselves). */
 const adminOnly = (method: string, parts: string[]) => parts[1] === 'places' && method !== 'GET';
@@ -541,6 +543,8 @@ server.listen(PORT, '127.0.0.1', () => {
   // Model prices for Settings › Usage, fetched again every 12 hours (prices.ts).
   startPrices(DATA_DIR);
   startPlanPrices(DATA_DIR);
+  // A fresh server with no speech to text downloads the recommended local model once (dictate.ts speechFirstRun).
+  if (!DEMO) setTimeout(() => void speechFirstRun().catch((e) => console.error('[speech] first run failed', e)), 60_000).unref();
   startReportTimers();
   startOpenModelRefresh();
   // Every person's nightly care task (retro.ts; new people too, so it checks again every hour).

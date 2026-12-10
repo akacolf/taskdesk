@@ -99,7 +99,6 @@ const DE = {
   'Right Control (⌃)': 'Rechte Control-Taste (⌃)',
   'Dictation key 🎤 (Logitech)': 'Diktiertaste 🎤 (Logitech)',
   'Set Key… (press it)': 'Taste festlegen … (drück sie)',
-  'AI Clean-up': 'KI-Aufräumen',
   'Voice input is off (Settings › Behavior)': 'Spracheingabe ist aus (Einstellungen › Verhalten)',
   'Hold fn to dictate: allow Input Monitoring…': 'fn halten zum Diktieren: Eingabeüberwachung erlauben …',
   'Start / Stop Dictation': 'Diktieren starten / stoppen',

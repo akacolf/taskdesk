@@ -26,6 +26,7 @@
     "node-pty": "^1.1.0",
     "nodemailer": "10.6.4",
     "tldts": "7.6.6",
+    "transcribe-cpp": "0.4.1",
     "ws": "^8.23.1",
     "zod": "^4.6.7"
   },
@@ -75,7 +76,7 @@
     "postinstall": "chmod +x node_modules/.pnpm/node-pty@*/node_modules/node-pty/prebuilds/*/spawn-helper || true",
     "mobile:pair": "./scripts/mobile-pair.sh",
     "mobile:install": "./scripts/mobile-install.sh",
-    "test": "node --test --test-concurrency=4 --test-timeout=120000 --test-force-exit server/*.test.ts web/*.test.ts web/ui/*.test.ts electron/*.test.cjs kit/test/*.test.mjs scripts/*.test.mjs push-relay/*.test.mjs setup-relay/*.test.mjs hosted/*.test.mjs",
+    "test": "node --test --test-concurrency=4 --test-timeout=120000 --test-force-exit server/*.test.ts server/speech/*.test.ts web/*.test.ts web/ui/*.test.ts electron/*.test.cjs kit/test/*.test.mjs scripts/*.test.mjs push-relay/*.test.mjs setup-relay/*.test.mjs hosted/*.test.mjs",
     "test:kit": "node --test kit/test/*.test.mjs",
     "licenses:check": "node scripts/licenses-check.mjs",
     "design:check": "node scripts/tokens.mjs --check && node scripts/design-lint.mjs",

@@ -26,6 +26,9 @@ const ONLY_ON = {
   // so the copy cannot work there; Linux Chrome keeps its key elsewhere (the desktop's keyring), not read yet.
   chromeProfiles: ['darwin'],
   useChromeSignIn: ['darwin'],
+  // Apple's built-in speech to text on this computer (applespeech.cjs): only macOS has it.
+  appleSpeech: ['darwin'],
+  setAppleSpeech: ['darwin'],
 };
 
 const calls = {
@@ -33,6 +36,11 @@ const calls = {
   useChromeSignIn: (dir) => ipcRenderer.invoke('claude-session:import', String(dir)),
   // Start or stop dictation (the mic button in the reply box); the text goes where the cursor is.
   dictate: () => ipcRenderer.invoke('dictation:toggle'),
+  // Settings › Voice: Apple Speech on this Mac ({available, why, locales, on}), and choosing it for this Mac.
+  appleSpeech: () => ipcRenderer.invoke('speech:apple'),
+  setAppleSpeech: (on) => ipcRenderer.invoke('speech:apple-set', on === true),
+  // Settings › Voice › Microphone: the order this computer's dictation uses (labels).
+  setMics: (order) => ipcRenderer.invoke('speech:mics', Array.isArray(order) ? order.map(String) : []),
   // The first-start permissions screen: Taskdesk's own macOS permissions, and ask for one (prompt or System Settings pane).
   permissions: () => ipcRenderer.invoke('permissions:status'),
   askPermission: (kind) => ipcRenderer.invoke('permissions:ask', String(kind)),

@@ -28,7 +28,7 @@ export function InfoTip({ children, label, side = "start" }: { children: ReactNo
 /** A note is short when it fits one line next to the title; longer ones go behind an ⓘ. */
 export const shortNote = (note: ReactNode) => typeof note === "string" && note.length <= 90;
 
-export type SelectOption = { value: string; label: ReactNode; /** shorter text for the closed button */ short?: string; disabled?: boolean; /** its sign in the list (a status icon, an avatar, a group's colour): every row of a list with signs keeps the same room for it */ icon?: ReactNode };
+export type SelectOption = { value: string; label: ReactNode; /** shorter text for the closed button */ short?: string; disabled?: boolean; /** its sign in the list (a status icon, an avatar, a group's colour): every row of a list with signs keeps the same room for it */ icon?: ReactNode; /** a group's heading in the list ("On this computer", "Cloud"): not a choice */ heading?: boolean };
 
 /** Our dropdown (docs/ui.md rule 2): a button with the current choice and a chevron, a list in a small card below.
  *  Keys: Enter, Space or ↓ open it; ↑ ↓ move, Home and End jump to the first and last option, Enter picks, Esc closes;
@@ -43,7 +43,7 @@ export function Select({ value, options, onChange, ariaLabel, className = "", di
   const list = useRef<HTMLUListElement>(null);
   const uid = useId();
   const cur = options.find((o) => o.value === value);
-  const signs = options.some((o) => o.icon);
+  const signs = options.some((o) => o.icon && !o.heading);
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
@@ -97,13 +97,19 @@ export function Select({ value, options, onChange, ariaLabel, className = "", di
       </button>
       {open && (
         <ul ref={list} id={listId(uid)} className="select-list" role="listbox" aria-label={ariaLabel}>
-          {options.map((o, i) => (
+          {options.map((o, i) =>
+            o.heading ? (
+              <li key={o.value} id={optionId(uid, i)} role="presentation" className="select-heading">
+                {o.label}
+              </li>
+            ) : (
             <li key={o.value} id={optionId(uid, i)} role="option" aria-selected={o.value === value} aria-disabled={o.disabled || undefined} className={`${i === hi ? "hi" : ""} ${o.disabled ? "off" : ""}`} onMouseEnter={() => !o.disabled && setHi(i)} onMouseDown={(e) => { e.preventDefault(); pick(i); }}>
               <span className="select-check">{o.value === value && <I.check />}</span>
               {signs && <span className="select-ico">{o.icon}</span>}
               {o.label}
             </li>
-          ))}
+            ),
+          )}
         </ul>
       )}
     </span>

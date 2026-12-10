@@ -545,6 +545,24 @@ ipcMain.handle('dictation:toggle', (e) => {
   return true;
 });
 
+// Settings › Voice › "On this Mac: Apple Speech" (applespeech.cjs): this Mac makes the text of a dictation, also when
+// the app shows a server.
+ipcMain.handle('speech:apple', async (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return dict ? dict.appleSpeech() : { available: false, why: 'mac-only', locales: [], on: false };
+});
+ipcMain.handle('speech:apple-set', (e, on) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  dict?.setAppleSpeech(on === true);
+  return true;
+});
+
+ipcMain.handle('speech:mics', (e, order) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  dict?.setMics(order);
+  return true;
+});
+
 app.on('web-contents-created', (_e, contents) => {
   // Once a quit began, a page's beforeunload cannot stop it halfway (quitguard.cjs).
   contents.on('will-prevent-unload', (ev) => quitGuard.willPreventUnload(ev));

@@ -271,15 +271,14 @@ export const SETUP_ITEMS: SetupItem[] = [
   },
   {
     id: 'dictation',
-    title: 'Dictation',
-    about: 'Hold fn and speak: the text is typed where your cursor is, in any app. It runs on this computer.',
-    only: 'mac',
+    title: 'Speech to text',
+    about: 'Speak instead of typing: voice messages, and in the desktop app on a Mac hold fn to dictate into any app. A model on this computer turns speech into text; nothing leaves it.',
     optional: true,
-    manual: { label: 'Show steps', steps: ['Dictation needs whisper.cpp and llama.cpp (Homebrew: brew install whisper-cpp llama.cpp) and their models, about 3 GB in ~/.taskdesk/models. The setup session downloads them for you.', 'System Settings › Keyboard: "Press 🌐 key to" → Do Nothing.', 'Allow Accessibility, Input Monitoring and Microphone for Taskdesk (the welcome tour has a screen for it).'] },
+    manual: { open: 'voice', label: 'Open Voice', steps: ['Settings › Voice: pick "A model on this machine", then Download on the model marked Recommended for your languages (about 200 MB to 1 GB).', 'Or pick a cloud service there (OpenAI, OpenRouter, xAI, ElevenLabs or your own server) and paste its key.', 'On a Mac, for hold fn: System Settings › Keyboard › "Press 🌐 key to" → Do Nothing, and allow Accessibility, Input Monitoring and Microphone for Taskdesk (the welcome tour has a screen for it).'] },
     agent: {
-      how: 'Check `GET /api/dictate` (installed). When it is not: the desktop app does not bring it (its install step has Claude Code, the GitHub CLI and Cua Driver only). With Homebrew, run `brew install whisper-cpp llama.cpp` and download the three models into ~/.taskdesk/models with the same URLs as the Dictation block of scripts/install.sh (github.com/taskdeskdev/taskdesk) (ggml-large-v3-turbo-q5_0.bin and ggml-silero-v5.1.2.bin for whisper.cpp, Qwen3-4B-Instruct-2507-Q4_K_M.gguf for the clean-up; about 3 GB, wait for it). Without Homebrew, ask the person once whether they want it, and decline the item when not. Never send the person to a git clone or `./scripts/install.sh`: that is only for people who develop Taskdesk (a Taskdesk run from a checkout, where `./scripts/install.sh` again does all of it). Then tell the person to set System Settings › Keyboard › "Press 🌐 key to" to Do Nothing, hold fn once and speak. The permissions are the welcome tour\'s screen; point to it when one is off.',
-      you: 'Set the 🌐 key to Do Nothing; hold fn and say a sentence',
-      check: '`GET /api/dictate`: installed true; the person says the test sentence appeared',
+      how: 'Read `GET /api/speech`: `status.installed` says whether speech to text works, `models[]` has each local model with its `role` (recommended, faster, accurate) for the person\'s languages (`prefs.languages`; set them with `POST /api/speech/prefs {languages: ["de","en"]}` when you know them). Ask once in one card: a model on this machine (private, free, recommended) or a cloud service with their key. Local: `POST /api/speech/models/<id>/use` with the recommended model\'s id (url-encoded) downloads, checks and selects it; poll `GET /api/speech` until that model\'s `state` is `installed`. Cloud: `POST /api/speech/prefs {engine: "cloud", cloud: {provider}}`; the key is the person\'s to type in Settings › Voice, never yours. On a shared server only admins download models. On a Mac, for hold fn, tell the person to set System Settings › Keyboard › "Press 🌐 key to" to Do Nothing; the permissions are the welcome tour\'s screen.',
+      you: 'Pick a model or a cloud service; then say a sentence into the mic',
+      check: '`GET /api/speech`: status.installed true; `POST /api/speech/test` with a short WAV gives text',
     },
   },
   {

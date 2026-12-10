@@ -161,6 +161,7 @@ async function api(): Promise<Router> {
     import('./routes/mesh.ts'),
     import('./routes/reports.ts'),
     import('./routes/memory.ts'),
+    import('./routes/speech.ts'),
     import('./routes/care.ts'),
     import('./routes/computerimport.ts'),
     import('./routes/joinhandover.ts'),

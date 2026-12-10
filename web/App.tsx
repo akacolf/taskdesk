@@ -30,7 +30,7 @@ import {
 } from "./dialogs.tsx";
 import { here, setMode } from "./mode.ts";
 import { VOICE_RETRY, VOICE_SETTING } from "./Voice.tsx";
-import { ServerDictation, dictationInstall } from "./ServerDictation.tsx";
+import { VoicePage } from "./VoiceSettings.tsx";
 import { getCaps, has, setCaps, type Caps, type ServerCaps } from "./caps.ts";
 import { canNotify, newInNeedsInput, notifyNew, notifyTeammate } from "./notify.ts";
 import { chime, SOUND_OFF_KEY } from "./sound.ts";
@@ -3739,13 +3739,6 @@ export function App() {
               hint: tr("Its own key for your vaults, approves with Touch ID; linked with your phone, both show the same vaults (Settings › Passwords, C there)"),
               run: () => (setSettings("passwords"), vaultAction("computer")),
             },
-            {
-              id: "dictation-install",
-              label: tr("Install local speech to text"),
-              group: "Taskdesk",
-              hint: tr("whisper.cpp on this server, admins (Settings › Behavior, I there)"),
-              run: () => (setSettings("behavior"), dictationInstall()),
-            },
           ]
         : []),
       {
@@ -3755,6 +3748,13 @@ export function App() {
         keys: "⇧ J",
         hint: undefined,
         run: () => setSettings("memory"),
+      },
+      {
+        id: "voice-settings",
+        label: tr("Voice: how your speech becomes text…"),
+        group: "Taskdesk",
+        hint: undefined,
+        run: () => setSettings("voice"),
       },
       {
         id: "usage",
@@ -4936,6 +4936,7 @@ export function App() {
     { id: "accounts", label: mp || !devOn ? tr("AI models") : tr("AI models and providers"), group: "AI", keys: "⇧A" },
     { id: "usage", label: tr("Usage"), group: "AI", keys: "⇧Y" },
     { id: "memory", label: tr("Memory"), group: "AI", keys: "⇧J" },
+    { id: "voice", label: tr("Voice##settings section"), group: "AI" },
     ...(chatApps.length
       ? [
           { id: "chats" as const, label: tr("Personal assistant"), group: "AI", state: chatsWarn ? "Needs you" : chatsLinked ? tr("{n} linked", { n: chatsLinked }) : undefined, warn: chatsWarn },
@@ -5115,9 +5116,10 @@ export function App() {
                 </SetRow>
               )}
             </SetGroup>
-            {server && <ServerDictation flash={flash} />}
           </>
         );
+      case "voice":
+        return <VoicePage flash={(t) => flash(t)} server={server} />;
       case "care": {
         // Settings › Care (docs/care.md): one place for how Taskdesk keeps itself healthy.
         const up = care ? updateLine(care.update) : null;

@@ -1,0 +1,23 @@
+---
+paths:
+  - "server/speech/**"
+  - "server/routes/speech.ts"
+  - "web/VoiceSettings.tsx"
+  - "web/speech.ts"
+  - "web/speech.test.ts"
+  - "web/i18n/de/voice.ts"
+  - "native/applespeech.swift"
+  - "ios/Taskdesk/AppleSpeech.swift"
+  - "electron/applespeech.cjs"
+  - "web/mics.ts"
+---
+
+Settings › Voice (docs/voice-transcription.md is the guide; `web/VoiceSettings.tsx`, pure parts `web/speech.ts`; API `server/routes/speech.ts`), like T3 Code's voice settings and as plain: the page shows only Transcribe with (a grouped dropdown: Off, Apple Speech, the catalog's three picks for the person's languages plus downloaded models, the cloud services), the cloud key, Silence filtering, Remove filler words, Clean up transcripts (one switch, on by default), Microphone and Your dictionary; on a server it is split into this device ("This Mac" / "This browser": Apple Speech in the desktop app, the microphone) and "Taskdesk server" (the person's choices kept there for all devices); the rest picks itself or is API-only (language, translate, aliases, clean-up model and prompt, hardware). Each person picks where speech becomes text (`server/speech/prefs.ts`: `auto`, `local`, `apple`, `cloud`, `off`; per person in `<person dir>/speech.json`, single user `<data>/speech/prefs.json`), and `transcribe` in `server/dictate.ts` routes by it (`speechRoute`; `auto` = a downloaded model, else the older whisper.cpp/cloud path `legacyTranscribe`). Every engine's text then gets `finishText` (hallucinations, the dictionary, filler words) and the clean-up (`cleanup`: the person's pick, else `mainCleanupModel`, a cheap model of the main provider: Sonnet on Claude through `askSmall`'s `model` option, the cheap open model on OpenRouter; else or on a failure the old automatic path).
+
+Local models: the pinned catalog `server/speech/catalog.json` (Handy's `@handy-computer/models` 0.2.3, matched to `transcribe-cpp` 0.4.1 in package.json: change both together) and T3 Code's Recommended/Faster/More accurate rules with `policy.json` (`recommend` in `catalog.ts`). `store.ts`: downloads into `<data>/speech/models` (`TASKDESK_SPEECH_MODELS`) with a fixed `.part` name and Range resume, size + SHA-256 check, a `.ok` marker; copies in the Hugging Face cache or the Handy app are linked. Only admins download or delete on a shared server (`canDownload`); everyone can pick. `engine.ts` + `worker.ts`: transcribe.cpp in a forked worker (`serialization: 'advanced'`), Silero VAD (filters silence, cuts long audio for models without long_form), GPU with a CPU fallback, unloads after the machine's idle time (`<data>/speech/config.json`, admins; `TASKDESK_DICTATION_IDLE_MIN=0` = never). `localLanguage`: "auto" on a model without language detection takes the person's first language it speaks (else a German speaker got an English translation). `speechFirstRun`: a server with no speech to text at all downloads the recommended English+German model once (`TASKDESK_SPEECH_AUTO=off`).
+
+Cloud (`cloud.ts`): OpenAI, OpenRouter, xAI, ElevenLabs, a custom OpenAI-compatible address; the person's own key (`POST /api/speech/key`, the person only, never an agent; provider-key store), else the server's `TASKDESK_SECRET_*`. Apple (`apple.ts`): the helper `~/.taskdesk/bin/taskdesk-applespeech` (`native/applespeech.swift`, macOS 26, not in server mode); the iPhone's own mic has the same choice (`ios/Taskdesk/AppleSpeech.swift`, Behavior › Voice). The Mac app's arm64 and universal builds run on macOS 26 runners and carry the helper; the Intel one (macOS 15) does not. With a server, the desktop app on a Mac runs the helper itself (`electron/applespeech.cjs`, this Mac's choice `speech: "apple"` in `~/.taskdesk/dictation.json`, the page's `appleSpeech`/`setAppleSpeech` calls): its dictation sends only the text, with `finish` to `POST /api/dictate/cleanup` (dictionary, filler words, then the clean-up). Microphone (`web/mics.ts`, `firstMic` in `electron/micpick.cjs`, both run `web/mics.cases.json`): this device's order of microphone labels in local storage (`micOrder`) and, in the desktop app, `mics` for its dictation; voice input uses the first connected one. The clean-up is one switch for every device (the desktop app's own AI Clean-up menu item is gone).
+
+Agents may change the person's choices (every button of the app); keys and the machine's hardware settings only the person (admins on a server). The setup checklist's `dictation` item ("Speech to text") points here on every platform. Tests `server/speech/*.test.ts`, `web/speech.test.ts`.
+
+See also: `system-dictation`, `voice-messages`, `settings-search`.

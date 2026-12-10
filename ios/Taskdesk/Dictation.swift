@@ -9,8 +9,9 @@ private let log = Logger(subsystem: "dev.taskdesk.mobile", category: "dictation"
 /// Dictation like on the Mac, with live text while you speak.
 /// - While recording: the iPhone's own speech recognizer shows the text live (SpeechAnalyzer on iOS 26 when the app is
 ///   built with the iOS 26 SDK, else SFSpeechRecognizer, on the device when it can).
-/// - On stop: Taskdesk makes the final text (POST /api/dictate: OpenAI on a server, whisper.cpp on a Mac). When that
-///   fails, the live text is the result. Then Taskdesk's AI clean-up polishes it (POST /api/dictate/cleanup); the raw
+/// - On stop: Taskdesk makes the final text (POST /api/dictate: OpenAI on a server, whisper.cpp on a Mac), or, with
+///   Settings › Behavior › Speech to text › This device (iOS 26), Apple's speech to text on the phone (AppleSpeech.swift).
+///   When that fails, the live text is the result. Then Taskdesk's AI clean-up polishes it (POST /api/dictate/cleanup); the raw
 ///   text wins when the clean-up fails.
 @MainActor
 final class LevelMeter: ObservableObject {
@@ -32,7 +33,7 @@ enum KeepAwake {
 @MainActor
 final class Dictation: ObservableObject {
     enum State: Equatable { case idle, recording, transcribing, polishing, failed(String) }
-    enum Engine: Equatable { case taskdesk, live }
+    enum Engine: Equatable { case taskdesk, apple, live }
 
     @Published var state: State = .idle {
         didSet { KeepAwake.set(ObjectIdentifier(self), on: state == .recording || state == .transcribing || state == .polishing) }
@@ -53,6 +54,8 @@ final class Dictation: ObservableObject {
     @Published private(set) var live = ""
     /// Which engine makes the final text, shown in DictationStatus.
     @Published private(set) var engine: Engine = .taskdesk
+    /// Apple's speech model for the language downloads (the first on-device dictation in that language).
+    @Published private(set) var downloadingModel = false
 
     private var capture: AudioCapture?
     private var liveTranscriber: LiveTranscriber?
@@ -204,12 +207,26 @@ final class Dictation: ObservableObject {
         var lastError: Error?
         // Taskdesk makes the final text: it handles German, English and both mixed in one sentence. The live text when
         // it fails or cannot be reached.
-        if let api, let wav = try? Data(contentsOf: file) {
+        let onDevice = SpeechToText.onDevice
+        if onDevice {
+            // This device makes the text (Apple's speech to text): the audio stays on the phone. The live recognizer
+            // ends first, so two analyzers never run at once, and its text tells German from English.
+            engine = .apple
+            let heard = await liveFinal.value
+            do {
+                let locale = AppleSpeech.locale(chosen: LiveText.shared.locale, heard: heard)
+                raw = try await AppleSpeech.transcribe(file: file, locale: locale) { [weak self] on in self?.downloadingModel = on }
+            } catch {
+                lastError = error
+                log.error("Apple transcription failed: \(error.localizedDescription, privacy: .public)")
+            }
+            downloadingModel = false
+        } else if let api, let wav = try? Data(contentsOf: file) {
             engine = .taskdesk
             do { raw = try await api.dictate(wav: wav) } catch { lastError = error; log.error("Transcription failed: \(error.localizedDescription, privacy: .public)") }
         }
         let fallback = await liveFinal.value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.isEmpty, !fallback.isEmpty, lastError != nil || api == nil {
+        if raw.isEmpty, !fallback.isEmpty, lastError != nil || (api == nil && !onDevice) {
             // Taskdesk could not transcribe, but you saw text: keep it.
             engine = .live
             raw = fallback
@@ -223,7 +240,7 @@ final class Dictation: ObservableObject {
         }
         live = raw
         state = .polishing
-        let text = (try? await api?.cleanup(raw)) ?? raw
+        let text = (try? await api?.cleanup(raw, finish: engine == .apple)) ?? raw
         state = .idle
         live = ""
         return text.isEmpty ? raw : text
@@ -729,11 +746,14 @@ struct DictationStatus: View {
         case .recording:
             Label(tr("Listening… tap ■ to stop"), systemImage: "waveform")
                 .font(.caption).foregroundStyle(.red).lineLimit(2)
+        case .transcribing where dictation.engine == .apple:
+            Label(dictation.downloadingModel ? tr("Downloading Apple's speech model…") : tr("Transcribing on this {device}…", ["device": Device.name]), systemImage: dictation.downloadingModel ? "arrow.down.circle" : "waveform")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
         case .transcribing:
             Label(Host.isServer ? tr("Transcribing on the server…") : tr("Transcribing in Taskdesk…"), systemImage: "waveform")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(2)
         case .polishing:
-            Label(dictation.engine == .live ? tr("Taskdesk not reached · cleaning up…") : tr("Cleaning up…"), systemImage: "sparkles")
+            Label(dictation.engine == .live ? (SpeechToText.onDevice ? tr("Apple's speech to text failed · cleaning up the live text…") : tr("Taskdesk not reached · cleaning up…")) : tr("Cleaning up…"), systemImage: "sparkles")
                 .font(.caption).foregroundStyle(.secondary)
         case let .failed(msg): Label(msg, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red).onTapGesture { dictation.state = .idle }
         case .idle: EmptyView()

@@ -5,7 +5,8 @@
 // fn comes from a small Swift helper (taskdesk-fn); speech is turned into text by the Taskdesk service
 // (whisper.cpp on this Mac). In Taskdesk the live text streams straight into the text box at the cursor; for other
 // apps a small overlay at the bottom of the screen shows it, and the text is pasted at the end.
-const { BrowserWindow, clipboard, globalShortcut, ipcMain, screen, shell, systemPreferences } = require('electron');
+const { BrowserWindow, app, clipboard, globalShortcut, ipcMain, screen, shell, systemPreferences } = require('electron');
+const appleSpeech = require('./applespeech.cjs');
 const { execFile } = require('node:child_process');
 const { PASTE_SCRIPT, powershellArgs } = require('./platform.cjs');
 const { t: L } = require('./i18n.cjs');
@@ -42,9 +43,9 @@ function keyLabel(spec) {
 }
 function loadConfig() {
   try {
-    return { key: 'fn', fn: true, cleanup: true, ...JSON.parse(fs.readFileSync(CONFIG, 'utf8')) };
+    return { key: 'fn', fn: true, ...JSON.parse(fs.readFileSync(CONFIG, 'utf8')) };
   } catch {
-    return { key: 'fn', fn: true, cleanup: true };
+    return { key: 'fn', fn: true };
   }
 }
 
@@ -67,8 +68,12 @@ function wav(samples) {
 }
 
 // `deliver` and `askMic` are for tests only.
-function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperPath, log = () => {}, deliver, askMic = true, onChange = () => {} }) {
+function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperPath, log = () => {}, deliver, askMic = true, onChange = () => {}, apple = appleSpeech.create() }) {
   let config = loadConfig();
+  // The person's dictation languages (GET /api/dictate): Apple Speech needs one.
+  let languages = [];
+  // Apple Speech on this Mac (Settings › Voice, `config.speech`): the audio stays here, only the text goes to Taskdesk.
+  const onMac = () => config.speech === 'apple';
   function saveConfig(patch) {
     config = { ...config, ...patch };
     try {
@@ -86,7 +91,9 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
     try {
       const res = await fetch(`${serviceUrl}/api/dictate`, { headers: { 'x-taskdesk': '1', ...serviceHeaders() }, signal: AbortSignal.timeout(5000) });
       if (!res.ok) return;
-      const off = (await res.json()).off === true;
+      const body = await res.json();
+      if (Array.isArray(body.languages)) languages = body.languages.map(String);
+      const off = body.off === true;
       if (off === voiceOff) return;
       voiceOff = off;
       log(`voice input ${off ? 'off' : 'on'}`);
@@ -204,6 +211,12 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
   // `r.lang`: the language the first live text was in (the service guesses it). Sent from then on, so whisper skips its
   // language detection, about 0.8 s of every request.
   async function post(samples, r) {
+    if (onMac()) {
+      const system = typeof app?.getPreferredSystemLanguages === 'function' ? app.getPreferredSystemLanguages() : [];
+      const { text, locale } = await apple.transcribe(wav(samples), [r?.lang, ...languages, ...system, 'en']);
+      if (r && !r.lang) r.lang = locale.split(/[-_]/)[0].toLowerCase();
+      return text;
+    }
     const res = await fetch(`${serviceUrl}/api/dictate?lang=${r?.lang || 'auto'}`, {
       method: 'POST',
       headers: { 'x-taskdesk': '1', ...serviceHeaders(), 'content-type': 'audio/wav' },
@@ -308,7 +321,7 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
     rec = { mode, downAt: mode === 'hold' && key.held ? key.downAt : Date.now(), chunks: [], peaks: [], samples: 0, peak: 0, target, busy: false, sentChunks: 0, sentAt: 0, pieces: [], cutChunk: 0, text: '', ended: false };
     rec.timer = setInterval(() => rec && tick(rec), TICK_MS);
     place();
-    send('dict:start', { mode });
+    send('dict:start', { mode, mics: Array.isArray(config.mics) ? config.mics : [] });
     const r = rec;
     // In Taskdesk the text box itself shows the live text; the bar is for other apps.
     if (target === 'taskdesk')
@@ -441,11 +454,13 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
       setTimeout(() => !rec && overlay?.hide(), 700);
       return;
     }
-    if (config.cleanup) {
+    // The clean-up (Settings › Voice › Clean up transcripts, the person's one switch): Taskdesk answers with the text
+    // as it is when it is off. Apple Speech's text also gets the person's dictionary and filler words there (`finish`).
+    {
       say('dict:text', { text });
       say('dict:state', { state: 'polishing' });
       if (inTaskdesk) pageLive('polish', text);
-      text = await polish(text);
+      text = await polish(text, r.lang);
     }
     say('dict:text', { text, final: true });
     (deliver || insert)(text, r.target);
@@ -458,16 +473,17 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
   }
 
   // AI clean-up on this Mac (filler words, self-corrections, punctuation). The raw text wins when it fails.
-  async function polish(text) {
+  async function polish(text, lang) {
     try {
       const res = await fetch(`${serviceUrl}/api/dictate/cleanup`, {
         method: 'POST',
         headers: { 'x-taskdesk': '1', ...serviceHeaders(), 'content-type': 'application/json' },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify(onMac() ? { text, finish: true, language: lang } : { text }),
         signal: AbortSignal.timeout(6000),
       });
       const body = await res.json().catch(() => ({}));
-      return (res.ok && body.text) || text;
+      // A failed clean-up still sends the text back (with the dictionary and filler words of `finish`).
+      return (typeof body.text === 'string' && body.text) || text;
     } catch {
       return text;
     }
@@ -650,8 +666,6 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
     })),
     ...(KEYS.some((k) => k.spec === config.key) ? [] : [{ label: L(keyLabel(config.key)), type: 'radio', checked: true }]),
     { label: L('Set Key… (press it)'), click: learn },
-    { type: 'separator' },
-    { label: L('AI Clean-up'), type: 'checkbox', checked: !!config.cleanup, click: (item) => saveConfig({ cleanup: item.checked }) },
   ];
 
   if (process.platform === 'darwin') startHelper();
@@ -673,6 +687,11 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
     /** The Input Monitoring prompt, only on the person's request (the helper never asks by itself). */
     askListen: () => helper?.stdin.write('ask\n'),
     toggle: (target) => (rec ? stop() : start('free', target)),
+    /** Settings › Voice: Apple Speech on this Mac ({available, why, locales, on}) and turning it on or off. */
+    appleSpeech: async () => ({ ...(await apple.status()), on: onMac() }),
+    setAppleSpeech: (on) => saveConfig({ speech: on ? 'apple' : null }),
+    /** Settings › Voice › Microphone: this computer's order (labels, "default" for the system's). */
+    setMics: (order) => saveConfig({ mics: Array.isArray(order) ? order.filter((x) => typeof x === 'string').slice(0, 50) : [] }),
     /** Menu items for View › Dictation. */
     menu: () => [
       ...(voiceOff ? [{ label: L('Voice input is off (Settings › Behavior)'), enabled: false }, { type: 'separator' }] : []),
@@ -691,7 +710,7 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
       { label: L('Start / Stop Dictation'), accelerator: 'Ctrl+Alt+D', click: () => (rec ? stop() : start('free')) },
       // fn and the extra key come from the Mac's helper (taskdesk-fn); elsewhere the shortcut above works in every app
       // (Windows pastes the text there, Linux leaves it on the clipboard).
-      ...(process.platform !== 'darwin' ? [{ type: 'separator' }, { label: L('AI Clean-up'), type: 'checkbox', checked: !!config.cleanup, click: (item) => saveConfig({ cleanup: item.checked }) }] : macKeys()),
+      ...(process.platform !== 'darwin' ? [] : macKeys()),
     ],
     quit: () => {
       helper?.kill();

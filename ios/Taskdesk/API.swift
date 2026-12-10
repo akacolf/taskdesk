@@ -1100,10 +1100,12 @@ struct API {
         return try JSONDecoder().decode(VoiceUpload.self, from: data)
     }
 
-    /// The AI clean-up in Taskdesk (filler words, self-corrections, punctuation).
-    func cleanup(_ text: String) async throws -> String {
+    /// The AI clean-up in Taskdesk (filler words, self-corrections, punctuation). `finish`: the text was made on this
+    /// device (Apple's speech to text), so Taskdesk first gives it the person's dictionary and filler words.
+    func cleanup(_ text: String, finish: Bool = false) async throws -> String {
         try await ready()
-        guard var r = request("/api/dictate/cleanup", method: "POST", body: ["text": text]) else { throw APIError.notPaired }
+        let body: [String: Any] = finish ? ["text": text, "finish": true] : ["text": text]
+        guard var r = request("/api/dictate/cleanup", method: "POST", body: body) else { throw APIError.notPaired }
         r.timeoutInterval = 10
         let data = try await API.session.data(for: r).0
         return ((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["text"] as? String ?? text).trimmingCharacters(in: .whitespacesAndNewlines)

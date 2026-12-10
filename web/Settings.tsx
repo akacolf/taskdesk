@@ -29,6 +29,7 @@ export type SettingsId =
   | "usage"
   | "load"
   | "memory"
+  | "voice"
   | "notifications"
   | "phone"
   | "network"

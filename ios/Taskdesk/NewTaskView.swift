@@ -482,6 +482,7 @@ struct BehaviorView: View {
     @AppStorage(Store.chatFullscreenKey) private var chatFullscreen = false
     @AppStorage(LinkOpening.key) private var linksInApp = false
     @AppStorage(QuickLink.key) private var quickLink = QuickLink.fallback
+    @AppStorage(SpeechToText.key) private var speechToText = SpeechToText.taskdesk
     @State private var chipError: String?
     @State private var voiceError: String?
     @State private var languageError: String?
@@ -521,9 +522,15 @@ struct BehaviorView: View {
                         .tint(Palette.live)
                     if store.me?.voice != false {
                         Picker(tr("Live text"), selection: $liveText.language) { ForEach(LiveText.languages, id: \.id) { Text($0.name).tag($0.id) } }
+                        Picker(tr("Speech to text"), selection: $speechToText) {
+                            Text(Host.isServer ? tr("Taskdesk (server)") : tr("Taskdesk (your computer)")).tag(SpeechToText.taskdesk)
+                            Text(SpeechToText.deviceAvailable ? tr("This {device} (Apple, on device)", ["device": Device.name]) : tr("This {device} · Needs iOS 26", ["device": Device.name])).tag(SpeechToText.device)
+                        }
+                        .disabled(!SpeechToText.deviceAvailable)
                     }
                 } header: { Text(tr("Voice")) } footer: {
-                    Text(voiceError ?? tr("The mic in the reply box and in New task, ⌃⌥R and hold fn in the desktop app. Off when you dictate with another tool, e.g. Wispr Flow or the keyboard's own mic. Your own setting, on all your devices. Live text: while you speak, this {device} shows a quick preview in this language; the final text from {host} replaces it.", ["device": Device.name, "host": Host.name]))
+                    Text(voiceError ?? tr("The mic in the reply box and in New task, ⌃⌥R and hold fn in the desktop app. Off when you dictate with another tool, e.g. Wispr Flow or the keyboard's own mic. Your own setting, on all your devices. Live text: while you speak, this {device} shows a quick preview in this language; the final text from {host} replaces it.", ["device": Device.name, "host": Host.name])
+                        + "\n\n" + speechToTextNote)
                 }
             }
             if store.me != nil { BugOffersSection() }
@@ -543,6 +550,12 @@ struct BehaviorView: View {
         }
         .navigationTitle(tr("Behavior"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// The footer's words on Speech to text.
+    private var speechToTextNote: String {
+        let note = tr("Speech to text: who makes the final text of a dictation. This {device}: Apple's speech to text makes it on this {device} (the first time in a language it downloads Apple's speech model); Taskdesk gets only the text, for the clean-up. Voice messages are always transcribed by Taskdesk. This device only.", ["device": Device.name])
+        return SpeechToText.deviceAvailable ? note : note + " " + tr("Needs iOS 26.")
     }
 
     /// The app's language, the person's own setting on the server (the same as the web's). Instant: the app switches
