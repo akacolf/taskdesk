@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createECDH } from 'node:crypto';
 import { classifyItem, suggestProtected } from './pwsplit.ts';
+import { aadFor, open } from './sealed.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-pwsplit-'));
 process.env.TASKDESK_DATA = dir;
@@ -56,11 +57,12 @@ test('classifyItem and suggestProtected: cards, banking, and shopping only; ordi
   ]);
 });
 
-test('moveItems moves selected items to a protected vault and removes them from the free vault', () => {
+test('moveItems moves selected items to a protected vault, preserves history, and archives them in the free vault', () => {
   const free = pw.createVault(P, { name: 'Imported', level: 'free' });
   const prot = pw.createVault(P, { name: 'Protected', level: 'approval' });
   const gh = pw.putItem(P, free.slug, { title: 'GitHub', urls: ['https://github.com'], username: 'a', password: ['p', '1'].join('-') });
-  const bank = pw.putItem(P, free.slug, { title: 'Chase', urls: ['https://chase.com'], username: 'a', password: ['p', '2'].join('-') });
+  const bank = pw.putItem(P, free.slug, { title: 'Chase', urls: ['https://chase.com'], username: 'a', password: ['p', '2', 'old'].join('-') });
+  pw.putItem(P, free.slug, { id: bank.id, password: ['p', '2', 'new'].join('-') });
   const shop = pw.putItem(P, free.slug, { title: 'Amazon', urls: ['https://www.amazon.de'], username: 'a', password: ['p', '3'].join('-') });
 
   const sug = pw.splitSuggestionsOf(P, free.slug);
@@ -69,14 +71,27 @@ test('moveItems moves selected items to a protected vault and removes them from 
 
   const res = pw.moveItems(P, free.slug, [bank.id, shop.id, 'missing-id'], prot.slug);
   assert.deepEqual(res, { moved: 2, missing: 1 });
-  // Moved items are completely gone from the free vault (not archived there) and now live in the protected vault.
-  assert.deepEqual(pw.itemsOf(P, free.slug).map((i) => i.id), [gh.id]);
+  // Moved items are archived in the free vault (not active, not suggested) and now live in the protected vault.
+  assert.deepEqual(pw.itemsOf(P, free.slug).filter((i) => !i.archived).map((i) => i.id), [gh.id]);
+  assert.deepEqual(pw.itemsOf(P, free.slug).filter((i) => i.archived).map((i) => i.id).sort(), [bank.id, shop.id].sort());
+  assert.deepEqual(pw.splitSuggestionsOf(P, free.slug), []);
   assert.deepEqual(pw.itemsOf(P, prot.slug).map((i) => i.title), ['Amazon', 'Chase']);
+
+  // Password history is re-sealed and preserved on the moved item in the protected vault.
+  const movedChaseView = pw.itemsOf(P, prot.slug).find((i) => i.title === 'Chase')!;
+  assert.equal(movedChaseView.versions, 1);
+  const protStored = pw.storedVaults(P).find((v) => v.slug === prot.slug)!;
+  const movedChase = protStored.items.find((i) => i.id === movedChaseView.id)!;
+  const protToken = open(phone.getPrivateKey(), phone.getPublicKey().toString('base64'), protStored.keep!, aadFor('keep', P, prot.slug));
+  const { priv: protPriv } = pw._keyOfToken(protToken);
+  assert.equal(open(protPriv, protStored.publicKey, movedChase.fields.password!, pw.fieldAad(P, prot.slug, movedChase.id, 'password')), 'p-2-new');
+  assert.equal(open(protPriv, protStored.publicKey, movedChase.history![0].fields.password!, pw.fieldAad(P, prot.slug, movedChase.id, 'password')), 'p-2-old');
+
   // Cannot move out of a protected vault on the server.
   assert.throws(() => pw.moveItems(P, prot.slug, [pw.itemsOf(P, prot.slug)[0].id], free.slug), /only opens on your phone or computer/);
 });
 
-test('POST /api/passwords/import suggests sensitive items; move-many is person-only and can create a protected vault', async () => {
+test('POST /api/passwords/import suggests sensitive items; move-many validates before creating a vault and re-import does not restore moved items', async () => {
   const free = pw.createVault(P, { name: 'All logins', level: 'free' });
   const csv = [
     'name,url,username,password',
@@ -112,6 +127,15 @@ test('POST /api/passwords/import suggests sensitive items; move-many is person-o
   });
   assert.equal(badLevel.status, 400);
 
+  // Invalid move request (empty ids) must not create an empty vault, so a retry with the same name succeeds.
+  const emptyIds = await callApi(asPerson, 'POST', '/api/passwords/move-many', {
+    slug: free.slug,
+    ids: [],
+    newVault: { name: 'Banking & Shopping', level: 'approval' },
+  });
+  assert.equal(emptyIds.status, 400);
+  assert.equal(pw.storedVaults(P).some((v) => v.name === 'Banking & Shopping'), false);
+
   // Person creates a protected vault and moves all suggested items in one confirmed step.
   const ok = await callApi(asPerson, 'POST', '/api/passwords/move-many', {
     slug: free.slug,
@@ -122,6 +146,20 @@ test('POST /api/passwords/import suggests sensitive items; move-many is person-o
   const body = ok.body as { moved: number; vault: { slug: string; name: string; level: string } };
   assert.equal(body.moved, 2);
   assert.equal(body.vault.level, 'approval');
-  assert.deepEqual(pw.itemsOf(P, free.slug).map((i) => i.title), ['GitHub']);
+  assert.deepEqual(pw.itemsOf(P, free.slug).filter((i) => !i.archived).map((i) => i.title), ['GitHub']);
   assert.deepEqual(pw.itemsOf(P, body.vault.slug).map((i) => i.title), ['Amazon', 'PayPal']);
+
+  // Importing the same export again updates the archived items in place and never brings moved items back into the free vault.
+  const reimp = await callApi(asPerson, 'POST', '/api/passwords/import', {
+    slug: free.slug,
+    fileName: 'chrome.csv',
+    data: Buffer.from(csv).toString('base64'),
+  });
+  assert.equal(reimp.status, 200);
+  const reimpBody = reimp.body as { added: number; updated: number; failed: number; suggestions?: unknown[] };
+  assert.equal(reimpBody.added, 0);
+  assert.equal(reimpBody.updated, 3);
+  assert.equal(reimpBody.failed, 0);
+  assert.equal(reimpBody.suggestions, undefined);
+  assert.deepEqual(pw.itemsOf(P, free.slug).filter((i) => !i.archived).map((i) => i.title), ['GitHub']);
 });

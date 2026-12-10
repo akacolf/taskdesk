@@ -517,16 +517,29 @@ export function moveItem(person: string, from: unknown, id: unknown, to: unknown
   return made;
 }
 
+function parseMoveIds(ids: unknown): string[] {
+  if (!Array.isArray(ids) || ids.length === 0) throw new Error('Pick at least one item to move.');
+  const unique = [...new Set(ids.filter((x): x is string => typeof x === 'string' && x.length > 0))].slice(0, 5000);
+  if (unique.length === 0) throw new Error('Pick at least one item to move.');
+  return unique;
+}
+
+/** Checks that a batch move out of `from` with `ids` is valid before any destination vault is created. */
+export function checkMoveItems(person: string, from: unknown, ids: unknown): void {
+  const src = mustRead(person, from);
+  parseMoveIds(ids);
+  privOf(person, src);
+}
+
 /** Moves many items out of a free vault into another vault in one write per vault (guided split after import, #927).
- *  Unlike single-item delete, moved items are removed from the free vault rather than archived there, so the server no
- *  longer holds a server-readable copy of items the person chose to protect. Writes destination first. */
+ *  Writes destination first, then archives the moved items in the source vault (matching single-item moveItem), so
+ *  re-importing the same export or syncing a connected vault updates the archived entry instead of adding it back
+ *  to the free vault. */
 export function moveItems(person: string, from: unknown, ids: unknown, to: unknown): { moved: number; missing: number } {
   const src = mustRead(person, from);
   const dst = mustRead(person, to);
   if (src.slug === dst.slug) throw new Error('That is the same vault.');
-  if (!Array.isArray(ids) || ids.length === 0) throw new Error('Pick at least one item to move.');
-  const unique = [...new Set(ids.filter((x): x is string => typeof x === 'string' && x.length > 0))].slice(0, 5000);
-  if (unique.length === 0) throw new Error('Pick at least one item to move.');
+  const unique = parseMoveIds(ids);
   const priv = privOf(person, src);
   const movedIds = new Set<string>();
   let missing = 0;
@@ -542,7 +555,7 @@ export function moveItems(person: string, from: unknown, ids: unknown, to: unkno
       const val = openField(person, src, priv, it, f);
       if (val !== undefined) s[f] = f === 'card' || f === 'passkey' ? JSON.parse(val) : val;
     }
-    applyItem(
+    const made = applyItem(
       person,
       dst,
       {
@@ -560,12 +573,29 @@ export function moveItems(person: string, from: unknown, ids: unknown, to: unkno
       it.source,
       now,
     );
+    if (it.history?.length) {
+      const history: NonNullable<StoredItem['history']> = [];
+      for (const h of it.history) {
+        const fields: Partial<Record<Field, Sealed>> = {};
+        for (const f of FIELDS) {
+          const box = h.fields[f];
+          if (!box) continue;
+          const plain = open(priv, src.publicKey, box, fieldAad(person, src.slug, it.id, f));
+          fields[f] = sealField(person, dst, made.id, f, plain);
+        }
+        if (Object.keys(fields).length) history.push({ at: h.at, fields, ...(h.agent ? { agent: true as const } : {}) });
+      }
+      if (history.length) made.history = trimHistory([...(made.history ?? []), ...history]);
+    }
+    if (it.agentSet) made.agentSet = true;
     movedIds.add(it.id);
   }
   if (movedIds.size > 0) {
     write(person, dst);
     publishIndex(person, dst);
-    src.items = src.items.filter((i) => !movedIds.has(i.id));
+    for (const it of src.items) {
+      if (movedIds.has(it.id)) it.archivedAt = now;
+    }
     write(person, src);
     publishIndex(person, src);
   }

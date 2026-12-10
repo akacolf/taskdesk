@@ -33,7 +33,7 @@ import { computerPlatform, execOnMac, macAutoRuns, resolveMac } from '../macchan
 import { macKeyOf, macLinked, phoneKeyOf, vaultsOf } from '../sitelogins.ts';
 import { macHasCap } from '../macchannel.ts';
 import { FORMATS, type ImportFormat, parseImport } from '../pwimport.ts';
-import { copyConnected, createVault, deleteItem, deleteVault, generatePassword, importItems, itemsOf, moveItem, moveItems, overviewOf, putItem, renameVault, restoreItem, revealItem, itemCode, setLevel, splitSuggestionsOf, stopSync, storedVaults, syncDue, macShareNeeds } from '../pwstore.ts';
+import { checkMoveItems, copyConnected, createVault, deleteItem, deleteVault, generatePassword, importItems, itemsOf, moveItem, moveItems, overviewOf, putItem, renameVault, restoreItem, revealItem, itemCode, setLevel, splitSuggestionsOf, stopSync, storedVaults, syncDue, macShareNeeds } from '../pwstore.ts';
 
 // What an agent may do here (the setup agent makes the person's first vault, only while there is none, and imports into it, after the person said
 // yes on its card). It only adds: a vault, items, an import. Deleting, renaming, a lower level, revealing and copying
@@ -187,6 +187,7 @@ export function register(router: Router) {
           return json(res, 200, { item: { id: it.id, title: it.title } });
         }
         case 'move-many': {
+          checkMoveItems(p, body.slug, body.ids);
           let toSlug = body.to;
           let created: { slug: string; name: string; level: string } | undefined;
           if (body.newVault && typeof body.newVault === 'object') {
@@ -196,7 +197,13 @@ export function register(router: Router) {
             toSlug = v.slug;
             created = { slug: v.slug, name: v.name, level: v.level };
           }
-          const r = moveItems(p, body.slug, body.ids, toSlug);
+          let r: { moved: number; missing: number };
+          try {
+            r = moveItems(p, body.slug, body.ids, toSlug);
+          } catch (err) {
+            if (created) deleteVault(p, created.slug);
+            throw err;
+          }
           changed(p);
           return json(res, 200, { ...r, to: String(toSlug), ...(created ? { vault: created } : {}) });
         }
