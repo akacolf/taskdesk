@@ -21,6 +21,7 @@ import { tourButton } from './importcomputer.ts';
 import { isTyping } from './typing.ts';
 import { Mascot } from './Mascot.tsx';
 import { WhereFlow, setupApp } from './TourWhere.tsx';
+import { TourDemoFlow } from './TourDemoFlow.tsx';
 import { TourChoice } from './TourChoice.tsx';
 import { ConnectGithub } from './TourGithub.tsx';
 import { nameGuess } from './tourname.ts';
@@ -52,15 +53,6 @@ const COMPUTER: { on: boolean; key: string; title: string; about: string; rec?: 
 /** The yes where this computer's service cannot set Cua Driver up (the desktop app on a server): no permissions screen follows. */
 // i18n-ignore (English key, translated where it shows)
 const COMPUTER_YES_LATER = 'Agents can also finish work in desktop apps, not only on websites. They click and type in the background with Cua Driver, so you keep your mouse and keyboard. The setup chat installs it on this computer with you and turns on what it needs.';
-/** The three short cards after a server's setup (and in ⌘K › Welcome tour). The last one also says Nightly care is on. */
-const INTRO: { title: string; text: string; icon: 'plus' | 'tray' | 'phone' }[] = [
-  // i18n-ignore (English keys, translated where they show)
-  { icon: 'plus', title: 'A task is an agent at work', text: 'Write what you want, like you would to a colleague. Each task is its own agent that works in the background until it is done or needs you. C starts one.' },
-  // i18n-ignore (English keys, translated where they show)
-  { icon: 'tray', title: 'Cards bring you what needs you', text: 'When an agent has a question or is done, its task moves to Needs you with a card: pick an answer with 1 to 9, or write your own. Everything else keeps working.' },
-  // i18n-ignore (English keys, translated where they show)
-  { icon: 'phone', title: 'Your phone too', text: 'The phone app shows the same tasks and cards and tells you when one needs you. The setup chat helps you pair it.' },
-];
 const TOUR: Screen[] = [...MAC, 'intro', 'ready'];
 /** The "About you" screen ('hello') answers two of the server's steps: the name ('hello') and how Taskdesk is used ('use'). */
 const withUse = (steps: Screen[]): string[] => steps.flatMap((s) => (s === 'hello' ? ['hello', 'use'] : [s]));
@@ -120,8 +112,6 @@ export function Onboarding({
   // The GitHub screen: the login once signed in; true while its sign-in terminal has the keys.
   const [ghLogin, setGhLogin] = useState<string | null>(null);
   const [ghKeys, setGhKeys] = useState(false);
-  // The three short cards: which one shows.
-  const [card, setCard] = useState(0);
   // The tour's state on the server (server/onboarding.ts, first start only): an outside agent can do or skip a step
   // there (POST /api/onboarding), and the open tour follows it. `remote` false: an older server without it (local storage only).
   const remote = useRef<boolean | null>(null);
@@ -386,19 +376,16 @@ export function Onboarding({
           return;
         }
       }
-      // The three cards: ↵ and → the next one (the last goes on), ← the one before (the first goes back).
-      if (screen === 'intro' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (e.key === 'Enter' || e.key === 'ArrowRight') {
+      // The interactive demo flow handles its own keys (1, E, H, ⌘K/Ctrl+K, S, Enter); only Esc / Back pass here.
+      if (screen === 'intro') {
+        if (e.key === 'Escape') {
           e.preventDefault();
-          if (card < INTRO.length - 1) setCard(card + 1);
-          else next();
-          return;
-        }
-        if ((e.key === 'ArrowLeft' || e.key === 'Backspace') && card > 0) {
+          end();
+        } else if (e.key === 'ArrowLeft' && !e.metaKey && !e.ctrlKey && !e.altKey && SCREENS.indexOf(screen) > 0) {
           e.preventDefault();
-          setCard(card - 1);
-          return;
+          back();
         }
+        return;
       }
       const typing = isTyping(e);
       if (e.key === 'Enter' && !e.shiftKey) {
@@ -431,7 +418,7 @@ export function Onboarding({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [screen, ready, connecting, installReady, next, back, finish, end, cu, pickComputer, skip, importPrimary, ghKeys, ghLogin, card, server, setUses]);
+  }, [screen, ready, connecting, installReady, next, back, finish, end, cu, pickComputer, skip, importPrimary, ghKeys, ghLogin, server, setUses]);
 
   // Never a placeholder such as a new server's "Admin" (#1282): only a name that reads like the person's.
   const first = nameGuess(setup?.name);
@@ -607,16 +594,14 @@ export function Onboarding({
         )}
 
         {screen === 'intro' && (
-          <section className="tour-card">
+          <section className="tour-card tw-wide">
             <Mascot say={mascotLine} />
-            <p className="tour-eyebrow">{tr('How it works · {n} of {total}', { n: card + 1, total: INTRO.length })}</p>
-            <div className="tw-intro" key={card}>
-              <span className="tw-intro-icon">{(() => { const Glyph = I[INTRO[card].icon]; return <Glyph />; })()}</span>
-              <h1>{tr(INTRO[card].title)}</h1>
-              <p className="tour-lede">{tr(INTRO[card].text)}</p>
-            </div>
-            {card === INTRO.length - 1 && firstRun && <p className="tour-note">{tr('Nightly care is on: every night an agent checks that Taskdesk runs well and fixes what it can. Settings › Care can pause it.')}</p>}
-            <Footer onNext={() => (card < INTRO.length - 1 ? setCard(card + 1) : next())} onBack={card > 0 ? () => setCard(card - 1) : SCREENS.indexOf(screen) > 0 ? back : undefined} label={card < INTRO.length - 1 ? tr('Next##step') : firstRun ? tr('Open Taskdesk') : tr('Continue')} />
+            <TourDemoFlow
+              firstRun={firstRun}
+              onDone={next}
+              onSkip={next}
+              onBack={SCREENS.indexOf(screen) > 0 ? back : undefined}
+            />
           </section>
         )}
 
@@ -672,7 +657,7 @@ function sayFor(screen: Screen, s: { installReady: boolean; ready: boolean; firs
     case 'github':
       return t('Optional: GitHub lets agents file issues and code for you.');
     case 'intro':
-      return t('Three quick cards, then you’re in.');
+      return t('Try four quick keys on a demo task, then you’re in.');
     case 'install':
       return s.installReady ? t('All here. On we go!') : t('I fetch the tools for you. Sit back, it takes a minute.');
     case 'model':
