@@ -779,6 +779,25 @@ struct TaskListView: View {
         let d = UserDefaults.standard
         if let s = d.string(forKey: "demoSection"), let v = Section4.allCases.first(where: { "\($0)" == s }) { if v == .todos { tab = todosTab } else { section = chipOf(v) } }
         if let id = d.string(forKey: "demoOpen") { open(id) }
+        // `-demoShare <text>` (with `-demoShareFile <path>`): "Share to…" as after a share from another app; `-demoShareInto
+        // <task id>` then picks that task (SHOTS_ONLY=share).
+        if let text = d.string(forKey: "demoShare"), store.shared == nil {
+            var files: [URL] = []
+            if let f = d.string(forKey: "demoShareFile") {
+                let to = FileManager.default.temporaryDirectory.appendingPathComponent((f as NSString).lastPathComponent)
+                try? FileManager.default.removeItem(at: to)
+                if (try? FileManager.default.copyItem(at: URL(fileURLWithPath: f), to: to)) != nil { files.append(to) }
+            }
+            let share = Store.SharedDraft(text: text, files: files)
+            if let id = d.string(forKey: "demoShareInto") {
+                Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    store.sharedInto = Store.SharedInto(task: id, draft: share)
+                    section = chipOf(store.task(id)?.view ?? .input)
+                    open(id)
+                }
+            } else { store.shared = share }
+        }
         // `-demoCloseWatch 1`: the open task closes when the file `demoCloseNow` turns up in the app's tmp folder, as back,
         // archive or "nothing else needs you" close it (scripts/duo-poses.sh puts it there between pose changes); the file
         // `demoTabNow` switches the tab.

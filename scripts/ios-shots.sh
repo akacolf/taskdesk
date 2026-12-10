@@ -390,6 +390,13 @@ dark_shots() { # the main screens in dark mode (contrast: nothing light on light
   shot 66-dark-new-task 8 -demoNew 1
   xcrun simctl ui "$DEV" appearance light
 }
+# SHOTS_ONLY=share: "Share to…" after a share from another app, and the chat of the picked task with it in the reply box.
+if [ "${SHOTS_ONLY:-}" = share ]; then
+  ICON="$ROOT/ios/Taskdesk/Assets.xcassets/AppIcon.appiconset/icon.png"
+  shot 80-share-picker 8 -demoShare "https://example.com/invoice-march" -demoShareFile "$ICON"
+  shot 81-share-into-task 10 -demoShare "https://example.com/invoice-march" -demoShareFile "$ICON" -demoShareInto demo-remind-done
+  kill %1 2>/dev/null || true; exit 0
+fi
 if [ "${SHOTS_ONLY:-}" = dark ]; then dark_shots; kill %1 2>/dev/null || true; exit 0; fi
 # SHOTS_ONLY=bots: the Bots section of the list and a Bot's stat tiles.
 bot_shots() {
