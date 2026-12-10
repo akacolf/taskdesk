@@ -25,4 +25,15 @@ final class TaskListMergeTests: XCTestCase {
         XCTAssertEqual(page.next, "12_ab")
         XCTAssertNil(try JSONDecoder().decode(ArchivePage.self, from: Data(#"{"tasks":[],"next":null}"#.utf8)).next)
     }
+
+    func testMergesDeduplicateIds() throws {
+        let dupLoaded = [try task("a", "input", 10), try task("a", "input", 8), try task("b", "input", 7)]
+        let dupHave = [try task("arch", "archived", 5), try task("arch", "archived", 4)]
+        let merged = Store.mergeLoaded(dupHave, dupLoaded)
+        XCTAssertEqual(merged.map(\.id), ["a", "b", "arch"])
+
+        let dupPage = [try task("c", "archived", 3), try task("c", "archived", 2), try task("a", "archived", 1)]
+        let paged = Store.mergeSome(merged, dupPage)
+        XCTAssertEqual(paged.map(\.id), ["a", "b", "arch", "c"])
+    }
 }
