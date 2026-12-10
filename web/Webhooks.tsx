@@ -63,13 +63,12 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
   const toggleReply = async (item: WebhookItem) => {
     if (updating) return;
     setUpdating(item.id);
-    setError(null);
     try {
       const res = await api.updateWebhook(item.id, { allowReply: !item.allowReply });
       setItems((prev) => prev.map((w) => (w.id === item.id ? res.webhook : w)));
       onFlash(res.webhook.allowReply ? tr("Replies enabled for “{name}”", { name: item.name }) : tr("Replies disabled for “{name}”", { name: item.name }));
     } catch (e) {
-      setError((e as Error).message);
+      onFlash((e as Error).message);
     } finally {
       setUpdating(null);
     }
@@ -78,7 +77,6 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
   const revoke = async (item: WebhookItem) => {
     if (revoking) return;
     setRevoking(item.id);
-    setError(null);
     try {
       await api.revokeWebhook(item.id);
       setItems((prev) => prev.filter((w) => w.id !== item.id));
@@ -89,7 +87,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
       });
       onFlash(tr("Webhook “{name}” revoked", { name: item.name }));
     } catch (e) {
-      setError((e as Error).message);
+      onFlash((e as Error).message);
     } finally {
       setRevoking(null);
     }
