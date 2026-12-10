@@ -346,10 +346,11 @@ struct TaskDetailView: View {
                         case let .event(e) where e.id.hasPrefix(Self.localPrefix):
                             // Same height as the sent message, so nothing moves when Taskdesk's copy replaces it.
                             EventView(event: e, sending: true)
-                        case let .event(e): EventView(event: e, author: author(e), answeredBy: answers[e.id], owner: teammate?.name,
+                        case let .event(e): EventView(event: e, taskId: taskId, author: author(e), answeredBy: answers[e.id], owner: teammate?.name,
                                                       sendingNow: sendingNow.contains(e.id),
                                                       sendNow: e.queued == true ? { queuedAction("send-now", e) } : nil,
                                                       cancelQueued: e.queued == true ? { queuedAction("cancel-queued", e) } : nil,
+                                                      onVoiceChanged: { await load() },
                                                       reply: quotable(e, picks: picks) ? { startQuote(e) } : nil,
                                                       showQuote: { q in showQuoted(q) })
                         case let .tools(list): ToolGroup(tools: list)
@@ -1662,6 +1663,7 @@ struct EventView: View {
     let event: ChatEvent
     /// A reply that is not yet in Taskdesk's chat: faded, with a clock, at the same height as the sent one.
     var sending = false
+    var taskId: String = ""
     /// Shared server: who typed this message, when it was not me ("Alice").
     var author: String? = nil
     /// Shared server: who answered this question card, when it was not me.
@@ -1677,6 +1679,8 @@ struct EventView: View {
     var notSent: String? = nil
     var retry: (() -> Void)? = nil
     var discard: (() -> Void)? = nil
+    /// Called after Cancel or Transcribe again on a voice bubble succeeds so the chat reloads.
+    var onVoiceChanged: (() async -> Void)? = nil
     /// Reply to this message (its long-press menu): nil when it cannot be quoted.
     var reply: (() -> Void)? = nil
     /// A tap on the quote a reply carries: the chat shows the quoted message.
@@ -1702,7 +1706,7 @@ struct EventView: View {
                     let media = Media.unique(msg.files.filter(Media.isMedia) + Media.inText(shown))
                     if let v = event.voice {
                         if let q = split.quote { quoteBlock(q) }
-                        VoiceBubble(voice: v, text: shown, fill: userFill)
+                        VoiceBubble(voice: v, text: shown, fill: userFill, taskId: taskId, eventId: event.id, onChanged: onVoiceChanged)
                     } else if !shown.isEmpty || split.quote != nil {
                         VStack(alignment: .leading, spacing: 6) {
                             if let q = split.quote { quoteBlock(q) }

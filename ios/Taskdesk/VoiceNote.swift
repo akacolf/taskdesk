@@ -360,11 +360,20 @@ struct VoiceBubble: View {
     /// The message's text without its attachments: the typed part, and once done also the transcript.
     let text: String
     let fill: Color
+    var taskId: String = ""
+    var eventId: String = ""
+    /// Called after Cancel or Transcribe again succeeds so the chat reloads at once.
+    var onChanged: (() async -> Void)? = nil
     @EnvironmentObject private var store: Store
     @ObservedObject private var player = VoicePlayer.shared
+    @State private var busy = false
+    @State private var actionError: String?
 
     /// Sent and on Taskdesk: it can be played (a message still on its way has no id yet).
-    private var playable: Bool { !voice.id.isEmpty }
+    private var playable: Bool { !voice.id.isEmpty && voice.id != "local" }
+    private var actionable: Bool { playable && store.api != nil && !taskId.isEmpty && !eventId.isEmpty && !eventId.hasPrefix("local-") }
+    private var canCancel: Bool { actionable && voice.state == "pending" }
+    private var canRetry: Bool { actionable && (voice.state == "failed" || voice.state == "empty") }
     private var mine: Bool { player.current == voice.id }
 
     private var pending: Bool { voice.state == "pending" }
@@ -375,21 +384,47 @@ struct VoiceBubble: View {
             switch voice.state {
             case "pending":
                 if !text.isEmpty { words(text) }
-                VoiceTranscribing()
+                HStack(spacing: 8) {
+                    VoiceTranscribing()
+                    if canCancel {
+                        Spacer(minLength: 4)
+                        actionButton(tr("Cancel"), icon: "xmark", hint: tr("Stops transcribing; the agent gets the recording")) {
+                            try await store.api?.cancelVoice(taskId, event: eventId)
+                        }
+                    }
+                }
             case "empty":
                 if !text.isEmpty { words(text) }
                 note(tr("Nothing heard"), icon: "speaker.slash")
+                if canRetry {
+                    actionButton(tr("Transcribe again"), icon: "arrow.clockwise", hint: tr("Transcribes the recording again")) {
+                        try await store.api?.retryVoice(taskId, event: eventId)
+                    }
+                }
             case "failed":
                 if !text.isEmpty { words(text) }
-                note(tr("Could not transcribe. The agent got the recording."), icon: "exclamationmark.triangle")
+                if voice.error == "Cancelled" {
+                    note(tr("Cancelled · the agent has the audio"), icon: "xmark.circle")
+                } else {
+                    note(tr("Could not transcribe. The agent got the recording."), icon: "exclamationmark.triangle")
+                }
+                if canRetry {
+                    actionButton(tr("Transcribe again"), icon: "arrow.clockwise", hint: tr("Transcribes the recording again")) {
+                        try await store.api?.retryVoice(taskId, event: eventId)
+                    }
+                }
             default:
                 words(text.isEmpty ? voice.text ?? "" : text)
+            }
+            if let actionError {
+                Text(actionError).font(.caption2).foregroundStyle(Palette.danger)
             }
         }
         .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 10)
         .frame(minWidth: 172, alignment: .leading)
         .background(fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .animation(.easeOut(duration: 0.25), value: voice.state)
+        .onChange(of: voice.state) { _, _ in actionError = nil }
     }
 
     private var header: some View {
@@ -456,6 +491,35 @@ struct VoiceBubble: View {
         Label(s, systemImage: icon).font(.footnote).foregroundStyle(Palette.inkFaint)
     }
 
+    private func actionButton(_ label: String, icon: String, hint: String, run: @escaping () async throws -> Void) -> some View {
+        Button {
+            guard !busy else { return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            busy = true
+            actionError = nil
+            Task {
+                do {
+                    try await run()
+                    await onChanged?()
+                } catch {
+                    actionError = error.localizedDescription
+                }
+                busy = false
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if busy { ProgressView().controlSize(.mini) } else { Image(systemName: icon).font(.caption2.weight(.semibold)) }
+                Text(label)
+            }
+            .font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Palette.surfaceStrong, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .accessibilityHint(hint)
+    }
+
     /// m:ss, at least `min` seconds (0:01 for a length).
     static func clock(_ seconds: Double, min lowest: Int = 1) -> String {
         let s = max(lowest, Int(seconds.rounded(.down)))
@@ -474,8 +538,9 @@ struct VoiceBubble: View {
             e(1, "Please also check the logs.\n\n" + said, .init(id: "v1", seconds: 14, state: "done", text: said)),
             e(2, "", .init(id: "v2", seconds: 3, state: "empty")),
             e(3, "", .init(id: "v3", seconds: 41, state: "failed", error: "timeout")),
-            e(4, "About the invoice:", .init(id: "v4", seconds: 9, state: "pending")),
-            e(5, "", .init(id: "v5", seconds: 72, state: "pending")),
+            e(4, "", .init(id: "v4", seconds: 19, state: "failed", error: "Cancelled")), // i18n-ignore
+            e(5, "About the invoice:", .init(id: "v5", seconds: 9, state: "pending")),
+            e(6, "", .init(id: "v6", seconds: 72, state: "pending")),
         ]
     }
     #endif

@@ -374,6 +374,8 @@ class MainActivity : ComponentActivity() {
                                         priority = { on, minutes -> store.setPriority(id, on, minutes) },
                                         startNow = { store.startNow(id) },
                                         act = { name, body, done -> store.act(id, name, body, done) },
+                                        cancelVoice = { ev, done -> store.cancelVoice(id, ev, done) },
+                                        retryVoice = { ev, done -> store.retryVoice(id, ev, done) },
                                         loadPlaces = store::loadPlaces,
                                     ),
                                     places = places,

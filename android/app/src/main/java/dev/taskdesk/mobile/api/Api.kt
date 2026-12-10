@@ -344,6 +344,16 @@ class Api(private val pairing: Pairing) {
         send("/api/tasks/$id/$name", "POST", body)
     }
 
+    /** Cancel a voice message that is still transcribing (POST /api/tasks/<id>/voice-cancel {event}). */
+    suspend fun cancelVoice(id: String, event: String) {
+        action(id, "voice-cancel", mapOf("event" to event))
+    }
+
+    /** Transcribe a failed or empty voice message again (POST /api/tasks/<id>/voice-retry {event}). */
+    suspend fun retryVoice(id: String, event: String) {
+        action(id, "voice-retry", mapOf("event" to event))
+    }
+
     /** `model`: a model of `provider`, or "auto" (Automatic); null: the person's default. `voice`: a recording as the task.
      *  `id`: picked by the app, so the task shows before Taskdesk answers (the same id again is the same request).
      *  `incognito`: the agent runs in a box of its own (no folder, place or model). `id` is also the send's

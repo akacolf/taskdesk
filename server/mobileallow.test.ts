@@ -106,6 +106,13 @@ test('the phone may compact a task (the iPhone\'s Compact session)', () => {
   assert.equal(ok('POST', '/api/tasks/abc12345/compact'), true);
 });
 
+test('the phone may cancel or retry a voice message transcription (#1254)', () => {
+  assert.equal(ok('POST', '/api/tasks/t1/voice-cancel'), true);
+  assert.equal(ok('POST', '/api/tasks/t1/voice-retry'), true);
+  assert.equal(ok('GET', '/api/tasks/t1/voice-cancel'), false);
+  assert.equal(ok('GET', '/api/tasks/t1/voice-retry'), false);
+});
+
 test('the phone reads, adds and changes issues; groups, labels, delete and the Linear import stay on the web', () => {
   assert.equal(ok('GET', '/api/issues'), true);
   assert.equal(ok('POST', '/api/issues'), true);

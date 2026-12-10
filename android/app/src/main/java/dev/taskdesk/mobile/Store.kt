@@ -1080,6 +1080,24 @@ class Store(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Cancel a voice message that is still transcribing (POST /api/tasks/<id>/voice-cancel {event}). */
+    fun cancelVoice(id: String, event: String, done: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = call { it.cancelVoice(id, event) }
+            done(ok)
+            if (ok) refresh()
+        }
+    }
+
+    /** Transcribe a failed or empty voice message again (POST /api/tasks/<id>/voice-retry {event}). */
+    fun retryVoice(id: String, event: String, done: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = call { it.retryVoice(id, event) }
+            done(ok)
+            if (ok) refresh()
+        }
+    }
+
     fun loadPlaces() {
         val p = pairing.value ?: return
         viewModelScope.launch { runCatching { places.value = Api(p).places() } }

@@ -121,7 +121,7 @@ data class TaskItem(
     val reportId: String? get() = (report as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
 }
 @Serializable data class InputField(val placeholder: String? = null)
-@Serializable data class VoiceMeta(val state: String? = null, val id: String? = null, val seconds: Double? = null)
+@Serializable data class VoiceMeta(val state: String? = null, val id: String? = null, val seconds: Double? = null, val error: String? = null)
 
 /** One row of a task's chat (server/store.ts `ChatEvent`; tools come slim from the phone listener). */
 @Serializable

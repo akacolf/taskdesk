@@ -1106,6 +1106,16 @@ struct API {
         _ = try await send("/api/tasks/\(id)/\(name)", method: "POST", body: body)
     }
 
+    /// Cancel a voice message that is still transcribing (POST /api/tasks/<id>/voice-cancel {event}).
+    func cancelVoice(_ id: String, event: String) async throws {
+        try await action(id, "voice-cancel", body: ["event": event])
+    }
+
+    /// Transcribe a failed or empty voice message again (POST /api/tasks/<id>/voice-retry {event}).
+    func retryVoice(_ id: String, event: String) async throws {
+        try await action(id, "voice-retry", body: ["event": event])
+    }
+
     /// `voice`: a recording as the task (`prompt` may be empty then; the title says "Voice message" until the transcript is in).
     /// `id`: picked by the app; it is also the send's Idempotency-Key (`newTaskKey`), so the same new task sent again (a
     /// try whose answer was lost, Open New task after "Not started", the voice outbox) never starts a second task.
