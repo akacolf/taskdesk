@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { BLANK_IDLE_MS, blankTab, keepTabs, keepable, LOOSE_IDLE_MS, MAX_KEPT_TABS, openerTask, readKept, TabActivity, TAB_IDLE_MS, tabsToClose, tabsToKeep, watchTabs } from './browsertabs.ts';
+import { BLANK_IDLE_MS, blankTab, CAP_IDLE_MS, keepTabs, keepable, LOOSE_IDLE_MS, MAX_KEPT_TABS, maxTabs, openerTask, readKept, TabActivity, TAB_IDLE_MS, tabsToClose, tabsToKeep, WAITING_IDLE_MS, watchTabs } from './browsertabs.ts';
 import { chromeBin, withChrome } from './testchrome.ts';
 
 test('only real web pages are kept', () => {
@@ -83,7 +83,7 @@ test('a Chrome that already shows pages is left alone; a frozen list is not over
   assert.deepEqual(readKept(file).map((t) => t.url), ['https://running.example/']);
 });
 
-test("tabs of a done task close; a task's unused tabs close after a day, others sooner; a watched tab and the last tab stay", () => {
+test("tabs of a done task close; a task's unused tabs close after six hours, others sooner; a watched tab and the last tab stay", () => {
   const now = 10 * TAB_IDLE_MS;
   const done = (task: string) => task === 'old';
   const tabs = [
@@ -113,6 +113,42 @@ test("tabs of a done task close; a task's unused tabs close after a day, others 
   assert.deepEqual(tabsToClose(all, { now, taskDone: done }), { close: ['x'], needBlank: false });
   assert.deepEqual(tabsToClose([all[0]], { now, taskDone: done }), { close: ['x'], needBlank: true });
   assert.deepEqual(tabsToClose([], { now, taskDone: done }), { close: [], needBlank: false });
+});
+
+test("a tab of a task that is not working closes after an hour unused, a working task's after six", () => {
+  const now = 10 * TAB_IDLE_MS;
+  const waiting = (task: string) => task === 'waits';
+  const tabs = [
+    { id: 'w1', url: 'https://w1.example/', task: 'waits', active: now - WAITING_IDLE_MS },
+    { id: 'w2', url: 'https://w2.example/', task: 'waits', active: now - WAITING_IDLE_MS + 60_000 },
+    { id: 'k1', url: 'https://k1.example/', task: 'works', active: now - WAITING_IDLE_MS },
+    { id: 'k2', url: 'https://k2.example/', task: 'works', active: now - TAB_IDLE_MS },
+  ];
+  assert.deepEqual(tabsToClose(tabs, { now, taskDone: () => false, taskIdle: waiting }).close, ['w1', 'k2']);
+  assert.equal(TAB_IDLE_MS, 6 * 3600_000);
+  assert.equal(WAITING_IDLE_MS, 3600_000);
+  assert.equal(LOOSE_IDLE_MS, 3600_000);
+});
+
+test('over the cap the least recently used tabs close, never a watched one or one used in the last minutes', () => {
+  const now = 10 * TAB_IDLE_MS;
+  const tabs = [
+    { id: 'a', url: 'https://a.example/', task: 't', active: now - 50 * 60_000 },
+    { id: 'b', url: 'https://b.example/', task: 't', active: now - 40 * 60_000 },
+    { id: 'c', url: 'https://c.example/', task: 't', active: now - 30 * 60_000 },
+    { id: 'd', url: 'https://d.example/', task: 't', active: now - 20 * 60_000 },
+    { id: 'e', url: 'https://e.example/', task: 't', active: now - CAP_IDLE_MS + 1_000 },
+    { id: 'f', url: 'https://f.example/', task: 't', active: now },
+  ];
+  const o = { now, taskDone: () => false };
+  assert.deepEqual(tabsToClose(tabs, { ...o, max: 3 }).close, ['a', 'b', 'c'], 'the oldest first, down to the cap');
+  assert.deepEqual(tabsToClose(tabs, { ...o, max: 3, keep: new Set(['a']) }).close, ['b', 'c', 'd'], 'the watched one stays');
+  assert.deepEqual(tabsToClose(tabs, { ...o, max: 1 }).close, ['a', 'b', 'c', 'd'], 'recently used ones stay, even over the cap');
+  assert.deepEqual(tabsToClose(tabs, { ...o, max: 0 }).close, [], 'no cap');
+  assert.deepEqual(tabsToClose(tabs, { ...o, max: 10 }).close, []);
+  assert.equal(maxTabs({}), 15);
+  assert.equal(maxTabs({ TASKDESK_BROWSER_MAX_TABS: '30' }), 30);
+  assert.equal(maxTabs({ TASKDESK_BROWSER_MAX_TABS: 'off' }), 0);
 });
 
 test('watchTabs follows use and closes what tabsToClose picks', async () => {

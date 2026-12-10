@@ -27,7 +27,7 @@ import type { Ctx } from './ctx.ts';
 import { LiveVideo, NotCapturable, liveVideoArgs } from './livevideo.ts';
 import { ChallengeWatcher, isCloudflareCookie } from './cfsolve.ts';
 import { blankTab, tabForUrl } from '../web/tabpick.ts';
-import { keepTabs, openerTask, TabActivity, TAB_SWEEP_MS, watchTabs } from './browsertabs.ts';
+import { keepTabs, maxTabs, openerTask, TabActivity, TAB_SWEEP_MS, watchTabs } from './browsertabs.ts';
 import { getTask, onChange, openSignInCards } from './store.ts';
 import { startDisplay, xvfbBin } from './xdisplay.ts';
 import { hostSocket } from './browserhost.ts';
@@ -2431,11 +2431,13 @@ function tabActivity(profile: string): TabActivity {
 }
 /** Closes the tabs nobody needs any more, per profile (set while its Chrome runs). */
 const sweepers = new Map<string, () => Promise<number>>();
-/** A task's tabs close when it is archived or deleted; a tab of no task when nobody used it for a day. */
+/** A task's tabs close when it is archived or deleted (the idle times are in browsertabs.ts). */
 const taskDone = (task: string) => {
   const t = getTask(task);
   return !t || t.status === 'archived';
 };
+/** A task that is not working now (waits for the person, or is done): its unused tabs close after an hour. */
+const taskIdle = (task: string) => getTask(task)?.status !== 'working';
 let sweepSoon: NodeJS.Timeout | null = null;
 function sweepAllSoon(ms = 3_000) {
   if (sweepSoon) return;
@@ -2620,7 +2622,7 @@ export async function startBrowsers() {
           }),
         )
         .catch((e) => console.error(`[browser ${name}] keeping tabs: ${(e as Error).message}`));
-      // Tabs nobody needs any more close by themselves (browsertabs.ts): a done task's at once, any unused one after a day.
+      // Tabs nobody needs any more close by themselves (browsertabs.ts): a done task's at once, unused ones after an hour (six while the task works), the oldest over the cap.
       sweepers.delete(name);
       // A new Chrome: the tabs of the one before are gone without a close event, so their trail goes too.
       trails.set(name, new SiteTrail());
@@ -2641,7 +2643,13 @@ export async function startBrowsers() {
             onUrl: (id, url) => siteTrail(name).visit(id, url, sensitiveSites()),
             onClosed: (id) => siteTrail(name).close(id),
             taskDone,
-            keep: () => p.view.inUse(),
+            taskIdle,
+            max: maxTabs(),
+            // The watched tab, and the tab a running agent call uses.
+            keep: () => {
+              const touched = callingTask.get(name) ? lastTouched.get(name) : undefined;
+              return touched ? [...p.view.inUse(), touched] : p.view.inUse();
+            },
             onLog: (l) => console.log(`[browser ${name}] ${l}`),
           }),
         )

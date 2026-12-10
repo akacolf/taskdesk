@@ -97,30 +97,56 @@ export async function keepTabs(opts: {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Closing tabs nobody needs any more (server browser): a task's tabs close when the task is archived or deleted; a
-// task's tab nobody used for TAB_IDLE_MS closes by itself; a tab no task owns closes after LOOSE_IDLE_MS, an empty
-// one no task owns after BLANK_IDLE_MS. Used means: opened, moved to another address, touched by an agent, or shown in
-// the live view while someone watches.
+// working task's tab nobody used for TAB_IDLE_MS closes by itself, a tab of a task that is not working (waits for the
+// person, or is done) after WAITING_IDLE_MS; a tab no task owns closes after LOOSE_IDLE_MS, an empty one no task owns
+// after BLANK_IDLE_MS. More than maxTabs open: the least recently used close first (unused for CAP_IDLE_MS at least).
+// Used means: opened, moved to another address, touched by an agent, or shown in the live view while someone watches.
+// Every open tab is a renderer with the page's memory (40 tabs: about 1.1 GB); a closed one frees it all, and the
+// sign-ins stay (cookies are per profile). A frozen or blank tab frees nothing.
 
-/** A task's tab nobody used for this long closes by itself. */
-export const TAB_IDLE_MS = 24 * 3600_000;
+/** A working task's tab nobody used for this long closes by itself. */
+export const TAB_IDLE_MS = 6 * 3600_000;
+/** A tab of a task that is not working (waits for the person, or is done) closes after this. */
+export const WAITING_IDLE_MS = 3600_000;
 /** A tab no task owns (a person's tab outside a task, a page left from an old run) closes after this. */
-export const LOOSE_IDLE_MS = 2 * 3600_000;
+export const LOOSE_IDLE_MS = 3600_000;
 /** An empty tab (blankTab) no task owns closes after this. */
 export const BLANK_IDLE_MS = 15 * 60_000;
 /** How often the open tabs are checked. */
 export const TAB_SWEEP_MS = 5 * 60_000;
+/** Over the cap, only tabs unused for at least this long close. */
+export const CAP_IDLE_MS = 10 * 60_000;
+
+/** At most this many tabs per profile (TASKDESK_BROWSER_MAX_TABS, default 15; 0 or off: no cap). */
+export function maxTabs(env: NodeJS.ProcessEnv = process.env): number {
+  const v = env.TASKDESK_BROWSER_MAX_TABS?.trim();
+  if (!v) return 15;
+  if (/^(0|off|false|no)$/i.test(v)) return 0;
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) && n > 0 ? n : 15;
+}
 
 export type SweepTab = { id: string; url: string; task?: string; active: number };
 
 /**
  * Which tabs to close: those of a task that is done (archived or gone) and those idle for `idleMs`; never one in
- * `keep` (the tab someone watches, the live view's ready tab). Chrome keeps at least one tab: when every tab would
- * close, a blank one stays (or `needBlank` asks the caller to open one first).
+ * `keep` (the tab someone watches, the live view's ready tab). `taskIdle`: the task is not working now. Over `max`
+ * tabs the least recently used close too (unused for CAP_IDLE_MS at least). Chrome keeps at least one tab: when every
+ * tab would close, a blank one stays (or `needBlank` asks the caller to open one first).
  */
-export function tabsToClose(tabs: SweepTab[], o: { now: number; idleMs?: number; taskDone: (task: string) => boolean; keep?: Set<string> }): { close: string[]; needBlank: boolean } {
+export function tabsToClose(
+  tabs: SweepTab[],
+  o: { now: number; idleMs?: number; taskDone: (task: string) => boolean; taskIdle?: (task: string) => boolean; keep?: Set<string>; max?: number },
+): { close: string[]; needBlank: boolean } {
   const idle = o.idleMs ?? TAB_IDLE_MS;
-  const limit = (t: SweepTab) => (t.task ? idle : Math.min(idle, blankTab(t.url) ? BLANK_IDLE_MS : LOOSE_IDLE_MS));
+  const limit = (t: SweepTab) => (t.task ? (o.taskIdle?.(t.task) ? Math.min(idle, WAITING_IDLE_MS) : idle) : Math.min(idle, blankTab(t.url) ? BLANK_IDLE_MS : LOOSE_IDLE_MS));
   const close = tabs.filter((t) => !o.keep?.has(t.id) && ((t.task && o.taskDone(t.task)) || o.now - t.active >= limit(t))).map((t) => t.id);
+  const max = o.max ?? 0;
+  if (max > 0 && tabs.length - close.length > max) {
+    const gone = new Set(close);
+    const lru = tabs.filter((t) => !gone.has(t.id) && !o.keep?.has(t.id) && o.now - t.active >= CAP_IDLE_MS).sort((a, b) => a.active - b.active);
+    close.push(...lru.slice(0, tabs.length - close.length - max).map((t) => t.id));
+  }
   if (!close.length || close.length < tabs.length) return { close, needBlank: false };
   const blank = tabs.find((t) => !keepable(t.url));
   if (blank) return { close: close.filter((id) => id !== blank.id), needBlank: false };
@@ -189,8 +215,12 @@ export async function watchTabs(opts: {
   /** A tab closed. */
   onClosed?: (targetId: string) => void;
   taskDone: (task: string) => boolean;
+  /** The task is not working now (waits for the person, or is done): its unused tabs close sooner. */
+  taskIdle?: (task: string) => boolean;
   keep: () => string[];
   idleMs?: number;
+  /** At most this many tabs (0: no cap). */
+  max?: number;
   onLog?: (line: string) => void;
 }): Promise<{ sweep: () => Promise<number> }> {
   const { cdp, activity } = opts;
@@ -231,7 +261,7 @@ export async function watchTabs(opts: {
       const keep = new Set(opts.keep());
       for (const id of keep) if (pages.has(id)) activity.touch(id, now);
       const tabs: SweepTab[] = [...pages].map(([id, url]) => ({ id, url, task: opts.taskOf(id), active: activity.get(id) ?? now }));
-      const { close, needBlank } = tabsToClose(tabs, { now, idleMs: opts.idleMs, taskDone: opts.taskDone, keep });
+      const { close, needBlank } = tabsToClose(tabs, { now, idleMs: opts.idleMs, taskDone: opts.taskDone, taskIdle: opts.taskIdle, keep, max: opts.max });
       if (!close.length) return 0;
       if (needBlank) await cdp.call('Target.createTarget', { url: 'about:blank', background: true }).catch(() => {});
       let n = 0;
