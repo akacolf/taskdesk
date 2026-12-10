@@ -10,6 +10,20 @@ import { endTaskGrants, openGrantTaskIds } from './vault.ts';
 import { endTaskSms, openSmsTaskIds } from './smscode.ts';
 import { closeUnpairedMacRequests, endTaskMacGrants, openMacTaskIds } from './macguard.ts';
 
+/** The tasks with an open approval request or a running approval (website logins and cards, protected connectors,
+ *  SMS codes, the Mac guard). */
+export function openApprovalTaskIds(): Set<string> {
+  const ids = new Set<string>();
+  for (const list of [openLoginTaskIds, openGrantTaskIds, openSmsTaskIds, openMacTaskIds]) {
+    try {
+      for (const id of list()) ids.add(id);
+    } catch {
+      // a store that cannot be read counts as none
+    }
+  }
+  return ids;
+}
+
 /** Closes the task's open requests and ends its approvals; returns how many it closed or ended. */
 export function endTaskApprovals(taskId: string): number {
   let n = 0;

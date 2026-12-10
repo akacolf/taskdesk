@@ -27,8 +27,9 @@ import type { Ctx } from './ctx.ts';
 import { LiveVideo, NotCapturable, liveVideoArgs } from './livevideo.ts';
 import { ChallengeWatcher, isCloudflareCookie } from './cfsolve.ts';
 import { blankTab, tabForUrl } from '../web/tabpick.ts';
-import { keepTabs, maxTabs, openerTask, TabActivity, TAB_SWEEP_MS, watchTabs } from './browsertabs.ts';
+import { keepTabs, maxTabs, openerTask, TabActivity, TAB_SWEEP_MS, type TabTaskKind, taskKindOf, watchTabs } from './browsertabs.ts';
 import { getTask, onChange, openSignInCards } from './store.ts';
+import { openApprovalTaskIds } from './taskapprovals.ts';
 import { startDisplay, xvfbBin } from './xdisplay.ts';
 import { hostSocket } from './browserhost.ts';
 import { RealInput } from './realinput.ts';
@@ -2436,8 +2437,14 @@ const taskDone = (task: string) => {
   const t = getTask(task);
   return !t || t.status === 'archived';
 };
-/** A task that is not working now (waits for the person, or is done): its unused tabs close after an hour. */
-const taskIdle = (task: string) => getTask(task)?.status !== 'working';
+/** The tasks with an open approval, read at most every 10 s (one sweep asks for every tab). */
+let approvals = { at: 0, ids: new Set<string>() };
+/** What a tab's task does (browsertabs.ts): busy (working, an open card or approval: 24 h, never by the cap), scheduled
+ *  (a Bot, a running workflow, a reminder: 6 h), else idle (finished or nothing open: 1 h, and the cap). */
+const taskKind = (task: string): TabTaskKind => {
+  if (Date.now() - approvals.at > 10_000) approvals = { at: Date.now(), ids: openApprovalTaskIds() };
+  return taskKindOf(getTask(task), approvals.ids.has(task));
+};
 let sweepSoon: NodeJS.Timeout | null = null;
 function sweepAllSoon(ms = 3_000) {
   if (sweepSoon) return;
@@ -2622,7 +2629,7 @@ export async function startBrowsers() {
           }),
         )
         .catch((e) => console.error(`[browser ${name}] keeping tabs: ${(e as Error).message}`));
-      // Tabs nobody needs any more close by themselves (browsertabs.ts): a done task's at once, unused ones after an hour (six while the task works), the oldest over the cap.
+      // Tabs nobody needs any more close by themselves (browsertabs.ts): a done task's at once, unused ones after 1 to 24 h by what their task does, the oldest idle ones over the cap.
       sweepers.delete(name);
       // A new Chrome: the tabs of the one before are gone without a close event, so their trail goes too.
       trails.set(name, new SiteTrail());
@@ -2643,7 +2650,7 @@ export async function startBrowsers() {
             onUrl: (id, url) => siteTrail(name).visit(id, url, sensitiveSites()),
             onClosed: (id) => siteTrail(name).close(id),
             taskDone,
-            taskIdle,
+            taskKind,
             max: maxTabs(),
             // The watched tab, and the tab a running agent call uses.
             keep: () => {

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { BLANK_IDLE_MS, blankTab, CAP_IDLE_MS, keepTabs, keepable, LOOSE_IDLE_MS, MAX_KEPT_TABS, maxTabs, openerTask, readKept, TabActivity, TAB_IDLE_MS, tabsToClose, tabsToKeep, WAITING_IDLE_MS, watchTabs } from './browsertabs.ts';
+import { BLANK_IDLE_MS, blankTab, CAP_IDLE_MS, keepTabs, keepable, LOOSE_IDLE_MS, MAX_KEPT_TABS, maxTabs, openerTask, readKept, TabActivity, TAB_IDLE_MS, tabsToClose, tabsToKeep, IDLE_TASK_MS, SCHEDULED_IDLE_MS, type TabTaskKind, taskKindOf, watchTabs } from './browsertabs.ts';
 import { chromeBin, withChrome } from './testchrome.ts';
 
 test('only real web pages are kept', () => {
@@ -83,7 +83,7 @@ test('a Chrome that already shows pages is left alone; a frozen list is not over
   assert.deepEqual(readKept(file).map((t) => t.url), ['https://running.example/']);
 });
 
-test("tabs of a done task close; a task's unused tabs close after six hours, others sooner; a watched tab and the last tab stay", () => {
+test("tabs of a done task close; a task's unused tabs close after a day, others sooner; a watched tab and the last tab stay", () => {
   const now = 10 * TAB_IDLE_MS;
   const done = (task: string) => task === 'old';
   const tabs = [
@@ -115,37 +115,62 @@ test("tabs of a done task close; a task's unused tabs close after six hours, oth
   assert.deepEqual(tabsToClose([], { now, taskDone: done }), { close: [], needBlank: false });
 });
 
-test("a tab of a task that is not working closes after an hour unused, a working task's after six", () => {
+test('unused tabs close by what their task does: busy after a day, a Bot or workflow after six hours, finished or idle after an hour, no task after two', () => {
   const now = 10 * TAB_IDLE_MS;
-  const waiting = (task: string) => task === 'waits';
+  const kinds: Record<string, TabTaskKind> = { work: 'busy', bot: 'scheduled', done: 'idle' };
+  const taskKind = (t: string) => kinds[t];
+  const at = (h: number, plus = 0) => now - h * 3600_000 + plus;
   const tabs = [
-    { id: 'w1', url: 'https://w1.example/', task: 'waits', active: now - WAITING_IDLE_MS },
-    { id: 'w2', url: 'https://w2.example/', task: 'waits', active: now - WAITING_IDLE_MS + 60_000 },
-    { id: 'k1', url: 'https://k1.example/', task: 'works', active: now - WAITING_IDLE_MS },
-    { id: 'k2', url: 'https://k2.example/', task: 'works', active: now - TAB_IDLE_MS },
+    { id: 'busy-23h', url: 'https://a.example/', task: 'work', active: at(23) },
+    { id: 'busy-24h', url: 'https://a.example/', task: 'work', active: at(24) },
+    { id: 'bot-5h', url: 'https://b.example/', task: 'bot', active: at(6, 60_000) },
+    { id: 'bot-6h', url: 'https://b.example/', task: 'bot', active: at(6) },
+    { id: 'done-59m', url: 'https://c.example/', task: 'done', active: at(1, 60_000) },
+    { id: 'done-1h', url: 'https://c.example/', task: 'done', active: at(1) },
+    { id: 'loose-1h', url: 'https://d.example/', active: at(1) },
+    { id: 'loose-2h', url: 'https://d.example/', active: at(2) },
   ];
-  assert.deepEqual(tabsToClose(tabs, { now, taskDone: () => false, taskIdle: waiting }).close, ['w1', 'k2']);
-  assert.equal(TAB_IDLE_MS, 6 * 3600_000);
-  assert.equal(WAITING_IDLE_MS, 3600_000);
-  assert.equal(LOOSE_IDLE_MS, 3600_000);
+  assert.deepEqual(tabsToClose(tabs, { now, taskDone: () => false, taskKind }).close, ['busy-24h', 'bot-6h', 'done-1h', 'loose-2h']);
+  assert.deepEqual([TAB_IDLE_MS, SCHEDULED_IDLE_MS, IDLE_TASK_MS, LOOSE_IDLE_MS], [24, 6, 1, 2].map((h) => h * 3600_000));
+  // Without taskKind every task counts as busy (a day), as before.
+  assert.deepEqual(tabsToClose(tabs, { now, taskDone: () => false }).close, ['busy-24h', 'loose-2h']);
 });
 
-test('over the cap the least recently used tabs close, never a watched one or one used in the last minutes', () => {
+test('what a task does: working, an open card or an open approval is busy; a Bot, a workflow or a reminder scheduled; else idle', () => {
+  const now = 1_000_000;
+  assert.equal(taskKindOf({ status: 'working' }, false, now), 'busy');
+  assert.equal(taskKindOf({ status: 'input', asking: true }, false, now), 'busy', 'an open question card');
+  assert.equal(taskKindOf({ status: 'input' }, true, now), 'busy', 'an open approval request (login, card, SMS, protected, Mac guard)');
+  assert.equal(taskKindOf({ status: 'input', bot: { job: 'x' } }, false, now), 'scheduled');
+  assert.equal(taskKindOf({ status: 'input', workflow: { jobs: [{ paused: null }] } }, false, now), 'scheduled');
+  assert.equal(taskKindOf({ status: 'input', workflow: { jobs: [{ paused: 5 }] } }, false, now), 'idle', 'a paused workflow');
+  assert.equal(taskKindOf({ status: 'input', remindAt: now + 60_000 }, false, now), 'scheduled', 'waits in Later');
+  assert.equal(taskKindOf({ status: 'input', remindAt: now - 60_000 }, false, now), 'idle');
+  assert.equal(taskKindOf({ status: 'input' }, false, now), 'idle', 'finished (done card) or idle without a card');
+  assert.equal(taskKindOf(undefined, false, now), 'idle');
+});
+
+test('over the cap the least recently used tabs of no task or of an idle task close; busy and scheduled tasks\' never', () => {
   const now = 10 * TAB_IDLE_MS;
+  const kinds: Record<string, TabTaskKind> = { work: 'busy', card: 'busy', bot: 'scheduled', done: 'idle' };
+  const taskKind = (t: string) => kinds[t];
+  const min = (m: number) => now - m * 60_000;
   const tabs = [
-    { id: 'a', url: 'https://a.example/', task: 't', active: now - 50 * 60_000 },
-    { id: 'b', url: 'https://b.example/', task: 't', active: now - 40 * 60_000 },
-    { id: 'c', url: 'https://c.example/', task: 't', active: now - 30 * 60_000 },
-    { id: 'd', url: 'https://d.example/', task: 't', active: now - 20 * 60_000 },
-    { id: 'e', url: 'https://e.example/', task: 't', active: now - CAP_IDLE_MS + 1_000 },
-    { id: 'f', url: 'https://f.example/', task: 't', active: now },
+    { id: 'work', url: 'https://w.example/', task: 'work', active: min(55) },
+    { id: 'card', url: 'https://k.example/', task: 'card', active: min(54) },
+    { id: 'bot', url: 'https://b.example/', task: 'bot', active: min(53) },
+    { id: 'done-a', url: 'https://a.example/', task: 'done', active: min(50) },
+    { id: 'loose', url: 'https://l.example/', active: min(40) },
+    { id: 'done-b', url: 'https://b2.example/', task: 'done', active: min(30) },
+    { id: 'done-new', url: 'https://n.example/', task: 'done', active: min(5) },
+    { id: 'watched', url: 'https://v.example/', task: 'done', active: min(52) },
   ];
-  const o = { now, taskDone: () => false };
-  assert.deepEqual(tabsToClose(tabs, { ...o, max: 3 }).close, ['a', 'b', 'c'], 'the oldest first, down to the cap');
-  assert.deepEqual(tabsToClose(tabs, { ...o, max: 3, keep: new Set(['a']) }).close, ['b', 'c', 'd'], 'the watched one stays');
-  assert.deepEqual(tabsToClose(tabs, { ...o, max: 1 }).close, ['a', 'b', 'c', 'd'], 'recently used ones stay, even over the cap');
+  const o = { now, taskDone: () => false, taskKind, keep: new Set(['watched']) };
+  assert.deepEqual(tabsToClose(tabs, { ...o, max: 6 }).close, ['done-a', 'loose'], 'the oldest idle ones first, down to the cap');
+  assert.deepEqual(tabsToClose(tabs, { ...o, max: 2 }).close, ['done-a', 'loose', 'done-b'], 'never a busy, scheduled, watched or recently used tab: more stay open than the cap');
   assert.deepEqual(tabsToClose(tabs, { ...o, max: 0 }).close, [], 'no cap');
-  assert.deepEqual(tabsToClose(tabs, { ...o, max: 10 }).close, []);
+  assert.deepEqual(tabsToClose(tabs, { ...o, max: 20 }).close, []);
+  assert.ok(CAP_IDLE_MS === 10 * 60_000);
   assert.equal(maxTabs({}), 15);
   assert.equal(maxTabs({ TASKDESK_BROWSER_MAX_TABS: '30' }), 30);
   assert.equal(maxTabs({ TASKDESK_BROWSER_MAX_TABS: 'off' }), 0);
