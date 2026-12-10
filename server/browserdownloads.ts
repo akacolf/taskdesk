@@ -10,6 +10,8 @@ export type Download = {
   url: string;
   /** The task of the tab the download started in (tab-tasks), if any. */
   task?: string;
+  /** The tab (frame) it started in: kept active while it runs (tabfreeze.ts). */
+  tab?: string;
   at: number;
   state: 'progress' | 'done' | 'canceled';
   received: number;
@@ -66,7 +68,7 @@ export async function watchDownloads(o: {
   };
   o.cdp.on('event', (method: string, p: any) => {
     if (method === 'Browser.downloadWillBegin' && typeof p?.guid === 'string') {
-      const d: Download = { id: p.guid, name: String(p.suggestedFilename || 'download'), url: String(p.url ?? ''), task: o.taskOf(String(p.frameId ?? '')), at: Date.now(), state: 'progress', received: 0, total: 0 };
+      const d: Download = { id: p.guid, name: String(p.suggestedFilename || 'download'), url: String(p.url ?? ''), task: o.taskOf(String(p.frameId ?? '')), tab: typeof p.frameId === 'string' ? p.frameId : undefined, at: Date.now(), state: 'progress', received: 0, total: 0 };
       byId.set(d.id, d);
       list.push(d);
       if (list.length > LIST_MAX * 2) for (const old of list.splice(0, list.length - LIST_MAX)) byId.delete(old.id);

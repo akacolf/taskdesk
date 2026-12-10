@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // What N background tabs cost in a Chrome started like the server browser's (server/browser.ts args(): a real window
 // on Xvfb with background throttling off), against the same Chrome with throttling on, and with the tabs frozen over
-// CDP (Page.setWebLifecycleState). Pages: a heavy local page (timers, animation, rAF), a light local page, and a few
+// CDP (Page.setWebLifecycleState), and with Taskdesk's own freezer (mode freezer: server/cdpmux.ts + server/tabfreeze.ts
+// over Chrome's debugging pipe, as the service runs it). Pages: a heavy local page (timers, animation, rAF), a light local page, and a few
 // public sites. Prints Chrome's CPU (% of one core, all its processes) and RSS/PSS per mode.
-// Usage: node scripts/load/chrome-tabs.mjs [tabs=40] [seconds=30] [real=1]
+// Usage: node scripts/load/chrome-tabs.mjs [tabs=40] [seconds=30] [real=1]   (MODES=taskdesk,throttled,frozen,freezer)
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -46,8 +47,10 @@ async function run(mode) {
   const display = `:${90 + Math.floor(Math.random() * 9)}`;
   const xvfb = spawn('Xvfb', [display, '-screen', '0', '1280x800x24', '-nolisten', 'tcp'], { stdio: 'ignore' });
   await new Promise((r) => setTimeout(r, 800));
-  const throttleOff = mode === 'taskdesk' || mode === 'frozen' ? ['--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] : [];
-  const chrome = spawn('google-chrome', ['--remote-debugging-port=0', `--user-data-dir=${dir}`, '--hide-scrollbars', '--disable-infobars', ...throttleOff, '--window-size=1280,800', '--no-first-run', '--no-default-browser-check', '--password-store=basic', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-sync', '--no-sandbox', 'about:blank'], { env: { ...process.env, DISPLAY: display }, stdio: ['ignore', 'ignore', 'pipe'] });
+  const throttleOff = mode === 'taskdesk' || mode === 'frozen' || mode === 'freezer' ? ['--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] : [];
+  const pipe = mode === 'freezer';
+  const chrome = spawn('google-chrome', [pipe ? '--remote-debugging-pipe' : '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--hide-scrollbars', '--disable-infobars', ...throttleOff, '--window-size=1280,800', '--no-first-run', '--no-default-browser-check', '--password-store=basic', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-sync', '--no-sandbox', 'about:blank'], { env: { ...process.env, DISPLAY: display }, stdio: ['ignore', 'ignore', 'pipe', ...(pipe ? ['pipe', 'pipe'] : [])] });
+  if (pipe) return freezerRun(chrome, xvfb, dir);
   let err = '';
   chrome.stderr.on('data', (d) => (err += d));
   let wsUrl = null;
@@ -88,5 +91,33 @@ async function run(mode) {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
 
-for (const mode of (process.env.MODES ?? 'taskdesk,throttled,frozen').split(',')) await run(mode);
+// The service's own path: one pipe, the mux, the freezer (idle time 1 ms here, so one tick freezes every tab but the
+// last, which stands for the one a person watches).
+async function freezerRun(chrome, xvfb, dir) {
+  const { CdpMux, PipeTransport } = await import('../../server/cdpmux.ts');
+  const { TabFreezer } = await import('../../server/tabfreeze.ts');
+  const mux = new CdpMux(new PipeTransport(chrome.stdio[3], chrome.stdio[4]));
+  const { cdp } = await mux.caller('agent');
+  const targets = [];
+  for (const u of urls) targets.push((await cdp.call('Target.createTarget', { url: u, background: true })).targetId);
+  await cdp.call('Target.activateTarget', { targetId: targets.at(-1) });
+  await new Promise((r) => setTimeout(r, 15_000));
+  const freezer = new TabFreezer({ mux, idleMs: 1, keep: () => [targets.at(-1)], tickMs: 3_600_000 });
+  await freezer.start();
+  const frozen = await freezer.tick();
+  const pids = tree(chrome.pid);
+  const t0 = ticks(pids);
+  await new Promise((r) => setTimeout(r, SECS * 1000));
+  const used = ticks(tree(chrome.pid)) - t0;
+  const m = mem(tree(chrome.pid));
+  console.log(JSON.stringify({ mode: 'freezer', tabs: N, frozen, cpu: +((used / 100 / SECS) * 100).toFixed(1), rssMB: Math.round(m.rss / 1024), pssMB: Math.round(m.pss / 1024), procs: tree(chrome.pid).length }));
+  freezer.stop();
+  chrome.kill('SIGTERM');
+  await new Promise((r) => chrome.once('exit', r));
+  xvfb.kill('SIGTERM');
+  await new Promise((r) => setTimeout(r, 1500));
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+}
+
+for (const mode of (process.env.MODES ?? 'taskdesk,throttled,frozen,freezer').split(',')) await run(mode);
 srv.close();

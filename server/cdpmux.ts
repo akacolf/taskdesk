@@ -82,6 +82,8 @@ const USES_TAB = /^(Page\.(navigate|reload|navigateToHistoryEntry|captureScreens
 export const ACTIVE_MS = 8_000;
 /** A new tab an agent's auto-attach holds runs anyway after this long (the agent normally lets it run at once). */
 export const RESUME_MS = 3_000;
+/** A message for a frozen tab (tabfreeze.ts) waits at most this long for the tab to be active again, then goes anyway. */
+export const THAW_MS = 5_000;
 
 export class MuxClient extends EventEmitter {
   browserSession = '';
@@ -95,6 +97,8 @@ export class MuxClient extends EventEmitter {
   /** Calls waiting in inputChain: while any wait, the client's later calls queue behind them (order stays). */
   chained = 0;
   readonly queue: string[] = [];
+  /** The tab freezer's own client (tabfreeze.ts): its messages neither wait for a frozen tab nor count as use of it. */
+  exempt = false;
   readonly id: number;
   readonly kind: ClientKind;
   readonly sink: (msg: string) => void;
@@ -170,11 +174,21 @@ export class CdpMux extends EventEmitter {
   private nextClient = 1;
   private readonly clients = new Set<MuxClient>();
   /** our id → who asked and with which id (null client = the mux itself). */
-  private readonly pending = new Map<number, { client: MuxClient | null; id: number | undefined; method: string; target?: string; resolve?: (m: Raw) => void }>();
+  private readonly pending = new Map<number, { client: MuxClient | null; id: number | undefined; method: string; target?: string; tab?: string; resolve?: (m: Raw) => void }>();
   /** sessionId → owning client. */
   private readonly owners = new Map<string, MuxClient>();
   /** sessionId → targetId (pages the sessions are attached to). */
   readonly targets = new Map<string, string>();
+  /** sessionId of a page's frame or worker (attached under the page's session) → the page's targetId. */
+  private readonly pageOf = new Map<string, string>();
+  /** Frozen tabs (tabfreeze.ts): targetId → how to make it active again. Every client's message for such a tab waits
+   *  until it is (thaw), so nothing an agent, the live view or Taskdesk sends ever reaches a frozen page. */
+  private readonly frozen = new Map<string, () => Promise<void>>();
+  private readonly thawing = new Map<string, Promise<void>>();
+  /** targetId → when a client (not the freezer) last sent something for this tab. */
+  readonly lastUse = new Map<string, number>();
+  /** targetId → calls of clients on this tab that Chrome has not answered yet (a tab mid-call is never frozen). */
+  readonly inFlight = new Map<string, number>();
   paused = false;
   dead = false;
   /** Values Taskdesk filled into pages (website logins, loginfill.ts): scrubbed from everything agents get, until then. */
@@ -308,13 +322,63 @@ export class CdpMux extends EventEmitter {
       for (const s of c.sessions) void this.root('Target.detachFromTarget', { sessionId: s });
       void this.root('Target.detachFromTarget', { sessionId: c.browserSession });
     }
-    for (const s of c.sessions) this.targets.delete(s);
+    for (const s of c.sessions) {
+      this.targets.delete(s);
+      this.pageOf.delete(s);
+    }
+    // Its calls Chrome may never answer now (their session is gone) no longer keep a tab from freezing.
+    for (const p of this.pending.values()) {
+      if (p.client !== c || !p.tab) continue;
+      const n = (this.inFlight.get(p.tab) ?? 1) - 1;
+      if (n > 0) this.inFlight.set(p.tab, n);
+      else this.inFlight.delete(p.tab);
+      p.tab = undefined;
+    }
     c.emit('close');
     this.emit('clients');
   }
 
   listClients() {
     return [...this.clients];
+  }
+
+  /** The tab (page target) a client's message is for: its session's page, else the targetId it names. */
+  tabOf(sessionId: string | undefined, params?: Record<string, unknown>): string | undefined {
+    const s = sessionId ? (this.pageOf.get(sessionId) ?? this.targets.get(sessionId)) : undefined;
+    return s ?? (params && typeof params.targetId === 'string' ? params.targetId : undefined);
+  }
+
+  /** The tab is frozen (or may be: one a Chrome kept from before was maybe frozen by the last run); `thaw` makes it
+   *  active. Messages for it from now on wait for that. */
+  markFrozen(targetId: string, thaw: () => Promise<void>) {
+    this.frozen.set(targetId, thaw);
+  }
+
+  isFrozen(targetId: string): boolean {
+    return this.frozen.has(targetId) || this.thawing.has(targetId);
+  }
+
+  /** A tab that is gone: nothing to thaw or track. */
+  forgetTab(targetId: string) {
+    this.frozen.delete(targetId);
+    this.lastUse.delete(targetId);
+    this.inFlight.delete(targetId);
+  }
+
+  /** Makes a frozen tab active (null: it is not frozen). Never fails and never takes longer than THAW_MS. */
+  thaw(targetId: string): Promise<void> | null {
+    const going = this.thawing.get(targetId);
+    if (going) return going;
+    const fn = this.frozen.get(targetId);
+    if (!fn) return null;
+    this.frozen.delete(targetId);
+    let timer: NodeJS.Timeout | undefined;
+    const p = Promise.race([fn().catch(() => {}), new Promise<void>((r) => (timer = setTimeout(r, THAW_MS)))]).finally(() => {
+      clearTimeout(timer);
+      this.thawing.delete(targetId);
+    });
+    this.thawing.set(targetId, p);
+    return p;
   }
 
   /** Agents active on a target within ACTIVE_MS (or on any target when targetId is empty). */
@@ -358,6 +422,11 @@ export class CdpMux extends EventEmitter {
     let sessionId = m.sessionId;
     if (!sessionId) sessionId = c.browserSession;
     else if (sessionId !== c.browserSession && !c.sessions.has(sessionId)) return answer('Session not found');
+    // A frozen tab is made active before the message reaches it (tabfreeze.ts); the client's later messages keep
+    // their order behind it.
+    const tab = c.exempt ? undefined : this.tabOf(sessionId === c.browserSession ? undefined : sessionId, m.params);
+    if (tab) this.lastUse.set(tab, Date.now());
+    const thaw = tab ? this.thaw(tab) : null;
     if (c.kind === 'agent') {
       const now = Date.now();
       c.lastActive = now;
@@ -380,13 +449,14 @@ export class CdpMux extends EventEmitter {
     const target = this.targets.get(sessionId);
     const wait = target && c.kind === 'agent' && this.pace ? this.pace(target, m.method, m.params ?? {}) : 0;
     const realHere = !!(this.realInput && target && (c.kind === 'agent' || c.kind === 'view') && m.method.startsWith('Input.'));
-    if (wait > 0 || realHere || c.chained > 0) {
+    if (thaw || wait > 0 || realHere || c.chained > 0) {
       const real = realHere ? this.realInput : null;
       const msg = m;
       const sid = sessionId;
       c.chained++;
       c.inputChain = c.inputChain.then(async () => {
         try {
+          if (thaw) await thaw;
           if (wait > 0) await new Promise((r) => setTimeout(r, wait));
           if (c.closed || this.dead) return;
           const done = real && target && msg.method === 'Input.dispatchMouseEvent' ? await real(target, msg.params ?? {}, c.kind).catch(() => false) : false;
@@ -405,7 +475,9 @@ export class CdpMux extends EventEmitter {
   private forward(c: MuxClient, m: Raw, sessionId: string) {
     const id = this.nextId++;
     const target = m.method === 'Target.attachToTarget' && typeof m.params?.targetId === 'string' ? (m.params.targetId as string) : undefined;
-    this.pending.set(id, { client: c, id: m.id, method: m.method as string, target });
+    const tab = c.exempt ? undefined : this.tabOf(sessionId === c.browserSession ? undefined : sessionId, m.params);
+    if (tab) this.inFlight.set(tab, (this.inFlight.get(tab) ?? 0) + 1);
+    this.pending.set(id, { client: c, id: m.id, method: m.method as string, target, tab });
     this.transport.send(JSON.stringify({ ...m, id, sessionId }));
   }
 
@@ -426,6 +498,11 @@ export class CdpMux extends EventEmitter {
       const p = this.pending.get(m.id);
       if (!p) return;
       this.pending.delete(m.id);
+      if (p.tab) {
+        const n = (this.inFlight.get(p.tab) ?? 1) - 1;
+        if (n > 0) this.inFlight.set(p.tab, n);
+        else this.inFlight.delete(p.tab);
+      }
       if (!p.client) return p.resolve?.(m);
       const c = p.client;
       if (c.closed) return;
@@ -444,6 +521,9 @@ export class CdpMux extends EventEmitter {
     if (!c || c.closed) return;
     if (m.method === 'Target.attachedToTarget' && m.params?.sessionId) {
       this.own(c, m.params.sessionId, m.params.targetInfo?.targetId);
+      // A frame or worker attached under a page's session belongs to that page (its tab).
+      const page = m.sessionId !== c.browserSession ? this.tabOf(m.sessionId) : undefined;
+      if (page) this.pageOf.set(m.params.sessionId, page);
       // An agent's auto-attach (waitForDebuggerOnStart) holds every new tab until that agent lets it run. A stuck or
       // paused agent would leave a tab the person opened blank for good: after a moment the mux lets it run itself
       // (harmless when the agent already did).
@@ -461,6 +541,7 @@ export class CdpMux extends EventEmitter {
       c.sessions.delete(m.params.sessionId);
       this.owners.delete(m.params.sessionId);
       this.targets.delete(m.params.sessionId);
+      this.pageOf.delete(m.params.sessionId);
     }
   }
 
@@ -472,6 +553,7 @@ export class CdpMux extends EventEmitter {
       else p.resolve?.({ error: { code: -32000, message: reason } });
     }
     this.pending.clear();
+    this.inFlight.clear();
     for (const c of [...this.clients]) this.removeClient(c);
     this.emit('dead', reason);
   }

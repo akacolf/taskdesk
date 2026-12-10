@@ -36,6 +36,7 @@ import { applyWebRtcPolicy, browserExits, browserNetworkArgs, browserTimeZone, c
 import { SiteProxy } from './browserproxy.ts';
 import { Pacer, pacedMethod } from './careful.ts';
 import { type Download, SEND_MAX, watchDownloads } from './browserdownloads.ts';
+import { freezeIdleMs, TabFreezer } from './tabfreeze.ts';
 import { PasskeyRelay } from './passkeyrelay.ts';
 import { UaPersona } from './uapersona.ts';
 import { macConnected, macPasskeys, passkeyOnMac } from './macchannel.ts';
@@ -2431,6 +2432,18 @@ function sweepAllSoon(ms = 3_000) {
   sweepSoon.unref();
 }
 
+/** Tabs with a download running, per profile (never frozen). */
+const downloading = new Map<string, string[]>();
+/** The idle-tab freezer per profile (tabfreeze.ts). */
+const freezers = new Map<string, TabFreezer>();
+/** Tabs never to freeze now: the one someone watches, the one a running agent call uses, a download's tab. */
+function freezeKeep(profile: string, view: LiveView): string[] {
+  const keep = [...view.inUse(), ...(downloading.get(profile) ?? [])];
+  const touched = lastTouched.get(profile);
+  if (callingTask.get(profile) && touched) keep.push(touched);
+  return keep;
+}
+
 type Profile = { name: string; browser: ServerBrowser; view: LiveView; endpoint: Endpoint | null };
 const profiles = new Map<string, Profile>();
 let missing: string | null = null;
@@ -2639,10 +2652,22 @@ export async function startBrowsers() {
             cdp,
             dir: path.join(BROWSER_DIR, 'downloads', name),
             taskOf: (id) => tabTask(name, id).task ?? callingTask.get(name) ?? undefined,
-            onChange: (list) => p.view.setDownloads(list),
+            onChange: (list) => {
+              downloading.set(name, list.filter((d) => d.state === 'progress' && d.tab).map((d) => d.tab!));
+              p.view.setDownloads(list);
+            },
           }),
         )
         .catch((e) => console.error(`[browser ${name}] downloads: ${(e as Error).message}`));
+      // Idle tabs are frozen (tabfreeze.ts): no CPU for pages nobody uses; any message for one makes it active first.
+      freezers.get(name)?.stop();
+      freezers.delete(name);
+      const idle = freezeIdleMs();
+      if (idle > 0) {
+        const freezer = new TabFreezer({ mux: m, idleMs: idle, keep: () => freezeKeep(name, p.view), onLog: (l) => console.log(`[browser ${name}] ${l}`) });
+        freezers.set(name, freezer);
+        void freezer.start().catch((e) => console.error(`[browser ${name}] freezing idle tabs: ${(e as Error).message}`));
+      }
       // Sensitive sites (sensitive.ts): wiped once after Chrome is up, after its tabs came back (browsertabs.ts).
       setTimeout(() => {
         if (browser.mux === m) void wipeSensitive(name, 'start');
