@@ -113,11 +113,13 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
       >
         <SetRow label={tr("Name")} sub={tr("Shown on tasks started by this webhook")}>
           <input
-            className="input"
+            className="set-input"
             type="text"
             value={name}
             maxLength={80}
             placeholder={tr("GitHub CI, Sentry alerts…")}
+            aria-label={tr("Name")}
+            spellCheck={false}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void create();
@@ -126,10 +128,12 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
         </SetRow>
         <SetRow label={tr("Default folder")} sub={tr("Optional folder when the payload does not pass one")}>
           <input
-            className="input"
+            className="set-input mono"
             type="text"
             value={cwd}
             placeholder={tr("~/code/app (optional)")}
+            aria-label={tr("Default folder")}
+            spellCheck={false}
             onChange={(e) => setCwd(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void create();
