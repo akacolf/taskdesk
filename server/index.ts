@@ -39,13 +39,13 @@ import { startCleanup } from './cleanup.ts';
 import { isServer } from './mode.ts';
 import { handleLiveView, planBrowsers, startBrowsers, stopBrowsers } from './browser.ts';
 import { LOCAL_CTX, type Ctx } from './ctx.ts';
-import { fromThisMachine, localRefused, resolveCtx, viaUnixSocket } from './identity.ts';
+import { forwardedHost, fromThisMachine, localRefused, resolveCtx, viaUnixSocket } from './identity.ts';
 import { getPerson, isMultiplayer, listPeople, personByLogin } from './people.ts';
 import { asPerson } from './settings.ts';
 import { MCP_TOKEN_HEADER, can, canAttachTerminal, isAdmin, mcpAllowed, visibleTo } from './authz.ts';
 import { PREVIEW_PREFIX, servePreview } from './preview.ts';
-import { SHARE_PREFIX, canAccessShare, getShare, parseSharePath, proxyShare } from './meshshare.ts';
-import { DEMO, DIST, Router, allowedHost, allowedOrigin, json, markSocketConn, readBody, requestHost, requestUrl, viaSocket } from './routes/router.ts';
+import { SHARE_PREFIX, canAccessShare, getShare, parseShareHost, parseSharePath, proxyShare, proxyShareUpgrade, shareOriginUrl } from './meshshare.ts';
+import { DEMO, DIST, Router, allowedHost, allowedOrigin, json, markSocketConn, meshName, readBody, requestHost, requestUrl, viaSocket } from './routes/router.ts';
 import { serveMedia, sendMedia } from './routes/media.ts';
 import { MAIL_IMG, serveMailImage } from './mailimg.ts';
 import * as tasks from './routes/tasks.ts';
@@ -244,6 +244,22 @@ const onRequest: http.RequestListener = (req, res) => {
     }
     return;
   }
+  // Per-share origin (`<id>.share.localhost` / `<id>.share.<meshname>`, #1240): isolated from Taskdesk's own origin
+  // so shared page scripts can never call `/api` or open `/ws`. Routes every path directly to the shared port.
+  const shareHostId = parseShareHost(requestHost(req), meshName());
+  if (shareHostId) {
+    const share = getShare(shareHostId);
+    if (!share) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Share link not found.');
+      return;
+    }
+    if (!canAccessShare(share, ctx.person, isMultiplayer())) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }).end('Forbidden');
+      return;
+    }
+    proxyShare(req, res, share, url.pathname, url.search, { prefix: false, multi: isMultiplayer() });
+    return;
+  }
   if (url.pathname.startsWith(MAIL_IMG)) {
     // A mail's remote image through Taskdesk (mailimg.ts): an <img> in the mail frame cannot send the x-taskdesk
     // header, so the Host check and the signature made for this person are the key.
@@ -260,7 +276,9 @@ const onRequest: http.RequestListener = (req, res) => {
   }
   if (url.pathname.startsWith(SHARE_PREFIX)) {
     // Network-only share links (meshshare.ts, #1240): served only over Taskdesk's authenticated surface to the
-    // link's owner or named people on this server; never exposed publicly.
+    // link's owner or named people on this server; never exposed publicly. Redirects to the isolated per-share
+    // origin (`<id>.share.*`) whenever the host supports it, or sandboxes in an opaque origin as fallback so
+    // shared page scripts can never act on Taskdesk's own origin.
     if (!allowedHost(req)) {
       res.writeHead(403).end();
       return;
@@ -275,7 +293,12 @@ const onRequest: http.RequestListener = (req, res) => {
       res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }).end('Forbidden');
       return;
     }
-    proxyShare(req, res, share, parsed.rest, url.search);
+    const isolated = shareOriginUrl(share.id, forwardedHost(req), meshName());
+    if (isolated) {
+      res.writeHead(302, { location: `${isolated}${parsed.rest}${url.search}`, 'cache-control': 'no-store' }).end();
+      return;
+    }
+    proxyShare(req, res, share, parsed.rest, url.search, { prefix: true, sandbox: true, multi: isMultiplayer() });
     return;
   }
   if (url.pathname.startsWith(PREVIEW_PREFIX)) {
@@ -442,6 +465,21 @@ const onUpgrade = (req: http.IncomingMessage, socket: import('node:stream').Dupl
   const ctx = ctxOf(req);
   if (ctx === 'forbidden') {
     socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+    return;
+  }
+  // Per-share origin WebSocket upgrades (`<id>.share.*`): route strictly to the shared port, never Taskdesk's `/ws`.
+  const shareHostId = parseShareHost(requestHost(req), meshName());
+  if (shareHostId) {
+    const share = getShare(shareHostId);
+    if (!share) {
+      socket.end('HTTP/1.1 404 Not Found\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+      return;
+    }
+    if (!canAccessShare(share, ctx.person, isMultiplayer())) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+      return;
+    }
+    proxyShareUpgrade(req, socket, head, share, { multi: isMultiplayer() });
     return;
   }
   const origin = req.headers.origin ?? '';

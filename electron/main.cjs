@@ -1141,6 +1141,8 @@ function createWindow() {
     // A private task starts only through the IPC call below (from the app's own top page): a link in any frame (a mail
     // in the Inbox, an agent's message) could otherwise start a session with its own prompt on this computer.
     if (url.startsWith('taskdesk://private-task?')) { console.log('[private] ignored a private-task link (only the app starts one)'); return { action: 'deny' }; }
+    const shareId = URL ? mesh.parseShareUrl(url, URL) : null;
+    if (shareId) { openShareWindow(shareId); return { action: 'deny' }; }
     openInBrowser(url);
     return { action: 'deny' };
   });
@@ -1809,6 +1811,27 @@ app.on('open-url', (e, url) => {
 // Mac: the app's Info.plist). A join code asks once, then joins (joinServer); any other
 // link brings Taskdesk forward. A link that comes before the window waits for it.
 let pendingLink = null;
+const hookedSharePartitions = new Set();
+function openShareWindow(shareId) {
+  if (!URL) return;
+  const partition = `share:${shareId}`;
+  const shareUrl = mesh.shareOrigin(URL, shareId);
+  const shareWin = new BrowserWindow({
+    width: 1120,
+    height: 780,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, partition },
+  });
+  // On the Taskdesk network, attach X-Taskdesk-Net ONLY for this share's own origin (`<id>.share.localhost:<port>`),
+  // never for Taskdesk's main origin (`ORIGIN`), so the share page cannot reach Taskdesk's API or WebSocket.
+  if (MESH && shareUrl && !hookedSharePartitions.has(partition)) {
+    hookedSharePartitions.add(partition);
+    shareWin.webContents.session.webRequest.onBeforeSendHeaders((d, cb) =>
+      cb({ requestHeaders: mesh.withSecret(d.requestHeaders, d.url, shareUrl, meshNode?.secret) }),
+    );
+  }
+  void shareWin.loadURL(shareUrl ? `${shareUrl}/` : `${URL.replace(/\/$/, '')}/s/${shareId}/`);
+}
+
 async function openProtocol(url) {
   if (!url) return;
   console.log('[link]', url.split('?')[0]);
@@ -1827,15 +1850,10 @@ async function openProtocol(url) {
       return void openSetup(null, { error: String(err?.message || err) });
     }
   }
-  // taskdesk://share/<id>: open a network-only share link (/s/<id>/) through this app's proxy (#1240).
+  // taskdesk://share/<id>: open a network-only share link in its own isolated origin and session partition (#1240).
   const shareMatch = /^taskdesk:\/\/share\/([a-f0-9]{12,32})\/?$/i.exec(url.trim());
   if (shareMatch && URL) {
-    const shareWin = new BrowserWindow({
-      width: 1120,
-      height: 780,
-      webPreferences: { contextIsolation: true, nodeIntegration: false },
-    });
-    void shareWin.loadURL(`${URL.replace(/\/$/, '')}/s/${shareMatch[1]}/`);
+    openShareWindow(shareMatch[1].toLowerCase());
     return;
   }
   if (!mesh.looksLikeJoin(url)) return;

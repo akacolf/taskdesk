@@ -99,6 +99,15 @@ export function NetworkPage({ flash }: { flash: (text: string) => void }) {
     }
   };
 
+  const openShare = (s: MeshShare) => {
+    const h = window.location.hostname.toLowerCase();
+    const target =
+      h === "127.0.0.1" || h === "localhost" || h === "taskdesk.localhost"
+        ? `http://${s.id}.share.localhost${window.location.port ? `:${window.location.port}` : ""}/`
+        : s.path;
+    window.open(target, "_blank", "noopener,noreferrer");
+  };
+
   const copyShare = async (s: MeshShare) => {
     await navigator.clipboard.writeText(s.link);
     flash(tr("Link copied"));
@@ -186,7 +195,7 @@ export function NetworkPage({ flash }: { flash: (text: string) => void }) {
             sub={s.people.length ? tr("Port {port} · {people}", { port: s.port, people: s.people.join(", ") }) : tr("Port {port} · Only you", { port: s.port })}
             tip={s.link}
           >
-            <Button size="sm" onClick={() => window.open(s.path, "_blank", "noopener,noreferrer")}>
+            <Button size="sm" onClick={() => openShare(s)}>
               {tr("Open")}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => void copyShare(s)}>

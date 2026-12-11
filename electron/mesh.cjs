@@ -336,6 +336,37 @@ function withSecret(requestHeaders, reqUrl, origin, secret) {
   return { ...requestHeaders, [HEADER]: secret };
 }
 
+/** Per-share isolated origin (`http://<id>.share.localhost:<port>`) when the server is reached over loopback/proxy. */
+function shareOrigin(baseUrl, shareId) {
+  if (!/^[a-f0-9]{12,32}$/i.test(String(shareId || ''))) return null;
+  try {
+    const u = new URL(baseUrl);
+    if (u.protocol !== 'http:') return null;
+    if (!['127.0.0.1', 'localhost', 'taskdesk.localhost'].includes(u.hostname.toLowerCase())) return null;
+    return `http://${shareId.toLowerCase()}.share.localhost${u.port ? `:${u.port}` : ''}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Extracts a share id from `taskdesk://share/<id>`, `<id>.share.localhost:<port>/...`, or `<baseUrl>/s/<id>/...`. */
+function parseShareUrl(rawUrl, baseUrl) {
+  const s = String(rawUrl || '').trim();
+  const deep = /^taskdesk:\/\/share\/([a-f0-9]{12,32})\/?$/i.exec(s);
+  if (deep) return deep[1].toLowerCase();
+  try {
+    const u = new URL(s);
+    const base = new URL(baseUrl);
+    const m = /^([a-f0-9]{12,32})\.share\.localhost$/i.exec(u.hostname);
+    if (m && u.protocol === 'http:' && u.port === base.port) return m[1].toLowerCase();
+    if (u.origin === base.origin) {
+      const pm = /^\/s\/([a-f0-9]{12,32})(?:\/|$)/i.exec(u.pathname);
+      if (pm) return pm[1].toLowerCase();
+    }
+  } catch {}
+  return null;
+}
+
 module.exports = {
   HEADER,
   portPlan,
@@ -369,4 +400,6 @@ module.exports = {
   removeLive,
   firstPage,
   withSecret,
+  shareOrigin,
+  parseShareUrl,
 };

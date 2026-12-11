@@ -177,3 +177,21 @@ func TestSSHListenRejectsNonLoopback(t *testing.T) {
 		t.Fatal("expected non-loopback SSHListen to be rejected")
 	}
 }
+
+func TestParseShareLocalHost(t *testing.T) {
+	id, ok := parseShareLocalHost("0123456789abcdef.share.localhost:23456", "23456")
+	if !ok || id != "0123456789abcdef" {
+		t.Fatalf("got (%q, %v), want (0123456789abcdef, true)", id, ok)
+	}
+	for _, bad := range []string{
+		"0123456789abcdef.share.localhost:9999",
+		"short.share.localhost:23456",
+		"not-hex-id-1234.share.localhost:23456",
+		"evil.localhost:23456",
+		"127.0.0.1:23456",
+	} {
+		if _, ok := parseShareLocalHost(bad, "23456"); ok {
+			t.Fatalf("expected %q to be rejected", bad)
+		}
+	}
+}

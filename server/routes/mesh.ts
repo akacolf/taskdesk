@@ -52,6 +52,7 @@ export function register(router: Router) {
           people,
           task: typeof body?.task === 'string' ? body.task : undefined,
           blockedPorts: blockedPorts(),
+          multi: isMultiplayer(),
         });
         return json(res, 201, { share, path: sharePath(share.id), link: shareDeepLink(share.id) });
       }

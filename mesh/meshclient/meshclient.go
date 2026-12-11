@@ -358,25 +358,64 @@ func (n *Node) IP() string {
 	return ""
 }
 
+// parseShareLocalHost checks whether reqHost is `<id>.share.localhost:<localPort>` for a valid 12..32 hex share id.
+func parseShareLocalHost(reqHost, localPort string) (string, bool) {
+	suffix := ".share.localhost:" + localPort
+	h := strings.ToLower(reqHost)
+	if !strings.HasSuffix(h, suffix) {
+		return "", false
+	}
+	id := strings.TrimSuffix(h, suffix)
+	if len(id) < 12 || len(id) > 32 {
+		return "", false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return "", false
+		}
+	}
+	return id, true
+}
+
 func (n *Node) handler(target string) http.Handler {
 	host, port, _ := net.SplitHostPort(target)
+	_, localPort, _ := net.SplitHostPort(n.Addr)
 	origin := "http://" + host
 	if port != "80" {
 		origin = "http://" + target
 	}
 	self := "http://" + n.Addr
+	targetHost := strings.TrimSuffix(target, ":80")
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL.Scheme = "http"
 			r.Out.URL.Host = target
-			r.Out.Host = strings.TrimSuffix(target, ":80")
-			// The server checks Origin against its own name: a request of the app's own page is the server's page.
-			// Any other Origin (a foreign site) goes on unchanged and the server refuses it.
-			if r.In.Header.Get("Origin") == self {
-				r.Out.Header.Set("Origin", origin)
-			}
-			if ref := r.In.Header.Get("Referer"); strings.HasPrefix(ref, self+"/") || ref == self {
-				r.Out.Header.Set("Referer", origin+strings.TrimPrefix(ref, self))
+			if shareID, isShare := parseShareLocalHost(r.In.Host, localPort); isShare {
+				// Per-share origin (#1240): forward under `<id>.share.<targetHost>` so the server routes it
+				// exclusively to the shared port and never to Taskdesk's `/api` or `/ws`.
+				r.Out.Host = shareID + ".share." + targetHost
+				shareSelf := "http://" + strings.ToLower(r.In.Host)
+				shareOrigin := "http://" + shareID + ".share." + host
+				if port != "80" {
+					shareOrigin += ":" + port
+				}
+				if strings.EqualFold(r.In.Header.Get("Origin"), shareSelf) {
+					r.Out.Header.Set("Origin", shareOrigin)
+				}
+				if ref := r.In.Header.Get("Referer"); strings.HasPrefix(strings.ToLower(ref), shareSelf+"/") || strings.EqualFold(ref, shareSelf) {
+					r.Out.Header.Set("Referer", shareOrigin+ref[len(shareSelf):])
+				}
+			} else {
+				r.Out.Host = targetHost
+				// The server checks Origin against its own name: a request of the app's own page is the server's page.
+				// Any other Origin (a foreign site) goes on unchanged and the server refuses it.
+				if r.In.Header.Get("Origin") == self {
+					r.Out.Header.Set("Origin", origin)
+				}
+				if ref := r.In.Header.Get("Referer"); strings.HasPrefix(ref, self+"/") || ref == self {
+					r.Out.Header.Set("Referer", origin+strings.TrimPrefix(ref, self))
+				}
 			}
 			r.Out.Header.Del(SecretName)
 			dropSecretCookie(r.Out)
@@ -398,15 +437,27 @@ func (n *Node) handler(target string) http.Handler {
 		// The proxy's own answer when the server could not be reached: whether anything went out (ErrorHeader).
 		ErrorHandler: proxyError,
 		ModifyResponse: func(res *http.Response) error {
-			// Redirects to the server's own name stay on the proxy.
-			if loc := res.Header.Get("Location"); strings.HasPrefix(loc, origin) {
-				res.Header.Set("Location", self+strings.TrimPrefix(loc, origin))
+			// Redirects to the server's own name (or a per-share origin) stay on the proxy.
+			if loc := res.Header.Get("Location"); loc != "" {
+				if strings.HasPrefix(loc, origin) {
+					res.Header.Set("Location", self+strings.TrimPrefix(loc, origin))
+				} else if u, err := url.Parse(loc); err == nil && u.Scheme == "http" {
+					shareSuffix := ".share." + strings.ToLower(host)
+					if h := strings.ToLower(u.Hostname()); strings.HasSuffix(h, shareSuffix) {
+						id := strings.TrimSuffix(h, shareSuffix)
+						if _, ok := parseShareLocalHost(id+".share.localhost:"+localPort, localPort); ok {
+							u.Host = id + ".share.localhost:" + localPort
+							res.Header.Set("Location", u.String())
+						}
+					}
+				}
 			}
 			return nil
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != n.Addr {
+		_, isShare := parseShareLocalHost(r.Host, localPort)
+		if r.Host != n.Addr && !isShare {
 			http.Error(w, "wrong host", http.StatusMisdirectedRequest)
 			return
 		}

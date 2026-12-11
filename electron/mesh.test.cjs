@@ -208,3 +208,22 @@ test('logout: the old node leaves the network, best effort (#1112)', async () =>
   assert.deepEqual(await m.logout({ bin: '/x', control: 'https://c', state: '/s', timeoutMs: 20, spawnImpl: slow.spawnImpl }), { ok: false, why: 'timed out' });
   assert.equal((await m.logout({ bin: null, control: 'https://c', state: '/s' })).ok, false);
 });
+
+test('shareOrigin, parseShareUrl and per-share withSecret scoping (#1240)', () => {
+  const id = '0123456789abcdef';
+  const shareUrl = m.shareOrigin('http://127.0.0.1:23456', id);
+  assert.equal(shareUrl, `http://${id}.share.localhost:23456`);
+  assert.equal(m.shareOrigin('https://box.tailxxxx.ts.net', id), null);
+  assert.equal(m.shareOrigin('http://127.0.0.1:23456', 'bad!id'), null);
+
+  assert.equal(m.parseShareUrl(`taskdesk://share/${id}`, 'http://127.0.0.1:23456'), id);
+  assert.equal(m.parseShareUrl(`http://${id}.share.localhost:23456/app`, 'http://127.0.0.1:23456'), id);
+  assert.equal(m.parseShareUrl(`http://127.0.0.1:23456/s/${id}/`, 'http://127.0.0.1:23456'), id);
+  assert.equal(m.parseShareUrl(`http://${id}.share.localhost:9999/`, 'http://127.0.0.1:23456'), null);
+
+  // Share window's webRequest hook sends X-Taskdesk-Net ONLY to the share's own origin, never to Taskdesk's main origin.
+  const secret = 's'.repeat(64);
+  assert.equal(m.withSecret({}, `${shareUrl}/index.html`, shareUrl, secret)[m.HEADER], secret);
+  assert.equal(m.withSecret({}, 'http://127.0.0.1:23456/api/tasks', shareUrl, secret)[m.HEADER], undefined);
+  assert.equal(m.withSecret({}, 'ws://127.0.0.1:23456/ws', shareUrl, secret)[m.HEADER], undefined);
+});
