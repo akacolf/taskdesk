@@ -24,6 +24,7 @@
 // starts both sign-ins itself right after the move and puts ONE card with the links into the moved session
 // (movedsignin.ts): Claude is one Authorize click and a pasted code, GitHub one Authorize click with a shown code. This file is the pure part (tested in
 // joinhandover.test.ts); routes/joinhandover.ts reads and applies.
+import { nameGuess } from '../web/tourname.ts';
 import type { ChatEvent } from './store.ts';
 import { isStepId, type StepId, type Tour } from './onboarding.ts';
 import { isItemId, type ItemId, type Stored } from './setupitems.ts';
@@ -205,7 +206,7 @@ export type MoveResult = {
 /** The first message of the moved setup session (before the server's setup brief): where it is, what came over and
  *  what the agent does first. The first line is what the chat shows. Pure. */
 export function movedNote(o: { name: string; from: string; result: Omit<MoveResult, 'task'>; claudeReady: boolean; githubReady: boolean; security: boolean; signInCard?: boolean }): string {
-  const who = o.name.trim().split(/\s+/)[0] || 'the person';
+  const who = nameGuess(o.name) || 'the person';
   const lines = [
     `Moved from ${o.from} to this server: the setup session goes on here where it stopped.`,
     '',

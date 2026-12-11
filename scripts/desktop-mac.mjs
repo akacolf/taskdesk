@@ -95,9 +95,12 @@ export function helperId(helperApp, appId = APP_ID) {
 /**
  * plutil edits of the app's Info.plist: [[key, type, value]] for `plutil -replace key -<type> value`. The bundle
  * names, id and version (Squirrel.Mac compares CFBundleShortVersionString), taskdesk:// links (join codes, main.cjs
- * open-url), the texts macOS shows for the microphone (dictation) and Apple Events (Chrome and window tiling), and
- * the minimum macOS. Pure.
+ * open-url), the texts macOS shows for the microphone (dictation), Apple Events (Chrome and window tiling) and the
+ * local network (#1283), and the minimum macOS. Pure.
  */
+/** The local network alert's reason (Info.plist NSLocalNetworkUsageDescription). */
+export const LOCAL_NETWORK_TEXT = 'Taskdesk connects this computer to your Taskdesk server. Allow it when that server is on your local network (at home or in the office); a server on the internet works without it.';
+
 export function infoPlistEdits(version) {
   return [
     ['CFBundleExecutable', 'string', 'Taskdesk'],
@@ -112,6 +115,9 @@ export function infoPlistEdits(version) {
     ['CFBundleURLTypes', 'json', JSON.stringify([{ CFBundleURLName: 'Taskdesk', CFBundleURLSchemes: ['taskdesk'] }])],
     ['NSMicrophoneUsageDescription', 'string', 'Taskdesk turns what you say into text when you hold fn (dictation).'],
     ['NSAppleEventsUsageDescription', 'string', 'Taskdesk opens links in Google Chrome and puts its window next to Chrome.'],
+    // macOS 15+ asks "Allow Taskdesk to find devices on local networks?" (#1283); without this text the alert gives no
+    // reason. Taskdesk itself only needs the local network for a server on it (the rest goes to loopback or out).
+    ['NSLocalNetworkUsageDescription', 'string', LOCAL_NETWORK_TEXT],
     ['NSHumanReadableCopyright', 'string', 'MIT License, Taskdesk contributors'],
   ];
 }

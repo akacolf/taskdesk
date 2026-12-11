@@ -201,7 +201,7 @@ const DE = {
     'Dein Netzwerk ist an, aber der Server antwortet nicht. Prüfe, ob Tailscale (oder dein VPN) verbunden ist. Deine Aufgaben laufen auf dem Server weiter.',
   'The Taskdesk server has a problem': 'Der Taskdesk-Server hat ein Problem',
   'It answered with an error. It is probably restarting after an update.': 'Er hat mit einem Fehler geantwortet. Wahrscheinlich startet er nach einem Update neu.',
-  'This takes a few seconds.': 'Das dauert ein paar Sekunden.',
+  'The Taskdesk service on this computer is starting. The first start can take up to a minute.': 'Der Taskdesk-Dienst auf diesem Computer startet. Der erste Start kann bis zu einer Minute dauern.',
   'Taskdesk connects again by itself. Your tasks keep running on the server.': 'Taskdesk verbindet sich von selbst wieder. Deine Aufgaben laufen auf dem Server weiter.',
   'Retry now': 'Jetzt erneut versuchen',
   'Tasks on this Mac don’t need the server.': 'Aufgaben auf diesem Mac brauchen den Server nicht.',
@@ -272,8 +272,8 @@ const DE = {
   Watch: 'Verfolgen',
   'Your join code': 'Dein Beitrittscode',
   'Join now': 'Jetzt beitreten',
-  'It works once, for one device. On your phone: scan it from the website’s setup page, or paste it in the phone app.':
-    'Er funktioniert einmal, für ein Gerät. Auf deinem Handy: scanne ihn auf der Einrichtungsseite der Website oder füge ihn in der Handy-App ein.',
+  'It works once, for one computer. For your phone: after the join, open Settings › Taskdesk network › Add a phone and scan that code.':
+    'Er funktioniert einmal, für einen Computer. Für dein Handy: Öffne nach dem Beitritt Einstellungen › Taskdesk-Netzwerk › Handy hinzufügen und scanne diesen Code.',
   'Reachable from the internet': 'Aus dem Internet erreichbar',
   '443/tcp (network and certificate)': '443/tcp (Netzwerk und Zertifikat)',
   '3478/udp (direct connections)': '3478/udp (direkte Verbindungen)',
@@ -284,8 +284,8 @@ const DE = {
   Script: 'Skript',
   'Copy user data': 'User Data kopieren',
   'Watch on another device': 'Auf einem anderen Gerät verfolgen',
-  'The setup page on the website shows the same, with a QR code for the phone app. The token is in the part after #, which no server ever sees.':
-    'Die Einrichtungsseite auf der Website zeigt dasselbe, mit einem QR-Code für die Handy-App. Das Token steht im Teil nach #, den nie ein Server sieht.',
+  'The setup page on the website shows the same. The token is in the part after #, which no server ever sees.':
+    'Die Einrichtungsseite auf der Website zeigt dasselbe. Das Token steht im Teil nach #, den nie ein Server sieht.',
   'Copy the link': 'Link kopieren',
   'Stop watching': 'Nicht mehr verfolgen',
   'Server {where}': 'Server {where}',

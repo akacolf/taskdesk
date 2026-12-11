@@ -163,7 +163,7 @@ test('the app\'s own service starting: a calm start screen first, help and the s
   const early = c.pageState({ url: 'http://127.0.0.1:5270', reason: { kind: 'starting' }, selfService: true, attempt: 1 });
   assert.equal(early.calm, true);
   assert.equal(early.server2, false);
-  assert.equal(early.body, 'This takes a few seconds.');
+  assert.equal(early.body, 'The Taskdesk service on this computer is starting. The first start can take up to a minute.');
   const late = c.pageState({ url: 'http://127.0.0.1:5270', reason: { kind: 'starting' }, selfService: true, attempt: 5 });
   assert.equal(late.calm, false);
   assert.equal(late.server2, true);
@@ -220,4 +220,35 @@ test('a 502 of the Taskdesk network proxy with no internet says offline, not "th
   assert.equal(down.title, 'The server does not answer');
   // A real server error (not the proxy's gateway error) stays one.
   assert.equal(c.pageState({ url: 'https://myserver.tailxxxx.ts.net', reason: { kind: 'error', status: 500 } }).kind, 'error');
+});
+
+test('a join does not warn about a macOS local network alert: nothing in the join asks for it any more (#1307)', () => {
+  for (const mac of [true, false]) {
+    const s = c.pageState({ url: 'http://127.0.0.1:5270', reason: { kind: 'joining' }, mac });
+    assert.match(s.body, /^This computer is joining/);
+    assert.ok(!s.body.includes('local network'));
+  }
+  assert.equal(c.LAN_NOTE, undefined);
+});
+
+test('the start page and the install page draw their text in the first frame (the window shows on it, #1284)', () => {
+  const pages = [
+    decodeURIComponent(c.offlinePage(c.pageState({ url: 'http://127.0.0.1:5270', reason: { kind: 'starting' }, selfService: true })).split(',')[1]),
+    decodeURIComponent(require('./install.cjs').installPage(require('./install.cjs').installState()).split(',')[1]),
+  ];
+  for (const page of pages) {
+    const card = /\.card \{([^}]*)\}/.exec(page)[1];
+    assert.doesNotMatch(card, /opacity:\s*0/);
+    const kf = /@keyframes in \{(.*)\}\s*\}/.exec(page)?.[1] || '';
+    assert.doesNotMatch(kf, /opacity/);
+  }
+});
+
+test('the app\'s own starting service is looked at every second, a server never (#1284)', () => {
+  assert.equal(c.START_WATCH_MS, 1000);
+  assert.equal(c.watchesStart(c.reasonOf({ url: 'http://127.0.0.1:5270', online: true })), true);
+  assert.equal(c.watchesStart(c.reasonOf({ url: 'http://127.0.0.1:41234', online: true, mesh: true })), false);
+  assert.equal(c.watchesStart(c.reasonOf({ url: 'https://taskdesk.example.com', online: true })), false);
+  assert.equal(c.watchesStart({ kind: 'error', status: 502 }), false);
+  assert.equal(c.watchesStart(null), false);
 });

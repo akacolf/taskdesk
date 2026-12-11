@@ -210,6 +210,10 @@ test('pure: events, settings, items, the note', () => {
   assert.match(note.split('\n')[0], /^Moved from laptop to this server/);
   assert.doesNotMatch(note, /⇧A › Add account/, 'Claude is ready here: no sign-in line');
   assert.match(note, /POST \/api\/server-security/);
+  // #1282: the first person of a new server is "Admin" until they say their name: the note never calls them that.
+  const admin = j.movedNote({ name: 'Admin', from: 'laptop', result: { moved: [], signIn: [], failed: [] }, claudeReady: true, githubReady: false, security: false });
+  assert.doesNotMatch(admin, /Admin/);
+  assert.match(admin, /the person set up Taskdesk on laptop/);
 });
 
 test('connectors, memory and CLAUDE.md go through the kit as the person; its report becomes the lines', async () => {

@@ -91,6 +91,8 @@ final class Dictation: ObservableObject {
                 return
             }
         }
+        // Tells the shared session that the recording owns it: a video started meanwhile leaves its category alone.
+        MediaAudio.shared.begin(.dictation)
         do {
             let cap = try begin()
             try await Task.detached(priority: .userInitiated) {
@@ -103,6 +105,7 @@ final class Dictation: ObservableObject {
             }.value
         } catch {
             stopCapture()
+            MediaAudio.shared.end(.dictation)
             state = .failed(error.localizedDescription)
         }
     }
@@ -171,7 +174,7 @@ final class Dictation: ObservableObject {
         stopCapture() // closes the WAV file: it is complete now
         liveTranscriber?.cancel()
         liveTranscriber = nil
-        DispatchQueue.global(qos: .utility).async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        MediaAudio.shared.end(.dictation) // deactivates unless a video or voice note still plays
         let said = heardSpeech || !live.trimmingCharacters(in: .whitespaces).isEmpty
         live = ""
         state = .idle
@@ -190,7 +193,7 @@ final class Dictation: ObservableObject {
         liveSetup?.cancel()
         liveSetup = nil
         stopCapture()
-        DispatchQueue.global(qos: .utility).async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        MediaAudio.shared.end(.dictation) // deactivates unless a video or voice note still plays
         state = .transcribing
         let lt = liveTranscriber
         liveTranscriber = nil
@@ -250,6 +253,7 @@ final class Dictation: ObservableObject {
         liveSetup?.cancel()
         liveSetup = nil
         stopCapture()
+        MediaAudio.shared.end(.dictation)
         liveTranscriber?.cancel()
         liveTranscriber = nil
         try? FileManager.default.removeItem(at: file)

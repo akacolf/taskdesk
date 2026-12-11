@@ -60,8 +60,9 @@ the machine (AWS security groups, Google Cloud's VPC firewall) must let in 22/tc
 
 With a setup token (the easy way above) the link shows on your setup page and the desktop app joins with it: nothing
 to do here. With the plain user data: after 10 to 15 minutes, `ssh root@<the machine's IP>`. The login message shows a join code (`taskdesk://join?…`) and
-a QR code: paste the code into the desktop app's start page (Windows, Linux; on a Mac File › Change Server…, or open
-the link), or scan the QR code with the phone app. You are in as the
+a QR code. The code is for a computer: paste it into the desktop app's start page (Windows, Linux; on a Mac File ›
+Change Server…, or open the link). The phone app needs a phone code: once the computer is in, Settings › Taskdesk
+network › Add a phone there (the phone apps answer the computer code with that hint). You are in as the
 server's first person and its admin. The welcome tour connects your model account and walks you through the rest:
 GitHub for your repos, the server browser for sign-ins, passwords, the phone app. GitHub goes through Taskdesk's GitHub
 App by default; for production, register your own app first and set it in Settings › GitHub
@@ -110,7 +111,8 @@ The recommended way: no SSH at all. You watch the install live and join from a p
    Vultr, DigitalOcean, Akamai).
 3. At the end the join code appears there. The desktop app asks once, naming the server's address and network name
    ("Join h.example.com?"); the website's page (`https://taskdesk.dev/setup/#tdc1_…`, the token only after `#`) shows
-   it as text, a QR code for the phone app and an "Open in the desktop app" link. Until your first device joined, the
+   it as text, a QR code and an "Open in the desktop app" link; the code is for a computer (a phone gets its own code
+   there afterwards: Settings › Taskdesk network › Add a phone). Until your first device joined, the
    server puts a fresh code there before the last one runs out (`taskdesk-claim.timer`, every 2 minutes).
 
 How it works and what it keeps:

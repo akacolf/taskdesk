@@ -539,7 +539,7 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func toggle(_ id: String, api: API?) {
         if current == id, let p = player {
-            if p.isPlaying { p.pause(); playing = false; stopTicker() } else { start(p) }
+            if p.isPlaying { p.pause(); playing = false; stopTicker(); MediaAudio.shared.end(.voiceNote) } else { start(p) }
             return
         }
         stop()
@@ -577,10 +577,9 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func start(_ p: AVAudioPlayer) {
-        let session = AVAudioSession.sharedInstance()
-        // Plays through the speaker also with the silent switch on, as voice messages do.
-        try? session.setCategory(.playback, mode: .spokenAudio)
-        try? session.setActive(true)
+        // Plays through the speaker also with the silent switch on, as voice messages do. The shared session: a video
+        // that plays at the same time keeps it, and neither ends the other's sound (MediaAudio).
+        MediaAudio.shared.begin(.voiceNote)
         p.play()
         playing = true
         stopTicker()
@@ -594,6 +593,7 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func stop() {
         player?.stop()
+        MediaAudio.shared.end(.voiceNote)
         player = nil
         playing = false
         loading = false
@@ -612,7 +612,7 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             self.playing = false
             self.time = 0
             self.stopTicker()
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            MediaAudio.shared.end(.voiceNote)
         }
     }
 }

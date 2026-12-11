@@ -118,6 +118,16 @@ test('mail connectors by their kit names', () => {
   for (const n of ['github', 'linear', 'googledrive-x', 'slack', 'notion-private']) assert.ok(!isMailConnector(n), n);
 });
 
+test('#1282: a new server\'s placeholder name ("Admin") is no name: the setup agent says "the person", never "Hi Admin"', async () => {
+  const { setupAgentPrompt } = await import('./setupPrompt.ts');
+  for (const name of ['Admin', 'admin', 'Managed via Tart', 'root', '', undefined]) {
+    const p = setupAgentPrompt({ platform: 'server', items: [], name });
+    assert.match(p, /^Setup with the person:/, String(name));
+    assert.doesNotMatch(p, /Admin's|with Admin|Managed's|root's/, String(name));
+  }
+  assert.match(setupAgentPrompt({ platform: 'server', items: [], name: 'Sina Example' }), /^Setup with Sina:/);
+});
+
 test('a stored desktop sighting survives every action', () => {
   const s: Stored = { skipped: {}, done: {}, desktopAt: 9 };
   assert.equal(applyAction(s, 'desktop', 'skip', 'person').desktopAt, 9);

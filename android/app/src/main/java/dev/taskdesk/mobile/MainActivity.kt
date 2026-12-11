@@ -581,7 +581,10 @@ class MainActivity : ComponentActivity() {
         }
         // A Taskdesk network join code (Settings › Taskdesk network › Add a phone): the pairing screen shows the progress.
         if (data != null && data.startsWith("taskdesk://join")) {
-            if (!store.pair(data)) Toast.makeText(this, tr("Not a Taskdesk network join code."), Toast.LENGTH_LONG).show()
+            if (!store.pair(data)) {
+                val msg = if (Pairing.isComputerJoin(data)) Pairing.computerCodeHint() else tr("Not a Taskdesk network join code.")
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
         }
         // A connector's sign-in page is done (server googlesignin.ts / oauthcallback: taskdesk://logins?connectorLogin=…&ok=1
         // or &error=…): bringing the app back closed the in-app tab; the Connectors page says how it went.

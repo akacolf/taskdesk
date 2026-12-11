@@ -2,7 +2,8 @@
 // says that some network interface is up: a Wi-Fi without internet, a hotel sign-in page or a broken DNS all count as
 // online. So when the server does not answer, the desktop app looks for itself, the way operating systems do:
 //   network  an interface is up (net.isOnline)
-//   dns      the configured DNS servers answer a query (c-ares, not the OS cache, which answers from memory offline)
+//   dns      names resolve: on Windows and Linux a query straight to the configured DNS servers (c-ares, not the OS
+//            cache, which answers from memory offline); on macOS through the system resolver (dnsMode, #1307)
 //   internet an HTTP request to a connectivity check page returns its empty 204 (a sign-in page answers with something
 //            else, which is how macOS, Windows, Android and ChromeOS find captive portals)
 //   ping     ICMP to 1.1.1.1 (by IP, so it works without DNS; some networks block it, so it only decides with the rest)
@@ -146,9 +147,26 @@ function timeout(promise, ms, value) {
   return Promise.race([promise, new Promise((r) => (t = setTimeout(() => r(value), ms)))]).finally(() => clearTimeout(t));
 }
 
-async function checkDns(dns = require('node:dns')) {
-  const resolver = new dns.promises.Resolver({ timeout: TIMEOUT_MS - 500, tries: 1 });
+/**
+ * How the DNS check asks (#1307). On macOS a query straight to the DNS server is local network traffic whenever that
+ * server sits on the local network (the router, a link-local IPv6 address, which is the rule at home): macOS then shows
+ * its "find devices on local networks" alert for Taskdesk, right when the server does not answer (after a join, while
+ * the Taskdesk network still comes up). Only the system resolver (getaddrinfo → mDNSResponder) is exempt, so there the
+ * check asks it ('system'): a cached answer can pass while offline, but the 204 check and ping still tell offline
+ * apart, and it is the same path every other request of the app takes. Elsewhere nothing asks, so the check keeps
+ * asking the servers themselves ('direct'). Pure.
+ */
+function dnsMode(platform = process.platform) {
+  return platform === 'darwin' ? 'system' : 'direct';
+}
+
+async function checkDns(dns = require('node:dns'), platform = process.platform) {
   try {
+    if (dnsMode(platform) === 'system') {
+      const a = await timeout(dns.promises.lookup(CHECK_HOST, { family: 4, all: true }), TIMEOUT_MS, null);
+      return Array.isArray(a) && a.length > 0;
+    }
+    const resolver = new dns.promises.Resolver({ timeout: TIMEOUT_MS - 500, tries: 1 });
     const a = await timeout(resolver.resolve4(CHECK_HOST), TIMEOUT_MS, null);
     return Array.isArray(a) && a.length > 0;
   } catch {
@@ -201,4 +219,4 @@ async function runChecks({ online, server, dnsCheck = checkDns, internetCheck = 
   return reportOf({ network: true, dns, internet, ping, server: srv });
 }
 
-module.exports = { CHECK_URL, PING_IP, verdictOf, reportOf, textOf, onTailnet, hasTailnetAddress, reasonOfError, probeServer, pingArgs, checkDns, checkInternet, checkPing, runChecks };
+module.exports = { CHECK_URL, PING_IP, verdictOf, reportOf, textOf, onTailnet, hasTailnetAddress, reasonOfError, probeServer, pingArgs, dnsMode, checkDns, checkInternet, checkPing, runChecks };

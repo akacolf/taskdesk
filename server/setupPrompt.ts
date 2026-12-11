@@ -1,12 +1,14 @@
 // The first message of the "Set up Taskdesk" task: "Set up the rest with the agent" on the setup checklist
 // (web/SetupChecklist.tsx, `POST /api/setup-items/agent` in routes/setup.ts). It names only the open, not skipped
 // items (setupitems.ts), and the agent ticks each one with the API, so the checklist updates live.
-// Plain text only; the person's name comes from the caller (userName()), never a fixed name.
+// Plain text only; the person's name comes from the caller (userName()), never a fixed name, and a placeholder such as
+// the first person's "Admin" of a new server (scripts/server/mesh-first.sh) is no name: "the person" then (#1282).
+import { nameGuess } from '../web/tourname.ts';
 import { sudoBlocked } from './mode.ts';
 import type { Platform, SetupItem } from './setupitems.ts';
 
 export function setupAgentPrompt(opts: { platform: Platform; items: SetupItem[]; later?: SetupItem[]; name?: string; only?: boolean }): string {
-  const who = opts.name?.trim() ? opts.name.trim().split(/\s+/)[0] : 'the person';
+  const who = nameGuess(opts.name) || 'the person';
   const list = opts.items
     .map((m, i) => `${i + 1}. **${m.title}** (id \`${m.id}\`)${m.optional ? ' (optional)' : ''}\n   - Do: ${m.agent.how}\n   - ${who} does: ${m.agent.you}\n   - Check: ${m.agent.check}`)
     .join('\n');

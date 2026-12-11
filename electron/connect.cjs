@@ -22,6 +22,13 @@ function backoff(attempt, random = Math.random) {
   return Math.round(base * (0.8 + 0.4 * random()));
 }
 
+/** How often the window looks whether the app's own starting service answers yet (main.cjs scheduleRetry). */
+const START_WATCH_MS = 1000;
+/** Whether to look that often: only for the service on this computer (a loopback call), never for a server. Pure. */
+function watchesStart(reason) {
+  return reason?.kind === 'starting';
+}
+
 function isLocal(url) {
   try {
     const host = new URL(url).hostname;
@@ -42,6 +49,7 @@ function reasonOf({ url, online, status = null, mesh = false }) {
   if (isLocal(url) && !mesh) return { kind: 'starting' };
   return { kind: online ? 'unreachable' : 'offline' };
 }
+
 
 const TEXT = {
   connecting: { title: 'Connecting to Taskdesk…', body: '' },
@@ -89,7 +97,8 @@ function pageState({ url, reason, nextAt = null, attempt = 0, mac = true, privat
   // The app's own service on its first half minute (the first start, or right after login): a calm start screen, no
   // error words, no Retry and no server offer yet; only when it takes longer the help and the second choice show.
   const calm = Boolean(selfService && reason.kind === 'starting' && !changing && attempt < CALM_ATTEMPTS);
-  if (calm) body = L('This takes a few seconds.');
+  // It says what runs: on a new computer the first start of the service takes longer (#1284).
+  if (calm) body = L('The Taskdesk service on this computer is starting. The first start can take up to a minute.');
   // The check names the exact cause (no internet, DNS, Tailscale off, refused, …): it wins over the general text.
   if (net && net.verdict !== 'ok' && reason.kind !== 'error') {
     title = net.title;
@@ -148,8 +157,10 @@ function offlinePage(state) {
   html,body { height:100%; margin:0 }
   body { font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",sans-serif; background:var(--bg); color:var(--ink);
     display:grid; place-items:center; -webkit-app-region:drag; user-select:none }
-  .card { width:min(420px,86vw); text-align:center; opacity:0; animation:in .35s ease-out .25s forwards }
-  @keyframes in { from { opacity:0; transform:translateY(6px) } to { opacity:1; transform:none } }
+  /* Drawn in the first frame: the window shows on that frame (ready-to-show), so a card that faded in from opacity 0
+     left an empty window whenever the next frames came late (#1284). It only settles into place. */
+  .card { width:min(420px,86vw); text-align:center; animation:in .35s ease-out }
+  @keyframes in { from { transform:translateY(6px) } to { transform:none } }
   .orb { position:relative; width:84px; height:84px; margin:0 auto 22px; color:var(--accent) }
   .orb .dot { position:absolute; inset:30px; border-radius:50%; background:currentColor; transition:background .3s }
   .orb .ring { position:absolute; inset:30px; border-radius:50%; border:2px solid currentColor; opacity:0; animation:ring 2.4s cubic-bezier(.2,.6,.3,1) infinite }
@@ -289,4 +300,4 @@ function wantsNetCheck(reason, mesh = false) {
   return Boolean(mesh && reason.kind === 'error' && [502, 503, 504].includes(reason.status));
 }
 
-module.exports = { MESH_WAIT_MS, DRAW_MS, LIVE_MS, WATCH_MS, loadTimeout, afterLoad, wantsNetCheck, mayRetry, RETRY_URL, SERVER_URL, LOCAL_URL, CHANGE_URL, SETUP_URL, backoff, isLocal, reasonOf, pageState, offlinePage };
+module.exports = { START_WATCH_MS, watchesStart, MESH_WAIT_MS, DRAW_MS, LIVE_MS, WATCH_MS, loadTimeout, afterLoad, wantsNetCheck, mayRetry, RETRY_URL, SERVER_URL, LOCAL_URL, CHANGE_URL, SETUP_URL, backoff, isLocal, reasonOf, pageState, offlinePage };

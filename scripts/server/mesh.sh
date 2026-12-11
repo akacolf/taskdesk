@@ -116,7 +116,7 @@ if [ -n "$JOIN" ]; then
   name="$(sed -n 's/^TASKDESK_MESH_NAME=//p' "$ENV_FILE" | tail -1)"
   code="taskdesk://join?control=$(jq -rn --arg v "$CONTROL" '$v|@uri')&target=$(jq -rn --arg v "${name:-$MESH_NAME}:80" '$v|@uri')&key=$key"
   if [ "$RAW" = 1 ]; then printf '%s\n' "$code"; exit 0; fi
-  printf '\nJoin link for %s (one device, valid 30 minutes). Paste it into the desktop app (Windows, Linux: its first page;\nMac: File › Change Server…, or open the link), or scan the QR code with the phone app:\n\n  %s\n\n' "$JOIN" "$code"
+  printf '\nJoin link for %s, for a computer (one device, valid 30 minutes). Paste it into the desktop app (Windows, Linux: its\nfirst page; Mac: File › Change Server…, or open the link). For your phone: after that, on the computer, open\nSettings › Taskdesk network › Add a phone and scan that code with the phone app.\n\n  %s\n\n' "$JOIN" "$code"
   if have qrencode; then qrencode -t ANSIUTF8 "$code"; fi
   exit 0
 fi

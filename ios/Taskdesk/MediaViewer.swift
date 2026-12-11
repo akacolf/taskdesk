@@ -187,6 +187,8 @@ private struct VideoPage: View {
     let active: Bool
     @EnvironmentObject var store: Store
     @State private var player: AVPlayer?
+    /// Plays the video's sound also with the silent switch on, while it plays (MediaAudio).
+    @State private var sound: VideoSound?
 
     var body: some View {
         Group {
@@ -196,6 +198,7 @@ private struct VideoPage: View {
         .task(id: path) {
             guard player == nil, let api = store.api, let asset = MediaCache.asset(path, api: api) else { return }
             let p = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+            sound = VideoSound(p)
             player = p
             if active { p.play() }
         }

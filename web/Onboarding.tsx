@@ -419,7 +419,8 @@ export function Onboarding({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [screen, ready, connecting, installReady, next, back, finish, end, cu, pickComputer, skip, importPrimary, ghKeys, ghLogin, card, server, setUses]);
 
-  const first = (setup?.name || '').split(/\s+/)[0];
+  // Never a placeholder such as a new server's "Admin" (#1282): only a name that reads like the person's.
+  const first = nameGuess(setup?.name);
   const mascotLine = sayFor(screen, { installReady, ready, first, afterWhere: askWhere });
 
   return (

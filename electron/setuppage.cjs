@@ -75,7 +75,7 @@ function setupPage(model) {
       <h2>${h('Your join code')}</h2>
       <div class="code" id="code"></div>
       <div class="row"><button id="join" type="button">${h('Join now')}<kbd>↵</kbd></button><button id="copycode" type="button" class="alt">${h('Copy')}</button><span class="fine" id="until"></span></div>
-      <p class="fine">${h('It works once, for one device. On your phone: scan it from the website’s setup page, or paste it in the phone app.')}</p>
+      <p class="fine">${h('It works once, for one computer. For your phone: after the join, open Settings › Taskdesk network › Add a phone and scan that code.')}</p>
     </div>
     <ol id="steps"></ol>
     <p class="fine" id="srv"></p>
@@ -92,7 +92,7 @@ function setupPage(model) {
       <textarea id="udt" readonly spellcheck="false"></textarea>
       <div class="row"><button type="button" id="copyud" class="alt">${h('Copy user data')}</button></div>
     </details>
-    <details id="other"><summary>${h('Watch on another device')}</summary><p class="fine" style="margin-top:8px">${h('The setup page on the website shows the same, with a QR code for the phone app. The token is in the part after #, which no server ever sees.')}</p><div class="row"><button type="button" id="copyw" class="alt">${h('Copy the link')}</button></div></details>
+    <details id="other"><summary>${h('Watch on another device')}</summary><p class="fine" style="margin-top:8px">${h('The setup page on the website shows the same. The token is in the part after #, which no server ever sees.')}</p><div class="row"><button type="button" id="copyw" class="alt">${h('Copy the link')}</button></div></details>
     <div class="row"><button id="stop" type="button" class="alt">${h('Stop watching')}<kbd>Esc</kbd></button></div>
   </section>
 </main>

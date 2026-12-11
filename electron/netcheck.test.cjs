@@ -131,3 +131,37 @@ test('probeServer: refused, HTTP error, ok, mesh helper down', async () => {
   const mesh = await n.probeServer({ url: 'http://127.0.0.1:5999', mesh: true, ensureMesh: async () => { throw new Error('no helper'); } });
   assert.deepEqual(mesh, { ok: false, reason: 'mesh' });
 });
+
+// A fake node:dns that records how it was asked: `lookup` is the system resolver, `Resolver` asks the servers directly.
+function fakeDns({ lookup = async () => [{ address: '192.0.2.1', family: 4 }], resolve4 = async () => ['192.0.2.1'] } = {}) {
+  const asked = [];
+  return {
+    asked,
+    promises: {
+      lookup: async (...a) => (asked.push('lookup'), lookup(...a)),
+      Resolver: class { resolve4(...a) { asked.push('direct'); return resolve4(...a); } },
+    },
+  };
+}
+
+test('DNS check on macOS asks only the system resolver, never a DNS server directly (#1307: Local Network alert)', async () => {
+  assert.equal(n.dnsMode('darwin'), 'system');
+  const ok = fakeDns();
+  assert.equal(await n.checkDns(ok, 'darwin'), true);
+  assert.deepEqual(ok.asked, ['lookup']);
+  const fail = fakeDns({ lookup: async () => { throw Object.assign(new Error('x'), { code: 'ENOTFOUND' }); } });
+  assert.equal(await n.checkDns(fail, 'darwin'), false);
+  assert.deepEqual(fail.asked, ['lookup']);
+  assert.equal(await n.checkDns(fakeDns({ lookup: async () => [] }), 'darwin'), false);
+});
+
+test('DNS check on Windows and Linux still asks the DNS servers themselves (no OS cache)', async () => {
+  for (const platform of ['win32', 'linux']) {
+    assert.equal(n.dnsMode(platform), 'direct');
+    const ok = fakeDns();
+    assert.equal(await n.checkDns(ok, platform), true);
+    assert.deepEqual(ok.asked, ['direct']);
+    const fail = fakeDns({ resolve4: async () => { throw Object.assign(new Error('x'), { code: 'ETIMEOUT' }); } });
+    assert.equal(await n.checkDns(fail, platform), false);
+  }
+});

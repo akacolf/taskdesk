@@ -2228,6 +2228,8 @@ struct MediaView: View {
     @EnvironmentObject var store: Store
     @State private var image: UIImage?
     @State private var player: AVPlayer?
+    /// Plays the video's sound also with the silent switch on, while it plays (MediaAudio).
+    @State private var sound: VideoSound?
     @State private var aspect: CGFloat = 16 / 10
 
     init(path: String, onOpen: @escaping () -> Void = {}) {
@@ -2288,6 +2290,7 @@ struct MediaView: View {
         let p = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         await p.seek(to: CMTime(seconds: 0.5, preferredTimescale: 600)) // a frame as the poster, as on the computer
         player = p
+        sound = VideoSound(p)
     }
 
     private func loadImage() async {

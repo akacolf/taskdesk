@@ -413,18 +413,28 @@ struct PreviewPage: View {
     @Published var failed: String?
     private var watches: [NSKeyValueObservation] = []
     private var opened: URL?
+    /// A page's <video> or <audio> with sound holds the app's audio session while it plays, so it is heard also with
+    /// the silent switch on (the web view plays through the app's session; MediaAudio, #1271).
+    private let sound: VideoSound
 
     override init() {
         let c = WKWebViewConfiguration()
         c.allowsInlineMediaPlayback = true
+        let media = MediaMessages()
+        // In a world of its own: the page cannot see or fake the handler; the DOM and its events are shared.
+        c.userContentController.addUserScript(WKUserScript(source: PreviewWeb.mediaScript, injectionTime: .atDocumentStart,
+                                                           forMainFrameOnly: false, in: .defaultClient))
+        c.userContentController.add(media, contentWorld: .defaultClient, name: "taskdeskMedia")
         c.websiteDataStore = .nonPersistent() // nothing of a page stays on the phone
         c.setURLSchemeHandler(files, forURLScheme: PreviewScheme.scheme)
         view = WKWebView(frame: .zero, configuration: c)
+        sound = VideoSound()
         view.allowsBackForwardNavigationGestures = true
         #if DEBUG
         view.isInspectable = true
         #endif
         super.init()
+        media.onChange = { [weak self] playing in self?.sound.set(playing) }
         view.navigationDelegate = self
         view.uiDelegate = self
         watches = [
@@ -466,7 +476,25 @@ struct PreviewPage: View {
 
     func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { fail(e) }
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { fail(e) }
-    func webView(_ w: WKWebView, didCommit n: WKNavigation!) { failed = nil }
+    func webView(_ w: WKWebView, didCommit n: WKNavigation!) { failed = nil; sound.set(false) } // a new page plays nothing yet
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { sound.set(false) }
+
+    /// Tells the app whether any <video>/<audio> of the page (or its frames) plays with sound: play, pause, end,
+    /// mute and volume changes (media events do not bubble, so on the document in the capture phase).
+    static let mediaScript = """
+    (() => {
+      const seen = new Set();
+      let last = false;
+      const tell = () => {
+        let now = false;
+        for (const m of seen) if (m.isConnected && !m.paused && !m.ended && !m.muted && m.volume > 0) now = true;
+        if (now !== last) { last = now; window.webkit.messageHandlers.taskdeskMedia.postMessage(now); }
+      };
+      const on = (e) => { if (e.target instanceof HTMLMediaElement) { seen.add(e.target); tell(); } };
+      for (const t of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied']) document.addEventListener(t, on, true);
+      window.addEventListener('pagehide', () => { seen.clear(); tell(); });
+    })();
+    """
 
     private func fail(_ e: Error) {
         let ns = e as NSError
@@ -480,6 +508,15 @@ struct PreviewPage: View {
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
         if a.targetFrame == nil, let u = a.request.url { w.load(URLRequest(url: u)) }
         return nil
+    }
+}
+
+/// The page's media messages, without the web view's controller keeping PreviewWeb alive (it holds its handlers).
+private final class MediaMessages: NSObject, WKScriptMessageHandler {
+    var onChange: ((Bool) -> Void)?
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        guard let playing = m.body as? Bool else { return }
+        MainActor.assumeIsolated { onChange?(playing) }
     }
 }
 

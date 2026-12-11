@@ -638,6 +638,21 @@ struct Pairing: Equatable {
         return Pairing(host: host, port: Int(get("port") ?? "") ?? 5272, token: token)
     }
 
+    /// A computer's join code (a new server's setup, `sudo taskdesk-join`, Add a computer): control, target and key but
+    /// no token. The phone cannot join with it (no phone-listener token); the pairing screen says to make a phone code
+    /// instead (issue #1075).
+    static func isComputerJoin(_ url: URL) -> Bool {
+        guard url.scheme == "taskdesk", url.host == "join",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
+        let has = { (k: String) in !(items.first { $0.name == k }?.value ?? "").isEmpty }
+        return has("control") && has("target") && has("key") && !has("token")
+    }
+
+    /// What the app says to a computer's join code (`isComputerJoin`) instead of "not a connection link".
+    static var computerCodeHint: String {
+        tr("This code is for a computer. On a computer that is in already, open Settings › Taskdesk network › Add a phone and scan that code.")
+    }
+
     /// Only Tailscale addresses (100.64.0.0/10) or MagicDNS names: a pairing link cannot point the app at another server.
     static func isTailnet(_ host: String) -> Bool {
         if host.hasSuffix(".ts.net") { return true }
