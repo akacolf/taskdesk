@@ -111,9 +111,9 @@ export function TourDemoFlow({
             <div className="tdf-card">
               <div className="tdf-card-eyebrow">{tr('Question')}</div>
               <div className="tdf-card-title">{tr('Make the pricing page copy shorter and clearer.')}</div>
-              <button type="button" className="tdf-opt on" onClick={() => setState((s) => completeDemoStep(s))}>
+              <Button size="sm" className="tdf-opt on" onClick={() => setState((s) => completeDemoStep(s))}>
                 <kbd>1</kbd> <span>{tr('For example: $29 per month')}</span>
-              </button>
+              </Button>
             </div>
           )}
 
@@ -121,9 +121,9 @@ export function TourDemoFlow({
             <div className="tdf-card">
               <div className="tdf-card-eyebrow">{tr('done')}</div>
               <div className="tdf-card-title">{tr('The signup button breaks on small phones, fix it.')}</div>
-              <button type="button" className="tdf-opt on" onClick={() => setState((s) => completeDemoStep(s))}>
+              <Button size="sm" className="tdf-opt on" onClick={() => setState((s) => completeDemoStep(s))}>
                 <kbd>E</kbd> <span>{tr('Archive')}</span>
-              </button>
+              </Button>
             </div>
           )}
 
@@ -131,9 +131,9 @@ export function TourDemoFlow({
             <div className="tdf-card">
               <div className="tdf-card-eyebrow">{tr('question')}</div>
               <div className="tdf-card-title">{tr('Make the weekly report from our Linear bugs.')}</div>
-              <button type="button" className="tdf-opt on" onClick={() => setState((s) => completeDemoStep(s))}>
+              <Button size="sm" className="tdf-opt on" onClick={() => setState((s) => completeDemoStep(s))}>
                 <kbd>H</kbd> <span>{tr('Later')}</span>
-              </button>
+              </Button>
             </div>
           )}
 
@@ -143,9 +143,9 @@ export function TourDemoFlow({
                 <I.search />
                 <span>{state.paletteOpen ? tr('Type a command…') : tr('Press {keys} on your keyboard.', { keys: STEP_COPY.palette.key })}</span>
                 {!state.paletteOpen && (
-                  <button type="button" className="tdf-opt-inline" onClick={() => setState((s) => completeDemoStep(s))}>
+                  <Button size="sm" variant="ghost" className="tdf-opt-inline" onClick={() => setState((s) => completeDemoStep(s))}>
                     <kbd>{STEP_COPY.palette.key}</kbd>
-                  </button>
+                  </Button>
                 )}
               </div>
               {state.paletteOpen && (
