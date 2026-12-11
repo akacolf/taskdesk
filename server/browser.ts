@@ -938,7 +938,7 @@ export class LiveView {
   private manualPause = false;
   /** The task whose agent the person took the tab from (Take over); its agent hears when they hand it back. */
   private takenFrom: string | null = null;
-  private moving = false;
+  private moving = 0;
   /** The newest pointer move that came while one was being handled: it goes next (the finger's last position). */
   private nextMove: (() => void) | null = null;
   /** A scroll step still waiting in the queue: newer steps add to it instead of queueing behind it. */
@@ -1193,6 +1193,8 @@ export class LiveView {
     this.uaMobile = null;
     this.metricsKey = '';
     this.inputK = null;
+    this.touchActive = false;
+    this.touchK = null;
     // A tab opened by a link can wait for a debugger (an agent's auto-attach) and then answers nothing: let it run.
     await this.cdp.call('Runtime.runIfWaitingForDebugger', {}, sessionId, 2_000).catch(() => {});
     await this.cdp.call('Page.enable', {}, sessionId, 5_000).catch(() => {});
@@ -1313,23 +1315,35 @@ export class LiveView {
   private async snapshot() {
     if (!this.cdp || !this.session) return;
     const s = this.session;
-    const [shot, metrics] = await Promise.all([
-      this.cdp.call<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: FRAME_QUALITY }, s),
-      this.cdp.call<{ cssVisualViewport: { clientWidth: number; clientHeight: number; scale?: number } }>('Page.getLayoutMetrics', {}, s),
-    ]);
-    this.inputK = null; // see sendStill: a screenshot can leave input scaled
-    if (this.session !== s) return;
-    // The same units as the screencast: screen pixels of the view (a zoomed-out page shows more CSS pixels).
-    const sc = metrics.cssVisualViewport.scale && metrics.cssVisualViewport.scale > 0 ? metrics.cssVisualViewport.scale : 1;
-    this.scale = sc;
-    this.cssW = metrics.cssVisualViewport.clientWidth;
-    const f: Frame = { t: 'frame', data: shot.data, w: Math.round(metrics.cssVisualViewport.clientWidth * sc), h: Math.round(metrics.cssVisualViewport.clientHeight * sc) };
-    this.metaW = f.w;
-    this.cssForW = f.w;
-    if (!this.lastFrame) this.motionData = f.data;
-    this.lastFrame ??= f;
-    this.broadcast(f, true);
-    this.scheduleStill();
+    // Like sendStill: pointer input waits for this capture to end so Page.captureScreenshot does not shift Chrome's
+    // input scaling mid-probe or mid-touch.
+    let captured!: () => void;
+    const own = new Promise<void>((r) => (captured = r));
+    const prev = this.stillRunning;
+    const chain = prev ? Promise.all([prev, own]).then(() => {}) : own;
+    this.stillRunning = chain;
+    try {
+      const [shot, metrics] = await Promise.all([
+        this.cdp.call<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: FRAME_QUALITY }, s),
+        this.cdp.call<{ cssVisualViewport: { clientWidth: number; clientHeight: number; scale?: number } }>('Page.getLayoutMetrics', {}, s),
+      ]);
+      this.inputK = null; // see sendStill: a screenshot can leave input scaled
+      if (this.session !== s) return;
+      // The same units as the screencast: screen pixels of the view (a zoomed-out page shows more CSS pixels).
+      const sc = metrics.cssVisualViewport.scale && metrics.cssVisualViewport.scale > 0 ? metrics.cssVisualViewport.scale : 1;
+      this.scale = sc;
+      this.cssW = metrics.cssVisualViewport.clientWidth;
+      const f: Frame = { t: 'frame', data: shot.data, w: Math.round(metrics.cssVisualViewport.clientWidth * sc), h: Math.round(metrics.cssVisualViewport.clientHeight * sc) };
+      this.metaW = f.w;
+      this.cssForW = f.w;
+      if (!this.lastFrame) this.motionData = f.data;
+      this.lastFrame ??= f;
+      this.broadcast(f, true);
+      this.scheduleStill();
+    } finally {
+      captured();
+      if (this.stillRunning === chain) this.stillRunning = prev;
+    }
   }
 
   private broadcast(msg: object, droppable = false) {
@@ -1450,10 +1464,10 @@ export class LiveView {
     if (!this.cdp || !s || !base || !this.viewers.size || gen !== this.stillGen || this.stillBusy) return;
     // Everyone watches the video (already sharp): no capture, its repaint would show as a jolt in the video.
     if ([...this.viewers].every((v) => v.videoOn)) return;
-    // Someone is tapping or typing: a screenshot now can leave Chrome's input scaled (see inputK); wait until calm.
+    // Someone is tapping, dragging or typing: a screenshot now can leave Chrome's input scaled (see inputK); wait until calm.
     const calm = Date.now() - this.lastInputAt;
-    if (calm < STILL_AFTER_MS) {
-      setTimeout(() => void this.sendStill(gen).catch(() => {}), STILL_AFTER_MS - calm + 50).unref();
+    if (this.touchActive || calm < STILL_AFTER_MS) {
+      setTimeout(() => void this.sendStill(gen).catch(() => {}), this.touchActive ? STILL_AFTER_MS : STILL_AFTER_MS - calm + 50).unref();
       return;
     }
     const want = this.stillMax();
@@ -1462,7 +1476,10 @@ export class LiveView {
     this.held = null;
     // Taps and clicks wait for this capture to end (input): measured before and sent after it, a tap landed scaled.
     let captured!: () => void;
-    this.stillRunning = new Promise<void>((r) => (captured = r));
+    const own = new Promise<void>((r) => (captured = r));
+    const prev = this.stillRunning;
+    const chain = prev ? Promise.all([prev, own]).then(() => {}) : own;
+    this.stillRunning = chain;
     try {
       const m = await this.cdp.call<{ cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number } }>('Page.getLayoutMetrics', {}, s, INPUT_MS);
       const vv = m.cssVisualViewport;
@@ -1479,8 +1496,8 @@ export class LiveView {
     } finally {
       // A screenshot changes Chrome's emulation for a moment and can leave input scaled: measure again (inputFactor).
       this.inputK = null;
-      this.stillRunning = null;
       captured();
+      if (this.stillRunning === chain) this.stillRunning = prev;
       setTimeout(() => this.settleStill(s), STILL_SETTLE_MS).unref();
     }
   }
@@ -1541,6 +1558,10 @@ export class LiveView {
    * divides input by the pixel ratio (taps landed at a third of the spot); measured once per layout, then undone.
    */
   private inputK: number | null = null;
+  /** True while a touch gesture is active (between touchStart and touchEnd/touchCancel). */
+  private touchActive = false;
+  /** The input factor measured at touchStart, reused by every touchMove of that gesture so moves never probe mid-drag. */
+  private touchK: number | null = null;
   /** When the last tap, key or scroll came in (no sharp screenshot right then). */
   private lastInputAt = 0;
   /** The sharp capture in flight (sendStill); pointer input waits for it. */
@@ -1736,20 +1757,22 @@ export class LiveView {
           })
           .finally(() => {
             if (!isMove) return;
-            this.moving = false;
-            const next = this.nextMove;
-            this.nextMove = null;
-            next?.();
+            this.moving = Math.max(0, this.moving - 1);
+            if (this.moving === 0) {
+              const next = this.nextMove;
+              this.nextMove = null;
+              next?.();
+            }
           });
       if (move) {
-        if (this.moving) {
+        if (this.moving > 0) {
           this.nextMove = () => {
-            this.moving = true;
+            this.moving++;
             run(m, true);
           };
           return;
         }
-        this.moving = true;
+        this.moving++;
         return run(m, true);
       }
       // Anything else keeps its order: a waiting move goes first (a touchEnd never lands before the last move).
@@ -1959,8 +1982,24 @@ export class LiveView {
     if ((m?.t === 'touch' && m.type === 'touchStart') || (m?.t === 'mouse' && m.type === 'mousePressed') || m?.t === 'contextmenu') this.inputK = null;
     const css = (x: unknown) => num(x) * k0;
     // Positions also undo Chrome's input factor (see inputK); measured at the message's point.
+    // Never probe during touchMove: touchFactor dispatches touchStart+touchCancel, which would abort an active drag
+    // if a concurrent screenshot cleared inputK between touchStart and touchMove.
     const firstPoint = m?.t === 'touch' && Array.isArray(m.points) && m.points[0] ? m.points[0] : m;
-    const k = s && ['mouse', 'touch', 'wheel', 'contextmenu'].includes(m?.t) && (m.t !== 'touch' || m.type === 'touchStart' || m.type === 'touchMove') ? await this.inputFactor(s, css(firstPoint?.x), css(firstPoint?.y), m.t === 'touch') : 1;
+    const k =
+      m?.t === 'touch' && m.type === 'touchMove'
+        ? (this.touchK ?? this.inputK ?? 1)
+        : s && ['mouse', 'touch', 'wheel', 'contextmenu'].includes(m?.t) && (m.t !== 'touch' || m.type === 'touchStart')
+          ? await this.inputFactor(s, css(firstPoint?.x), css(firstPoint?.y), m.t === 'touch')
+          : 1;
+    if (m?.t === 'touch') {
+      if (m.type === 'touchStart') {
+        this.touchActive = true;
+        this.touchK = k;
+      } else if (m.type === 'touchEnd' || m.type === 'touchCancel') {
+        this.touchActive = false;
+        this.touchK = null;
+      }
+    }
     const pos = (x: unknown) => css(x) / k;
     switch (m?.t) {
       case 'pin': {
