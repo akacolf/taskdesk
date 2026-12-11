@@ -21,7 +21,7 @@ final class PhoneConnectionUITests: XCTestCase {
 
         // Relaunch directly into a task (exercises the notification-tap deep-link route, #1002).
         app.terminate()
-        app.launchArguments = ["-demoApp", "1", "-demoOpen", "demo-tls"]
+        app.launchArguments = ["-demoApp", "1", "-demoOpen", "t1"]
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
     }

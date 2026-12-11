@@ -4,9 +4,9 @@ import com.sun.net.httpserver.HttpServer
 import dev.taskdesk.mobile.api.Api
 import dev.taskdesk.mobile.api.ConnectionRules
 import dev.taskdesk.mobile.api.SendKeys
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -17,7 +17,10 @@ import org.junit.Before
 import org.junit.Test
 import java.net.InetSocketAddress
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -115,9 +118,16 @@ class PhoneConnectionTest {
     @Test
     fun reopenWhileRequestsRunDoesNotCrash() = runBlocking {
         val token = "c".repeat(32)
+        val holdRequests = AtomicBoolean(true)
+        val inFlight = CountDownLatch(2)
+        val release = CountDownLatch(1)
+
         val port = startServer { s ->
             s.createContext("/api/tasks") { ex ->
-                Thread.sleep(120)
+                if (holdRequests.get()) {
+                    inFlight.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                }
                 val body = """[{"id":"t-open","title":"Open","cwd":"/tmp","status":"working","busy":true,"updatedAt":1700000000000}]""".toByteArray()
                 ex.responseHeaders.add("Content-Type", "application/json")
                 ex.sendResponseHeaders(200, body.size.toLong())
@@ -126,10 +136,15 @@ class PhoneConnectionTest {
         }
 
         val api = Api(Pairing("127.0.0.1", port, token))
-        val jobs = (1..6).map { async { runCatching { api.tasks() } } }
-        repeat(3) {
-            delay(30)
-            Api.http.connectionPool.evictAll()
+        val jobs = (1..6).map { async(Dispatchers.IO) { runCatching { api.tasks() } } }
+        try {
+            assertTrue("expected in-flight requests to reach server", inFlight.await(5, TimeUnit.SECONDS))
+            repeat(3) {
+                Api.http.connectionPool.evictAll()
+            }
+        } finally {
+            holdRequests.set(false)
+            release.countDown()
         }
         jobs.awaitAll()
 
