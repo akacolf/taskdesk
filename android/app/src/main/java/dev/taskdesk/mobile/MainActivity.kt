@@ -103,6 +103,8 @@ class MainActivity : ComponentActivity() {
                 val segment by store.segment.collectAsState()
                 val open by store.openTask.collectAsState()
                 val events by store.events.collectAsState()
+                val chatLoaded by store.chatLoaded.collectAsState()
+                val chatLoadError by store.chatLoadError.collectAsState()
                 val sending by store.sending.collectAsState()
                 val toast by store.toast.collectAsState()
                 val folders by store.folders.collectAsState()
@@ -344,6 +346,9 @@ class MainActivity : ComponentActivity() {
                             val chat: @Composable () -> Unit = {
                                 ChatScreen(
                                     tasks.firstOrNull { it.id == id }, events, sending, error,
+                                    chatLoaded = chatLoaded,
+                                    loadError = chatLoadError,
+                                    onRetryLoad = store::reloadChat,
                                     sharedIn = sharedInto?.takeIf { it.first == id }?.second,
                                     onSharedTaken = { store.sharedInto.value = null },
                                     cards = cardActions(id) { u -> liveUrl = u.orEmpty() },

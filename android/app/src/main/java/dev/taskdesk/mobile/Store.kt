@@ -54,6 +54,12 @@ class Store(app: Application) : AndroidViewModel(app) {
     val error = MutableStateFlow<String?>(null)
     val openTask = MutableStateFlow<String?>(null)
     val events = MutableStateFlow<List<ChatEvent>>(emptyList())
+    /** The open chat has been read from the server at least once (#1417). */
+    val chatLoaded = MutableStateFlow(false)
+    /** The open chat's first load failed with nothing cached: shown in place of placeholders with Try again (#1417). */
+    val chatLoadError = MutableStateFlow<String?>(null)
+    private var chatLoggedError: String? = null
+    private var chatLoadGen = 0
     val sending = MutableStateFlow(false)
     /** The note after a decision (the iPhone's toast): what happened, Undo where the action has one, Next task. */
     val toast = MutableStateFlow<Toast?>(null)
@@ -242,11 +248,24 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     fun open(id: String?) {
         openTask.value = id
+        chatLoadGen++
+        chatLoaded.value = false
+        chatLoadError.value = null
+        chatLoggedError = null
         // A task this phone is still starting is not on the server yet: its "seen" would be a 404 (#1106); it is
         // marked by the next list load after its create answered (refreshNow, Unread.seeOpen).
         id?.takeIf { it !in starting }?.let { i -> tasks.value.firstOrNull { it.id == i }?.let { markSeen(it, false) } }
         if (id != null && headsUp.value?.id == id) headsUp.value = null
         events.value = id?.let { cache.events(it) }.orEmpty()
+        refresh()
+    }
+
+    /** Try again after a chat's first load failed (#1417): clears the error so placeholders show while it loads. */
+    fun reloadChat() {
+        if (openTask.value == null) return
+        chatLoadGen++
+        chatLoadError.value = null
+        chatLoggedError = null
         refresh()
     }
 
@@ -284,6 +303,7 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     private suspend fun refreshNow() {
         val p = pairing.value ?: return
+        val gen = chatLoadGen
         val api = Api(p)
         try {
             val (got, etag) = api.tasks(listEtag)
@@ -304,7 +324,16 @@ class Store(app: Application) : AndroidViewModel(app) {
             openTask.value?.takeIf { it !in starting || list.any { t -> t.id == it } }?.let { id ->
                 // A task this phone just started may not be on the server yet: its 404 waits for the next poll (#1106).
                 val ev = try { api.events(id) } catch (e: ApiException) { if (NewTaskRules.notYet(e.code, id, startedAt, System.currentTimeMillis())) null else throw e }
-                if (ev != null) { VoiceOutbox.settle(id, ev); if (openTask.value == id) { events.value = ev; cache.saveEvents(id, ev) } }
+                if (ev != null) {
+                    VoiceOutbox.settle(id, ev)
+                    if (openTask.value == id) {
+                        events.value = ev
+                        chatLoaded.value = true
+                        chatLoadError.value = null
+                        chatLoggedError = null
+                        cache.saveEvents(id, ev)
+                    }
+                }
             }
             // The reads worked: an error line an earlier read left goes (it stayed until the app restarted, #1106).
             error.value = NewTaskRules.afterGoodRead(error.value, readError)
@@ -324,14 +353,29 @@ class Store(app: Application) : AndroidViewModel(app) {
         } catch (e: ApiException) {
             // Code 0: no answer at all (Api.sendRaw); else the Taskdesk answered with an error.
             if (e.code == 0) { offline.value = true; loaded.value = true } else { error.value = e.message; readError = e.message }
+            failChatLoad(gen, e)
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             ErrorLog.add("Reading tasks failed", e)
             // Out of reach (no tailnet, the Taskdesk is down): view only with what the cache has.
             offline.value = true
             loaded.value = true
+            failChatLoad(gen, e)
         } finally {
             updating.value = false
         }
+    }
+
+    /** Records a chat load failure in the bug report's ErrorLog (once per failure) and surfaces it when nothing loaded yet (#1417). */
+    private fun failChatLoad(gen: Int, e: Throwable) {
+        if (gen != chatLoadGen) return
+        val id = openTask.value ?: return
+        val msg = ChatLoad.errorMessage(e)
+        if (chatLoggedError != msg) {
+            chatLoggedError = msg
+            ErrorLog.add(ChatLoad.logLine(id, chatLoaded.value, e), if (e is ApiException) null else e)
+        }
+        if (!chatLoaded.value) chatLoadError.value = msg
     }
 
     /** A reply from the box. It answers the open question card (`askId`), as on the web. `files`: attachments, saved
@@ -957,6 +1001,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         error.value = null; readError = null
         me.value = null; people.value = emptyMap(); brokenLogins.value = 0
         events.value = emptyList(); todos.value = TodosPage(); bots.value = emptyList()
+        chatLoadGen++; chatLoaded.value = false; chatLoadError.value = null; chatLoggedError = null
         starting.clear(); startedAt.clear(); keptNewTask = null
         listEtag = null
         archiveCursor = null

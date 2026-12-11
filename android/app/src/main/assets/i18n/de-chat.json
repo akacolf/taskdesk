@@ -160,5 +160,7 @@
   "Nothing heard": "Nichts gehört",
   "Cancelled · the agent has the audio": "Abgebrochen · der Agent hat die Aufnahme",
   "Stopped · not sent to the agent": "Gestoppt · nicht an den Agenten gesendet",
-  "Transcribe again": "Erneut transkribieren"
+  "Transcribe again": "Erneut transkribieren",
+  "Loading the chat": "Chat wird geladen",
+  "The chat did not load": "Der Chat ließ sich nicht laden"
 }

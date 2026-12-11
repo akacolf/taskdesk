@@ -1,6 +1,11 @@
 package dev.taskdesk.mobile.ui
 
 import dev.taskdesk.mobile.tr
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,7 +66,10 @@ import dev.taskdesk.mobile.VoiceRules
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -175,10 +183,17 @@ fun ChatScreen(
     /** Shared into this task from another app ("Share to…", SharePickerScreen.kt): its text and files go into the reply box. */
     sharedIn: dev.taskdesk.mobile.Store.Shared? = null,
     onSharedTaken: () -> Unit = {},
+    /** The chat has been read from the server at least once (#1417). */
+    chatLoaded: Boolean = true,
+    /** First load failed with nothing cached: shown in place of placeholders with Try again (#1417). */
+    loadError: String? = null,
+    /** Tapped "Try again" after a failed first load (#1417). */
+    onRetryLoad: () -> Unit = {},
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val p = LocalPalette.current
     val archived = task?.status == "archived"
+    val loadState = dev.taskdesk.mobile.ChatLoad.state(chatLoaded, events.isNotEmpty(), loadError)
     // The open card (web/dock.ts): drawn whole as the last thing in the chat, right above the reply box.
     val dock = Cards.dockOf(events, task != null && !archived)
     val answers = Cards.cardAnswers(events)
@@ -364,7 +379,9 @@ fun ChatScreen(
         },
         bottomBar = {
             Column(Modifier.background(p.bg).navigationBarsPadding().imePadding().fillMaxWidth().wrapContentWidth().widthIn(max = dev.taskdesk.mobile.Wide.READABLE.dp).fillMaxWidth()) {
-                if (error != null) Text(error, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+                if (error != null && !(loadState == dev.taskdesk.mobile.ChatLoad.State.FAILED && error == loadError)) {
+                    Text(error, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+                }
                 if (offline) Text(tr("Offline · view only"), color = p.inkFaint, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 // The agent's steps (Claude Code's own list, PlanRules.kt), from two on, while one is open.
                 // Only while the agent works, like the web (web/Chat.tsx): an idle task has no step in progress to show.
@@ -412,6 +429,13 @@ fun ChatScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (bot != null) item(key = "bot-tiles") { BotTiles(bot) { working = true } }
+            when (loadState) {
+                dev.taskdesk.mobile.ChatLoad.State.LOADING -> item(key = "chat-skeleton") { ChatSkeleton() }
+                dev.taskdesk.mobile.ChatLoad.State.FAILED -> item(key = "chat-load-failed") {
+                    ChatLoadFailed(loadError.orEmpty(), onRetryLoad)
+                }
+                dev.taskdesk.mobile.ChatLoad.State.CONTENT -> Unit
+            }
             items(rows, key = { it.id }) { e ->
                 when (e.kind) {
                     "ask" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { PastAskCard(e, answers[e.id]); MediaList(Media.of(e)) }
@@ -656,6 +680,65 @@ private fun quoteLabel(q: Quote): String = when (q.who) {
     "the agent's message" -> tr("Agent") // i18n-ignore
     "my message" -> tr("You") // i18n-ignore
     else -> q.label
+}
+
+/** Loading placeholders while an uncached chat's first load is in flight (#1417, like iOS ChatSkeleton). */
+@Composable
+private fun ChatSkeleton() {
+    val p = LocalPalette.current
+    val pulse by rememberInfiniteTransition(label = "chat-skeleton").animateFloat(
+        0.45f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse",
+    )
+    val bar = p.surfaceStrong.copy(alpha = pulse)
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { contentDescription = tr("Loading the chat") },
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.width(190.dp).height(40.dp).background(bar, RoundedCornerShape(16.dp)))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            listOf(0.95f, 0.8f, 0.85f, 0.4f).forEach { w ->
+                Box(Modifier.fillMaxWidth(w).height(13.dp).background(bar, RoundedCornerShape(5.dp)))
+            }
+        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.width(150.dp).height(36.dp).background(bar, RoundedCornerShape(16.dp)))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            listOf(0.9f, 0.6f).forEach { w ->
+                Box(Modifier.fillMaxWidth(w).height(13.dp).background(bar, RoundedCornerShape(5.dp)))
+            }
+        }
+    }
+}
+
+/** In place of the placeholders when the chat's first load failed (#1417, like iOS ChatLoadFailed #1322). */
+@Composable
+private fun ChatLoadFailed(message: String, onRetry: () -> Unit) {
+    val p = LocalPalette.current
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 40.dp, horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            tr("The chat did not load"),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = p.ink,
+            textAlign = TextAlign.Center,
+        )
+        if (message.isNotBlank()) {
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                color = p.inkMuted,
+                textAlign = TextAlign.Center,
+            )
+        }
+        OutlinedButton(onClick = onRetry) { Text(tr("Try again")) }
+    }
 }
 
 /** The elements a message picked in the desktop app's preview (web/Chat.tsx `PickedList`): one row each. */
