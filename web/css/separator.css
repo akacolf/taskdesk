@@ -1,0 +1,3 @@
+/* Separator (web/ui/parts.tsx): a 1 px hairline divider, horizontal between sections or vertical inside a row. */
+:where(.separator) { display: block; flex: none; margin: 0; border: 0; height: 1px; width: 100%; background: var(--line); }
+:where(.separator.vertical) { display: inline-block; width: 1px; height: 1em; align-self: stretch; min-height: 14px; }

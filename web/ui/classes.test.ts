@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { buttonClass, iconButtonClass, badgeClass, noticeClass, BUTTON_VARIANTS, BUTTON_SIZES, BADGE_TONES, NOTICE_TONES, ICON_BUTTON_SIZES, DOT_TONES, dotClass, PROGRESS_TONES, PROGRESS_SIZES, progressClass, emptyClass, chipClass, menuClass, cardClass } from "./classes.ts";
+import { buttonClass, iconButtonClass, badgeClass, noticeClass, BUTTON_VARIANTS, BUTTON_SIZES, BADGE_TONES, NOTICE_TONES, ICON_BUTTON_SIZES, DOT_TONES, dotClass, PROGRESS_TONES, PROGRESS_SIZES, progressClass, emptyClass, chipClass, menuClass, cardClass, inputClass, textareaClass, fieldClass, separatorClass, skeletonClass, collapsibleClass, SKELETON_VARIANTS } from "./classes.ts";
 
 test("buttonClass: the classes web/styles.css styles", () => {
   assert.equal(buttonClass(), "btn");
@@ -36,6 +36,11 @@ test("every variant, size and tone has its CSS rule", () => {
   for (const c of ["sm", "center", "boxed", "page"]) assert.ok(has(`.empty.${c}`), `.empty.${c}`);
   for (const z of PROGRESS_SIZES) if (z !== "md") assert.ok(has(`.progress.${z}`), `.progress.${z}`);
   for (const z of ICON_BUTTON_SIZES) if (z !== "md") assert.ok(has(`.icon-btn.${z}`), `.icon-btn.${z}`);
+  for (const c of [".plain.input-sm", ".plain.invalid", ".plain.mono"]) assert.ok(has(c), c);
+  for (const c of [".field", ".field-label", ".field-hint"]) assert.ok(has(c), c);
+  for (const c of [".separator", ".separator.vertical"]) assert.ok(has(c), c);
+  for (const v of SKELETON_VARIANTS) assert.ok(has(`.skeleton.${v}`), `.skeleton.${v}`);
+  for (const c of [".collapsible", ".collapsible.bordered"]) assert.ok(has(c), c);
 });
 
 test("noticeClass: a tone always, inline for text alone", () => {
@@ -78,4 +83,22 @@ test("menuClass: up and extra", () => {
 test("chipClass: picked, size and square", () => {
   assert.equal(chipClass(), "chip-btn");
   assert.equal(chipClass(true, "sm", true, "x"), "chip-btn on sm square x");
+});
+
+test("inputClass and textareaClass", () => {
+  assert.equal(inputClass(), "plain");
+  assert.equal(inputClass("sm", { invalid: true, mono: true }, "x"), "plain input-sm invalid mono x");
+  assert.equal(textareaClass(), "plain");
+  assert.equal(textareaClass({ invalid: true, mono: true }, "x"), "plain invalid mono x");
+});
+
+test("fieldClass, separatorClass, skeletonClass and collapsibleClass", () => {
+  assert.equal(fieldClass(), "field");
+  assert.equal(fieldClass("x"), "field x");
+  assert.equal(separatorClass(), "separator");
+  assert.equal(separatorClass("vertical", "x"), "separator vertical x");
+  assert.equal(skeletonClass(), "skeleton line");
+  assert.equal(skeletonClass("circle", "x"), "skeleton circle x");
+  assert.equal(collapsibleClass(), "collapsible");
+  assert.equal(collapsibleClass(true, "x"), "collapsible bordered x");
 });

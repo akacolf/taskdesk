@@ -1,0 +1,6 @@
+/* Input and Textarea modifiers (web/ui/parts.tsx). Base `.plain` rules live in web/styles.css. */
+:where(.plain.input-sm) { height: 28px; padding: 0 var(--space-2); font-size: var(--fs-xs); }
+:where(.plain.mono) { font-family: var(--font-mono); font-size: var(--fs-xs); }
+.plain.invalid { border-color: var(--danger); }
+.plain.invalid:focus-visible { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 22%, transparent); }
+:where(.plain:disabled) { opacity: 0.55; cursor: not-allowed; }

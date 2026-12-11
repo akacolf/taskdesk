@@ -10,6 +10,9 @@ export type DotTone = "ok" | "wait" | "bad" | "info" | "warn" | "prio" | "muted"
 export type ProgressTone = "neutral" | "muted" | "accent" | "ok" | "info" | "warn" | "bad";
 export type ProgressSize = "xs" | "sm" | "md";
 export type NoticeTone = "neutral" | "info" | "warn" | "danger";
+export type InputSize = "sm" | "md";
+export type SeparatorOrientation = "horizontal" | "vertical";
+export type SkeletonVariant = "line" | "bar" | "box" | "circle";
 
 const join = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
 
@@ -73,6 +76,37 @@ export function cardClass(size: "sm" | "md" = "md", opts: { interactive?: boolea
   return join("card", size === "sm" && "sm", opts.interactive && "interactive", opts.selected && "selected", extra);
 }
 
+/** `.plain` text input: md is the default control height (`--control-h-sm`, 32 px), `sm` is tighter (28 px);
+ *  `invalid` shows the danger border/ring; `mono` uses the monospace font (tokens, keys, paths). */
+export function inputClass(size: InputSize = "md", opts: { invalid?: boolean; mono?: boolean } = {}, extra?: string) {
+  return join("plain", size === "sm" && "input-sm", opts.invalid && "invalid", opts.mono && "mono", extra);
+}
+
+/** `.plain` multiline textarea: `invalid` shows the danger border/ring; `mono` uses the monospace font. */
+export function textareaClass(opts: { invalid?: boolean; mono?: boolean } = {}, extra?: string) {
+  return join("plain", opts.invalid && "invalid", opts.mono && "mono", extra);
+}
+
+/** `.field`: stacks a form label, control, optional hint, and inline error. */
+export function fieldClass(extra?: string) {
+  return join("field", extra);
+}
+
+/** `.separator`: a 1 px hairline divider, horizontal by default or `vertical` inside a toolbar/row. */
+export function separatorClass(orientation: SeparatorOrientation = "horizontal", extra?: string) {
+  return join("separator", orientation === "vertical" && "vertical", extra);
+}
+
+/** `.skeleton`: a loading placeholder block (`line`, `bar`, `box`, `circle`). */
+export function skeletonClass(variant: SkeletonVariant = "line", extra?: string) {
+  return join("skeleton", variant, extra);
+}
+
+/** `.collapsible`: a disclosure (`<details>`) with a rotating chevron summary; `bordered` frames it like a card. */
+export function collapsibleClass(bordered = false, extra?: string) {
+  return join("collapsible", bordered && "bordered", extra);
+}
+
 /** How much of a Progress bar is filled: the value clamped to 0–100, and anything that is not a number empty. The
  *  phones have the same rule (web/ui/parts.cases.json). */
 export function progressValue(value: number | null | undefined): number {
@@ -95,3 +129,5 @@ export const ICON_BUTTON_SIZES: IconButtonSize[] = ["xs", "sm", "md"];
 export const DOT_TONES: DotTone[] = ["ok", "wait", "bad", "info", "warn", "prio", "muted", "accent"];
 export const PROGRESS_TONES: ProgressTone[] = ["neutral", "muted", "accent", "ok", "info", "warn", "bad"];
 export const PROGRESS_SIZES: ProgressSize[] = ["xs", "sm", "md"];
+export const INPUT_SIZES: InputSize[] = ["sm", "md"];
+export const SKELETON_VARIANTS: SkeletonVariant[] = ["line", "bar", "box", "circle"];

@@ -1,0 +1,7 @@
+/* Skeleton (web/ui/parts.tsx): a loading placeholder with the app's shimmer. */
+:where(.skeleton) { display: block; flex: none; border-radius: var(--radius-2xs); background: linear-gradient(90deg, var(--surface-strong) 0%, var(--surface-hover) 50%, var(--surface-strong) 100%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+:where(.skeleton.line) { height: 12px; width: 100%; }
+:where(.skeleton.bar) { height: 5px; width: 100%; border-radius: var(--radius-full); }
+:where(.skeleton.box) { height: 64px; width: 100%; border-radius: var(--radius-sm); }
+:where(.skeleton.circle) { width: 28px; height: 28px; border-radius: 50%; }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; background: var(--skeleton); } }

@@ -5,9 +5,9 @@ import { useT } from "./i18n.ts";
 import { edgeHi, enabledOf, listId, optionId, stepHi, typeHi } from "./ui/select.ts";
 
 // The shared parts: one import for every page (docs/design-system.md).
-export { Button, IconButton, CloseX, Badge, Card, Dot, Chip, Menu, MenuSep, Empty, Progress, Segmented, type SegOption, Notice, Kbd, Switch, Icon, Spinner, type IconName } from "./ui/parts.tsx";
+export { Button, IconButton, CloseX, Badge, Card, Dot, Chip, Menu, MenuSep, Empty, Progress, Segmented, type SegOption, Notice, Kbd, Switch, Checkbox, Input, Textarea, Field, Separator, Skeleton, Collapsible, Icon, Spinner, type IconName } from "./ui/parts.tsx";
 export { Surface as Dialog, CloseButton } from "./surface.tsx";
-export type { ButtonVariant, ButtonSize, BadgeTone, DotTone, ProgressTone, NoticeTone, IconButtonSize } from "./ui/classes.ts";
+export type { ButtonVariant, ButtonSize, BadgeTone, DotTone, ProgressTone, NoticeTone, IconButtonSize, InputSize, SeparatorOrientation, SkeletonVariant } from "./ui/classes.ts";
 
 /** An ⓘ next to a title: its help text shows in a small card on hover or keyboard focus, so the page keeps one short
  *  line. The card stays open while the pointer moves into it (links inside it can be clicked). */

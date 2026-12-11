@@ -1,10 +1,10 @@
 // The shared React parts (docs/design-system.md). Each one only puts the shared classes (./classes.ts) and the
 // accessibility bits on a native element; the look lives in web/styles.css. New UI uses these instead of writing
 // `className="btn …"`, its own `role="dialog"` or its own <svg> (scripts/design-lint.mjs counts those).
-import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode, Ref } from "react";
+import type { ButtonHTMLAttributes, DetailsHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode, Ref, TextareaHTMLAttributes } from "react";
 import { I } from "../icons.tsx";
 import { useT } from "../i18n.ts";
-import { badgeClass, buttonClass, cardClass, chipClass, dotClass, emptyClass, menuClass, noticeRole, progressClass, progressValue, iconButtonClass, noticeClass, type BadgeTone, type DotTone, type ProgressSize, type ProgressTone, type ButtonSize, type ButtonVariant, type IconButtonSize, type NoticeTone } from "./classes.ts";
+import { badgeClass, buttonClass, cardClass, chipClass, collapsibleClass, dotClass, emptyClass, fieldClass, inputClass, menuClass, noticeRole, progressClass, progressValue, separatorClass, skeletonClass, textareaClass, iconButtonClass, noticeClass, type BadgeTone, type DotTone, type InputSize, type ProgressSize, type ProgressTone, type ButtonSize, type ButtonVariant, type IconButtonSize, type NoticeTone, type SeparatorOrientation, type SkeletonVariant } from "./classes.ts";
 
 type NativeButton = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className"> & { className?: string; ref?: Ref<HTMLButtonElement> };
 
@@ -201,4 +201,91 @@ export function Icon({ name, label }: { name: IconName; label?: string }) {
 /** The loading mark (`.spin`). */
 export function Spinner({ size = "md", label = "Loading" }: { size?: "sm" | "md"; label?: string }) {
   return <span className={size === "sm" ? "spin sm" : "spin"} role="status" aria-label={label} />;
+}
+
+/** A single-line text input (`.plain`). `size`: md (32 px) or sm (28 px); `invalid` sets `aria-invalid` and the
+ *  danger ring; `mono` switches to the monospace font. */
+export function Input({ size = "md", invalid = false, mono = false, className, ref, ...rest }: Omit<InputHTMLAttributes<HTMLInputElement>, "size" | "className"> & { size?: InputSize; invalid?: boolean; mono?: boolean; className?: string; ref?: Ref<HTMLInputElement> }) {
+  return <input ref={ref} className={inputClass(size, { invalid, mono }, className)} aria-invalid={invalid || undefined} {...rest} />;
+}
+
+/** A multiline text input (`.plain`). `invalid` sets `aria-invalid` and the danger ring; `mono` switches to the
+ *  monospace font. */
+export function Textarea({ invalid = false, mono = false, className, ref, ...rest }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "className"> & { invalid?: boolean; mono?: boolean; className?: string; ref?: Ref<HTMLTextAreaElement> }) {
+  return <textarea ref={ref} className={textareaClass({ invalid, mono }, className)} aria-invalid={invalid || undefined} {...rest} />;
+}
+
+/** A checkbox styled by the design system. Supports `indeterminate` and forwards `ref`. Put it inside a `<label>`
+ *  with its text. */
+export function Checkbox({ indeterminate, className, ref, ...rest }: Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "className"> & { indeterminate?: boolean; className?: string; ref?: Ref<HTMLInputElement> }) {
+  return (
+    <input
+      type="checkbox"
+      className={className}
+      ref={(el) => {
+        if (el) el.indeterminate = !!indeterminate;
+        if (typeof ref === "function") ref(el);
+        else if (ref) (ref as { current: HTMLInputElement | null }).current = el;
+      }}
+      {...rest}
+    />
+  );
+}
+
+/** A form field wrapper: stacks a label, the control, an optional quiet hint, and an inline danger `<Notice>` when
+ *  `error` is set. Pass `htmlFor` when the control has an `id`, or omit it to wrap the control inside a `<label>`. */
+export function Field({ label, htmlFor, hint, error, required = false, className, children }: { label: ReactNode; htmlFor?: string; hint?: ReactNode; error?: ReactNode; required?: boolean; className?: string; children: ReactNode }) {
+  const head = (
+    <span className="field-label">
+      {label}
+      {required && <span className="field-req" aria-hidden="true">*</span>}
+    </span>
+  );
+  if (htmlFor) {
+    return (
+      <div className={fieldClass(className)}>
+        <label htmlFor={htmlFor}>{head}</label>
+        {children}
+        {hint && !error && <span className="field-hint">{hint}</span>}
+        {error && <Notice tone="danger" inline>{error}</Notice>}
+      </div>
+    );
+  }
+  return (
+    <label className={fieldClass(className)}>
+      {head}
+      {children}
+      {hint && !error && <span className="field-hint">{hint}</span>}
+      {error && <Notice tone="danger" inline>{error}</Notice>}
+    </label>
+  );
+}
+
+/** A hairline divider between sections (`horizontal`) or toolbar items (`vertical`). Set `decorative={false}` when
+ *  assistive tech should announce it as a separator. */
+export function Separator({ orientation = "horizontal", decorative = true, className, ...rest }: HTMLAttributes<HTMLElement> & { orientation?: SeparatorOrientation; decorative?: boolean }) {
+  const a11y = decorative ? { "aria-hidden": true as const } : { role: "separator" as const, "aria-orientation": orientation };
+  return orientation === "horizontal" ? <hr className={separatorClass(orientation, className)} {...a11y} {...rest} /> : <span className={separatorClass(orientation, className)} {...a11y} {...rest} />;
+}
+
+/** A loading placeholder (`line`, `bar`, `box`, `circle`). Decorative by default (`aria-hidden`); pass `label` when
+ *  it stands alone as the page's loading indicator. */
+export function Skeleton({ variant = "line", width, height, label, className, style, ...rest }: HTMLAttributes<HTMLSpanElement> & { variant?: SkeletonVariant; width?: number | string; height?: number | string; label?: string }) {
+  const a11y = label ? { role: "status" as const, "aria-label": label } : { "aria-hidden": true as const };
+  const sizeStyle = width !== undefined || height !== undefined ? { ...style, ...(width !== undefined ? { width } : {}), ...(height !== undefined ? { height } : {}) } : style;
+  return <span className={skeletonClass(variant, className)} style={sizeStyle} {...a11y} {...rest} />;
+}
+
+/** A disclosure section built on native `<details>` + `<summary>` (rotating chevron in `web/styles.css`). `bordered`
+ *  frames it like a card; `meta` sits on the right side of the summary row. */
+export function Collapsible({ title, meta, bordered = false, className, children, ...rest }: Omit<DetailsHTMLAttributes<HTMLDetailsElement>, "title"> & { title: ReactNode; meta?: ReactNode; bordered?: boolean; children: ReactNode }) {
+  return (
+    <details className={collapsibleClass(bordered, className)} {...rest}>
+      <summary className="collapsible-head">
+        <span className="collapsible-title">{title}</span>
+        {meta && <span className="collapsible-meta">{meta}</span>}
+      </summary>
+      <div className="collapsible-body">{children}</div>
+    </details>
+  );
 }

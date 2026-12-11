@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { Page } from "./Page.tsx";
 import { I } from "./icons.tsx";
-import { Badge, Button, Card, CloseX, Chip, Dialog, Dot, Empty, Icon, IconButton, Kbd, Menu, MenuSep, Notice, Progress, Segmented, Select, Spinner, Switch, type IconName } from "./ui.tsx";
+import { Badge, Button, Card, Checkbox, CloseX, Chip, Collapsible, Dialog, Dot, Empty, Field, Icon, IconButton, Input, Kbd, Menu, MenuSep, Notice, Progress, Segmented, Select, Separator, Skeleton, Spinner, Switch, Textarea, type IconName } from "./ui.tsx";
 import { BADGE_TONES, BUTTON_SIZES, BUTTON_VARIANTS, DOT_TONES, NOTICE_TONES, PROGRESS_SIZES, PROGRESS_TONES } from "./ui/classes.ts";
 import { groupTokens, type TokenRow } from "./designsystem.ts";
 import { SetupRail } from "./SetupChecklist.tsx";
@@ -321,32 +321,48 @@ export function DesignGallery({ onBack }: { onBack: () => void }) {
 
       <Section id="forms" title={tr("Form controls")}>
         <div className="dg-form">
-          <label className="dg-field">
-            <span>{tr("Text")}</span>
-            <input type="text" className="plain" placeholder={tr("What needs doing")} />
-          </label>
-          <label className="dg-field">
-            <span>{tr("Notes")}</span>
-            <textarea className="plain" rows={2} placeholder={tr("Optional")} />
-          </label>
-          <div className="dg-field">
-            <span>{tr("Select")}</span>
+          <Field label={tr("Text")} hint={tr("Optional")}>
+            <Input type="text" placeholder={tr("What needs doing")} />
+          </Field>
+          <Field label="Mono / invalid" error={tr("{tone} inline: that token was not accepted.", { tone: "danger" })}>{/* i18n-ignore */}
+            <Input type="text" size="sm" mono invalid defaultValue="sk-invalid" />
+          </Field>
+          <Field label={tr("Notes")}>
+            <Textarea rows={2} placeholder={tr("Optional")} />
+          </Field>
+          <Field label={tr("Select")}>
             <Select ariaLabel={tr("Example choice")} value={pick} onChange={setPick} options={[{ value: "a", label: "Opus" }, { value: "b", label: "Sonnet" }, { value: "c", label: "Haiku", disabled: true }]} />
-          </div>
+          </Field>
         </div>
         <div className="dg-line">
           <label className="dg-check">
             <Switch checked={on} onChange={(e) => setOn(e.target.checked)} /> {tr("Switch")}
           </label>
           <label className="dg-check">
-            <input type="checkbox" defaultChecked /> {tr("Checkbox")}
+            <Checkbox defaultChecked /> {tr("Checkbox")}
+          </label>
+          <label className="dg-check">
+            <Checkbox indeterminate /> indeterminate{/* i18n-ignore */}
           </label>
           <label className="dg-check">
             <input type="radio" name="dg-r" defaultChecked /> {tr("Radio")}
           </label>
           <label className="dg-check">
-            <input type="checkbox" disabled /> {tr("Disabled")}
+            <Checkbox disabled /> {tr("Disabled")}
           </label>
+        </div>
+        <Separator />
+        <div className="dg-stack">
+          <div className="dg-line">
+            <Skeleton variant="circle" />
+            <Skeleton variant="line" width="40%" />
+            <Separator orientation="vertical" />
+            <Skeleton variant="bar" width="25%" />
+          </div>
+          <Skeleton variant="box" />
+          <Collapsible title="Collapsible" meta="bordered" bordered>{/* i18n-ignore */}
+            {tr("Describe any job in your own words. The Bot works out its name, schedule and how much it does alone with you in its chat.")}
+          </Collapsible>
         </div>
       </Section>
 
