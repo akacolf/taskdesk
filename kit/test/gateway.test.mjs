@@ -674,7 +674,7 @@ test('a stdio connector that does not start or exits at once: the call fails fas
     await post(`${u}/mcp/gone`, init)
     await post(`${u}/mcp/quits`, init)
     // Give an EPIPE on the dead child's stdin a moment to surface.
-    await new Promise(r => setTimeout(r, 200))
+    await new Promise(r => setTimeout(r, 200)) // allow: negative check that a late EPIPE does not end the gateway
     const ok = await (await post(`${u}/mcp/ok`, init)).json()
     assert.equal(ok.result.serverInfo.name, 'fake', 'the gateway still serves its other connectors')
   } finally {
