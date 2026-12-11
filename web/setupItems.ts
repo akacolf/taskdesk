@@ -51,6 +51,16 @@ export function progress(items: SetupItemView[]): { done: number; total: number;
   };
 }
 
+/**
+ * The checklist beside the setup session in two lists: what is still open on top, and below a divider everything
+ * finished (done, later, not wanted), so done items never sit between open ones with gaps. Each list keeps the
+ * server's order; not-available items are left out.
+ */
+export function railGroups(items: SetupItemView[]): { open: SetupItemView[]; finished: SetupItemView[] } {
+  const shown = items.filter((i) => i.state !== "na");
+  return { open: shown.filter((i) => i.state === "todo"), finished: shown.filter((i) => i.state !== "todo") };
+}
+
 /** "3 of 8 done · 2 later · 1 not wanted" */
 export function progressLine(p: ReturnType<typeof progress>): string {
   return `${t("{done} of {total} done", { done: p.done, total: p.total })}${p.skipped ? ` · ${t("{n} later", { n: p.skipped })}` : ""}${p.declined ? ` · ${t("{n} not wanted", { n: p.declined })}` : ""}`;

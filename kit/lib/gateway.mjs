@@ -275,7 +275,10 @@ export async function startLogin(name, { redirect = LOCAL_REDIRECT, f = fetch, n
     })
     if (botCheck(r)) throw new Error(`${name}: the service's bot protection blocks this server's address (${r.status}), so no sign-in from here`)
     const j = await r.json().catch(() => ({}))
-    if (!r.ok || !j.client_id) throw new Error(`${name}: client registration failed (${r.status})`)
+    // Say the service's own reason (Dropbox: only pre-registered partners; Vercel, Intercom, Square: this return
+    // address is not on their list), not just the status.
+    const why = typeof j.error_description === 'string' ? j.error_description.slice(0, 200) : typeof j.error === 'string' ? j.error : ''
+    if (!r.ok || !j.client_id) throw new Error(`${name}: client registration failed (${r.status}${why ? `: ${why}` : ''})`)
     clientId = j.client_id
     clientSecret = j.client_secret
   }

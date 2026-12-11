@@ -531,6 +531,18 @@ test('gateway login: a bot check in front of the registration says so (Vercel fi
   assert.equal(gw.botCheck(new Response('', { status: 403, headers: { 'cf-mitigated': 'challenge' } })), true)
 })
 
+test('gateway login: a refused registration names the service\'s reason (Dropbox: only pre-registered partners)', async () => {
+  fs.mkdirSync(process.env.TASKDESK_KIT_HOME, { recursive: true })
+  fs.writeFileSync(path.join(process.env.TASKDESK_KIT_HOME, 'connectors.json'), JSON.stringify({ connectors: { nr: { type: 'http', url: 'https://nr.example.com/mcp' } } }))
+  const f = async (u) => {
+    const p = new URL(u).pathname
+    if (p.startsWith('/.well-known/oauth-authorization-server')) return Response.json({ issuer: 'https://nr.example.com', authorization_endpoint: 'https://nr.example.com/authorize', token_endpoint: 'https://nr.example.com/token', registration_endpoint: 'https://nr.example.com/register' })
+    if (p === '/register') return Response.json({ error: 'registration_not_supported', error_description: 'Only pre-registered MCP trusted partners are allowed.' }, { status: 403 })
+    return new Response('', { status: 404 })
+  }
+  await assert.rejects(gw.startLogin('nr', { redirect: 'https://x.example.com/cb', f }), /nr: client registration failed \(403: Only pre-registered MCP trusted partners are allowed\.\)/)
+})
+
 test('gateway login: an OAuth app of your own (no registration; its secret from the key store)', async () => {
   fs.mkdirSync(process.env.TASKDESK_KIT_HOME, { recursive: true })
   fs.writeFileSync(path.join(process.env.TASKDESK_KIT_HOME, 'connectors.json'), JSON.stringify({ connectors: { own: { type: 'http', url: 'https://own.example.com/mcp', oauthClient: { id: 'my-app', secret: '${OWN_OAUTH_CLIENT_SECRET}' } } } }))

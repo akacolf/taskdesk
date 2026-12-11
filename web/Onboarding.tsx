@@ -14,6 +14,7 @@ import { isMultiplayer } from './team.ts';
 import { ConnectModel, TOUR_MODEL_NEXT } from './TourModel.tsx';
 import { InstallList } from './TourInstall.tsx';
 import { AllowMac, canAllowMac } from './AllowMac.tsx';
+import { accessShown } from './tourcua.ts';
 import { forgetScreen, keepScreen, resumeScreen } from './tourresume.ts';
 import { ImportComputer, type ImportControls } from './ImportComputer.tsx';
 import { tourButton } from './importcomputer.ts';
@@ -48,6 +49,9 @@ const COMPUTER: { on: boolean; key: string; title: string; about: string; rec?: 
   // i18n-ignore (English keys, translated where they show)
   { on: false, key: '2', title: 'Not now', about: 'Agents use their own browser and tools. You can turn it on any time in Settings › Features.' },
 ];
+/** The yes where this computer's service cannot set Cua Driver up (the desktop app on a server): no permissions screen follows. */
+// i18n-ignore (English key, translated where it shows)
+const COMPUTER_YES_LATER = 'Agents can also finish work in desktop apps, not only on websites. They click and type in the background with Cua Driver, so you keep your mouse and keyboard. The setup chat installs it on this computer with you and turns on what it needs.';
 /** The three short cards after a server's setup (and in ⌘K › Welcome tour). The last one also says Nightly care is on. */
 const INTRO: { title: string; text: string; icon: 'plus' | 'tray' | 'phone' }[] = [
   // i18n-ignore (English keys, translated where they show)
@@ -158,6 +162,11 @@ export function Onboarding({
   // The answer of the 'computer' screen (null: not picked yet; Enter takes the preselected yes). No: no permissions screen.
   const [cu, setCu] = useState<boolean | null>(null);
   const server = setup?.mode === 'server';
+  // Whether this computer's service can set Cua Driver up ('none': the desktop app on a server, whose service is not a
+  // Mac). Without it the permissions screen is left out (accessShown in tourcua.ts): it could only say Cua Driver is
+  // not here. From the mode, not GET /api/mac-permissions: Cua Driver is not run before the yes (its status check
+  // makes macOS attribute app access to Taskdesk, and that notice came in the middle of the tour).
+  const cuaHere = server ? ('none' as const) : null;
   // Server-wide setup (/etc/taskdesk/env) is the admin's; an older server without caps: as before.
   const admin = setup?.caps?.admin !== false;
 
@@ -210,10 +219,10 @@ export function Onboarding({
   // On to the next screen (the permissions screen is left out after a no to computer use).
   const go = useCallback(() => {
     const i = SCREENS.indexOf(screen);
-    const to = SCREENS[i + 1] === 'access' && cu === false ? i + 2 : i + 1;
+    const to = SCREENS[i + 1] === 'access' && !accessShown(cu, cuaHere) ? i + 2 : i + 1;
     if (to > SCREENS.length - 1) return end();
     setScreen(SCREENS[to]);
-  }, [SCREENS, screen, end, cu]);
+  }, [SCREENS, screen, end, cu, cuaHere]);
   const next = useCallback(() => {
     if (screen === 'hello') {
       const name = (who ?? nameGuess(setup?.name)).trim();
@@ -245,13 +254,16 @@ export function Onboarding({
       // The setup checklist follows: a no declines its computer-use item, so its agent does not ask again.
       void api.setupItem('cua', on ? 'unskip' : 'decline').catch(() => {});
       // Yes: Cua Driver installs now, so it is there by the permissions screen (which has Install too, if this run waits).
-      if (on && onMac) void api.install(['cua']).catch(() => {});
+      if (on && onMac && cuaHere !== 'none') void api.install(['cua']).catch(() => {});
       const i = SCREENS.indexOf(screen);
-      const to = !on && SCREENS[i + 1] === 'access' ? i + 2 : i + 1;
+      const leaveOut = SCREENS[i + 1] === 'access' && !accessShown(on, cuaHere);
+      // A yes without Cua Driver here (the desktop app on a server): the permissions step is skipped, not left open.
+      if (on && leaveOut) record('access', 'skip');
+      const to = leaveOut ? i + 2 : i + 1;
       if (to > SCREENS.length - 1) return end();
       setScreen(SCREENS[to]);
     },
-    [SCREENS, screen, end, record],
+    [SCREENS, screen, end, record, cuaHere],
   );
 
   // First start: the server's tour. It knows this app's screens, the tour starts on its first open step, and every 3 s
@@ -319,10 +331,10 @@ export function Onboarding({
   const back = useCallback(() => {
     setScreen((s) => {
       const i = SCREENS.indexOf(s);
-      const to = SCREENS[i - 1] === 'access' && cu === false ? i - 2 : i - 1;
+      const to = SCREENS[i - 1] === 'access' && !accessShown(cu, cuaHere) ? i - 2 : i - 1;
       return SCREENS[Math.max(0, to)];
     });
-  }, [SCREENS, cu]);
+  }, [SCREENS, cu, cuaHere]);
   const importBtn = tourButton({ ticked: importCtl?.ticked ?? 0, busy: importCtl?.busy ?? false, results: importCtl?.results ?? null });
   const importPrimary = useCallback(() => {
     if (importBtn.action === 'import') importCtl?.run();
@@ -503,7 +515,7 @@ export function Onboarding({
             <div className="tour-uses stack" role="radiogroup" aria-label={tr('Let agents use apps on this computer?')}>
               {COMPUTER.map((c) => (
                 <TourChoice key={c.key} on={(cu ?? true) === c.on} k={c.key} title={tr(c.title)} badge={c.rec && <span className="tm-rec">{tr('Recommended')}</span>} onPick={() => pickComputer(c.on)}>
-                  {tr(c.about)}
+                  {tr(c.on && !accessShown(true, cuaHere) ? COMPUTER_YES_LATER : c.about)}
                 </TourChoice>
               ))}
             </div>

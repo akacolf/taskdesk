@@ -579,6 +579,7 @@ private fun EventRow(e: ChatEvent, author: String? = null, onQuote: (Quote) -> U
                             VoiceRules.Note.TRANSCRIBING -> Text(tr("Transcribing…"), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
                             VoiceRules.Note.EMPTY -> Text(tr("Nothing heard"), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
                             VoiceRules.Note.CANCELLED -> Text(tr("Cancelled · the agent has the audio"), style = MaterialTheme.typography.labelSmall, color = p.danger)
+                            VoiceRules.Note.STOPPED -> Text(tr("Stopped · not sent to the agent"), style = MaterialTheme.typography.labelSmall, color = p.danger)
                             VoiceRules.Note.FAILED -> Text(tr("Could not transcribe"), style = MaterialTheme.typography.labelSmall, color = p.danger)
                             VoiceRules.Note.TEXT -> {}
                         }

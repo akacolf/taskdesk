@@ -7,7 +7,7 @@ import { api, type SetupAction, type SetupChecklist as Checklist, type SetupItem
 import { StarTick } from "./StarPrompt.tsx";
 import { I } from "./icons.tsx";
 import { Progress } from "./ui.tsx";
-import { SETUP_ITEMS_EVENT, forDevice, progress, progressLine, stateLine, withBrowser } from "./setupItems.ts";
+import { SETUP_ITEMS_EVENT, forDevice, progress, progressLine, railGroups, stateLine, withBrowser } from "./setupItems.ts";
 import { clientOs } from "./device.ts";
 import { useT } from "./i18n.ts";
 
@@ -56,7 +56,8 @@ function Mark({ i }: { i: SetupItemView }) {
 
 /**
  * The checklist next to the setup task (in the details panel's place): what the setup agent did and what is still
- * open, ticking live. Later and No leave an item out (the agent reads the list again before each item); an open item
+ * open, ticking live. Open items on top; done, later and not wanted ones below a divider, as their own list
+ * (`railGroups`). Later and No leave an item out (the agent reads the list again before each item); an open item
  * shows its manual path.
  */
 export function SetupRail({ onOpenSection, onTerminal, flash }: {
@@ -72,11 +73,86 @@ export function SetupRail({ onOpenSection, onTerminal, flash }: {
   const [star, setStar] = useState(true);
   const items = (data?.items ?? []).filter((i) => i.state !== "na");
   const p = progress(items);
+  const groups = railGroups(items);
   const act = (i: SetupItemView, action: SetupAction) =>
     api
       .setupItem(i.id, action)
       .then(setData)
       .catch((e) => flash(String((e as Error).message ?? e)));
+  const row = (i: SetupItemView) => {
+    const shown = open === i.id;
+    return (
+      <li key={i.id} className={`sr-item st-${i.state}${shown ? " open" : ""}`}>
+        <div className="sr-row">
+          <button type="button" className="sr-head" aria-expanded={shown} onClick={() => setOpen(shown ? null : i.id)}>
+            <span className="sc-sm">
+              <Mark i={i} />
+            </span>
+            <b>{tr(i.title)}</b>
+            {i.optional && i.state === "todo" && <span className={`sr-opt ${i.recommended ? "rec" : ""}`}>{i.recommended ? tr("recommended") : tr("optional")}</span>}
+            {i.state === "skipped" && <span className="sr-opt">{tr("later")}</span>}
+            {i.state === "declined" && <span className="sr-opt">{tr("not wanted")}</span>}
+          </button>
+          {i.state === "todo" ? (
+            <span className="sr-quick">
+              <button type="button" onClick={() => void act(i, "skip")} data-tip={tr("Later: skip for now")}>
+                {tr("Later")}
+              </button>
+              <button type="button" onClick={() => void act(i, "decline")} data-tip={tr("No: I don't need it")}>
+                {tr("No")}
+              </button>
+            </span>
+          ) : (
+            (i.state === "skipped" || i.state === "declined") && (
+              <span className="sr-quick">
+                <button type="button" onClick={() => void act(i, "unskip")} data-tip={tr("Put it back on the list")}>
+                  {tr("Undo")}
+                </button>
+              </span>
+            )
+          )}
+        </div>
+        {shown && (
+          <div className="sr-more">
+            <p>{tr(i.about)}</p>
+            {i.state !== "todo" && <p className={i.by === "agent" ? "agent" : ""}>{stateLine(i)}</p>}
+            {i.state === "todo" && (
+              <>
+                <ol className="sc-steps">
+                  {i.manual.steps.map((st) => (
+                    <li key={st}>{tr(st)}</li>
+                  ))}
+                </ol>
+                <div className="sc-actions">
+                  {i.manual.terminal && (
+                    <button type="button" className="btn sm primary" onClick={() => onTerminal(i.manual.terminal as "github", star)}>
+                      {tr(i.manual.label)}
+                    </button>
+                  )}
+                  {i.manual.terminal === "github" && <StarTick on={star} onChange={setStar} />}
+                  {i.manual.open && !i.manual.terminal && (
+                    <button type="button" className="btn sm" onClick={() => !onOpenSection(i.manual.open!) && flash(tr("{title}: follow the steps above.", { title: tr(i.title) }))}>
+                      {tr(i.manual.label)}
+                    </button>
+                  )}
+                  <button type="button" className="btn sm" onClick={() => void act(i, "done")} data-tip={tr("Mark it done")}>
+                    {tr("I did it")}
+                  </button>
+                </div>
+              </>
+            )}
+            {i.state === "done" && i.by !== "detected" && (
+              <div className="sc-actions">
+                <button type="button" className="btn sm ghost" onClick={() => void act(i, "undone")} data-tip={tr("Back to To do")}>
+                  {tr("Not done")}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </li>
+    );
+  };
   return (
     <aside className="panel setup-rail" aria-label={tr("Setup checklist")}>
       <div>
@@ -91,82 +167,15 @@ export function SetupRail({ onOpenSection, onTerminal, flash }: {
         </div>
         <Progress className="sc-bar" tone="ok" size="sm" value={p.total ? (100 * p.done) / p.total : 0} label={tr("Setup progress")} />
       </div>
-      <ul className="sr-list">
-        {items.map((i) => {
-          const shown = open === i.id;
-          return (
-            <li key={i.id} className={`sr-item st-${i.state}${shown ? " open" : ""}`}>
-              <div className="sr-row">
-                <button type="button" className="sr-head" aria-expanded={shown} onClick={() => setOpen(shown ? null : i.id)}>
-                  <span className="sc-sm">
-                    <Mark i={i} />
-                  </span>
-                  <b>{tr(i.title)}</b>
-                  {i.optional && i.state === "todo" && <span className={`sr-opt ${i.recommended ? "rec" : ""}`}>{i.recommended ? tr("recommended") : tr("optional")}</span>}
-                  {i.state === "skipped" && <span className="sr-opt">{tr("later")}</span>}
-                  {i.state === "declined" && <span className="sr-opt">{tr("not wanted")}</span>}
-                </button>
-                {i.state === "todo" ? (
-                  <span className="sr-quick">
-                    <button type="button" onClick={() => void act(i, "skip")} data-tip={tr("Later: skip for now")}>
-                      {tr("Later")}
-                    </button>
-                    <button type="button" onClick={() => void act(i, "decline")} data-tip={tr("No: I don't need it")}>
-                      {tr("No")}
-                    </button>
-                  </span>
-                ) : (
-                  (i.state === "skipped" || i.state === "declined") && (
-                    <span className="sr-quick">
-                      <button type="button" onClick={() => void act(i, "unskip")} data-tip={tr("Put it back on the list")}>
-                        {tr("Undo")}
-                      </button>
-                    </span>
-                  )
-                )}
-              </div>
-              {shown && (
-                <div className="sr-more">
-                  <p>{tr(i.about)}</p>
-                  {i.state !== "todo" && <p className={i.by === "agent" ? "agent" : ""}>{stateLine(i)}</p>}
-                  {i.state === "todo" && (
-                    <>
-                      <ol className="sc-steps">
-                        {i.manual.steps.map((st) => (
-                          <li key={st}>{tr(st)}</li>
-                        ))}
-                      </ol>
-                      <div className="sc-actions">
-                        {i.manual.terminal && (
-                          <button type="button" className="btn sm primary" onClick={() => onTerminal(i.manual.terminal as "github", star)}>
-                            {tr(i.manual.label)}
-                          </button>
-                        )}
-                        {i.manual.terminal === "github" && <StarTick on={star} onChange={setStar} />}
-                        {i.manual.open && !i.manual.terminal && (
-                          <button type="button" className="btn sm" onClick={() => !onOpenSection(i.manual.open!) && flash(tr("{title}: follow the steps above.", { title: tr(i.title) }))}>
-                            {tr(i.manual.label)}
-                          </button>
-                        )}
-                        <button type="button" className="btn sm" onClick={() => void act(i, "done")} data-tip={tr("Mark it done")}>
-                          {tr("I did it")}
-                        </button>
-                      </div>
-                    </>
-                  )}
-                  {i.state === "done" && i.by !== "detected" && (
-                    <div className="sc-actions">
-                      <button type="button" className="btn sm ghost" onClick={() => void act(i, "undone")} data-tip={tr("Back to To do")}>
-                        {tr("Not done")}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      <ul className="sr-list">{groups.open.map(row)}</ul>
+      {groups.finished.length > 0 && (
+        <>
+          {groups.open.length > 0 && <hr className="sr-divider" />}
+          <ul className="sr-list sr-finished" aria-label={tr("Done or skipped")}>
+            {groups.finished.map(row)}
+          </ul>
+        </>
+      )}
     </aside>
   );
 }

@@ -12,6 +12,7 @@
 import { STAR_REPO } from './githubstar.ts';
 import type { Channel } from './serverupdate.ts';
 import { newestBeta, newestRelease, repoOf } from './serverversion.ts';
+import { PLAY_OPT_IN, PLAY_STORE, TESTFLIGHT_PUBLIC } from '../web/phoneapp.ts';
 
 export type Platform = 'ios' | 'android';
 /** Where a phone app came from, when it knows: the store or a test track. */
@@ -35,9 +36,7 @@ export type TrackReport = {
   actions: TrackAction[];
 };
 
-export const TESTFLIGHT_PUBLIC = 'https://testflight.apple.com/join/5MjGPRa6';
-export const PLAY_OPT_IN = 'https://play.google.com/apps/testing/dev.taskdesk.mobile';
-export const PLAY_STORE = 'https://play.google.com/store/apps/details?id=dev.taskdesk.mobile';
+export { PLAY_OPT_IN, PLAY_STORE, TESTFLIGHT_PUBLIC };
 /** The iPhone app is not on the App Store yet (scripts/appstore-release.mjs skips until the first release): the guide says where to get it. */
 export const APP_STORE = process.env.TASKDESK_APP_STORE_URL || 'https://github.com/taskdeskdev/taskdesk/blob/master/docs/iphone.md';
 /** Edge on a phone is an internal test: the team invites by mail when `TASKDESK_INVITE_MAIL` names an address, else the people ask in the Discussions (SUPPORT.md). */

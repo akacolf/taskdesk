@@ -276,6 +276,8 @@ export function VoiceHead({ voice, onRetry, onCancel }: { voice: VoiceMeta; onRe
       <span className="voice-state">{tr("Nothing heard")}</span>
     ) : look.note === "cancelled" ? (
       <span className="voice-state bad">{tr("Cancelled · the agent has the audio")}</span>
+    ) : look.note === "stopped" ? (
+      <span className="voice-state bad">{tr("Stopped · not sent to the agent")}</span>
     ) : voice.state === "failed" ? (
       <span className="voice-state bad" data-tip={voice.error}>
         {tr("Could not transcribe · the agent has the audio")}

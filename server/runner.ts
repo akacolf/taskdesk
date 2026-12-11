@@ -98,7 +98,7 @@ import {
   syncAsking,
   updateTask,
 } from './store.ts';
-import { cancelVoice, joinVoice, retriedForAgent, retryVoice, taskVoiceFiles, voiceForAgent, voiceGate, voiceMeta } from './voice.ts';
+import { STOPPED, cancelVoice, joinVoice, retriedForAgent, retryVoice, taskVoiceFiles, voiceForAgent, voiceGate, voiceMeta } from './voice.ts';
 import { approvedNote, checkApprovals, POLL_MS, type ApprovalDeps } from './approval.ts';
 import { resolveClaude } from './claudebin.ts';
 import { heavyHooks, heavyInput, heavyOn, heavyPoll } from './heavy.ts';
@@ -112,6 +112,8 @@ const JUDGE_TIMEOUT_MS = Number(process.env.TASKDESK_JUDGE_TIMEOUT_MS) || 3 * 60
 const judging = new Map<string, AbortController>();
 /** When the person last pressed Stop on a task: an orchestrator decision from before it is dropped. */
 const stoppedAt = new Map<string, number>();
+/** The task was stopped after `at`: a voice message (or one waiting behind it) sent before that is not read by a session. */
+const stoppedSince = (taskId: string, at: number) => (stoppedAt.get(taskId) ?? 0) > at;
 /** Who stopped a task (activity.ts), for its "Stopped" row. */
 const stoppedBy = new Map<string, ActBy>();
 
@@ -1076,14 +1078,24 @@ export async function send(taskId: string, text: string, mode: Mode, by: UserBy 
       text = joinVoice(typed, r.text);
       patchEvent(taskId, ev.id, { text, voice: voiceMeta(opts.voice, r) });
       forAgent = voiceForAgent(typed, r, opts.voice.id);
-      // Nothing was said and nothing typed: nothing for the agent.
-      if (!forAgent.trim()) {
-        if (!running.has(taskId) && getTask(taskId)?.status === 'working' && !getTask(taskId)?.busy) updateTask(taskId, was);
-        return;
-      }
     }
     task = getTask(taskId);
     if (!task) return;
+    // Stopped while it was transcribed or waited (`stop` ended the transcription, STOPPED): like the messages a stop
+    // leaves unread in a turn, no session reads it (the chat keeps it; Transcribe again sends it). A task still
+    // Working for it stops now.
+    if (stoppedSince(taskId, ev.at)) {
+      if (!running.has(taskId) && task.status === 'working' && !task.busy) {
+        stoppedRow(taskId);
+        updateTask(taskId, { status: 'input', pending: 'stopped' });
+      }
+      return;
+    }
+    // Nothing was said and nothing typed: nothing for the agent.
+    if (!forAgent.trim()) {
+      if (!running.has(taskId) && task.status === 'working' && !task.busy) updateTask(taskId, was);
+      return;
+    }
     return deliver(task, ev, text, forAgent, mode, by, askId, from, opts);
   }
   const from = by === 'person' && isMultiplayer() ? (opts.person ?? currentPerson()) : null;
@@ -1130,9 +1142,11 @@ export function retryVoiceMessage(taskId: string, evId: string): string | null {
   // The text of a failed or empty voice message is only the typed part; the agent read something of it when the
   // transcription failed (the note with the audio's path) or when text was typed with it.
   const typed = ev.text;
-  const told = v.state === 'failed' || !!typed.trim();
+  // A message the task's Stop ended (STOPPED) reached no session, not even its typed part.
+  const told = v.error === STOPPED ? false : v.state === 'failed' || !!typed.trim();
   patchEvent(taskId, ev.id, { voice: voiceMeta(v) });
   const gate = voiceGate(taskId, v.id);
+  const asked = Date.now();
   void (async () => {
     await gate.before;
     const r = await gate.result!;
@@ -1140,7 +1154,7 @@ export function retryVoiceMessage(taskId: string, evId: string): string | null {
     patchEvent(taskId, ev.id, { text, voice: voiceMeta(v, r) });
     const task = getTask(taskId);
     const forAgent = task?.incognito ? (r.state === 'done' ? r.text.trim() : '') : retriedForAgent(typed, r, v.id, told);
-    if (!task || !forAgent || task.status === 'archived') return;
+    if (!task || !forAgent || task.status === 'archived' || stoppedSince(taskId, asked)) return;
     // As Taskdesk's own message, linked to no chat row: the person's message keeps its place (rewind, fork) and
     // answers no card a second time.
     await deliver(task, ev, text, forAgent, ev.mode, 'system', undefined, null, { unlinked: true });
@@ -4014,6 +4028,9 @@ export function stop(taskId: string, by?: ActBy) {
   else stoppedBy.delete(taskId);
   // After a turn the orchestrator may be deciding (no run then): the stop ends it and afterTurn respects it.
   stoppedAt.set(taskId, Date.now());
+  // A voice message still transcribing (#1301): its transcription ends now (the engine stops, as with Cancel), and
+  // `send` hands it to no session (stoppedSince); the bubble says Stopped and offers Transcribe again.
+  for (const e of getEvents(taskId)) if (e.kind === 'user' && e.voice?.state === 'pending') cancelVoice(e.voice.id, STOPPED);
   judging.get(taskId)?.abort();
   const run = running.get(taskId);
   if (!run) return;

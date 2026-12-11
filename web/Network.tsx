@@ -1,7 +1,8 @@
 // Settings › Devices › Taskdesk network (server/mesh.ts, docs/mesh.md): the server's own network, no Tailscale account.
 // My devices on it, and a one-time code to add one: the phone apps (iPhone and Android) scan it as a QR code, the
 // desktop app gets it as text to paste on its start page (no QR: it is on a computer, not a camera). The phone apps
-// have the same page (Settings › Places: ios DevicesView.swift, android DevicesScreen.kt).
+// have the same page (Settings › Places: ios DevicesView.swift, android DevicesScreen.kt). Next to a phone's code the
+// phone app's download shows as a QR code too (GetPhoneApp.tsx), so nothing has to be copied to the phone.
 // C adds a computer, P a phone; the code is valid for 30 minutes and is never shown again.
 import { keyAway } from "./surface.tsx";
 import { useCallback, useEffect, useState } from "react";
@@ -10,6 +11,7 @@ import { api, type MeshDevice } from "./api.ts";
 import { SetGroup, SetRow, SetTitle } from "./Settings.tsx";
 import { isTyping } from "./typing.ts";
 import { Notice } from "./ui.tsx";
+import { GetAppTile, QrTile } from "./GetPhoneApp.tsx";
 import { uiLocale, useT } from "./i18n.ts";
 
 type Join = { kind: "desktop" | "phone"; code: string; expires: string; qr?: string };
@@ -89,13 +91,16 @@ export function NetworkPage({ flash }: { flash: (text: string) => void }) {
       {error && <Notice tone="danger" inline className="mrow">{error}</Notice>}
       {join && (
         <SetGroup
-          title={join.kind === "phone" ? tr("Scan it with the phone app") : tr("Paste it into the desktop app on the other computer")}
+          title={join.kind === "phone" ? tr("Add a phone") : tr("Paste it into the desktop app on the other computer")}
           tip={tr("The device joins this server's own network with it; no Tailscale or other account")}
           note={tr("Valid once, until {time}. Keep it private: whoever uses it acts as you.", { time: new Date(join.expires).toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" }) })}
         >
           {join.qr ? (
-            <div className="mrow pair-qr">
-              <img src={join.qr} width={220} height={220} alt={tr("Join code for the Taskdesk network")} />
+            <div className="mrow qr-tiles">
+              <GetAppTile step={tr("1. Get the phone app")} />
+              <QrTile step={tr("2. Scan this in the app")} img={join.qr} alt={tr("Join code for the Taskdesk network")}>
+                <span>{tr("On the app's start screen: one scan joins and pairs.")}</span>
+              </QrTile>
             </div>
           ) : (
             <div className="mrow join-code">

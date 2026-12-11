@@ -40,25 +40,17 @@ function channelFile(env = process.env, home = require('node:os').homedir()) {
 }
 
 /**
- * The channel the app updates on: TASKDESK_UPDATE_CHANNEL, else the channel file, else stable. With `write`, a missing
- * file is made with stable, so the channel shows and switches in Settings › Care.
+ * The channel the app updates on: TASKDESK_UPDATE_CHANNEL, else the channel file, else stable. It never writes: a
+ * stable file written before the first update check (firstChannel) would keep a new Beta install on stable (#1203).
  */
-function updateChannel({ env = process.env, file = channelFile(env), fsx = fs, write = false } = {}) {
+function updateChannel({ env = process.env, file = channelFile(env), fsx = fs } = {}) {
   const fromEnv = channelOf(env.TASKDESK_UPDATE_CHANNEL);
   if (fromEnv) return fromEnv;
   let text = null;
   try {
     text = fsx.readFileSync(file, 'utf8');
   } catch {}
-  const c = channelOf(text);
-  if (c) return c;
-  if (text === null && write) {
-    try {
-      fsx.mkdirSync(path.dirname(file), { recursive: true });
-      fsx.writeFileSync(file, 'stable\n');
-    } catch {}
-  }
-  return 'stable';
+  return channelOf(text) || 'stable';
 }
 
 /**

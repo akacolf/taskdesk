@@ -68,6 +68,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -178,27 +180,56 @@ fun TaskListScreen(
     /** The archive comes in pages (Store.loadArchive): more wait, and how to load the next one. */
     archiveMore: Boolean = false,
     onArchiveMore: () -> Unit = {},
+    /** "Share to…" (SharePickerScreen.kt): the list picks where a share goes. A row or a Bot is the pick (`onOpen`),
+     *  New task sits on top, a search filters the rows; no swipes, no menus. */
+    pick: ListPick? = null,
 ) {
     val p = LocalPalette.current
     val segments = Segment.shown(workingChip)
     // Shared server: Mine or Everyone (web/team.ts filterTasks); a teammate's tasks show only under Everyone.
     val shown = TeamRule.filter(tasks, who, viewer)
     val everyone = viewer.shared && who == Who.ALL
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val want = if (pick != null) dev.taskdesk.mobile.ShareTargets.words(query) else emptyList()
     Scaffold(
         containerColor = p.bg,
         floatingActionButton = {
-            androidx.compose.material3.ExtendedFloatingActionButton(onClick = onNew, containerColor = p.ink, contentColor = p.onInk,
+            if (pick == null) androidx.compose.material3.ExtendedFloatingActionButton(onClick = onNew, containerColor = p.ink, contentColor = p.onInk,
                 icon = { Icon(Icons.Filled.Add, null) }, text = { Text(tr("New task"), fontWeight = FontWeight.SemiBold) })
         },
         topBar = {
-            TopAppBar(
+            if (pick != null) TopAppBar(
+                title = { Text(tr("Share to…"), fontWeight = FontWeight.SemiBold) },
+                navigationIcon = { IconButton(onClick = pick.onCancel) { Icon(Icons.Filled.Close, tr("Cancel")) } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = p.bg),
+            ) else TopAppBar(
                 title = { Text(tr("Tasks"), fontWeight = FontWeight.SemiBold) },
                 actions = { QuickLinkButton() },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = p.bg),
             )
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
+        Column(Modifier.padding(pad).fillMaxSize().then(if (pick != null) Modifier.imePadding() else Modifier)) {
+            // "Share to…": what was shared, New task right on top, then the search; the list's own views below.
+            if (pick != null) {
+                pick.header()
+                if (query.isBlank()) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onNew).padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Add, null, tint = p.ink)
+                        Spacer(Modifier.width(12.dp))
+                        Text(tr("New task"), fontWeight = FontWeight.SemiBold, color = p.ink)
+                    }
+                    HorizontalDivider(color = p.line)
+                }
+                androidx.compose.material3.OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true,
+                    placeholder = { Text(tr("Search tasks")) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
+                )
+            }
             val labels = segments.map { s ->
                 val count = if (s == Segment.ACTIVE) shown.count { ViewRule.viewOf(it) == View.INPUT } else 0
                 val label = Segment.label(s, workingChip)
@@ -235,11 +266,12 @@ fun TaskListScreen(
                 Text(tr("Updating…"), color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
             } else if (offline) Text(tr("Offline · view only"), color = p.inkFaint, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             else if (error != null) Text(error, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            val rows = listFor(shown, segment, workingChip = workingChip).filter { it.second.id !in hidden }
+            val found = { t: TaskItem -> dev.taskdesk.mobile.ShareTargets.matches(t.title, t.cwd, want) }
+            val rows = listFor(shown, segment, workingChip = workingChip).filter { it.second.id !in hidden && found(it.second) }
             val pinWho = viewer.person ?: ""
-            val sections = sectionsWithPins(rows, shown.filter { it.id !in hidden }, segment, pinWho)
+            val sections = sectionsWithPins(rows, shown.filter { it.id !in hidden && found(it) }, segment, pinWho)
             // The Bots section, under Active (the iPhone's): each Bot with its state; a tap opens its chat.
-            val botRows = if (segment == Segment.ACTIVE) bots else emptyList()
+            val botRows = if (segment == Segment.ACTIVE) bots.filter { dev.taskdesk.mobile.ShareTargets.matches(it.bot.name.ifBlank { it.title }, null, want) } else emptyList()
             val botFolds = rememberBotFolds()
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.fillMaxSize()) {
@@ -251,7 +283,7 @@ fun TaskListScreen(
                     if (loaded && sections.all { it.rows.isEmpty() } && botRows.isEmpty()) item(key = "empty") {
                         Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
                             Text(
-                                when (segment) {
+                                if (want.isNotEmpty()) tr("No task matches “{query}”.", "query" to query.trim()) else when (segment) {
                                     Segment.ACTIVE -> if (everyone) tr("Nothing waits for anyone.") else tr("Nothing needs you.")
                                     Segment.WORKING -> tr("No agent at work.")
                                     Segment.LATER -> tr("No reminders.")
@@ -273,10 +305,10 @@ fun TaskListScreen(
                         }
                         items(s.rows, key = { it.second.id }) { (v, t) ->
                             // Archive and remind are the owner's: a teammate's task has no swipes and no menu.
-                            val own = onRowAction != null && TeamRule.isMine(t, viewer) && !offline
-                            val pin = if (offline || t.status == "archived") null else onPin
+                            val own = pick == null && onRowAction != null && TeamRule.isMine(t, viewer) && !offline
+                            val pin = if (pick != null || offline || t.status == "archived") null else onPin
                             val unread = Unread.isUnread(t, pinWho)
-                            val seen = if (offline || t.status == "archived") null else onSeen
+                            val seen = if (pick != null || offline || t.status == "archived") null else onSeen
                             SwipeRow(t, if (own) onRowAction else null, Pins.isPinned(t, pinWho), pin, unread, seen) { menu ->
                                 TaskRow(t, v, unread = unread, owner = dev.taskdesk.mobile.PeopleRules.teammate(t, viewer, people), onClick = { onOpen(t.id) }, onLongClick = menu)
                             }
@@ -297,6 +329,9 @@ fun TaskListScreen(
         }
     }
 }
+
+/** The task list as "Share to…" (SharePickerScreen.kt): what was shared on top, New task (`onNew`), Close. */
+class ListPick(val header: @Composable () -> Unit, val onCancel: () -> Unit)
 
 /**
  * A row with the iPhone's swipe actions: swipe left for Archive (To Workflows for a workflow, Unarchive in Archive),

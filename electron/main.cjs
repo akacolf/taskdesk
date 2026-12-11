@@ -589,7 +589,9 @@ ipcMain.on('app:lang', (e, lang) => {
   if (i18n.setLang(next)) menu();
 });
 // SERVER = DESKTOP = MOBILE (server/track.ts): the page reads this app's channel and, with the server's, sets both together.
-ipcMain.handle('update:channel', (e) => (fromTaskdesk(e) ? updater.updateChannel({ write: true }) : null));
+// Read only: the web app asks at every start (the device's version and channel, #1099). Writing a missing channel file
+// here made it `stable` before the first update check could set a new Beta install to beta (firstChannel).
+ipcMain.handle('update:channel', (e) => (fromTaskdesk(e) ? ownChannel.get() : null));
 // Settings shows this app's version next to the server's: { version, build, label } (appversion.cjs).
 ipcMain.handle('app:version', (e) => (fromTaskdesk(e) ? appVersion.readShown(app) : null));
 ipcMain.handle('update:set-channel', (e, channel) => {

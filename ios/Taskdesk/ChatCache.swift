@@ -105,3 +105,29 @@ private struct Shimmer: ViewModifier {
 extension View {
     func shimmer() -> some View { modifier(Shimmer()) }
 }
+
+/// A chat that did not load (#1322): what goes into the error log of a bug report.
+enum ChatLoad {
+    static func logLine(taskId: String, loaded: Bool, error: Error) -> String {
+        let what = error is DecodingError ? "did not decode" : "did not load"
+        return "Chat \(taskId) \(what)\(loaded ? "" : " (first load)"): \(error)"
+    }
+}
+
+/// In place of the placeholders when the chat's first load failed (#1322): the reason and Try again. The poll keeps
+/// trying by itself too; the first answer that comes replaces this with the chat.
+struct ChatLoadFailed: View {
+    let message: String
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text(tr("The chat did not load")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+            Text(message).font(.footnote).foregroundStyle(Palette.inkMuted).multilineTextAlignment(.center)
+            Button(tr("Try again"), action: retry).buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+        .accessibilityElement(children: .combine)
+    }
+}

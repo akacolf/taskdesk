@@ -261,12 +261,32 @@ export const SETUP_ITEMS: SetupItem[] = [
     title: 'Computer use (Cua Driver)',
     optional: true,
     about: 'Only if you want it: agents use apps on this computer in the background, without taking your mouse. Off in Settings › Features › Computer use. After your yes, the desktop app installs it and keeps it up to date.',
-    only: 'mac',
+    // On a Mac's own service it is about this Mac; on a server about the person's computer (the desktop app that joined
+    // it). Not only on a Mac: a server left it out, so a yes in the welcome tour (whose permissions screen a server
+    // cannot show) never came back as something the setup session offers to install.
     manual: { label: 'Show steps', steps: ['After your yes to computer use (the welcome tour, or Settings › Features › Computer use), the desktop app installs Cua Driver and its connector and keeps it up to date. On a Mac that needs an admin account (the first account of every Mac). If it is still missing, open the welcome tour again (⌘K › Welcome tour) and let it install what is missing.', 'In a terminal: cua-driver permissions grant. It walks you through Accessibility and Screen Recording for Cua Driver in System Settings › Privacy & Security.', 'Then: taskdesk add cua-driver.'] },
     agent: {
       how: 'Ask first, in one card, whether agents should use apps on this computer at all (for apps without a website; most tasks need none). A no: turn computer use off (`POST /api/settings` with `{features: {computerUse: false}}`), decline this item and ask for no permission. A yes: before each macOS prompt, say in one sentence what it is for (Accessibility: Cua Driver presses buttons and types; Screen Recording: it sees the app). A yes also turns computer use on (`POST /api/settings` with `{features: {computerUse: true}}`): only then does the desktop app install Cua Driver (electron/cuadriver.cjs: Cua AI\'s signed release into /Applications/CuaDriver.app with ~/.local/bin/cua-driver, plus its connector, within about a minute; it keeps an installed one up to date without asking; a standard macOS account cannot write /Applications, then the app\'s log says so and nothing is installed). To install it now, start the welcome tour\'s install: `POST /api/install` with `{only: ["cua"]}`, then `GET /api/install` until it is ready (an item that failed shows its error); on the desktop app\'s own service that install is the app\'s (it must be open), never a second installer. Without its connector, add it (`taskdesk add cua-driver`). Read the two permissions with `cua-driver permissions status --json`; when one is off, run `cua-driver permissions grant` (opens a guide window).',
       you: 'Switch on Accessibility and Screen Recording for Cua Driver once in System Settings',
       check: '`GET /api/mac-permissions`: accessibility and screenRecording are true; `GET /api/setup-items`: cua done',
+    },
+    server: {
+      title: 'Computer use on your computer (Cua Driver)',
+      about: 'Only if you want it: agents use apps on your computer in the background, without taking your mouse. Off in Settings › Features › Computer use. After your yes, the desktop app on your computer installs it and keeps it up to date.',
+      manual: {
+        open: 'features',
+        label: 'Open Features',
+        steps: [
+          'Settings › Features › Computer use: on. The desktop app on your computer then installs Cua Driver within about a minute (on a Mac it needs an admin account, the first account of every Mac).',
+          'Mac: in a terminal there, cua-driver permissions grant. It walks you through Accessibility and Screen Recording for Cua Driver in System Settings › Privacy & Security.',
+          'Windows: nothing more to do. Linux: install Cua Driver yourself (github.com/trycua/cua); the desktop app finds it.',
+        ],
+      },
+      agent: {
+        how: 'Ask first, in one card, whether agents should use apps on the person\'s computer at all (for apps without a website; most tasks need none), unless the welcome tour already got a yes (`GET /api/settings`: `features.computerUse` true; the tour on a server skips its permissions screen, so this item is where it gets installed). A no: turn computer use off (`POST /api/settings` with `{features: {computerUse: false}}`) and decline this item. A yes: turn it on (`POST /api/settings` with `{features: {computerUse: true}}`); the desktop app on the person\'s computer then installs Cua Driver by itself (electron/cuadriver.cjs, about a minute; the app must be open and connected to this server). It needs the person\'s computer: when none is paired, say so and leave the item open until the desktop app joined. On a Mac check it with `run_on_mac`: `test -x ~/.local/bin/cua-driver && ~/.local/bin/cua-driver permissions status --json`. Missing after a few minutes: the Mac account may not be an admin (it cannot write /Applications); say so. Installed: before the macOS prompts, say in one sentence what each is for (Accessibility: Cua Driver presses buttons and types; Screen Recording: it sees the app), then run `~/.local/bin/cua-driver permissions grant` with `run_on_mac` (opens a guide window there) and check the status again until both are true. Windows: the desktop app installs and runs it, no permissions. Linux: the person installs Cua Driver themselves. Then mark the item done (`POST /api/setup-items/cua` with `{action: "done"}`).',
+        you: 'Switch on Accessibility and Screen Recording for Cua Driver once in System Settings (Mac)',
+        check: '`run_on_mac`: `cua-driver permissions status --json` shows accessibility and screen_recording true (Mac), or the computer says it has Cua Driver (Windows); then `POST /api/setup-items/cua` done',
+      },
     },
   },
   {
@@ -370,7 +390,16 @@ export const itemsFor = (platform: Platform, list: SetupItem[] = SETUP_ITEMS) =>
   const here = list.filter((i) => !i.only || i.only === platform).map(({ server, ...i }): SetupItem => (server && platform === 'server' ? { ...i, ...server } : i));
   // A computer's list follows the setup session's order too (the model from the tour first), so the checklist beside
   // the session ticks from the top down.
-  return orderBy(here, platform === 'server' ? SERVER_FIRST : ['model', ...COMPUTER_FIRST]);
+  const ordered = orderBy(here, platform === 'server' ? SERVER_FIRST : ['model', ...COMPUTER_FIRST]);
+  // On a server computer use is about the person's computer: right after the step that connects it.
+  return platform === 'server' ? after(ordered, 'cua', 'mac') : ordered;
+};
+const after = (list: SetupItem[], id: ItemId, anchor: ItemId) => {
+  const it = list.find((i) => i.id === id);
+  if (!it || !list.some((i) => i.id === anchor)) return list;
+  const rest = list.filter((i) => i !== it);
+  rest.splice(rest.findIndex((i) => i.id === anchor) + 1, 0, it);
+  return rest;
 };
 const orderBy = (here: SetupItem[], first: ItemId[]) => {
   const rank = (i: SetupItem) => (first.includes(i.id) ? first.indexOf(i.id) : first.length);
@@ -441,6 +470,19 @@ export function phoneItemFor(items: SetupItem[], p: { listener: boolean; mesh: b
   return items.map((i) =>
     i.id !== 'iphone' ? i : { ...i, manual: { open: 'places', label: 'Show phone join code', steps: i.manual.steps.filter((s) => !s.startsWith('Settings › Phone app')) } },
   );
+}
+
+/**
+ * Computer use on a server: about the person's computer, not the server. Waits for the yes (Settings › Features ›
+ * Computer use, or the welcome tour), then for a computer; done once that computer says it has Cua Driver (cap `cua`,
+ * a Windows PC or a Linux desktop) or the setup agent checked it there and marked it (a Mac's permissions are only
+ * known on the Mac). Fixed texts only: the web translates the detail as a whole.
+ */
+export function serverCuaState(o: { allowed: boolean; computer: boolean; cua: boolean }): Detected {
+  if (!o.allowed) return { ok: false, detail: 'Waiting for your yes to computer use' };
+  if (!o.computer) return { ok: false, detail: 'Needs your computer: join this server with the desktop app' };
+  if (o.cua) return { ok: true, detail: 'Ready on your computer' };
+  return { ok: false, detail: 'Install and allow it on your computer' };
 }
 
 /** The passwords item's done text: the password managers the person's website-login vaults really come from

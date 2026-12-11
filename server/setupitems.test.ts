@@ -1,7 +1,7 @@
 // The setup checklist's rules: which items show where, how a state is decided, and what the setup agent gets.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SETUP_ITEMS, applyAction, isDesktopAgent, isMailConnector, itemsFor, loginsState, openItems, phoneItemFor, phoneState, resolve, resolveOne, type Stored } from './setupitems.ts';
+import { SETUP_ITEMS, applyAction, isDesktopAgent, isMailConnector, itemsFor, loginsState, openItems, phoneItemFor, phoneState, resolve, resolveOne, serverCuaState, type Stored } from './setupitems.ts';
 
 const empty: Stored = { skipped: {}, done: {} };
 
@@ -43,7 +43,7 @@ test('items only show where they can exist', () => {
   const mac = itemsFor('mac').map((i) => i.id);
   const server = itemsFor('server').map((i) => i.id);
   assert.ok(mac.includes('cua') && mac.includes('chrome') && mac.includes('dictation') && mac.includes('awake') && !mac.includes('mac') && !mac.includes('logins'));
-  assert.ok(server.includes('mac') && server.includes('logins') && server.includes('import') && !mac.includes('import') && !server.includes('cua') && !server.includes('chrome') && server.includes('dictation') && !server.includes('awake'));
+  assert.ok(server.includes('mac') && server.includes('logins') && server.includes('import') && !mac.includes('import') && server.includes('cua') && !server.includes('chrome') && server.includes('dictation') && !server.includes('awake'));
   for (const id of ['model', 'github', 'place', 'desktop', 'folders', 'connectors', 'mail', 'iphone', 'whatsapp', 'notify']) assert.ok(mac.includes(id as never) && server.includes(id as never), id);
 });
 
@@ -93,7 +93,7 @@ test('the order on a local install: model, GitHub, then the server offer (securi
 });
 
 test('on a server: model, GitHub, its security, passwords and the phone first, then the rest in the list order', () => {
-  assert.deepEqual(itemsFor('server').map((i) => i.id), ['model', 'github', 'security', 'logins', 'iphone', 'place', 'desktop', 'folders', 'import', 'connectors', 'mail', 'dictation', 'mac', 'whatsapp', 'notify']);
+  assert.deepEqual(itemsFor('server').map((i) => i.id), ['model', 'github', 'security', 'logins', 'iphone', 'place', 'desktop', 'folders', 'import', 'connectors', 'mail', 'dictation', 'mac', 'cua', 'whatsapp', 'notify']);
   assert.deepEqual(itemsFor('mac').slice(0, 4).map((i) => i.id), ['model', 'place', 'github', 'mail'], 'a computer: the order of the setup session');
   assert.ok(SETUP_ITEMS.filter((i) => i.recommended).every((i) => i.optional));
 });
@@ -222,4 +222,17 @@ test('setup session: own server first on a computer, GitHub only for software de
   assert.match(p, /Never name an item from this message or from memory/);
   assert.match(p, /started on this computer only/);
   assert.doesNotMatch(setupAgentPrompt({ platform: 'server', items: server.ask, name: 'Alice' }), /started on this computer only/);
+});
+
+test('computer use on a server: about the person\'s computer, back on the list after a yes in the tour', () => {
+  const cua = itemsFor('server').find((i) => i.id === 'cua')!;
+  assert.match(cua.title, /your computer/);
+  assert.match(cua.agent.how, /run_on_mac/);
+  assert.equal(itemsFor('mac').find((i) => i.id === 'cua')!.title, 'Computer use (Cua Driver)');
+  assert.deepEqual(serverCuaState({ allowed: false, computer: true, cua: true }), { ok: false, detail: 'Waiting for your yes to computer use' });
+  assert.deepEqual(serverCuaState({ allowed: true, computer: false, cua: false }), { ok: false, detail: 'Needs your computer: join this server with the desktop app' });
+  assert.deepEqual(serverCuaState({ allowed: true, computer: true, cua: false }), { ok: false, detail: 'Install and allow it on your computer' });
+  assert.deepEqual(serverCuaState({ allowed: true, computer: true, cua: true }), { ok: true, detail: 'Ready on your computer' });
+  // A yes with Cua Driver not installed yet: an open item the setup agent offers, not gone.
+  assert.equal(resolveOne('cua', serverCuaState({ allowed: true, computer: true, cua: false }), empty).state, 'todo');
 });

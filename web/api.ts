@@ -362,6 +362,9 @@ async function call<T>(method: string, url: string, body?: unknown, timeoutMs?: 
 }
 
 /** A GET that answers with a list: anything else throws (lists.ts). */
+/** How long a chat's load may take before it counts as failed (#1322). */
+export const EVENTS_TIMEOUT_MS = 20_000;
+
 function list<T>(url: string, what: string): Promise<T[]> {
   return call<unknown>('GET', url).then((v) => asList<T>(v, what));
 }
@@ -553,7 +556,8 @@ const rawApi = {
   deviceSeen: (d: { kind: 'desktop'; id: string; name: string; version: string; build?: number | null; channel?: string | null }) => call<SeenDevice>('POST', '/api/devices/seen', d),
   /** This computer's own update channel (Mac mode; a server uses setServerUpdate). */
   setUpdateChannel: (channel: UpdateChannel) => call<VersionInfo & { mode: 'mac'; channel: UpdateChannel }>('POST', '/api/update-channel', { channel }),
-  events: (id: string) => list<ChatEvent>(`/api/tasks/${id}/events`, 'chat events'),
+  // A chat that hangs (a dead connection after sleep or a network change) must end, so the next load can run (#1322).
+  events: (id: string) => call<unknown>('GET', `/api/tasks/${id}/events`, undefined, EVENTS_TIMEOUT_MS).then((v) => asList<ChatEvent>(v, 'chat events')),
   retroEpisodes: (since: string) => call<{ metrics: Record<string, unknown>; episodes: Record<string, unknown>[] }>('GET', `/api/retro/episodes?since=${encodeURIComponent(since)}`),
   info: (id: string) => call<GitInfo>('GET', `/api/tasks/${id}/info`),
   // The side pane (SidePane.tsx): the task folder's files and git changes, read and saved as the task's owner.

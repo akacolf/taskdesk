@@ -58,13 +58,17 @@ keep_setting() {
 # matter can sit past any cut, #1198). le_kind LOG prints one of: ratelimit (5 certificates per exact name in 7 days,
 # reached by reinstalls on one IP, as the default <ip>.sslip.io name stays the same; another name helps), failedauth
 # (5 failed tries per name in an hour, after a closed port), limit (another rate limit), connection (Let's Encrypt
-# could not reach 443/tcp: a firewall in front of the server), other, none (no ACME error in the log).
+# could not reach 443/tcp: a firewall in front of the server), passing (an error Let's Encrypt gives a new account or
+# order in its first minutes and Headscale gets past by itself: accountDoesNotExist, "No such authorization", badNonce,
+# a 5xx; #1327), other, none (no ACME error in the log).
 le_kind() {
   local log="${1,,}" conn='acme:error:(connection|tls)|timeout (during|after) connect|connection (refused|reset)|no route to host|firewall'
+  local pass='acme:error:(accountdoesnotexist|badnonce|serverinternal|ordernotready)|no such authorization|no such order|service unavailable|acme: error: 50[0-9] '
   if [[ $log == *"too many certificates"* ]]; then echo ratelimit
   elif [[ $log == *"too many failed authorizations"* ]]; then echo failedauth
   elif [[ $log == *"error:ratelimited"* ]]; then echo limit
   elif [[ $log =~ $conn ]]; then echo connection
+  elif [[ $log =~ $pass ]]; then echo passing
   elif [[ $log =~ acme:error:|acme:\ |autocert ]]; then echo other
   else echo none
   fi
@@ -99,12 +103,47 @@ le_problem() {
       printf '%s\n' "A rate limit of Let's Encrypt stops the certificate for $host. Install again with another name, e.g. TASKDESK_MESH_HOST=$other, or wait${when:+ until $when}." ;;
     connection)
       printf '%s\n' "Let's Encrypt could not reach this server for a certificate for $host: 443/tcp is closed in front of it. Open $ports. Headscale tries again by itself." ;;
+    passing)
+      type="$(printf '%s\n' "$log" | grep -oiE 'acme:error:[a-z]+|no such authorization|no such order' | tail -1 | sed 's/.*://' || true)"
+      printf '%s\n' "Let's Encrypt has given no certificate for $host yet; it still answers Headscale's tries with a passing error${type:+ ($type)}. Headscale tries again by itself: run the install again in a few minutes." ;;
     other)
       type="$(printf '%s\n' "$log" | grep -oiE 'acme:error:[a-z]+' | tail -1 | sed 's/.*://' || true)"
       printf '%s\n' "Let's Encrypt refused a certificate for $host${type:+ ($type)}; Headscale's line is below. Headscale tries again by itself." ;;
     *)
       printf '%s\n' "Let's Encrypt has given no certificate for $host yet, and Headscale's log names no reason. Check that 443/tcp reaches this server from outside (the cloud provider's firewall); Headscale tries again by itself." ;;
   esac
+}
+
+# le_final KIND: 0 when waiting longer does not help (a limit of Let's Encrypt, a closed port, an error such as caa).
+# A passing error and none (no ACME line yet) are worth waiting for.
+le_final() { case "$1" in passing|none) return 1 ;; *) return 0 ;; esac; }
+
+# le_wait HOST [FIRST] [MAX] [SINCE]: waits for the certificate (the caller's cert_ok) and returns 0 once it is there.
+# After FIRST seconds (90) it reads Headscale's newest ACME lines (the caller's acme_log SINCE) and gives up (1) at
+# once on a final answer (le_final); while Let's Encrypt only gives passing errors it keeps waiting, every try a bit
+# longer apart (5 s up to 20 s), up to MAX seconds in all (TASKDESK_CERT_WAIT, 600), with a line every 30 s here and on
+# the setup page, so the setup shows "waiting" and not "stopped" (#1327: the certificate came 10 s after the install
+# had given up).
+le_wait() {
+  local host="$1" first="${2:-90}" max="${3:-${TASKDESK_CERT_WAIT:-600}}" since="${4:-}" waited=0 pause=5 said=0 kind why
+  while :; do
+    cert_ok && return 0
+    if [ "$waited" -ge "$first" ]; then
+      kind="$(le_kind "$(acme_log "$since")")"
+      le_final "$kind" && return 1
+      [ "$waited" -lt "$max" ] || return 1
+      if [ $((waited - said)) -ge 30 ] || [ "$said" = 0 ]; then
+        said="$waited"
+        why="no answer yet"
+        [ "$kind" != passing ] || why="a passing error of Let's Encrypt, Headscale tries again by itself"
+        info "still waiting for the Let's Encrypt certificate for $host (${waited}s of up to ${max}s; $why)"
+        setup_report info "current=Waiting for the Let's Encrypt certificate for $host ($why)"
+      fi
+      [ "$pause" -ge 20 ] || pause=$((pause + 5))
+    fi
+    sleep "$pause"
+    waited=$((waited + pause))
+  done
 }
 
 # le_fallback HOST DEFAULT CHOSEN IP LOG: the name mesh.sh switches to by itself when Let's Encrypt's limit per name is

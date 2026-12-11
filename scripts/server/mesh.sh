@@ -222,13 +222,13 @@ if systemd_up; then
 fi
 
 # The certificate: Headscale asks Let's Encrypt for it in its first seconds (TLS-ALPN-01 on 443). No certificate after
-# a minute and a half: Headscale's log says why (le_problem in lib.sh, #1198). Mostly 443/tcp does not reach this server
+# a minute and a half: Headscale's log says why (le_problem in lib.sh, #1198). Passing errors of Let's Encrypt
+# (accountDoesNotExist, "No such authorization" on a new account) are waited out, up to 10 minutes (le_wait, #1327). Mostly 443/tcp does not reach this server
 # from outside (a firewall of the cloud provider, which nothing on the server can open); after reinstalls on one IP,
 # Let's Encrypt's limit of 5 certificates per name in 7 days, as the default <ip>.sslip.io name stays the same: then a
 # default name moves to <ip>.nip.io by itself (le_fallback; kept in mesh.conf), a name the person chose never does.
 setup_report info "meshHost=$MESH_HOST" ${PUBLIC_IP:+"ip=$PUBLIC_IP"} "current=Let's Encrypt certificate for $MESH_HOST (443/tcp must reach this server)"
 cert_ok() { curl -fsS --max-time 5 --resolve "$MESH_HOST:443:${PUBLIC_IP:-127.0.0.1}" "https://$MESH_HOST/health" >/dev/null 2>&1; }
-wait_cert() { for _ in $(seq 18); do cert_ok && return 0; sleep 5; done; cert_ok; }
 # acme_log [SINCE]: Headscale's newest ACME lines, whole (since an epoch second, else the last 200 lines).
 acme_log() {
   local range=(-n 200)
@@ -240,7 +240,7 @@ CERT_OK=1
 LE_LINE=""
 if systemd_up && ! dry && have curl; then
   since=""
-  if ! wait_cert; then
+  if ! le_wait "$MESH_HOST"; then
     other="$(le_fallback "$MESH_HOST" "$DEFAULT_HOST" "$HOST_CHOSEN" "$PUBLIC_IP" "$(acme_log)")"
     if [ -n "$other" ] && ! node_running; then
       warn "Let's Encrypt has issued too many certificates for $MESH_HOST this week (5 per name in 7 days): the network takes $other instead"
@@ -252,7 +252,7 @@ if systemd_up && ! dry && have curl; then
       run systemctl restart taskdesk-headscale.service
       for _ in $(seq 40); do hs users list >/dev/null 2>&1 && break; sleep 0.5; done
       setup_report info "meshHost=$MESH_HOST" "current=Let's Encrypt certificate for $MESH_HOST (443/tcp must reach this server)"
-      wait_cert || true
+      le_wait "$MESH_HOST" 90 "${TASKDESK_CERT_WAIT:-600}" "$since" || true
     fi
   fi
   if cert_ok; then

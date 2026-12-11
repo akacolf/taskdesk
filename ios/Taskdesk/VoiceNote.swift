@@ -377,14 +377,14 @@ struct VoiceBubble: View {
 
     /// The bubble's line and its button, the same rule as web/voice.ts `voiceBubble` and Android's `VoiceRules`
     /// (web/voicebubble.cases.json, `VoiceBubbleTests`). A message still on its way (no id yet) has no button.
-    enum Note: String { case transcribing, empty, cancelled, failed, text }
+    enum Note: String { case transcribing, empty, cancelled, stopped, failed, text }
     enum Action: String { case cancel, retry }
     static func look(_ v: ChatEvent.VoiceInfo) -> (note: Note, action: Action?) {
         let note: Note
         switch v.state {
         case "pending": note = .transcribing
         case "empty": note = .empty
-        case "failed": note = v.error == "Cancelled" ? .cancelled : .failed
+        case "failed": note = v.error == "Cancelled" ? .cancelled : v.error == "Stopped" ? .stopped : .failed
         default: note = .text
         }
         let onService = !v.id.isEmpty && v.id != "local"
@@ -406,6 +406,9 @@ struct VoiceBubble: View {
             case .cancelled:
                 if !text.isEmpty { words(text) }
                 note(tr("Cancelled · the agent has the audio"), icon: "xmark.circle")
+            case .stopped:
+                if !text.isEmpty { words(text) }
+                note(tr("Stopped · not sent to the agent"), icon: "stop.circle")
             case .failed:
                 if !text.isEmpty { words(text) }
                 note(tr("Could not transcribe. The agent got the recording."), icon: "exclamationmark.triangle")

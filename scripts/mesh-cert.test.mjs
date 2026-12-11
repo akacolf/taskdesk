@@ -103,3 +103,78 @@ test('no fallback for a chosen name, another problem, or without a public IPv4',
   assert.equal(fallback(def, def, '0', '192.0.2.10', FAILED_AUTHS), '', 'failed tries: another name does not open the port')
   assert.equal(fallback(def, def, '0', '', RATE_LIMITED), '', 'no public IPv4')
 })
+
+// #1327: a new account's first orders get passing errors from Let's Encrypt; Headscale gets past them by itself.
+const NO_ACCOUNT =
+  'Dec 11 00:42:10 vps headscale[812]: 2026-12-11T00:42:10Z ERR autocert.go:400 > error="acme: error: 400 :: POST :: ' +
+  'https://acme-v02.api.letsencrypt.org/acme/new-order :: urn:ietf:params:acme:error:accountDoesNotExist :: No account exists with the provided key"'
+const NO_AUTHZ =
+  'Dec 11 00:43:51 vps headscale[812]: 2026-12-11T00:43:51Z ERR autocert.go:400 > error="acme: error: 404 :: POST :: ' +
+  'https://acme-v02.api.letsencrypt.org/acme/authz/1/2 :: urn:ietf:params:acme:error:malformed :: No such authorization"'
+
+test('accountDoesNotExist and "No such authorization" are passing errors, not a refusal', () => {
+  assert.equal(kind(NO_ACCOUNT), 'passing')
+  assert.equal(kind(`${NO_ACCOUNT}\n${NO_AUTHZ}`), 'passing')
+  const msg = problem('192-0-2-10.sslip.io', '192.0.2.10', NO_AUTHZ)
+  assert.doesNotMatch(msg, /refused/)
+  assert.match(msg, /passing error \(No such authorization\)/)
+  assert.match(msg, /Headscale tries again by itself/)
+  assert.doesNotMatch(problem('192-0-2-10.sslip.io', '192.0.2.10', NO_ACCOUNT), /refused|443\/tcp is closed/)
+})
+
+test('a limit still wins over a passing error in the same lines', () => {
+  assert.equal(kind(`${NO_AUTHZ}\n${RATE_LIMITED}`), 'ratelimit')
+  assert.equal(kind(`${NO_ACCOUNT}\n${CLOSED_PORT}`), 'connection')
+})
+
+// le_wait with stubs: cert_ok is there after CERT_AFTER tries, acme_log prints LOG, sleep and setup_report are counted.
+function wait(env) {
+  const r = spawnSync('bash', ['-c', `set -euo pipefail; . "${LIB}"
+tries=0; slept=0; reports=0
+cert_ok() { tries=$((tries + 1)); [ "$tries" -gt "$CERT_AFTER" ]; }
+acme_log() { printf '%s\\n' "$LOG"; }
+sleep() { slept=$((slept + $1)); }
+setup_report() { reports=$((reports + 1)); printf 'REPORT %s\\n' "$*"; }
+rc=0; le_wait 192-0-2-10.sslip.io 90 "$MAX" || rc=$?
+echo "rc=$rc slept=$slept reports=$reports"`], {
+    env: { PATH: process.env.PATH, MAX: '600', ...env },
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 0, r.stderr)
+  const last = r.stdout.trim().split('\n').pop()
+  const [, rc, slept, reports] = last.match(/rc=(\d+) slept=(\d+) reports=(\d+)/).map(Number)
+  return { rc, slept, reports, out: r.stdout }
+}
+
+test('the install waits through passing errors until the certificate is there (#1327)', () => {
+  // The issue's timeline: the certificate came about 3 min 20 s after Headscale started.
+  const r = wait({ CERT_AFTER: '24', LOG: `${NO_ACCOUNT}\n${NO_AUTHZ}` })
+  assert.equal(r.rc, 0)
+  assert.ok(r.slept > 180, `waited ${r.slept}s`)
+  assert.ok(r.reports >= 1, 'the setup page hears that it waits')
+  assert.match(r.out, /REPORT info current=Waiting for the Let's Encrypt certificate for 192-0-2-10\.sslip\.io \(a passing error/)
+  assert.match(r.out, /still waiting for the Let's Encrypt certificate/)
+  assert.doesNotMatch(r.out, /stopped|refused/)
+})
+
+test('a final answer of Let\'s Encrypt ends the wait after the first minute and a half', () => {
+  for (const log of [RATE_LIMITED, CLOSED_PORT, FAILED_AUTHS, CAA]) {
+    const r = wait({ CERT_AFTER: '1000', LOG: log })
+    assert.equal(r.rc, 1)
+    assert.ok(r.slept >= 90 && r.slept < 100, `slept ${r.slept}s for ${log.slice(0, 60)}`)
+    assert.equal(r.reports, 0)
+  }
+})
+
+test('passing errors that never end stop at the overall limit', () => {
+  const r = wait({ CERT_AFTER: '1000', LOG: NO_AUTHZ, MAX: '300' })
+  assert.equal(r.rc, 1)
+  assert.ok(r.slept >= 300 && r.slept < 330, `slept ${r.slept}s`)
+  // A line every 30 s or so, not every try.
+  assert.ok(r.reports >= 5 && r.reports <= 8, `${r.reports} reports`)
+})
+
+test('a certificate that comes at once needs no wait', () => {
+  const r = wait({ CERT_AFTER: '0', LOG: '' })
+  assert.deepEqual([r.rc, r.slept, r.reports], [0, 0, 0])
+})

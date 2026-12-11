@@ -1534,6 +1534,9 @@ function RewindDialog({ task, events, start, onClose, onRestored }: {
 export function Chat(props: {
   task: Task;
   events: ChatEvent[] | undefined;
+  /** The chat's load failed and it has no events yet: the error with Try again instead of placeholders (#1322). */
+  loadError?: string;
+  onRetryLoad?: () => void;
   setupSession?: boolean;
   stream: string;
   info: GitInfo | null;
@@ -2767,7 +2770,13 @@ export function Chat(props: {
       >
         <div className="chat-body-wrap">
         <div className="chat-body">
-          {!events ? (
+          {!events && props.loadError ? (
+            <div className="chat-load-failed" role="alert">
+              <strong>{tr("The chat did not load")}</strong>
+              <span>{props.loadError}</span>
+              {props.onRetryLoad && <Button size="sm" onClick={props.onRetryLoad}>{tr("Try again")}</Button>}
+            </div>
+          ) : !events ? (
             <div className="skeleton-lines">
               <div />
               <div />

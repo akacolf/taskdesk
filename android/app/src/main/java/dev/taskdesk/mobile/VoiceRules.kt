@@ -7,7 +7,7 @@ import dev.taskdesk.mobile.api.VoiceMeta
  *  it failed, was cancelled or heard nothing (POST voice-retry; #1254). A message still on its way (no id yet) is not on
  *  the service: nothing to stop or transcribe again. */
 object VoiceRules {
-    enum class Note { TRANSCRIBING, EMPTY, CANCELLED, FAILED, TEXT }
+    enum class Note { TRANSCRIBING, EMPTY, CANCELLED, STOPPED, FAILED, TEXT }
     enum class Action { CANCEL, RETRY }
 
     data class Look(val note: Note, val action: Action?)
@@ -16,7 +16,11 @@ object VoiceRules {
         val note = when (v.state) {
             "pending" -> Note.TRANSCRIBING
             "empty" -> Note.EMPTY
-            "failed" -> if (v.error == "Cancelled") Note.CANCELLED else Note.FAILED
+            "failed" -> when (v.error) {
+                "Cancelled" -> Note.CANCELLED
+                "Stopped" -> Note.STOPPED
+                else -> Note.FAILED
+            }
             else -> Note.TEXT
         }
         val onService = !v.id.isNullOrEmpty() && v.id != "local"

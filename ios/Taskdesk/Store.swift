@@ -502,6 +502,14 @@ final class Store: ObservableObject {
 
     func task(_ id: String) -> TaskItem? { tasks.first { $0.id == id } }
 
+    /// What a view lists, as the task list shows it: my Pinned group on top (not in Archive), then the view's tasks
+    /// without the pinned ones; Active is Needs you, then Working (unless Working is its own chip). Also "Share to…".
+    func listed(_ v: Section4) -> [TaskItem] {
+        let pins = v == .archived || v == .todos ? [] : pinnedTasks
+        let rest = v == .input && me?.workingChip != true ? needsInput + working : list(v)
+        return pins + (pins.isEmpty ? rest : rest.filter { !isPinned($0) })
+    }
+
     func list(_ v: Section4) -> [TaskItem] {
         switch v {
         case .input: return needsInput

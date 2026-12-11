@@ -243,7 +243,7 @@ class Store(app: Application) : AndroidViewModel(app) {
     fun open(id: String?) {
         openTask.value = id
         // A task this phone is still starting is not on the server yet: its "seen" would be a 404 (#1106); it is
-        // marked once its create answered (newTask).
+        // marked by the next list load after its create answered (refreshNow, Unread.seeOpen).
         id?.takeIf { it !in starting }?.let { i -> tasks.value.firstOrNull { it.id == i }?.let { markSeen(it, false) } }
         if (id != null && headsUp.value?.id == id) headsUp.value = null
         events.value = id?.let { cache.events(it) }.orEmpty()
@@ -299,6 +299,8 @@ class Store(app: Application) : AndroidViewModel(app) {
             }
             loaded.value = true
             val list = tasks.value
+            // The open chat's news is seen: mark it read with every load, not only when it opened (#1106).
+            openTask.value?.let { id -> list.firstOrNull { it.id == id }?.takeIf { Unread.seeOpen(it, viewer.person ?: "", id in starting) }?.let { markSeen(it, false) } }
             openTask.value?.takeIf { it !in starting || list.any { t -> t.id == it } }?.let { id ->
                 // A task this phone just started may not be on the server yet: its 404 waits for the next poll (#1106).
                 val ev = try { api.events(id) } catch (e: ApiException) { if (NewTaskRules.notYet(e.code, id, startedAt, System.currentTimeMillis())) null else throw e }
@@ -998,10 +1000,9 @@ class Store(app: Application) : AndroidViewModel(app) {
                 api.newTask(Attachments.compose(text, paths), cwd, place, provider = provider, model = model, id = id, incognito = incognito)
                 starting.remove(id)
                 refreshNow()
-                seenStarted(id)
             } catch (e: Exception) {
                 // The answer may be what got lost: when the server knows the id, the task did start.
-                if (Api(p).taskExists(id) == true) { starting.remove(id); refreshNow(); seenStarted(id); return@launch }
+                if (Api(p).taskExists(id) == true) { starting.remove(id); refreshNow(); return@launch }
                 starting.remove(id)
                 tasks.value = tasks.value.filter { it.id != id }
                 if (openTask.value == id) open(null)
@@ -1009,11 +1010,6 @@ class Store(app: Application) : AndroidViewModel(app) {
                 notStarted.value = NotStarted(tr("The task did not start: {error}", "error" to (e.message ?: tr("no answer."))), Shared(prompt, files))
             }
         }
-    }
-
-    /** A new task whose create answered: marked read when its chat is still open (open() left it out while starting). */
-    private fun seenStarted(id: String) {
-        if (openTask.value == id) tasks.value.firstOrNull { it.id == id }?.let { markSeen(it, false) }
     }
 
     // ---- The task list's swipes and pull to refresh, the chat's own actions, voice messages in the outbox ----

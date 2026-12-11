@@ -38,6 +38,7 @@
  "Nothing heard": "Nichts gehört",
  "Could not transcribe. The agent got the recording.": "Transkription fehlgeschlagen. Der Agent hat die Aufnahme.",
  "Cancelled · the agent has the audio": "Abgebrochen · der Agent hat die Aufnahme",
+ "Stopped · not sent to the agent": "Gestoppt · nicht an den Agenten gesendet",
  "Transcribe again": "Erneut transkribieren",
  "Stops transcribing; the agent gets the recording and the task goes on": "Stoppt die Transkription; der Agent bekommt die Aufnahme und die Aufgabe geht weiter",
  "Transcribes the recording again; the agent gets the text": "Transkribiert die Aufnahme erneut; der Agent bekommt den Text",
@@ -238,5 +239,6 @@
  "Model": "Modell",
  "Could not load the models: {error}": "Die Modelle ließen sich nicht laden: {error}",
  "Connect a model": "Modell verbinden",
- "No AI model is connected yet. Connect one (a Claude account, Codex, OpenRouter or a local model), then reply to go on.": "Noch ist kein KI-Modell verbunden. Verbinde eins (ein Claude-Konto, Codex, OpenRouter oder ein lokales Modell), dann antworte, damit es weitergeht."
+ "No AI model is connected yet. Connect one (a Claude account, Codex, OpenRouter or a local model), then reply to go on.": "Noch ist kein KI-Modell verbunden. Verbinde eins (ein Claude-Konto, Codex, OpenRouter oder ein lokales Modell), dann antworte, damit es weitergeht.",
+ "The chat did not load": "Der Chat ließ sich nicht laden"
 }

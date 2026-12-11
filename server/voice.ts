@@ -23,6 +23,9 @@ const results = new Map<string, Promise<VoiceResult>>();
 const running = new Map<string, AbortController>();
 /** The error a cancelled transcription is saved with (the bubble and the agent's note tell it apart). */
 export const CANCELLED = 'Cancelled';
+/** The error of a transcription ended by the task's Stop (runner.ts `stop`): the agent gets nothing, as for any
+ *  message a stop leaves unread (#1301); Transcribe again sends it. */
+export const STOPPED = 'Stopped';
 
 const isId = (id: string) => /^[a-f0-9-]{36}$/.test(id);
 const wavPath = (id: string) => path.join(DIR, `${id}.wav`);
@@ -129,8 +132,9 @@ export function voiceResult(id: string): Promise<VoiceResult> {
     let r: VoiceResult = { state: 'failed', text: '', error: '' };
     const ctrl = new AbortController();
     running.set(id, ctrl);
+    const why = () => (ctrl.signal.reason instanceof Error && ctrl.signal.reason.message === STOPPED ? STOPPED : CANCELLED);
     // Cancel ends the wait at once, also for an engine that cannot be stopped halfway (its answer is dropped).
-    const cancelled = new Promise<never>((_, fail) => ctrl.signal.addEventListener('abort', () => fail(new Error(CANCELLED)), { once: true }));
+    const cancelled = new Promise<never>((_, fail) => ctrl.signal.addEventListener('abort', () => fail(new Error(why())), { once: true }));
     cancelled.catch(() => {});
     try {
       // A network hiccup or a busy model: try again a few times before giving up.
@@ -140,12 +144,12 @@ export function voiceResult(id: string): Promise<VoiceResult> {
           r = text ? { state: 'done', text } : { state: 'empty', text: '' };
           break;
         } catch (e) {
-          r = { state: 'failed', text: '', error: ctrl.signal.aborted ? CANCELLED : (e as Error).message.slice(0, 200) };
+          r = { state: 'failed', text: '', error: ctrl.signal.aborted ? why() : (e as Error).message.slice(0, 200) };
           if (ctrl.signal.aborted) break;
           if (attempt < 2) await Promise.race([new Promise((ok) => setTimeout(ok, 1500 * (attempt + 1))), cancelled.catch(() => {})]);
         }
       }
-      if (ctrl.signal.aborted) r = { state: 'failed', text: '', error: CANCELLED };
+      if (ctrl.signal.aborted) r = { state: 'failed', text: '', error: why() };
     } finally {
       running.delete(id);
     }
@@ -158,11 +162,12 @@ export function voiceResult(id: string): Promise<VoiceResult> {
 
 /** Cancel on a voice bubble that is still transcribing: the engine stops (whisper-server or the speech worker ends, a
  *  cloud call is aborted), the message counts as failed (the agent gets the audio's path) and the messages behind it
- *  in the task go on. False when nothing is running for this recording. */
-export function cancelVoice(id: string): boolean {
+ *  in the task go on. `STOPPED` (the task's Stop): the same, but the agent gets nothing. False when nothing is running
+ *  for this recording. */
+export function cancelVoice(id: string, why: typeof CANCELLED | typeof STOPPED = CANCELLED): boolean {
   const c = running.get(id);
   if (!c || c.signal.aborted) return false;
-  c.abort(new Error(CANCELLED));
+  c.abort(new Error(why));
   return true;
 }
 
@@ -207,6 +212,8 @@ export const joinVoice = (typed: string, said: string) => [typed.trim(), said.tr
 /** What the agent reads for a voice message. */
 export function voiceForAgent(typed: string, r: VoiceResult, id: string): string {
   if (r.state === 'done') return `${joinVoice(typed, r.text)}\n\n[Taskdesk: this came as a voice message, transcribed automatically; a word may be misheard.]`;
+  // Ended by the task's Stop: the agent reads none of it (runner.ts `send` and `resumeVoice` deliver nothing then).
+  if (r.state === 'failed' && r.error === STOPPED) return '';
   if (r.state === 'failed' && r.error === CANCELLED) return `${typed.trim() ? `${typed.trim()}\n\n` : ''}[Taskdesk: a voice message came with this, but its transcription was cancelled. The audio is ${voiceFile(id)} (16 kHz WAV).]`;
   if (r.state === 'failed') return `${typed.trim() ? `${typed.trim()}\n\n` : ''}[Taskdesk: a voice message came with this, but its transcription failed (${r.error || 'unknown error'}). The audio is ${voiceFile(id)} (16 kHz WAV).]`;
   return typed.trim();

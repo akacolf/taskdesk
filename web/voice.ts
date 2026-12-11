@@ -155,9 +155,9 @@ export function cancelableVoice<E extends { id: string; kind: string; voice?: { 
 /** A voice bubble's line and its button, on the web, the iPhone and Android alike (voicebubble.cases.json): Cancel while
  *  it transcribes, Transcribe again once it failed, was cancelled or heard nothing (#1238, #1254). A message still on its
  *  way (no id yet, `local`) is not on the service: nothing to stop or transcribe again. */
-export type VoiceBubbleNote = 'transcribing' | 'empty' | 'cancelled' | 'failed' | 'text';
+export type VoiceBubbleNote = 'transcribing' | 'empty' | 'cancelled' | 'stopped' | 'failed' | 'text';
 export function voiceBubble(v: { id: string; state: string; error?: string }): { note: VoiceBubbleNote; action: 'cancel' | 'retry' | null } {
-  const note: VoiceBubbleNote = v.state === 'pending' ? 'transcribing' : v.state === 'empty' ? 'empty' : v.state === 'failed' ? (v.error === 'Cancelled' ? 'cancelled' : 'failed') : 'text';
+  const note: VoiceBubbleNote = v.state === 'pending' ? 'transcribing' : v.state === 'empty' ? 'empty' : v.state === 'failed' ? (v.error === 'Cancelled' ? 'cancelled' : v.error === 'Stopped' ? 'stopped' : 'failed') : 'text';
   const onService = !!v.id && v.id !== 'local';
   const action = !onService ? null : note === 'transcribing' ? 'cancel' : note === 'text' ? null : 'retry';
   return { note, action };

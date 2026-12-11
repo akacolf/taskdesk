@@ -41,6 +41,11 @@ struct TaskDetailView: View {
     @State private var sending = false
     @State private var error: String?
     @State private var poll: Timer?
+    /// The app came back to the front: the chat loads at once and its poll starts again (#1322).
+    @Environment(\.scenePhase) private var phase
+    /// The chat could not load yet (no events from the server or the cache): an error with Try again instead of
+    /// endless placeholders (#1322).
+    @State private var loadError: String?
     @FocusState private var focused: Bool
     /// Files dragged over the chat (iPad): the drop target shows.
     @State private var dropTarget = false
@@ -295,7 +300,7 @@ struct TaskDetailView: View {
     private var steps: [PlanItem]? { Plan.of(events) }
 
     private var isWorking: Bool { task?.busy == true || task?.status == "working" || outbox.contains { $0.accepted } }
-    private var showSkeleton: Bool { !loaded && events.isEmpty && firstMessage == nil }
+    private var showSkeleton: Bool { !loaded && events.isEmpty && firstMessage == nil && loadError == nil }
 
     /// The task's prompt as the first message while the server's chat has no message of the person yet (a task this
     /// phone or the Mac just started): the chat shows it at once instead of after the server's first answer.
@@ -319,6 +324,9 @@ struct TaskDetailView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Color.clear.frame(height: 0).id("top")
                     if showSkeleton { ChatSkeleton().transition(.opacity) }
+                    if !loaded, events.isEmpty, firstMessage == nil, let loadError {
+                        ChatLoadFailed(message: loadError) { Task { await load() } }
+                    }
                     // Scrolled up to the oldest shown row: the next page loads by itself, and the chat stays where it was.
                     // (Where it really is on screen, not onAppear: in this plain VStack every row "appears" at once.)
                     if hiddenRows > 0 {
@@ -609,7 +617,7 @@ struct TaskDetailView: View {
         }
         #endif
         .onAppear {
-            poll = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { _ in Task { @MainActor in await load(); if loaded, let t = task, store.isUnread(t) { await store.markSeen(t, unread: false) } } }
+            startPoll()
             #if DEBUG
             // Simulator walkthroughs: `-demoDraft <text>` fills the reply box, `-demoAttach <paths>` attaches files, `-demoSend 1` sends it after 2 s, `-demoDictation recording` shows that state.
             let d = UserDefaults.standard
@@ -666,9 +674,17 @@ struct TaskDetailView: View {
             }
             #endif
         }
-        .onDisappear { poll?.invalidate() }
+        .onDisappear { poll?.invalidate(); poll = nil }
+        // Back in front (from the background or another app): the poll may have stopped or hung on the old network,
+        // so it starts again and the chat loads at once (#1322).
+        .onChange(of: phase) { _, p in
+            guard p == .active else { return }
+            startPoll()
+            Task { @MainActor in await load() }
+        }
         // The phone changed networks: load the chat at once and again while the new path forms (MeshNet.changed).
         .onReceive(NotificationCenter.default.publisher(for: MeshNet.changed)) { _ in
+            startPoll()
             Task { @MainActor in
                 for wait in [0.3, 1, 1.5, 2, 3] {
                     try? await Task.sleep(for: .seconds(wait))
@@ -1409,6 +1425,12 @@ struct TaskDetailView: View {
         }
     }
 
+    /// The chat's poll every 2.5 s; a running one is replaced, so there is never more than one (#1322).
+    private func startPoll() {
+        poll?.invalidate()
+        poll = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { _ in Task { @MainActor in await load(); if loaded, let t = task, store.isUnread(t) { await store.markSeen(t, unread: false) } } }
+    }
+
     private func load() async {
         guard let api = store.api else { return }
         do {
@@ -1425,14 +1447,18 @@ struct TaskDetailView: View {
             voiceOutbox.settle(taskId: taskId, events: list)
             ChatCache.set(taskId, list, updatedAt: task?.updatedAt)
             error = nil
+            loadError = nil
         } catch {
-            if error is DecodingError { ErrorLog.add("Chat did not decode: \(error)") }
             // A load the view itself ended (it closed) is no failure.
             if error is CancellationError { return }
             // A new task this phone just started (it opens with its own id at once) may not be on the server yet: its
             // 404 is "not there yet", not an error; the next poll reads it (#1106). Its "seen" waits for that too.
             if case APIError.http(404, _) = error, !loaded, task != nil { return }
-            self.error = error.localizedDescription
+            let message = error.localizedDescription
+            // Into the bug report's error log once per failure, not every 2.5 s while it lasts.
+            if self.error != message { ErrorLog.add(ChatLoad.logLine(taskId: taskId, loaded: loaded, error: error)) }
+            self.error = message
+            if !loaded { loadError = message }
         }
     }
 
