@@ -147,6 +147,8 @@ export const DE_UNDO: Record<string, string> = {
   'Gave Cua Driver a permission': 'Cua Driver eine Berechtigung erteilt',
   'Made a join code': 'Beitrittscode erstellt',
   'Removed a device': 'Gerät entfernt',
+  'Stopped a shared link': 'Geteilten Link gestoppt',
+  'Its link is gone; share the port again for a new link.': 'Sein Link ist weg; teile den Port erneut für einen neuen Link.',
 
   // Published pages
   'Published a page': 'Seite veröffentlicht',

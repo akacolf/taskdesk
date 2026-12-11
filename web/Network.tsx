@@ -186,15 +186,15 @@ export function NetworkPage({ flash }: { flash: (text: string) => void }) {
             sub={s.people.length ? tr("Port {port} · {people}", { port: s.port, people: s.people.join(", ") }) : tr("Port {port} · Only you", { port: s.port })}
             tip={s.link}
           >
-            <a className="btn sm" href={s.path} target="_blank" rel="noreferrer">
+            <Button size="sm" onClick={() => window.open(s.path, "_blank", "noopener,noreferrer")}>
               {tr("Open")}
-            </a>
-            <button type="button" className="btn sm ghost" onClick={() => void copyShare(s)}>
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void copyShare(s)}>
               {tr("Copy link")}
-            </button>
-            <button type="button" className="btn sm ghost" onClick={() => void stopShare(s)}>
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void stopShare(s)}>
               {tr("Stop")}
-            </button>
+            </Button>
           </SetRow>
         ))}
       </SetGroup>

@@ -171,6 +171,7 @@ export const UNDO_TABLE: Record<string, Entry> = {
   cuaGrant: { what: () => t("Gave Cua Driver a permission"), why: SECURITY },
   meshJoin: { what: () => t("Made a join code"), why: SECURITY },
   meshRemove: { what: () => t("Removed a device"), why: SECURITY },
+  deleteMeshShare: { what: () => t("Stopped a shared link"), why: () => t("Its link is gone; share the port again for a new link.") },
   // Published pages: public at once, so no Undo (Unpublish is the way back; a page unpublished needs Publish again).
   publish: { what: () => t("Published a page"), why: () => t("It was public at once; Unpublish it in its full screen.") },
   unpublish: { what: () => t("Unpublished a page"), why: () => t("Its link is gone; Publish it again for a new link.") },
