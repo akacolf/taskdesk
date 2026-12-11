@@ -5,6 +5,7 @@ import { I } from './icons.tsx';
 import { isServerMode, linkTarget } from './mode.ts';
 import { linkChoice, openLink, openLinkAs, previewLink } from './links.ts';
 import { LinkChoicePopup } from './LinkChoice.tsx';
+import { Surface } from './surface.tsx';
 import { useT, useTN } from './i18n.ts';
 
 /** Links the agent offered (newest card first), then other web links from the agent's recent messages. */
@@ -77,8 +78,7 @@ export function LinkPicker({ links, onClose }: { links: Link[]; onClose: () => v
   });
 
   return (
-    <div className="scrim" onMouseDown={onClose}>
-      <div className="dialog links-dialog" onMouseDown={(e) => e.stopPropagation()}>
+    <Surface onClose={onClose} className="links-dialog" aria-label={tr('Links')}>
         <h2>{tr('Links')}</h2>
         {links.length === 0 ? (
           <p className="muted">{tr('This task has no links yet.')}</p>
@@ -127,7 +127,6 @@ export function LinkPicker({ links, onClose }: { links: Link[]; onClose: () => v
             {tr('Close')} <kbd>esc</kbd>
           </button>
         </div>
-      </div>
-    </div>
+    </Surface>
   );
 }

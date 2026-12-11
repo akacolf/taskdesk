@@ -1448,7 +1448,7 @@ function RewindDialog({ task, events, start, onClose, onRestored }: {
 
   return (
     <div className="scrim" onMouseDown={() => !busy && onClose()}>
-      <div className="dialog rewind" role="dialog" aria-label={tr("Rewind")} onMouseDown={(e) => e.stopPropagation()}>
+      <div className="dialog rewind" role="dialog" aria-modal="true" aria-label={tr("Rewind")} onMouseDown={(e) => e.stopPropagation()}>
         <h2>{tr("Rewind")}</h2>
         {!picked ? (
           <>

@@ -228,8 +228,7 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     return false;
   });
   return (
-    <div className="scrim" onMouseDown={onClose}>
-      <div className="dialog help" onMouseDown={(e) => e.stopPropagation()}>
+    <Surface onClose={onClose} className="help" aria-label={tr('Keyboard shortcuts')}>
         <div className="help-head">
           <h2>{tr('Keyboard shortcuts')}</h2>
           <input className="help-filter" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr('Filter')} aria-label={tr('Filter the keys')} spellCheck={false} />
@@ -254,8 +253,7 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
             </tbody>
           </table>
         </div>
-      </div>
-    </div>
+    </Surface>
   );
 }
 
@@ -961,8 +959,7 @@ export function TaskModel({ task, onClose, onDone }: { task: Task; onClose: () =
   const tr = useT();
   const { models, providers } = useModels();
   return (
-    <div className="scrim" onMouseDown={onClose}>
-      <div className="dialog acct-dialog" onMouseDown={(e) => e.stopPropagation()}>
+    <Surface onClose={onClose} className="acct-dialog" aria-label={tr('Model of this task')}>
         <h2>{tr('Model of this task')}</h2>
         <p className="dialog-lede">{tr('Now: {model}.', { model: task.route && !task.provider ? (task.route.pick === 'pending' ? tr('Automatic') : tr('Automatic ({model})', { model: modelName(models, providers, { provider: 'claude', model: task.model }) })) : modelName(models, providers, { provider: task.provider ?? 'claude', model: task.model }) })} {task.incognito ? tr('An incognito task runs on Claude models only.') : tr('Another provider starts a new session with a handover of the chat.')}</p>
         <div className="acct-models static">
@@ -991,8 +988,7 @@ export function TaskModel({ task, onClose, onDone }: { task: Task; onClose: () =
           <span style={{ flex: 1 }} />
           <CloseButton onClose={onClose} />
         </div>
-      </div>
-    </div>
+    </Surface>
   );
 }
 
@@ -1054,8 +1050,7 @@ export function CommandPalette({ commands, extra, onRun, onClose }: { commands: 
 
   let lastGroup = '';
   return (
-    <div className="scrim" onMouseDown={onClose}>
-      <div className="dialog palette" onMouseDown={(e) => e.stopPropagation()}>
+    <Surface onClose={onClose} className="palette" aria-label={tr('Search commands')}>
         <input autoFocus className="pal-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr('Search commands')} spellCheck={false} />
         <div className="pick-list pal-list" ref={listRef}>
           {shown.length === 0 && <Empty center>{tr('No command matches.')}</Empty>}
@@ -1086,8 +1081,7 @@ export function CommandPalette({ commands, extra, onRun, onClose }: { commands: 
             );
           })}
         </div>
-      </div>
-    </div>
+    </Surface>
   );
 }
 
@@ -1173,8 +1167,7 @@ export function RemindDialog({ title, current, onPick, onClear, onClose, heading
   });
 
   return (
-    <div className="scrim" onMouseDown={onClose}>
-      <div className="dialog remind-dialog" onMouseDown={(e) => e.stopPropagation()}>
+    <Surface onClose={onClose} className="remind-dialog" aria-label={tr(heading ?? 'Remind me')}>
         <h2>{tr(heading ?? 'Remind me')}</h2>
         <p className="dialog-lede">
           {tr(lede ?? '“{title}” comes back to Needs you at this time.', { title })}{current ? ` ${tr('Now set for {when}.', { when: whenAt(current) })}` : ''}
@@ -1206,8 +1199,7 @@ export function RemindDialog({ title, current, onPick, onClear, onClose, heading
           <span style={{ flex: 1 }} />
           <CloseButton onClose={onClose} />
         </div>
-      </div>
-    </div>
+    </Surface>
   );
 }
 
