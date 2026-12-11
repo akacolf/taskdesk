@@ -179,6 +179,7 @@ function ChangesView({ taskId, onOpen }: { taskId: string; onOpen: (path: string
       {data.files.map((f) => {
         const d = diffs.get(f.path);
         const shut = folded.has(f.path);
+        const foldLabel = shut ? tr("Show changes in {path}", { path: f.path }) : tr("Hide changes in {path}", { path: f.path });
         return (
           <section key={f.path} className="sp-diff">
             <header>
@@ -186,6 +187,8 @@ function ChangesView({ taskId, onOpen }: { taskId: string; onOpen: (path: string
                 type="button"
                 className="sp-fold"
                 aria-expanded={!shut}
+                aria-label={foldLabel}
+                data-tip={foldLabel}
                 onClick={() => setFolded((s) => {
                   const n = new Set(s);
                   if (n.has(f.path)) n.delete(f.path);

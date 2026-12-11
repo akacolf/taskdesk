@@ -201,6 +201,8 @@ export const DE_PAGES: Record<string, string> = {
   'Open in your browser': 'In deinem Browser öffnen',
   'Open in the server browser': 'Im Server-Browser öffnen',
   'Open the file': 'Datei öffnen',
+  'Show changes in {path}': 'Änderungen in {path} anzeigen',
+  'Hide changes in {path}': 'Änderungen in {path} ausblenden',
   'Optional': 'Optional',
   'Opus and Fable': 'Opus und Fable',
   'Or sign in on the page below.': 'Oder melde dich auf der Seite unten an.',
