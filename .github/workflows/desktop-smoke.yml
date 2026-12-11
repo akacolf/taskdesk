@@ -69,7 +69,13 @@ jobs:
       - name: Display and AppImage libraries (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xauth fuse3 xdg-utils desktop-file-utils libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1 libnotify4 libxtst6 >/dev/null
-      - run: pnpm install --frozen-lockfile
+      - name: Install dependencies (macOS / Linux)
+        if: runner.os != 'Windows'
+        run: pnpm install --frozen-lockfile
+      # Scripts off on Windows: the repo's own scripts (git hooks, node-pty's chmod) are POSIX shell; Windows uses node-pty's prebuild.
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Build web UI for local server
         run: pnpm build
       - name: Run desktop smoke and auto-update check
