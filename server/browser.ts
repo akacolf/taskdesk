@@ -1315,35 +1315,23 @@ export class LiveView {
   private async snapshot() {
     if (!this.cdp || !this.session) return;
     const s = this.session;
-    // Like sendStill: pointer input waits for this capture to end so Page.captureScreenshot does not shift Chrome's
-    // input scaling mid-probe or mid-touch.
-    let captured!: () => void;
-    const own = new Promise<void>((r) => (captured = r));
-    const prev = this.stillRunning;
-    const chain = prev ? Promise.all([prev, own]).then(() => {}) : own;
-    this.stillRunning = chain;
-    try {
-      const [shot, metrics] = await Promise.all([
-        this.cdp.call<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: FRAME_QUALITY }, s),
-        this.cdp.call<{ cssVisualViewport: { clientWidth: number; clientHeight: number; scale?: number } }>('Page.getLayoutMetrics', {}, s),
-      ]);
-      this.inputK = null; // see sendStill: a screenshot can leave input scaled
-      if (this.session !== s) return;
-      // The same units as the screencast: screen pixels of the view (a zoomed-out page shows more CSS pixels).
-      const sc = metrics.cssVisualViewport.scale && metrics.cssVisualViewport.scale > 0 ? metrics.cssVisualViewport.scale : 1;
-      this.scale = sc;
-      this.cssW = metrics.cssVisualViewport.clientWidth;
-      const f: Frame = { t: 'frame', data: shot.data, w: Math.round(metrics.cssVisualViewport.clientWidth * sc), h: Math.round(metrics.cssVisualViewport.clientHeight * sc) };
-      this.metaW = f.w;
-      this.cssForW = f.w;
-      if (!this.lastFrame) this.motionData = f.data;
-      this.lastFrame ??= f;
-      this.broadcast(f, true);
-      this.scheduleStill();
-    } finally {
-      captured();
-      if (this.stillRunning === chain) this.stillRunning = prev;
-    }
+    const [shot, metrics] = await Promise.all([
+      this.cdp.call<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: FRAME_QUALITY }, s),
+      this.cdp.call<{ cssVisualViewport: { clientWidth: number; clientHeight: number; scale?: number } }>('Page.getLayoutMetrics', {}, s),
+    ]);
+    this.inputK = null; // see sendStill: a screenshot can leave input scaled
+    if (this.session !== s) return;
+    // The same units as the screencast: screen pixels of the view (a zoomed-out page shows more CSS pixels).
+    const sc = metrics.cssVisualViewport.scale && metrics.cssVisualViewport.scale > 0 ? metrics.cssVisualViewport.scale : 1;
+    this.scale = sc;
+    this.cssW = metrics.cssVisualViewport.clientWidth;
+    const f: Frame = { t: 'frame', data: shot.data, w: Math.round(metrics.cssVisualViewport.clientWidth * sc), h: Math.round(metrics.cssVisualViewport.clientHeight * sc) };
+    this.metaW = f.w;
+    this.cssForW = f.w;
+    if (!this.lastFrame) this.motionData = f.data;
+    this.lastFrame ??= f;
+    this.broadcast(f, true);
+    this.scheduleStill();
   }
 
   private broadcast(msg: object, droppable = false) {
@@ -1476,10 +1464,7 @@ export class LiveView {
     this.held = null;
     // Taps and clicks wait for this capture to end (input): measured before and sent after it, a tap landed scaled.
     let captured!: () => void;
-    const own = new Promise<void>((r) => (captured = r));
-    const prev = this.stillRunning;
-    const chain = prev ? Promise.all([prev, own]).then(() => {}) : own;
-    this.stillRunning = chain;
+    this.stillRunning = new Promise<void>((r) => (captured = r));
     try {
       const m = await this.cdp.call<{ cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number } }>('Page.getLayoutMetrics', {}, s, INPUT_MS);
       const vv = m.cssVisualViewport;
@@ -1496,8 +1481,8 @@ export class LiveView {
     } finally {
       // A screenshot changes Chrome's emulation for a moment and can leave input scaled: measure again (inputFactor).
       this.inputK = null;
+      this.stillRunning = null;
       captured();
-      if (this.stillRunning === chain) this.stillRunning = prev;
       setTimeout(() => this.settleStill(s), STILL_SETTLE_MS).unref();
     }
   }
@@ -1846,6 +1831,8 @@ export class LiveView {
       }
       this.casting = false;
       this.lastFrame = null;
+      this.touchActive = false;
+      this.touchK = null;
     } else if (hadFit) {
       await this.applyFit();
     }
@@ -1992,7 +1979,7 @@ export class LiveView {
           ? await this.inputFactor(s, css(firstPoint?.x), css(firstPoint?.y), m.t === 'touch')
           : 1;
     if (m?.t === 'touch') {
-      if (m.type === 'touchStart') {
+      if (m.type === 'touchStart' && Array.isArray(m.points) && m.points.length > 0) {
         this.touchActive = true;
         this.touchK = k;
       } else if (m.type === 'touchEnd' || m.type === 'touchCancel') {

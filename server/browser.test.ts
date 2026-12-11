@@ -796,3 +796,33 @@ test('live view touch drag: a screenshot clearing inputK mid-drag does not re-pr
   assert.equal(view.touchActive, false);
   assert.equal(view.touchK, null);
 });
+
+test('live view snapshot: a pending initial snapshot does not block pointer input', async () => {
+  const view = new LiveView('default', () => null) as any;
+  const clicks: string[] = [];
+  let releaseShot!: () => void;
+  view.client = { closed: false };
+  view.session = 's1';
+  view.cssW = 800;
+  view.metaW = 800;
+  view.cssForW = 800;
+  view.cdp = {
+    call: async (method: string, params: any) => {
+      if (method === 'Page.captureScreenshot') {
+        await new Promise<void>((r) => (releaseShot = r));
+        return { data: '' };
+      }
+      if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 800, clientHeight: 600, scale: 1 } };
+      if (method === 'Input.dispatchMouseEvent') clicks.push(params.type);
+      return {};
+    },
+  };
+  const v = { ws: { readyState: WebSocket.OPEN, send: () => {} }, fit: null, picW: 800 };
+  view.viewers.add(v);
+
+  const snap = view.snapshot();
+  await view.input(v, { t: 'mouse', type: 'mousePressed', x: 60, y: 40 });
+  assert.deepEqual(clicks, ['mousePressed'], 'click reached the page while snapshot() was still pending');
+  releaseShot();
+  await snap;
+});
