@@ -77,6 +77,7 @@ fun ServerPage(api: Api, pairing: Pairing, me: Me?, offline: Boolean, onDisconne
     var state by remember { mutableStateOf<ServerState?>(null) }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<Note?>(null) }
+    var updateBefore by remember { mutableStateOf<ServerUpdate?>(null) }
     var disconnecting by remember { mutableStateOf(false) }
     var channelOpen by remember { mutableStateOf(false) }
 
@@ -84,11 +85,30 @@ fun ServerPage(api: Api, pairing: Pairing, me: Me?, offline: Boolean, onDisconne
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     suspend fun load() { state = loadServer(api, appBuild(context), appVersionName(context)) }
     LaunchedEffect(Unit) { load() }
-    // Follow an update while it runs.
-    val running = state?.update?.let { it.pending == true || it.state == "updating" || it.state == "waiting" } == true
+    // Follow an Update now check closely (every 2 s) until the server reports up to date, installed or failed.
+    LaunchedEffect(updateBefore) {
+        val before = updateBefore ?: return@LaunchedEffect
+        val started = System.currentTimeMillis()
+        while (updateBefore != null && System.currentTimeMillis() - started < 10 * 60_000L) {
+            delay(2000)
+            val u = runCatching { api.serverUpdate() }.getOrNull()
+            if (u != null) state = (state ?: ServerState()).copy(update = u.copy(version = u.version ?: state?.update?.version))
+            val o = ServerInfo.updateOutcome(u, before)
+            note = Note(o.ok, o.text)
+            if (o.done) {
+                updateBefore = null
+                load()
+                break
+            }
+        }
+        if (updateBefore === before) updateBefore = null
+    }
+    // Follow an update started elsewhere while it runs.
+    val running = updateBefore == null && state?.update?.let { it.pending == true || it.state == "updating" || it.state == "waiting" } == true
     LaunchedEffect(running) { while (running) { delay(5000); load() } }
 
     fun ask(body: Map<String, Any?>, done: String) = scope.launch {
+        updateBefore = null
         busy = true
         runCatching { api.askServerUpdate(body) }
             .onSuccess { u -> state = (state ?: ServerState()).copy(update = u.copy(version = u.version ?: state?.update?.version)); note = Note(true, done) }
@@ -96,6 +116,19 @@ fun ServerPage(api: Api, pairing: Pairing, me: Me?, offline: Boolean, onDisconne
         busy = false
         delay(1500)
         load()
+    }
+
+    fun updateNow() = scope.launch {
+        busy = true
+        runCatching { api.askServerUpdate(mapOf("now" to true)) }
+            .onSuccess { u ->
+                state = (state ?: ServerState()).copy(update = u.copy(version = u.version ?: state?.update?.version))
+                val o = ServerInfo.updateOutcome(u, u)
+                note = Note(o.ok, o.text)
+                if (!o.done) updateBefore = u
+            }
+            .onFailure { note = Note(false, it.message ?: tr("Did not work")) }
+        busy = false
     }
 
     val s = state
@@ -150,9 +183,9 @@ fun ServerPage(api: Api, pairing: Pairing, me: Me?, offline: Boolean, onDisconne
             if (u.installed) item {
                 SettingsRow(
                     if (u.state == "waiting") tr("Update now, tasks resume") else tr("Update now"),
-                    value = if (busy) "…" else null, chevron = false,
-                    enabled = !busy && !offline && u.pending != true && u.state != "updating",
-                ) { ask(mapOf("now" to true), tr("Update started. Working tasks resume after the restart.")) }
+                    value = if (busy || updateBefore != null) "…" else null, chevron = false,
+                    enabled = !busy && !offline && updateBefore == null && u.pending != true && u.state != "updating",
+                ) { updateNow() }
             }
             if (u.admin == true && u.installed) {
                 item {

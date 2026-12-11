@@ -4,7 +4,16 @@ import XCTest
 /// The Server page's words: every case of web/serverinfo.cases.json, the same cases web/serverinfo.test.ts and the
 /// Android app's ServerInfoTest run.
 final class ServerInfoTests: XCTestCase {
-    struct Facts: Decodable { var installed: Bool?; var state: String?; var pending: Bool?; var auto: Bool? }
+    struct Facts: Decodable {
+        var installed: Bool?
+        var running: String?
+        var state: String?
+        var message: String?
+        var checkedAt: Double?
+        var updatedAt: Double?
+        var pending: Bool?
+        var auto: Bool?
+    }
     struct Behind: Decodable { var commits: Int?; var stale: Bool? }
     struct Cases: Decodable {
         var update: [Update]
@@ -13,6 +22,7 @@ final class ServerInfoTests: XCTestCase {
         var connection: [Connection]
         var appVersion: [AppVersion]
         var serverVersion: [ServerVersion]
+        var outcome: [Outcome]
         struct AppVersion: Decodable { struct In: Decodable { var version: String?; var build: String? }; var name: String; var `in`: In; var out: String? }
         struct ServerVersion: Decodable { struct In: Decodable { var version: String?; var commit: String? }; var name: String; var `in`: In; var out: String? }
         struct Update: Decodable { var name: String; var `in`: Facts?; var out: ServerInfo.Label? }
@@ -22,6 +32,10 @@ final class ServerInfoTests: XCTestCase {
             var name: String; var `in`: In; var out: String
         }
         struct Connection: Decodable { var name: String; var `in`: Bool; var out: String }
+        struct Outcome: Decodable {
+            struct In: Decodable { var before: Facts?; var current: Facts? }
+            var name: String; var `in`: In; var out: ServerInfo.UpdateOutcome
+        }
     }
 
     private func cases() throws -> Cases {
@@ -30,7 +44,18 @@ final class ServerInfoTests: XCTestCase {
     }
 
     private func update(_ f: Facts?) -> ServerUpdate? {
-        f.map { ServerUpdate(installed: $0.installed ?? false, auto: $0.auto, state: $0.state, pending: $0.pending) }
+        f.map {
+            ServerUpdate(
+                installed: $0.installed ?? false,
+                running: $0.running,
+                auto: $0.auto,
+                state: $0.state,
+                message: $0.message,
+                checkedAt: $0.checkedAt,
+                updatedAt: $0.updatedAt,
+                pending: $0.pending
+            )
+        }
     }
 
     func testUpdateCases() throws {
@@ -56,5 +81,13 @@ final class ServerInfoTests: XCTestCase {
         let all = try cases()
         for c in all.appVersion { XCTAssertEqual(ServerInfo.appVersion(c.in.version, build: c.in.build), c.out, c.name) }
         for c in all.serverVersion { XCTAssertEqual(ServerInfo.serverVersion(c.in.version, commit: c.in.commit), c.out, c.name) }
+    }
+
+    func testOutcomeCases() throws {
+        let all = try cases().outcome
+        XCTAssertGreaterThanOrEqual(all.count, 10)
+        for c in all {
+            XCTAssertEqual(ServerInfo.updateOutcome(current: update(c.in.current), before: update(c.in.before)), c.out, c.name)
+        }
     }
 }

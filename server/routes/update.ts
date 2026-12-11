@@ -153,6 +153,8 @@ export function register(router: Router) {
       });
     }
     requestUpdate(r);
-    return json(res, 200, { ...serverUpdate(), admin });
+    // Return the pre-request snapshot with `pending: true` so clients (web's serverBefore, phone apps' updateOutcome)
+    // always compare against the server's state before this run, even if systemd picks up `now` before this responds.
+    return json(res, 200, { ...s, pending: true, admin });
   });
 }

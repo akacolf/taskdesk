@@ -11,6 +11,9 @@ object ServerInfo {
     /** `tone`: ok | now | warn. */
     data class Label(val text: String, val tone: String)
 
+    /** What the Server page shows after tapping "Update now", following the server's check to its end. */
+    data class UpdateOutcome(val text: String, val ok: Boolean, val done: Boolean)
+
     /** The update state as a badge, in the app's language. */
     fun updateLabel(s: ServerUpdate?): Label? = updateLabelEn(s)?.let { it.copy(text = tr(it.text)) }
 
@@ -73,4 +76,40 @@ object ServerInfo {
         Triple("beta", "Beta", tr("Tested builds a few days before stable")),
         Triple("edge", "Edge", tr("Every change as it is merged, for the people who build Taskdesk")),
     )
+
+    /**
+     * The note on the Server page after tapping "Update now" (web/serverinfo.ts `updateOutcome`): follows
+     * `GET /api/server-update` against `before` (the pre-request snapshot returned by `POST /api/server-update`)
+     * so an already-current server says "Already up to date" instead of "Update started".
+     */
+    fun updateOutcome(current: ServerUpdate?, before: ServerUpdate?): UpdateOutcome {
+        if (current == null) return UpdateOutcome(tr("Update started. Working tasks resume after the restart."), ok = true, done = false)
+        val waitingBefore = before?.state == "waiting"
+        if (current.pending == true) {
+            return UpdateOutcome(
+                if (waitingBefore) tr("Update started. Working tasks resume after the restart.") else tr("Checking for updates…"),
+                ok = true, done = false,
+            )
+        }
+        fun fresh(t: Double?, was: Double?): Boolean = t != null && t > (was ?: 0.0)
+        if (!before?.running.isNullOrEmpty() && !current.running.isNullOrEmpty() && current.running != before?.running && (current.state == "updated" || current.state == "current")) {
+            return UpdateOutcome(tr("The new version is installed"), ok = true, done = true)
+        }
+        if (current.state == "updating" || current.state == "waiting") {
+            return UpdateOutcome(tr("Update started. Working tasks resume after the restart."), ok = true, done = false)
+        }
+        if (current.state == "failed" && fresh(current.checkedAt, before?.checkedAt)) {
+            return UpdateOutcome(current.message?.takeIf { it.isNotEmpty() } ?: tr("Last update failed"), ok = false, done = true)
+        }
+        if (current.state == "updated" && fresh(current.updatedAt, before?.updatedAt)) {
+            return UpdateOutcome(tr("The new version is installed"), ok = true, done = true)
+        }
+        if ((current.state == "current" || current.state == "updated") && fresh(current.checkedAt, before?.checkedAt)) {
+            return UpdateOutcome(tr("Already up to date"), ok = true, done = true)
+        }
+        return UpdateOutcome(
+            if (waitingBefore) tr("Update started. Working tasks resume after the restart.") else tr("Checking for updates…"),
+            ok = true, done = false,
+        )
+    }
 }

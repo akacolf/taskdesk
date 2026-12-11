@@ -42,5 +42,111 @@
     { "name": "an older server without the version", "in": { "version": null, "commit": "abcdef123456" }, "out": "abcdef1" },
     { "name": "no commit", "in": { "version": "0.3.3", "commit": null }, "out": "0.3.3" },
     { "name": "nothing", "in": { "version": null, "commit": null }, "out": null }
+  ],
+  "outcome": [
+    {
+      "name": "pending after ask checks first",
+      "in": {
+        "before": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 1000, "pending": true },
+        "current": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 1000, "pending": true }
+      },
+      "out": { "text": "Checking for updates…", "ok": true, "done": false }
+    },
+    {
+      "name": "now consumed but checkedAt not updated yet keeps checking",
+      "in": {
+        "before": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 1000, "pending": true },
+        "current": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 1000 }
+      },
+      "out": { "text": "Checking for updates…", "ok": true, "done": false }
+    },
+    {
+      "name": "checked and still current says already up to date",
+      "in": {
+        "before": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 1000, "updatedAt": 500, "pending": true },
+        "current": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 2000, "updatedAt": 500 }
+      },
+      "out": { "text": "Already up to date", "ok": true, "done": true }
+    },
+    {
+      "name": "was previously updated and check finds nothing newer",
+      "in": {
+        "before": { "installed": true, "running": "aaaaaaa", "state": "updated", "checkedAt": 1000, "updatedAt": 1000, "pending": true },
+        "current": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 2000, "updatedAt": 1000 }
+      },
+      "out": { "text": "Already up to date", "ok": true, "done": true }
+    },
+    {
+      "name": "first check ever with no prior checkedAt",
+      "in": {
+        "before": { "installed": true, "pending": true },
+        "current": { "installed": true, "state": "current", "checkedAt": 2000 }
+      },
+      "out": { "text": "Already up to date", "ok": true, "done": true }
+    },
+    {
+      "name": "updating reports update started",
+      "in": {
+        "before": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 1000, "pending": true },
+        "current": { "installed": true, "running": "aaaaaaa", "state": "updating", "checkedAt": 2000 }
+      },
+      "out": { "text": "Update started. Working tasks resume after the restart.", "ok": true, "done": false }
+    },
+    {
+      "name": "waiting update starts at once",
+      "in": {
+        "before": { "installed": true, "running": "aaaaaaa", "state": "waiting", "checkedAt": 1000, "pending": true },
+        "current": { "installed": true, "running": "aaaaaaa", "state": "waiting", "checkedAt": 1000, "pending": true }
+      },
+      "out": { "text": "Update started. Working tasks resume after the restart.", "ok": true, "done": false }
+    },
+    {
+      "name": "unreachable during restart stays in progress",
+      "in": {
+        "before": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 1000, "pending": true },
+        "current": null
+      },
+      "out": { "text": "Update started. Working tasks resume after the restart.", "ok": true, "done": false }
+    },
+    {
+      "name": "updated by updatedAt",
+      "in": {
+        "before": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 1000, "updatedAt": 500, "pending": true },
+        "current": { "installed": true, "running": "aaaaaaa", "state": "updated", "checkedAt": 3000, "updatedAt": 3000 }
+      },
+      "out": { "text": "The new version is installed", "ok": true, "done": true }
+    },
+    {
+      "name": "updated by new commit even after next timer wrote current",
+      "in": {
+        "before": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 1000, "updatedAt": 500, "pending": true },
+        "current": { "installed": true, "running": "bbbbbbb", "state": "current", "checkedAt": 4000, "updatedAt": 3000 }
+      },
+      "out": { "text": "The new version is installed", "ok": true, "done": true }
+    },
+    {
+      "name": "old failure ignored while still checking",
+      "in": {
+        "before": { "installed": true, "running": "aaaaaaa", "state": "failed", "checkedAt": 1000, "message": "old error", "pending": true },
+        "current": { "installed": true, "running": "aaaaaaa", "state": "failed", "checkedAt": 1000, "message": "old error" }
+      },
+      "out": { "text": "Checking for updates…", "ok": true, "done": false }
+    },
+    {
+      "name": "new failure reports its message",
+      "in": {
+        "before": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 1000, "pending": true },
+        "current": { "installed": true, "running": "aaaaaaa", "state": "failed", "checkedAt": 2000, "message": "Could not fetch" }
+      },
+      "out": { "text": "Could not fetch", "ok": false, "done": true }
+    },
+    {
+      "name": "new failure without message falls back",
+      "in": {
+        "before": { "installed": true, "running": "aaaaaaa", "state": "current", "checkedAt": 1000, "pending": true },
+        "current": { "installed": true, "running": "aaaaaaa", "state": "failed", "checkedAt": 2000 }
+      },
+      "out": { "text": "Last update failed", "ok": false, "done": true }
+    }
   ]
 }

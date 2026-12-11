@@ -73,6 +73,7 @@ enum TrackSource {
 /// ServerInfoTests here and Android's ServerInfoTest. Change them together.
 enum ServerInfo {
     struct Label: Equatable, Decodable { var text: String; var tone: String } // tone: ok | now | warn
+    struct UpdateOutcome: Equatable, Decodable { var text: String; var ok: Bool; var done: Bool }
 
     static func updateLabel(_ s: ServerUpdate?) -> Label? {
         guard let s else { return nil }
@@ -139,4 +140,45 @@ enum ServerInfo {
         ("beta", "Beta", tr("Tested builds a few days before stable")), // i18n-ignore
         ("edge", "Edge", tr("Every change as it is merged, for the people who build Taskdesk")), // i18n-ignore
     ] }
+
+    /// The note on the Server page after tapping "Update now" (web/serverinfo.ts `updateOutcome`): follows
+    /// `GET /api/server-update` against `before` (the pre-request snapshot returned by `POST /api/server-update`)
+    /// so an already-current server says "Already up to date" instead of "Update started".
+    static func updateOutcome(current: ServerUpdate?, before: ServerUpdate?) -> UpdateOutcome {
+        guard let current else {
+            return UpdateOutcome(text: tr("Update started. Working tasks resume after the restart."), ok: true, done: false)
+        }
+        let waitingBefore = before?.state == "waiting"
+        if current.pending == true {
+            return UpdateOutcome(
+                text: waitingBefore ? tr("Update started. Working tasks resume after the restart.") : tr("Checking for updates…"),
+                ok: true, done: false
+            )
+        }
+        func fresh(_ t: Double?, _ was: Double?) -> Bool {
+            guard let t else { return false }
+            return t > (was ?? 0)
+        }
+        if let br = before?.running, !br.isEmpty, let cr = current.running, !cr.isEmpty, cr != br,
+           current.state == "updated" || current.state == "current" {
+            return UpdateOutcome(text: tr("The new version is installed"), ok: true, done: true)
+        }
+        if current.state == "updating" || current.state == "waiting" {
+            return UpdateOutcome(text: tr("Update started. Working tasks resume after the restart."), ok: true, done: false)
+        }
+        if current.state == "failed", fresh(current.checkedAt, before?.checkedAt) {
+            let msg = current.message.flatMap { $0.isEmpty ? nil : $0 } ?? tr("Last update failed")
+            return UpdateOutcome(text: msg, ok: false, done: true)
+        }
+        if current.state == "updated", fresh(current.updatedAt, before?.updatedAt) {
+            return UpdateOutcome(text: tr("The new version is installed"), ok: true, done: true)
+        }
+        if (current.state == "current" || current.state == "updated"), fresh(current.checkedAt, before?.checkedAt) {
+            return UpdateOutcome(text: tr("Already up to date"), ok: true, done: true)
+        }
+        return UpdateOutcome(
+            text: waitingBefore ? tr("Update started. Working tasks resume after the restart.") : tr("Checking for updates…"),
+            ok: true, done: false
+        )
+    }
 }

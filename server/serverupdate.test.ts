@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-srvupdate-'));
+process.env.TASKDESK_MODE = 'server';
 process.env.TASKDESK_DATA = path.join(dir, 'data');
 process.env.TASKDESK_UPDATE_STATUS = path.join(dir, 'status.json');
 process.env.HOME = dir;
@@ -85,4 +86,42 @@ test('computer channel: read and written as one word, trunk reads edge, none wit
   assert.equal(computerChannel(file), 'beta');
   fs.writeFileSync(file, 'nightly\n');
   assert.equal(computerChannel(file), undefined);
+});
+
+test('POST /api/server-update: returns pre-request snapshot with pending: true', async () => {
+  const { Readable } = await import('node:stream');
+  const { Router } = await import('./routes/router.ts');
+  const { register } = await import('./routes/update.ts');
+  fs.writeFileSync(
+    process.env.TASKDESK_UPDATE_STATUS!,
+    JSON.stringify({ running: 'abc1234def56', channel: 'beta', auto: true, state: 'current', checkedAt: 1_800_000_000, updatedAt: 1_799_000_000 }),
+  );
+  const router = new Router();
+  register(router);
+  let status = 0;
+  let body = '';
+  const req = Object.assign(Readable.from([JSON.stringify({ now: true })]), {
+    method: 'POST',
+    url: '/api/server-update',
+    headers: { 'content-type': 'application/json' },
+  }) as never;
+  const res = {
+    writeHead(code: number) {
+      status = code;
+    },
+    end(chunk?: string) {
+      if (chunk) body += chunk;
+    },
+  } as never;
+  const ctx = { person: 'alice', actor: { kind: 'person' as const } } as never;
+  await router.handle(ctx, req, res, new URL('http://localhost/api/server-update'));
+  assert.equal(status, 200);
+  const out = JSON.parse(body);
+  assert.equal(out.installed, true);
+  assert.equal(out.pending, true);
+  assert.equal(out.state, 'current');
+  assert.equal(out.running, 'abc1234def56');
+  assert.equal(out.checkedAt, 1_800_000_000_000);
+  assert.equal(out.updatedAt, 1_799_000_000_000);
+  assert.equal(fs.readFileSync(path.join(process.env.TASKDESK_DATA!, 'update', 'now'), 'utf8'), 'now\n');
 });

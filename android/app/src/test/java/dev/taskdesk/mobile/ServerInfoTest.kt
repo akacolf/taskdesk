@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -25,7 +26,11 @@ class ServerInfoTest {
     private fun update(e: JsonElement?): ServerUpdate? = obj(e)?.let {
         ServerUpdate(
             installed = it["installed"]?.jsonPrimitive?.booleanOrNull ?: false,
+            running = str(it["running"]),
             state = str(it["state"]),
+            message = str(it["message"]),
+            checkedAt = it["checkedAt"]?.jsonPrimitive?.doubleOrNull,
+            updatedAt = it["updatedAt"]?.jsonPrimitive?.doubleOrNull,
             pending = it["pending"]?.jsonPrimitive?.booleanOrNull,
             auto = it["auto"]?.jsonPrimitive?.booleanOrNull,
         )
@@ -82,6 +87,19 @@ class ServerInfoTest {
             val o = c.jsonObject
             val i = o["in"]!!.jsonObject
             assertEquals(str(o["name"]), str(o["out"]), ServerInfo.serverVersion(str(i["version"]), str(i["commit"])))
+        }
+    }
+
+    @Test
+    fun outcomeCases() {
+        val list = cases["outcome"]!!.jsonArray
+        assertTrue(list.size >= 10)
+        for (c in list) {
+            val o = c.jsonObject
+            val i = o["in"]!!.jsonObject
+            val w = o["out"]!!.jsonObject
+            val want = ServerInfo.UpdateOutcome(str(w["text"])!!, w["ok"]!!.jsonPrimitive.booleanOrNull!!, w["done"]!!.jsonPrimitive.booleanOrNull!!)
+            assertEquals(str(o["name"]), want, ServerInfo.updateOutcome(update(i["current"]), update(i["before"])))
         }
     }
 }

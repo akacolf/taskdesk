@@ -3,8 +3,19 @@
 // web/serverinfo.test.ts, ios/TaskdeskTests/ServerInfoTests.swift and Android's ServerInfoTest): change them together.
 
 /** What the phone and the web know of a server's updates (GET /api/server-update, the fields the words need). */
-export type UpdateFacts = { installed?: boolean; state?: string; pending?: boolean; auto?: boolean };
+export type UpdateFacts = {
+  installed?: boolean;
+  state?: string;
+  pending?: boolean;
+  auto?: boolean;
+  running?: string;
+  checkedAt?: number;
+  updatedAt?: number;
+  message?: string;
+};
 export type Tone = "ok" | "now" | "warn";
+/** What the phone's Server page shows after the person taps "Update now", following the server's check to its end. */
+export type UpdateOutcome = { text: string; ok: boolean; done: boolean };
 import { t as tr } from "./i18n.ts";
 
 /** The update state as a badge: "Up to date", "Updating…", "New version waits", "Last update failed", … */
@@ -68,4 +79,42 @@ export function serverVersionLabel(version: string | null | undefined, commit: s
 /** How the app reaches the server: its own node on the Taskdesk network, or Tailscale. */
 export function connectionWord(mesh: boolean): string {
   return mesh ? tr("Taskdesk network") : "Tailscale";
+}
+
+/**
+ * The note on the phone's Server page after tapping "Update now": follows `GET /api/server-update` against `before`
+ * (the pre-request snapshot returned by `POST /api/server-update`) so an already-current server says "Already up to
+ * date" instead of "Update started" (same clock-safe rule as `serverFeed` in web/updateprogress.ts).
+ */
+export function updateOutcome(current: UpdateFacts | null | undefined, before: UpdateFacts | null | undefined): UpdateOutcome {
+  if (!current) return { text: tr("Update started. Working tasks resume after the restart."), ok: true, done: false };
+  const waitingBefore = before?.state === "waiting";
+  if (current.pending) {
+    return {
+      text: waitingBefore ? tr("Update started. Working tasks resume after the restart.") : tr("Checking for updates…"),
+      ok: true,
+      done: false,
+    };
+  }
+  const fresh = (t: number | undefined, was: number | undefined) => !!t && t > (was ?? 0);
+  if (before?.running && current.running && current.running !== before.running && (current.state === "updated" || current.state === "current")) {
+    return { text: tr("The new version is installed"), ok: true, done: true };
+  }
+  if (current.state === "updating" || current.state === "waiting") {
+    return { text: tr("Update started. Working tasks resume after the restart."), ok: true, done: false };
+  }
+  if (current.state === "failed" && fresh(current.checkedAt, before?.checkedAt)) {
+    return { text: current.message || tr("Last update failed"), ok: false, done: true };
+  }
+  if (current.state === "updated" && fresh(current.updatedAt, before?.updatedAt)) {
+    return { text: tr("The new version is installed"), ok: true, done: true };
+  }
+  if ((current.state === "current" || current.state === "updated") && fresh(current.checkedAt, before?.checkedAt)) {
+    return { text: tr("Already up to date"), ok: true, done: true };
+  }
+  return {
+    text: waitingBefore ? tr("Update started. Working tasks resume after the restart.") : tr("Checking for updates…"),
+    ok: true,
+    done: false,
+  };
 }

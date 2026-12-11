@@ -13,6 +13,7 @@ struct ServerView: View {
     @Environment(\.openURL) private var openURL
     @State private var busy = false
     @State private var note: (ok: Bool, text: String)?
+    @State private var updateBefore: ServerUpdate?
     @State private var confirmDisconnect = false
     private let timer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
 
@@ -73,10 +74,28 @@ struct ServerView: View {
             Text(Host.isServer ? tr("Your tasks stay on the server. Connect this {device} again, or to another server, any time.", ["device": Device.name]) : tr("Your tasks stay in Taskdesk. Connect this {device} again, or to another server, any time.", ["device": Device.name]))
         }
         .task { await load() }
+        .task(id: updateBefore) {
+            guard let before = updateBefore, let api = store.api else { return }
+            let started = Date()
+            while !Task.isCancelled, updateBefore != nil, Date().timeIntervalSince(started) < 600 {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if Task.isCancelled { break }
+                let u = try? await api.serverUpdate()
+                if let u { update = u }
+                let o = ServerInfo.updateOutcome(current: u, before: before)
+                note = (o.ok, o.text)
+                if o.done {
+                    updateBefore = nil
+                    await load()
+                    break
+                }
+            }
+            if updateBefore == before { updateBefore = nil }
+        }
         .refreshable { await load() }
         .onReceive(timer) { _ in
-            // Follow an update while it runs; otherwise the page shows what it loaded.
-            if update?.pending == true || update?.state == "updating" || update?.state == "waiting" { Task { await load() } }
+            // Follow an update started elsewhere while it runs; otherwise the page shows what it loaded.
+            if updateBefore == nil, update?.pending == true || update?.state == "updating" || update?.state == "waiting" { Task { await load() } }
         }
     }
 
@@ -98,15 +117,15 @@ struct ServerView: View {
             }
             if u.installed {
                 Button {
-                    Task { await ask(["now": true], done: tr("Update started. Working tasks resume after the restart.")) }
+                    Task { await updateNow() }
                 } label: {
                     HStack {
                         Text(u.state == "waiting" ? tr("Update now, tasks resume") : tr("Update now"))
                         Spacer()
-                        if busy { ProgressView() }
+                        if busy || updateBefore != nil { ProgressView() }
                     }
                 }
-                .disabled(busy || store.offline || u.pending == true || u.state == "updating")
+                .disabled(busy || store.offline || updateBefore != nil || u.pending == true || u.state == "updating")
             }
             if u.admin == true, u.installed {
                 Toggle(tr("Update automatically"), isOn: Binding(get: { u.auto != false }, set: { on in
@@ -168,6 +187,7 @@ struct ServerView: View {
 
     private func ask(_ body: [String: Any], done: String) async {
         guard let api = store.api else { return }
+        updateBefore = nil
         busy = true
         defer { busy = false }
         do {
@@ -176,6 +196,21 @@ struct ServerView: View {
             // The answer has no version: keep the one we have, and read it all again once the request is picked up.
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             await load()
+        } catch {
+            note = (false, error.localizedDescription)
+        }
+    }
+
+    private func updateNow() async {
+        guard let api = store.api else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let u = try await api.askServerUpdate(["now": true])
+            update = u
+            let o = ServerInfo.updateOutcome(current: u, before: u)
+            note = (o.ok, o.text)
+            if !o.done { updateBefore = u }
         } catch {
             note = (false, error.localizedDescription)
         }
