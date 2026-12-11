@@ -218,15 +218,15 @@ func Pipe(ctx context.Context, cfg Config, r io.Reader, w io.Writer) error {
 		<-ctx.Done()
 		_ = remote.Close()
 	}()
-	done := make(chan struct{})
 	go func() {
-		defer close(done)
 		_, _ = io.Copy(remote, r)
 		closeWrite(remote)
 	}()
 	_, err = io.Copy(w, remote)
 	_ = remote.Close()
-	<-done
+	if ctx.Err() != nil {
+		return nil
+	}
 	return err
 }
 

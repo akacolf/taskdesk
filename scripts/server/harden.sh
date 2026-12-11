@@ -145,7 +145,7 @@ if [ "$MODE" = undo ]; then
 fi
 
 if [ "$MODE" = lockdown ]; then
-  if mesh_network && [ -z "$(tailscale_ip4 || true)" ]; then
+  if mesh_network; then
     step "Lockdown: SSH only over the Taskdesk network"
     mip="$(mesh_node_ip4 || true)"
     [ -n "$mip" ] || die "the Taskdesk network node is not up: run sudo scripts/server/mesh.sh first"

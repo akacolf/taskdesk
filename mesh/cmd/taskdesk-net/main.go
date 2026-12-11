@@ -143,6 +143,10 @@ func runNC(args []string) {
 	hostname := fs.String("hostname", "", "this device's name on the mesh")
 	verbose := fs.Bool("v", false, "log the node's own messages to stderr")
 	_ = fs.Parse(args)
+	if open := listensOutside(); len(open) > 0 {
+		fmt.Fprintf(os.Stderr, "taskdesk-net: built without the tags of cmd/taskdesk-net/build-tags, it would listen outside loopback: %s\n", strings.Join(open, ", "))
+		os.Exit(2)
+	}
 	t := *target
 	if t == "" && fs.NArg() == 2 {
 		t = fs.Arg(0) + ":" + fs.Arg(1)
