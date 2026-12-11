@@ -26,6 +26,7 @@
 .tour-check-mark [data-slot=skeleton] { width: 14px; height: 14px; }
 .subagent-mark [data-slot=skeleton] { width: 12px; height: 12px; }
 .tour-check-mark [data-slot=skeleton] { width: 12px; height: 12px; }
+.sc-sm [data-slot=skeleton] { width: 12px; height: 12px; }
 /* The preview pane's title bar while its page loads: a short shimmering bar in the spinner's old place. */
 .art-loading { display: inline-block; width: 28px; height: 6px; flex: none; border-radius: 999px; }
 [data-slot=button][aria-busy=true] > .btn-label kbd { -webkit-text-fill-color: currentColor; }

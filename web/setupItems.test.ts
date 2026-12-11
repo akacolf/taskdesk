@@ -32,6 +32,9 @@ test("running background items stay counted as open until done", () => {
   const items = [item("security", "running", { detail: "Hardening" }), item("model", "done")];
   assert.deepEqual(progress(items), { done: 1, total: 2, open: 1, skipped: 0, declined: 0 });
   assert.equal(showSetup({ platform: "server", items, open: 1, agentTask: null }), true);
+  const g = railGroups(items);
+  assert.deepEqual(g.open.map((i) => i.id), ["security"]);
+  assert.deepEqual(g.finished.map((i) => i.id), ["model"]);
 });
 
 test("forDevice: every computer can pair; this device's steps come first", async () => {

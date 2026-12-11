@@ -58,7 +58,8 @@ export function progress(items: SetupItemView[]): { done: number; total: number;
  */
 export function railGroups(items: SetupItemView[]): { open: SetupItemView[]; finished: SetupItemView[] } {
   const shown = items.filter((i) => i.state !== "na");
-  return { open: shown.filter((i) => i.state === "todo"), finished: shown.filter((i) => i.state !== "todo") };
+  const isOpen = (i: SetupItemView) => i.state === "todo" || i.state === "running";
+  return { open: shown.filter(isOpen), finished: shown.filter((i) => !isOpen(i)) };
 }
 
 /** "3 of 8 done · 2 later · 1 not wanted" */

@@ -162,6 +162,7 @@ export const DE_ONBOARDING: Record<string, string> = {
   "The agent goes through these with you, one by one. Click an item for more.": "Der Agent geht sie mit dir durch, eins nach dem anderen. Klick auf einen Punkt für mehr.",
   "recommended": "empfohlen",
   "optional": "optional",
+  "running": "läuft",
   "later": "später",
   "not wanted": "nicht gewünscht",
   "Later: skip for now": "Später: vorerst überspringen",

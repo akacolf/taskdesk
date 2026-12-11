@@ -1,6 +1,6 @@
 // The setup checklist (server/setupitems.ts, web/SetupChecklist.tsx).
 //   GET  /api/setup-items              { platform, items: [definition + state], open } for the person
-//   POST /api/setup-items/<id>         { action: done|undone|skip|decline|unskip, note? } (decline: "no, not needed"; unskip clears skip and decline): `by` is "agent" when a task's agent
+//   POST /api/setup-items/<id>         { action: done|undone|skip|decline|unskip|start, note? } (decline: "no, not needed"; unskip clears skip and decline; start: running in background): `by` is "agent" when a task's agent
 //                                      calls it (the `api` tool), else "person"
 //   POST /api/setup-items/agent        { ids? }: starts the "Set up Taskdesk" task with the open, not skipped items
 //                                      (or only `ids`); a second click while it works opens it again
@@ -141,7 +141,7 @@ async function checklist(ctx: Ctx) {
   return {
     platform,
     items: items.map((i, n) => ({ title: i.title, about: i.about, optional: !!i.optional, ...(i.recommended ? { recommended: true } : {}), manual: i.manual, you: i.agent.you, ...states[n] })),
-    open: states.filter((s) => s.state === 'todo').length,
+    open: states.filter((s) => s.state === 'todo' || s.state === 'running').length,
     agentTask: setupTaskOf(ctx.person)?.status === 'working' ? setupTaskOf(ctx.person)!.id : null,
     // The setup task while it is not archived (working or waiting for the person): the app shows the checklist next to it.
     setupTask: setupTaskOf(ctx.person)?.id ?? null,
