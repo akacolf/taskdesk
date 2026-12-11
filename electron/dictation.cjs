@@ -12,6 +12,7 @@ const { PASTE_SCRIPT, powershellArgs } = require('./platform.cjs');
 const { t: L } = require('./i18n.cjs');
 const { quietLevel, peakIn, findCut, wantPartial, joinText } = require('./dictsegments.cjs');
 const { micProblem } = require('./micpick.cjs');
+const { restartAudioService } = require('./audioservice.cjs');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -613,6 +614,10 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
       log('mic error', name);
       failMic(micText(name));
     }
+  });
+  ipcMain.handle('dict:reset-audio', (e) => {
+    if (!overlay || e.sender !== overlay.webContents) return false;
+    return restartAudioService({ getAppMetrics: () => app.getAppMetrics(), log });
   });
 
   // Ask the helper whether a text box is focused in the front app: 'text' | 'none' | 'unknown' (also when it does not answer).

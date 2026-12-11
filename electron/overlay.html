@@ -98,7 +98,7 @@ let heard = 0;
 async function nextDevice(tried) {
   return micpick.nextDevice(await navigator.mediaDevices.enumerateDevices(), tried);
 }
-async function startMic(deviceId, tried = []) {
+async function startMic(deviceId, tried = [], retriedAudio = false) {
   const run = ++micRun;
   heard = 0;
   node = null;  // until this start is ready, a stop must not wait for an older recorder
@@ -151,8 +151,15 @@ async function startMic(deviceId, tried = []) {
   } catch (err) {
     myStream && myStream.getTracks().forEach((t) => t.stop());
     myCtx && myCtx.state !== 'closed' && myCtx.close();
+    const errName = err && (err.name || err.message) || err;
+    // Windows (#1348): Chromium's Audio Service can stay stuck on E_ACCESSDENIED after mic access is re-enabled.
+    // Restart it once and retry getUserMedia before reporting the mic as blocked.
+    if (!stale() && !retriedAudio && running && micpick.micProblem(errName) === 'blocked' && dict.resetAudio) {
+      const reset = await dict.resetAudio().catch(() => false);
+      if (reset && !stale() && running) return startMic(deviceId, tried, true);
+    }
     // The error's name (NotFoundError, NotAllowedError, …): the app says it in plain words (dictation.cjs micText).
-    if (!stale()) dict.micError(err && (err.name || err.message) || err);
+    if (!stale()) dict.micError(errName);
   }
 }
 

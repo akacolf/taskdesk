@@ -68,8 +68,10 @@ export class Recorder {
   async start(): Promise<void> {
     // Settings › Voice › Microphone: the first connected microphone of this device's order (web/mics.ts).
     const order = loadOrder();
-    const chosen = order.length ? firstMic(order, await navigator.mediaDevices.enumerateDevices().catch(() => [])).deviceId : null;
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(chosen ? { deviceId: { ideal: chosen } } : {}) } });
+    this.stream = await openMicStream(async () => {
+      const chosen = order.length ? firstMic(order, await navigator.mediaDevices.enumerateDevices().catch(() => [])).deviceId : null;
+      return navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(chosen ? { deviceId: { ideal: chosen } } : {}) } });
+    });
     this.ctx = new AudioContext();
     const src = this.ctx.createMediaStreamSource(this.stream);
     // ScriptProcessor: deprecated but everywhere, and no worklet file to serve.
@@ -172,6 +174,23 @@ export function micProblem(err: unknown): MicProblem {
   if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(name)) return 'blocked';
   if (['NotReadableError', 'TrackStartError', 'AbortError'].includes(name)) return 'busy';
   return 'other';
+}
+
+const desktopResetAudio = (): (() => Promise<boolean>) | undefined =>
+  typeof window !== 'undefined' ? (window as Window & { taskdeskApp?: { resetAudio?: () => Promise<boolean> } }).taskdeskApp?.resetAudio : undefined;
+
+/** Opens a microphone stream and, on Windows in the desktop app (#1348), retries once after restarting Chromium's
+ *  Audio Service utility when getUserMedia fails with a blocked error (NotAllowedError). */
+export async function openMicStream<T>(open: () => Promise<T>, resetAudio: (() => Promise<boolean>) | undefined = desktopResetAudio()): Promise<T> {
+  try {
+    return await open();
+  } catch (err) {
+    if (micProblem(err) === 'blocked' && resetAudio) {
+      const reset = await resetAudio().catch(() => false);
+      if (reset) return await open();
+    }
+    throw err;
+  }
 }
 
 /** The sentence a person reads when the microphone did not start: never the browser's own text ("Requested device not

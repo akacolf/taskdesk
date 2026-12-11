@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { askSpeechAgain, cancelableVoice, retryableVoice, voiceBubble } from './voice.ts';
+import { askSpeechAgain, cancelableVoice, openMicStream, retryableVoice, voiceBubble } from './voice.ts';
 
 test('the mic asks again soon while speech to text is missing, rarely once it works', () => {
   assert.equal(askSpeechAgain(0, 10_000, false), false);
@@ -69,4 +69,61 @@ test('every box with a mic shows the mic problem as a visible line, not only in 
     assert.match(src, /<VoiceError voice=\{voice\} \/>/, `${box}: the mic problem as a visible line`);
     assert.doesNotMatch(src, /className="voice-error"/, `${box}: uses VoiceError, no copy of its own`);
   }
+});
+
+test('openMicStream retries once after resetAudio on NotAllowedError (#1348)', async () => {
+  const blocked = () => Object.assign(new Error('Permission denied by system'), { name: 'NotAllowedError' });
+  const missing = () => Object.assign(new Error('Requested device not found'), { name: 'NotFoundError' });
+
+  let tries = 0;
+  let resets = 0;
+  const ok = await openMicStream(
+    async () => {
+      tries++;
+      if (tries === 1) throw blocked();
+      return 'stream';
+    },
+    async () => {
+      resets++;
+      return true;
+    },
+  );
+  assert.equal(ok, 'stream');
+  assert.equal(tries, 2);
+  assert.equal(resets, 1);
+
+  // Does not retry if resetAudio returns false (e.g. non-Windows or no Audio Service running).
+  tries = 0;
+  await assert.rejects(
+    openMicStream(async () => {
+      tries++;
+      throw blocked();
+    }, async () => false),
+    /Permission denied/,
+  );
+  assert.equal(tries, 1);
+
+  // Does not call resetAudio for non-blocked errors.
+  resets = 0;
+  await assert.rejects(
+    openMicStream(async () => {
+      throw missing();
+    }, async () => {
+      resets++;
+      return true;
+    }),
+    /Requested device/,
+  );
+  assert.equal(resets, 0);
+
+  // Still surfaces the error if the retry also fails (never loops).
+  tries = 0;
+  await assert.rejects(
+    openMicStream(async () => {
+      tries++;
+      throw blocked();
+    }, async () => true),
+    /Permission denied/,
+  );
+  assert.equal(tries, 2);
 });

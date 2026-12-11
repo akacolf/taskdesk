@@ -12,6 +12,7 @@ const chromeSession = require('./chrome-session.cjs');
 const connect = require('./connect.cjs');
 const netcheck = require('./netcheck.cjs');
 const dictation = require('./dictation.cjs');
+const { restartAudioService } = require('./audioservice.cjs');
 const lifecycle = require('./lifecycle.cjs');
 const server = require('./server.cjs');
 const { mainWindowOptions } = require('./window.cjs');
@@ -507,6 +508,13 @@ ipcMain.handle('permissions:ask', async (e, kind) => {
   }
   await shell.openExternal(url); // after a denial macOS asks no more: the person flips the switch in the pane
   return true;
+});
+
+// Windows (#1348): Chromium's Audio Service utility can stay stuck on E_ACCESSDENIED after Windows microphone access
+// is re-enabled until it restarts. Terminating that utility process makes the next getUserMedia spawn a fresh one.
+ipcMain.handle('audio:reset', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return restartAudioService({ getAppMetrics: () => app.getAppMetrics(), log });
 });
 
 // Settings › General › Server › Change server…: the same as File › Change Server… (only from the Taskdesk window).
