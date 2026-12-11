@@ -160,6 +160,23 @@ function dnsMode(platform = process.platform) {
   return platform === 'darwin' ? 'system' : 'direct';
 }
 
+/**
+ * Turn off Chromium's built-in DNS client on macOS (#1370, follow-up of #1307) so Chromium's network service
+ * (e.g. update checks via `net.fetch`) resolves through the system resolver (mDNSResponder) instead of sending
+ * raw DNS queries straight to the local network's DNS server. Must run before `app.whenReady()`. Merges with
+ * any existing `--disable-features` switch. Pure.
+ */
+function disableAsyncDns(commandLine, platform = process.platform) {
+  if (dnsMode(platform) !== 'system' || !commandLine) return false;
+  const existing = String(commandLine.getSwitchValue?.('disable-features') || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (existing.includes('AsyncDns')) return false;
+  commandLine.appendSwitch('disable-features', [...existing, 'AsyncDns'].join(','));
+  return true;
+}
+
 async function checkDns(dns = require('node:dns'), platform = process.platform) {
   try {
     if (dnsMode(platform) === 'system') {
@@ -219,4 +236,4 @@ async function runChecks({ online, server, dnsCheck = checkDns, internetCheck = 
   return reportOf({ network: true, dns, internet, ping, server: srv });
 }
 
-module.exports = { CHECK_URL, PING_IP, verdictOf, reportOf, textOf, onTailnet, hasTailnetAddress, reasonOfError, probeServer, pingArgs, dnsMode, checkDns, checkInternet, checkPing, runChecks };
+module.exports = { CHECK_URL, PING_IP, verdictOf, reportOf, textOf, onTailnet, hasTailnetAddress, reasonOfError, probeServer, pingArgs, dnsMode, disableAsyncDns, checkDns, checkInternet, checkPing, runChecks };

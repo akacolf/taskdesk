@@ -89,6 +89,8 @@ function taskbarDetails(w) {
 }
 
 app.setName('Taskdesk');
+// Keep Chromium's network service off raw LAN DNS on macOS so every lookup goes through mDNSResponder (#1370).
+netcheck.disableAsyncDns(app.commandLine);
 const SERVER_FILE = path.join(app.getPath('userData'), 'server.json');
 // `Taskdesk.exe --server=https://…` (Windows, Linux): save the address once, like install.sh does on the Mac.
 const SERVER_ARG = platform.serverArg(process.argv);

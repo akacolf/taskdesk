@@ -165,3 +165,39 @@ test('DNS check on Windows and Linux still asks the DNS servers themselves (no O
     assert.equal(await n.checkDns(fail, platform), false);
   }
 });
+
+test('disableAsyncDns turns off Chromium AsyncDns on macOS and merges existing disable-features (#1370)', () => {
+  const mk = (initial = '') => {
+    const calls = [];
+    let current = initial;
+    return {
+      calls,
+      getSwitchValue: (k) => (k === 'disable-features' ? current : ''),
+      appendSwitch: (k, v) => {
+        calls.push([k, v]);
+        if (k === 'disable-features') current = v;
+      },
+    };
+  };
+
+  // Fresh commandLine on macOS: sets disable-features=AsyncDns.
+  const fresh = mk();
+  assert.equal(n.disableAsyncDns(fresh, 'darwin'), true);
+  assert.deepEqual(fresh.calls, [['disable-features', 'AsyncDns']]);
+
+  // Existing disable-features on macOS: merges without dropping existing features.
+  const merged = mk('FeatureA, FeatureB');
+  assert.equal(n.disableAsyncDns(merged, 'darwin'), true);
+  assert.deepEqual(merged.calls, [['disable-features', 'FeatureA,FeatureB,AsyncDns']]);
+
+  // Already includes AsyncDns: idempotent no-op.
+  assert.equal(n.disableAsyncDns(merged, 'darwin'), false);
+  assert.equal(merged.calls.length, 1);
+
+  // Windows and Linux: untouched.
+  for (const platform of ['win32', 'linux']) {
+    const other = mk('FeatureA');
+    assert.equal(n.disableAsyncDns(other, platform), false);
+    assert.deepEqual(other.calls, []);
+  }
+});
