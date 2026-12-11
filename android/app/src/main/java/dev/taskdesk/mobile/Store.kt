@@ -200,6 +200,7 @@ class Store(app: Application) : AndroidViewModel(app) {
     }
 
     private fun paired(p: Pairing) {
+        joinError.value = null
         browserChecked = false; hasBrowser.value = false; issuesChecked = false; issues.value = null; if (tab.value == Tab.BROWSER || tab.value == Tab.ISSUES) tab.value = Tab.TASKS
         p.save(ctx)
         pairing.value = p

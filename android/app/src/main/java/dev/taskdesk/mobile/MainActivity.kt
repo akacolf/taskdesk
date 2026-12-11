@@ -581,10 +581,13 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, if (ok) tr("Connected.") else tr("Not a connection link of a Taskdesk on your tailnet."), Toast.LENGTH_LONG).show()
         }
         // A Taskdesk network join code (Settings › Taskdesk network › Add a phone): the pairing screen shows the progress.
+        // Show the error in the pairing screen (or in-app ToastBar when already paired) instead of a system Toast,
+        // which Android truncates after two lines (#1358).
         if (data != null && data.startsWith("taskdesk://join")) {
             if (!store.pair(data)) {
-                val msg = if (Pairing.isComputerJoin(data)) Pairing.computerCodeHint() else tr("Not a Taskdesk network join code.")
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                val msg = Pairing.joinLinkError(data)
+                if (store.pairing.value == null) store.joinError.value = msg
+                else store.toast.value = Store.Toast(msg)
             }
         }
         // A connector's sign-in page is done (server googlesignin.ts / oauthcallback: taskdesk://logins?connectorLogin=…&ok=1
