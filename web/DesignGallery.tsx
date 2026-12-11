@@ -12,6 +12,7 @@ import { Checkbox } from "./components/ui/checkbox.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "./components/ui/context-menu.tsx";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "./components/ui/dropdown-menu.tsx";
+import { Field, FieldDescription, FieldError, FieldLabel, FieldTitle } from "./components/ui/field.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Label } from "./components/ui/label.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
@@ -186,30 +187,32 @@ function FormDemo() {
   return (
     <>
       <div className="dg-form">
-        <div className="dg-field">
-          <Label htmlFor="dg-text">{tr("Text")}</Label>
+        <Field>
+          <FieldLabel htmlFor="dg-text" required>{tr("Text")}</FieldLabel>
           <Input id="dg-text" placeholder={tr("What needs doing")} />
-        </div>
-        <div className="dg-field">
-          <Label htmlFor="dg-bad">{tr("Invalid")}</Label>
+          <FieldDescription>{tr("Optional")}</FieldDescription>
+        </Field>
+        <Field invalid>
+          <FieldLabel htmlFor="dg-bad">{tr("Invalid")}</FieldLabel>
           <Input id="dg-bad" aria-invalid defaultValue="sk-…" />
-        </div>
-        <div className="dg-field">
-          <Label htmlFor="dg-notes">{tr("Notes")}</Label>
+          <FieldError>{tr("{tone} inline: that token was not accepted.", { tone: "danger" })}</FieldError>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="dg-notes">{tr("Notes")}</FieldLabel>
           <Textarea id="dg-notes" rows={2} placeholder={tr("Optional")} />
-        </div>
-        <div className="dg-field">
-          <span>{tr("Select")}</span>
+        </Field>
+        <Field>
+          <FieldTitle>{tr("Select")}</FieldTitle>
           <Select ariaLabel={tr("Example choice")} value={pick} onChange={setPick} options={[{ value: "a", label: "Opus" }, { value: "b", label: "Sonnet" }, { value: "c", label: "Haiku", disabled: true }]} />
-        </div>
-        <div className="dg-field">
-          <Label htmlFor="dg-bare">{tr("Bare")}</Label>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="dg-bare">{tr("Bare")}</FieldLabel>
           <Input id="dg-bare" bare placeholder={tr("A field without a box (search, titles)")} />
-        </div>
-        <div className="dg-field">
-          <Label htmlFor="dg-off">{tr("Disabled")}</Label>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="dg-off">{tr("Disabled")}</FieldLabel>
           <Input id="dg-off" disabled placeholder={tr("Disabled")} />
-        </div>
+        </Field>
       </div>
       <div className="dg-line">
         <span className="dg-check">
@@ -540,7 +543,7 @@ export function DesignGallery({ onBack }: { onBack: () => void }) {
         </div>
       </Section>
 
-      <Section id="forms" title={tr("Form controls")} note={tr("<Input>, <Textarea>, <Select>, <Switch>, <Checkbox>, <RadioGroup>, each named by a <Label htmlFor>. A click on a label focuses or toggles its control.")}>
+      <Section id="forms" title={tr("Form controls")} note={tr("<Field>, <Input>, <Textarea>, <Select>, <Switch>, <Checkbox>, <RadioGroup>, each named by a <Label htmlFor>. A click on a label focuses or toggles its control.")}>
         <FormDemo />
       </Section>
 

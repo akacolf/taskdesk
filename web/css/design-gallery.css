@@ -25,9 +25,6 @@
 .dg-cap { color: var(--ink-faint); font-size: var(--fs-xs); }
 .dg-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-4); align-items: start; }
 .dg-line .dg-check { margin-right: var(--space-4); }
-.dg-field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); color: var(--ink-muted); }
-.dg-field input, .dg-field textarea { width: 100%; }
-.dg-field textarea { font: inherit; font-size: var(--fs-sm); }
 .dg-check { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); }
 .dg-filter { width: min(280px, 100%); }
 .dg-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: var(--space-1); }
