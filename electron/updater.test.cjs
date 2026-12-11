@@ -449,3 +449,17 @@ test("main.cjs answers ipc 'update:channel' with ownChannel, which writes nothin
   assert.match(line, /ownChannel\.get\(\)/);
   assert.doesNotMatch(line, /write: true/);
 });
+
+test('ownChannel.get() reflects an external edit to the channel file without restarting (#1347)', async () => {
+  const { ownChannel } = require('./updater.cjs');
+  const files = new Map([['/c', 'beta\n']]);
+  const fsx = {
+    readFileSync: (f) => { if (!files.has(f)) throw new Error('ENOENT'); return files.get(f); },
+    writeFileSync: () => assert.fail('nothing written'),
+    mkdirSync: () => {},
+  };
+  const own = ownChannel({ env: {}, file: '/c', fsx, pointer: async () => assert.fail('no network needed'), current: '0.4.124' });
+  assert.equal(await own.get(), 'beta');
+  files.set('/c', '\uFEFFedge\r\n');
+  assert.equal(await own.get(), 'edge');
+});
