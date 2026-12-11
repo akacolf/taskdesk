@@ -200,7 +200,7 @@ export function YourTodos({ tasks, all, onOpen, onTick, onError, mode, onPage, s
     const from = fromOf(r);
     return (
       <div className={`todo-row${r.done ? " done" : ""}`} key={r.key}>
-        <button type="button" className="todo-box-btn" role="checkbox" aria-checked={r.done} data-tip={r.done ? tr("Not done after all") : tr("Mark as done")} onClick={() => flip(r, !r.done)}>
+        <button type="button" className="todo-box-btn" role="checkbox" aria-checked={r.done} aria-label={r.done ? tr("Not done after all") : tr("Mark as done")} data-tip={r.done ? tr("Not done after all") : tr("Mark as done")} onClick={() => flip(r, !r.done)}>
           <span className="todo-box">{r.done && <I.check />}</span>
         </button>
         <button type="button" className="todo-row-text" onClick={() => setEditing(r)} data-tip={tr("Edit: due date, reminders, group")}>
@@ -405,6 +405,7 @@ function NewGroupInput({ onDone, onError }: { onDone: (g: TodoGroup | null) => v
       className="todo-group-input"
       autoFocus
       placeholder={tr("Group name")}
+      aria-label={tr("Group name")}
       value={name}
       onChange={(e) => setName(e.target.value)}
       onBlur={save}
@@ -529,7 +530,7 @@ function TodoEditor({ row, groups, defaultGroup, onGroups, onOpenTask, onAgent, 
               <I.plus /> {tr("New group")}
             </Chip>
           ) : (
-            <input className="todo-group-input" autoFocus placeholder={tr("Group name")} value={newGroup} onChange={(e) => setNewGroup(e.target.value)} />
+            <input className="todo-group-input" autoFocus placeholder={tr("Group name")} aria-label={tr("Group name")} value={newGroup} onChange={(e) => setNewGroup(e.target.value)} />
           )}
         </div>
       </div>
@@ -633,8 +634,8 @@ function GroupsDialog({ groups, onClose, onError }: { groups: TodoGroup[]; onClo
         {list.map((g) => (
           <div key={g.id} className="todo-group-row">
             {/* design-lint: allow a colour swatch: the button is the colour itself */}
-            <button type="button" className="todo-color" style={{ background: g.color }} data-tip={tr("Next colour")} onClick={() => recolor(g)} />
-            <input defaultValue={g.name} onBlur={(e) => rename(g, e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+            <button type="button" className="todo-color" style={{ background: g.color }} aria-label={tr("Next colour")} data-tip={tr("Next colour")} onClick={() => recolor(g)} />
+            <input defaultValue={g.name} aria-label={tr("Rename group {name}", { name: g.name })} onBlur={(e) => rename(g, e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
             <IconButton label={tr("Remove the group")} onClick={() => remove(g)}>
               <I.trash />
             </IconButton>

@@ -88,6 +88,7 @@ export const DE_TODOS: Record<string, string> = {
   "Open the task": "Aufgabe öffnen",
   "Groups sort your to-dos (for example by company or private). Removing one keeps its to-dos.": "Gruppen ordnen deine To-dos (zum Beispiel nach Firma oder privat). Wenn du eine entfernst, bleiben ihre To-dos.",
   "Next colour": "Nächste Farbe",
+  "Rename group {name}": "Gruppe {name} umbenennen",
   "Remove the group": "Gruppe entfernen",
   "Renamed the group “{name}”": "Gruppe „{name}“ umbenannt",
   "Changed the color of “{name}”": "Farbe von „{name}“ geändert",
