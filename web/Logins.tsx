@@ -443,6 +443,7 @@ export function Logins({
         const t = document.activeElement as HTMLElement | null;
         if (replacing) setReplacing(null);
         else if (removing) setRemoving(null);
+        else if (googleGuide) setGoogleGuide(false);
         else if (t && t.tagName === 'INPUT') t.blur();
         else onClose();
         return;
@@ -456,7 +457,7 @@ export function Logins({
     };
     window.addEventListener('keydown', on, true);
     return () => window.removeEventListener('keydown', on, true);
-  }, [replacing, removing, onClose, load, onFolders]);
+  }, [replacing, removing, googleGuide, onClose, load, onFolders]);
 
   // What the sidebar's "A connector needs you" counts (the server's broken list): on top, out of its own group.
   const brokenSecrets = new Set((data?.broken ?? []).filter((b) => b.kind === 'secret').map((b) => b.id.slice('secret:'.length)));
@@ -683,6 +684,7 @@ export function Logins({
                             {onProtectedGoogleSetup && (
                               <Button
                                 size="sm"
+                                busy={busy === 'vault:agent'}
                                 disabled={!!busy}
                                 onClick={() => void run('vault:agent', () => onProtectedGoogleSetup(vc.google.bundleId))}
                                 tip={tr('A Taskdesk task creates the Google OAuth client with you')}
@@ -712,7 +714,7 @@ export function Logins({
                                 </li>
                               </ol>
                               <div className="mrow-form team-keyform">
-                                <input
+                                <Input
                                   className="plain"
                                   value={googleClientId}
                                   onChange={(e) => setGoogleClientId(e.target.value)}
@@ -728,6 +730,7 @@ export function Logins({
                                   variant="primary"
                                   size="sm"
                                   kbd="↵"
+                                  busy={busy === 'vault:google'}
                                   disabled={!googleClientId.trim() || !!busy}
                                   onClick={() => saveVaultGoogle(googleClientId.trim())}
                                 >
@@ -773,7 +776,7 @@ export function Logins({
                       </div>
                       {googleGuide && (
                         <div className="mrow-form team-keyform">
-                          <input
+                          <Input
                             className="plain"
                             value={googleClientId}
                             autoFocus
@@ -790,6 +793,7 @@ export function Logins({
                             variant="primary"
                             size="sm"
                             kbd="↵"
+                            busy={busy === 'vault:google'}
                             disabled={!googleClientId.trim() || !!busy}
                             onClick={() => saveVaultGoogle(googleClientId.trim())}
                           >
