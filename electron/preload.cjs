@@ -30,6 +30,9 @@ const ONLY_ON = {
   appleSpeech: ['darwin'],
   setAppleSpeech: ['darwin'],
   appleSpeechTest: ['darwin'],
+  // Notification sounds on macOS (sound.cjs): played via /usr/bin/afplay so Chromium's AudioContext never triggers
+  // macOS's microphone prompt on duplex audio devices (#1374). Windows and Linux use Web Audio in the page.
+  playSound: ['darwin'],
 };
 
 const calls = {
@@ -44,6 +47,8 @@ const calls = {
   appleSpeechTest: (wav) => ipcRenderer.invoke('speech:apple-test', wav instanceof ArrayBuffer ? wav : new ArrayBuffer(0)),
   // Settings › Voice › Microphone: the order this computer's dictation uses (labels).
   setMics: (order) => ipcRenderer.invoke('speech:mics', Array.isArray(order) ? order.map(String) : []),
+  // Notification sounds on macOS (web/sound.ts -> sound.cjs): play WAV/MP3/M4A bytes via afplay without AudioContext.
+  playSound: (bytes) => ipcRenderer.invoke('sound:play', bytes instanceof ArrayBuffer ? bytes : new ArrayBuffer(0)),
   // The first-start permissions screen: Taskdesk's own macOS permissions, and ask for one (prompt or System Settings pane).
   permissions: () => ipcRenderer.invoke('permissions:status'),
   askPermission: (kind) => ipcRenderer.invoke('permissions:ask', String(kind)),

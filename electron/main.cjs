@@ -42,6 +42,7 @@ const createFlowMod = require('./createflow.cjs');
 const createPageMod = require('./createpage.cjs');
 const createdListMod = require('./createdlist.cjs');
 const localService = require('./localservice.cjs');
+const sound = require('./sound.cjs');
 // L(key, vars): a text of the app's own menus, dialogs and pages in the person's language (i18n.cjs; the page tells it).
 const i18n = require('./i18n.cjs');
 const L = i18n.t;
@@ -647,6 +648,14 @@ ipcMain.handle('speech:mics', (e, order) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
   dict?.setMics(order);
   return true;
+});
+
+// Notification sounds on macOS (web/sound.ts): played via afplay so Chromium's AudioContext never triggers macOS's
+// microphone prompt on duplex audio devices (e.g. a VM's virtual audio device, #1374).
+ipcMain.handle('sound:play', (e, bytes) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!MAC) return false;
+  return sound.playBuffer(bytes);
 });
 
 app.on('web-contents-created', (_e, contents) => {
