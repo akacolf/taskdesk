@@ -35,22 +35,34 @@ async function restartAudioService({
   let metrics;
   try {
     metrics = typeof getAppMetrics === 'function' ? getAppMetrics() : [];
-  } catch {
+  } catch (err) {
+    log(`audio service reset: getAppMetrics failed (${err && err.message ? err.message : err})`);
     return false;
   }
   const pids = findAudioServicePids(metrics);
-  if (!pids.length) return false;
-  let killed = 0;
+  if (!pids.length) {
+    const utilities = Array.isArray(metrics)
+      ? metrics.filter((m) => m && m.type === 'Utility').map((m) => m.serviceName || m.name || 'unknown')
+      : [];
+    log(`audio service reset: no audio service process found${utilities.length ? ` (utilities: ${utilities.join(', ')})` : ''}`);
+    return false;
+  }
+  const killed = [];
+  const failed = [];
   for (const pid of pids) {
     try {
       kill(pid);
-      killed++;
-    } catch {
-      // Already exited between getAppMetrics() and kill().
+      killed.push(pid);
+    } catch (err) {
+      // Already exited between getAppMetrics() and kill(), or access denied.
+      failed.push(`${pid}: ${err && (err.code || err.message) ? (err.code || err.message) : err}`);
     }
   }
-  if (!killed) return false;
-  log(`restarted audio service (${pids.join(', ')})`);
+  if (!killed.length) {
+    log(`audio service reset: found pid ${pids.join(', ')} but could not terminate (${failed.join('; ')})`);
+    return false;
+  }
+  log(`restarted audio service (killed pid ${killed.join(', ')}${failed.length ? `; failed: ${failed.join('; ')}` : ''})`);
   if (waitMs > 0) await wait(waitMs);
   return true;
 }

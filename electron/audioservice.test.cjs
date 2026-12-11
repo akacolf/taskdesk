@@ -60,16 +60,40 @@ test('restartAudioService kills Audio Service utility PIDs on Windows and waits'
   assert.equal(logs.length, 1);
 });
 
-test('restartAudioService returns false when no Audio Service is running or kill fails', async () => {
+test('restartAudioService returns false and logs when no Audio Service is running, getAppMetrics throws, or kill fails', async () => {
+  const noneLogs = [];
   const none = await restartAudioService({
     platform: 'win32',
-    getAppMetrics: () => [{ pid: 10, type: 'Browser' }],
+    getAppMetrics: () => [
+      { pid: 10, type: 'Browser' },
+      { pid: 11, type: 'Utility', serviceName: 'network.mojom.NetworkService' },
+    ],
     wait: async () => {
       throw new Error('should not wait');
     },
+    log: (m) => noneLogs.push(m),
   });
   assert.equal(none, false);
+  assert.equal(noneLogs.length, 1);
+  assert.match(noneLogs[0], /no audio service process found/);
+  assert.match(noneLogs[0], /network\.mojom\.NetworkService/);
 
+  const errLogs = [];
+  const metricsErr = await restartAudioService({
+    platform: 'win32',
+    getAppMetrics: () => {
+      throw new Error('boom');
+    },
+    wait: async () => {
+      throw new Error('should not wait');
+    },
+    log: (m) => errLogs.push(m),
+  });
+  assert.equal(metricsErr, false);
+  assert.equal(errLogs.length, 1);
+  assert.match(errLogs[0], /getAppMetrics failed/);
+
+  const goneLogs = [];
   const gone = await restartAudioService({
     platform: 'win32',
     getAppMetrics: () => [{ pid: 99, type: 'Utility', serviceName: 'audio.mojom.AudioService' }],
@@ -79,6 +103,10 @@ test('restartAudioService returns false when no Audio Service is running or kill
     wait: async () => {
       throw new Error('should not wait');
     },
+    log: (m) => goneLogs.push(m),
   });
   assert.equal(gone, false);
+  assert.equal(goneLogs.length, 1);
+  assert.match(goneLogs[0], /found pid 99/);
+  assert.match(goneLogs[0], /ESRCH/);
 });

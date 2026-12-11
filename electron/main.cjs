@@ -514,7 +514,10 @@ ipcMain.handle('permissions:ask', async (e, kind) => {
 // is re-enabled until it restarts. Terminating that utility process makes the next getUserMedia spawn a fresh one.
 ipcMain.handle('audio:reset', (e) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
-  return restartAudioService({ getAppMetrics: () => app.getAppMetrics(), log });
+  return restartAudioService({
+    getAppMetrics: () => app.getAppMetrics(),
+    log: (t) => console.log('[audio]', t),
+  });
 });
 
 // Settings › General › Server › Change server…: the same as File › Change Server… (only from the Taskdesk window).
