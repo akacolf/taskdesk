@@ -151,8 +151,14 @@ test('kitJson: no JSON, a JSON error and a timeout are errors with the kit messa
   const t0 = Date.now();
   await assert.rejects(kit.kitText(alice, ['hang'], { timeoutMs: 300 }), /took too long/);
   assert.ok(Date.now() - t0 < 5000);
-  for (let i = 0; i < 100 && !fs.existsSync(path.join(log, 'stop')); i++) await new Promise((r) => setTimeout(r, 30));
-  assert.match(fs.readFileSync(path.join(log, 'stop'), 'utf8'), /td-kit-alice-/);
+  const stopFile = path.join(log, 'stop');
+  let stopped = '';
+  // Wait for a complete line, not just file creation (bash's >> creates the file before writing, #1394).
+  for (let i = 0; i < 100 && !stopped.includes('\n'); i++) {
+    if (fs.existsSync(stopFile)) stopped = fs.readFileSync(stopFile, 'utf8');
+    if (!stopped.includes('\n')) await new Promise((r) => setTimeout(r, 30));
+  }
+  assert.match(stopped, /td-kit-alice-/);
 });
 
 test('setKey: the value goes on stdin, never into argv; the gateway key is off limits', async () => {
