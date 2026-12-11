@@ -273,8 +273,15 @@ describe('HTTP trigger & management routes', () => {
         void router.handle(currentCtx, req, res, url);
       },
       async (baseUrl) => {
+        // Agent cannot list, create, change, or revoke
+        currentCtx = { person: 'alice', actor: { kind: 'agent', taskId: 'task-1', person: 'alice' } };
+        const rAgentList = await fetch(`${baseUrl}/api/webhooks`);
+        assert.equal(rAgentList.status, 403);
+
         // Agent cannot create
         currentCtx = { person: null, actor: { kind: 'system' }, via: 'task-1' };
+        const rAgentListVia = await fetch(`${baseUrl}/api/webhooks`);
+        assert.equal(rAgentListVia.status, 403);
         const rAgentCreate = await fetch(`${baseUrl}/api/webhooks`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },

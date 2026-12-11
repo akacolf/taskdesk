@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, type WebhookItem } from "./api.ts";
 import { useT } from "./i18n.ts";
 import { SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
+import { Input } from "./components/ui/input.tsx";
 import { Badge, Button } from "./ui.tsx";
 
 function curlExample(url: string): string {
@@ -112,7 +113,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
             </Button>
           }
         >
-          <SetRow label={created.name} sub={created.url}>
+          <SetRow label={created.name} sub={<span className="break-all font-mono">{created.url}</span>}>
             <Button variant="primary" size="sm" onClick={() => void copy(created.url, tr("Webhook URL copied"))}>
               {tr("Copy URL")}
             </Button>
@@ -128,7 +129,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
         note={tr("POST JSON with text (required), plus optional title, cwd, taskId, and source. Limited to 10 requests per minute per valid token and 64 KiB per payload; text is marked as untrusted input for the agent.")}
       >
         <SetRow label={tr("Name")} sub={tr("Shown on tasks started by this webhook")}>
-          <input
+          <Input
             className="set-input"
             type="text"
             value={name}
@@ -143,7 +144,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
           />
         </SetRow>
         <SetRow label={tr("Default folder")} sub={tr("Optional folder when the payload does not pass one")}>
-          <input
+          <Input
             className="set-input mono"
             type="text"
             value={cwd}

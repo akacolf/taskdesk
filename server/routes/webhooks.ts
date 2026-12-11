@@ -148,6 +148,7 @@ export function register(router: Router) {
     if (parts[0] !== 'api' || parts[1] !== 'webhooks') return false;
 
     if (parts.length === 2 && method === 'GET') {
+      if (byAgent(ctx)) return json(res, 403, { error: 'Only the person can view incoming webhooks (Settings › Webhooks).' });
       return json(res, 200, { webhooks: listWebhooks(ctx.person), baseUrl: webhookBaseUrl(req) });
     }
 
