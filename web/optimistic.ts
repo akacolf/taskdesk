@@ -37,6 +37,15 @@ function shows(t: Task | undefined, p: TaskPatch): boolean {
   return true;
 }
 
+/** IDs of optimistically added tasks the service does not list yet (per-task fetches wait for creation). */
+export function pendingAdded(added: readonly Pick<Task, "id">[], server: readonly Pick<Task, "id">[]): ReadonlySet<string> {
+  const out = new Set<string>();
+  if (!added.length) return out;
+  const known = new Set(server.map((t) => t.id));
+  for (const t of added) if (!known.has(t.id)) out.add(t.id);
+  return out;
+}
+
 export function useOptimisticTasks(server: Task[]) {
   const [local, setLocal] = useState<Record<string, Local>>({});
   // New tasks the service does not list yet (a new task shows at once; its create call runs in the background).
@@ -113,7 +122,9 @@ export function useOptimisticTasks(server: Task[]) {
     }
   }, []);
 
-  return { tasks, mutate, add };
+  const pending = useMemo(() => pendingAdded(added, server), [added, server]);
+
+  return { tasks, mutate, add, pending };
 }
 
 /** A task the agent stopped on (the person's Stop, or an error it could not get past): Resume (X) lets it go on. */
