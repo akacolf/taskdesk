@@ -135,6 +135,7 @@ export function parseWhen(text: string, nowMs = Date.now()): number | null {
     if (unit === 'min') d = new Date(nowMs + n * 60_000);
     else if (unit === 'h' || unit === 's') d = new Date(nowMs + n * HOUR);
     else if (unit === 'mo') d = addMonths(now, Math.round(n));
+    else if (rel[3]) d = addDays(now, Math.round(n * (unit === 'w' ? 7 : 1)));
     else d = new Date(nowMs + n * (unit === 'w' ? 7 : 1) * DAY);
     if (rel[3]) {
       // A time after a day count: "2 days 9am", "1 week morning".

@@ -49,10 +49,12 @@ for (const [name, [eve]] of Object.entries(JSON.parse(process.env.EVES))) {
   const t = (h, min = 0) => new Date(y, m - 1, day, h, min).getTime();
   const late = t(23, 30);
   const nextName = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][(new Date(late).getDay() + 1) % 7];
+  const weekOn = new Date(y, m - 1, day + 7, 9, 0).getTime();
   out[name] = {
     passed: local(w.parseWhen('9am', t(10))),
     ahead: local(w.parseWhen('9am', t(8))),
-    named: [w.parseWhen('tomorrow 9am', late), w.parseWhen(nextName + ' 9am', late)].map(local),
+    named: [w.parseWhen('tomorrow 9am', late), w.parseWhen(nextName + ' 9am', late), w.parseWhen('1 day 9am', late)].map(local),
+    week: local(w.parseWhen('1 week 9am', late)) === local(weekOn),
     card: local(w.cardPresets(late).find((c) => c.label === 'Tomorrow 9:00').at),
     tomorrow: ['tomorrow', 'in 3 days'].map((s) => w.whenText(w.parseWhen(s, late), late).startsWith('tomorrow ')),
     hours: (w.parseWhen('1 day', t(10)) - t(10)) / 3600000,
@@ -68,9 +70,10 @@ test('tomorrow is the next calendar day at that time, also when the clocks chang
     for (const [name, [today, next]] of Object.entries(eves)) {
       assert.deepEqual(
         got[name],
-        // "9am" after 9: tomorrow 9:00, before 9: today; "tomorrow 9am" and the next day's name at 23:30; the card's
-        // Tomorrow 9:00; that night the next day reads "tomorrow", three days on does not; "1 day" stays 24 hours.
-        { passed: `${next} 09:00`, ahead: `${today} 09:00`, named: [`${next} 09:00`, `${next} 09:00`], card: `${next} 09:00`, tomorrow: [true, false], hours: 24 },
+        // "9am" after 9: tomorrow 9:00, before 9: today; "tomorrow 9am", the next day's name and "1 day 9am" at 23:30;
+        // "1 week 9am" seven calendar days on; the card's Tomorrow 9:00; that night the next day reads "tomorrow",
+        // three days on does not; "1 day" stays 24 hours.
+        { passed: `${next} 09:00`, ahead: `${today} 09:00`, named: [`${next} 09:00`, `${next} 09:00`, `${next} 09:00`], week: true, card: `${next} 09:00`, tomorrow: [true, false], hours: 24 },
         `${tz} ${name}`,
       );
     }
