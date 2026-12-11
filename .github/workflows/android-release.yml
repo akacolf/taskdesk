@@ -171,7 +171,9 @@ jobs:
           workload_identity_provider: ${{ vars.PLAY_WIF_PROVIDER }}
           service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
       - name: Upload to Google Play
+        id: upload
         if: steps.play.outputs.upload == 'true'
+        continue-on-error: true
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJson: ${{ steps.gauth.outputs.credentials_file_path }}
@@ -182,6 +184,29 @@ jobs:
           status: ${{ inputs.status || 'completed' }}
           releaseName: ${{ env.VERSION_NAME }} (build ${{ env.VERSION_CODE }})
           whatsNewDirectory: ${{ runner.temp }}/whatsnew
+      - name: Upload to Google Play (changes not sent for review)
+        # When Play has a rejected release or pending manual review state, edits.commit refuses automatic review
+        # submission ("Please set the query parameter changesNotSentForReview to true"). Conversely, when Play is in
+        # its normal state it rejects changesNotSentForReview=true ("must not be set"), so we try the default first
+        # and only fall back here on failure. Any other upload error still fails this step and the job.
+        if: steps.play.outputs.upload == 'true' && steps.upload.outcome == 'failure'
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJson: ${{ steps.gauth.outputs.credentials_file_path }}
+          packageName: dev.taskdesk.mobile
+          releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
+          mappingFile: android/app/build/outputs/mapping/release/mapping.txt
+          track: ${{ inputs.track || 'internal' }}
+          status: ${{ inputs.status || 'completed' }}
+          releaseName: ${{ env.VERSION_NAME }} (build ${{ env.VERSION_CODE }})
+          whatsNewDirectory: ${{ runner.temp }}/whatsnew
+          changesNotSentForReview: true
+      - name: Note manual Play review required
+        if: steps.play.outputs.upload == 'true' && steps.upload.outcome == 'failure'
+        working-directory: .
+        run: |
+          echo "::warning::Google Play refused automatic review submission; uploaded with changesNotSentForReview=true. Send the pending changes for review in the Google Play Console."
+          echo "Uploaded with \`changesNotSentForReview: true\` (send pending changes for review in Google Play Console)." >> "$GITHUB_STEP_SUMMARY"
       - name: Release app token
         # The GitHub App "Taskdesk Release" (docs/RELEASING.md, "Release token"), once the variable
         # RELEASE_APP_CLIENT_ID is set: a token for this repository only, valid for an hour. If it fails, the step
