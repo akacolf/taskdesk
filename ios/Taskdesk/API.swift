@@ -600,7 +600,8 @@ struct Pairing: Equatable {
     func save() {
         let d = UserDefaults.standard
         // A new pairing leaves the old network's node (its keys) behind; pairing with a Tailscale link too.
-        if let old = d.data(forKey: "mesh").flatMap({ try? JSONDecoder().decode(MeshServer.self, from: $0) }), old != mesh || joinKey != nil {
+        // Switching target ports on the same server (setup join :80 -> phone listener :5272, #1309) keeps the node's state.
+        if let old = d.data(forKey: "mesh").flatMap({ try? JSONDecoder().decode(MeshServer.self, from: $0) }), old.control != mesh?.control || joinKey != nil {
             MeshNet.forget(old)
         }
         d.set(host, forKey: "host")
@@ -621,36 +622,23 @@ struct Pairing: Equatable {
     }
 
     /// taskdesk://pair?host=100.x.y.z&port=5272&token=… (Tailscale), or
-    /// taskdesk://join?control=https://…&target=<name>:5272&key=…&token=… (the Taskdesk network: Settings ›
-    /// Taskdesk network › Add a phone; server/routes/mesh.ts).
+    /// taskdesk://join?control=https://…&target=<name>:<port>&key=…[&token=…] (the Taskdesk network: Settings ›
+    /// Taskdesk network › Add a phone, or a new server's setup code without `token`, #1309; server/routes/mesh.ts).
     static func from(url: URL) -> Pairing? {
         guard url.scheme == "taskdesk", url.host == "pair" || url.host == "join",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
         let get = { (k: String) in items.first { $0.name == k }?.value }
-        guard let token = get("token"), token.count >= 32 else { return nil }
         if url.host == "join" {
             guard let control = get("control"), MeshServer.validControl(control), let target = get("target"), MeshServer.validTarget(target),
                   let key = get("key"), key.count >= 16 else { return nil }
+            let token = get("token") ?? ""
+            if !token.isEmpty && token.count < 32 { return nil }
             let m = MeshServer(control: control, target: target)
             return Pairing(host: m.targetHost, port: m.targetPort, token: token, mesh: m, joinKey: key)
         }
+        guard let token = get("token"), token.count >= 32 else { return nil }
         guard let host = get("host"), isTailnet(host) else { return nil }
         return Pairing(host: host, port: Int(get("port") ?? "") ?? 5272, token: token)
-    }
-
-    /// A computer's join code (a new server's setup, `sudo taskdesk-join`, Add a computer): control, target and key but
-    /// no token. The phone cannot join with it (no phone-listener token); the pairing screen says to make a phone code
-    /// instead (issue #1075).
-    static func isComputerJoin(_ url: URL) -> Bool {
-        guard url.scheme == "taskdesk", url.host == "join",
-              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
-        let has = { (k: String) in !(items.first { $0.name == k }?.value ?? "").isEmpty }
-        return has("control") && has("target") && has("key") && !has("token")
-    }
-
-    /// What the app says to a computer's join code (`isComputerJoin`) instead of "not a connection link".
-    static var computerCodeHint: String {
-        tr("This code is for a computer. On a computer that is in already, open Settings › Taskdesk network › Add a phone and scan that code.")
     }
 
     /// Only Tailscale addresses (100.64.0.0/10) or MagicDNS names: a pairing link cannot point the app at another server.
@@ -739,6 +727,33 @@ struct API {
         session = makeSession()
         old.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { old.finishTasksAndInvalidate() }
+    }
+
+    /// Exchanges a newly joined setup node (on port 80) for the person's phone-listener token and target
+    /// (`POST /api/mesh/phone-token`, #1309). The server authenticates the mesh node by its Headscale user.
+    static func fetchMeshPhoneToken(endpoint: MeshNet.Endpoint, control: String) async throws -> Pairing {
+        guard let url = URL(string: "http://\(endpoint.listen)/api/mesh/phone-token") else {
+            throw APIError.mesh(tr("unexpected answer from the network"))
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(endpoint.secret, forHTTPHeaderField: MeshNet.header)
+        req.setValue("1", forHTTPHeaderField: "X-Taskdesk")
+        req.httpBody = Data("{}".utf8)
+        let (data, res) = try await session.data(for: req)
+        let code = (res as? HTTPURLResponse)?.statusCode ?? 0
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard (200 ..< 300).contains(code) else {
+            let msg = (obj?["error"] as? String) ?? tr("Could not finish phone setup (HTTP {code}).", ["code": code])
+            throw APIError.http(code, msg)
+        }
+        guard let token = obj?["token"] as? String, token.count >= 32,
+              let target = obj?["target"] as? String, MeshServer.validTarget(target) else {
+            throw APIError.mesh(tr("The server returned no valid phone token."))
+        }
+        let m = MeshServer(control: control, target: target)
+        return Pairing(host: m.targetHost, port: m.targetPort, token: token, mesh: m)
     }
 
     func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) -> URLRequest? {

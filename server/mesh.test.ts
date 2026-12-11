@@ -10,6 +10,8 @@ const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-mesh-'));
 after(() => fs.rmSync(data, { recursive: true, force: true }));
 process.env.TASKDESK_DATA = data;
 const { joinCode, joinedWithOwnCode, meshConfig, meshDevices, removeDevice, personOfMeshLogin, setHeadscaleForTest, meshLogin } = await import('./mesh.ts');
+const { phoneTokenForMesh } = await import('./routes/mesh.ts');
+const { MOBILE_PORT, mobileToken, mobileTokenFor } = await import('./mobile.ts');
 const { reloadPeople, personByLogin } = await import('./people.ts');
 
 const person = (id: string, logins: string[], port: number) => ({
@@ -224,4 +226,27 @@ test('a code root made for the person (mesh.sh --join) counts as their OK; the k
   fs.writeFileSync(rootFile, JSON.stringify({ 42: { user: 'alice@taskdesk.invalid', kind: 'desktop', at: Date.now() - 31 * 24 * 3600_000 } }));
   assert.equal(await joinedWithOwnCode('alice', '2'), false);
   fs.rmSync(rootFile, { force: true });
+});
+
+test('phoneTokenForMesh: returns the person\'s phone token and target over the mesh, never for agents or nobody', () => {
+  const r = phoneTokenForMesh(alice);
+  assert.deepEqual(r, { ok: true, token: mobileTokenFor('alice'), target: `taskdesk.mesh.internal:${MOBILE_PORT}`, port: MOBILE_PORT });
+  assert.equal((phoneTokenForMesh(aliceAgent) as { status: number }).status, 403);
+  assert.equal((phoneTokenForMesh({ person: null, actor: { kind: 'person', person: null } } as never) as { status: number }).status, 403);
+  assert.equal((phoneTokenForMesh({ person: 'nobody', actor: { kind: 'person', person: 'nobody' } } as never) as { status: number }).status, 403);
+
+  setPeople(null);
+  const solo = phoneTokenForMesh({ person: null, actor: { kind: 'system' } });
+  assert.deepEqual(solo, { ok: true, token: mobileToken(), target: `taskdesk.mesh.internal:${MOBILE_PORT}`, port: MOBILE_PORT });
+  assert.equal((phoneTokenForMesh({ person: null, actor: { kind: 'agent', taskId: 't1', person: null } } as never) as { status: number }).status, 403);
+
+  process.env.TASKDESK_MOBILE = '0';
+  try {
+    assert.equal((phoneTokenForMesh({ person: null, actor: { kind: 'system' } }) as { status: number }).status, 409);
+  } finally {
+    delete process.env.TASKDESK_MOBILE;
+  }
+
+  delete process.env.TASKDESK_MESH_CONTROL;
+  assert.equal((phoneTokenForMesh({ person: null, actor: { kind: 'system' } }) as { status: number }).status, 409);
 });

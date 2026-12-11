@@ -85,7 +85,7 @@ function setupPage(model) {
       <h2>${h('Your join code')}</h2>
       <div class="code" id="code"></div>
       <div class="row"><button id="join" type="button">${h('Join now')}<kbd>↵</kbd></button><button id="copycode" type="button" class="alt">${h('Copy')}</button><span class="fine" id="until"></span></div>
-      <p class="fine">${h('It works once, for one computer. For your phone: after the join, open Settings › Taskdesk network › Add a phone and scan that code.')}</p>
+      <p class="fine">${h('It works once, for one device (computer or phone).')}</p>
     </div>
     <ol id="steps"></ol>
     <p class="fine" id="srv"></p>

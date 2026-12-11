@@ -9,8 +9,6 @@ struct TaskdeskApp: App {
     @ObservedObject private var l10n = L10n.shared
     @Environment(\.scenePhase) private var phase
     @State private var offer: Pairing?
-    /// A computer's join code opened from the Camera app: a short note instead of nothing.
-    @State private var computerLink = false
     @State private var code: CodeLink?
 
     init() {
@@ -47,16 +45,10 @@ struct TaskdeskApp: App {
                     return
                 }
                 offer = Pairing.from(url: url)
-                computerLink = offer == nil && Pairing.isComputerJoin(url)
             }
             .sheet(item: $code) { c in
                 if let link = PwOtpLink(c.url) { AddCodeSheet(link: link).environmentObject(store) }
                 else { BadCodeLink() }
-            }
-            .alert(tr("Not a phone code"), isPresented: $computerLink) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(Pairing.computerCodeHint)
             }
             .alert(tr("Connect to this Taskdesk?"), isPresented: Binding(get: { offer != nil }, set: { if !$0 { offer = nil } }), presenting: offer) { p in
                 Button(tr("Connect")) { store.pair(p) }
@@ -104,8 +96,6 @@ struct PairView: View {
     @State private var manual = false
     @State private var notPairing = false
     @State private var badLink = false
-    /// The last code scanned or pasted was a computer's join code (Pairing.isComputerJoin): say how to get a phone code.
-    @State private var computerCode = false
     @State private var host = ""
     @State private var port = "5272"
     @State private var token = ""
@@ -115,13 +105,19 @@ struct PairView: View {
             Form {
                 Section {
                     // LocalizedStringKey keeps the **bold** of the key cap.
-                    Text(LocalizedStringKey(tr("Scan the phone code from Settings › Taskdesk network › Add a phone, on a computer that is in already. The join link of your server's setup is for a computer: join with the desktop app there first. No Tailscale needed. Server in your tailnet instead? Press **⇧I** on your computer and scan that code, with Tailscale on, on this {device} too.", ["device": Device.name])))
+                    Text(LocalizedStringKey(tr("Scan the join code from your server's setup, or from Settings › Taskdesk network › Add a phone. No Tailscale needed. Server in your tailnet instead? Press **⇧I** on your computer and scan that code, with Tailscale on, on this {device} too.", ["device": Device.name])))
                         .font(.callout)
+                    if store.joining {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text(tr("Joining the Taskdesk network…")).font(.callout)
+                        }
+                    }
+                    if let err = store.joinError {
+                        Text(err).font(.footnote).foregroundStyle(Palette.danger)
+                    }
                     scanner
                         .listRowInsets(EdgeInsets())
-                    if computerCode && camera == .granted {
-                        Text(Pairing.computerCodeHint).font(.footnote).foregroundStyle(Palette.danger)
-                    }
                 }
                 Section {
                     DisclosureGroup(tr("Enter the details instead"), isExpanded: $manual) {
@@ -134,7 +130,7 @@ struct PairView: View {
                         .disabled(!Pairing.isTailnet(host.trimmingCharacters(in: .whitespaces)) || token.count < 32)
                         Button(tr("Paste the link")) { pasteLink() }
                         if badLink {
-                            Text(computerCode ? Pairing.computerCodeHint : tr("The clipboard holds no connection link of a Taskdesk on your tailnet or a Taskdesk network."))
+                            Text(tr("The clipboard holds no connection link of a Taskdesk on your tailnet or a Taskdesk network."))
                                 .font(.footnote).foregroundStyle(Palette.danger)
                         }
                     }
@@ -161,7 +157,7 @@ struct PairView: View {
             QRScanner { code in scanned(code) }
                 .aspectRatio(1, contentMode: .fit)
                 .overlay(alignment: .bottom) {
-                    if notPairing && !computerCode {
+                    if notPairing {
                         Text(tr("Not a Taskdesk connection code"))
                             .font(.footnote.weight(.semibold))
                             .padding(.horizontal, 12).padding(.vertical, 6)
@@ -191,14 +187,13 @@ struct PairView: View {
     /// A code in the picture: a pairing link pairs at once (scanning it here is the person's own choice, unlike a link
     /// opened from elsewhere, which asks first in `TaskdeskApp`); anything else shows a short note and scanning goes on.
     private func scanned(_ code: String) {
+        if store.joining { return }
         let link = URL(string: code.trimmingCharacters(in: .whitespacesAndNewlines))
         guard let url = link, let p = Pairing.from(url: url) else {
             notPairing = true
-            computerCode = link.map(Pairing.isComputerJoin) ?? false
             return
         }
         notPairing = false
-        computerCode = false
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         store.pair(p)
     }
@@ -207,11 +202,9 @@ struct PairView: View {
         let link = UIPasteboard.general.string.flatMap { URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         if let link, let p = Pairing.from(url: link) {
             badLink = false
-            computerCode = false
             store.pair(p)
         } else {
             badLink = true
-            computerCode = link.map(Pairing.isComputerJoin) ?? false
         }
     }
 }

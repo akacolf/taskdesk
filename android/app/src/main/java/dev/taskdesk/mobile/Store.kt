@@ -199,10 +199,15 @@ class Store(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 MeshNode.forget(link)
-                MeshNode.ensure(link, j.key)
-                Api(j.pairing).me()
-                if (pairing.value?.mesh != link) forgetMesh(pairing.value)
-                paired(j.pairing)
+                val running = MeshNode.ensure(link, j.key)
+                val resolved = if (j.pairing.token.isEmpty()) {
+                    val p = Api.fetchMeshPhoneToken(running, link.control)
+                    MeshNode.ensure(p.mesh!!, null)
+                    p
+                } else j.pairing
+                Api(resolved).me()
+                if (pairing.value?.mesh?.control != resolved.mesh?.control) forgetMesh(pairing.value)
+                paired(resolved)
             } catch (e: Exception) {
                 failedKey = j.key
                 MeshNode.forget(link)

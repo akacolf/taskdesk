@@ -44,9 +44,11 @@ data class Pairing(val host: String, val port: Int, val token: String, val mesh:
         }
 
         /**
-         * taskdesk://join?control=https://…&target=<name>:5272&key=…&token=… (Settings › Taskdesk network › Add a
-         * phone, docs/mesh.md): the server's own network instead of Tailscale. The key joins this phone's node once;
-         * it is never stored. Only an https control URL and a plain host name as the target.
+         * taskdesk://join?control=https://…&target=<name>:<port>&key=…[&token=…] (Settings › Taskdesk network › Add a
+         * phone, or a new server's setup code without `token`, #1309; docs/mesh.md): the server's own network instead
+         * of Tailscale. The key joins this phone's node once; it is never stored. Without `token`, the phone fetches
+         * its phone-listener token over the Taskdesk network right after joining (`POST /api/mesh/phone-token`).
+         * Only an https control URL and a plain host name as the target.
          */
         fun parseJoin(link: String): Join? {
             val u = runCatching { URI(link.trim()) }.getOrNull() ?: return null
@@ -55,36 +57,27 @@ data class Pairing(val host: String, val port: Int, val token: String, val mesh:
             val control = q["control"] ?: return null
             val target = q["target"] ?: return null
             val key = q["key"]?.takeIf { it.isNotEmpty() && it.length <= 200 && it.all { c -> c.isLetterOrDigit() || c == '-' || c == '_' } } ?: return null
-            val token = q["token"]?.takeIf { it.length >= 32 } ?: return null
+            val rawToken = q["token"].orEmpty()
+            if (rawToken.isNotEmpty() && rawToken.length < 32) return null
             val cu = runCatching { URI(control) }.getOrNull() ?: return null
             if (cu.scheme != "https" || cu.host.isNullOrEmpty() || !(cu.path.isNullOrEmpty() || cu.path == "/") || cu.rawQuery != null || cu.userInfo != null) return null
+            val (name, port) = parseTarget(target) ?: return null
+            return Join(Pairing(name, port, rawToken, MeshLink(control.trimEnd('/'), target)), key)
+        }
+
+        /** Validates `<host>:<port>` for a Taskdesk network target. */
+        fun parseTarget(target: String): Pair<String, Int>? {
             val i = target.lastIndexOf(':')
             if (i <= 0) return null
             val name = target.substring(0, i)
             val port = target.substring(i + 1).toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
             if (!Regex("^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$", RegexOption.IGNORE_CASE).matches(name)) return null
-            return Join(Pairing(name, port, token, MeshLink(control.trimEnd('/'), target)), key)
+            return name to port
         }
 
-        /**
-         * A computer's join code (a new server's setup, `sudo taskdesk-join`, Add a computer): control, target and key
-         * but no token. The phone cannot join with it (it has no phone-listener token); the pairing screen says to make
-         * a phone code instead (issue #1075).
-         */
-        fun isComputerJoin(link: String): Boolean {
-            val u = runCatching { URI(link.trim()) }.getOrNull() ?: return false
-            if (u.scheme != "taskdesk" || u.host != "join") return false
-            val q = query(u.rawQuery ?: return false)
-            return listOf("control", "target", "key").all { !q[it].isNullOrEmpty() } && q["token"].isNullOrEmpty()
-        }
-
-        /** What the app says to a computer's join code (`isComputerJoin`) instead of "not a connection link". */
-        fun computerCodeHint(): String =
-            tr("This code is for a computer. On a computer that is in already, open Settings › Taskdesk network › Add a phone and scan that code.")
-
-        /** Full error text for a `taskdesk://join` link that could not be used (#1358). */
+        /** Error text for a `taskdesk://join` link that could not be used (#1358). */
         fun joinLinkError(link: String): String =
-            if (isComputerJoin(link)) computerCodeHint() else tr("Not a Taskdesk network join code.")
+            if (link.isEmpty()) tr("Not a Taskdesk network join code.") else tr("Not a Taskdesk network join code.")
 
         private fun query(raw: String): Map<String, String> = raw.split('&').mapNotNull {
             val i = it.indexOf('=')

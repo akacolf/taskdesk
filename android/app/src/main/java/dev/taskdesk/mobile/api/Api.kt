@@ -1,6 +1,7 @@
 package dev.taskdesk.mobile.api
 
 import dev.taskdesk.mobile.ErrorLog
+import dev.taskdesk.mobile.MeshLink
 import dev.taskdesk.mobile.MeshNode
 import dev.taskdesk.mobile.Pairing
 import dev.taskdesk.mobile.tr
@@ -49,6 +50,33 @@ class Api(private val pairing: Pairing) {
         const val NET_ERROR_HEADER = "X-Taskdesk-Net-Error"
         /** The phone listener dedups sends with an Idempotency-Key (server/idempotency.ts). */
         const val IDEMPOTENT_HEADER = "X-Taskdesk-Idempotent"
+
+        /**
+         * Exchanges a newly joined setup node (on port 80) for the person's phone-listener token and target
+         * (`POST /api/mesh/phone-token`, #1309). The server authenticates the mesh node by its Headscale user.
+         */
+        suspend fun fetchMeshPhoneToken(running: MeshNode.Running, control: String): Pairing = withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("http://${running.listen}/api/mesh/phone-token")
+                .post("{}".toRequestBody(JSON_TYPE))
+                .header(MeshNode.HEADER, running.secret)
+                .header("X-Taskdesk", "1")
+                .build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                if (!res.isSuccessful) {
+                    val msg = obj?.get("error")?.jsonPrimitive?.content ?: tr("Could not finish phone setup (HTTP {code}).", "code" to res.code)
+                    throw ApiException(res.code, msg)
+                }
+                val token = obj?.get("token")?.jsonPrimitive?.content.orEmpty()
+                val target = obj?.get("target")?.jsonPrimitive?.content.orEmpty()
+                val (name, port) = Pairing.parseTarget(target)
+                    ?: throw IOException(tr("The server returned no valid phone address."))
+                if (token.length < 32) throw IOException(tr("The server returned no valid phone token."))
+                Pairing(name, port, token, MeshLink(control.trimEnd('/'), target))
+            }
+        }
     }
 
     /**

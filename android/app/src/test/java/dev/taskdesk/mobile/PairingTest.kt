@@ -65,21 +65,16 @@ class PairingTest {
     }
 
     @Test
-    fun knowsAComputerCode() {
-        // As scripts/server/mesh.sh --join prints it (a new server's setup, sudo taskdesk-join): no token (#1075).
-        val computer = "taskdesk://join?control=https%3A%2F%2F192-0-2-10.sslip.io&target=taskdesk%3A80&key=abc123def456" // gitleaks:allow test value, no real key
-        assertNull(Pairing.parseJoin(computer))
-        assertTrue(Pairing.isComputerJoin(computer))
-        assertTrue(Pairing.isComputerJoin("  $computer\n"))
-        assertTrue(Pairing.isComputerJoin("$computer&token="))
-        // A phone code, a pairing link or a broken code is none.
-        assertFalse(Pairing.isComputerJoin("$computer&token=$token"))
-        assertFalse(Pairing.isComputerJoin("taskdesk://pair?host=100.64.0.7&token=$token"))
-        assertFalse(Pairing.isComputerJoin("taskdesk://join?control=https%3A%2F%2Fmesh.example.com&target=taskdesk%3A80"))
-        assertFalse(Pairing.isComputerJoin("https://join?control=https%3A%2F%2Fmesh.example.com&target=taskdesk%3A80&key=k"))
-        assertFalse(Pairing.isComputerJoin("not a link"))
-        // Deep-link error text (#1358): full computer-code hint for a computer join link, generic message otherwise.
-        assertEquals(Pairing.computerCodeHint(), Pairing.joinLinkError(computer))
+    fun acceptsSetupJoinCodeWithoutToken() {
+        // As scripts/server/mesh.sh --join prints it (a new server's setup, sudo taskdesk-join): no token (#1309).
+        val setup = "taskdesk://join?control=https%3A%2F%2F192-0-2-10.sslip.io&target=taskdesk%3A80&key=abc123def456" // gitleaks:allow test value, no real key
+        val j = Pairing.parseJoin(setup)!!
+        assertEquals(Pairing("taskdesk", 80, "", MeshLink("https://192-0-2-10.sslip.io", "taskdesk:80")), j.pairing)
+        assertEquals("abc123def456", j.key)
+        // Whitespace and an empty token= parameter are accepted too; a short non-empty token is still refused.
+        assertEquals(j, Pairing.parseJoin("  $setup\n"))
+        assertEquals(j, Pairing.parseJoin("$setup&token="))
+        assertNull(Pairing.parseJoin("$setup&token=short"))
         assertEquals("Not a Taskdesk network join code.", Pairing.joinLinkError("taskdesk://join?control=https%3A%2F%2Fmesh.example.com"))
     }
 }

@@ -2,12 +2,38 @@
 //   GET    /api/mesh                 → { on, control, devices }
 //   POST   /api/mesh/join {kind}     → { code, control, target, expires }: a one-time code for a new device (the person
 //                                       only, never an agent)
+//   POST   /api/mesh/phone-token     → { token, target, port }: the person's phone-listener token over the mesh, for a
+//                                       phone that joined with a setup code without a token (#1309; web UI listener only)
 //   DELETE /api/mesh/devices/:id     → the person's own device leaves the network
+import type { Ctx } from '../ctx.ts';
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
 import { joinCode, meshConfig, meshDevices, removeDevice } from '../mesh.ts';
-import { isMultiplayer } from '../people.ts';
-import { mobileToken, mobileTokenFor } from '../mobile.ts';
+import { getPerson, isMultiplayer } from '../people.ts';
+import { MOBILE_PORT, mobileToken, mobileTokenFor } from '../mobile.ts';
+
+export type MeshPhoneTokenResult = { ok: true; token: string; target: string; port: number } | { ok: false; status: number; error: string };
+
+/**
+ * The phone-listener token and target for a phone that joined with a setup code (no token in the link, #1309).
+ * Served only on the web UI listener (POST /api/mesh/phone-token, never on the phone listener): the mesh node's
+ * login already identifies the person. Refused for agents, unknown logins, without the network, or with mobile off.
+ */
+export function phoneTokenForMesh(ctx: Ctx): MeshPhoneTokenResult {
+  const cfg = meshConfig();
+  if (!cfg) return { ok: false, status: 409, error: 'The Taskdesk network is not set up on this server (scripts/server/mesh.sh).' };
+  if (process.env.TASKDESK_MOBILE === '0') return { ok: false, status: 409, error: 'The phone listener is off on this server (TASKDESK_MOBILE=0).' };
+  if (ctx.actor.kind === 'agent' || !!ctx.via) return { ok: false, status: 403, error: 'Forbidden' };
+  let token: string;
+  if (isMultiplayer()) {
+    if (!ctx.person || ctx.actor.kind !== 'person' || ctx.actor.person !== ctx.person || !getPerson(ctx.person)) return { ok: false, status: 403, error: 'Forbidden' };
+    token = mobileTokenFor(ctx.person);
+  } else {
+    if (ctx.person !== null) return { ok: false, status: 403, error: 'Forbidden' };
+    token = mobileToken();
+  }
+  return { ok: true, token, target: cfg.mobileTarget, port: MOBILE_PORT };
+}
 
 export function register(router: Router) {
   router.add(async (ctx, req, res, url) => {
@@ -27,6 +53,11 @@ export function register(router: Router) {
         // The phone app also needs the person's phone-listener token (as in /api/mobile/pair): one scan does both.
         const code = phone ? `${r.code}&token=${encodeURIComponent(isMultiplayer() && ctx.person ? mobileTokenFor(ctx.person) : mobileToken())}` : r.code;
         return json(res, 200, { code, control: r.control, target: r.target, expires: r.expires });
+      }
+      if (method === 'POST' && parts[2] === 'phone-token' && parts.length === 3) {
+        const r = phoneTokenForMesh(ctx);
+        res.setHeader('cache-control', 'no-store');
+        return r.ok ? json(res, 200, { token: r.token, target: r.target, port: r.port }) : json(res, r.status, { error: r.error });
       }
       if (method === 'DELETE' && parts[2] === 'devices' && parts.length === 4) {
         return (await removeDevice(ctx, parts[3])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'No such device of yours.' });

@@ -35,16 +35,18 @@ final class MeshNetTests: XCTestCase {
         XCTAssertNil(Pairing.from(url: URL(string: "https://join?control=https://mesh.example.com&\(ok)")!))
     }
 
-    func testComputerCode() {
-        // As scripts/server/mesh.sh --join prints it (a new server's setup, sudo taskdesk-join): no token (#1075).
-        let computer = "taskdesk://join?control=https%3A%2F%2F192-0-2-10.sslip.io&target=taskdesk%3A80&key=\(key)"
-        XCTAssertNil(Pairing.from(url: URL(string: computer)!))
-        XCTAssertTrue(Pairing.isComputerJoin(URL(string: computer)!))
-        XCTAssertTrue(Pairing.isComputerJoin(URL(string: computer + "&token=")!))
-        XCTAssertFalse(Pairing.isComputerJoin(URL(string: computer + "&token=\(token)")!), "a phone code")
-        XCTAssertFalse(Pairing.isComputerJoin(URL(string: "taskdesk://pair?host=100.64.0.1&token=\(token)")!))
-        XCTAssertFalse(Pairing.isComputerJoin(URL(string: "taskdesk://join?control=https://mesh.example.com&target=taskdesk:80")!), "no key")
-        XCTAssertFalse(Pairing.isComputerJoin(URL(string: "https://join?control=https://mesh.example.com&target=taskdesk:80&key=\(key)")!))
+    func testSetupJoinCodeWithoutToken() throws {
+        // As scripts/server/mesh.sh --join prints it (a new server's setup, sudo taskdesk-join): no token (#1309).
+        let setup = "taskdesk://join?control=https%3A%2F%2F192-0-2-10.sslip.io&target=taskdesk%3A80&key=\(key)"
+        let p = try XCTUnwrap(Pairing.from(url: URL(string: setup)!))
+        XCTAssertEqual(p.mesh, MeshServer(control: "https://192-0-2-10.sslip.io", target: "taskdesk:80"))
+        XCTAssertEqual(p.host, "taskdesk")
+        XCTAssertEqual(p.port, 80)
+        XCTAssertEqual(p.token, "")
+        XCTAssertEqual(p.joinKey, key)
+        XCTAssertEqual(Pairing.from(url: URL(string: setup + "&token=")!), p)
+        XCTAssertNil(Pairing.from(url: URL(string: setup + "&token=short")!), "short non-empty token still refused")
+        XCTAssertNil(Pairing.from(url: URL(string: "taskdesk://join?control=https://mesh.example.com&target=taskdesk:80")!), "no key")
     }
 
     func testTailscaleLinkUnchanged() throws {

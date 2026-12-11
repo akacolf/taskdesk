@@ -174,7 +174,38 @@ final class Store: ObservableObject {
     /// The name of a task's place (the default place without one).
     func placeName(_ id: String?) -> String { places.first { $0.id == (id ?? "mac") }?.name ?? (id == nil || id == "mac" ? tr("Default") : id!) }
 
+    /// A setup join code without a token is exchanging for its phone-listener token over the mesh (#1309).
+    @Published var joining = false
+    @Published var joinError: String?
+
     func pair(_ p: Pairing) {
+        if let mesh = p.mesh, p.token.isEmpty {
+            guard !joining else { return }
+            joining = true
+            joinError = nil
+            Task {
+                do {
+                    MeshNet.forget(mesh)
+                    if let key = p.joinKey { MeshNet.saveKey(key) }
+                    let ep = try await MeshNet.ensure(mesh)
+                    let resolved = try await API.fetchMeshPhoneToken(endpoint: ep, control: mesh.control)
+                    _ = try await MeshNet.ensure(resolved.mesh!)
+                    completePair(resolved)
+                } catch {
+                    MeshNet.forget(mesh)
+                    let msg = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let dotted = msg.hasSuffix(".") ? msg : "\(msg)."
+                    joinError = tr("{error} Join codes work once and for 30 minutes: make a new one in Settings › Taskdesk network › Add a phone.", ["error": dotted])
+                }
+                joining = false
+            }
+            return
+        }
+        completePair(p)
+    }
+
+    private func completePair(_ p: Pairing) {
+        joinError = nil
         p.save()
         pairing = p
         server = []; local = [:]; tasks = []; resetList(); listAt = nil; ListCache.clear()

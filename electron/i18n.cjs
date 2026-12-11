@@ -272,8 +272,8 @@ const DE = {
   Watch: 'Verfolgen',
   'Your join code': 'Dein Beitrittscode',
   'Join now': 'Jetzt beitreten',
-  'It works once, for one computer. For your phone: after the join, open Settings › Taskdesk network › Add a phone and scan that code.':
-    'Er funktioniert einmal, für einen Computer. Für dein Handy: Öffne nach dem Beitritt Einstellungen › Taskdesk-Netzwerk › Handy hinzufügen und scanne diesen Code.',
+  'It works once, for one device (computer or phone).':
+    'Er funktioniert einmal, für ein Gerät (Computer oder Handy).',
   'Reachable from the internet': 'Aus dem Internet erreichbar',
   '443/tcp (network and certificate)': '443/tcp (Netzwerk und Zertifikat)',
   '3478/udp (direct connections)': '3478/udp (direkte Verbindungen)',

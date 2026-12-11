@@ -31,7 +31,7 @@ Settings › Places › Taskdesk network (server only, `caps.mesh`) lists the pe
 taskdesk://join?control=https%3A%2F%2Fmesh.example.com&target=taskdesk.mesh.internal%3A80&key=hskey-auth-…
 ```
 
-The phone's code also carries the person's phone-listener token (`&token=…`), so one scan does both. The very first device of a server without any other way in: `sudo scripts/server/mesh.sh --join <person id>` prints a code (and a QR code with `qrencode`). That one is a computer code (no `token`): the phone apps do not join with it and answer it with a hint to Add a phone on a computer that is in already (`Pairing.isComputerJoin`, Android and iPhone).
+The phone's code also carries the person's phone-listener token (`&token=…`), so one scan does both. The very first device of a server without any other way in: `sudo scripts/server/mesh.sh --join <person id>` prints a code (and a QR code with `qrencode`). That code has no `token` (it targets port 80); both the desktop app and the phone apps accept it. When a phone joins with a setup code without a `token`, it fetches its phone-listener token and target over the Taskdesk network (`POST /api/mesh/phone-token`, web UI listener only) right after joining and then switches its proxy to the phone listener (`:5272`, #1309).
 
 A device leaves with Remove on that page (`DELETE /api/mesh/devices/:id`, own devices only).
 
