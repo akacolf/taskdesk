@@ -236,3 +236,16 @@ test('computer use on a server: about the person\'s computer, back on the list a
   // A yes with Cua Driver not installed yet: an open item the setup agent offers, not gone.
   assert.equal(resolveOne('cua', serverCuaState({ allowed: true, computer: true, cua: false }), empty).state, 'todo');
 });
+
+test('#1334: setup prompt and security item keep internal notes and tool names out of the chat', async () => {
+  const { setupAgentPrompt } = await import('./setupPrompt.ts');
+  for (const platform of ['mac', 'server'] as const) {
+    const p = setupAgentPrompt({ platform, items: itemsFor(platform), name: 'Sina Example' });
+    assert.match(p, /Only text meant for Sina in the chat/);
+    assert.match(p, /never write notes to yourself, internal instructions, or tool names/);
+    assert.match(p, /Monitor/);
+  }
+  const sec = itemsFor('server').find((i) => i.id === 'security')!;
+  assert.match(sec.agent.how, /Tell the person in one plain line that hardening has started/);
+  assert.match(sec.agent.how, /without writing internal notes or tool names to the chat/);
+});

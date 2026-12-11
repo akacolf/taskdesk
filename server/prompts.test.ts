@@ -12,7 +12,7 @@ fs.mkdirSync(data, { recursive: true });
 process.env.TASKDESK_DATA = data;
 process.env.HOME = dir;
 
-const { browserNetNote, whereToWork, openStepsNote, messengerWords, MAX_STEPS } = await import('./prompts.ts');
+const { agentAppend, browserNetNote, whereToWork, openStepsNote, messengerWords, MAX_STEPS } = await import('./prompts.ts');
 
 test('messengerWords: none falls back to a plain phrase, one name stands alone', () => {
   assert.equal(messengerWords([]), 'their messenger');
@@ -99,4 +99,11 @@ test('whereToWork: a PC or a Linux computer stops after the computer, with no Ma
     assert.doesNotMatch(w, /3\)/);
     assert.doesNotMatch(w, /browser_mac|cua_mac/);
   }
+});
+
+test('#1334: agentAppend tells the agent that chat text is only for the person, never internal notes or tool narration', () => {
+  const text = agentAppend('Ann');
+  assert.match(text, /Chat text is only for Ann: every text block you write outside a tool call shows straight in Ann's chat/);
+  assert.match(text, /Never write notes to yourself, internal instructions, or tool-call narration/);
+  assert.match(text, /Monitor/);
 });
