@@ -281,3 +281,24 @@ test('local mode: modelsReady detects Claude from `claude auth status` even with
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('local mode: a Claude login only in the service env (CLAUDE_CODE_OAUTH_TOKEN, which sessions do not get) does not count', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-fake-claude-'));
+  const fakeClaude = path.join(dir, 'claude');
+  // Like the real CLI: "logged in" as soon as it sees a token in its env.
+  fs.writeFileSync(
+    fakeClaude,
+    `#!${process.execPath}\n` +
+      `if (process.argv[2] === 'auth' && process.argv[3] === 'status') process.stdout.write(JSON.stringify({ loggedIn: !!process.env.CLAUDE_CODE_OAUTH_TOKEN }));\n`,
+    { mode: 0o755 },
+  );
+  try {
+    const r = run({ TASKDESK_MODE: 'mac', BIN: fakeClaude, CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-parent-session' }, [], `
+      const m = await import('./modelready.ts');
+      console.log(JSON.stringify(await m.modelsReady(null, process.env.BIN)));
+    `);
+    assert.deepEqual(r, { ready: false, which: [] });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

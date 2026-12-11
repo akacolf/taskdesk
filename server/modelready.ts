@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 import { claudeConfigured } from './accounts.ts';
+import { cleanEnv } from './env.ts';
 import { agyBin } from './antigravity.ts';
 import { agentSpec } from './acpagents.ts';
 import { acpBin } from './acpprobe.ts';
@@ -57,7 +58,9 @@ export function claudeLoginWorks(bin: string): Promise<boolean | null> {
   if (authCache && authCache.bin === bin && Date.now() - authCache.at < ttl) return Promise.resolve(authCache.value);
   const generation = authGeneration;
   return new Promise((resolve) =>
-    execFile(bin, ['auth', 'status'], { timeout: 8000 }, (_e, stdout) => {
+    // The sessions' env (cleanEnv): a CLAUDE_CODE_OAUTH_TOKEN of the service itself (a Claude session that started it)
+    // would make the CLI say "logged in" while no session gets that token.
+    execFile(bin, ['auth', 'status'], { timeout: 8000, env: cleanEnv() }, (_e, stdout) => {
       const value = parseAuthStatus(String(stdout ?? ''));
       if (generation === authGeneration) authCache = { bin, at: Date.now(), value };
       resolve(value);

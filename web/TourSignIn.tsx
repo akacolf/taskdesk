@@ -24,6 +24,9 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
   const [code, setCode] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [showPasteCode, setShowPasteCode] = useState(false);
+  // The printed link is Claude's manual sign-in (its page ends with a code to paste): once Taskdesk or the person
+  // opened it, the code field is needed right away. Only the CLI's own browser tab finishes by itself.
+  const [manual, setManual] = useState(false);
   const preferTerminal = useRef(terminal);
   preferTerminal.current = terminal;
   const onConnectedRef = useRef(onConnected);
@@ -37,6 +40,7 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
     setCode('');
     setSubmitted(false);
     setShowPasteCode(false);
+    setManual(false);
     if (!spec.id) return;
     let output = '';
     let opened = false;
@@ -60,6 +64,7 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
           }
           if (openAutomatically && !opened && !preferTerminal.current && (tab || navigator.userAgent.includes('Electron'))) {
             opened = true;
+            setManual(true);
             if (tab && !tab.closed) tab.location.href = signin.url;
             else if (!tab) window.open(signin.url, '_blank', 'noopener');
           }
@@ -77,8 +82,9 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
       if (!opened) tab?.close();
     };
     return () => {
+      // No stop here: after a detected sign-in the login command may still be saving the account (kit `account add`).
+      // A cancel goes through `cancel` (reset); a login nobody watches ends after the terminal's idle time.
       ws.onclose = null;
-      if (!finished && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'stop' }));
       ws.close();
       socket.current = null;
       cancel.current = null;
@@ -87,7 +93,7 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
   }, [provider, spec.id, tab, openAutomatically, cancel]);
 
   useEffect(() => {
-    const delay = pasteCodeDelayMs(provider, !!link?.pasteCode);
+    const delay = pasteCodeDelayMs(provider, !!link?.pasteCode, manual);
     if (delay === null) {
       setShowPasteCode(false);
       return;
@@ -99,7 +105,7 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
     setShowPasteCode(false);
     const t = setTimeout(() => setShowPasteCode(true), delay);
     return () => clearTimeout(t);
-  }, [provider, spec.id, link?.pasteCode]);
+  }, [provider, spec.id, link?.pasteCode, manual]);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -122,7 +128,7 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
       ) : link ? (
         <>
           <div className="tm-actions">
-            <a className={buttonClass("primary")} href={link.url} target="_blank" rel="noreferrer" data-here="">{tr('Open sign-in page')}</a>
+            <a className={buttonClass("primary")} href={link.url} target="_blank" rel="noreferrer" data-here="" onClick={() => setManual(true)}>{tr('Open sign-in page')}</a>
             <CopySignInLink key={link.url} url={link.url} />
             {link.code && <CopySignInLink key={link.code} code={link.code} />}
           </div>
