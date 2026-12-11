@@ -57,7 +57,7 @@ test('classifyItem and suggestProtected: cards, banking, and shopping only; ordi
   ]);
 });
 
-test('moveItems moves selected items to a protected vault, preserves history, and archives them in the free vault', () => {
+test('moveItems moves selected items to a protected vault, preserves history, and removes them cleanly from the free vault', () => {
   const free = pw.createVault(P, { name: 'Imported', level: 'free' });
   const prot = pw.createVault(P, { name: 'Protected', level: 'approval' });
   const gh = pw.putItem(P, free.slug, { title: 'GitHub', urls: ['https://github.com'], username: 'a', password: ['p', '1'].join('-') });
@@ -71,9 +71,9 @@ test('moveItems moves selected items to a protected vault, preserves history, an
 
   const res = pw.moveItems(P, free.slug, [bank.id, shop.id, 'missing-id'], prot.slug);
   assert.deepEqual(res, { moved: 2, missing: 1 });
-  // Moved items are archived in the free vault (not active, not suggested) and now live in the protected vault.
-  assert.deepEqual(pw.itemsOf(P, free.slug).filter((i) => !i.archived).map((i) => i.id), [gh.id]);
-  assert.deepEqual(pw.itemsOf(P, free.slug).filter((i) => i.archived).map((i) => i.id).sort(), [bank.id, shop.id].sort());
+  // Moved items are completely removed from the free vault (no archived server-readable copy) and now live in the protected vault.
+  assert.deepEqual(pw.itemsOf(P, free.slug).map((i) => i.id), [gh.id]);
+  assert.throws(() => pw.revealItem(P, free.slug, bank.id), /No such item/);
   assert.deepEqual(pw.splitSuggestionsOf(P, free.slug), []);
   assert.deepEqual(pw.itemsOf(P, prot.slug).map((i) => i.title), ['Amazon', 'Chase']);
 
@@ -146,10 +146,10 @@ test('POST /api/passwords/import suggests sensitive items; move-many validates b
   const body = ok.body as { moved: number; vault: { slug: string; name: string; level: string } };
   assert.equal(body.moved, 2);
   assert.equal(body.vault.level, 'approval');
-  assert.deepEqual(pw.itemsOf(P, free.slug).filter((i) => !i.archived).map((i) => i.title), ['GitHub']);
+  assert.deepEqual(pw.itemsOf(P, free.slug).map((i) => i.title), ['GitHub']);
   assert.deepEqual(pw.itemsOf(P, body.vault.slug).map((i) => i.title), ['Amazon', 'PayPal']);
 
-  // Importing the same export again updates the archived items in place and never brings moved items back into the free vault.
+  // Importing the same export again skips moved items via movedSources and never brings them (or their secrets) back into the free vault.
   const reimp = await callApi(asPerson, 'POST', '/api/passwords/import', {
     slug: free.slug,
     fileName: 'chrome.csv',
@@ -158,8 +158,8 @@ test('POST /api/passwords/import suggests sensitive items; move-many validates b
   assert.equal(reimp.status, 200);
   const reimpBody = reimp.body as { added: number; updated: number; failed: number; suggestions?: unknown[] };
   assert.equal(reimpBody.added, 0);
-  assert.equal(reimpBody.updated, 3);
+  assert.equal(reimpBody.updated, 1);
   assert.equal(reimpBody.failed, 0);
   assert.equal(reimpBody.suggestions, undefined);
-  assert.deepEqual(pw.itemsOf(P, free.slug).filter((i) => !i.archived).map((i) => i.title), ['GitHub']);
+  assert.deepEqual(pw.itemsOf(P, free.slug).map((i) => i.title), ['GitHub']);
 });

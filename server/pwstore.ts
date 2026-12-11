@@ -85,6 +85,8 @@ export type StoredVault = {
    *  seals to a newly linked phone. */
   keepMac?: Sealed;
   from?: SyncFrom;
+  /** Source keys of items moved out to a protected vault: re-imports and syncs skip them without keeping any secrets here. */
+  movedSources?: string[];
   items: StoredItem[];
 };
 
@@ -532,9 +534,9 @@ export function checkMoveItems(person: string, from: unknown, ids: unknown): voi
 }
 
 /** Moves many items out of a free vault into another vault in one write per vault (guided split after import, #927).
- *  Writes destination first, then archives the moved items in the source vault (matching single-item moveItem), so
- *  re-importing the same export or syncing a connected vault updates the archived entry instead of adding it back
- *  to the free vault. */
+ *  Writes destination first, then removes the moved items from the source vault (leaving no server-readable copy) and
+ *  records only their opaque source keys in `movedSources`, so re-importing the same export or syncing a connected
+ *  vault skips them instead of adding them back to the free vault. */
 export function moveItems(person: string, from: unknown, ids: unknown, to: unknown): { moved: number; missing: number } {
   const src = mustRead(person, from);
   const dst = mustRead(person, to);
@@ -542,6 +544,7 @@ export function moveItems(person: string, from: unknown, ids: unknown, to: unkno
   const unique = parseMoveIds(ids);
   const priv = privOf(person, src);
   const movedIds = new Set<string>();
+  const movedSrc = new Set(src.movedSources ?? []);
   let missing = 0;
   const now = Date.now();
   for (const id of unique) {
@@ -588,14 +591,14 @@ export function moveItems(person: string, from: unknown, ids: unknown, to: unkno
       if (history.length) made.history = trimHistory([...(made.history ?? []), ...history]);
     }
     if (it.agentSet) made.agentSet = true;
+    if (it.source) movedSrc.add(it.source);
     movedIds.add(it.id);
   }
   if (movedIds.size > 0) {
     write(person, dst);
     publishIndex(person, dst);
-    for (const it of src.items) {
-      if (movedIds.has(it.id)) it.archivedAt = now;
-    }
+    src.items = src.items.filter((it) => !movedIds.has(it.id));
+    if (movedSrc.size > 0) src.movedSources = [...movedSrc].slice(-10_000);
     write(person, src);
     publishIndex(person, src);
   }
@@ -803,8 +806,13 @@ export function importItems(person: string, slug: unknown, items: ImportedItem[]
   let updated = 0;
   let failed = 0;
   let kept = 0;
+  const moved = new Set(v.movedSources ?? []);
   for (const it of items) {
     const key = it.sourceId ? sourceKey(origin, [it.sourceId]) : sourceKey('file', [it.kind, it.title, ...it.urls, it.username ?? '', it.card?.number.slice(-4) ?? '']);
+    if (moved.has(key)) {
+      kept++;
+      continue;
+    }
     const had = v.items.some((x) => x.source === key);
     if (had && addOnly) {
       kept++;

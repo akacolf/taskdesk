@@ -916,15 +916,16 @@ function GuidedSplit({
         }
       }}
     >
-      <div className="pw-import-head">
+      <div className="pw-import-head pw-split-head">
         <span className="set-label">{tr("Protect banking, shopping and cards?")}</span>
-        <span className="mrow-fill" />
-        <Button variant="ghost" size="sm" onClick={() => setPicked(new Set(suggestions.map((s) => s.id)))}>
-          {tr("Select all")}
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => setPicked(new Set())}>
-          {tr("Select none")}
-        </Button>
+        <div className="pw-split-head-btns">
+          <Button variant="ghost" size="sm" onClick={() => setPicked(new Set(suggestions.map((s) => s.id)))}>
+            {tr("Select all")}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setPicked(new Set())}>
+            {tr("Select none")}
+          </Button>
+        </div>
       </div>
       <div className="small muted">
         {tr("These {n} items are in {vault} (agents fill without asking). Uncheck any you want to keep there, then move the rest in one step.", { n: suggestions.length, vault: fromName })}
@@ -932,7 +933,7 @@ function GuidedSplit({
       <div className="pw-split-list" role="list">
         {suggestions.map((s) => (
           <label key={s.id} className="pw-split-row" role="listitem">
-            <input type="checkbox" checked={picked.has(s.id)} onChange={() => toggle(s.id)} />
+            <Checkbox checked={picked.has(s.id)} onCheckedChange={() => toggle(s.id)} />
             <span className="pw-split-title">{s.title}</span>
             <span className="pw-split-host muted">{s.host ?? ""}</span>
             <Badge tone="outline">{tr(SPLIT_CAT[s.category])}</Badge>
@@ -952,7 +953,7 @@ function GuidedSplit({
         />
         {creating && (
           <>
-            <input className="plain" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={tr("Vault name")} aria-label={tr("Vault name")} />
+            <Input className="plain" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={tr("Vault name")} aria-label={tr("Vault name")} />
             <Segmented
               label={tr("Level")}
               value={newLevel}
