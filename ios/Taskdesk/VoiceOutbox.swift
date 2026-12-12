@@ -144,7 +144,9 @@ final class VoiceOutbox: ObservableObject {
     func settle(taskId: String, events: [ChatEvent]) {
         let shown = Set(events.compactMap { $0.kind == "user" ? $0.voice?.id : nil })
         guard !shown.isEmpty else { return }
-        items.removeAll { $0.taskId == taskId && $0.voiceId.map(shown.contains) == true }
+        // Only when one went: `items` is @Published, and the chat calls this on every poll.
+        let gone: (Item) -> Bool = { $0.taskId == taskId && $0.voiceId.map(shown.contains) == true }
+        if items.contains(where: gone) { items.removeAll(where: gone) }
     }
 
     private func run(_ id: String, store: Store, onFail: (@MainActor (String) -> Void)?) async {

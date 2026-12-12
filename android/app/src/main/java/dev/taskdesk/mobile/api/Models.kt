@@ -259,13 +259,16 @@ data class ChatEvent(
 }
 
 /** One model of a provider (GET /api/models). */
-@Serializable data class Model(val provider: String = "", val id: String = "", val label: String = "")
+/** `isDefault`: the provider's recommended model (the model picker shows it as "Recommended"). */
+@Serializable data class Model(val provider: String = "", val id: String = "", val label: String = "", val isDefault: Boolean? = null)
 
 /** A provider with its state and usage limits (GET /api/providers, read only). */
 @Serializable data class ProviderUsage(
     val id: String = "",
     val kind: String = "",
     val name: String = "",
+    /** An ACP provider's agent (its own logo in the model picker). */
+    val agent: String? = null,
     val ready: Boolean = false,
     val status: String = "",
     val usage: List<Window>? = null,

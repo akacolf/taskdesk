@@ -285,7 +285,25 @@ fi
 # the permission then follows the identifier and that certificate. Untrusted is fine for codesign by its hash.
 LOCAL_SIGN="Taskdesk Local Signing"
 local_sign_id() { security find-identity -p codesigning 2>/dev/null | awk -v n="\"$LOCAL_SIGN\"" 'index($0, n) {print $2; exit}'; }
-SIGN_ID=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/ {print $2; exit}' || true)
+# An Apple certificate counts only while Apple has not revoked it: macOS moves an app signed with a revoked one to
+# the Trash as malware ("Malware removed and moved to the Trash"). `find-identity -v` still lists a revoked one as
+# valid, so each is checked with OCSP (offline the check passes, as before). "Apple Development: Created via API" are
+# the throwaway certificates of Xcode's cloud signing, which the TestFlight workflow revokes within the hour
+# (scripts/asc-dev-certs.mjs): never used here. SIGN_ID is the certificate's SHA-1 hash, so a renewed certificate of
+# the same name also rebuilds the app (the hash is in APP_STAMP).
+apple_sign_id() {
+  local hash name pem
+  pem=$(mktemp)
+  security find-identity -v -p codesigning 2>/dev/null \
+    | awk -F'"' '/Apple Development|Developer ID Application/ && !/Created via API/ {split($1, a, " "); print a[2] "\t" $2}' \
+    | while IFS=$'\t' read -r hash name; do
+        security find-certificate -a -Z -p -c "$name" 2>/dev/null \
+          | awk -v h="$hash" '/^SHA-1 hash:/ {on = ($3 == h); next} on && /BEGIN CERT/ {p = 1} p {print} p && /END CERT/ {exit}' > "$pem"
+        [ -s "$pem" ] && security verify-cert -c "$pem" -p codeSign -R ocsp -L -q >/dev/null 2>&1 && { echo "$hash"; break; }
+      done
+  rm -f "$pem"
+}
+SIGN_ID=$(apple_sign_id || true)
 if [ -z "$SIGN_ID" ] && [ "${TASKDESK_ADHOC_SIGN:-0}" != 1 ]; then
   SIGN_ID=$(local_sign_id || true)
   if [ -z "$SIGN_ID" ]; then

@@ -235,3 +235,29 @@ test('the bridge waits for Taskdesk while it restarts: a refused connection and 
   assert.equal(calls, 2);
   assert.deepEqual(JSON.parse(out), { jsonrpc: '2.0', id: 1, result: { ok: true } });
 });
+
+test('Grok Build: partial tool updates keep the name and input of the row (a real sequence)', () => {
+  const tools: [string, ToolEv, boolean][] = [];
+  const u = new Updates({ text: () => {}, tool: (id, ev, done) => tools.push([id, ev, done]), context: () => {} });
+  const meta = (name: string) => ({ 'x.ai/tool': { version: 1, name, kind: 'execute', namespace: 'grok_build' } });
+  u.on({ sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'run_terminal_command', rawInput: { command: 'cat a.txt', description: 'Print a.txt' }, _meta: meta('run_terminal_command') });
+  u.on({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', kind: 'execute', title: 'Execute `cat a.txt`', rawInput: { variant: 'Bash', command: 'cat a.txt' } });
+  u.on({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'in_progress', content: [{ type: 'content', content: { type: 'text', text: 'hello\n' } }], rawOutput: { type: 'Bash', output: [104, 105], exit_code: 0 } });
+  u.on({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'hello\n' } }], rawOutput: { type: 'Bash', output: [104, 105], exit_code: 0 } });
+  // An edit: the file only in rawInput.file_path and locations.
+  u.on({ sessionUpdate: 'tool_call', toolCallId: 'c2', title: 'search_replace', rawInput: { file_path: '/w/a.txt', old_string: 'hello', new_string: 'bye' }, _meta: meta('search_replace') });
+  u.on({ sessionUpdate: 'tool_call_update', toolCallId: 'c2', kind: 'edit', title: 'Edit `/w/a.txt`', locations: [{ path: '/w/a.txt' }] });
+  u.on({ sessionUpdate: 'tool_call_update', toolCallId: 'c2', status: 'completed' });
+  const last = (id: string) => tools.filter((t) => t[0] === id).at(-1)!;
+  const [, bash, done] = last('c1');
+  assert.equal(done, true);
+  assert.equal(bash.name, 'Bash');
+  assert.equal(bash.summary, 'cat a.txt');
+  assert.match(bash.result ?? '', /hello/);
+  assert.equal(bash.isError, false);
+  // No update of the call ever showed as a bare "tool" row.
+  assert.ok(tools.every(([, ev]) => ev.name !== 'tool'), JSON.stringify(tools.map(([, ev]) => ev.name)));
+  const [, edit] = last('c2');
+  assert.equal(edit.name, 'Edit');
+  assert.equal(edit.file, '/w/a.txt');
+});

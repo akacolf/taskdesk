@@ -19,7 +19,7 @@ import { useT } from "./i18n.ts";
 import { inOverlay } from "./typing.ts";
 
 export type ImportOpen = "accounts" | "github" | "passwords" | "mac";
-export type ImportControls = { ticked: number; busy: boolean; results: ImportResult[] | null; run: () => void };
+export type ImportControls = { ticked: number; busy: boolean; reading: boolean; unread: boolean; results: ImportResult[] | null; run: () => void; scan: () => void };
 
 const stateWord = { done: "Done", skipped: "Skipped", failed: "Failed" } as const;
 const stateBadge = { done: "ok", skipped: "neutral", failed: "bad" } as const;
@@ -77,16 +77,9 @@ export function ImportComputer({
       .then((s) => {
         if (!live) return;
         setState(s);
+        // No read at once: the computer asks before it runs the scan, and that question must come after the
+        // person has read what this is for and pressed Read (S), never over the explanation.
         if (s.scan) take(s.scan);
-        else if (s.computer?.online) {
-          // A connected computer: read it at once (names and counts only).
-          setBusy("scan");
-          api
-            .importComputerScan(s.computer.id)
-            .then((r) => live && take(r))
-            .catch((e) => live && setError((e as Error).message))
-            .finally(() => live && setBusy(null));
-        }
       })
       .catch((e) => live && setError((e as Error).message));
     return () => {
@@ -106,9 +99,11 @@ export function ImportComputer({
       .finally(() => setBusy(null));
   }, [scan, ticks, pw, busy]);
   const ready = !!state?.computer?.online && !!scan;
+  const unread = !!state?.computer?.online && !scan;
+  const scanNow = useCallback(() => doScan(), [doScan]);
   useEffect(() => {
-    onControls?.({ ticked: ready ? ticks.size : 0, busy: !!busy, results, run });
-  }, [onControls, ready, ticks, busy, results, run]);
+    onControls?.({ ticked: ready ? ticks.size : 0, busy: !!busy, reading: busy === "scan", unread, results, run, scan: scanNow });
+  }, [onControls, ready, unread, ticks, busy, results, run, scanNow]);
   const compact = !!onControls;
 
   const toggle = useCallback((id: ImportPartId) => setTicks((t) => {
@@ -200,6 +195,9 @@ export function ImportComputer({
         }
       >
         {!scan && busy === "scan" && <div className="mrow muted">{tr("Reading what is on {name}…", { name: computer.name })}</div>}
+        {!scan && busy !== "scan" && (
+          <div className="mrow muted">{tr("Read shows what {name} has: only names and counts. {name} asks you once to allow it. Nothing is copied until you tick parts and import.", { name: computer.name })}</div>
+        )}
         {scan?.parts.map((p) => {
           const r = resultOf(p.id);
           return (

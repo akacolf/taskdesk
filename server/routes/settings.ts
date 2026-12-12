@@ -38,6 +38,8 @@ export function register(router: Router) {
     }
     // The person's favorite models (the model picker's stars): the whole list in their order. The person and their own
     // agents may set it.
+    // GET: the list alone, for the phone apps' model picker (mobile.ts allows GET and POST, not the whole settings).
+    if (parts[1] === 'settings' && parts[2] === 'favorites' && parts.length === 3 && method === 'GET') return json(res, 200, { favorites: getSettings().favorites });
     if (parts[1] === 'settings' && parts[2] === 'favorites' && parts.length === 3 && method === 'POST') {
       const body = await readBody(req);
       if (!Array.isArray(body.favorites) || body.favorites.length > 50) return json(res, 400, { error: 'favorites: a list of at most 50 {provider, model}' });

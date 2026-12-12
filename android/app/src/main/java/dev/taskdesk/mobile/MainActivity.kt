@@ -81,6 +81,9 @@ class MainActivity : ComponentActivity() {
     private var onShortcut: ((Shortcuts.Key) -> Boolean)? = null
     /** Settings › Protected or Your computer, opened from Settings or a request's notification. */
     private val subpage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** A page to open in the preview from a link of the server or a share link (`openNet`), taken by the UI below. */
+    private val netPreview = kotlinx.coroutines.flow.MutableStateFlow<dev.taskdesk.mobile.api.TaskItem.PreviewRef?>(null)
+    private val netHook: (String) -> Boolean = { url -> openNet(url) }
     /** Android's "may Taskdesk read this one SMS?" screen (SMS User Consent). */
     private val smsConsent = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
         dev.taskdesk.mobile.vault.SmsConsent.result(r.resultCode, r.data)
@@ -90,12 +93,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         I18n.init(this) // the app's language before the first frame (I18n.kt)
         enableEdgeToEdge()
+        LinkOpening.net = netHook
         handle(intent)
         Push.register(this)
-        askForNotifications()
         setContent {
             TaskdeskTheme {
                 val pairing by store.pairing.collectAsState()
+                // Notifications are asked once the phone is paired with a real Taskdesk, never before it or in the demo
+                // (it sends none): the same moment as on the iPhone (Store.swift start).
+                LaunchedEffect(pairing) { if (pairing?.isDemo == false) askForNotifications() }
                 val tasks by store.tasks.collectAsState()
                 val archiveMore by store.archiveMore.collectAsState()
                 val loaded by store.loaded.collectAsState()
@@ -130,6 +136,7 @@ class MainActivity : ComponentActivity() {
                 val updating by store.updating.collectAsState()
                 val accounts by store.accounts.collectAsState()
                 val providers by store.providers.collectAsState()
+                val favorites by store.favorites.collectAsState()
                 val usageRefreshing by store.usageRefreshing.collectAsState()
                 val shared by store.shared.collectAsState()
                 val sharePick by store.sharePick.collectAsState()
@@ -172,6 +179,9 @@ class MainActivity : ComponentActivity() {
                 // Another task, or no task: the preview closes.
                 var previewFor by rememberSaveable { mutableStateOf(open) }
                 if (open != previewFor) { previewFor = open; preview = null }
+                // A share link or a page of the server tapped anywhere (LinkOpening.net) or opened from outside.
+                val netOpen by netPreview.collectAsState()
+                LaunchedEffect(netOpen) { netOpen?.let { preview = it; netPreview.value = null } }
                 var usageReport by rememberSaveable { mutableStateOf(false) }
                 var addAccount by rememberSaveable { mutableStateOf(false) }
                 var notifications by rememberSaveable { mutableStateOf(false) }
@@ -394,7 +404,9 @@ class MainActivity : ComponentActivity() {
                                     offline = offline,
                                     voiceOn = voiceOn,
                                     models = models,
-                                    providerNames = names,
+                                    providers = providers,
+                                    favorites = favorites,
+                                    onToggleFavorite = store::toggleFavorite,
                                     onBack = { store.open(null) },
                                     wide = if (frame) dev.taskdesk.mobile.ui.WideToggle(listHidden) { listHidden = !listHidden } else null,
                                     replyFocus = replyFocus,
@@ -560,6 +572,12 @@ class MainActivity : ComponentActivity() {
         dev.taskdesk.mobile.secure.Auth.detach(this)
     }
 
+    override fun onDestroy() {
+        // The link hook holds this activity: a new one (a turn, a fold) sets its own in onCreate.
+        if (LinkOpening.net === netHook) LinkOpening.net = null
+        super.onDestroy()
+    }
+
     override fun onStop() {
         super.onStop()
         store.stop()
@@ -589,7 +607,7 @@ class MainActivity : ComponentActivity() {
             val ok = store.pair(data)
             Toast.makeText(this, if (ok) tr("Connected.") else tr("Not a connection link of a Taskdesk on your tailnet."), Toast.LENGTH_LONG).show()
         }
-        // A Taskdesk network join code (Settings › Taskdesk network › Add a phone): the pairing screen shows the progress.
+        // A Taskdesk network join code (Settings › Places › Taskdesk network › Add a phone): the pairing screen shows the progress.
         // Show the error in the pairing screen (or in-app ToastBar when already paired) instead of a system Toast,
         // which Android truncates after two lines (#1358).
         if (data != null && data.startsWith("taskdesk://join")) {
@@ -601,6 +619,11 @@ class MainActivity : ComponentActivity() {
         }
         // A connector's sign-in page is done (server googlesignin.ts / oauthcallback: taskdesk://logins?connectorLogin=…&ok=1
         // or &error=…): bringing the app back closed the in-app tab; the Connectors page says how it went.
+        // A share link (`taskdesk://netshare/<id>`, the older `taskdesk://share/<id>`): the page in the preview.
+        // `taskdesk://share?id=…` (no id in the path) is the iPhone share extension's and not a share link.
+        if (data != null && NetLinks.routeLink(data, NetLinks.NO_CTX) is NetLinks.Link.Share && !openNet(data)) {
+            Toast.makeText(this, tr("Connect this phone to your Taskdesk first."), Toast.LENGTH_LONG).show()
+        }
         if (data != null && data.startsWith("taskdesk://logins")) {
             val u = Uri.parse(data)
             store.loginReturn.value = Store.LoginReturn(u.getQueryParameter("connectorLogin") ?: tr("Connector"), u.getQueryParameter("ok") == "1", u.getQueryParameter("error"))
@@ -618,6 +641,24 @@ class MainActivity : ComponentActivity() {
             // A to-do reminder (push.ts `notifyTodo`, `open: todos`): the to-do list (Issues on a server that has them).
             "todos" -> store.openTodos()
         }
+    }
+
+    /**
+     * A link of the server (NetLinks.kt) opens in the app: a share link or a task's files in the preview, a page on
+     * another port of the server (Taskdesk network) in the preview, which shares the port first; any other page of the
+     * server says where it opens. False for any other link (it opens as before) and without a real pairing.
+     */
+    private fun openNet(url: String): Boolean {
+        val p = store.pairing.value ?: return false
+        if (p.isDemo) return false
+        when (val r = NetLinks.routeLink(url, NetLinks.ctxOf(p))) {
+            is NetLinks.Link.Share -> netPreview.value = dev.taskdesk.mobile.api.TaskItem.PreviewRef(NetLinks.shareLink(r.id, r.path), at = System.currentTimeMillis().toDouble())
+            is NetLinks.Link.Preview -> netPreview.value = dev.taskdesk.mobile.api.TaskItem.PreviewRef(r.path, at = System.currentTimeMillis().toDouble())
+            is NetLinks.Link.Port -> netPreview.value = dev.taskdesk.mobile.api.TaskItem.PreviewRef(url.trim(), at = System.currentTimeMillis().toDouble())
+            is NetLinks.Link.Server -> store.toast.value = Store.Toast(tr(NetLinks.SERVER_NOTE))
+            NetLinks.Link.Web -> return false
+        }
+        return true
     }
 
     private fun askForNotifications() {
