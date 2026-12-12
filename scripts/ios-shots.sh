@@ -21,6 +21,8 @@ OUT="$ROOT/ios-shots"; DATA="$(mktemp -d)"; IP="${SHOTS_IP:-100.64.0.11}"; PORT=
 mkdir -p "$OUT" "$DATA/events"
 [ "${SHOTS_ONLY:-}" = workingchip ] && echo '{"workingChip":true}' > "$DATA/settings.json"
 [ "${SHOTS_ONLY:-}" = german ] && echo '{"language":"de"}' > "$DATA/settings.json"
+# SHOTS_ONLY=models: the model picker (ModelPicker.swift) on ♥ with a favourite, and on the Claude tab.
+[ "${SHOTS_ONLY:-}" = models ] && echo '{"favorites":[{"provider":"claude","model":"haiku"}]}' > "$DATA/settings.json"
 # The phone listener binds to a Tailscale address only: give the loopback one.
 ifconfig | grep -q "inet $IP " || sudo ifconfig lo0 alias "$IP" up
 NOW=$(($(date +%s) * 1000))
@@ -329,7 +331,7 @@ if [ "${SHOTS_ONLY:-}" = gestures ]; then
   REC=$!
   sleep 1
   (cd "$ROOT/ios" && TEST_RUNNER_PAIR="$PAIR" TEST_RUNNER_TASK="${TASK:-demo-long}" xcodebuild test -project Taskdesk.xcodeproj \
-    -scheme Taskdesk -destination "id=$DEV" -only-testing:TaskdeskUITests 2>&1 | grep -E "Test Case|error:|TEST (SUCCEEDED|FAILED)") || true
+    -scheme Taskdesk -destination "id=$DEV" -only-testing:TaskdeskUITests/CardGestureTests 2>&1 | grep -E "Test Case|error:|TEST (SUCCEEDED|FAILED)") || true
   kill -INT "$REC"; wait "$REC" 2>/dev/null || true
   kill %1 2>/dev/null || true
   exit 0
@@ -459,6 +461,11 @@ if [ "${SHOTS_ONLY:-}" = issues ]; then issue_shots; kill %1 2>/dev/null || true
 quote_shots() { shot 41-reply-quote 10 -demoOpen demo-quote -demoQuote q4; }
 if [ "${SHOTS_ONLY:-}" = quote ]; then quote_shots; kill %1 2>/dev/null || true; exit 0; fi
 if [ "${SHOTS_ONLY:-}" = cards ]; then cards_shots; kill %1 2>/dev/null || true; exit 0; fi
+model_shots() { # the model picker (ModelPicker.swift): ♥, then the Claude tab
+  shot 85-model-picker 16 -demoOpen demo-ask -demoModels 1 -demoModelTab fav
+  shot 86-model-picker-claude 16 -demoOpen demo-ask -demoModels 1 -demoModelTab claude
+}
+if [ "${SHOTS_ONLY:-}" = models ]; then model_shots; kill %1 2>/dev/null || true; exit 0; fi
 if [ "${SHOTS_ONLY:-}" = remind ]; then
   shot 13-remind-done 10 -demoOpen demo-remind-done
   shot 14-remind-ask 10 -demoOpen demo-remind-ask
@@ -516,6 +523,7 @@ if full; then shot 16-done-behind 10 -demoOpen demo-done-behind; fi
 if full; then shot 18-done-behind-todo 10 -demoOpen demo-done-todo; fi
 if full; then shot 26-side-chat 8 -demoOpen demo-side; fi
 if full; then cards_shots; fi
+if full; then model_shots; fi
 if full; then approval_shots; fi
 if full; then dark_shots; fi
 if full; then bot_shots; fi

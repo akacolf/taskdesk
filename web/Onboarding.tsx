@@ -20,9 +20,11 @@ import { AllowMac, canAllowMac } from './AllowMac.tsx';
 import { accessShown } from './tourcua.ts';
 import { forgetScreen, keepScreen, resumeScreen } from './tourresume.ts';
 import { ImportComputer, type ImportControls } from './ImportComputer.tsx';
+import { ImportSessions } from './ImportSessions.tsx';
 import { tourButton } from './importcomputer.ts';
 import { isTyping } from './typing.ts';
 import { Mascot } from './Mascot.tsx';
+import { TourLogo } from './Logo.tsx';
 import { WhereFlow, setupApp } from './TourWhere.tsx';
 import { TourChoice } from './TourChoice.tsx';
 import { ConnectGithub } from './TourGithub.tsx';
@@ -31,18 +33,23 @@ import { t, useT, useTN } from './i18n.ts';
 
 const inElectron = navigator.userAgent.includes('Electron');
 
-type Screen = 'where' | 'hello' | 'install' | 'model' | 'github' | 'import' | 'computer' | 'access' | 'intro' | 'ready';
+type Screen = 'where' | 'hello' | 'install' | 'model' | 'sessions' | 'github' | 'import' | 'computer' | 'access' | 'intro' | 'ready';
 // The first start on a computer is the AI setup only (server/onboarding.ts TOUR_STEPS): install what Taskdesk needs,
 // the model, and computer use where the Mac app can show its permissions (Mac, Electron): first the question whether
 // agents may use apps on this computer ('computer', yes recommended); only a yes shows the permissions ('access').
 const MAC: Screen[] = canAllowMac() ? ['computer', 'access'] : [];
+/** On a server the desktop app on Windows or Linux asks the same question, without a permissions screen (none there):
+ *  a yes turns computer use on, and the Windows app then installs Cua Driver (electron/main.cjs startComputer). */
+const SERVER_COMPUTER: Screen[] = MAC.length ? MAC : inElectron ? ['computer'] : [];
 /** The tour's install step: Cua Driver comes only with the yes to computer use, never before it. */
 const TOUR_INSTALL: InstallItem['id'][] = ['claude', 'gh', 'clt'];
-const FIRST_RUN: Screen[] = ['hello', 'install', 'model', ...MAC];
-/** On a server (server/onboarding.ts SERVER_STEPS): no install step (its admin installs what it needs); the model,
- *  GitHub, what the person's computer has to bring along (connectors, keys, memory, rules; this app's own screen),
- *  computer use on the person's Mac, and the three short cards. */
-const SERVER_RUN: Screen[] = ['hello', 'model', 'github', 'import', ...MAC, 'intro'];
+// One order for every first start (server/onboarding.ts TOUR_STEPS and SERVER_STEPS): name and use, install (only on
+// this computer), the model, GitHub, sessions, the computer's setup (only on a server: here it is already on this
+// computer), computer use, the three short cards. 'sessions' and 'import' are this app's own screens, not server steps.
+const FIRST_RUN: Screen[] = ['hello', 'install', 'model', 'github', 'sessions', ...MAC, 'intro'];
+/** On a server (SERVER_STEPS): no install step (its admin installs what it needs); the rest in the same order, with what
+ *  the person's computer has to bring along (connectors, keys, memory, rules) after the sessions. */
+const SERVER_RUN: Screen[] = ['hello', 'model', 'github', 'sessions', 'import', ...SERVER_COMPUTER, 'intro'];
 /** Every screen a first start may show, to resume on after a restart (whether it is a server is known only later). */
 const ANY_FIRST: Screen[] = [...FIRST_RUN, ...SERVER_RUN.filter((x) => !FIRST_RUN.includes(x))];
 /** The answers of the "Let agents use apps on this computer?" screen: yes first, recommended and preselected. */
@@ -118,6 +125,9 @@ export function Onboarding({
   const bindImportKeys = useCallback((fn: ((e: KeyboardEvent) => boolean) | null) => void (importKeys.current = fn), []);
   // The import screen's one primary button: "Import and continue" while parts are ticked, else "Continue".
   const [importCtl, setImportCtl] = useState<ImportControls | null>(null);
+  // The sessions screen's own keys (A, P, N, the list's keys, ↵): every key passes the tour first.
+  const sessionKeys = useRef<((e: KeyboardEvent) => boolean) | null>(null);
+  const bindSessionKeys = useCallback((fn: ((e: KeyboardEvent) => boolean) | null) => void (sessionKeys.current = fn), []);
   // The 'where' screen's warning "Only on this computer?" (its small link, and the tour's Skip there).
   const [warn, setWarn] = useState(false);
   // The GitHub screen: the login once signed in; true while its sign-in terminal has the keys.
@@ -147,8 +157,8 @@ export function Onboarding({
   }, [screen]);
   /** Records the person's done or skip on the server (the step's effect runs there too; it is the same as the app's). */
   const record = useCallback((step: Screen, action: 'done' | 'skip', value?: unknown) => {
-    // 'import' is this app's own screen, not a step of the server's tour.
-    if (!firstRun || remote.current === false || step === 'ready' || step === 'import' || step === 'where') return;
+    // 'import' and 'sessions' are this app's own screens, not steps of the server's tour.
+    if (!firstRun || remote.current === false || step === 'ready' || step === 'import' || step === 'sessions' || step === 'where') return;
     void api
       .onboardingStep(step, action, value)
       .then((st) => {
@@ -351,9 +361,10 @@ export function Onboarding({
       return SCREENS[Math.max(0, to)];
     });
   }, [SCREENS, cu, cuaHere]);
-  const importBtn = tourButton({ ticked: importCtl?.ticked ?? 0, busy: importCtl?.busy ?? false, results: importCtl?.results ?? null });
+  const importBtn = tourButton({ ticked: importCtl?.ticked ?? 0, busy: importCtl?.busy ?? false, reading: importCtl?.reading, unread: importCtl?.unread, results: importCtl?.results ?? null });
   const importPrimary = useCallback(() => {
     if (importBtn.action === 'import') importCtl?.run();
+    else if (importBtn.action === 'scan') importCtl?.scan();
     else if (importBtn.action === 'next') next();
   }, [importBtn.action, importCtl, next]);
 
@@ -362,6 +373,10 @@ export function Onboarding({
     const onKey = (e: KeyboardEvent) => {
       if (screen === 'model' && connecting && !ready) return;
       e.stopPropagation();
+      if (screen === 'sessions' && sessionKeys.current?.(e)) {
+        e.preventDefault();
+        return;
+      }
       if (screen === 'import' && importKeys.current?.(e)) {
         e.preventDefault();
         return;
@@ -456,7 +471,7 @@ export function Onboarding({
       <div className="drag-strip" />
       <div className="tour-top">
         <span className="tour-brand">
-          <svg className="tour-logo" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="14" fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round" strokeDasharray="60.9 27.0" transform="rotate(-112 24 24)" /><circle cx="11.1" cy="18.5" r="4.5" fill="var(--live)" /></svg> Taskdesk
+          <TourLogo /> Taskdesk
         </span>
         <span className="tour-dots" aria-label={tr('Step {n} of {total}', { n: SCREENS.indexOf(screen) + 1, total: SCREENS.length })}>
           {SCREENS.map((s) => (
@@ -590,6 +605,16 @@ export function Onboarding({
           </section>
         )}
 
+        {screen === 'sessions' && (
+          <section className="tour-card">
+            <Mascot say={mascotLine} />
+            <p className="tour-eyebrow">{tr('Optional · Your sessions')}</p>
+            <h1>{tr('Bring your sessions along.')}</h1>
+            <p className="tour-lede">{tr('Already working with Claude Code, Codex or Antigravity? Go on with those sessions here: each becomes a task with its conversation. Nothing changes in the original apps.')}</p>
+            <ImportSessions tour bindKeys={bindSessionKeys} onDone={next} onSkip={next} onBack={back} />
+          </section>
+        )}
+
         {screen === 'import' && (
           <section className="tour-card">
             <Mascot say={mascotLine} />
@@ -602,6 +627,10 @@ export function Onboarding({
             <div className="tour-foot">
               <Button variant="ghost" onClick={back} kbd="←">
                 {tr('Back')}</Button>
+              {importBtn.action === 'scan' && (
+                <Button variant="ghost" onClick={next}>
+                  {tr('Not now')}</Button>
+              )}
               <Button variant="primary" disabled={importBtn.action === 'wait'} onClick={importPrimary}>
                 {importBtn.label} {importBtn.keys && <Kbd>{importBtn.keys}</Kbd>}
               </Button>
@@ -691,6 +720,8 @@ function sayFor(screen: Screen, s: { installReady: boolean; ready: boolean; firs
       return s.installReady ? t('All here. On we go!') : t('I fetch the tools for you. Sit back, it takes a minute.');
     case 'model':
       return s.ready ? t('Your agents can think now. Nice!') : t('Now the brain your agents think with.');
+    case 'sessions':
+      return t('Already working somewhere else? Take it along.');
     case 'import':
       return t('Bring your setup along, so agents feel at home here.');
     case 'computer':

@@ -476,6 +476,14 @@ extension Array {
     subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
 
+/// Redraws only when what it shows changed (`.equatable()` in the chat; see EventView's `==`): `toggle` is a new
+/// closure on every redraw of the chat but always does the same.
+extension FoldedCard: Equatable {
+    static func == (a: FoldedCard, b: FoldedCard) -> Bool {
+        a.event == b.event && a.answer == b.answer && a.open == b.open && a.owner == b.owner && a.answeredBy == b.answeredBy
+    }
+}
+
 /// An answered or closed card (or an older done card) in the chat: one quiet line; a tap unfolds it.
 struct FoldedCard: View {
     let event: ChatEvent

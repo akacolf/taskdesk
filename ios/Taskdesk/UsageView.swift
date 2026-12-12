@@ -51,6 +51,8 @@ struct ProviderUsage: Codable, Identifiable {
     var id: String
     var kind: String
     var name: String
+    /// An ACP provider's agent (its own logo in the model picker).
+    var agent: String?
     var email: String?
     var ready: Bool
     var status: String

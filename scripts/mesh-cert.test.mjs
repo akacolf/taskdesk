@@ -62,7 +62,7 @@ test('without a public IPv4 the other name says where the address goes', () => {
   assert.match(problem('mesh.example.com', '', RATE_LIMITED), /TASKDESK_MESH_HOST=<public IPv4>\.nip\.io/)
 })
 
-const HETZNER_FIX = /Open 443\/tcp, 3478\/udp and 41642\/udp in the firewall in front of the server \(Hetzner\): In the Hetzner Cloud Console open Firewalls/
+const HETZNER_FIX = /Open 443\/tcp, 8444\/tcp, 3478\/udp and 41642\/udp in the firewall in front of the server \(Hetzner\): In the Hetzner Cloud Console open Firewalls/
 
 test('a connection error says 443/tcp is blocked from outside, with the setup page\'s Hetzner steps', () => {
   assert.equal(kind(CLOSED_PORT), 'connection')

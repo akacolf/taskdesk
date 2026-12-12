@@ -212,6 +212,8 @@ targets:
       - path: ../web/plan.cases.json  # the step list's cases (web/plan.test.ts)
       - path: ../web/quote.cases.json  # reply quotes, the same cases as web/quote.test.ts
         buildPhase: resources
+      - path: ../web/modelpicker.cases.json  # the model picker's rows, the same cases as web/modelpicker.test.ts
+        buildPhase: resources
       - path: ../web/voicebubble.cases.json  # a voice bubble's line and Cancel / Transcribe again, the same cases as web/voice.test.ts
         buildPhase: resources
       - path: ../web/copyline.cases.json  # copy lines in markdown, the same cases as web/copyline.test.ts
@@ -233,6 +235,8 @@ targets:
       - path: ../web/multiask.cases.json  # a card with several questions (Other, Skip, the answer), the same cases as web/multiask.test.ts
         buildPhase: resources
       - path: ../web/takeover.cases.json  # who sees a Bot takeover card, the same cases as web/takeover.test.ts
+        buildPhase: resources
+      - path: ../web/netlinks.cases.json  # where a link opens on the Taskdesk network, the same cases as web/netlinks.test.ts
         buildPhase: resources
       - path: ../server/shown.cases.json  # signed approval texts and their lines (server/itemlogins.test.ts)
         buildPhase: resources
