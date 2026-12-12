@@ -1,7 +1,7 @@
 // What happens to dictated text after speech to text, in code (no model, no wait), like Wispr Flow:
 // spoken punctuation that cannot mean anything else ("neue Zeile", "Fragezeichen", "new paragraph", …) and snippets
 // (a spoken cue becomes the person's saved text). Words that also have another meaning ("Komma", "Punkt", "period")
-// are left to the clean-up model (CLEANUP_PROMPT in dictate.ts), which sees the sentence. Pure, tested.
+// are left to the clean-up model (DEFAULT_CLEANUP_PROMPT in speech/prefs.ts), which sees the sentence. Pure, tested.
 
 type Mark = { re: RegExp; to: string };
 

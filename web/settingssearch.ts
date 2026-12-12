@@ -28,6 +28,7 @@ const SECTION_WORDS: Partial<Record<SettingsId, string>> = {
   general: "version update about name account help",
   behavior: "preferences options how taskdesk acts",
   features: "modules side products turn on off inbox assistant messengers passwords vaults",
+  people: "people team members users add person invite colleague teammate join admin login",
   care: "health repair failures nightly updates server updates self heal maintenance bug report issue feedback idea github problem",
   accounts: "claude anthropic login subscription models providers api key llm ai",
   providers: "claude anthropic models providers",
@@ -39,7 +40,8 @@ const SECTION_WORDS: Partial<Record<SettingsId, string>> = {
   connectors: "connectors integrations mcp tools folder apps services",
   folders: "connectors per folder project mcp",
   passwords: "passwords vaults 1password bitwarden keepass logins credentials cards",
-  github: "github git gh sign in repositories repos app",
+  secrets: "secrets keys api key tokens token oauth client env environment variables credentials bot token app password",
+  "connector-github": "github git gh sign in repositories repos app",
   mac: "computer mac laptop desktop pc pair run commands",
   phone: "iphone android mobile phone app pair qr",
   chats: "personal assistant chat apps messengers whatsapp telegram slack discord email channel",
@@ -57,6 +59,7 @@ const SECTION_WORDS: Partial<Record<SettingsId, string>> = {
 export const SETTINGS_INDEX: SettingsEntry[] = [
   // General
   { section: "general", label: "Your name", words: "name call me", only: ["single"] }, // i18n-ignore
+  { section: "general", label: "Profile picture", words: "avatar photo picture image initials google account face", only: ["mp"] }, // i18n-ignore
   { section: "general", label: "Signed in as", words: "account user who am i admin", only: ["mp"] }, // i18n-ignore
   { section: "general", label: "Keep the computer awake while tasks work", words: "sleep awake caffeinate lid closed battery", only: ["mac"] }, // i18n-ignore
   { section: "general", label: "Also while the server runs tasks here", words: "keep awake sleep server sessions commands lid", only: ["mac"] }, // i18n-ignore
@@ -83,6 +86,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "general", label: "Private sessions, only on this computer", group: "Windows", words: "private local incognito", only: ["electron", "server"] }, // i18n-ignore
   { section: "general", label: "Help" }, // i18n-ignore
   { section: "general", label: "Keyboard shortcuts", group: "Help", words: "keys hotkeys keybindings shortcuts cheat sheet" }, // i18n-ignore
+  { section: "general", label: "Bring in sessions", group: "Bring in sessions", words: "import sessions claude code codex antigravity take over move history conversations migrate" }, // i18n-ignore
   { section: "general", label: "Welcome tour", group: "Help", words: "onboarding intro tutorial start" }, // i18n-ignore
   // Behavior
   { section: "behavior", label: "Bring Taskdesk to the front when a task needs you", words: "focus raise window popup foreground", only: ["electron"] }, // i18n-ignore
@@ -92,7 +96,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "behavior", label: "Shortcut hints", words: "key hints tips keyboard" }, // i18n-ignore
   { section: "behavior", label: "Voice input", words: "mic microphone dictation speech voice messages transcribe fn" }, // i18n-ignore
   { section: "voice", label: "Voice", words: "speech to text transcription dictation whisper parakeet model mic" }, // i18n-ignore
-  { section: "voice", label: "Transcribe with", words: "engine local model apple speech openai openrouter gemini google xai grok elevenlabs custom whisper server cloud off download parakeet canary api key add change check" }, // i18n-ignore
+  { section: "voice", label: "Transcribe with", words: "engine local model apple speech openai openrouter gemini google xai grok elevenlabs custom whisper server cloud off download parakeet canary api key add change check recommended better transcripts paid free" }, // i18n-ignore
   { section: "voice", label: "Free tier", words: "gemini google ai studio free key no card training" }, // i18n-ignore
   { section: "voice", label: "Silence filtering", words: "vad voice activity silero noise hallucination" }, // i18n-ignore
   { section: "voice", label: "Remove filler words", words: "um uh äh filler" }, // i18n-ignore
@@ -169,19 +173,21 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "logins", label: "Add a connector", words: "add search connect url mcp integration", find: "Add a connector", only: ["mp"] }, // i18n-ignore
   { section: "logins", label: "Browser logins", group: "Connectors", words: "oauth sign in again login broken", only: ["mp"] }, // i18n-ignore
   { section: "logins", label: "API keys", group: "Connectors", words: "key replace key token secret", only: ["mp"] }, // i18n-ignore
-  { section: "logins", label: "Google and Microsoft accounts", group: "Connectors", words: "gmail outlook calendar drive google microsoft", only: ["mp"] }, // i18n-ignore
-  { section: "logins", label: "Protected", group: "Connectors", words: "protected phone approval face id", only: ["mp"] }, // i18n-ignore
+  { section: "logins", label: "Google Workspace and Microsoft 365", group: "Connectors", words: "gmail outlook calendar drive google microsoft workspace 365", only: ["mp"] }, // i18n-ignore
+  { section: "logins", label: "Levels", group: "Connectors", words: "level fills at once asks you never for agents approval turn off disable protected phone face id", only: ["mp"] }, // i18n-ignore
+  { section: "logins", label: "Google accounts that ask you", group: "Server setup", words: "google oauth client id server admin protected phone", only: ["mp"] }, // i18n-ignore
+  { section: "logins", label: "GitHub", group: "Connectors", words: "github sign in repositories git gh", only: ["mp"] }, // i18n-ignore
   { section: "logins", label: "Other keys", group: "Connectors", words: "secrets env keys key store scripts deploys", only: ["mp"] }, // i18n-ignore
   { section: "folders", label: "Per folder", words: "connectors per folder project", only: ["mp"] }, // i18n-ignore
   { section: "connectors", label: "Per folder", group: "Connectors per folder", words: "connectors per folder project", only: ["single"] }, // i18n-ignore
-  // GitHub (the sign-in and its GitHub App)
-  { section: "github", label: "Signed in", words: "github sign in login gh git account" }, // i18n-ignore
-  { section: "github", label: "GitHub App", words: "github app taskdesk agents installation" }, // i18n-ignore
-  { section: "github", label: "Repositories", words: "github repos pick install access" }, // i18n-ignore
-  { section: "github", label: "Use your own GitHub App", words: "own github app self host self-hosted client id slug device flow" }, // i18n-ignore
-  { section: "github", label: "App slug", group: "Use your own GitHub App", words: "github app slug name" }, // i18n-ignore
-  { section: "github", label: "Client ID", group: "Use your own GitHub App", words: "github app client id iv23 oauth" }, // i18n-ignore
-  { section: "github", label: "Back to Taskdesk Agents", group: "Use your own GitHub App", words: "default reset github app" }, // i18n-ignore
+  // GitHub: the GitHub row's detail inside Connectors (the sign-in and its GitHub App)
+  { section: "connector-github", label: "Signed in", words: "github sign in login gh git account" }, // i18n-ignore
+  { section: "connector-github", label: "GitHub App", words: "github app taskdesk agents installation" }, // i18n-ignore
+  { section: "connector-github", label: "Repositories", words: "github repos pick install access" }, // i18n-ignore
+  { section: "connector-github", label: "Use your own GitHub App", words: "own github app self host self-hosted client id slug device flow" }, // i18n-ignore
+  { section: "connector-github", label: "App slug", group: "Use your own GitHub App", words: "github app slug name" }, // i18n-ignore
+  { section: "connector-github", label: "Client ID", group: "Use your own GitHub App", words: "github app client id iv23 oauth" }, // i18n-ignore
+  { section: "connector-github", label: "Back to Taskdesk Agents", group: "Use your own GitHub App", words: "default reset github app" }, // i18n-ignore
   // Passwords (server)
   { section: "passwords", label: "Your devices", group: "Passwords", words: "devices phone computer mac key link linked set up this computer approve", find: "Your devices", only: ["server"] }, // i18n-ignore
   { section: "passwords", label: "This computer", group: "Your devices", words: "computer mac set up passwords vaults key secure enclave device", only: ["server"] }, // i18n-ignore
@@ -189,11 +195,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "passwords", label: "Your vaults", group: "Passwords", words: "vault new vault level free approval never", find: "Passwords", only: ["server"] }, // i18n-ignore
   { section: "passwords", label: "Import passwords", group: "Passwords", words: "import export file csv 1password bitwarden chrome firefox apple lastpass dashlane keepass proton nordpass keeper enpass roboform", find: "Where each app exports", only: ["server"] }, // i18n-ignore
   { section: "passwords", label: "Copy a connected vault in", words: "copy sync connected vault", only: ["server"] }, // i18n-ignore
-  { section: "passwords", label: "Connect a vault that fills at once", group: "Passwords", words: "1password bitwarden vaultwarden keepassxc password manager service account token connect free", only: ["server"] }, // i18n-ignore
+  { section: "passwords", label: "Connect a vault that fills at once", group: "Passwords", words: "1password bitwarden vaultwarden keepassxc password manager service account token connect free", find: "Connected password managers", only: ["server"] }, // i18n-ignore
   { section: "passwords", label: "Connected password managers", group: "Passwords", words: "1password bitwarden keepassxc connected vaults", only: ["server"] }, // i18n-ignore
   { section: "passwords", label: "More", group: "Passwords", words: "more options", only: ["server"] }, // i18n-ignore
+  { section: "passwords", label: "Keys for agents and programs", group: "Your vaults", words: "keys api tokens secrets vault", only: ["server"] }, // i18n-ignore
   { section: "passwords", label: "Vaults that ask you each time, and cards", group: "More", words: "on request approval credit card payment", only: ["server"] }, // i18n-ignore
   { section: "passwords", label: "Sites with “Sign in with Google”", group: "More", words: "google sign in sso microsoft apple", only: ["server"] }, // i18n-ignore
+  // Secrets (every mode)
+  { section: "secrets", label: "New secret", words: "add key token api key store save new", find: "New secret" }, // i18n-ignore
+  { section: "secrets", label: "Needs you", group: "Secrets", words: "missing key failed check broken no value", find: "Needs you" }, // i18n-ignore
+  { section: "secrets", label: "Level", group: "Secrets", words: "fills at once asks you never for agents approval protect", find: "Level" }, // i18n-ignore
+  { section: "secrets", label: "Used by", group: "Secrets", words: "connector provider model voice messenger which uses", find: "Used by" }, // i18n-ignore
+  { section: "secrets", label: "Name for scripts", group: "Secrets", words: "taskdesk secret get env variable script command", find: "Name for scripts" }, // i18n-ignore
   // Your computer (server)
   { section: "mac", label: "Paired computers", group: "Your computer", words: "mac pc pair forget default connected offline", find: "Your computer", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Run on my computer without asking", words: "auto approve commands run_on_mac without asking", find: "without asking", only: ["server"] }, // i18n-ignore
@@ -212,6 +225,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "import", label: "Which file, into which vault", group: "Import from your computer", words: "password export file vault csv 1pux import", only: ["server"] }, // i18n-ignore
   // Phone app
   { section: "phone", label: "Connect the phone app", words: "iphone android qr code pair connect scan testflight install", find: "Phone app" }, // i18n-ignore
+  // People (People.tsx, admins of a shared server)
+  { section: "people", label: "People", words: "people team members users list", only: ["mp"] }, // i18n-ignore
+  { section: "people", label: "Tailscale login", words: "login email sign in new person", only: ["mp"] }, // i18n-ignore
+  { section: "people", label: "Admin", words: "admin new person may manage people accounts", only: ["mp"] }, // i18n-ignore
+  { section: "people", label: "Add a person", words: "invite new user teammate colleague member join code login tailscale", only: ["mp"] }, // i18n-ignore
+  { section: "people", label: "People on this server", words: "users members team admins list", only: ["mp"] }, // i18n-ignore
   // Taskdesk network
   { section: "places", label: "Add a device", group: "Taskdesk network", words: "join code add computer add phone", find: "Taskdesk network" }, // i18n-ignore
   { section: "places", label: "My devices", words: "devices network remove" }, // i18n-ignore

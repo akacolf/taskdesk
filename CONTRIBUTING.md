@@ -27,10 +27,13 @@ You need Node 22.18 or newer and pnpm. With nvm, run `nvm install` before `nvm u
 
 ```bash
 git clone https://github.com/taskdeskdev/taskdesk && cd taskdesk
+corepack enable pnpm            # pnpm in the version package.json names
 pnpm install
 pnpm build                      # the web UI into dist/
 env -u TASKDESK_SOCKET -u TASKDESK_ADMIN_SOCKET TASKDESK_DATA=/tmp/td-dev TASKDESK_PORT=5271 TASKDESK_MOBILE=0 node server/index.ts
 ```
+
+On Linux, `pnpm install` builds `node-pty` from source (it ships no Linux build), so it needs Python 3, make and a C++ compiler: `sudo apt install build-essential python3` on Debian and Ubuntu.
 
 Open http://127.0.0.1:5271. The UI, settings and most pages work at once; agents need a model account (a Claude Code login, or another provider in Settings). `/tmp/td-dev` holds all data of this instance: delete it to start fresh. `pnpm typecheck` and `pnpm test` (about a minute) need nothing else: most issues need no Mac and no model login.
 

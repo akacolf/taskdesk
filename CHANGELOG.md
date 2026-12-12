@@ -4,6 +4,8 @@ What changed for the person who uses Taskdesk. Versions follow [semantic version
 
 ## Unreleased
 
+- Shared servers: folder checks (new task, terminal, webhook, folder picker) follow symlinks to where a folder really is, so a link in your home that points out of it counts as outside. The WhatsApp chat reads its threads.md only from inside your home. Reported by @PowerTonic.
+
 ## 0.4.0 (2026-12-11)
 
 - Protected Google accounts added with writing can now use Apps Script (read, change and run a script project) and Gmail filters. Add the account again on the phone with writing (Settings › Protected) so Google asks for the new permissions; these tools always ask for an approval with writing, also when they only read. Read-only accounts stay as they are. Running a script still needs every permission the script itself uses. Self-hosted: enable the Apps Script API in your Google Cloud project.

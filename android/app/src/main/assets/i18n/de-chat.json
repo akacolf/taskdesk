@@ -133,6 +133,17 @@
   "Stuck: {why}": "Hängt fest: {why}",
   "Switch account": "Konto wechseln",
   "Taskdesk picks per turn": "Taskdesk wählt pro Runde",
+  "Search models": "Modelle suchen",
+  "Favorites": "Favoriten",
+  "{name}: Not ready": "{name}: Nicht bereit",
+  "No favorites yet": "Noch keine Favoriten",
+  "No models found": "Keine Modelle gefunden",
+  "Show more": "Mehr anzeigen",
+  "Show less": "Weniger zeigen",
+  "Last used": "Zuletzt verwendet",
+  "Last used & recommended": "Zuletzt verwendet & empfohlen",
+  "Add to favorites": "Zu Favoriten hinzufügen",
+  "Remove from favorites": "Aus Favoriten entfernen",
   "Taskdesk suggests": "Taskdesk schlägt vor",
   "Text": "Text",
   "That time has passed.": "Diese Zeit ist schon vorbei.",
@@ -177,5 +188,7 @@
   "Write your own answer": "Eigene Antwort schreiben",
   "Skip this question": "Diese Frage überspringen",
   "Skip": "Überspringen",
-  "Submit": "Absenden"
+  "Submit": "Absenden",
+  "Waiting for room: {reason}": "Wartet auf Platz: {reason}",
+  "step {step} of {of}": "Schritt {step} von {of}"
 }

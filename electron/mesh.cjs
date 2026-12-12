@@ -305,13 +305,18 @@ function start({ bin, control, target, state, hostname = deviceName(), port, ssh
 }
 
 /**
- * The live proxy for the Mac's own Taskdesk service (server/macagent.ts reaches the server's computer channel through
- * it): its address and secret, for this person only (0600), gone when the app quits.
+ * The live network on this computer, for this person only (0600), gone when the app quits: the proxy's address and
+ * secret (the Mac's own Taskdesk service reaches the computer channel through it, server/macagent.ts), and for the
+ * kit's commands (kit/lib/meshlive.mjs: export-to, use-server, the gateway's headers, memory sync) the loopback SSH
+ * forward, the server's name on the network, its SSH host keys (GET /api/mesh/hostkeys, pinned by the kit) and the
+ * Chrome relay's port (chromerelay.cjs). Every platform. Any program of this OS user can read it (as everything in the
+ * user's folder); other users cannot.
  */
-function writeLive(file, { url, secret }) {
+function writeLive(file, { url, secret, ssh = '', name = '', chromePort = 0, hostKeys = [] }) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, `${JSON.stringify({ url, secret, pid: process.pid })}\n`, { mode: 0o600 });
+  const extra = { ...(ssh ? { ssh } : {}), ...(name ? { name } : {}), ...(chromePort ? { chromePort } : {}), ...(hostKeys.length ? { hostKeys } : {}) };
+  fs.writeFileSync(tmp, `${JSON.stringify({ url, secret, ...extra, pid: process.pid })}\n`, { mode: 0o600 });
   fs.renameSync(tmp, file);
 }
 function removeLive(file) {
@@ -349,10 +354,27 @@ function shareOrigin(baseUrl, shareId) {
   }
 }
 
-/** Extracts a share id from `taskdesk://share/<id>`, `<id>.share.localhost:<port>/...`, or `<baseUrl>/s/<id>/...`. */
+/** For the preview's session: the secret only on requests to a share's own origin on this app's proxy
+ *  (`http://<id>.share.localhost:<port of baseUrl>`, also its WebSocket), nothing else. */
+function withShareSecret(requestHeaders, reqUrl, baseUrl, secret) {
+  if (!secret) return requestHeaders;
+  try {
+    const u = new URL(reqUrl);
+    const base = new URL(baseUrl);
+    if (u.protocol !== 'http:' && u.protocol !== 'ws:') return requestHeaders;
+    if (!/^[a-f0-9]{12,32}\.share\.localhost$/i.test(u.hostname) || !base.port || u.port !== base.port) return requestHeaders;
+    if (!['127.0.0.1', 'localhost'].includes(base.hostname)) return requestHeaders;
+  } catch {
+    return requestHeaders;
+  }
+  return { ...requestHeaders, [HEADER]: secret };
+}
+
+/** Extracts a share id from `taskdesk://netshare/<id>` (or the older `taskdesk://share/<id>`),
+ *  `<id>.share.localhost:<port>/...`, or `<baseUrl>/s/<id>/...`. */
 function parseShareUrl(rawUrl, baseUrl) {
   const s = String(rawUrl || '').trim();
-  const deep = /^taskdesk:\/\/share\/([a-f0-9]{12,32})\/?$/i.exec(s);
+  const deep = /^taskdesk:\/\/(?:netshare|share)\/([a-f0-9]{12,32})\/?$/i.exec(s);
   if (deep) return deep[1].toLowerCase();
   try {
     const u = new URL(s);
@@ -402,4 +424,5 @@ module.exports = {
   withSecret,
   shareOrigin,
   parseShareUrl,
+  withShareSecret,
 };

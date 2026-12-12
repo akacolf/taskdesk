@@ -121,7 +121,7 @@ le_retry_after() {
 # fw_fix: how to open the ports in the firewall in front of this server, for its provider: the same words the setup
 # page shows (electron/setupclaim.cjs PROVIDERS, through setup-report.mjs fix; TASKDESK_PROVIDER picks one).
 fw_fix() {
-  local fix="" def="Open 443/tcp, 3478/udp and 41642/udp in the firewall in front of the server (the cloud provider's firewall, security group or cloud firewall), from anywhere."
+  local fix="" def="Open 443/tcp, 8444/tcp, 3478/udp and 41642/udp in the firewall in front of the server (the cloud provider's firewall, security group or cloud firewall), from anywhere."
   if [ -f "$SETUP_REPORT" ] && have node; then fix="$(timeout 10 node "$SETUP_REPORT" fix 2>/dev/null || true)"; fi
   printf '%s\n' "${fix:-$def}"
 }

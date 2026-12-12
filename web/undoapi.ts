@@ -160,6 +160,11 @@ export const UNDO_TABLE: Record<string, Entry> = {
   passwordImport: { what: () => t("Imported passwords"), why: () => t("Delete them in Passwords.") },
   passwordCopy: { what: () => t("Copied a vault"), why: () => t("Delete the copy in Passwords.") },
   passwordStopSync: { what: () => t("Stopped a vault's sync"), why: () => t("Copy it in again to sync.") },
+  // Settings › Secrets (docs/secrets.md): a key went to the server; a level is a security setting.
+  secretSet: { what: () => t("Saved a key"), why: SECRET },
+  secretLevel: { what: () => t("Changed a key's level"), why: SECURITY },
+  secretDelete: { what: () => t("Deleted a key"), why: () => t("It is in its vault's archive; store it again on Settings › Secrets.") },
+  secretTitle: { what: () => t("Renamed a key"), why: () => t("Rename it again on Settings › Secrets.") },
   // Your computer and the phone
   macPairing: { what: () => t("Paired a computer"), why: SECURITY },
   macUnpair: { what: () => t("Unpaired a computer"), why: SECURITY },
@@ -185,9 +190,10 @@ export const UNDO_TABLE: Record<string, Entry> = {
   deleteKey: { what: () => t("Deleted a key"), why: SECRET },
   replaceSecret: { what: () => t("Replaced a key"), why: SECRET },
   loginAgain: { what: () => t("Signed in again"), why: SECRET },
-  setVaultClient: { what: (a) => (a[1] ? t("Saved a Protected client") : t("Removed a Protected client")), why: SECURITY },
+  setVaultClient: { what: (a) => (a[1] ? t("Saved the server's Google client") : t("Removed the server's Google client")), why: SECURITY },
+  setConnectorLevel: { what: () => t("Changed a connector's level"), why: () => t("Set it again in Connectors.") },
   // The GitHub App of the sign-in: a change drops the old app's token, so going back needs a new sign-in too.
-  setGithubApp: { what: () => t("Changed the GitHub App"), why: () => t("Set the other app again in Settings › GitHub and sign in again.") },
+  setGithubApp: { what: () => t("Changed the GitHub App"), why: () => t("Set the other app again in Settings › Connectors › GitHub and sign in again.") },
   // Server browser
   browserRoute: { what: () => t("Changed where a site goes out"), why: () => t("Change it again in the browser's settings.") },
   setSensitiveSites: { what: () => t("Changed the sensitive sites"), why: () => t("Change the list again.") },
@@ -269,6 +275,8 @@ export const NO_STEP = [
   "openClaude", "browserTicket", "macBrowserOpen", "checkLogin", "accountCheck", "addAccountStatus", "retryVoice", "cancelVoice",
   // The tour's answers: each step has its own Back in the tour.
   "onboardingStep",
+  // The profile picture (Settings › General): the row itself is the way back (Use initials, Use account picture, Upload…).
+  "setProfilePicture",
   // A dev server (web/devservers.ts): starting it again is its own undo; nothing of the person's data changes.
   "devServerStart", "devServerRestart", "devServerStop",
   // The desktop app reports its own version (Settings › General › Versions); nothing the person changed.
@@ -277,6 +285,12 @@ export const NO_STEP = [
   "setTimeZone",
   // Learned dictionary words from edits to dictated text (web/dictlearn.ts): automatic background learning, removable in Settings › Voice › Dictionary.
   "speechLearn",
+  // Bring in sessions (web/ImportSessions.tsx): the new tasks are the result; archive one to take it back.
+  "importSessions",
+  // Add a person (Settings › People): makes a Linux user on the server; a person is removed by an admin on the server, not by Undo.
+  "addPerson",
+  // Settings › Secrets: showing a value and checking a key change nothing.
+  "secretReveal", "secretCheck",
 ];
 
 /** Wraps every listed call of the api so that it records its step at the click (dropped again when the call fails). */

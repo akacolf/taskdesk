@@ -17,6 +17,11 @@ import WebKit
 //   server's headers (the sandbox CSP) come along; the phone listener checks the person may read the task.
 // - an https page (a tailnet host, claude.ai): straight in the web view.
 // - localhost / 127.0.0.1: runs on the person's computer, out of the phone's reach: a note.
+// - a share link (`taskdesk://netshare/<id>`, `/s/<id>/…`; NetLinks.swift, the web's netlinks.ts): `ShareScheme` loads
+//   it at `taskdesk-share://<id>/…` (an origin of its own per share) from the server's `/s/<id>/…` through the app's
+//   connection. On the Taskdesk network a page of the server on another port is shared first (`POST
+//   /api/mesh/shares`), and any other page of the server gets a note: the phone reaches only the server's Taskdesk.
+//   `NetOpen` opens these from anywhere (a deep link, a card's or a message's link).
 
 extension EnvironmentValues {
     /// Set where the screen shows two pages (the open iPhone Duo, an iPad; TaskListView): the open task's previews
@@ -136,16 +141,31 @@ enum PreviewLink: Equatable {
     case web(URL)
     /// Cannot load on the phone: why, in words.
     case note(String)
+    /// Taskdesk network: a page of the server on this port; it is shared first (`API.shareMeshPort`), then the share
+    /// opens at `path`.
+    case port(Int, String)
 
     static let onComputer = "This page runs on your computer, which the phone cannot reach. Open it there."
     static let unknown = "This page cannot open here. Open it on your computer."
+    static let serverPage = "This page runs on the server. Open it in the desktop app, or in a browser on the server's network."
 
-    /// Where `raw` loads from the phone. `paired`: the app has a server (its files come through `PreviewScheme`).
-    static func resolve(_ raw: String, paired: Bool) -> PreviewLink {
+    /// Where `raw` loads from the phone. `paired`: the app has a server (its files and shares come through
+    /// `PreviewScheme` and `ShareScheme`). `net`: the pairing (NetLinks: the Taskdesk network, the server's names).
+    static func resolve(_ raw: String, paired: Bool, net: NetCtx = .none) -> PreviewLink {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.hasPrefix("/preview/") {
-            guard paired, let u = PreviewScheme.url(s) else { return .note(unknown) }
+        switch NetLinks.route(s, net) {
+        case let .share(id, path):
+            guard paired, let u = ShareScheme.url(id: id, path: path) else { return .note(unknown) }
             return .web(u)
+        case let .preview(path):
+            guard paired, let u = PreviewScheme.url(path) else { return .note(unknown) }
+            return .web(u)
+        case let .port(port, path):
+            return paired ? .port(port, path) : .note(unknown)
+        case .server:
+            return .note(serverPage)
+        case .web:
+            break
         }
         guard let u = URL(string: s), let scheme = u.scheme?.lowercased(), scheme == "https" || scheme == "http",
               let host = u.host?.lowercased(), !host.isEmpty else { return .note(unknown) }
@@ -168,6 +188,7 @@ enum PreviewLink: Equatable {
 
     /// The second line of a row: the host (first part) and path, or the file's name for a Taskdesk file preview.
     static func detail(_ url: String) -> String {
+        if case .share = NetLinks.route(url, .none) { return "Shared page" }
         if url.hasPrefix("/preview/") {
             let parts = url.split(separator: "/", omittingEmptySubsequences: true)
             let file = parts.count > 2 ? parts[2...].joined(separator: "/") : ""
@@ -199,6 +220,7 @@ enum PreviewLink: Equatable {
     /// `detail` in the app's language (only its fixed text changes).
     static func detailShown(_ url: String) -> String {
         let d = detail(url)
+        if d == "Shared page", case .share = NetLinks.route(url, .none) { return tr("Shared page") }
         return url.hasPrefix("/preview/") && d == "Files of this task" ? tr("Files of this task") : d
     }
 
@@ -207,6 +229,7 @@ enum PreviewLink: Equatable {
         switch why {
         case onComputer: return tr("This page runs on your computer, which the phone cannot reach. Open it there.")
         case unknown: return tr("This page cannot open here. Open it on your computer.")
+        case serverPage: return tr("This page runs on the server. Open it in the desktop app, or in a browser on the server's network.")
         default: return why
         }
     }
@@ -386,7 +409,7 @@ struct PreviewRow: View {
     }
 
     private var icon: String {
-        if case .note = PreviewLink.resolve(preview.url, paired: api != nil) { return "laptopcomputer" }
+        if case .note = PreviewLink.resolve(preview.url, paired: api != nil, net: NetCtx.current) { return "laptopcomputer" }
         return preview.url.hasPrefix("/preview/") ? "doc.richtext" : "globe"
     }
 }
@@ -427,9 +450,16 @@ struct PreviewPage: View {
     /// Inline with several pages: back to their list.
     var back: (() -> Void)? = nil
     @StateObject private var web = PreviewWeb()
+    /// Taskdesk network, a page on another port of the server: its share, once made (or why it could not be).
+    @State private var portShare: URL?
+    @State private var portError: String?
 
-    private var link: PreviewLink { PreviewLink.resolve(preview.url, paired: api != nil) }
-    private var start: URL? { if case .web(let u) = link { return u }; return nil }
+    private var link: PreviewLink { PreviewLink.resolve(preview.url, paired: api != nil, net: NetCtx.current) }
+    private var start: URL? {
+        if case .web(let u) = link { return u }
+        if case .port = link { return portShare }
+        return nil
+    }
     private var title: String {
         let t = web.title.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? PreviewLink.name(url: preview.url, label: preview.label) : t
@@ -465,12 +495,23 @@ struct PreviewPage: View {
     @ViewBuilder private var content: some View {
         switch link {
         case .web(let u):
-            PreviewWebView(web: web, api: api)
-                .overlay { if let e = web.failed { failure(e) } }
-                .overlay(alignment: .top) {
-                    if web.loading { PartProgress(value: web.progress * 100, size: .xs) }
+            webContent(u)
+        case let .port(port, path):
+            if let u = portShare {
+                webContent(u)
+            } else if let e = portError {
+                ContentUnavailableView {
+                    Label(tr("The page did not load"), systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(e)
+                } actions: {
+                    Button(tr("Try again")) { portError = nil } // the progress view's task asks again
                 }
-                .onAppear { web.attach(api); web.open(u) }
+                .frame(maxHeight: .infinity)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .task { await sharePort(port, path) }
+            }
         case .note(let why):
             ContentUnavailableView {
                 Label(PreviewLink.name(url: preview.url, label: preview.label), systemImage: "laptopcomputer")
@@ -483,15 +524,45 @@ struct PreviewPage: View {
         }
     }
 
-    /// Share, open in the browser, copy: for pages with a web address (a task's files have none outside the app).
+    private func webContent(_ u: URL) -> some View {
+        PreviewWebView(web: web, api: api)
+            .overlay { if let e = web.failed { failure(e) } }
+            .overlay(alignment: .top) {
+                if web.loading { PartProgress(value: web.progress * 100, size: .xs) }
+            }
+            .onAppear { web.attach(api); web.open(u) }
+    }
+
+    /// Taskdesk network: shares the server's port for this phone, then opens the share at `path`.
+    private func sharePort(_ port: Int, _ path: String) async {
+        guard let api else { portError = PreviewLink.noteShown(PreviewLink.unknown); return }
+        do {
+            let id = try await api.shareMeshPort(port)
+            guard let u = ShareScheme.url(id: id, path: path) else { throw URLError(.badServerResponse) }
+            portShare = u
+        } catch {
+            portError = error.localizedDescription
+        }
+    }
+
+    /// The link to copy for a page no browser can open: a share's own link (`taskdesk://netshare/<id>`, opens in the
+    /// apps), else the link the agent gave.
+    private func appLink(_ u: URL?) -> String {
+        if let u, u.scheme == ShareScheme.scheme, let id = u.host, NetLinks.isShareId(id) { return NetLinks.shareLink(id) }
+        return preview.url
+    }
+
+    /// Share, open in the browser, copy: for pages with a web address (a task's files have none outside the app). A
+    /// shared page, or a page of the server on the Taskdesk network, opens in no browser: only Copy link.
     @ViewBuilder private var shareMenu: some View {
         Menu {
-            if let u = web.url ?? start, u.scheme != PreviewScheme.scheme {
+            if let u = web.url ?? start, u.scheme != PreviewScheme.scheme, u.scheme != ShareScheme.scheme,
+               NetLinks.route(u.absoluteString, NetCtx.current) == .web {
                 ShareLink(item: u) { Label(tr("Share"), systemImage: "square.and.arrow.up") }
                 Button { UIApplication.shared.open(u) } label: { Label(tr("Open in browser"), systemImage: "safari") }
                 Button { UIPasteboard.general.url = u } label: { Label(tr("Copy link"), systemImage: "doc.on.doc") }
             } else {
-                Button { UIPasteboard.general.string = preview.url } label: { Label(tr("Copy link"), systemImage: "doc.on.doc") }
+                Button { UIPasteboard.general.string = appLink(web.url ?? start) } label: { Label(tr("Copy link"), systemImage: "doc.on.doc") }
             }
         } label: { Label(tr("Share"), systemImage: "square.and.arrow.up") }
     }
@@ -531,6 +602,8 @@ struct PreviewPage: View {
     let view: WKWebView
     /// Loads `taskdesk-preview://` (a task's files) through the app's connection.
     private let files = PreviewScheme()
+    /// Loads `taskdesk-share://<id>/…` (a shared page) through the app's connection.
+    private let shares = ShareScheme()
     @Published var title = ""
     @Published var url: URL?
     @Published var canGoBack = false
@@ -554,6 +627,7 @@ struct PreviewPage: View {
         c.userContentController.add(media, contentWorld: .defaultClient, name: "taskdeskMedia")
         c.websiteDataStore = .nonPersistent() // nothing of a page stays on the phone
         c.setURLSchemeHandler(files, forURLScheme: PreviewScheme.scheme)
+        c.setURLSchemeHandler(shares, forURLScheme: ShareScheme.scheme)
         view = WKWebView(frame: .zero, configuration: c)
         sound = VideoSound()
         view.allowsBackForwardNavigationGestures = true
@@ -575,7 +649,7 @@ struct PreviewPage: View {
     }
 
     /// The connection the task's files come through.
-    func attach(_ api: API?) { files.api = api }
+    func attach(_ api: API?) { files.api = api; shares.api = api }
 
     /// Opens `u` once (the view appears again after a push back), or again when asked (the start page button).
     func open(_ u: URL) {
@@ -736,6 +810,203 @@ private struct PreviewWebView: UIViewRepresentable {
 
     func webView(_ w: WKWebView, stop t: WKURLSchemeTask) {
         running.removeValue(forKey: ObjectIdentifier(t))?.cancel()
+    }
+}
+
+// MARK: - A shared page through the app's connection
+
+/// `taskdesk-share://<id>/…`: a share link's page (server/meshshare.ts) in the preview. Each request of the web view
+/// (the page, its scripts, pictures, fetches and form posts) goes to the server's `/s/<id>/…` through
+/// `API.shareFile`: the bearer token, and on the Taskdesk network the node's proxy and secret. The server hands it to
+/// the shared page at its root, so the page's own root-relative links and redirects (`Location: /login`) stay inside
+/// the share here. Every share has an origin of its own (the id is the host), so one share's storage and cookies are
+/// never another's, and none reaches the app's API: only `/s/<that id>/…` is ever asked for, never a path with `.` or
+/// `..` segments (also percent-encoded). Cookies the page sets are kept here per share, in memory, as long as the
+/// web view lives (the phone's own cookie store stays out of it).
+@MainActor final class ShareScheme: NSObject, WKURLSchemeHandler {
+    static let scheme = "taskdesk-share"
+    var api: API?
+    private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private var jars: [String: [HTTPCookie]] = [:]
+
+    /// The web view's address of a share's page (`path` with its query and fragment, as NetLinks gives it).
+    nonisolated static func url(id: String, path: String) -> URL? {
+        guard NetLinks.isShareId(id) else { return nil }
+        let p = path.hasPrefix("/") ? path : "/" + path
+        let allowed = CharacterSet.urlQueryAllowed.union(CharacterSet(charactersIn: "%#"))
+        return URL(string: "\(scheme)://\(id)\(p.addingPercentEncoding(withAllowedCharacters: allowed) ?? p)")
+    }
+
+    /// The server's path (with the query) for a web view address: `/s/<id>/…`; nil for anything else, and for a path
+    /// with a `.` or `..` segment (raw or percent-encoded) or an encoded slash.
+    nonisolated static func serverPath(_ u: URL) -> String? {
+        guard u.scheme == scheme, let id = u.host, NetLinks.isShareId(id),
+              let c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return nil }
+        let path = c.percentEncodedPath.isEmpty ? "/" : c.percentEncodedPath
+        guard path.hasPrefix("/") else { return nil }
+        for seg in path.split(separator: "/", omittingEmptySubsequences: false) {
+            guard let d = String(seg).removingPercentEncoding else { return nil }
+            if d == "." || d == ".." || d.contains("/") || d.contains("\\") { return nil }
+        }
+        return "/s/\(id)\(path)" + (c.percentEncodedQuery.map { "?" + $0 } ?? "")
+    }
+
+    /// Where a redirect of the shared page goes in the web view: a root-relative or relative `Location` inside the same
+    /// share; an absolute one to the server's own loopback (a dev server's `http://localhost:5173/login`) too. nil:
+    /// anywhere else (the web view gets the answer as it is).
+    nonisolated static func redirectTarget(_ location: String, from: URL) -> URL? {
+        guard let id = from.host, let next = URL(string: location, relativeTo: from)?.absoluteURL else { return nil }
+        if next.scheme == scheme { return next.host == id ? next : nil }
+        guard let s = next.scheme?.lowercased(), s == "http" || s == "https", let h = next.host, PreviewLink.isLocal(h.lowercased()),
+              let c = URLComponents(url: next, resolvingAgainstBaseURL: false) else { return nil }
+        let page = (c.percentEncodedPath.isEmpty ? "/" : c.percentEncodedPath) + (c.percentEncodedQuery.map { "?" + $0 } ?? "")
+            + (c.percentEncodedFragment.map { "#" + $0 } ?? "")
+        return URL(string: "\(scheme)://\(id)\(page)")
+    }
+
+    /// The headers that go to the server: the page's own, without what the app sets itself (the token, the node's
+    /// secret, cookies) or what names this scheme (Origin, Referer).
+    nonisolated static func forwarded(_ r: URLRequest) -> [String: String] {
+        let drop: Set<String> = ["authorization", "cookie", "host", "connection", "content-length", "origin", "referer",
+                                 MeshNet.header.lowercased(), "accept-encoding"]
+        var h: [String: String] = [:]
+        for (k, v) in r.allHTTPHeaderFields ?? [:] where !drop.contains(k.lowercased()) { h[k] = v }
+        return h
+    }
+
+    /// A request's body: WebKit hands a form post's or a fetch's body over as data or as a stream.
+    nonisolated static func body(_ r: URLRequest) -> Data? {
+        if let b = r.httpBody { return b }
+        guard let s = r.httpBodyStream else { return nil }
+        s.open()
+        defer { s.close() }
+        var out = Data()
+        var buf = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+            let n = s.read(&buf, maxLength: buf.count)
+            if n <= 0 { break }
+            out.append(buf, count: n)
+        }
+        return out
+    }
+
+    /// The address the share's cookies are kept for (HTTPCookie needs an http one).
+    private static func cookieURL(_ id: String, _ u: URL) -> URL? {
+        let path = URLComponents(url: u, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? "/"
+        return URL(string: "http://\(id).share.invalid\(path.isEmpty ? "/" : path)")
+    }
+
+    private func cookieHeader(_ id: String, _ u: URL) -> String? {
+        let now = Date()
+        jars[id] = jars[id]?.filter { ($0.expiresDate ?? .distantFuture) > now }
+        guard let at = Self.cookieURL(id, u), let jar = jars[id], !jar.isEmpty else { return nil }
+        let path = at.path.isEmpty ? "/" : at.path
+        let fit = jar.filter { path.hasPrefix($0.path.isEmpty ? "/" : $0.path) }
+        return HTTPCookie.requestHeaderFields(with: fit)["Cookie"]
+    }
+
+    private func keep(_ setCookie: String?, _ id: String, _ u: URL) {
+        guard let setCookie, let at = Self.cookieURL(id, u) else { return }
+        let got = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": setCookie], for: at)
+        var jar = jars[id] ?? []
+        for c in got {
+            jar.removeAll { $0.name == c.name && $0.path == c.path }
+            if (c.expiresDate ?? .distantFuture) > Date() { jar.append(c) }
+        }
+        jars[id] = jar
+    }
+
+    func webView(_ w: WKWebView, start t: WKURLSchemeTask) {
+        let key = ObjectIdentifier(t)
+        guard let url = t.request.url, let id = url.host, let path = Self.serverPath(url), let api else {
+            t.didFailWithError(URLError(.unsupportedURL))
+            return
+        }
+        let method = (t.request.httpMethod ?? "GET").uppercased()
+        var headers = Self.forwarded(t.request)
+        if let c = cookieHeader(id, url) { headers["Cookie"] = c }
+        let body = method == "GET" || method == "HEAD" ? nil : Self.body(t.request)
+        running[key] = Task { @MainActor [weak self] in
+            defer { self?.running[key] = nil }
+            do {
+                var (data, resp) = try await api.shareFile(path, method: method, body: body, headers: headers)
+                guard !Task.isCancelled else { return }
+                self?.keep(resp.value(forHTTPHeaderField: "Set-Cookie"), id, url)
+                var fields: [String: String] = [:]
+                for (k, v) in resp.allHeaderFields { if let k = k as? String, let v = v as? String { fields[k.lowercased()] = v } }
+                var code = resp.statusCode
+                // A scheme handler cannot hand the web view a redirect: a page that goes on at once instead.
+                if (300 ..< 400).contains(code), code != 304, let loc = fields["location"], let next = Self.redirectTarget(loc, from: url) {
+                    let to = next.absoluteString.replacingOccurrences(of: "\"", with: "%22")
+                    data = Data("<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=\(to)\">".utf8)
+                    code = 200
+                    fields = ["content-type": "text/html; charset=utf-8", "cache-control": "no-store"]
+                }
+                // URLSession has already unpacked a compressed body; the cookies are kept above.
+                fields["content-encoding"] = nil
+                fields["transfer-encoding"] = nil
+                fields["set-cookie"] = nil
+                fields["content-length"] = String(data.count)
+                guard let out = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: fields) else {
+                    throw URLError(.badServerResponse)
+                }
+                t.didReceive(out)
+                t.didReceive(data)
+                t.didFinish()
+            } catch {
+                guard !Task.isCancelled else { return }
+                t.didFailWithError(error)
+            }
+        }
+    }
+
+    func webView(_ w: WKWebView, stop t: WKURLSchemeTask) {
+        running.removeValue(forKey: ObjectIdentifier(t))?.cancel()
+    }
+}
+
+// MARK: - Opening a share or a server page from anywhere
+
+/// A link that only the app can open (NetLinks: a share link, a task's files, on the Taskdesk network a page of the
+/// server): from a deep link (`taskdesk://netshare/<id>`, TaskdeskApp), a card's or a message's link (LinkOpening,
+/// TaskDetailView): the preview full screen over whatever is on screen, or the note for a page only the desktop app
+/// or a browser on the server's network opens. Any other link: false, it opens as before.
+@MainActor enum NetOpen {
+    /// What `raw` is here (NetLinks with this phone's pairing).
+    static func kind(_ raw: String) -> NetLink { NetLinks.route(raw, NetCtx.current) }
+
+    @discardableResult
+    static func open(_ raw: String) -> Bool {
+        let link = kind(raw)
+        if link == .web { return false }
+        guard let pairing = Pairing.load() else { return false }
+        if case .server = link {
+            note(PreviewLink.noteShown(PreviewLink.serverPage))
+            return true
+        }
+        var label = ""
+        if case .share = link { label = tr("Shared page") }
+        present(TaskPreview(url: raw, label: label, at: Date().timeIntervalSince1970 * 1000), api: API(pairing: pairing))
+        return true
+    }
+
+    private static func present(_ p: TaskPreview, api: API) {
+        guard let top = LinkOpening.topController() else { return }
+        let host = UIHostingController(rootView: AnyView(EmptyView()))
+        host.rootView = AnyView(
+            NavigationStack { PreviewPage(preview: p, api: api, close: { [weak host] in host?.dismiss(animated: true) }) }
+                .tint(Palette.ink)
+                .environment(\.locale, L10n.shared.locale)
+        )
+        host.modalPresentationStyle = .pageSheet // swipe down closes it too
+        top.present(host, animated: true)
+    }
+
+    private static func note(_ text: String) {
+        guard let top = LinkOpening.topController() else { return }
+        let a = UIAlertController(title: nil, message: text, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "OK", style: .cancel))
+        top.present(a, animated: true)
     }
 }
 
