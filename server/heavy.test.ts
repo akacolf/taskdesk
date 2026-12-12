@@ -146,6 +146,7 @@ test('slot script: releasing the shell frees a slot inherited by a background ch
 
   try {
     process.kill(child, 0);
+    assert.deepEqual(heavyMarks(), [], 'the completed shell leaves no holder marker for its background child');
     const next = await sh(wrapHeavy('echo free', 1, 1, SCRIPT));
     assert.equal(next.code, 0, next.err);
     assert.equal(next.out.trim(), 'free');
