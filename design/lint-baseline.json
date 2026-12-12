@@ -97,9 +97,6 @@
   "web/NewSession.tsx": {
     "button-raw": 1
   },
-  "web/Onboarding.tsx": {
-    "svg-inline": 1
-  },
   "web/Panel.tsx": {
     "button-raw": 1
   },

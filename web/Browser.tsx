@@ -1370,8 +1370,8 @@ export function MacBrowserDialog({ onClose, onDone }: { onClose: () => void; onD
         </p>
         <div className="fields">
           <div className="field">
-            <Label htmlFor="mb-server">{tr('Server (Taskdesk over Tailscale)')}</Label>
-            <Input id="mb-server" value={server} placeholder="https://myserver.tail0000.ts.net" onChange={(e) => setServer(e.target.value)} onBlur={() => server !== st?.server && quiet(() => api.macBrowserSettings({ server }))} />
+            <Label htmlFor="mb-server">{tr('Server')}</Label>
+            <Input id="mb-server" value={server} placeholder={st?.appServer ? tr('The server the desktop app shows') : 'https://myserver.example.com'} onChange={(e) => setServer(e.target.value)} onBlur={() => server !== st?.server && quiet(() => api.macBrowserSettings({ server }))} />
           </div>
         </div>
         <div className="row">

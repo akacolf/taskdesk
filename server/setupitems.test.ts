@@ -40,7 +40,7 @@ test('the passwords item names the password manager really connected', () => {
 });
 
 test('items only show where they can exist', () => {
-  const mac = itemsFor('mac').map((i) => i.id);
+  const mac = itemsFor('mac', undefined, 'darwin').map((i) => i.id);
   const server = itemsFor('server').map((i) => i.id);
   assert.ok(mac.includes('cua') && mac.includes('chrome') && mac.includes('dictation') && mac.includes('awake') && !mac.includes('mac') && !mac.includes('logins'));
   assert.ok(server.includes('mac') && server.includes('logins') && server.includes('import') && !mac.includes('import') && server.includes('cua') && !server.includes('chrome') && server.includes('dictation') && !server.includes('awake'));
@@ -280,4 +280,10 @@ test('background setup work: start marks running, detected check promotes to don
   assert.match(prompt, /Work in the background while asking simpler questions/);
   assert.match(prompt, /"action": "start"/);
   assert.match(prompt, /- Background:/);
+});
+
+test('itemsFor: keep awake only on macOS itself, not on the Linux desktop app\'s own service', () => {
+  assert.ok(itemsFor('mac', undefined, 'darwin').some((i) => i.id === 'awake'));
+  assert.ok(!itemsFor('mac', undefined, 'linux').some((i) => i.id === 'awake'));
+  assert.ok(itemsFor('mac', undefined, 'linux').some((i) => i.id === 'chrome'));
 });

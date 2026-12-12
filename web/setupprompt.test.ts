@@ -41,7 +41,7 @@ test('a failed step: its cause, the log and that install.sh goes on where it sto
 test('a closed port: what to open at the provider, never an API token in the chat', () => {
   const p = app.agentPrompt(views['a port closed from outside']);
   assert.match(p, /Checked from my computer: 443\/tcp closed, 3478\/udp open\./);
-  assert.match(p, /The app's hint for Hetzner: open 443\/tcp, 3478\/udp and 41642\/udp\./);
+  assert.match(p, /The app's hint for Hetzner: open 443\/tcp, 8444\/tcp, 3478\/udp and 41642\/udp\./);
   assert.match(p, /Never ask me to paste an API token into the chat/);
 });
 
