@@ -77,6 +77,10 @@ test('startup: strays of runs that are over end, a live run of another instance 
   };
   const [a, b] = [await start(gone), await start(live)];
   try {
+    await until('both op processes visible by their config folders', () => (
+      pidsWithEnv((e) => e === `OP_CONFIG_DIR=${gone}`).includes(a)
+      && pidsWithEnv((e) => e === `OP_CONFIG_DIR=${live}`).includes(b)
+    ), 3000);
     // The runOp test's delayed second look (3 s) may end this stray first, so count nothing here: check it is gone.
     endOpStrays();
     await until('stray of a finished run ended', () => !alive(a), 3000);
