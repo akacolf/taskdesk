@@ -13,7 +13,6 @@
 .ib-tabs-tools { display: inline-flex; align-items: center; gap: 2px; margin-left: 8px; }
 .ib-tabs-tools .icon-btn { width: 26px; height: 26px; color: var(--ink-faint); }
 .ib-tabs-tools svg { width: 14px; height: 14px; }
-.ib-tabs .ib-only { margin-left: auto; }
 
 /* Edit splits: in place under the tabs, no dialog. */
 .ib-splits-edit { flex: none; display: flex; flex-direction: column; gap: 6px; margin: 0 22px 10px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-hover); font-size: var(--fs-sm); }
@@ -72,7 +71,7 @@
   .ib-row-wrap.leaving .ib-row, .ib-split > .ib-thread { animation: none; }
 }
 /* A narrow list (a window of about 800 px with the sidebar, or the thread beside it): a shorter sender column. */
-.ib-page > .ib-list { container-type: inline-size; }
+.ib-colmain > .ib-list { container-type: inline-size; }
 @container (max-width: 640px) {
   .ib-row { grid-template-columns: 6px 15px minmax(64px, 118px) minmax(0, 1fr) 84px; gap: 8px; }
   .ib-subj { max-width: 72%; }

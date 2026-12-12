@@ -3,6 +3,7 @@
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isViewOnly, VIEW_ONLY, type ChatEvent, type Task, type VoiceMeta } from "./api.ts";
 import { afterPrevious } from "./sendorder.ts";
+import { isMultiplayer, myId } from "./team.ts";
 import { isEcho, isLost, settle, type PendingMsg, type SendState } from "./unsent.ts";
 
 export type TaskPatch = Partial<Pick<Task, "status" | "pending" | "remindAt" | "busy" | "title" | "workflow" | "archivedAt">> & { deleted?: true };
@@ -24,6 +25,12 @@ export const patches = {
     mode === "continue" ? { status: "working", pending: null, remindAt: null } : { status: "input", pending: "reply", remindAt: null },
   delete: (): TaskPatch => ({ deleted: true }),
 };
+
+/** My message as it shows before the service has it. Multiplayer: it carries me as its author (`person`), so the chat
+ *  names me from the start; without it the row fell back to the task's owner until the service's copy came. */
+export function localMessage(id: string, text: string, mode: "wait" | "continue", voice: VoiceMeta | undefined, person: string | null): Extract<ChatEvent, { kind: "user" }> {
+  return { id, at: Date.now(), kind: "user", text, by: "person", mode, local: true, ...(person ? { person } : {}), ...(voice ? { voice } : {}) };
+}
 
 /** The service shows the change: the local copy can go. busy is not compared (the service sets it when the turn starts). */
 function shows(t: Task | undefined, p: TaskPatch): boolean {
@@ -304,7 +311,7 @@ export function useOptimisticEvents(server: Record<string, ChatEvent[]>, keep?: 
       const id = `local-${++seq.current}`;
       const withAnswer = askId ? () => patch(taskId, askId, { answered: true }, call) : call;
       const msg: LocalMsg = {
-        ev: { id, at: Date.now(), kind: "user", text, by: "person", mode, local: true, ...(voice ? { voice } : {}) },
+        ev: localMessage(id, text, mode, voice, isMultiplayer() ? myId() : null),
         seen: new Set((serverRef.current[taskId] ?? []).map((e) => e.id)),
         state: "sending",
         at: Date.now(),

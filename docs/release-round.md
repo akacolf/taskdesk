@@ -32,11 +32,14 @@ has room for one VM at a time next to one emulator.
    re-test file, and a fix in a risky path gets a new test case in the plan (0.4.0: C9, the first Mac start after an
    app update) plus a `test-gap` issue for the automatic test.
 5. **Beta.N** on the final commit, the re-checks on it.
-6. **Mobile first when it helps.** Store reviews take a day or more. When the phone builds are tested and only the
+6. **Chrome extension.** When the extension changed, its `manifest.json` version is raised before the beta, and the
+   beta submits it to the Chrome Web Store's review as staged. Before the stable, check that the dashboard shows it
+   "Staged" (approved); the stable then makes it live (RELEASING.md, "The Chrome extension").
+7. **Mobile first when it helps.** Store reviews take a day or more. When the phone builds are tested and only the
    server or desktop still waits, submit the phones already (below).
-7. **Stable dry run, then the owner's OK, then stable**: `promote.yml -f to=stable -f commit=<beta commit>`. A stable
+8. **Stable dry run, then the owner's OK, then stable**: `promote.yml -f to=stable -f commit=<beta commit>`. A stable
    needs a commit that was a beta; the 3-day age rule is the owner's call.
-8. **Right after stable**: open the `changelog-vX.Y.Z` branch as a pull request with `queue:hotfix` and get it merged
+9. **Right after stable**: open the `changelog-vX.Y.Z` branch as a pull request with `queue:hotfix` and get it merged
    (no beta until then, and Apple refuses uploads of X.Y.Z once it approved X.Y.Z); set the holds back to `off`;
    tell the team; check downloads (`desktop-stable` points at the build, the files answer), the apt/dnf job, a stable
    server's update; comment on the release issue. Then the clean-up list (worktrees, probe branches, test servers, VMs)
@@ -73,7 +76,13 @@ has room for one VM at a time next to one emulator.
 ## To automate next
 
 - `promote.yml` opens the `changelog-vX.Y.Z` pull request itself, with `queue:hotfix`.
-- A platform choice in `promote.yml` (phones only, or server and desktop only) for "mobile first".
 - `desktop-release.yml`: retry the `spctl` check after notarization and `fail-fast: false` on the Mac matrix.
 - `appstore-release.mjs`: the reply and resubmission after an App Review question.
 - The password fill reaches sign-in forms in frames of another origin (#1432).
+
+## Select the release platforms
+
+Nightly beta and regular promotions ship server and desktop. After Janik approves a phone release, run a manual
+beta with `platforms=ios`, `platforms=android`, or `platforms=all`. Before promoting that beta to stable, check
+the selected builds are live on their public test tracks and that a new submission will not interrupt a store
+review. Promote the approved beta by commit when needed. See [Channels and promotion](RELEASING.md#channels-and-promotion).

@@ -2,6 +2,7 @@
 // above the reply box. Which ones, given the task's events. Pure, tested in dock.test.ts.
 import type { ChatEvent, NextStep } from './api.ts';
 import { isPagedAnswer } from './multiask.ts';
+import { proposalShown } from './takeover.ts';
 
 type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>;
 export type AskEv = Ev<'ask'>;
@@ -52,11 +53,12 @@ export function answeredBelow(events: ChatEvent[]): Set<string> {
   return out;
 }
 
-/** The open cards. `live`: the task is not archived (an archived task has none). */
-export function dockOf(events: ChatEvent[], live: boolean): Dock {
+/** The open cards. `live`: the task is not archived (an archived task has none). `me`: the viewer (null: single-user);
+ *  a Bot takeover card shows only to the person it is offered to (takeover.ts). */
+export function dockOf(events: ChatEvent[], live: boolean, me: string | null = null): Dock {
   if (!live) return { asks: [], proposal: null, done: null };
   const byMsg = answeredBelow(events);
-  const open = events.filter((e): e is AskEv => isOpenAsk(e) && !byMsg.has(e.id));
+  const open = events.filter((e): e is AskEv => isOpenAsk(e) && !byMsg.has(e.id) && proposalShown(e.proposal, me));
   const asks = open.filter((a) => !a.proposal);
   if (asks.length) return { asks: asks.slice(-1), proposal: null, done: null };
   const proposal = open.findLast((a) => !!a.proposal) ?? null;

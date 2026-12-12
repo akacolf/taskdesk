@@ -60,7 +60,7 @@ test('outside the Mac: no local service to wait for, the page asks for the serve
   assert.equal(s.ask, true);
   assert.match(s.title, /server/);
   // The join link the server's setup gave is the way in (docs/deploy.md); no tailnet address as the example.
-  assert.match(s.body, /join link/);
+  assert.match(s.body, /join code/);
   assert.doesNotMatch(s.body, /ts\.net|Tailscale|https:\/\//);
   const page = decodeURIComponent(c.offlinePage(s).split(',')[1]);
   assert.ok(page.includes(JSON.stringify(c.SERVER_URL)));

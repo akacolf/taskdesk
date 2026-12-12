@@ -56,8 +56,8 @@ export function macNames(arch) {
   if (arch !== 'arm64' && arch !== 'x64') throw new Error(`Unknown Mac architecture "${arch}" (arm64, x64 or universal).`);
   return { zip: `Taskdesk-darwin-${arch}.zip`, feed: `RELEASES-darwin-${arch}.json`, dmg: `Taskdesk-${arch}.dmg` };
 }
-/** The day the bridge for the earlier universal releases goes (three months after the split, 2026-12-09). */
-export const LEGACY_UNIVERSAL_UNTIL = '2027-03-09';
+/** The day the bridge for the earlier universal releases goes (set on 2026-12-10; every update moves universal installs to their own architecture build). */
+export const LEGACY_UNIVERSAL_UNTIL = '2026-12-20';
 
 /** Where to read the signing certificate and the notarization key from; throws on anything missing. */
 export function signConfig(env = process.env) {

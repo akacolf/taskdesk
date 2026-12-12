@@ -12,8 +12,10 @@ export type StepId = 'hello' | 'use' | 'install' | 'model' | 'github' | 'compute
  *  (one screen in the app: hello + use; the setup session picks its items by that), then the AI setup. (The shortcut
  *  practice is gone; a tour file that still names it reads without it, `loadTour`.) */
 export const ALL_STEPS: StepId[] = ['hello', 'use', 'install', 'model', 'github', 'computer', 'access', 'intro'];
-/** The first start on a computer (agents run on it): name and use, install what Taskdesk needs, the model sign-in, computer use (Mac). */
-export const TOUR_STEPS: StepId[] = ['hello', 'use', 'install', 'model', 'computer', 'access'];
+/** The first start on a computer (agents run on it): the same order as on a server (SERVER_STEPS), plus the install
+ *  step (a server's admin installs what it needs): name and use, install, the model, GitHub, computer use (Mac), the
+ *  three short cards. Only install (here) and the computer's import (the app's screen on a server) differ. */
+export const TOUR_STEPS: StepId[] = ['hello', 'use', 'install', 'model', 'github', 'computer', 'access', 'intro'];
 /** The first start on a server (after the desktop app joined it): name and use, the model (required), GitHub (skippable), computer
  *  use on the person's Mac, then the short tour of three cards (tasks; cards and Needs you; the phone). No install:
  *  the server's admin installs what it needs. */
@@ -40,11 +42,15 @@ export const isStepId = (s: unknown): s is StepId => typeof s === 'string' && (A
  *  step only on a computer (a server's admin installs what it needs). */
 export const defaultSteps = (mac: boolean, server = false): StepId[] => (server ? SERVER_STEPS : TOUR_STEPS).filter((s) => (mac || !MAC_APP_STEPS.includes(s)) && !(server && s === 'install'));
 
-/** A list an app sent: known steps only, in the tour's order, the Mac-app pair only together and only on a Mac. */
+/** A list an app sent: known steps only, in the tour's order. On a computer's own service the Mac-app pair only together
+ *  and only on a Mac. On a server the question is about the person's computer, whatever it runs: the desktop app on
+ *  Windows or Linux asks 'computer' alone (no permissions screen there), on a Mac with 'access'. */
 export function cleanSteps(v: unknown, mac: boolean, server = false): StepId[] | null {
   if (!Array.isArray(v)) return null;
   let want = ALL_STEPS.filter((s) => v.includes(s) && !(server && s === 'install'));
-  if (!mac || !MAC_APP_STEPS.every((s) => want.includes(s))) want = want.filter((s) => !MAC_APP_STEPS.includes(s));
+  if (server) {
+    if (!want.includes('computer')) want = want.filter((s) => s !== 'access');
+  } else if (!mac || !MAC_APP_STEPS.every((s) => want.includes(s))) want = want.filter((s) => !MAC_APP_STEPS.includes(s));
   return want.length ? want : null;
 }
 
