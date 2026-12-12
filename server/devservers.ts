@@ -422,8 +422,17 @@ export async function startDevServer(task: Task, name: string, waitMs = 45_000):
       const env = cleanEnv();
       delete env.TASKDESK_TASK_KEY;
       delete env.TASKDESK_TASK; // not ended with the task's session (cleanup.ts); Taskdesk stops it with the task
-      const child = spawn('/bin/bash', ['-lc', script], { cwd: launch.root, env, detached: true, stdio: ['ignore', fd, fd] });
-      fs.closeSync(fd);
+      let child: ReturnType<typeof spawn>;
+      try {
+        child = spawn('/bin/bash', ['-lc', script], { cwd: launch.root, env, detached: true, stdio: ['ignore', fd, fd] });
+      } finally {
+        fs.closeSync(fd);
+      }
+      const spawnError = await new Promise<Error | null>((resolve) => {
+        child.once('spawn', () => resolve(null));
+        child.once('error', resolve);
+      });
+      if (spawnError) return { ok: false, name, url, port: port ?? null, error: 'The server could not be started.', log: spawnError.message };
       child.unref();
       entry.pid = child.pid;
     }
