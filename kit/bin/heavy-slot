@@ -24,7 +24,11 @@ td_heavy_dir=${TASKDESK_HEAVY_DIR:-/run/lock/taskdesk-heavy}
 td_heavy_fd=
 
 td_heavy_release() {
-  if [ -n "$td_heavy_fd" ]; then exec {td_heavy_fd}<&-; fi
+  if [ -n "$td_heavy_fd" ]; then
+    # Background children inherit the descriptor, so unlock the shared flock before closing our copy.
+    flock -u "$td_heavy_fd" || true
+    exec {td_heavy_fd}<&-
+  fi
   td_heavy_fd=
   rm -f "$td_heavy_dir/run.$$" "$td_heavy_dir/wait.$$" 2>/dev/null
   return 0
