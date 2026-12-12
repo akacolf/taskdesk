@@ -421,6 +421,9 @@ export const hasSecret = name => (name === APP_TOKEN_KEY ? appTokenAt(CONFIG_DIR
 /** Whether a key is stored, without reading its value (Keychain: attributes only). */
 export const secretExists = name => (name === APP_TOKEN_KEY ? hasSecret(name) : exists(SERVICE, name))
 
+/** What the hidden prompt says after Enter: the length only, never the value. */
+export const secretReceived = value => (value ? `${value.length} character${value.length === 1 ? '' : 's'} received.` : 'Nothing received.')
+
 /** Asks for the value on the terminal with hidden input and stores it. */
 export function promptSecret(name, hint) {
   if (hint) console.error(hint)
@@ -429,6 +432,8 @@ export function promptSecret(name, hint) {
     encoding: 'utf8',
   })
   const value = r.stdout ?? ''
+  // The input is hidden: say how much arrived, so a paste that did not land (#1827) does not go unnoticed.
+  console.error(secretReceived(value))
   if (!value) return false
   setSecret(name, value)
   return true
