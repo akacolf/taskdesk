@@ -685,14 +685,17 @@ export function onProc(id: string, m: { t?: string; kind?: unknown; argv?: unkno
     });
     p.stderr!.on('data', (d: Buffer) => send({ t: 'err', id, d: d.toString('base64') }));
     p.stdin!.on('error', () => {});
-    let failed: string | null = null;
-    p.on('error', (e) => (failed = e.message));
-    p.on('close', (code, signal) => {
+    let done = false;
+    const finish = (code: number | null, signal: NodeJS.Signals | null, error?: string) => {
+      if (done) return;
+      done = true;
       procs.delete(id);
       leases.drop(id);
       busyChanged();
-      send({ t: 'exit', id, code, signal, ...(failed ? { error: failed } : {}) });
-    });
+      send({ t: 'exit', id, code, signal, ...(error ? { error } : {}) });
+    };
+    p.on('error', (e) => finish(null, null, e.message));
+    p.on('close', (code, signal) => finish(code, signal));
     return;
   }
   const p = procs.get(id);
