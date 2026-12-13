@@ -240,6 +240,10 @@ test('the deep link taskdesk://netshare/<id>; the preview session sends the secr
   const id = '0123456789abcdef';
   const base = 'http://127.0.0.1:23456';
   assert.equal(m.parseShareUrl(`taskdesk://netshare/${id}`, base), id);
+  assert.equal(m.parseShareUrl(`taskdesk://netshare/${id}/dashboard`, base), id);
+  assert.equal(m.parseShareUrl(`taskdesk://netshare/${id}?tab=1`, base), id);
+  assert.equal(m.parseShareUrl(`taskdesk://share/${id}#section`, base), id);
+  assert.equal(m.parseShareUrl(`taskdesk://netshare/${id}extra`, base), null);
   assert.equal(m.parseShareUrl('taskdesk://share?id=7D9F3A2E-1C4B-4E8A-9F00-123456789ABC', base), null);
   const secret = 's'.repeat(64);
   const h = { Accept: '*/*' };

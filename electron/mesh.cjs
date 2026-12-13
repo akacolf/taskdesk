@@ -374,7 +374,7 @@ function withShareSecret(requestHeaders, reqUrl, baseUrl, secret) {
  *  `<id>.share.localhost:<port>/...`, or `<baseUrl>/s/<id>/...`. */
 function parseShareUrl(rawUrl, baseUrl) {
   const s = String(rawUrl || '').trim();
-  const deep = /^taskdesk:\/\/(?:netshare|share)\/([a-f0-9]{12,32})\/?$/i.exec(s);
+  const deep = /^taskdesk:\/\/(?:netshare|share)\/([a-f0-9]{12,32})(?:[/?#].*)?$/i.exec(s);
   if (deep) return deep[1].toLowerCase();
   try {
     const u = new URL(s);

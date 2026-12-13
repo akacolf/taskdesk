@@ -2111,7 +2111,7 @@ async function openProtocol(url) {
   // A network-only share link: open it in its own isolated origin and session partition (#1240).
   // taskdesk://netshare/<id> (the older taskdesk://share/<id> too; the iPhone share extension's taskdesk://share?id=…
   // has no id in its path and never matches).
-  const shareMatch = /^taskdesk:\/\/(?:netshare|share)\/([a-f0-9]{12,32})\/?$/i.exec(url.trim());
+  const shareMatch = /^taskdesk:\/\/(?:netshare|share)\/([a-f0-9]{12,32})(?:[/?#].*)?$/i.exec(url.trim());
   if (shareMatch && URL) {
     openShareWindow(shareMatch[1].toLowerCase());
     return;
