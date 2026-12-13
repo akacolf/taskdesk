@@ -70,7 +70,12 @@ function claudeConfig(name, c) {
 
 // `claude mcp remove` also deletes the server's OAuth login, so a connector that is already registered
 // the same way is left alone, and one that changes keeps its login when its URL stays the same.
-const same = (a, b) => JSON.stringify(a, Object.keys(a ?? {}).sort()) === JSON.stringify(b, Object.keys(b ?? {}).sort())
+function canonical(v) {
+  if (Array.isArray(v)) return v.map(canonical)
+  if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])]))
+  return v
+}
+export const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b))
 
 /** keepLogins: keep the OAuth login in Claude Code's credentials even though the URL changes (switching to or from a gateway). */
 export function register(name, c, { keepLogins = false } = {}) {
