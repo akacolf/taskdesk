@@ -1,6 +1,8 @@
 // Gates of scheduled runs (schedgate.ts): what skips a run, what starts it, and that a skipped run leaves no trace.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { ChildProcess, spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -245,6 +247,40 @@ test('runGate: a timed-out pipeline ends as a whole and does not keep the caller
   const r = await runGate('sleep 30 | cat', dir, null, 't1', 300);
   assert.equal(r.timedOut, true);
   assert.ok(Date.now() - t0 < 5_000);
+});
+
+test('runGate: async spawn error settles immediately without waiting for timeout', async () => {
+  const fakeSpawn = (emitCloseAfter: boolean): typeof spawn => (() => {
+    const child = Object.assign(new EventEmitter(), { stdout: null, stderr: null, stdin: null, kill: () => true });
+    queueMicrotask(() => {
+      child.emit('error', new Error(emitCloseAfter ? 'spawn /bin/bash EACCES' : 'spawn /bin/bash ENOENT'));
+      if (emitCloseAfter) child.emit('close', -13);
+    });
+    return child as unknown as ChildProcess;
+  }) as unknown as typeof spawn;
+
+  const noClose = await runGate('echo hi', dir, null, 't1', 60_000, '', fakeSpawn(false));
+  assert.deepEqual(noClose, { code: null, out: '', err: 'spawn /bin/bash ENOENT', timedOut: false });
+  assert.equal(gateFailure(noClose), 'gate-error');
+
+  const withClose = await runGate('echo hi', dir, null, 't1', 60_000, '', fakeSpawn(true));
+  assert.deepEqual(withClose, { code: null, out: '', err: 'spawn /bin/bash EACCES', timedOut: false });
+  assert.equal(gateFailure(withClose), 'gate-error');
+});
+
+test('runGate: real spawn ENOENT settles with code null and timedOut false', async () => {
+  const prev = process.env.TASKDESK_RUNAS_SUDO;
+  process.env.TASKDESK_RUNAS_SUDO = path.join(dir, 'no-such-sudo');
+  try {
+    const res = await runGate('echo hi', dir, { linuxUser: 'td-test' }, 't1', 60_000);
+    assert.equal(res.code, null);
+    assert.equal(res.timedOut, false);
+    assert.match(res.err, /ENOENT/);
+    assert.equal(gateFailure(res), 'gate-error');
+  } finally {
+    if (prev === undefined) delete process.env.TASKDESK_RUNAS_SUDO;
+    else process.env.TASKDESK_RUNAS_SUDO = prev;
+  }
 });
 
 test('a pending gate cannot start a paused, deleted or reconfigured routine', async () => {
