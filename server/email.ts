@@ -352,6 +352,7 @@ export async function setMailbox(person: string | null, body: Record<string, unk
   let c: ImapFlow | null = null;
   try {
     c = await imapClient(sec);
+    c.on('error', () => {});
     await c.connect();
   } catch (e) {
     throw why(e, 'IMAP');
