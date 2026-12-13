@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { DATA_DIR } from '../store.ts';
 import { SILERO, modelUrl, speechModel, type SpeechModel } from './catalog.ts';
 
@@ -84,46 +85,16 @@ export async function fetchInto(m: ModelFile, part: string, r: Pick<Running, 'do
   } else if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
   if (!res.body) throw new Error('Download failed (no body)');
   const out = fs.createWriteStream(part, { flags: res.status === 206 ? 'a' : 'w', mode: 0o644 });
-  let streamErr: Error | null = null;
-  out.on('error', (err) => {
-    streamErr ??= err;
-  });
-  const waitStream = (event: 'drain' | 'finish') =>
-    new Promise<void>((ok, rej) => {
-      if (streamErr) return rej(streamErr);
-      const done = (err?: Error) => {
-        out.off(event, onEvent);
-        out.off('error', onErr);
-        out.off('close', onClose);
-        if (err) rej(err);
-        else ok();
-      };
-      const onEvent = () => done();
-      const onErr = (err: Error) => done(err);
-      const onClose = () => done(streamErr ?? new Error('Download failed (output stream closed)'));
-      out.once(event, onEvent);
-      out.once('error', onErr);
-      out.once('close', onClose);
-    });
   r.downloaded = res.status === 206 ? start : 0;
-  let failed = false;
-  try {
-    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-      if (streamErr) throw streamErr;
+  const body = res.body as unknown as AsyncIterable<Uint8Array>;
+  // pipeline: a write error (disk full, a folder in the file's place) rejects here instead of crashing the service.
+  await pipeline(async function* () {
+    for await (const chunk of body) {
       r.downloaded += chunk.byteLength;
       if (r.downloaded > m.size) throw new Error('Download failed (bigger than expected)');
-      if (!out.write(chunk)) await waitStream('drain');
+      yield chunk;
     }
-    if (streamErr) throw streamErr;
-    const finished = waitStream('finish');
-    out.end();
-    await finished;
-  } catch (err) {
-    failed = true;
-    throw err;
-  } finally {
-    if (failed) out.destroy();
-  }
+  }, out);
 }
 
 /** Downloads (or links) a model and checks it. One run per model; a second call joins it. Resolves with the path. */
