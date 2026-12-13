@@ -378,6 +378,45 @@ func parseShareLocalHost(reqHost, localPort string) (string, bool) {
 	return id, true
 }
 
+// hasOriginPrefix reports whether loc starts with origin at an authority boundary
+// (exact match, or followed by '/', '?', or '#').
+func hasOriginPrefix(loc, origin string) bool {
+	if len(loc) < len(origin) || !strings.EqualFold(loc[:len(origin)], origin) {
+		return false
+	}
+	if len(loc) == len(origin) {
+		return true
+	}
+	switch loc[len(origin)] {
+	case '/', '?', '#':
+		return true
+	default:
+		return false
+	}
+}
+
+// rewriteLocation rewrites redirects targeting the server's own origin (or a per-share origin)
+// so they stay on the local proxy.
+func rewriteLocation(loc, origin, self, host, localPort string) string {
+	if loc == "" {
+		return ""
+	}
+	if hasOriginPrefix(loc, origin) {
+		return self + loc[len(origin):]
+	}
+	if u, err := url.Parse(loc); err == nil && u.Scheme == "http" {
+		shareSuffix := ".share." + strings.ToLower(host)
+		if h := strings.ToLower(u.Hostname()); strings.HasSuffix(h, shareSuffix) {
+			id := strings.TrimSuffix(h, shareSuffix)
+			if _, ok := parseShareLocalHost(id+".share.localhost:"+localPort, localPort); ok {
+				u.Host = id + ".share.localhost:" + localPort
+				return u.String()
+			}
+		}
+	}
+	return loc
+}
+
 func (n *Node) handler(target string) http.Handler {
 	host, port, _ := net.SplitHostPort(target)
 	_, localPort, _ := net.SplitHostPort(n.Addr)
@@ -439,17 +478,8 @@ func (n *Node) handler(target string) http.Handler {
 		ModifyResponse: func(res *http.Response) error {
 			// Redirects to the server's own name (or a per-share origin) stay on the proxy.
 			if loc := res.Header.Get("Location"); loc != "" {
-				if strings.HasPrefix(loc, origin) {
-					res.Header.Set("Location", self+strings.TrimPrefix(loc, origin))
-				} else if u, err := url.Parse(loc); err == nil && u.Scheme == "http" {
-					shareSuffix := ".share." + strings.ToLower(host)
-					if h := strings.ToLower(u.Hostname()); strings.HasSuffix(h, shareSuffix) {
-						id := strings.TrimSuffix(h, shareSuffix)
-						if _, ok := parseShareLocalHost(id+".share.localhost:"+localPort, localPort); ok {
-							u.Host = id + ".share.localhost:" + localPort
-							res.Header.Set("Location", u.String())
-						}
-					}
+				if next := rewriteLocation(loc, origin, self, host, localPort); next != loc {
+					res.Header.Set("Location", next)
 				}
 			}
 			return nil
