@@ -108,3 +108,53 @@ export function workText(list: WorkItem[] | undefined): string {
 
 /** How the last run of a routine ended (server/worklist.ts jobLast): quiet (nothing new), a report, or failed. */
 export type JobLast = { at: number; end: 'quiet' | 'report' | 'failed'; text: string };
+
+/** One recorded run in a scheduled job's history ring buffer. */
+export type JobRun = JobLast & { durationMs?: number };
+
+/** Maximum number of past runs kept per scheduled job. */
+export const JOB_HISTORY_MAX = 25;
+
+export type JobHistoryStats = {
+  total: number;
+  reported: number;
+  quiet: number;
+  failed: number;
+  /** Percentage of non-failed runs (0-100), or null when there are no recorded runs yet. */
+  successRate: number | null;
+  /** Average run duration in ms across runs with a recorded duration, or null. */
+  avgDurationMs: number | null;
+};
+
+/** Prepends a finished run to the job's bounded history list (newest first). */
+export function appendJobHistory(prev: JobRun[] | undefined, entry: JobRun, max = JOB_HISTORY_MAX): JobRun[] {
+  return [entry, ...(prev ?? [])].slice(0, max);
+}
+
+/** Computes aggregate counts, success rate, and average duration for a job's run history. */
+export function jobHistoryStats(history: JobRun[] | undefined): JobHistoryStats {
+  const list = history ?? [];
+  let reported = 0;
+  let quiet = 0;
+  let failed = 0;
+  let durSum = 0;
+  let durCount = 0;
+  for (const r of list) {
+    if (r.end === 'report') reported++;
+    else if (r.end === 'quiet') quiet++;
+    else if (r.end === 'failed') failed++;
+    if (typeof r.durationMs === 'number' && Number.isFinite(r.durationMs) && r.durationMs >= 0) {
+      durSum += r.durationMs;
+      durCount++;
+    }
+  }
+  const total = list.length;
+  return {
+    total,
+    reported,
+    quiet,
+    failed,
+    successRate: total > 0 ? Math.round(((reported + quiet) / total) * 100) : null,
+    avgDurationMs: durCount > 0 ? Math.round(durSum / durCount) : null,
+  };
+}

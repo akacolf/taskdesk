@@ -2,7 +2,7 @@
 // the text a wake-up reads, and how a routine's last run is told.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyWork, DONE_KEEP, jobLast, OPEN_MAX, sortWork, trimDone, workText, type WorkItem } from './worklist.ts';
+import { appendJobHistory, applyWork, DONE_KEEP, JOB_HISTORY_MAX, jobHistoryStats, jobLast, OPEN_MAX, sortWork, trimDone, workText, type WorkItem } from './worklist.ts';
 
 const ok = (r: ReturnType<typeof applyWork>) => {
   if ('error' in r) throw new Error(r.error);
@@ -97,4 +97,24 @@ test("a routine's last run: quiet, failed or a report, without the marker", () =
   assert.equal(long.end, 'report');
   assert.equal(long.text.length, 160);
   assert.ok(long.text.startsWith('Found 3 new issues. x'));
+});
+
+test('appendJobHistory caps at JOB_HISTORY_MAX and jobHistoryStats computes success rate and average duration', () => {
+  let hist: { at: number; end: 'quiet' | 'report' | 'failed'; text: string; durationMs?: number }[] = [];
+  for (let i = 0; i < JOB_HISTORY_MAX + 5; i++) {
+    hist = appendJobHistory(hist, { at: i, end: i % 5 === 0 ? 'failed' : i % 2 === 0 ? 'report' : 'quiet', text: `run ${i}`, durationMs: 1000 + i * 100 });
+  }
+  assert.equal(hist.length, JOB_HISTORY_MAX);
+  assert.equal(hist[0].at, JOB_HISTORY_MAX + 4);
+
+  const empty = jobHistoryStats(undefined);
+  assert.deepEqual(empty, { total: 0, reported: 0, quiet: 0, failed: 0, successRate: null, avgDurationMs: null });
+
+  const stats = jobHistoryStats([
+    { at: 1, end: 'report', text: 'ok', durationMs: 1000 },
+    { at: 2, end: 'quiet', text: '', durationMs: 3000 },
+    { at: 3, end: 'failed', text: 'err' },
+    { at: 4, end: 'report', text: 'ok', durationMs: 2000 },
+  ]);
+  assert.deepEqual(stats, { total: 4, reported: 2, quiet: 1, failed: 1, successRate: 75, avgDurationMs: 2000 });
 });

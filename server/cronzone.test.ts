@@ -188,3 +188,52 @@ test("the agent's schedule tool: next run 9:00 in the person's zone (#1183)", as
   assert.match(cronWords(job.cron), /9:00/);
   assert.equal(laTime(job.nextRunAt), '09:00');
 });
+
+test('upcomingRuns computes next N DST-aware occurrences and GET /api/tasks/:id/job-history returns stats & upcoming', async () => {
+  const { upcomingRuns } = await import('./cronzone.ts');
+  // Across US spring-forward DST (2026-03-08) in America/Los_Angeles: 09:00 local stays 09:00 local
+  const runs = upcomingRuns('0 9 * * *', 4, at('2026-03-07T08:00:00Z'), LA);
+  assert.equal(runs.length, 4);
+  for (const r of runs) assert.equal(laTime(r), '09:00');
+  // 2026-03-07 is PST (UTC-8 -> 17:00Z), 2026-03-08 is PDT (UTC-7 -> 16:00Z)
+  assert.equal(iso(runs[0]), '2026-03-07T17:00:00.000Z');
+  assert.equal(iso(runs[1]), '2026-03-08T16:00:00.000Z');
+  assert.deepEqual(upcomingRuns('not a cron', 5, at('2026-03-07T08:00:00Z'), LA), []);
+
+  const t = store.createTask({ prompt: 'Daily monitor', cwd: dir, model: 'opus' });
+  addJob(t.id, { cron: '0 9 * * *', prompt: 'Daily monitor', tz: LA });
+  const j = store.getTask(t.id)!.workflow!.jobs[0];
+  store.updateTask(t.id, {
+    workflow: {
+      jobs: [
+        {
+          ...j,
+          history: [
+            { at: 3000, end: 'report', text: 'Found 2 regressions', durationMs: 4000 },
+            { at: 2000, end: 'quiet', text: 'nothing new', durationMs: 2000 },
+            { at: 1000, end: 'failed', text: 'timeout', durationMs: 6000 },
+          ],
+          tally: { checks: 10, runs: 3, quiet: 1, since: 500 },
+        },
+      ],
+    },
+  });
+
+  const res = await callApi(LOCAL_CTX, 'GET', `/api/tasks/${t.id}/job-history?jobId=${encodeURIComponent(j.id)}&upcoming=3`);
+  assert.equal(res.status, 200);
+  const body = res.body as {
+    jobId: string;
+    tz: string | null;
+    history: { end: string }[];
+    stats: { total: number; reported: number; quiet: number; failed: number; successRate: number; avgDurationMs: number };
+    upcoming: number[];
+  };
+  assert.equal(body.jobId, j.id);
+  assert.equal(body.tz, LA);
+  assert.equal(body.history.length, 3);
+  assert.deepEqual(body.stats, { total: 3, reported: 1, quiet: 1, failed: 1, successRate: 67, avgDurationMs: 4000 });
+  assert.equal(body.upcoming.length, 3);
+
+  const missing = await callApi(LOCAL_CTX, 'GET', `/api/tasks/${t.id}/job-history?jobId=nope`);
+  assert.equal(missing.status, 404);
+});

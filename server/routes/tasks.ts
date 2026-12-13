@@ -21,7 +21,7 @@ import { modelFor } from './accounts.ts';
 import { listAccounts } from '../accounts.ts';
 import { folders, gitInfoAs } from './system.ts';
 import { FileError, allFiles, changesOf, grepFiles, readPath, writePath } from '../taskfiles.ts';
-import { jobZone, personZone, timeLabel, zoneOrNull } from '../cronzone.ts';
+import { jobZone, personZone, timeLabel, upcomingRuns, zoneOrNull } from '../cronzone.ts';
 import { askSmall, nextCron, stateFileOf, cancelQueued, runJobNow, sendNow, forkAt, handoverNote, laterTitle, renameForLater, rewind, rewindPreview, retryVoiceMessage, cancelVoiceMessage, send, startHeld, stop, isRunning, summarize } from '../runner.ts';
 import { ownerName } from '../tools.ts';
 import { elsewhereProblem, engineOf, getProvider, runsElsewhere, inferProvider, listProviders, providerModels, providerStatus, label as modelLabel } from '../providers.ts';
@@ -56,7 +56,7 @@ import { planOf } from '../../web/plan.ts';
 import { activity, byOf, refOf } from '../activity.ts';
 import { addJob, checkCron, normalizeCron } from '../addjob.ts';
 import { botFrom, botTitle, LEVELS, raisesBudget } from '../bots.ts';
-import { applyWork, sortWork } from '../worklist.ts';
+import { applyWork, jobHistoryStats, sortWork } from '../worklist.ts';
 import { answerTakeover, declineHandover, handoverOffer, syncOfferCard, takeHandover } from '../handover.ts';
 import { remindAtOf } from '../../web/when.ts';
 import { priorityFor, priorityLeft } from '../../web/priority.ts';
@@ -1046,6 +1046,26 @@ export function register(router: Router) {
       if (method === 'GET' && action === 'bot') return json(res, 200, { bot: task.bot ?? null });
       // A Bot's work list (worklist.ts): its one-off items in the order they show, and its routines.
       if (method === 'GET' && action === 'work') return json(res, 200, { work: sortWork(task.work ?? []), routines: (task.workflow?.jobs ?? []).map((j) => ({ id: j.id, title: j.title ?? null, about: j.about ?? null, cron: j.cron, nextRunAt: j.paused ? null : j.nextRunAt, lastRunAt: j.lastRunAt ?? null, last: j.last ?? null, paused: !!j.paused })) });
+      // Scheduled job run history, reliability stats, and upcoming wall-clock occurrences (cronzone.ts upcomingRuns).
+      if (method === 'GET' && action === 'job-history') {
+        const jobId = url.searchParams.get('jobId')?.trim() ?? '';
+        const job = (task.workflow?.jobs ?? []).find((j) => j.id === jobId);
+        if (!job) return json(res, 404, { error: 'Scheduled job not found.' });
+        const rawCount = Number(url.searchParams.get('upcoming') ?? '5');
+        const count = Number.isFinite(rawCount) ? Math.min(Math.max(0, Math.floor(rawCount)), 20) : 5;
+        const zone = jobZone(task, job);
+        const history = job.history ?? (job.last ? [job.last] : []);
+        return json(res, 200, {
+          jobId: job.id,
+          cron: job.cron,
+          tz: zone,
+          paused: !!job.paused,
+          history,
+          stats: jobHistoryStats(history),
+          tally: job.tally ?? null,
+          upcoming: job.paused ? [] : upcomingRuns(job.cron, count, Date.now(), zone),
+        });
+      }
       if (method === 'POST') {
         // A voice message whose transcription failed: transcribe the saved recording again (runner.ts). The person, or
         // this task's own agent; never another task's agent.

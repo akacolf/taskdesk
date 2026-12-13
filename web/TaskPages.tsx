@@ -3,7 +3,7 @@
 // its task; Later's rows can bring a task back now, Scheduled's rows run, pause, edit or delete one schedule. The phone
 // keeps them as segments of its Tasks list.
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api, type Task, type WorkflowJob } from "./api.ts";
+import { api, type JobHistoryResponse, type Task, type WorkflowJob } from "./api.ts";
 import { Page } from "./Page.tsx";
 import { I, RowMark } from "./icons.tsx";
 import { serverText, useT, whenAt } from "./i18n.ts";
@@ -14,7 +14,7 @@ import { rowMark, rowMarkLabel } from "./rowstatus.ts";
 import { needsYou, needsYouShown, viewOf } from "./view.ts";
 import { isTyping } from "./typing.ts";
 import { undoable } from "./undo.ts";
-import { Badge, Button, Empty, IconButton } from "./ui.tsx";
+import { Badge, Button, Dot, Empty, IconButton } from "./ui.tsx";
 
 /** A short name for a job: its title, else its prompt up to the first "run." or sentence end (like the panel's). */
 export function jobName(j: WorkflowJob) {
@@ -86,7 +86,16 @@ export function LaterPage({ tasks, onBackNow, ...c }: Common & { tasks: Task[]; 
 
 /** Event from ⌘K to the Scheduled page: an action on its selected row. */
 export const SCHEDULED_ACT = "taskdesk:scheduled-act";
-export type ScheduledAct = "run" | "pause" | "edit" | "delete";
+export type ScheduledAct = "run" | "pause" | "edit" | "delete" | "history";
+
+function formatDuration(ms: number | null | undefined): string | null {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null;
+  const secs = Math.round(ms / 1000);
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  return rem ? `${mins}m ${rem}s` : `${mins}m`;
+}
 
 type JobRow = { t: Task; j: WorkflowJob };
 
@@ -118,9 +127,28 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
   const [sel, setSel] = useState(0);
   const [editing, setEditing] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [historyKey, setHistoryKey] = useState<string | null>(null);
+  const [historyData, setHistoryData] = useState<JobHistoryResponse | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const key = (r: JobRow) => `${r.t.id}:${r.j.id}`;
   const cur = rows[Math.min(sel, rows.length - 1)];
   const fail = (e: unknown) => flash((e as Error).message);
+  const toggleHistory = (r: JobRow) => {
+    const k = key(r);
+    if (historyKey === k) {
+      setHistoryKey(null);
+      setHistoryData(null);
+      return;
+    }
+    setHistoryKey(k);
+    setHistoryData(null);
+    setHistoryLoading(true);
+    void api
+      .jobHistory(r.t.id, r.j.id, 5)
+      .then((res) => setHistoryData(res))
+      .catch(fail)
+      .finally(() => setHistoryLoading(false));
+  };
   const act = (r: JobRow | undefined, a: ScheduledAct) => {
     if (!r) return;
     const name = jobName(r.j);
@@ -128,6 +156,7 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
     else if (a === "pause")
       void (r.j.paused ? api.resumeJob(r.t.id, r.j.id) : api.pauseJob(r.t.id, r.j.id)).then(() => flash(tr(r.j.paused ? "Resumed: {name}" : "Paused: {name}", { name })), fail);
     else if (a === "edit") setEditing(key(r));
+    else if (a === "history") toggleHistory(r);
     else if (confirm !== key(r)) setConfirm(key(r));
     else {
       setConfirm(null);
@@ -155,6 +184,7 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
       else if (k === "r") go(() => r.act(r.cur, "run"));
       else if (k === "p") go(() => r.act(r.cur, "pause"));
       else if (k === "s") go(() => r.act(r.cur, "edit"));
+      else if (k === "h") go(() => r.act(r.cur, "history"));
       else if (e.key === "Backspace" || e.key === "Delete") go(() => r.act(r.cur, "delete"));
     };
     const onAct = (e: Event) => ref.current.act(ref.current.cur, (e as CustomEvent<ScheduledAct>).detail);
@@ -190,7 +220,8 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
             const taskName = t.bot?.name?.trim() || serverText(t.title);
             const who = c.owner(t);
             return (
-              <div key={k} role="listitem" className={`tp-row sch-row${on ? " sel" : ""}${j.paused ? " paused" : ""}`} onMouseDown={() => setSel(i)}>
+              <div key={k} role="listitem">
+              <div className={`tp-row sch-row${on ? " sel" : ""}${j.paused ? " paused" : ""}`} onMouseDown={() => setSel(i)}>
                 <button type="button" className="tp-main" onClick={() => c.onOpen(t)} data-tip={tr("Open its task · ↵")}>
                   <RowMark mark={rowMark(t, viewOf(t, c.now), needsYou(t))} label={rowMarkLabel(t, rowMark(t, viewOf(t, c.now), needsYou(t)))} />
                   <span className="tp-text">
@@ -213,6 +244,9 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
                   </span>
                 </button>
                 <span className="sch-acts">
+                  <IconButton size="sm" onClick={() => act(r, "history")} tip={tr("Run history & upcoming runs · H")} label={tr("Run history")}>
+                    <I.clock />
+                  </IconButton>
                   <IconButton size="sm" onClick={() => act(r, "run")} tip={tr("Run now · R")} label={tr("Run now")}>
                     <I.play />
                   </IconButton>
@@ -245,6 +279,72 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
                     {confirm === k ? <span className="sch-confirm-text">{tr("Delete?")}</span> : <I.trash />}
                   </IconButton>
                 </span>
+              </div>
+              {historyKey === k && (
+                <div className="px-4 py-3 border-t border-border bg-muted/30 flex flex-col gap-3 text-xs">
+                  {historyLoading && !historyData ? (
+                    <span className="text-muted-foreground">{tr("Loading run history…")}</span>
+                  ) : historyData ? (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium text-foreground">{tr("Recent runs")}</span>
+                          {historyData.history.slice(0, 12).map((run, idx) => (
+                            <Dot
+                              key={`${run.at}-${idx}`}
+                              tone={run.end === "failed" ? "bad" : run.end === "report" ? "ok" : "muted"}
+                            />
+                          ))}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                          {historyData.stats.successRate !== null && (
+                            <Badge tone={historyData.stats.successRate >= 80 ? "ok" : "warn"} size="sm">
+                              {tr("{n}% success", { n: historyData.stats.successRate })}
+                            </Badge>
+                          )}
+                          {formatDuration(historyData.stats.avgDurationMs) && (
+                            <span>{tr("avg {d}", { d: formatDuration(historyData.stats.avgDurationMs)! })}</span>
+                          )}
+                          {historyData.tally && historyData.tally.checks > 0 && (
+                            <span>{tr("{runs} runs / {checks} checks", { runs: historyData.tally.runs, checks: historyData.tally.checks })}</span>
+                          )}
+                        </div>
+                      </div>
+                      {historyData.upcoming.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
+                          <span className="font-medium text-foreground">{tr("Upcoming")}:</span>
+                          {historyData.upcoming.map((at) => (
+                            <Badge key={at} size="sm">{whenAt(at, c.now)}</Badge>
+                          ))}
+                          {historyData.tz && <span className="font-mono">({historyData.tz})</span>}
+                        </div>
+                      )}
+                      {historyData.history.length === 0 ? (
+                        <span className="text-muted-foreground">{tr("No finished runs recorded yet.")}</span>
+                      ) : (
+                        <div className="flex flex-col gap-1.5">
+                          {historyData.history.slice(0, 10).map((run, idx) => {
+                            const dur = formatDuration(run.durationMs);
+                            return (
+                              <div key={`${run.at}-${idx}`} className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <Badge tone={run.end === "failed" ? "bad" : run.end === "report" ? "ok" : "neutral"} size="sm">
+                                    {run.end === "failed" ? tr("Failed") : run.end === "report" ? tr("Reported") : tr("Quiet")}
+                                  </Badge>
+                                  <span className="truncate text-foreground">{run.text || (run.end === "quiet" ? tr("Nothing new") : tr("Finished"))}</span>
+                                </div>
+                                <span className="shrink-0 text-muted-foreground">
+                                  {dur ? `${dur} · ` : ""}{ago(run.at)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  ) : null}
+                </div>
+              )}
               </div>
             );
           })}

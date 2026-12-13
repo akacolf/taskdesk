@@ -33,7 +33,7 @@ import { combinePicks, earlyCheckDue, earlyPrompt, earlySystem, judgeModel, pars
 import { logRoute } from './routelog.ts';
 import { streamedLine, type Streamed } from './streamed.ts';
 import { afterRun, doneBackToWorkflows, gateDecision, gateFailure, isFailedEnd, isQuietEnd, jobConnectors, quietLineToHide, limitServers, quietNote, runGate, statePath, legacyStatePath, workflowEnd } from './schedgate.ts';
-import { jobLast } from './worklist.ts';
+import { appendJobHistory, jobLast } from './worklist.ts';
 import { downloadProfile, uploadCopyName, uploadPaths } from './uploadpaths.ts';
 import { isAgentCommand, shownCommands, type SessionCommand } from '../web/slash.ts';
 import { type AskEv, answerNote, cardBeforeAnswer, closedNote, asksQuestion, leftNote, stateBefore } from './asks.ts';
@@ -5890,13 +5890,25 @@ export function countFailure(taskId: string, jobId: string, lastText: string): b
   return true;
 }
 
-/** How a scheduled run of `jobId` ended (worklist.ts jobLast), for the Bot's work list. A run that ended on a card
- *  counts as a report. */
+/** Start timestamp (ms) of the currently running scheduled job per task, so noteLast records run duration. */
+const runStartedAt = new Map<string, number>();
+
+/** How a scheduled run of `jobId` ended (worklist.ts jobLast), for the Bot's work list and Scheduled run history.
+ *  A run that ended on a card counts as a report. */
 function noteLast(taskId: string, jobId: string, lastText: string) {
   const wf = getTask(taskId)?.workflow;
   if (!wf?.jobs.some((j) => j.id === jobId)) return;
-  const last = jobLast(lastText || (openAsks(taskId).length ? 'Asked you on a card.' : ''));
-  updateTask(taskId, { workflow: { jobs: wf.jobs.map((j) => (j.id === jobId ? { ...j, last } : j)) } });
+  const now = Date.now();
+  const started = runStartedAt.get(taskId);
+  runStartedAt.delete(taskId);
+  const durationMs = typeof started === 'number' ? Math.max(0, now - started) : undefined;
+  const last = jobLast(lastText || (openAsks(taskId).length ? 'Asked you on a card.' : ''), now);
+  const entry = durationMs !== undefined ? { ...last, durationMs } : last;
+  updateTask(taskId, {
+    workflow: {
+      jobs: wf.jobs.map((j) => (j.id === jobId ? { ...j, last, history: appendJobHistory(j.history, entry) } : j)),
+    },
+  });
 }
 
 /** A Bot's and its workers' Claude use this week (dollars, list-price equivalent): shown, never capped. */
@@ -5918,6 +5930,7 @@ function startRun(taskId: string, job: WorkflowJob, gateNote: string) {
   bumpTally(taskId, job.id, 'runs');
   scheduledRuns.add(taskId);
   runJobs.set(taskId, job.id);
+  runStartedAt.set(taskId, Date.now());
   // A Bot's wake-ups are always fresh (bots.ts): its memory is its folder, not the chat.
   const fresh = (!!job.fresh || !!t.bot) && !t.incognito;
   let prompt = job.prompt + gateNote + quietNote(ownerName(t), getSettings(t.owner ?? null).quietFyi);

@@ -94,6 +94,20 @@ export function nextCron(expr: string, from: number, tz?: string | null): number
   return null;
 }
 
+/** Next `count` (at most 20) scheduled instants (ms) for a 5-field cron expression in `tz`, after `from`. */
+export function upcomingRuns(expr: string, count: number, from = Date.now(), tz?: string | null): number[] {
+  const n = Math.min(Math.max(0, Math.floor(count)), 20);
+  const out: number[] = [];
+  let cursor = from;
+  for (let i = 0; i < n; i++) {
+    const next = nextCron(expr, cursor, tz);
+    if (next === null) break;
+    out.push(next);
+    cursor = next;
+  }
+  return out;
+}
+
 /** The person's current time zone (Settings `timeZone`, reported by their app), else null. `owner`: a task's owner. */
 export function personZone(owner?: string | null): string | null {
   try {

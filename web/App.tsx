@@ -3739,6 +3739,7 @@ export function App() {
             ["run", "Scheduled: run now", "R"],
             ["pause", "Scheduled: pause or resume", "P"],
             ["edit", "Scheduled: edit schedule", "S"],
+            ["history", "Scheduled: run history and upcoming runs", "H"],
             ["delete", "Scheduled: delete schedule", "⌫"],
           ] as [ScheduledAct, string, string][]).map(([a, label, keys]) => ({
             id: `scheduled-${a}`,

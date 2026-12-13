@@ -12,7 +12,7 @@ import { asList } from './lists.ts';
 import type { SeenDevice } from './devices.ts';
 import { SEND_TIMEOUT_MS } from './unsent.ts';
 import type { Priority } from './priority.ts';
-import type { JobLast, WorkItem, WorkStatus } from './worklist.ts';
+import type { JobHistoryStats, JobLast, JobRun, WorkItem, WorkStatus } from './worklist.ts';
 import type { AutoDraft, InboxSource, InboxThread } from './inbox-rules.ts';
 import type { CareReports, CareStatus } from './care.ts';
 
@@ -173,7 +173,17 @@ export type Subagent = {
   lastTool?: string;
   summary?: string;
 };
-export type WorkflowJob = { id: string; cron: string; prompt: string; title?: string; about?: string; last?: JobLast; tally?: { checks: number; runs: number; quiet: number; since: number }; nextRunAt: number; tz?: string; lastRunAt?: number | null; gate?: string; fresh?: boolean; model?: string; connectors?: string[]; lastCheckAt?: number | null; skips?: number; failures?: number; paused?: number | null };
+export type WorkflowJob = { id: string; cron: string; prompt: string; title?: string; about?: string; last?: JobLast; history?: JobRun[]; tally?: { checks: number; runs: number; quiet: number; since: number }; nextRunAt: number; tz?: string; lastRunAt?: number | null; gate?: string; fresh?: boolean; model?: string; connectors?: string[]; lastCheckAt?: number | null; skips?: number; failures?: number; paused?: number | null };
+export type JobHistoryResponse = {
+  jobId: string;
+  cron: string;
+  tz: string | null;
+  paused: boolean;
+  history: JobRun[];
+  stats: JobHistoryStats;
+  tally: { checks: number; runs: number; quiet: number; since: number } | null;
+  upcoming: number[];
+};
 export type FileEntry = { name: string; dir: boolean; size: number };
 export type FileList = { kind: 'dir'; path: string; entries: FileEntry[]; more: boolean };
 export type FileText = { kind: 'file'; path: string; size: number; text: string | null; binary: boolean; tooBig: boolean; mtime: number };
@@ -813,6 +823,8 @@ const rawApi = {
   resumeJob: (id: string, jobId: string) => call('POST', `/api/tasks/${id}/resume-job`, { jobId }),
   pauseJob: (id: string, jobId: string) => call('POST', `/api/tasks/${id}/pause-job`, { jobId }),
   runJob: (id: string, jobId: string) => call('POST', `/api/tasks/${id}/run-job`, { jobId }),
+  jobHistory: (id: string, jobId: string, upcoming = 5) =>
+    call<JobHistoryResponse>('GET', `/api/tasks/${id}/job-history?jobId=${encodeURIComponent(jobId)}&upcoming=${upcoming}`),
   moveJob: (id: string, jobId: string, to: string) => call('POST', `/api/tasks/${id}/move-job`, { jobId, to }),
   nameJob: (id: string, jobId: string, title: string) => call('POST', `/api/tasks/${id}/name-job`, { jobId, title }),
   /** A new time for a scheduled job (the Scheduled page's Edit schedule): a 5-field cron, local time; the same checks as a new job. */
