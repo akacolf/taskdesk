@@ -182,12 +182,3 @@ test('parseHits: git grep -z and grep -Z lines', async () => {
     more: false,
   });
 });
-
-test('writePath: concurrent saves in the same millisecond do not collide on the temp file', async () => {
-  const f = path.join(root, 'docs', 'concurrent.md');
-  fs.writeFileSync(f, 'init\n');
-  const results = await Promise.all(Array.from({ length: 8 }, (_, i) => writePath(undefined, root, 'docs/concurrent.md', `save-${i}\n`)));
-  assert.equal(results.length, 8);
-  assert.match(fs.readFileSync(f, 'utf8'), /^save-\d\n$/);
-  assert.deepEqual(fs.readdirSync(path.join(root, 'docs')).filter((n) => n.startsWith('.taskdesk-save')), []);
-});

@@ -3,7 +3,6 @@
 // the run-as wrapper (the service may not read a person's home as itself), else with the service's own rights (one
 // person: the service is that person). A path never leaves the task's folder: the check is on the real path (after
 // symlinks), on the side that reads, so a link inside the folder that points out of it is refused too.
-import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -285,7 +284,7 @@ export async function writePath(person: RunAsPerson | undefined, root: string, r
   } finally {
     fs.closeSync(fd);
   }
-  const tmp = path.join(path.dirname(real), `.taskdesk-save.${process.pid}.${randomBytes(6).toString('hex')}`);
+  const tmp = path.join(path.dirname(real), `.taskdesk-save.${process.pid}.${Date.now()}`);
   try {
     fs.writeFileSync(tmp, text, { mode, flag: 'wx' });
     fs.renameSync(tmp, real);
