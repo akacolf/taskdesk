@@ -33,7 +33,7 @@
   .wz-card h1 { font-size: var(--fs-xl); line-height: 26px; }
 }
 .wz-card kbd { display: none; }
-.wz-card .wz-foot kbd { display: inline-flex; }
+.wz-card .wz-foot kbd, .wz-card .tdf kbd { display: inline-flex; }
 .wz-foot { flex-wrap: wrap; gap: 8px; }
 .wz-foot .tour-foot-right { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
 .wz-sub { margin: 6px 0 0; font-size: var(--fs-sm); font-weight: 600; color: var(--ink); }
@@ -54,8 +54,8 @@
 /* "Try the keys" (web/TourDemoFlow.tsx): the four keys as steps, a small demo inbox, what the last key did. One column,
    so it fits 420 px; the rows wrap instead of growing wider. */
 .tdf { display: flex; flex-direction: column; gap: var(--space-3); }
-.tdf-keys { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.tdf-key { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border: 1px solid var(--line); border-radius: var(--radius-full); font-size: var(--fs-sm); color: var(--ink-faint); }
+.tdf-keys { list-style: none; align-self: flex-start; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.tdf-keys > .tdf-key { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border: 1px solid var(--line); border-radius: var(--radius-full); font-size: var(--fs-sm); color: var(--ink-faint); }
 .tdf-key.is-now { border-color: var(--ink); color: var(--ink); }
 .tdf-key.is-done { color: var(--ink-muted); }
 .tdf-key.is-done svg { width: 14px; height: 14px; margin: 0 3px; color: var(--live); }
