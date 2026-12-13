@@ -214,19 +214,24 @@ export function loginState(l, now = Date.now()) {
 
 const refreshing = new Map()
 /** A valid access token for this connector, refreshed here when it is (nearly) expired or `force`. */
-export function accessToken(store, name, c, { force = false, f = fetch } = {}) {
+export function accessToken(store, name, c, { force = false, failedToken = null, f = fetch } = {}) {
   const e = store.logins()[name]
   if (!e?.accessToken) return Promise.reject(new Error(`${name} has no login on the server: taskdesk gateway login ${name} --person ${store.name}`))
   if (!force && (!e.expiresAt || e.expiresAt - Date.now() > 60_000)) return Promise.resolve(e.accessToken)
+  if (failedToken && e.accessToken !== failedToken && (!e.expiresAt || e.expiresAt - Date.now() > 60_000)) return Promise.resolve(e.accessToken)
   if (!e.refreshToken || !e.clientId) return Promise.reject(new Error(`${name}: the login expired: taskdesk gateway login ${name} --person ${store.name}`))
-  const key = `${store.dir}|${name}`
+  const key = store.refreshKey ? store.refreshKey(name) : `${store.dir}|${name}`
   if (refreshing.has(key)) return refreshing.get(key)
   const p = (async () => {
     try {
       // Read again: another refresh may have just finished.
       const now = store.logins()[name]
-      if (now.refreshToken !== e.refreshToken && now.expiresAt - Date.now() > 60_000) return now.accessToken
-      const m = await authServer(e.serverUrl ?? c.url, f)
+      if (!now?.accessToken) throw new Error('the login was removed')
+      const stillFresh = !now.expiresAt || now.expiresAt - Date.now() > 60_000
+      const renewed = failedToken ? now.accessToken !== failedToken : now.refreshToken !== e.refreshToken || now.accessToken !== e.accessToken
+      if (stillFresh && renewed) return now.accessToken
+      if (!now.refreshToken || !now.clientId) throw new Error('no refresh token')
+      const m = await authServer(now.serverUrl ?? e.serverUrl ?? c.url, f)
       const t = await tokenRequest(m.token_endpoint, { grant_type: 'refresh_token', refresh_token: now.refreshToken, resource: m.resource }, now, f)
       const { error: _e, errorAt: _a, ...clean } = now
       store.saveLogin(name, { ...clean, accessToken: t.access_token, refreshToken: t.refresh_token ?? now.refreshToken, expiresAt: t.expires_in ? Date.now() + t.expires_in * 1000 : undefined, refreshedAt: Date.now() })
@@ -387,8 +392,12 @@ async function passThrough(store, name, c, req, res, body, f = fetch, onText = n
   for (const [k, v] of Object.entries(c.headers ?? {})) headers[k] = fill(v, n => store.secret(n) ?? '')
   const open = isOAuth(c) && isOpen(c, store.logins()[name])
   const oauth = isOAuth(c) && !open
-  const go = async force => {
-    if (oauth) headers.authorization = `Bearer ${await accessToken(store, name, c, { force, f })}`
+  let sentToken = null
+  const go = async (force, failedToken = null) => {
+    if (oauth) {
+      sentToken = await accessToken(store, name, c, { force, failedToken, f })
+      headers.authorization = `Bearer ${sentToken}`
+    }
     return f(c.url, { method: req.method, headers, body: ['GET', 'HEAD', 'DELETE'].includes(req.method) ? undefined : body, signal: AbortSignal.timeout(CALL_MS) })
   }
   let r
@@ -396,7 +405,7 @@ async function passThrough(store, name, c, req, res, body, f = fetch, onText = n
     r = await go(false)
     if (r.status === 401 && oauth) {
       await r.body?.cancel()
-      r = await go(true)
+      r = await go(true, sentToken)
     }
   } catch (e) {
     return send(res, 502, rpcError(idOf(body), e.message))
@@ -675,6 +684,7 @@ async function sealedCall(store, name, c, req, res, body, grant, e, { locals, ru
     // A remote connector: its OAuth sign-in and keys from the approval, in memory.
     const overlay = {
       ...store,
+      refreshKey: n => `${store.dir}|${n}#${grant.id}`,
       logins: () => ({ ...store.logins(), [name]: e.cred.logins }),
       saveLogin: (n, entry) => (n === name ? reseal(store, name, grant, e, { ...e.cred, logins: entry }, log) : store.saveLogin(n, entry)),
       secret: n => e.cred.keys?.[n] ?? store.secret(n),

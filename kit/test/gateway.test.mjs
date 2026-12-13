@@ -939,3 +939,91 @@ test('a stdio connector that does not start or exits at once: the call fails fas
     await missing.g.close()
   }
 })
+
+test('accessToken: failedToken refreshes once across concurrent and sequential 401s, handles non-rotating tokens and undefined expiresAt', async () => {
+  const dir = fs.mkdtempSync(path.join(root, 'tok-'))
+  let login = { accessToken: 'old-tok', refreshToken: 'rt-1', clientId: 'cid', expiresAt: Date.now() + 300_000, serverUrl: 'https://auth.example.com' }
+  const store = {
+    name: 'alice',
+    dir,
+    logins: () => (login ? { svc: login } : {}),
+    saveLogin: (_n, v) => (login = v),
+  }
+  let tokenCalls = 0
+  const f = async url => {
+    const u = String(url)
+    if (u.includes('.well-known/oauth-authorization-server')) return Response.json({ token_endpoint: 'https://auth.example.com/token' })
+    if (u.includes('.well-known/')) return new Response('', { status: 404 })
+    tokenCalls++
+    // Non-rotating refresh token, no expires_in (undefined expiresAt).
+    return Response.json({ access_token: `new-tok-${tokenCalls}`, refresh_token: 'rt-1' })
+  }
+  const c = { type: 'http', url: 'https://svc.example.com/mcp' }
+  // Two concurrent force refreshes with the same failedToken share one token request.
+  const [a, b] = await Promise.all([
+    gw.accessToken(store, 'svc', c, { force: true, failedToken: 'old-tok', f }),
+    gw.accessToken(store, 'svc', c, { force: true, failedToken: 'old-tok', f }),
+  ])
+  assert.equal(a, 'new-tok-1')
+  assert.equal(b, 'new-tok-1')
+  assert.equal(tokenCalls, 1)
+
+  // A subsequent 401 retry that saw the same failedToken reuses the already-refreshed token without refreshing again.
+  const reused = await gw.accessToken(store, 'svc', c, { force: true, failedToken: 'old-tok', f })
+  assert.equal(reused, 'new-tok-1')
+  assert.equal(tokenCalls, 1)
+
+  // A 401 on the new token triggers a fresh renewal even though refreshToken did not rotate and expiresAt is undefined.
+  const renewed = await gw.accessToken(store, 'svc', c, { force: true, failedToken: 'new-tok-1', f })
+  assert.equal(renewed, 'new-tok-2')
+  assert.equal(tokenCalls, 2)
+})
+
+test('sealedCall: concurrent refreshes for two approvals are isolated by per-grant refreshKey', async () => {
+  const resealed = []
+  const origReseal = gw.resealTo
+  gw._setReseal(async (_store, name, grant, cred) => resealed.push({ name, grant: grant.id, tok: cred.logins?.accessToken }))
+  let releaseA
+  const gateA = new Promise(r => (releaseA = r))
+  const seen = []
+  const f = async (url, init = {}) => {
+    const u = String(url)
+    if (u.includes('.well-known/oauth-authorization-server')) return Response.json({ token_endpoint: 'https://iso.example.com/token' })
+    if (u.includes('.well-known/')) return new Response('', { status: 404 })
+    if (u === 'https://iso.example.com/token') {
+      const body = String(init.body ?? '')
+      if (body.includes('rt-A')) {
+        await gateA
+        return Response.json({ access_token: 'fresh-A', refresh_token: 'rt-A2', expires_in: 3600 })
+      }
+      return Response.json({ access_token: 'fresh-B', refresh_token: 'rt-B2', expires_in: 3600 })
+    }
+    const auth = init.headers?.authorization ?? ''
+    seen.push(auth)
+    if (auth === 'Bearer old-A' || auth === 'Bearer old-B') return new Response('expired', { status: 401 })
+    return Response.json({ jsonrpc: '2.0', id: 1, result: { auth } })
+  }
+  const { g, u } = await start(
+    { iso: { type: 'http', url: 'https://iso.example.com/mcp', level: 'approval', sealed: true } },
+    { f },
+  )
+  try {
+    gw.takeCred('alice', { id: 'grant_isoA', token: 'a'.repeat(20), name: 'iso', cred: { logins: { accessToken: 'old-A', refreshToken: 'rt-A', clientId: 'cid', expiresAt: Date.now() + 300_000, serverUrl: 'https://iso.example.com' } }, until: Date.now() + 60_000 })
+    gw.takeCred('alice', { id: 'grant_isoB', token: 'b'.repeat(20), name: 'iso', cred: { logins: { accessToken: 'old-B', refreshToken: 'rt-B', clientId: 'cid', expiresAt: Date.now() + 300_000, serverUrl: 'https://iso.example.com' } }, until: Date.now() + 60_000 })
+    const callA = post(`${u}/mcp/iso`, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x' } }, TOKEN, { 'x-taskdesk-grant': 'grant_isoA', 'x-taskdesk-grant-token': 'a'.repeat(20), 'x-taskdesk-grant-mode': 'write' })
+    const callB = post(`${u}/mcp/iso`, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x' } }, TOKEN, { 'x-taskdesk-grant': 'grant_isoB', 'x-taskdesk-grant-token': 'b'.repeat(20), 'x-taskdesk-grant-mode': 'write' })
+    // Grant B finishes while Grant A's refresh is still gated, proving separate refresh keys.
+    const resB = await (await callB).json()
+    assert.equal(resB.result?.auth, 'Bearer fresh-B')
+    releaseA()
+    const resA = await (await callA).json()
+    assert.equal(resA.result?.auth, 'Bearer fresh-A')
+    assert.deepEqual(
+      resealed.map(x => `${x.grant}:${x.tok}`).sort(),
+      ['grant_isoA:fresh-A', 'grant_isoB:fresh-B'],
+    )
+  } finally {
+    gw._setReseal(origReseal)
+    await g.close()
+  }
+})
