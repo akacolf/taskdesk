@@ -527,4 +527,17 @@ export const DE_PAGES: Record<string, string> = {
   "Start server": "Server starten",
   "Ask the agent to fix it": "Den Agenten bitten, es zu beheben",
   "Preview: restart its dev server": "Vorschau: ihren Dev-Server neu starten",
+  // Scheduled run history (web/TaskPages.tsx)
+  'Run history & upcoming runs · H': 'Laufverlauf & nächste Läufe · H',
+  'Run history': 'Laufverlauf',
+  'Loading run history…': 'Laufverlauf wird geladen…',
+  'Recent runs': 'Letzte Läufe',
+  '{n}% success': '{n} % Erfolg',
+  'avg {d}': 'Ø {d}',
+  '{runs} runs / {checks} checks': '{runs} Läufe / {checks} Prüfungen',
+  'Upcoming': 'Anstehend',
+  'No finished runs recorded yet.': 'Noch keine abgeschlossenen Läufe erfasst.',
+  'Quiet': 'Ruhig',
+  'Nothing new': 'Nichts Neues',
+  'Finished': 'Fertig',
 };
