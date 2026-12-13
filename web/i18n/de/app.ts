@@ -748,4 +748,6 @@ export const DE_APP: Record<string, string> = {
   'Title, folder, messages, cards and done summaries': 'Titel, Ordner, Nachrichten, Karten und Zusammenfassungen',
   'Exported as Markdown.': 'Als Markdown exportiert.',
   'Could not export: {error}': 'Konnte nicht exportiert werden: {error}',
+  'Project: archive finished chats': 'Projekt: fertige Chats archivieren',
+  'Project: export summary': 'Projekt: Zusammenfassung exportieren',
 };
