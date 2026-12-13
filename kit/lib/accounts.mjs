@@ -38,7 +38,7 @@ const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e' // Claude Code's CLIENT
 export const RENEW_BEFORE = 2 * 3600 * 1000
 const LOCK = path.join(CONFIG_DIR, 'accounts.lock')
 const LOCK_STALE = 2 * 60 * 1000
-const user = () => process.env.USER ?? os.userInfo().username
+const user = () => process.env.USER || os.userInfo().username
 
 /** Environment without the desktop app's session login, so `claude` uses the terminal's own login. */
 const terminalEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE_CODE_|ANTHROPIC_)/.test(k)))
@@ -103,7 +103,15 @@ function lock() {
     if (err.code !== 'EEXIST') throw err
     const st = fs.statSync(LOCK, { throwIfNoEntry: false })
     if (st && Date.now() - st.mtimeMs > LOCK_STALE) {
-      fs.rmSync(LOCK, { recursive: true, force: true })
+      // Rename aside first so concurrent stale-lock breakers cannot delete a newly acquired lock.
+      const old = `${LOCK}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
+      try {
+        fs.renameSync(LOCK, old)
+      } catch (renameErr) {
+        if (renameErr.code === 'ENOENT') return lock()
+        return false
+      }
+      fs.rmSync(old, { recursive: true, force: true })
       return lock()
     }
     return false
@@ -363,7 +371,8 @@ async function useUnlocked(query, { force = false } = {}) {
   keychainWrite(LIVE, user(), JSON.stringify(updated))
   const check = live()
   if (!check?.claudeAiOauth || Object.keys(check.mcpOAuth ?? {}).length !== Object.keys(blob?.mcpOAuth ?? {}).length) {
-    keychainWrite(LIVE, user(), raw)
+    if (raw === null) keychainDelete(LIVE, user())
+    else keychainWrite(LIVE, user(), raw)
     throw new Error('Switch could not be verified; the previous login was put back.')
   }
   if (leaving) blockFromUsage(leaving) // keep a full window of the account we leave
