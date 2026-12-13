@@ -88,6 +88,33 @@ export function writeToken(accountId: string, token: string) {
 }
 export const deleteToken = (accountId: string) => SAFE_ID.test(accountId) && removeSecret(tokenFile(accountId));
 
+// A full Claude login (claudelogin.ts): the refresh token and the scopes next to the account's access token, which
+// stays in <accountId>.token, so everything that reads a token works unchanged. Only Taskdesk renews it.
+//   <TASKDESK_SECRETS_DIR>/claude/<accountId>.login   {"refreshToken","expiresAt","scopes"}
+export type FullLogin = { refreshToken: string; expiresAt: number; scopes: string[]; refreshTokenExpiresAt?: number | null };
+const loginFile = (accountId: string) => {
+  if (!SAFE_ID.test(accountId)) throw new Error('Bad account id.');
+  return path.join(secretsDir(), 'claude', `${accountId}.login`);
+};
+export function readFullLogin(accountId: string): FullLogin | null {
+  if (!SAFE_ID.test(accountId)) return null;
+  const raw = readSecret(loginFile(accountId));
+  if (!raw) return null;
+  try {
+    const j = JSON.parse(raw) as Partial<FullLogin>;
+    return typeof j.refreshToken === 'string' && j.refreshToken && Array.isArray(j.scopes) ? { refreshToken: j.refreshToken, expiresAt: Number(j.expiresAt) || 0, scopes: j.scopes.map(String), refreshTokenExpiresAt: typeof j.refreshTokenExpiresAt === 'number' ? j.refreshTokenExpiresAt : null } : null;
+  } catch {
+    return null;
+  }
+}
+/** The access token and the rest of a full login. The refresh token first: Claude may have rotated it, and losing the
+ *  new one (a crash between the two writes) would end the login; an old access token next to it does no harm. */
+export function writeFullLogin(accountId: string, accessToken: string, login: FullLogin) {
+  writeSecret(loginFile(accountId), JSON.stringify(login));
+  writeToken(accountId, accessToken);
+}
+export const deleteFullLogin = (accountId: string) => SAFE_ID.test(accountId) && removeSecret(loginFile(accountId));
+
 // ---- Provider keys per person ----
 
 const keyFile = (person: string, name: string) => {

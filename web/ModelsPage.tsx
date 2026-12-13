@@ -471,9 +471,11 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
           ]
         : []),
       ...(canManage && a.problem ? [{ label: tr('Check again'), run: () => api.accountCheck(a.id).then(() => load(), fail) }] : []),
-      ...(canManage && (a.expired || !a.hasToken) ? [{ label: tr('Sign in again'), run: () => setAdding({ again: a }) }] : []),
+      // A full login (claude.ai connectors) is signed in again only by its owner.
+      ...(canManage && (a.expired || !a.hasToken) && (!a.connectors || a.owner === me) ? [{ label: tr('Sign in again'), run: () => setAdding({ again: a }) }] : []),
       ...(canManage ? [{ label: a.cap ? tr('Usage cap ({cap})', { cap: capText(a.cap) }) : tr('Usage cap'), run: () => setCapFor((s) => (s === a.id ? null : a.id)) }] : []),
-      ...(admin ? [{ label: tr('Sharing'), run: () => setSharing((s) => (s === a.id ? null : a.id)) }] : []),
+      // A full login brings its owner's claude.ai connectors: it is never shared (server/claudelogin.ts).
+      ...(admin && !a.connectors ? [{ label: tr('Sharing'), run: () => setSharing((s) => (s === a.id ? null : a.id)) }] : []),
       ...(canManage && a.hasToken ? [{ label: extra ? tr('Get more usage… ({extra})', { extra }) : tr('Get more usage…'), run: openClaudeUsage }] : []),
       ...(canManage ? [{ label: tr('Remove'), danger: true, confirm: tr('Click again to remove'), run: () => removeAccount(a) }] : []),
     ];
@@ -485,7 +487,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         logo={<Logo kind="claude" />}
         name={a.name}
         badges={st ? <Badge tone={st.tone || undefined}>{st.text}</Badge> : a.mayUse ? <Badge tone="ok">{tr('Ready')}</Badge> : null}
-        sub={[a.email !== a.name ? a.email : null, a.org, a.plan, a.cap ? tr('Usage cap ({cap})', { cap: capText(a.cap) }) : ''].filter(Boolean).join(' · ')}
+        sub={[a.email !== a.name ? a.email : null, a.org, a.plan, a.connectors ? tr('claude.ai connectors') : '', a.cap ? tr('Usage cap ({cap})', { cap: capText(a.cap) }) : ''].filter(Boolean).join(' · ')}
         note={a.problem ?? (a.mayUse && !a.usage && a.hasToken ? tr('not checked yet') : undefined)}
         noteBad={!!a.problem}
         bars={a.mayUse && !a.problem && a.usage ? <OneBar wins={claudeWins(a.usage)} /> : undefined}

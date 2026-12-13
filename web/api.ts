@@ -1100,7 +1100,7 @@ const rawApi = {
   accountRemove: (id: string) => call<{ ok: boolean }>('POST', `/api/accounts/${encodeURIComponent(id)}/delete`, {}),
   accountCap: (id: string, cap: UsageCap) => call<{ ok: boolean; cap: UsageCap | null; resumed: number }>('POST', `/api/accounts/${encodeURIComponent(id)}/cap`, cap),
   accountCheck: (id: string) => call<{ ok: boolean; resumed: number }>('POST', `/api/accounts/${encodeURIComponent(id)}/check`, {}),
-  addAccount: (body: { email?: string; account?: string }) => call<AddFlow>('POST', '/api/accounts/add', body),
+  addAccount: (body: { email?: string; account?: string; connectors?: boolean }) => call<AddFlow>('POST', '/api/accounts/add', body),
   addAccountStatus: (id: string) => call<AddFlow>('POST', `/api/accounts/add/${encodeURIComponent(id)}`, {}),
   addAccountCode: (id: string, code: string) => call<AddFlow>('POST', `/api/accounts/add/${encodeURIComponent(id)}/code`, { code }),
   addAccountCancel: (id: string) => call<unknown>('POST', `/api/accounts/add/${encodeURIComponent(id)}/cancel`, {}),
@@ -1255,6 +1255,8 @@ export type TeamAccount = Account & {
   rank: number | null;
   hasToken: boolean;
   importedFromEnv: boolean;
+  /** A full login of its owner: their tasks get their claude.ai connectors. */
+  connectors?: boolean;
   /** What decides whether tasks use it. */
   state?: 'ok' | 'limited' | 'capped' | 'problem' | 'rejected' | 'no-token';
   /** Its usage cap per window (%): tasks stop using it there; null: none. */

@@ -272,8 +272,8 @@ export type Command = { label: string; command: string; cwd?: string; secret?: b
  *  the task's new title while it waits in Later (why to look at it again; laterTitle in runner.ts writes one without). */
 /** `more`: a rare choice of a "Taskdesk suggests" card; the web shows it in the card's ⋯ menu (its key 1–9 still works). */
 export type Option = { label: string; reply?: string; description?: string; kind?: 'remind'; at?: string; title?: string; more?: boolean };
-/** A button on the done card: "here" sends `reply` to this session; "new" archives this task and starts a new one with
- *  `prompt`; "remind" hides the task until `at` and then brings it back (and sends `reply` to the agent, if set), with
+/** A button on the done card: "here" sends `reply` to this session; "new" starts a new task with `prompt` (this one
+ *  stays open); "remind" hides the task until `at` and then brings it back (and sends `reply` to the agent, if set), with
  *  `title` as the task's title while it waits (see Option). */
 export type NextStep = { label: string; description?: string; kind: 'here' | 'new' | 'remind'; reply?: string; prompt?: string; at?: string; title?: string };
 /** Something left that only the person can do. While any is open, the done card offers no Archive. */
@@ -897,7 +897,7 @@ export function trimEventsTo(budget: number): number {
   trimEvents('', budget);
   return loadedSize;
 }
-/** Whether a task's event list is in memory now (tests). */
+/** Whether a task's event list is in memory. A failed read leaves it unloaded. */
 export const eventsLoaded = (taskId: string) => events.has(taskId);
 setInterval(() => sweepEvents(), 60_000).unref();
 

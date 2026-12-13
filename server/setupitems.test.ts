@@ -296,4 +296,11 @@ test('phone: only what a computer must do is marked companion; the rest works fr
   }
   // The server's list keeps the reason (itemsFor only swaps in the `server` words).
   assert.ok(itemsFor('server').find((i) => i.id === 'import')?.phone);
+
+});
+
+test('the setup agent writes in the app language until the person writes', async () => {
+  const { setupAgentPrompt } = await import('./setupPrompt.ts');
+  assert.match(setupAgentPrompt({ platform: 'server', items: SETUP_ITEMS, name: 'Jan Example', language: 'de' }), /write in German, the language of Jan's Taskdesk app/);
+  assert.match(setupAgentPrompt({ platform: 'server', items: SETUP_ITEMS, name: 'Jan Example' }), /write in English, the language of Jan's Taskdesk app/);
 });

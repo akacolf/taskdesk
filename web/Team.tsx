@@ -4,13 +4,15 @@
 import { Embedded, Surface, keyAway } from './surface.tsx';
 import { CopySignInLink } from './CopySignInLink.tsx';
 import { reserveLoginTab } from './tourSignIn.ts';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api, type AddFlow, type TeamAccount } from './api.ts';
 import { I } from './icons.tsx';
 import { getMe, initial, myId, personAvatar, personColor, personName } from './team.ts';
 import { isTyping, inOverlay } from './typing.ts';
 import { Notice, Chip, Button, Kbd, Shimmer } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
+import { Checkbox } from "./components/ui/checkbox.tsx";
+import { Label } from "./components/ui/label.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
 import { buttonClass } from "./ui/classes.ts";
 import { useT } from './i18n.ts';
@@ -136,6 +138,9 @@ export function Sharing({ a, onSaved, onError, onChange, saveGrant, onClose }: {
 export function AddAccount({ again, openBrowser = false, dialog = false, onDone, onCancel }: { again?: TeamAccount; openBrowser?: boolean; dialog?: boolean; onDone: (message: string) => void; onCancel: () => void }) {
   const tr = useT();
   const [email, setEmail] = useState('');
+  // A full login of the person's own account: their tasks then get their claude.ai connectors (server/claudelogin.ts).
+  const [connectors, setConnectors] = useState(false);
+  const connectorsId = useId();
   const loginTab = useRef<Window | null>(null);
   const opened = useRef(false);
   const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim());
@@ -150,7 +155,7 @@ export function AddAccount({ again, openBrowser = false, dialog = false, onDone,
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const start = useCallback(
-    (body: { email?: string; account?: string }) => {
+    (body: { email?: string; account?: string; connectors?: boolean }) => {
       setBusy(true);
       setError('');
       api
@@ -169,7 +174,7 @@ export function AddAccount({ again, openBrowser = false, dialog = false, onDone,
       opened.current = false;
       loginTab.current = reserveLoginTab();
     }
-    start({ email: value });
+    start(connectors ? { email: value, connectors: true } : { email: value });
   };
   useEffect(() => {
     if (again) start({ account: again.id });
@@ -192,7 +197,7 @@ export function AddAccount({ again, openBrowser = false, dialog = false, onDone,
     return () => clearTimeout(t);
   }, [flow, state, busy]);
   useEffect(() => {
-    if (state === 'done') onDone(again ? tr('{name} is signed in again.', { name: again.name }) : tr("{email} added. Everyone's tasks can use it.", { email: emailNow().trim().toLowerCase() }));
+    if (state === 'done') onDone(again ? tr('{name} is signed in again.', { name: again.name }) : connectors ? tr('{email} added. Your tasks now get your claude.ai connectors.', { email: emailNow().trim().toLowerCase() }) : tr("{email} added. Everyone's tasks can use it.", { email: emailNow().trim().toLowerCase() }));
   }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
   const cancel = () => {
     loginTab.current?.close();
@@ -252,6 +257,12 @@ export function AddAccount({ again, openBrowser = false, dialog = false, onDone,
           <Button busy={busy} variant="primary" size="sm" disabled={busy} onClick={startWithEmail} aria-label={tr("Continue to Claude's sign-in page")} kbd="↵">
             {busy ? tr('Starting…') : tr('Next##step')}
           </Button>
+        </div>
+      )}
+      {!flow && !again && (
+        <div className="team-connectors" data-tip={tr('A full sign-in of your own account. Your tasks then use the connectors you connected on claude.ai (Microsoft 365, Google Drive, …), with no new sign-in and no new admin approval. The account stays yours alone.')}>
+          <Checkbox id={connectorsId} checked={connectors} onCheckedChange={(v) => setConnectors(v === true)} />
+          <Label htmlFor={connectorsId}>{tr('Bring my claude.ai connectors')}</Label>
         </div>
       )}
       {flow && (state === 'starting' || (state === 'url' && !flow.url)) && (

@@ -106,8 +106,13 @@ const settings = await import('./settings.ts');
 const places = await import('./places.ts');
 const { agentCtx, callApi, ownerName, taskdeskTools } = await import('./tools.ts');
 
-// Removed at exit: the store may still write its files after the last test.
-process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+// Removed at exit: the store may still write its files after the last test. A turn's fake CLI can still be writing then
+// (seen on a Mac), and a temp folder left behind must not fail the file.
+process.on('exit', () => {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {}
+});
 
 const ownTask = (owner: string) => store.createTask({ prompt: 'p', cwd: work, model: 'opus', owner, createdBy: { kind: 'person', person: owner } });
 
@@ -198,7 +203,23 @@ test('other providers are refused in multiplayer', async () => {
   await send(task.id, 'hi', 'continue');
   // The provider is not configured here, so it is the removed-provider error; either way nothing ran.
   assert.ok(!fs.existsSync(path.join(log, `${unitForTask(task.id)}.args`)));
-  assert.equal(store.getTask(task.id)!.pending, 'error');
+  assert.equal(store.getTask(task.id)!.pending, 'limit');
+  store.deleteTask(task.id);
+});
+
+test('a removed provider waits with a hint instead of an error (#1369)', async () => {
+  const task = store.createTask({ prompt: 'p', cwd: work, model: 'x', provider: 'gone-provider', owner: 'sam' });
+  await send(task.id, 'hi', 'continue');
+  assert.ok(!fs.existsSync(path.join(log, `${unitForTask(task.id)}.args`)), 'nothing ran');
+  const t = store.getTask(task.id)!;
+  assert.equal(t.status, 'input');
+  assert.equal(t.pending, 'limit', 'waiting, not Error');
+  const evs = store.getEvents(task.id);
+  const hint = evs.find((e) => e.kind === 'status');
+  assert.ok(hint?.kind === 'status' && /was removed/.test(hint.text) && /Pick another model/.test(hint.text), 'plain hint as the status line');
+  assert.ok(!evs.some((e) => e.kind === 'error'), 'no red error line');
+  assert.ok(!evs.some((e) => e.kind === 'ask' && e.proposal?.kind === 'bug'), 'no bug-report card for a setup state');
+  store.deleteTask(task.id);
 });
 
 test('a shared server: OpenRouter and Codex run as the owner with their own key as a secret', async () => {
@@ -594,6 +615,16 @@ test('keyRefused: another provider refusing its key, not ordinary text or other 
   assert.ok(notABug(error));
 });
 
+test('removed provider: matched, never a bug report (#1369)', async () => {
+  const { REMOVED_PROVIDER } = await import('./runner.ts');
+  const { notABug } = await import('./bugreport.ts');
+  const error = 'The provider "openrouter" of this task was removed. Pick another model: ⌘K → Change the model of this task.';
+  assert.ok(REMOVED_PROVIDER.test(error));
+  assert.ok(!REMOVED_PROVIDER.test('The place "x" of this task was removed. Pick another one: ⌘K → Run this task on….'), 'a removed place is another case');
+  assert.ok(notABug(error));
+  assert.ok(!notABug('The provider "openrouter" of this task failed with code 1.'), 'a real provider crash still reports');
+});
+
 test('a lost session and short API or network errors are tried again too', async () => {
   const { crashRetryDelay, SESSION_LOST } = await import('./runner.ts');
   const d = (e: string | undefined, n: number) => crashRetryDelay(e, n, 3);
@@ -832,6 +863,45 @@ test('all Claude accounts already limited before a turn starts: falls back to a 
   }
 });
 
+test('a task moved to the person\'s computer after a limit does not go back to a provider that cannot run there (#1682)', async () => {
+  const { returnFromLimit, fitsPlace } = await import('./runner.ts');
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
+    { id: 'codex-fb', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] },
+  ]));
+  pairSamsMac();
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  try {
+    const { getProvider } = await import('./providers.ts');
+    const codex = getProvider('codex-fb');
+    const claude = getProvider('claude');
+    assert.equal(codex.kind, 'codex');
+    // Read for the owner: the timer that calls returnFromLimit runs with no person in scope.
+    assert.equal(fitsPlace(codex, { place: 'my-mac', owner: 'sam' }), false, 'Codex runs only on the server');
+    assert.equal(fitsPlace(claude, { place: 'my-mac', owner: 'sam' }), true, 'Claude Code runs on the computer');
+    assert.equal(fitsPlace(codex, { place: undefined, owner: 'sam' }), true, 'any provider on the server');
+    assert.equal(fitsPlace(claude, { place: 'gone', owner: 'sam' }), false, 'a removed place fits nothing, and does not throw');
+
+    // It left Codex at its limit for Claude, then moved to Sam's computer: Codex has room again, the task stays.
+    const task = store.createTask({ prompt: 'p', cwd: work, model: 'opus', owner: 'sam', createdBy: { kind: 'person', person: 'sam' }, place: 'my-mac' });
+    store.updateTask(task.id, { provider: undefined, model: 'opus', limitFrom: { provider: 'codex-fb', model: 'gpt-test' } });
+    returnFromLimit();
+    let t = store.getTask(task.id)!;
+    assert.equal(t.provider, undefined, 'still on Claude');
+    assert.deepEqual(t.limitFrom, { provider: 'codex-fb', model: 'gpt-test' }, 'remembers Codex for later');
+
+    // Back on the server: it returns to Codex as before.
+    store.updateTask(task.id, { place: undefined });
+    returnFromLimit();
+    t = store.getTask(task.id)!;
+    assert.equal(t.provider, 'codex-fb', 'back on Codex');
+    assert.equal(t.limitFrom, null);
+  } finally {
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+    fs.rmSync(path.join(data, 'mac.json'), { force: true });
+    delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+  }
+});
+
 test('uploads are copied to the owner for Codex and Antigravity turns too', async () => {
   fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
     { id: 'codex-up', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] },
@@ -884,5 +954,46 @@ test('a workflow state file still in ~/.claude/workflow-state keeps being used; 
     assert.equal(statePathOf(t, 'j1'), `~/.claude/workflow-state/${t.id}-j1.md`);
   } finally {
     fs.rmSync(legacy, { force: true });
+  }
+});
+
+test('resumeLimited skips tasks on the person\'s computer when moving to a provider that runs only here (#1551)', async () => {
+  const { resumeLimited } = await import('./runner.ts');
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
+    { id: 'codex-lim', kind: 'codex', name: 'OpenAI Codex', models: ['default'] },
+  ]));
+  const away = store.createTask({ prompt: 'p', cwd: work, model: 'opus', place: 'my-mac', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+  store.updateTask(away.id, { status: 'input', pending: 'limit' });
+  try {
+    assert.equal(resumeLimited({ provider: 'codex-lim', model: 'default' }, true), 0);
+    assert.equal(store.getTask(away.id)!.provider, undefined);
+    assert.equal(store.getTask(away.id)!.pending, 'limit');
+  } finally {
+    store.deleteTask(away.id);
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+  }
+});
+
+test('resumeOnFallback never moves a task whose provider was removed (#1369)', async () => {
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
+    { id: 'codex-fb', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] },
+  ]));
+  const beforeSecrets = process.env.TASKDESK_SECRETS_DIR;
+  process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'empty-secrets');
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  try {
+    const task = store.createTask({ prompt: 'p', cwd: work, model: 'x', provider: 'gone-provider', owner: 'sam' });
+    store.updateTask(task.id, { status: 'input', pending: 'limit' });
+    const { resumeOnFallback } = await import('./runner.ts');
+    await resumeOnFallback();
+    assert.equal(store.getTask(task.id)!.provider, 'gone-provider', 'stays for the person to pick another model');
+    assert.equal(store.getTask(task.id)!.pending, 'limit');
+    assert.equal(store.getTask(task.id)!.limitFrom ?? null, null, 'no move recorded');
+    store.deleteTask(task.id);
+  } finally {
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+    delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+    if (beforeSecrets === undefined) delete process.env.TASKDESK_SECRETS_DIR;
+    else process.env.TASKDESK_SECRETS_DIR = beforeSecrets;
   }
 });

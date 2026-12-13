@@ -4,9 +4,11 @@
 // invite link; behind a warning only this computer). Nothing is installed up front: the AI account step installs Claude
 // Code when Claude is picked, the GitHub step the GitHub CLI. Then for everyone, on a server
 // too (where the server phase shows ticked): the name and use, the AI account, the extras (GitHub for code, bringing
-// sessions and this computer's setup along, computer use and its macOS permissions), "Three things to know", then the
-// setup chat: an agent sets up the rest with the person, its checklist on the right (SetupRail).
-// From ⌘K › Welcome tour: optional computer permissions, then the three things and tips.
+// sessions and this computer's setup along, computer use and its macOS permissions), then the launch screen (`Ready`):
+// the setup chat starts with an animation, an agent sets up the rest with the person, its checklist on the right
+// (SetupRail). First of all, before the name, the practice: the app's own layout with demo tasks (web/Practice.tsx),
+// each key once until Needs you is empty. From ⌘K › Welcome tour: the practice, optional computer permissions, the
+// launch screen.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from './ui/parts.tsx';
 import { Kbd, Shimmer } from './ui.tsx';
@@ -25,6 +27,7 @@ import { rowsOf } from './sessionpick.ts';
 import { isTyping } from './typing.ts';
 import { TourChoice } from './TourChoice.tsx';
 import { ConnectGithub } from './TourGithub.tsx';
+import { Practice } from './Practice.tsx';
 import { nameGuess } from './tourname.ts';
 import { t, useT, useTN } from './i18n.ts';
 import { SetupFrame, WizardScreen, footKey, type Foot } from './SetupShell.tsx';
@@ -44,15 +47,9 @@ const COMPUTER: { on: boolean; key: string; title: string; about: string; rec?: 
 /** The yes where no permissions screen follows (the desktop app on a server): the setup chat installs Cua Driver. */
 // i18n-ignore (English key, translated where it shows)
 const COMPUTER_YES_LATER = 'Agents can also finish work in desktop apps, not only on websites. They click and type in the background with Cua Driver, so you keep your mouse and keyboard. The setup chat installs it on this computer with you and turns on what it needs.';
-/** "Three things to know" (and ⌘K › Welcome tour). */
-const INTRO: { title: string; text: string; icon: 'plus' | 'tray' | 'phone' }[] = [
-  // i18n-ignore (English keys, translated where they show)
-  { icon: 'plus', title: 'A task is an agent at work', text: 'Write what you want, like you would to a colleague. Each task is its own agent that works in the background until it is done or needs you. C starts one.' },
-  // i18n-ignore (English keys, translated where they show)
-  { icon: 'tray', title: 'Cards bring you what needs you', text: 'When an agent has a question or is done, its task moves to Needs you with a card: pick an answer with 1 to 9, or write your own. Everything else keeps working.' },
-  // i18n-ignore (English keys, translated where they show)
-  { icon: 'phone', title: 'Your phone too', text: 'The phone app shows the same tasks and cards and tells you when one needs you. The setup chat helps you pair it.' },
-];
+/** What the setup chat goes through after the tour (the launch screen's chips). */
+// i18n-ignore (English keys, translated where they show)
+const SETUP_TOPICS = ['GitHub', 'Your apps', 'Where agents run', 'Phone app', 'Your preferences'];
 /** How the person uses Taskdesk: everyday work, code, or both (keys 1 and 2). */
 const USES: { id: 'everyday' | 'dev'; key: string; title: string; about: string }[] = [
   // i18n-ignore (English keys, translated where they show)
@@ -101,7 +98,7 @@ export function Onboarding({
   // permissions), else at the start for this window.
   useEffect(() => {
     if (!ctx || flow) return;
-    if (!firstRun) return setFlow(begin(ctx, mac ? 'computer' : 'intro'));
+    if (!firstRun) return setFlow(begin(ctx, 'practice'));
     const saved = savedFlow(store);
     if (saved && saved.at !== END && isShown(saved.at, ctx, saved.answers)) setFlow({ ...saved, history: saved.history.filter((s) => isShown(s, ctx, saved.answers)) });
     else setFlow(begin(ctx));
@@ -224,6 +221,17 @@ export function Onboarding({
       .finally(() => void (ending.current = false));
   }, [finish, firstRun, ready]);
 
+  // The launch screen: the agent's orb grows over the window, then the setup chat opens (at once with reduced motion).
+  const [launching, setLaunching] = useState(false);
+  const launch = useCallback(() => {
+    if (launching) return;
+    if (firstRun && !ready) return finish('none');
+    record('intro', 'done');
+    setLaunching(true);
+    const calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(() => finish('agent'), calm ? 0 : 900);
+  }, [launching, firstRun, ready, record, finish]);
+
   // ---- moving along the flow
   const go = useCallback(
     (patch: Answers = {}) => {
@@ -265,9 +273,14 @@ export function Onboarding({
     }
     if (at === 'model') record('model', ready ? 'done' : 'skip');
     else if (at === 'github') record('github', ghLogin ? 'done' : 'skip');
-    else if (at === 'access' || at === 'intro') record(at, 'done');
+    else if (at === 'access') record(at, 'done');
     go();
   }, [at, who, setup?.name, uses, record, go, ready, ghLogin]);
+  // The practice is over (or skipped): on to the name, or from ⌘K straight to computer use or the launch screen.
+  const practiced = useCallback(() => {
+    if (firstRun) return next();
+    jumpTo(mac ? 'computer' : 'intro');
+  }, [firstRun, next, jumpTo, mac]);
   // Skip on an optional screen: nothing of it is saved; the server marks it skipped (model: Later on the checklist).
   const skip = useCallback(() => {
     if (!at || at === END) return;
@@ -387,20 +400,29 @@ export function Onboarding({
     else foot = { back: backFn, skip: { onClick: skip } };
   } else if (at === 'computer') foot = { back: backFn, primary: { label: (cu ?? true) ? tr('Yes, continue') : tr('Continue'), onClick: () => pickComputer(cu ?? true) } };
   else if (at === 'access') foot = { back: backFn, skip: { onClick: skip, tip: tr('Skip: not now. Turn it on later in Settings › Features (S)') }, primary: { label: tr('Continue'), onClick: next } };
-  else if (at === 'intro') foot = { back: backFn, primary: { label: firstRun ? tr('Start my first task') : tr('Continue'), onClick: next } };
-  else if (at === END && !firstRun) foot = { back: backFn, skip: { label: tr('Look around first'), onClick: () => finish('none'), tip: tr('Look around first (esc)') }, primary: { label: tr('Start your first task'), onClick: () => finish('task') } };
 
   // Every key belongs to the tour while it is open: nothing reaches the app behind it. The server screens have their
   // own handler (web/ServerWizard.tsx); here only Esc (Finish later) for them.
   const keys = useRef({ at, foot, later });
   keys.current = { at, foot, later };
+  const launchRef = useRef(launch);
+  launchRef.current = launch;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const { at: cur, foot: f, later: lt } = keys.current;
       if (!cur) return;
+      // The practice handles its own keys, Esc too (a step may want it; else it skips the rest of the tour).
+      if (cur === 'practice') return;
       if (cur === 'model' && connecting && !ready) return;
       e.stopPropagation();
       const own = cur !== END && screenDef(cur).phase === 'server';
+      // The launch screen: ↵ starts the setup chat, Esc looks around first.
+      if (cur === 'intro' && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'Enter' || e.key === 'Escape')) {
+        e.preventDefault();
+        if (e.key === 'Enter') launchRef.current();
+        else finish('none');
+        return;
+      }
       if (e.key === 'Escape' && !isTyping(e) && !warn) {
         if (lt) {
           e.preventDefault();
@@ -431,11 +453,6 @@ export function Onboarding({
           return;
         }
       }
-      if (cur === END && plain && !isTyping(e) && e.key.toLowerCase() === 'c') {
-        e.preventDefault();
-        finish('task');
-        return;
-      }
       footKey(e, f);
     };
     window.addEventListener('keydown', onKey, true);
@@ -461,7 +478,15 @@ export function Onboarding({
     );
   }
 
-  const say = sayFor(at, { ready, first, server, app: inElectron, afterLocal: answers.where === 'local' });
+  // The practice is the app itself with demo tasks: the whole window, no tour bar.
+  if (at === 'practice')
+    return (
+      <div className="tour tour-practice">
+        <Practice name={first} onDone={practiced} onEnd={firstRun ? end : () => finish('none')} />
+      </div>
+    );
+
+  const say = sayFor(at, { ready, first, server, app: inElectron });
   return (
     <SetupFrame phases={phases} later={laterProp}>
 
@@ -550,57 +575,17 @@ export function Onboarding({
         </WizardScreen>
       )}
 
-      {at === 'intro' && (
-        <WizardScreen id={at} mascot={say} title={tr('Three things to know')} foot={foot}>
-          <ul className="wz-intro">
-            {INTRO.map((c) => {
-              const Glyph = I[c.icon];
-              return (
-                <li key={c.icon}>
-                  <span className="tw-intro-icon">
-                    <Glyph />
-                  </span>
-                  <span>
-                    <b>{tr(c.title)}</b>
-                    <span>{tr(c.text)}</span>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-          {firstRun && <p className="tour-note">{tr('Nightly care is on: every night an agent checks that Taskdesk runs well and fixes what it can. Settings › Care can pause it.')}</p>}
-        </WizardScreen>
-      )}
-
-      {at === END && !firstRun && (
-        <WizardScreen id="ready" mascot={first ? tr('You’re set, {name}. Give your agents a real task!', { name: first }) : tr('You’re set. Give your agents a real task!')} title={first ? tr('Nice work, {name}. Now a real one.', { name: first }) : tr('Nice work. Now a real one.')} lede={tr('A few things that help in the first days:')} foot={foot}>
-          <ul className="tour-tips">
-            <li>
-              <b>{tr('Write tasks like you would to a colleague.')}</b> {tr('What you want, where, and how you know it is done. The agent asks if something is unclear.')}
-            </li>
-            <li>
-              {server
-                ? tn("{b1} on the server and show you screenshots and videos. {b2} shows your AI account and your connectors; {key} shows each account's usage.", { b1: <b>{tr('Agents test in headless browsers')}</b>, b2: <b>{tr('Bottom left')}</b>, key: <Kbd>⇧A</Kbd> })
-                : inElectron && setup?.chrome !== false
-                  ? tn('{b} shows your AI account, the Chrome profile and your connectors. {key} shows the usage that is left.', { b: <b>{tr('Bottom left')}</b>, key: <Kbd>⇧A</Kbd> })
-                  : tn('{b} shows your AI account and your connectors. {key} shows the usage that is left.', { b: <b>{tr('Bottom left')}</b>, key: <Kbd>⇧A</Kbd> })}
-            </li>
-            <li>
-              <b>{tr('Forgot a key?')}</b> {tn('{help} lists all of them, {palette} finds every command, also this tour again.', { help: <Kbd>?</Kbd>, palette: <Kbd>⌘K</Kbd> })}
-            </li>
-          </ul>
-        </WizardScreen>
-      )}
+      {at === 'intro' && <Ready first={first} ready={!firstRun || ready} launching={launching} onStart={launch} onLater={() => finish('none')} />}
     </SetupFrame>
   );
 }
 
 /** The mascot's line on each screen: a short friendly comment, never an instruction. */
-function sayFor(screen: ScreenId | typeof END, s: { ready: boolean; first: string; server: boolean; app: boolean; afterLocal: boolean }): string {
+function sayFor(screen: ScreenId | typeof END, s: { ready: boolean; first: string; server: boolean; app: boolean }): string {
   switch (screen) {
     case 'hello':
-      // After the server phase the greeting has been said already (on a server in the desktop app, or after W1).
-      return s.server && s.app ? t('Your server is ready. Now a bit about you.') : s.afterLocal ? t('Now a bit about you.') : t('Hi! First, a little about you.');
+          // The practice came first, so the greeting has been said already.
+      return s.server && s.app ? t('Your server is ready. Now a bit about you.') : t('Now a bit about you.');
     case 'model':
       return s.ready ? t('Your agents can think now. Nice!') : t('Now the brain your agents think with.');
     case 'github':
@@ -611,8 +596,6 @@ function sayFor(screen: ScreenId | typeof END, s: { ready: boolean; first: strin
       return t('Say yes, and agents can use apps for you too.');
     case 'access':
       return t('Two quick permissions, then agents can use apps.');
-    case 'intro':
-      return t('Almost there.');
     default:
       return '';
   }
@@ -632,5 +615,68 @@ function Check({ label, detail }: { label: string; detail: string }) {
         <span>{detail}</span>
       </span>
     </li>
+  );
+}
+
+/** The launch screen: the agent says hello, the topics of the setup chat pop in, and ↵ starts that chat. */
+function Ready({ first, ready, launching, onStart, onLater }: { first: string; ready: boolean; launching: boolean; onStart: () => void; onLater: () => void }) {
+  const tr = useT();
+  const tn = useTN();
+  // The agent "types" for a moment, then its line shows.
+  const [said, setSaid] = useState(false);
+  useEffect(() => {
+    const tm = setTimeout(() => setSaid(true), 1200);
+    return () => clearTimeout(tm);
+  }, []);
+  return (
+    <div className="tour-body">
+      <section className={`tour-card wz-card tour-ready ${launching ? 'launching' : ''}`} data-screen="intro">
+        <div className="ready-scene" aria-hidden>
+          <div className="ready-orb">
+            <span className="ready-ring" />
+            <span className="ready-ring r2" />
+            <span className="ready-core">
+              <I.orchestrator />
+            </span>
+          </div>
+          <div className="ready-say">
+            {said ? (
+              <span className="ready-text">{first ? tr('Hi {name}, I’ll set up the rest with you.', { name: first }) : tr('Hi, I’ll set up the rest with you.')}</span>
+            ) : (
+              <span className="ready-typing">
+                <i />
+                <i />
+                <i />
+              </span>
+            )}
+          </div>
+          <div className="ready-topics">
+            {SETUP_TOPICS.map((x, i) => (
+              <span key={x} style={{ animationDelay: `${1400 + i * 120}ms` }}>
+                {tr(x)}
+              </span>
+            ))}
+          </div>
+        </div>
+        <p className="tour-eyebrow">{tr('You’re ready')}</p>
+        <h1>{first ? tr('Nice work, {name}. Now let’s make Taskdesk yours.', { name: first }) : tr('Nice work. Now let’s make Taskdesk yours.')}</h1>
+        {ready ? (
+          <p className="tour-lede">{tr('Finish setting up and customizing Taskdesk with your agent, in a chat: it asks what you work on and walks you through each step. Every step can be skipped.')}</p>
+        ) : (
+          <p className="tour-lede">{tr('Connect a model first: then your agent finishes the setup with you. The checklist (⇧S) has every step until then.')}</p>
+        )}
+        <div className="tour-cta">
+          <Button variant="primary" className="ready-go" kbd="↵" onClick={onStart} disabled={launching}>
+            {ready ? tr('Start setup with my agent') : tr('Look around')}
+          </Button>
+          {ready && (
+            <Button variant="ghost" kbd="esc" onClick={onLater}>
+              {tr('Look around first')}
+            </Button>
+          )}
+        </div>
+        <p className="tour-note">{tn('{help} lists all keys, {palette} finds every command, also this tour again.', { help: <Kbd>?</Kbd>, palette: <Kbd>⌘K</Kbd> })}</p>
+      </section>
+    </div>
   );
 }
