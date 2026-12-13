@@ -38,6 +38,7 @@ import { missingNote, profileDir, profileJson } from '../lib/profiles.mjs'
 import { budgetLines } from '../lib/budget.mjs'
 import { plansCommand } from '../lib/plans.mjs'
 import { sessionsCommand } from '../lib/sessions.mjs'
+import { tasksCommand } from '../lib/tasks.mjs'
 import { inboxSyncCommand } from '../lib/inboxsync.mjs'
 import { doctorLine as leftoversLine, leftoversCommand } from '../lib/leftovers.mjs'
 import { doctorLine as partnerLine, partnerCommand } from '../lib/partner.mjs'
@@ -156,6 +157,19 @@ Accounts
   sessions list [--days n] | sessions show <claude|codex|antigravity> <id>
                              this computer's own Claude Code, Codex and Antigravity sessions as JSON (Taskdesk takes them over)
                              the memory store every engine shares (~/.taskdesk/memory, docs/memory.md); input as JSON on stdin
+
+Tasks (talk to the running Taskdesk service at TASKDESK_URL or http://127.0.0.1:5270)
+  tasks [list] [--all] [--json]
+                             list active tasks (--all: include archived)
+  tasks new <prompt> [--dir <path>] [--model <model>] [--json]
+                             start a new background task in the current folder (or --dir)
+  tasks show <id> [--events] [--tail <n>] [--json]
+                             show a task's status, brief and recent chat events
+  tasks reply <id> <message> [--wait] [--json]
+                             send a follow-up message (--wait: queue until the current turn ends)
+  tasks stop <id> [--json]   stop a working task
+  tasks wait <id> [--timeout <sec>] [--json]
+                             wait until a task finishes or needs input (exit 2 on error, 3 on timeout)
 
 Setup
   setup [--profile a,b] [--profile-dir d,…] [--strict|--strict=all|--no-strict] [--focus|--no-focus] [--awake|--no-awake]
@@ -755,6 +769,12 @@ async function main() {
     case 'sessions':
       // Taskdesk's "Bring your sessions": this computer's Claude Code, Codex and Antigravity sessions (lib/sessions.mjs), JSON.
       return sessionsCommand(rest)
+    case 'tasks':
+    case 'task': {
+      const code = await tasksCommand(rest)
+      if (code) process.exitCode = code
+      return
+    }
     case 'switch': {
       // Desktop app: run after logging in to the other account there, so it shows every session.
       restartApp()
