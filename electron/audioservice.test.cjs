@@ -114,6 +114,10 @@ test('restartAudioService returns false and logs when no Audio Service is runnin
 test('restartSharedAudioService coalesces concurrent restarts and resets afterwards', async () => {
   let kills = 0;
   let releaseWait;
+  let notifyWaitStarted;
+  const waitStarted = new Promise((resolve) => {
+    notifyWaitStarted = resolve;
+  });
   const opts = {
     platform: 'win32',
     getAppMetrics: () => [{ pid: 77, type: 'Utility', serviceName: 'audio.mojom.AudioService' }],
@@ -123,12 +127,13 @@ test('restartSharedAudioService coalesces concurrent restarts and resets afterwa
     wait: () =>
       new Promise((resolve) => {
         releaseWait = resolve;
+        notifyWaitStarted();
       }),
     waitMs: 50,
   };
   const first = restartSharedAudioService(opts);
   const second = restartSharedAudioService(opts);
-  await new Promise((r) => setTimeout(r, 0));
+  await waitStarted;
   assert.equal(kills, 1);
   releaseWait();
   assert.deepEqual(await Promise.all([first, second]), [true, true]);
