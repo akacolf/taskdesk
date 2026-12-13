@@ -656,7 +656,10 @@ export function accessOf(grantId: string): { token: string; scope?: string; cred
 /** Whether this is the approval's own token: while it runs, or for two minutes after it ended. */
 export function tokenOk(grantId: string, token: string): boolean {
   const t = tokens.get(grantId)?.token ?? (Date.now() - (endedTokens.get(grantId)?.at ?? 0) <= ENDED_MS ? endedTokens.get(grantId)?.token : undefined);
-  return !!t && t.length === token.length && timingSafeEqual(Buffer.from(t), Buffer.from(token));
+  if (!t || typeof token !== 'string') return false;
+  const a = Buffer.from(t);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** Sealed connectors' approvals a restart ended, once (their gateway drops what it still holds, vaultmcp.ts). */

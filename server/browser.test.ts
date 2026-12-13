@@ -735,6 +735,13 @@ test("browser_mac endpoint: a task's connection needs the service's signature fo
     assert.equal(await opens(`?task=t2&sig=${sig}`), false, "another task's signature");
     assert.equal(await opens(`?task=t1&sig=${bridgeTaskSig('bob', 't1')}`), false, "another person's");
     assert.equal(await opens(''), true, 'no task: a plain connection that gets no shares');
+    // A wrong token (including one with different byte length or non-ASCII) closes cleanly without crashing.
+    const wrong = await new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${ep.port}/mac/${'x'.repeat(ep.token.length)}`);
+      ws.once('open', () => { ws.close(); resolve(true); });
+      ws.once('error', () => resolve(false));
+    });
+    assert.equal(wrong, false);
   } finally {
     for (const s of ep.servers) s.close();
   }

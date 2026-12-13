@@ -104,8 +104,10 @@ export function takeHandoverKey(given: unknown, now = Date.now()): boolean {
   try {
     fs.unlinkSync(file);
   } catch {}
-  if (typeof given !== 'string' || want.length < 32 || given.length !== want.length) return false;
-  return timingSafeEqual(Buffer.from(given), Buffer.from(want));
+  if (typeof given !== 'string' || want.length < 32) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(want);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** The move went through: remember where to, and the setup task here says where it goes on. */

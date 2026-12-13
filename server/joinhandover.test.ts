@@ -401,3 +401,15 @@ test('a broken bundle is a 400, the same move twice at once is applied once, err
   }
   assert.ok(safeDetail('x'.repeat(500)).length <= 160);
 });
+
+test('takeHandoverKey returns false without throwing on a non-ASCII key with the same character length', async () => {
+  const { takeHandoverKey } = await import('./routes/joinhandover.ts');
+  const keyFile = path.join(data, 'join-handover.key');
+  const real = 'a'.repeat(43);
+  fs.writeFileSync(keyFile, real, { mode: 0o600 });
+  const nonAsciiSameLen = 'é'.repeat(real.length);
+  assert.equal(nonAsciiSameLen.length, real.length);
+  assert.notEqual(Buffer.byteLength(nonAsciiSameLen), Buffer.byteLength(real));
+  assert.equal(takeHandoverKey(nonAsciiSameLen), false);
+  assert.equal(fs.existsSync(keyFile), false, 'key file is still consumed on failed check');
+});

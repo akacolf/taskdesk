@@ -362,3 +362,17 @@ test('"Asks you" for a kit connector: a restart ends its accesses, open requests
   again.approve('alice', open.id, undefined, undefined);
   assert.equal(again.getGrant(open.id)?.state, 'active');
 });
+
+test('tokenOk returns false without throwing on non-ASCII tokens with the same character length', () => {
+  v._reset();
+  v.syncKitAsks('alice', ['notion']);
+  const acc = v.accountOfConnector('alice', 'notion')!;
+  const g = v.request({ person: 'alice', taskId: 't-utf8', taskTitle: 'x', account: acc, reason: 'check token' });
+  v.approve('alice', g.id, undefined, undefined);
+  const real = v.accessOf(g.id)!.token;
+  const nonAsciiSameLen = 'é'.repeat(real.length);
+  assert.equal(nonAsciiSameLen.length, real.length);
+  assert.notEqual(Buffer.byteLength(nonAsciiSameLen), Buffer.byteLength(real));
+  assert.equal(v.tokenOk(g.id, nonAsciiSameLen), false);
+  assert.equal(v.tokenOk(g.id, real), true);
+});

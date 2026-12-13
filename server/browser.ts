@@ -585,7 +585,13 @@ export async function startEndpoint(name: string, getMux: () => CdpMux | null, d
     const hostOk = viaSocket || host === `127.0.0.1:${port()}` || host === `localhost:${port()}`;
     if (!hostOk || req.headers.origin) return socket.destroy();
     const parts = u.pathname.split('/').filter(Boolean);
-    const tokenOk = (t: string | undefined) => viaSocket || (!!t && t.length === token.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(token)));
+    const wantBuf = Buffer.from(token);
+    const tokenOk = (t: string | undefined) => {
+      if (viaSocket) return true;
+      if (!t) return false;
+      const gotBuf = Buffer.from(t);
+      return gotBuf.length === wantBuf.length && crypto.timingSafeEqual(gotBuf, wantBuf);
+    };
     if (parts[0] === 'devtools' && parts[1] === 'browser' && tokenOk(parts[2])) {
       wss.handleUpgrade(req, socket, head, (ws) => attachAgent(ws, getMux));
     } else if (parts[0] === 'mac' && (macSock || person !== undefined) && tokenOk(parts[1])) {
