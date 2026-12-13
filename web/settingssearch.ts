@@ -326,6 +326,7 @@ const wordsOf = (s: string) => fold(s).split(/[^a-z0-9.+]+/).filter(Boolean);
 /** Edit distance, stopped early above `max` (only 0, 1 or 2 matter here). */
 function near(a: string, b: string, max: number): boolean {
   if (Math.abs(a.length - b.length) > max) return false;
+  let prev2: number[] | null = null;
   let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
     const cur = [i];
@@ -333,10 +334,11 @@ function near(a: string, b: string, max: number): boolean {
     for (let j = 1; j <= b.length; j++) {
       cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
       // a swap of two letters counts as one ("notifcation", "seting")
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], (prev[j - 2] ?? 0) + 1);
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], prev2[j - 2] + 1);
       best = Math.min(best, cur[j]);
     }
     if (best > max) return false;
+    prev2 = prev;
     prev = cur;
   }
   return prev[b.length] <= max;

@@ -57,6 +57,15 @@ test("typos still find it", () => {
   assert.equal(first("whatsap")?.label, "WhatsApp");
 });
 
+test("single adjacent-letter transposition in 4-6 char words matches with distance 1", () => {
+  assert.equal(first("voiec")?.label, "Voice input");
+  assert.equal(first("suond")?.label, "Sound when a task needs you");
+  assert.equal(first("pohne")?.label, "Phone app");
+  // two edits away from "voice" must not match when max=1
+  assert.ok(!searchSettings("voeic", rows).some((h) => h.label === "Voice input"));
+  assert.ok(!searchSettings("vxxce", rows).some((h) => h.label === "Voice input"));
+});
+
 test("connectors of the catalog are found by name", () => {
   const h = first("slack");
   assert.equal(h?.label, "Slack");
