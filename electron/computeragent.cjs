@@ -234,6 +234,21 @@ function baseEnv(home, kitPath = []) {
   return env;
 }
 
+/** Open a folder in the OS file manager (best-effort; handles both sync throws and async spawn 'error' events). */
+function openFolder(dir, { platform = process.platform, spawnFn = spawn, onError = () => {} } = {}) {
+  const bin = platform === 'win32' ? 'explorer.exe' : platform === 'linux' ? 'xdg-open' : null;
+  if (!bin) return null;
+  try {
+    const child = spawnFn(bin, [dir], { detached: true, stdio: 'ignore' });
+    child?.on?.('error', onError);
+    child?.unref?.();
+    return child;
+  } catch (e) {
+    onError(e);
+    return null;
+  }
+}
+
 /** Ends a process and what it started: its group elsewhere, its tree on Windows. */
 function killTree(p, signal = 'SIGTERM') {
   if (!p || !p.pid) return;
@@ -365,10 +380,7 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
           } catch {}
         }
         if (m.openChrome === true) {
-          try {
-            if (process.platform === 'win32') spawn('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref();
-            else if (process.platform === 'linux') spawn('xdg-open', [dir], { detached: true, stdio: 'ignore' }).unref();
-          } catch {}
+          openFolder(dir, { onError: (e) => log(`open folder failed: ${e?.message || e}`) });
         }
         return { exitCode: 0, output: JSON.stringify({ dir, openedChrome: false, hasChrome: false }), ms: Date.now() - started };
       }
@@ -709,4 +721,4 @@ function confirmText({ task, command, kind, purpose }) {
   };
 }
 
-module.exports = { baseEnv, claudeOfConfig, claudeHere, commandPreview, PURPOSES, platformName, channelUrl, onPath, shellFor, expandPath, samePath, insideAny, machine, capsFor, helloOf, toolSpawn, checkFileAction, jobText, taskOf, createAgent, shouldRun, confirmText, GRANT_MS, ASK_MS };
+module.exports = { baseEnv, claudeOfConfig, claudeHere, commandPreview, PURPOSES, platformName, channelUrl, onPath, shellFor, expandPath, samePath, insideAny, machine, capsFor, helloOf, toolSpawn, checkFileAction, jobText, taskOf, openFolder, createAgent, shouldRun, confirmText, GRANT_MS, ASK_MS };
