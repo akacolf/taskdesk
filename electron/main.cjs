@@ -22,6 +22,7 @@ const { mainWindowOptions, windowBackground } = require('./window.cjs');
 const approval = require('./approval.cjs');
 const launchd = require('./launchd.cjs');
 const perms = require('./permissions.cjs');
+const sound = require('./sound.cjs');
 const install = require('./install.cjs');
 const allowPanel = require('./allowpanel.cjs');
 const platform = require('./platform.cjs');
@@ -502,6 +503,15 @@ function onAllowEvent(ev, { name, cua }) {
     else restart();
   }
 }
+
+const canPlaySound = sound.createSoundGuard({
+  micStatus: () => systemPreferences.getMediaAccessStatus('microphone'),
+});
+ipcMain.handle('sound:can-play', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!MAC) return true;
+  return canPlaySound();
+});
 
 // The first-start screen "Allow Taskdesk on this Mac": the state of Taskdesk's own permissions, and a way to ask for one
 // (the macOS prompt where there is one, else the right pane of System Settings).

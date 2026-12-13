@@ -30,6 +30,7 @@ const PLATFORMS = ['darwin', 'win32', 'linux'];
 const EXPECTED_ONLY_ON = {
   permissions: ['darwin'],
   askPermission: ['darwin'],
+  canPlaySound: ['darwin'],
   chromeProfiles: ['darwin'],
   useChromeSignIn: ['darwin'],
   appleSpeech: ['darwin'],

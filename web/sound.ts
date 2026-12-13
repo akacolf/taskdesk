@@ -126,14 +126,37 @@ export function pickSound(id: string) {
   storage()?.setItem(PICK_KEY, id);
 }
 
+type DesktopSoundApp = { canPlaySound?: () => Promise<boolean> };
+
+function desktopCanPlaySound(): (() => Promise<boolean>) | null {
+  const fn = typeof window !== "undefined" ? (window as Window & { taskdeskApp?: DesktopSoundApp }).taskdeskApp?.canPlaySound : undefined;
+  return typeof fn === "function" ? fn : null;
+}
+
+function canPlayAudio(): Promise<boolean> {
+  const fn = desktopCanPlaySound();
+  if (!fn) return Promise.resolve(true);
+  return Promise.resolve()
+    .then(() => fn())
+    .then(
+      (ok) => ok === true,
+      () => false,
+    );
+}
+
 /** Share a sound file with everyone on this Taskdesk; it becomes this device's pick. Throws with a reason to show. */
 export async function addOwnSound(file: File): Promise<SharedSound> {
   if (file.size > OWN_MAX) throw new Error(t("That file is {size} KB; a sound can be at most {max} KB.", { size: Math.round(file.size / 1000), max: OWN_MAX / 1000 }));
-  // Only what this browser can play.
-  const c = context();
-  if (c) {
+  // Only what this browser can play. Prefer OfflineAudioContext so validation never opens hardware audio output (#1374).
+  const decoder =
+    typeof OfflineAudioContext !== "undefined"
+      ? new OfflineAudioContext(1, 1, 44100)
+      : (await canPlayAudio())
+        ? context()
+        : null;
+  if (decoder) {
     try {
-      await c.decodeAudioData(await file.arrayBuffer());
+      await decoder.decodeAudioData(await file.arrayBuffer());
     } catch {
       throw new Error(t("That file is not a sound this app can play (try MP3, WAV or M4A)."));
     }
@@ -171,8 +194,7 @@ function playTones(c: AudioContext, tones: Tone[]) {
   }
 }
 
-/** Play one sound now (a preview in Settings, or the Needs you sound). */
-export function playSound(id: string) {
+function playSoundNow(id: string) {
   const c = context();
   if (!c) return;
   const b = BUILTIN.find((x) => x.id === id);
@@ -195,6 +217,14 @@ export function playSound(id: string) {
       playTones(c, BUILTIN[0].tones);
     },
   );
+}
+
+/** Play one sound now (a preview in Settings, or the Needs you sound). */
+export function playSound(id: string) {
+  if (!desktopCanPlaySound()) return playSoundNow(id);
+  void canPlayAudio().then((ok) => {
+    if (ok) playSoundNow(id);
+  });
 }
 
 let last = 0;

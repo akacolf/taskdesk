@@ -21,6 +21,9 @@ const ONLY_ON = {
   // Windows and Linux have no such per-app permissions.
   permissions: ['darwin'],
   askPermission: ['darwin'],
+  // Guard against macOS TCC prompting for Microphone when playing audio on a duplex output device (#1374).
+  // Windows and Linux have no such TCC prompt.
+  canPlaySound: ['darwin'],
   // Copy the claude.ai sign-in of a Chrome profile into the preview (chrome-session.cjs): it reads only macOS Chrome's
   // profile folder and its Keychain key. Chrome on Windows binds its cookies to Chrome itself (app-bound encryption),
   // so the copy cannot work there; Linux Chrome keeps its key elsewhere (the desktop's keyring), not read yet.
@@ -60,6 +63,8 @@ const calls = {
   // The first-start permissions screen: Taskdesk's own macOS permissions, and ask for one (prompt or System Settings pane).
   permissions: () => ipcRenderer.invoke('permissions:status'),
   askPermission: (kind) => ipcRenderer.invoke('permissions:ask', String(kind)),
+  // Notification chime guard on macOS (sound.cjs): whether opening audio output will not prompt for Microphone (#1374).
+  canPlaySound: () => ipcRenderer.invoke('sound:can-play'),
   // Update Now (⇧U, ⌘K): the newest Taskdesk for this computer. Answers 'restarting', 'downloading', 'latest', 'error',
   // 'off' (Windows, Linux), 'notice' (a Linux .deb/.rpm: it opened the download) or true/false (Mac). The Mac runs its
   // update job; Windows and the Linux AppImage update themselves from GitHub Releases (updater.cjs).
