@@ -285,4 +285,7 @@ export const DE_UNDO: Record<string, string> = {
   "Created a webhook": "Webhook erstellt",
   "Changed a webhook": "Webhook geändert",
   "Revoked a webhook": "Webhook widerrufen",
+  "Made the task template {name}": "Aufgabenvorlage {name} angelegt",
+  "Changed the task template {name}": "Aufgabenvorlage {name} geändert",
+  "Deleted a task template": "Aufgabenvorlage gelöscht",
 };

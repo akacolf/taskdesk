@@ -229,6 +229,22 @@ export const UNDO_TABLE: Record<string, Entry> = {
       return s ? () => api.saveSnippet(...([s] as never[])) : null;
     },
   },
+  // Task templates: a new one goes again, an edit goes back to what it was, a deleted one comes back (same id).
+  saveTaskTemplate: {
+    what: (a) => ((a[0] as { id?: string })?.id ? t("Changed the task template {name}", { name: (a[0] as { name: string }).name }) : t("Made the task template {name}", { name: (a[0] as { name: string }).name })),
+    inverse: (api, _a, r) => {
+      const res = r as { template: { id: string }; before: Record<string, unknown> | null } | undefined;
+      if (!res?.template) return null;
+      return res.before ? () => api.saveTaskTemplate(...([res.before] as never[])) : () => api.deleteTaskTemplate(...([res.template.id] as never[]));
+    },
+  },
+  deleteTaskTemplate: {
+    what: () => t("Deleted a task template"),
+    inverse: (api, _a, r) => {
+      const tpl = (r as { template?: Record<string, unknown> } | undefined)?.template;
+      return tpl ? () => api.saveTaskTemplate(...([tpl] as never[])) : null;
+    },
+  },
   // Chat
   react: { what: (a) => (a[3] ? t("Reacted to a message") : t("Took back a reaction")), inverse: (api, a) => () => api.react(...([a[0], a[1], a[2], !a[3]] as never[])) },
   sendNow: { what: () => t("Sent a waiting message now"), why: MESSAGE },
@@ -298,6 +314,8 @@ export const NO_STEP = [
   "addPerson",
   // Settings › Keys: showing a value and checking a key change nothing.
   "secretReveal", "secretCheck",
+  // Task templates: inserting into the composer bumps usage metadata; the composer textarea has its own ⌘Z.
+  "useTaskTemplate",
 ];
 
 /** Wraps every listed call of the api so that it records its step at the click (dropped again when the call fails). */
