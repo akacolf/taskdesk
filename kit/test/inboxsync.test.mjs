@@ -1,10 +1,12 @@
 // The Inbox's sync in code (lib/inboxsync.mjs): Gmail and Slack read with the person's own sign-ins, no agent. Pure
 // parts with fixtures, then runSync end to end against a fake Gmail and a fake Slack. HOME / TASKDESK_KIT_HOME are temp.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ckinbox-')))
 process.env.HOME = root
@@ -872,4 +874,65 @@ test('readAgenda: one day of the primary calendar, trimmed (no description, only
   assert.equal(calls.length, 1)
   // Through the command's entry, like the service calls it.
   assert.equal((await s.runSync({ agenda: { connector: 'google-work', from: '2026-12-10T23:00:00Z', to: '2026-12-11T23:00:00Z' } }, { fetcher, dir })).ok, true)
+})
+
+test('parseUtcExpiry and googleToken: naive UTC expiry from google-auth refreshes in non-UTC timezones', () => {
+  assert.equal(s.parseUtcExpiry('2026-12-13T10:00:00'), Date.parse('2026-12-13T10:00:00Z'))
+  assert.equal(s.parseUtcExpiry('2026-12-13T10:00:00.123456'), Date.parse('2026-12-13T10:00:00.123456Z'))
+  assert.equal(s.parseUtcExpiry('2026-12-13T10:00:00Z'), Date.parse('2026-12-13T10:00:00Z'))
+  assert.equal(s.parseUtcExpiry('2026-12-13T10:00:00+02:00'), Date.parse('2026-12-13T08:00:00Z'))
+  assert.ok(Number.isNaN(s.parseUtcExpiry('')))
+  assert.ok(Number.isNaN(s.parseUtcExpiry(null)))
+
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ckinbox-tz-')))
+  const kitDir = path.join(tmp, 'kit')
+  fs.mkdirSync(path.join(kitDir, 'google'), { recursive: true })
+  const expiredNaiveUtc = new Date(Date.now() - 60_000).toISOString().replace('Z', '')
+  fs.writeFileSync(path.join(kitDir, 'connectors.json'), JSON.stringify({
+    connectors: {
+      'google-work': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } },
+    },
+  }))
+  fs.writeFileSync(path.join(kitDir, 'google', 'me@example.com.json'), JSON.stringify({
+    token: 'ya29.expired',
+    expiry: expiredNaiveUtc,
+    refresh_token: 'r',
+    client_id: 'c',
+    client_secret: 'x',
+    token_uri: 'https://oauth2.googleapis.com/token',
+  }))
+  const modUrl = pathToFileURL(path.resolve(import.meta.dirname, '../lib/inboxsync.mjs')).href
+  const script = `
+    import assert from 'node:assert/strict'
+    const { parseUtcExpiry, syncGmail } = await import(${JSON.stringify(modUrl)})
+    assert.equal(parseUtcExpiry(${JSON.stringify(expiredNaiveUtc)}), Date.parse(${JSON.stringify(`${expiredNaiveUtc}Z`)}))
+    let refreshed = 0
+    const auths = []
+    const fetcher = async (url, init = {}) => {
+      const u = new URL(url)
+      const ok = j => new Response(JSON.stringify(j), { status: 200 })
+      if (u.hostname === 'oauth2.googleapis.com') {
+        refreshed++
+        return ok({ access_token: 'ya29.refreshed', expires_in: 3600 })
+      }
+      if (u.hostname === 'gmail.googleapis.com') {
+        auths.push(init.headers?.Authorization)
+        if (u.pathname.endsWith('/profile')) return ok({ emailAddress: 'me@example.com', historyId: '500' })
+        if (u.pathname.endsWith('/threads')) return ok({ threads: [] })
+      }
+      return new Response('{}', { status: 404 })
+    }
+    const c = { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '\${TASKDESK_KIT_HOME}/google' } }
+    await syncGmail({ id: 'g', channel: 'email', connector: 'google-work', account: 'me@example.com' }, c, { fetcher, dir: process.env.TASKDESK_KIT_HOME })
+    assert.equal(refreshed, 1, 'expired naive UTC token must trigger a refresh in America/New_York')
+    assert.ok(auths.length > 0 && auths.every(a => a === 'Bearer ya29.refreshed'), 'Gmail requests must use the refreshed token')
+  `
+  try {
+    execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, TZ: 'America/New_York', HOME: tmp, TASKDESK_KIT_HOME: kitDir },
+      stdio: 'pipe',
+    })
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 })

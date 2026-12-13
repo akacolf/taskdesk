@@ -187,6 +187,13 @@ export function gmailThread(th, me, { any = false } = {}) {
   }
 }
 
+/** Parses a Google token expiry timestamp; naive ISO-8601 values (as written by google-auth) are UTC, not local time. */
+export function parseUtcExpiry(s) {
+  const v = String(s ?? '').trim()
+  if (!v) return NaN
+  return Date.parse(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(v) ? `${v}Z` : v)
+}
+
 /** A fresh access token for a Google connector: the cached one, the token file's own, or a refresh. */
 async function googleToken(c, fetcher, dir) {
   const file = tokenFile(c, dir)
@@ -197,7 +204,7 @@ async function googleToken(c, fetcher, dir) {
   const cached = readJson(cacheFile, null)
   const now = Date.now()
   if (cached?.token && cached.exp - now > 120_000) return cached.token
-  const own = Date.parse(t.expiry ?? '')
+  const own = parseUtcExpiry(t.expiry)
   if (t.token && Number.isFinite(own) && own - now > 120_000) return t.token
   const r = await fetcher(t.token_uri || 'https://oauth2.googleapis.com/token', {
     method: 'POST',
