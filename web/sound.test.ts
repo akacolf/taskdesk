@@ -57,20 +57,23 @@ test("playSound skips AudioContext when desktopApp.canPlaySound returns false or
     }
   }
   (globalThis as { AudioContext?: unknown }).AudioContext = FakeAudioContext;
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
   try {
     (globalThis as { window?: unknown }).window = { taskdeskApp: { canPlaySound: async () => false } };
     playSound("pop");
-    await new Promise((r) => setTimeout(r, 10));
+    await flush();
     assert.equal(created, 0);
 
     (globalThis as { window?: unknown }).window = { taskdeskApp: { canPlaySound: async () => Promise.reject(new Error("ipc failed")) } };
     playSound("pop");
-    await new Promise((r) => setTimeout(r, 10));
+    await flush();
     assert.equal(created, 0);
 
     (globalThis as { window?: unknown }).window = { taskdeskApp: { canPlaySound: async () => true } };
     playSound("pop");
-    await new Promise((r) => setTimeout(r, 10));
+    await flush();
     assert.equal(created, 1);
   } finally {
     if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
