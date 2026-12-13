@@ -45,19 +45,33 @@ export function engineSupported(platform = process.platform, arch = process.arch
 }
 
 const WORKER = fileURLToPath(new URL('./worker.ts', import.meta.url));
+let forkWorker: typeof fork = fork;
 let child: ChildProcess | null = null;
 let seq = 0;
 const waiting = new Map<number, { ok: (v: unknown) => void; fail: (e: Error) => void }>();
 let idle: ReturnType<typeof setTimeout> | null = null;
 let busy = 0;
 
+/** Test hook to inject a fake worker process. */
+export function _setForkForTest(fn: typeof fork | null) {
+  stopEngine();
+  forkWorker = fn ?? fork;
+}
+
 function worker(): ChildProcess {
   if (child && child.connected) return child;
-  const c = fork(WORKER, [], { serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'], execArgv: process.execArgv.filter((a) => !a.startsWith('--inspect')), env: { ...process.env } });
+  const c = forkWorker(WORKER, [], { serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'], execArgv: process.execArgv.filter((a) => !a.startsWith('--inspect')), env: { ...process.env } });
   c.stderr?.on('data', (d: Buffer) => {
     const line = d.toString().trim();
     if (line && !/^(ggml_|load_backend|whisper_|transcribe:)/.test(line)) console.error(`[speech] ${line.slice(0, 300)}`);
   });
+  const failAll = (err: Error) => {
+    if (child === c) child = null;
+    for (const [id, w] of waiting) {
+      waiting.delete(id);
+      w.fail(err);
+    }
+  };
   c.on('message', (m: { id: number; ok: boolean; value?: unknown; error?: string }) => {
     const w = waiting.get(m.id);
     if (!w) return;
@@ -65,12 +79,11 @@ function worker(): ChildProcess {
     if (m.ok) w.ok(m.value);
     else w.fail(new Error(m.error || 'speech worker failed'));
   });
+  c.on('error', (err) => {
+    failAll(new Error(`The speech engine failed (${err.message})`));
+  });
   c.on('exit', (code, signal) => {
-    if (child === c) child = null;
-    for (const [id, w] of waiting) {
-      waiting.delete(id);
-      w.fail(new Error(signal ? `The speech engine stopped (${signal})` : `The speech engine stopped (exit ${code})`));
-    }
+    failAll(new Error(signal ? `The speech engine stopped (${signal})` : `The speech engine stopped (exit ${code})`));
   });
   child = c;
   return c;
@@ -108,7 +121,19 @@ function ask<V>(msg: Record<string, unknown>, ms: number, signal?: AbortSignal):
         fail(e);
       },
     });
-    worker().send({ id, ...msg });
+    const failEntry = (err: Error) => {
+      const w = waiting.get(id);
+      if (!w) return;
+      waiting.delete(id);
+      w.fail(err);
+    };
+    try {
+      worker().send({ id, ...msg }, (err) => {
+        if (err) failEntry(new Error(`The speech engine failed (${err.message})`));
+      });
+    } catch (err) {
+      failEntry(err instanceof Error ? err : new Error(String(err)));
+    }
   });
 }
 

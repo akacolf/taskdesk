@@ -4,6 +4,8 @@ import '../testkeychain.ts'; // first: this test keeps its keys in its own files
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -273,4 +275,50 @@ test('learnSpeechWords: adds cleaned words, skips builtins, keeps hand-added cas
   const r2 = learnSpeechWords(null, ['acmecorp']);
   assert.deepEqual(r2.added, []);
   assert.equal(speechPrefs(null).words[1]?.term, 'acmecorp');
+});
+
+test('engine: worker error event and send failure reject cleanly without crashing', async (t) => {
+  const { localTranscribe, engineLoaded, engineSupported, _setForkForTest } = await import('./engine.ts');
+  if (!engineSupported()) return t.skip('speech engine unsupported on this platform');
+  const { checkWav } = await import('./cloud.ts');
+  const req = { model: 'fake.gguf', vad: null, filterSilence: false, language: 'en', translate: false, vocabulary: [] };
+  const wav = checkWav();
+
+  const makeFakeChild = (onSend: (cb?: (err: Error | null) => void) => void) => {
+    const fake = Object.assign(new EventEmitter(), {
+      connected: true,
+      stderr: null,
+      kill: () => true,
+      send: (_msg: unknown, cb?: (err: Error | null) => void) => {
+        onSend(cb);
+        return true;
+      },
+    });
+    return fake as unknown as ChildProcess;
+  };
+
+  try {
+    // 1. Worker emits 'error' (e.g. spawn EAGAIN) followed later by 'exit': rejects cleanly and clears child.
+    let fake1: ChildProcess | null = null;
+    _setForkForTest((() => {
+      fake1 = makeFakeChild(() => {
+        queueMicrotask(() => {
+          fake1!.emit('error', new Error('spawn EAGAIN'));
+          fake1!.emit('exit', 1, null);
+        });
+      });
+      return fake1;
+    }) as never);
+    await assert.rejects(localTranscribe(wav, req), /spawn EAGAIN/);
+    assert.equal(engineLoaded(), false);
+
+    // 2. Worker IPC send fails asynchronously via callback: rejects cleanly without unhandled error.
+    _setForkForTest((() =>
+      makeFakeChild((cb) => {
+        queueMicrotask(() => cb?.(new Error('write EPIPE')));
+      })) as never);
+    await assert.rejects(localTranscribe(wav, req), /write EPIPE/);
+  } finally {
+    _setForkForTest(null);
+  }
 });
