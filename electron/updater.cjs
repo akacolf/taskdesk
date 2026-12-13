@@ -563,6 +563,7 @@ function setup({ app, autoUpdater, net, log = () => {}, onChange = () => {}, onP
 
   autoUpdater.on('error', (err) => {
     busy = false;
+    installWhenReady = false;
     log('error', err?.message || err);
     if (installing) {
       installing = false;
@@ -574,6 +575,7 @@ function setup({ app, autoUpdater, net, log = () => {}, onChange = () => {}, onP
   });
   autoUpdater.on('update-not-available', () => {
     busy = false;
+    installWhenReady = false;
     set('latest');
   });
   autoUpdater.on('update-available', () => set('downloading'));
@@ -581,7 +583,10 @@ function setup({ app, autoUpdater, net, log = () => {}, onChange = () => {}, onP
     busy = false;
     set('ready');
     log('downloaded', version);
-    if (installWhenReady) install();
+    if (installWhenReady) {
+      installWhenReady = false;
+      install();
+    }
   });
 
   async function check() {
