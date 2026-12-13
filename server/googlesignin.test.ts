@@ -131,5 +131,56 @@ test('the route: status only with the ticket, the page escapes the address', asy
   const c = res();
   G.googleRoute({ id: 'bob', linuxUser: 'td-bob' }, c as never, new URL(`https://td.example/oauth/google/google-work/status?t=${t}`));
   assert.equal(c.status, 403, 'not bob\'s');
+  const bad = res();
+  G.googleRoute(alice, bad as never, new URL('https://td.example/oauth/google/%E0%A4%A/status?t=nope'));
+  assert.equal(bad.status, 403, 'malformed percent encoding returns 403 instead of throwing URIError');
   assert.doesNotMatch(G.waitPage('<b>@x', '/s'), /<b>@x/);
+});
+
+test('job: browser or drive rejection aborts login without unhandledRejection', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => unhandled.push(e);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    let stopped = false;
+    G.setGoogleSigninIo({
+      login: (_p, _name, onLine, signal) =>
+        new Promise((resolve) => {
+          onLine(URL_LINE);
+          signal?.addEventListener('abort', () => ((stopped = true), resolve({ ok: false, error: 'stopped' })));
+        }),
+      browser: async () => {
+        throw new Error('CDP closed');
+      },
+      drive: async () => 'done',
+      done: () => {},
+    });
+    const t1 = G.googleTicket('alice', 'google-work', EMAIL);
+    const j1 = G.ticketJob(t1, 'alice', 'google-work')!;
+    await G.runJob(alice, j1);
+    assert.equal(stopped, true);
+    assert.equal(j1.state, 'error');
+    assert.equal(j1.error, 'CDP closed');
+
+    G.setGoogleSigninIo({
+      login: async (_p, _name, onLine) => {
+        onLine(URL_LINE);
+        throw new Error('kit failed');
+      },
+      browser: async () => ({ cdp: {} as never, close: () => {} }),
+      drive: async () => {
+        await Promise.resolve();
+        throw new Error('drive crashed');
+      },
+      done: () => {},
+    });
+    const t2 = G.googleTicket('alice', 'google-work', EMAIL);
+    const j2 = G.ticketJob(t2, 'alice', 'google-work')!;
+    await G.runJob(alice, j2);
+    assert.equal(j2.state, 'error');
+    assert.equal(j2.error, 'drive crashed');
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
 });
