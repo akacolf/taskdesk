@@ -17,8 +17,10 @@ import { DEFAULT_PORT, GATEWAY_FILE, LOGINS, loadLogins, validPerson, validPort 
 import os from 'node:os'
 import { getSecret, hasSecret, secretExists, setSecret, setSecrets } from './secrets.mjs'
 import { CONFIG_DIR, HOME, KIT, PROGRAM_NAME, readJson, tryRun, writeJson } from './util.mjs'
+import { isProxyGateway, mayCall, meshGatewayBase, onMesh, proxyHeaders, readLive, sshDest } from './meshlive.mjs'
 import { INDEX, localSide, mergeIndex, planSync, remoteSide, saveMemoryConfig, sshRemote, syncSides, targetOf } from './memsync.mjs'
 import { MEMORY_NAME, listMemory, readMemory, writeMemory } from './memory-io.mjs'
+import { connectorsFromClaude, memoryFromClaudeFiles } from './wincomputer.mjs'
 
 /** HTTP connectors that log in with OAuth in Claude Code (no key of ours in their headers). */
 export const isOAuth = c => (c.type === 'http' || c.type === 'sse') && !secretsOf(c).length
@@ -49,6 +51,38 @@ export function kitPath(p, kit = KIT) {
 /** The memory folder every session on the server shares (settings.autoMemoryDirectory): the person's Taskdesk memory. */
 export const SERVER_MEMORY = STORE_SETTING
 
+const sameJson = (a, b) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b))
+const sortKeys = v => (Array.isArray(v) ? v.map(sortKeys) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sortKeys(v[k])])) : v)
+
+/**
+ * Claude Code's MCP servers in ~/.claude.json (pure): the user-wide ones (`mcpServers`), then each project's own
+ * (`projects.<folder>.mcpServers`, folders in sorted order). A project's server with a name already taken by another
+ * setup gets the first free `<name>-2`, `-3`, …; the same setup under the same name comes once. taken: the connectors
+ * there are already ({ name: connector }, the kit's; they win; one at the same URL without headers is the same).
+ * → [[name, server, name in Claude Code]]
+ */
+export function claudeServers(claudeJson = {}, taken = {}) {
+  const out = []
+  const byName = new Map(Object.entries(taken))
+  const same = (a, b) => !!a && (sameJson(a, b) || (typeof a.url === 'string' && a.url === b.url && !a.headers && !b.headers && !b.headersHelper))
+  const add = (name, s, scoped) => {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return
+    let n = name
+    if (scoped) {
+      for (let i = 2; byName.has(n); i++) {
+        if (same(byName.get(n), s)) return
+        n = `${name}-${i}`
+      }
+    } else if (byName.has(n)) return
+    byName.set(n, s)
+    out.push([n, s, name])
+  }
+  for (const [name, s] of Object.entries(claudeJson.mcpServers ?? {})) add(name, s, false)
+  const projects = claudeJson.projects && typeof claudeJson.projects === 'object' ? claudeJson.projects : {}
+  for (const dir of Object.keys(projects).sort()) for (const [name, s] of Object.entries(projects[dir]?.mcpServers ?? {})) add(name, s, true)
+  return out
+}
+
 /**
  * What goes to the server. Pure: everything it reads comes in as arguments.
  * connectors: the kit's; claudeJson: ~/.claude.json (for connectors added outside the kit); secret(name) → value;
@@ -57,7 +91,8 @@ export const SERVER_MEMORY = STORE_SETTING
 export function collect({ connectors, claudeJson = {}, secret, google = {}, logins = {}, settings = {}, marketplaces = {}, claudeMd = null, addendum = '', withLogins = true }) {
   const out = { connectors: structuredClone(connectors), secrets: {}, google: {}, logins: {}, settings: {}, claudeMd: null }
   const report = { missing: [], signIn: [], extra: [] }
-  // HTTP servers registered in Claude Code by hand (e.g. a second Stripe login): the same, as a URL connector.
+  // HTTP servers registered in Claude Code by hand (e.g. a second Stripe login): the same, as a URL connector. (The
+  // import from a computer takes every kind of them, computerBundle.)
   for (const [name, s] of Object.entries(claudeJson.mcpServers ?? {})) {
     if (out.connectors[name] || !(s.type === 'http' || s.type === 'sse') || !s.url || s.headers || s.headersHelper) continue
     out.connectors[name] = { source: 'url', type: s.type, url: s.url, login: 'login' }
@@ -115,7 +150,10 @@ export function importBundle(b, { claude = 'claude', plugins = true } = {}) {
   const stored = setSecrets(b.secrets ?? {})
   lines.push(`  ✓ ${stored.length} key(s) in the file store${stored.length ? `: ${stored.sort().join(', ')}` : ''}`)
 
-  const connectors = { ...loadConnectors(), ...(b.connectors ?? {}) }
+  // A connector's level (Asks you, Never for agents) is set on the server, in Taskdesk › Connectors: an import keeps it.
+  const here = loadConnectors()
+  const connectors = { ...here, ...(b.connectors ?? {}) }
+  for (const [n, c] of Object.entries(b.connectors ?? {})) if (here[n]?.level && c && typeof c === 'object' && !c.level) connectors[n] = { ...c, level: here[n].level }
   saveConnectors(connectors)
   ok('connectors.json:', `${Object.keys(b.connectors ?? {}).length} connector(s)`)
 
@@ -260,13 +298,32 @@ export function pickPort({ asked, current, used = [] }) {
   return p
 }
 
-/** The gateway's address on the tailnet: http://<MagicDNS name of the host>:<port> (asks the server's tailscale). */
-export function gatewayUrl(host, port = DEFAULT_PORT) {
+/**
+ * The gateway's address. Tailscale first: http://<MagicDNS name of the host>:<port> (asks the server's tailscale), which
+ * works without the desktop app. For the server's name on the Taskdesk network (the desktop app runs it) only when this
+ * computer is on that tailnet too (its own `tailscale status` lists the server), else the app's proxy, <proxy>/gateway
+ * (server/gatewayroute.ts forwards to the person's own gateway).
+ */
+export function gatewayUrl(host, port = DEFAULT_PORT, { live = readLive(), run = spawnSync, config } = {}) {
   if (/^https?:\/\//.test(host)) return host.replace(/\/$/, '')
-  const r = spawnSync('ssh', ['-o', 'ConnectTimeout=15', host, 'tailscale status --json'], { encoding: 'utf8' })
-  const name = r.status === 0 ? JSON.parse(r.stdout).Self?.DNSName?.replace(/\.$/, '') : null
-  if (!name) throw new Error(`Could not read the Tailscale name of ${host} (tailscale status on the server).`)
-  return `http://${name}:${port}`
+  const mesh = onMesh(host, live)
+  const json = r => {
+    try {
+      return r.status === 0 ? JSON.parse(r.stdout) : null
+    } catch {
+      return null
+    }
+  }
+  const self = json(run('ssh', ['-o', 'ConnectTimeout=15', ...sshDest(host, live, { config }), 'tailscale status --json'], { encoding: 'utf8' }))?.Self?.DNSName
+  const name = self ? self.replace(/\.$/, '') : null
+  if (name && mesh) {
+    // Reachable over Tailscale from here too? Only then the tailnet name (else the app's proxy is the only way).
+    const here = json(run('tailscale', ['status', '--json'], { encoding: 'utf8' }))
+    const peer = here?.BackendState === 'Running' && Object.values(here.Peer ?? {}).some(p => p?.DNSName === self)
+    if (peer) return `http://${name}:${port}`
+  } else if (name) return `http://${name}:${port}`
+  if (mesh) return meshGatewayBase(live)
+  throw new Error(`Could not read the Tailscale name of ${host} (tailscale status on the server). On the Taskdesk network, use the server's name the desktop app shows (Settings › Places › Taskdesk network) while the app runs.`)
 }
 
 /** This Mac's person on the server: --person, else the login name. */
@@ -292,17 +349,21 @@ function adoptExtras() {
 export async function useServer(target, { person = defaultPerson(), port, say = console.log, f = fetch } = {}) {
   // Without --port: the port this Mac used for that server before, else 7391.
   const before = serverMode()
-  const base = gatewayUrl(target, port ?? (before ? Number(new URL(before).port) || DEFAULT_PORT : DEFAULT_PORT))
+  // (A gateway on the desktop app's proxy says nothing about the gateway's own port.)
+  const base = gatewayUrl(target, port ?? (before && !isProxyGateway(before) ? Number(new URL(before).port) || DEFAULT_PORT : DEFAULT_PORT))
   const url = /\/u\/[^/]+$/.test(base) ? base : `${base}/u/${person}`
   const token = getSecret(GATEWAY_TOKEN)
   if (!token) throw new Error(`No ${GATEWAY_TOKEN} on this Mac: run taskdesk export-to <host> first.`)
   let names
+  const live = readLive()
+  // The key goes to the app's proxy address only while the app that owns it runs.
+  if (!mayCall(url, live)) throw new Error(`The gateway at ${url} is the desktop app's Taskdesk network: open the desktop app and try again.`)
   try {
-    const r = await f(`${url}/connectors`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) })
+    const r = await f(`${url}/connectors`, { headers: { authorization: `Bearer ${token}`, ...proxyHeaders(url, live) }, signal: AbortSignal.timeout(15_000) })
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
     names = (await r.json()).connectors
   } catch (e) {
-    throw new Error(`The gateway at ${url} does not answer (${e.message}). Is Tailscale on, and did export-to run?`)
+    throw new Error(`The gateway at ${url} does not answer (${e.message}). Is the server reachable (Tailscale on, or the desktop app running on the Taskdesk network), and did export-to run?`)
   }
   const extra = adoptExtras()
   if (extra.length) say(`  taken into the kit: ${extra.join(', ')}`)
@@ -371,7 +432,9 @@ export function layoutFor(user, person) {
 export async function exportTo(host, { user: askedUser, person: asked, port: askedPort, withLogins = true, restart = null, dryRun = false, memory, switchMac = false, force = false, agents = true } = {}) {
   const { user, person } = layoutFor(askedUser, asked)
   const say = s => console.log(s)
-  const ssh = (cmd, input, stdio = ['pipe', 'inherit', 'inherit']) => spawnSync('ssh', ['-o', 'ConnectTimeout=15', host, cmd], { input, stdio, maxBuffer: 1 << 28 })
+  // On the Taskdesk network: through the desktop app's SSH forward (meshlive.mjs); else the host as it is.
+  const dest = sshDest(host, readLive())
+  const ssh = (cmd, input, stdio = ['pipe', 'inherit', 'inherit']) => spawnSync('ssh', ['-o', 'ConnectTimeout=15', ...dest, cmd], { input, stdio, maxBuffer: 1 << 28 })
   const as = cmd => asUser(user, cmd)
   const local = gatherLocal({ withLogins, names: dryRun })
   // The server part of CLAUDE.md is an import of the server's own kit, so a kit update reaches it without an export.
@@ -391,10 +454,10 @@ export async function exportTo(host, { user: askedUser, person: asked, port: ask
   say(`  Google logins: ${Object.keys(bundle.google).map(f => f.replace(/\.json$/, '')).join(', ') || '(none)'}`)
   say(`  connector logins: ${dryRun ? '(dry run: not read)' : Object.keys(bundle.logins).sort().join(', ') || '(none)'}`)
   say(`  skills: ${allSkills.join(', ') || '(none)'}${Object.keys(kitSkills).length ? ` (from the kit, linked: ${Object.keys(kitSkills).join(', ')})` : ''}; memory: ${memDir ? memDir.replace(HOME, '~') : '(none)'} ⇄ ${SERVER_MEMORY} (merged, the server's is the main copy)`)
-  say(`  gateway: service taskdesk-gateway@${user} on 127.0.0.1 and the Tailscale address, port ${askedPort ?? 'its own (or the first free from 7391)'}, /u/${person}/${switchMac ? '; then this Mac switches to it' : ''}`)
+  say(`  gateway: service taskdesk-gateway@${user} on 127.0.0.1 and the Tailscale address if any (the Taskdesk network reaches it through Taskdesk), port ${askedPort ?? 'its own (or the first free from 7391)'}, /u/${person}/${switchMac ? '; then this Mac switches to it' : ''}`)
   if (dryRun) return say('Dry run: no key, login or file content read, nothing sent.')
 
-  const r = spawnSync('ssh', ['-o', 'ConnectTimeout=15', host, asUser(user, REMOTE.ports)], { encoding: 'utf8' })
+  const r = spawnSync('ssh', ['-o', 'ConnectTimeout=15', ...dest, asUser(user, REMOTE.ports)], { encoding: 'utf8' })
   if (r.status !== 0) throw new Error(`The user ${user} on ${host} is not there or not reachable with sudo (exit ${r.status}).`)
   const s = JSON.parse(r.stdout)
   const port = pickPort({ asked: askedPort, current: s.gateway?.port, used: s.used })
@@ -492,11 +555,21 @@ export function computerBundle({ names = false, parts = COMPUTER_PARTS, home = H
     const local = gatherLocal({ withLogins: false, names })
     // Connectors that drive this computer itself (Cua Driver, its Chrome) stay here; Google login files never go.
     const connectors = Object.fromEntries(Object.entries(local.connectors).filter(([, c]) => !thisMachine(c)))
-    const { bundle, report } = collect({ ...local, connectors, google: {}, withLogins: false, claudeMd: null })
+    const { bundle, report } = collect({ ...local, claudeJson: {}, connectors, google: {}, withLogins: false, claudeMd: null })
     delete bundle.secrets[GATEWAY_TOKEN]
+    // Claude Code's own servers (user-wide and each project's) and Claude's desktop app's, those the kit does not have:
+    // the same rule as from a Windows PC (kit/lib/wincomputer.mjs), keys into the key store under the connector's name.
+    // Their values are read here also for the scan, which shows only names.
+    const servers = Object.fromEntries(claudeServers(claudeConfigs(home), local.connectors).map(([n, s]) => [n, s]))
+    const kitKeys = Object.values(local.connectors).flatMap(c => secretsOf(c))
+    const conv = connectorsFromClaude(servers, { values: true, takenKeys: [...kitKeys, GATEWAY_TOKEN] })
+    const all = { ...bundle.connectors, ...conv.connectors }
+    const secrets = { ...bundle.secrets, ...conv.secrets }
+    const missing = [...new Set([...report.missing, ...conv.missing])].sort()
+    const signIn = [...new Set([...report.signIn, ...conv.signIn])].sort()
     out.connectors = names
-      ? { names: Object.keys(bundle.connectors).sort(), keys: Object.keys(bundle.secrets).sort(), missing: report.missing.sort(), signIn: report.signIn, stay: Object.keys(local.connectors).filter(n => !connectors[n]).sort(), run: runOf(bundle.connectors) }
-      : { connectors: bundle.connectors, secrets: bundle.secrets, signIn: report.signIn, missing: report.missing.sort() }
+      ? { names: Object.keys(all).sort(), keys: [...new Set([...Object.keys(bundle.secrets), ...conv.keys])].sort(), missing, signIn, stay: [...Object.keys(local.connectors).filter(n => !connectors[n]), ...conv.stay].sort(), run: runOf(all), url: urlsOf(all) }
+      : { connectors: all, secrets, signIn, missing }
   }
   if (parts.includes('memory')) {
     const dir = storeDir(home)
@@ -517,6 +590,27 @@ export function computerBundle({ names = false, parts = COMPUTER_PARTS, home = H
     out.claudeMd = text == null ? null : names ? { bytes: Buffer.byteLength(text) } : { text }
   }
   return out
+}
+
+/** Each URL connector's URL (keys as placeholders): the import takes it only at the URL the scan showed. */
+export const urlsOf = cs => Object.fromEntries(Object.entries(cs).flatMap(([n, c]) => (c && typeof c.url === 'string' ? [[n, c.url]] : [])))
+
+/** Claude's own MCP setup on this computer: Claude's desktop app first, then Claude Code (its name wins), with Claude
+ *  Code's projects. The desktop app's file: macOS Application Support, Linux the XDG config folder. */
+export function claudeConfigs(home = HOME, platform = process.platform, env = process.env) {
+  const readJson = (f, fb) => {
+    try {
+      return JSON.parse(fs.readFileSync(f, 'utf8'))
+    } catch {
+      return fb
+    }
+  }
+  const dir = env.CLAUDE_CONFIG_DIR && path.isAbsolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : null
+  const cc = (dir && readJson(path.join(dir, '.claude.json'), null)) || readJson(path.join(home, '.claude.json'), {})
+  const desktopDir = platform === 'darwin' ? path.join(home, 'Library', 'Application Support', 'Claude') : path.join(env.XDG_CONFIG_HOME && path.isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : path.join(home, '.config'), 'Claude')
+  const desktop = readJson(path.join(desktopDir, 'claude_desktop_config.json'), {})
+  const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {})
+  return { mcpServers: { ...obj(desktop?.mcpServers), ...obj(cc?.mcpServers) }, projects: obj(cc?.projects) }
 }
 
 /** What each local (stdio) connector starts: command and arguments, so the person sees what would run on the server. */
@@ -654,7 +748,7 @@ function importGitPart(g, { git = 'git' } = {}) {
 /**
  * On the server, as the person (`taskdesk _import-from-computer --json`, the bundle on stdin): each part the person
  * ticked on its own (one that fails does not stop the others). Returns names and counts only, never a value.
- * b: { from, connectors?: computerBundle().connectors, memory?, claudeMd?: { text }, git?: { name, email } }
+ * b: { from, connectors?: computerBundle().connectors, memory? (or { claudeFiles } from a Windows PC), claudeMd?: { text }, git?: { name, email } }
  */
 export function importFromComputer(b, { git = 'git', home = HOME, now = new Date() } = {}) {
   const parts = {}
@@ -668,7 +762,9 @@ export function importFromComputer(b, { git = 'git', home = HOME, now = new Date
   if (b.connectors) run('connectors', () => importConnectorsPart(b.connectors))
   if (b.memory)
     run('memory', () => {
-      const r = mergeMemoryIn(storeDir(home), b.memory, now)
+      // A Windows PC sends Claude Code's own memory files (no kit there): the same import as on a Mac, here.
+      const incoming = Array.isArray(b.memory?.claudeFiles) ? memoryFromClaudeFiles(b.memory.claudeFiles) : b.memory
+      const r = mergeMemoryIn(storeDir(home), incoming, now)
       const bits = [r.added ? `${count(r.added, 'new note')}` : '', r.updated ? `${r.updated} updated` : '', r.kept ? `${r.kept} kept (newer here)` : ''].filter(Boolean)
       return part(r.added || r.updated ? 'done' : 'skipped', bits.join(', ') || 'Already the same here')
     })

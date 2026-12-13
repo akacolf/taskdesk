@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { KINDS, type Provider } from './providers.ts';
+import { dayOf } from '../web/inboxcalendar.ts';
 
 /** A function name chat completions accept (^[a-zA-Z0-9_-]{1,64}$) for an MCP tool, unique per server and tool. */
 export function loopFunctionName(server: string, tool: string): string {
@@ -72,14 +73,16 @@ export async function loopWindow(p: Provider, model: string, key: string | null,
   return value;
 }
 
-/** The start of the loop's system prompt: what Claude Code's own prompt says for a Claude Code session. */
-export function loopIntro(cwd: string, person: string): string {
-  return `You are an autonomous agent that works for ${person} in Taskdesk, on this computer, in the folder ${cwd}. Work with the tools until the task is done: read before you change, change only what the task needs, check your work (run the tests or the command), then say in a few sentences what you did. Today is ${new Date().toISOString().slice(0, 10)}.\n`;
+/** The start of the loop's system prompt: what Claude Code's own prompt says for a Claude Code session. Today is the
+ *  date where the person is (`tz`, their Settings `timeZone`), else this computer's own date, never the UTC date. */
+export function loopIntro(cwd: string, person: string, tz?: string | null, now = Date.now()): string {
+  const today = dayOf(now, tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+  return `You are an autonomous agent that works for ${person} in Taskdesk, on this computer, in the folder ${cwd}. Work with the tools until the task is done: read before you change, change only what the task needs, check your work (run the tests or the command), then say in a few sentences what you did. Today is ${today}.\n`;
 }
 
 export const LOOP_NOTE = `
 ## In this session (Taskdesk agent loop)
-Your own tools: Bash (a shell command in the task folder; each call is a new shell), Read, Write, Edit (exact text replacement; Read first), Glob and Grep. The Taskdesk tools above are functions named mcp__taskdesk__<tool> (mcp__taskdesk__ask_user, mcp__taskdesk__report_done, …). The task's connectors are functions named mcp__<connector>__<tool>; when a connector's tools are not in your list, mcp__connectors__call_tool reaches them (\`server\`, \`tool\`, \`arguments\`; without \`tool\` it lists them). Skills, subagents, web search and TaskCreate do not exist here: skip what you do not have and say so in your summary.
+Your own tools: Bash (a shell command in the task folder; each call is a new shell), Read, Write, Edit (exact text replacement; Read first), Glob, Grep, and TodoWrite (update the live step list next to the chat). The Taskdesk tools above are functions named mcp__taskdesk__<tool> (mcp__taskdesk__ask_user, mcp__taskdesk__report_done, …). The task's connectors are functions named mcp__<connector>__<tool>; when a connector's tools are not in your list, mcp__connectors__call_tool reaches them (\`server\`, \`tool\`, \`arguments\`; without \`tool\` it lists them). Skills, subagents and web search do not exist here: skip what you do not have and say so in your summary.
 `;
 
 /** At most this many characters of instructions files in the loop's system prompt (about 18k tokens): the person's
@@ -114,9 +117,13 @@ const capped = (file: string, text: string, max: number) =>
  */
 export function loopInstructions(cwd: string, home = os.homedir()): string {
   const parts: string[] = [];
-  const own = path.join(home, '.claude', 'CLAUDE.md');
-  const mine = withImports(own).trim();
-  if (mine) parts.push(`Contents of ${own} (the person's own instructions for all projects):\n\n${capped(own, mine, INSTRUCTIONS_MAX.person)}`);
+  for (const own of [path.join(home, '.taskdesk', 'AGENTS.md'), path.join(home, '.claude', 'CLAUDE.md')]) {
+    const mine = withImports(own).trim();
+    if (mine) {
+      parts.push(`Contents of ${own} (the person's own instructions for all projects):\n\n${capped(own, mine, INSTRUCTIONS_MAX.person)}`);
+      break;
+    }
+  }
   const dirs: string[] = [];
   for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
     dirs.unshift(d);

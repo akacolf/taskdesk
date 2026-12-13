@@ -54,10 +54,12 @@ export function AllowMac({ only }: { only?: 'computer' } = {}) {
   const [notify, setNotify] = useState(typeof Notification === 'undefined' ? null : Notification.permission);
 
   const load = useCallback(() => {
-    void app()?.permissions?.().then((o) => setOwn(o)).catch(() => {});
+    // Taskdesk's own switches only where they show: reading Accessibility (AXIsProcessTrusted) alone puts Taskdesk into
+    // that list, switched off (#1426). Computer use needs only Cua Driver's two.
+    if (only !== 'computer') void app()?.permissions?.().then((o) => setOwn(o)).catch(() => {});
     cuaState().then(setCua).catch(() => setCua('none')); // a desktop app on a server: no Cua Driver here
     if (typeof Notification !== 'undefined') setNotify(Notification.permission);
-  }, []);
+  }, [only]);
   useEffect(() => {
     load();
     const t = setInterval(load, 3000);

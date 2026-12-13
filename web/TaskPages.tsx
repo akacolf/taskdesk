@@ -8,10 +8,10 @@ import { Page } from "./Page.tsx";
 import { I, RowMark } from "./icons.tsx";
 import { serverText, useT, whenAt } from "./i18n.ts";
 import { ago } from "./md.tsx";
-import { RepeatPicker } from "./Repeat.tsx";
+import { PickPopover, RepeatPicker } from "./Repeat.tsx";
 import { cronWords, fromCron, toCron, type Tr } from "./repeat.ts";
 import { rowMark, rowMarkLabel } from "./rowstatus.ts";
-import { needsYou, viewOf } from "./view.ts";
+import { needsYou, needsYouShown, viewOf } from "./view.ts";
 import { isTyping } from "./typing.ts";
 import { undoable } from "./undo.ts";
 import { Badge, Button, Empty, IconButton } from "./ui.tsx";
@@ -196,7 +196,7 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
                   <span className="tp-text">
                     <span className="tp-title">{name}</span>
                     <span className="tp-meta">
-                      {running(t) ? <Badge tone="ok" size="sm">{tr("Running")}</Badge> : needsYou(t) ? <Badge tone="now" size="sm">{tr("Needs you")}</Badge> : j.paused ? <Badge tone="bad" size="sm">{tr("Paused")}</Badge> : null}
+                      {running(t) ? <Badge tone="ok" size="sm">{tr("Running")}</Badge> : needsYouShown(t) ? <Badge tone="now" size="sm">{tr("Needs you")}</Badge> : j.paused ? <Badge tone="bad" size="sm">{tr("Paused")}</Badge> : null}
                       <span className="sch-when">{cronWords(j.cron, tr)}</span>
                       {taskName !== name && <span className="tp-where">{taskName}</span>}
                       {who && <span>{who}</span>}
@@ -219,24 +219,28 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
                   <IconButton size="sm" onClick={() => act(r, "pause")} tip={j.paused ? tr("Resume · P") : tr("Pause · P")} label={j.paused ? tr("Resume") : tr("Pause")}>
                     {j.paused ? <I.repeat /> : <I.pause />}
                   </IconButton>
-                  <span className="ns-pop">
-                    <IconButton size="sm" onClick={() => act(r, "edit")} tip={tr("Edit schedule · S")} label={tr("Edit schedule")}>
-                      <I.pencil />
-                    </IconButton>
-                    {editing === k && (
-                      <RepeatPicker
-                        edit
-                        className="right"
-                        value={fromCron(j.cron)}
-                        onClose={() => setEditing(null)}
-                        onDone={(rp) => {
-                          setEditing(null);
-                          const cron = toCron(rp);
-                          if (cron && cron !== j.cron) void undoable(tr("Changed the schedule of {name}", { name }), () => api.cronJob(t.id, j.id, cron), () => api.cronJob(t.id, j.id, j.cron)).then(() => flash(tr("{name}: {when}", { name, when: cronWords(cron, tr) })), fail);
-                        }}
-                      />
-                    )}
-                  </span>
+                  <PickPopover
+                    open={editing === k}
+                    onOpenChange={(o) => (o ? act(r, "edit") : setEditing(null))}
+                    align="end"
+                    label={tr("Edit schedule")}
+                    trigger={
+                      <IconButton size="sm" tip={tr("Edit schedule · S")} label={tr("Edit schedule")}>
+                        <I.pencil />
+                      </IconButton>
+                    }
+                  >
+                    <RepeatPicker
+                      edit
+                      value={fromCron(j.cron)}
+                      onClose={() => setEditing(null)}
+                      onDone={(rp) => {
+                        setEditing(null);
+                        const cron = toCron(rp);
+                        if (cron && cron !== j.cron) void undoable(tr("Changed the schedule of {name}", { name }), () => api.cronJob(t.id, j.id, cron), () => api.cronJob(t.id, j.id, j.cron)).then(() => flash(tr("{name}: {when}", { name, when: cronWords(cron, tr) })), fail);
+                      }}
+                    />
+                  </PickPopover>
                   <IconButton size="sm" className={confirm === k ? "sch-confirm" : undefined} onClick={() => act(r, "delete")} tip={confirm === k ? tr("Click again to delete · ⌫") : tr("Delete this schedule · ⌫")} label={tr("Delete")}>
                     {confirm === k ? <span className="sch-confirm-text">{tr("Delete?")}</span> : <I.trash />}
                   </IconButton>
@@ -246,7 +250,6 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
           })}
         </div>
       )}
-      {editing && <div className="pick-scrim" onMouseDown={() => setEditing(null)} />}
     </Page>
   );
 }

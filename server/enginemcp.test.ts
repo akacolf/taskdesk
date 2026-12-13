@@ -50,6 +50,26 @@ test('a registered connector answers with the caller\'s id; unknown ones and not
   assert.deepEqual(engineServerNames('t1'), []);
 });
 
+test('the end of a turn drops only its own set, not a newer turn\'s', async () => {
+  const older = {};
+  const newer = {};
+  registerEngineServers('t5', { browser: fake('browser') }, older);
+  // A newer turn starts while the older one is still ending (e.g. a message right after a phone approval).
+  registerEngineServers('t5', { browser: fake('browser'), 'google-x': fake('google-x') }, newer);
+  dropEngineServers('t5', older);
+  assert.deepEqual(engineServerNames('t5'), ['browser', 'google-x']);
+  const call = await handleEngineMcp('t5', CALLER, { id: 1, method: 'tools/call', params: { name: 'call_tool', arguments: { server: 'google-x', tool: 'search' } } });
+  assert.equal((call!.result as { content: { text: string }[] }).content[0].text, 'google-x:search');
+  dropEngineServers('t5', newer);
+  assert.deepEqual(engineServerNames('t5'), []);
+  // An older turn with an owner also never drops a set that has no owner.
+  registerEngineServers('t5', { browser: fake('browser') });
+  dropEngineServers('t5', older);
+  assert.deepEqual(engineServerNames('t5'), ['browser']);
+  dropEngineServers('t5');
+  assert.deepEqual(engineServerNames('t5'), []);
+});
+
 test('splitMcpTool reads server names with "_" whole', () => {
   assert.deepEqual(splitMcpTool('mcp_cua_mac_click', ['taskdesk', 'cua_mac', 'browser']), { server: 'cua_mac', tool: 'click' });
   assert.deepEqual(splitMcpTool('mcp_browser_new_page', ['browser', 'browser_mac']), { server: 'browser', tool: 'new_page' });
@@ -79,4 +99,47 @@ test('connectors: call_tool reaches the taskdesk tools too', async () => {
   const r = await handleEngineMcp('t4', CALLER, { id: 9, method: 'tools/call', params: { name: 'call_tool', arguments: { server: 'taskdesk', tool: 'report_done', arguments: { summary: 'x' } } } });
   assert.equal(r!.id, 9);
   assert.equal((r!.result as { content: { text: string }[] }).content[0].text, 't4:report_done');
+});
+
+test('replacing a turn releases calls still waiting for connect and never dispatches them later', async () => {
+  let release!: () => void;
+  const connecting = new Promise<void>((resolve) => (release = resolve));
+  const old = fake('old');
+  const connect = old.instance.connect;
+  old.instance.connect = async (t) => {
+    await connecting;
+    await connect(t);
+  };
+  registerEngineServers('pending', { browser: old });
+  const direct = handleEngineMcp('pending', 'browser', { id: 'old', method: 'tools/call' });
+  const viaCaller = handleEngineMcp('pending', CALLER, { id: 2, method: 'tools/call', params: { name: 'call_tool', arguments: { server: 'browser', tool: 'click' } } });
+  const next = fake('new');
+  registerEngineServers('pending', { browser: next });
+  try {
+    // Both callers must finish even if the previous connector never becomes ready.
+    assert.equal((await direct)?.error?.code, -32000);
+    const reply = await viaCaller;
+    assert.equal(reply?.id, 2);
+    assert.equal((reply?.result as { isError: boolean }).isError, true);
+    release();
+    const list = await handleEngineMcp('pending', 'browser', { id: 'old', method: 'tools/list' });
+    assert.ok(list?.result);
+    assert.deepEqual(old.calls, []);
+    assert.deepEqual(next.calls, ['tools/list']);
+  } finally {
+    release();
+    dropEngineServers('pending');
+  }
+});
+
+test('dropping a turn before dispatch does not call a ready connector', async () => {
+  const server = fake('browser');
+  registerEngineServers('ending', { browser: server });
+  await handleEngineMcp('ending', 'browser', { id: 1, method: 'tools/list' });
+  const call = handleEngineMcp('ending', 'browser', { id: 0, method: 'tools/call' });
+  dropEngineServers('ending');
+  const reply = await call;
+  assert.equal(reply?.id, 0);
+  assert.equal(reply?.error?.code, -32000);
+  assert.deepEqual(server.calls, ['tools/list']);
 });

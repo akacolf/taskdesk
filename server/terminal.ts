@@ -20,6 +20,8 @@ type Term = {
   /** Multiplayer: the person it runs as and its systemd unit. */
   person: string | null;
   unit: string | null;
+  /** Opened by the person's own click (not an agent's call): its processes call the API as the person (localcaller.ts). */
+  byPerson: boolean;
   proc: pty.IPty;
   buffer: string;
   exitCode: number | null;
@@ -49,11 +51,15 @@ function armIdle(term: Term) {
 // On the Mac the CLI reads the Keychain.
 export const shellEnv = () => cleanEnv({ TERM: 'xterm-256color', COLORTERM: 'truecolor', ...(isServer() ? claudeLoginEnv() : {}) });
 
-/** Start a shell, or run one command in an interactive shell (the terminal closes when it exits). */
+/** Start a shell, or run one command in an interactive shell (the terminal closes when it exits). `person`: the
+ *  person opened it (their click, not an agent's call); only then do its processes call the API as the person. */
 export function openTerminal(opts: {
   cwd: string;
   taskId?: string;
   command?: string;
+  person?: boolean;
+  /** Shared server: another sign-in of Codex or Antigravity for this terminal (the wrapper's --account). */
+  account?: string;
   onExit?: (code: number, output: string) => void;
 }): string {
   const id = randomUUID().slice(0, 8);
@@ -64,7 +70,7 @@ export function openTerminal(opts: {
     person = terminalPerson(opts.taskId);
     unit = `td-term-${id}`;
     // The wrapper runs `bash -l` with these arguments; it sets HOME, PATH and the rest itself.
-    const cmd = runAsCommand(person, 'pty', opts.command ? ['-i', '-c', opts.command] : [], { cwd: opts.cwd, env: { TERM: 'xterm-256color', COLUMNS: '100', LINES: '24' }, unit, ...(opts.taskId ? { tmp: tmpKeyForTask(opts.taskId) } : {}) });
+    const cmd = runAsCommand(person, 'pty', opts.command ? ['-i', '-c', opts.command] : [], { cwd: opts.cwd, env: { TERM: 'xterm-256color', COLUMNS: '100', LINES: '24' }, unit, ...(opts.taskId ? { tmp: tmpKeyForTask(opts.taskId) } : {}), ...(opts.account ? { account: opts.account } : {}) });
     proc = pty.spawn(cmd.file, cmd.args, { name: 'xterm-256color', cols: 100, rows: 24, cwd: '/', env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: process.env.LANG || 'C.UTF-8', TERM: 'xterm-256color' } });
   } else {
     // A systemd service has no SHELL: bash on a server.
@@ -72,7 +78,7 @@ export function openTerminal(opts: {
     const args = opts.command ? ['-lic', opts.command] : ['-l'];
     proc = pty.spawn(shell, args, { name: 'xterm-256color', cols: 100, rows: 24, cwd: opts.cwd, env: shellEnv() });
   }
-  const term: Term = { id, taskId: opts.taskId ?? null, person: person?.id ?? null, unit, proc, buffer: '', exitCode: null, sockets: new Set(), idle: null, onExit: opts.onExit };
+  const term: Term = { id, taskId: opts.taskId ?? null, person: person?.id ?? null, unit, byPerson: opts.person === true, proc, buffer: '', exitCode: null, sockets: new Set(), idle: null, onExit: opts.onExit };
   if (opts.command) term.buffer = `\x1b[2m$ ${opts.command}\x1b[0m\r\n`;
   proc.onData((d) => {
     term.buffer = (term.buffer + d).slice(-MAX_BUFFER);
@@ -120,6 +126,14 @@ export function attachTerminal(id: string, ws: WebSocket) {
   });
 }
 
+/** A terminal's output so far and whether it ended, for a reader without a WebSocket (the phone app's GitHub sign-in,
+ *  routes/setup.ts; the caller checks `canAttachTerminal` first). null: no such terminal. */
+export function terminalOutput(id: string): { output: string; exitCode: number | null } | null {
+  const term = terms.get(id);
+  if (!term) return null;
+  return { output: term.buffer, exitCode: term.exitCode };
+}
+
 export function killTerminal(id: string) {
   const term = terms.get(id);
   if (!term || term.exitCode !== null) return;
@@ -159,6 +173,12 @@ function terminalPerson(taskId?: string): Person {
   if (!person) throw new Error('This terminal has no person to run as.');
   return person;
 }
+
+/** Shell pids of the running terminals the person opened (localcaller.ts: the API's callers below them are the person). */
+export const personTerminalPids = (): Set<number> => new Set([...terms.values()].filter((t) => t.byPerson && t.exitCode === null).map((t) => t.proc.pid));
+
+/** Did the person open this terminal? An agent may not attach to (type into) one of these. */
+export const isPersonTerminal = (id: string): boolean => terms.get(id)?.byPerson === true;
 
 /** The person a terminal runs as (multiplayer), null in single-user mode or for an unknown id. */
 export const terminalOwner = (id: string): string | null => terms.get(id)?.person ?? null;

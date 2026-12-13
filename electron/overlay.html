@@ -156,7 +156,8 @@ async function startMic(deviceId, tried = [], retriedAudio = false) {
     // Restart it once and retry getUserMedia before reporting the mic as blocked.
     if (!stale() && !retriedAudio && running && micpick.micProblem(errName) === 'blocked' && dict.resetAudio) {
       const reset = await dict.resetAudio().catch(() => false);
-      if (reset && !stale() && running) return startMic(deviceId, tried, true);
+      if (stale() || !running) return;
+      if (reset) return startMic(deviceId, tried, true);
     }
     // The error's name (NotFoundError, NotAllowedError, …): the app says it in plain words (dictation.cjs micText).
     if (!stale()) dict.micError(errName);

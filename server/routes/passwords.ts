@@ -8,6 +8,7 @@
 //   POST /api/passwords/item                { slug, id?, kind, title, urls, folder, username, password, otp, notes, card }
 //   POST /api/passwords/delete-item         { slug, id, archive? }   POST /api/passwords/restore-item { slug, id }
 //   POST /api/passwords/move                { slug, id, to }
+//   POST /api/passwords/move-many           { slug, ids, to } or { slug, ids, newVault: { name, level } } (person only)
 //   POST /api/passwords/reveal              { slug, id }: the secrets of a free vault's item
 //   POST /api/passwords/code                { slug, id }: the current one-time code of a free vault's login (not its secret)
 //   POST /api/passwords/preview             { fileName, data (base64), format? }: what an import would read
@@ -28,11 +29,14 @@ import { isMultiplayer } from '../people.ts';
 import { isServer } from '../mode.ts';
 import { fromThisMachine } from '../identity.ts';
 import { broadcast } from '../store.ts';
-import { computerPlatform, execOnMac, macAutoRuns, resolveMac } from '../macchannel.ts';
-import { macKeyOf, macLinked, phoneKeyOf, vaultsOf } from '../sitelogins.ts';
+import { computerPlatform, execOnMac, macAutoRuns, pairedComputers, resolveMac } from '../macchannel.ts';
+import { computersOf, macLinked, phoneKeyOf, vaultsOf } from '../sitelogins.ts';
+import { keyCode } from '../sealed.ts';
 import { macHasCap } from '../macchannel.ts';
+import { computerTrusted } from '../loginsonmac.ts';
 import { FORMATS, type ImportFormat, parseImport } from '../pwimport.ts';
-import { copyConnected, createVault, deleteItem, deleteVault, generatePassword, importItems, itemsOf, moveItem, overviewOf, putItem, renameVault, restoreItem, revealItem, itemCode, setLevel, stopSync, storedVaults, syncDue, macShareNeeds } from '../pwstore.ts';
+import { OWN_FILES, WIN_FILE, readWindowsFile, recycleWindowsFile } from '../winfile.ts';
+import { checkMoveItems, copyConnected, createVault, deleteItem, deleteVault, generatePassword, importItems, itemsOf, moveItem, moveItems, overviewOf, putItem, renameVault, restoreItem, revealItem, itemCode, setLevel, splitSuggestionsOf, stopSync, storedVaults, syncDue, macShareNeeds } from '../pwstore.ts';
 
 // What an agent may do here (the setup agent makes the person's first vault, only while there is none, and imports into it, after the person said
 // yes on its card). It only adds: a vault, items, an import. Deleting, renaming, a lower level, revealing and copying
@@ -56,14 +60,23 @@ const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 // An agent reads a file there only where it may run commands without asking (like run_on_mac without a card).
 export async function readMacFile(person: string | null, taskId: string, macPath: unknown, mac?: unknown, agent = false): Promise<{ name: string; data: Buffer }> {
   const p = typeof macPath === 'string' ? macPath.trim() : '';
-  if (!p || p.length > 1024 || !(p.startsWith('/') || p.startsWith('~/')) || /[\0\n]/.test(p)) throw new Error('macPath: an absolute path on the computer (or ~/…).');
+  if (!p || p.length > 1024 || !(p.startsWith('/') || p.startsWith('~/') || WIN_FILE.test(p)) || /[\0\n\r]/.test(p)) throw new Error('macPath: an absolute path on the computer (or ~/…).');
   // Taskdesk's own files there (the guard and logins keys, tokens, private sessions) are never read this way.
-  if (/(^|\/)\.taskdesk(\/|$)/.test(p)) throw new Error('Taskdesk\'s own files on the computer stay there.');
+  if (OWN_FILES.test(p)) throw new Error('Taskdesk\'s own files on the computer stay there.');
   const m = resolveMac(person, typeof mac === 'string' ? mac : null);
   if (!m.ok) throw new Error(m.error);
   if (!m.online) throw new Error(`${m.name} is not connected.`);
-  if (computerPlatform(person, m.id) === 'windows') throw new Error('Import from the computer works on a Mac or Linux computer; on Windows pick the file in Settings › Passwords.');
   if (agent && !macAutoRuns(person)) throw new Error('Commands on the computer ask first here (Run without asking is off): ask the person to import the file in Settings › Passwords, or to turn on Run without asking.');
+  // A Windows PC: PowerShell and file.read in parts (server/winfile.ts); the same limits.
+  if (computerPlatform(person, m.id) === 'windows') {
+    if (!WIN_FILE.test(p)) throw new Error('macPath: a path on the PC (C:\\…, or ~\\…).');
+    try {
+      return await readWindowsFile({ person, taskId, mac: m.id, by: `read ${p} for a password import` }, p, MAX_FILE);
+    } catch (e) {
+      throw new Error(`Could not read ${p} on the computer: ${(e as Error).message}.`);
+    }
+  }
+  if (!(p.startsWith('/') || p.startsWith('~/'))) throw new Error('macPath: an absolute path on the computer (or ~/…).');
   const file = p.startsWith('~/') ? `"$HOME"/${sq(p.slice(2))}` : sq(p);
   const script = `f=${file}; [ -f "$f" ] || { echo "not a file" >&2; exit 2; }; [ "$(wc -c < "$f")" -le ${MAX_FILE} ] || { echo "larger than 30 MB" >&2; exit 3; }; cat -- "$f"`;
   const r = await execOnMac(person, { script, cwd: '~', taskId, label: `read ${p} for a password import`, timeoutMs: 120_000, maxBytes: MAX_FILE, mac: m.id });
@@ -72,11 +85,12 @@ export async function readMacFile(person: string | null, taskId: string, macPath
 }
 
 /** After a full import (`deleteAfter: true`): the plaintext export file goes to the computer's Trash (macOS ~/.Trash,
- *  Linux `gio trash`), so no readable copy of the passwords stays on its disk. Returns why not, or null when it went. */
+ *  Linux `gio trash`, Windows the Recycle Bin), so no readable copy of the passwords stays on its disk. Returns why not, or null when it went. */
 async function trashMacFile(person: string | null, taskId: string, macPath: string, mac?: unknown): Promise<string | null> {
   const m = resolveMac(person, typeof mac === 'string' ? mac : null);
   if (!m.ok || !m.online) return 'the computer is not connected';
   const p = macPath.trim();
+  if (computerPlatform(person, m.id) === 'windows') return recycleWindowsFile({ person, taskId, mac: m.id, by: `move ${p} to the Recycle Bin after the password import` }, p).catch((e) => (e as Error).message);
   const file = p.startsWith('~/') ? `"$HOME"/${sq(p.slice(2))}` : sq(p);
   const script = `f=${file}; [ -f "$f" ] || exit 2; if [ -d "$HOME/.Trash" ]; then mv -- "$f" "$HOME/.Trash/$(date +%s)-$(basename -- "$f")"; elif command -v gio >/dev/null 2>&1; then gio trash -- "$f"; else exit 4; fi`;
   const r = await execOnMac(person, { script, cwd: '~', taskId, label: `move ${p} to the Trash after the password import`, timeoutMs: 60_000, maxBytes: 4096, mac: m.id });
@@ -116,26 +130,54 @@ export function register(router: Router) {
           vaults: overviewOf(p),
           formats: FORMATS,
           phone: !!phoneKeyOf(p),
-          // This computer as a device of its own (computerkey.ts): set up, linked with the phone, and whether its
-          // Taskdesk can set it up now (connected, with the Touch ID helper).
-          // `bound`: the key lives with Taskdesk's signed helper (its approvals count without the Computer guard);
-          // `onlyHere`: vaults only this computer holds (a new key would lose them, so "Bind" waits until the phone
-          // has them too).
-          computer: (() => {
-            const m = macKeyOf(p);
-            if (!m?.at) return null;
-            const onlyHere = overviewOf(p).filter((v) => v.onComputer && !v.onPhone).length;
-            return { host: m.host, linked: macLinked(p), toShare: macShareNeeds(p).length, bound: m.bound === true, onlyHere };
+          // The person's computers as devices of their own (computerkey.ts; any number, Mac, Windows, Linux, mixed): each
+          // with its key, linked with the phone or not, what it could give the phone, and how it keeps its key and asks.
+          // `onlyHere`: vaults only that computer holds (no other device: a new key or its removal would lose them, so
+          // "Bind" waits until the phone has them too); `bound`: its key lives with Taskdesk's signed helper (a Mac);
+          // `trusted`: its approvals count now (loginsonmac.ts computerTrusted).
+          computers: (() => {
+            const vaults = overviewOf(p);
+            const paired = isServer() ? pairedComputers(p || null) : [];
+            return computersOf(p).map((m) => {
+              const code = keyCode(m.publicKey);
+              const node = paired.find((x) => x.id === m.node) ?? (!m.node ? paired.find((x) => x.primary) : undefined);
+              return {
+                publicKey: m.publicKey,
+                host: m.host,
+                mac: node?.id ?? m.node ?? null,
+                online: !!node?.online,
+                linked: macLinked(p, m.publicKey),
+                toShare: macShareNeeds(p, m).length,
+                bound: m.bound === true,
+                onlyHere: vaults.filter((v) => !v.onPhone && v.onComputers.length === 1 && v.onComputers[0] === code).length,
+                platform: m.platform ?? 'mac',
+                store: m.store ?? null,
+                presence: m.presence ?? null,
+                trusted: computerTrusted(p, m),
+                canBind: !!node?.caps.includes('logins-bind'),
+              };
+            });
           })(),
-          computerCan: isServer() && macHasCap(p || null, 'logins-key'),
-          // The computer runs the signed helper now: "Bind" can swap a key of before for a bound one.
-          computerCanBind: isServer() && macHasCap(p || null, 'logins-bind'),
+          // Connected computers that can be set up now (not set up yet): each with its own "Set up" button.
+          toSetUp: (() => {
+            if (!isServer()) return [];
+            const set = computersOf(p);
+            const legacy = set.some((m) => !m.node);
+            return pairedComputers(p || null)
+              .filter((x) => x.online && x.caps.includes('logins-key') && !set.some((m) => m.node === x.id) && !(legacy && x.primary))
+              .map((x) => ({ mac: x.id, name: x.name, platform: x.platform }));
+          })(),
+          // Whether any computer is paired at all (the hint says how to connect one).
+          anyComputer: isServer() && pairedComputers(p || null).length > 0,
           connected: vaultsOf(p)
             .filter((v) => v.manager !== 'taskdesk')
             .map((v) => ({ slug: v.slug, name: v.name, manager: v.manager ?? 'onepassword', tier: v.tier, items: v.index?.length ?? null })),
         });
       }
-      if (method === 'GET' && parts.length === 4 && parts[3] === 'items') return json(res, 200, { items: itemsOf(p, parts[2]) });
+      if (method === 'GET' && parts.length === 4 && parts[3] === 'items') {
+        const suggestions = splitSuggestionsOf(p, parts[2]);
+        return json(res, 200, { items: itemsOf(p, parts[2]), ...(suggestions.length ? { suggestions } : {}) });
+      }
       if (method !== 'POST' || parts.length !== 3) return json(res, 404, { error: 'Not found' });
       const what = parts[2];
       if (byAgent(ctx) && !AGENT_OK.has(what)) return json(res, 403, { error: 'Only the person does that, in Settings › Passwords. Agents save and change logins with login_change.' });
@@ -182,6 +224,27 @@ export function register(router: Router) {
           const it = moveItem(p, body.slug, body.id, body.to);
           return json(res, 200, { item: { id: it.id, title: it.title } });
         }
+        case 'move-many': {
+          checkMoveItems(p, body.slug, body.ids);
+          let toSlug = body.to;
+          let created: { slug: string; name: string; level: string } | undefined;
+          if (body.newVault && typeof body.newVault === 'object') {
+            const nv = body.newVault as { name?: unknown; level?: unknown };
+            if (nv.level !== 'approval' && nv.level !== 'never') throw new Error('A protected vault must use "approval" or "never".');
+            const v = createVault(p, { name: nv.name, level: nv.level });
+            toSlug = v.slug;
+            created = { slug: v.slug, name: v.name, level: v.level };
+          }
+          let r: { moved: number; missing: number };
+          try {
+            r = moveItems(p, body.slug, body.ids, toSlug);
+          } catch (err) {
+            if (created && itemsOf(p, created.slug).length === 0) deleteVault(p, created.slug);
+            throw err;
+          }
+          changed(p);
+          return json(res, 200, { ...r, to: String(toSlug), ...(created ? { vault: created } : {}) });
+        }
         case 'reveal': {
           // A passkey's key stays on the server and the phones; the app shows only its account.
           const { passkey, ...secrets } = revealItem(p, body.slug, body.id);
@@ -212,7 +275,8 @@ export function register(router: Router) {
               trashNote = `${body.macPath} stays: the import was not complete.`;
             }
           }
-          return json(res, 200, { ...done, skipped: r.skipped, format: r.format, ...(trashed !== undefined ? { trashed, trashNote } : {}) });
+          const suggestions = splitSuggestionsOf(p, body.slug);
+          return json(res, 200, { ...done, skipped: r.skipped, format: r.format, ...(suggestions.length ? { suggestions } : {}), ...(trashed !== undefined ? { trashed, trashNote } : {}) });
         }
         case 'copy': {
           const r = await copyConnected(p, body.from, body.to, body.sync === true);

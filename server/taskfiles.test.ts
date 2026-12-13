@@ -74,7 +74,10 @@ const runScript = (script: string, rel: string, input = '') => {
   return { code: r.status, out: afterMark(r.stdout, true) };
 };
 
-test('person scripts: list, read and the path checks', () => {
+// The person scripts run on a Linux server only and use GNU find and stat.
+const gnu = process.platform !== 'darwin';
+
+test('person scripts: list, read and the path checks', { skip: !gnu && 'needs the GNU tools of the Linux server' }, () => {
   const l = runScript(SCRIPTS.list, '');
   assert.equal(l.code, 0);
   assert.deepEqual(parseListing(l.out.toString()).map((e) => e.name), ['docs', 'bin.dat', 'link-in', 'link-out', 'README.md']);
@@ -96,6 +99,24 @@ test('parseStatus reads renames and untracked files', () => {
     { path: 'a.ts', status: 'M' },
     { path: 'new.ts', status: 'R' },
     { path: 'x.md', status: '??' },
+  ]);
+});
+
+test('parseStatus: a rename git shows only in the work tree (mv, then git add -N) adds no row of its own', () => {
+  // git status --porcelain=v1 -z after `mv a.txt b.txt && git add -N b.txt`: the R is in the second column.
+  assert.deepEqual(parseStatus(' R b.txt\0a.txt\0?? x.md\0'), [
+    { path: 'b.txt', status: 'R' },
+    { path: 'x.md', status: '??' },
+  ]);
+  // An old path that starts with R or C read as a record took the next real one with it.
+  assert.deepEqual(parseStatus(' R docs.md\0README.md\0 M src/x.ts\0'), [
+    { path: 'docs.md', status: 'R' },
+    { path: 'src/x.ts', status: 'M' },
+  ]);
+  assert.deepEqual(parseStatus('AA f.txt\0'), [{ path: 'f.txt', status: 'AA' }]);
+  assert.deepEqual(parseStatus('M  a.txt\0C  c.txt\0a.txt\0'), [
+    { path: 'a.txt', status: 'M' },
+    { path: 'c.txt', status: 'C' },
   ]);
 });
 
@@ -129,6 +150,7 @@ test('a save is refused when the file changed since it was read, both sides; the
   assert.equal(fs.readFileSync(f, 'utf8'), 'two\n');
   assert.equal(fs.statSync(f).mode & 0o777, 0o640);
   assert.deepEqual(fs.readdirSync(path.join(root, 'docs')).filter((n) => n.startsWith('.taskdesk-save')), []);
+  if (!gnu) return;
   // The person's script: the same check (exit 7) and the same mode.
   const r = spawnSync('/bin/bash', ['-c', SCRIPTS.write, 'td', root, 'docs/c.md', '1'], { input: 'three\n' });
   assert.equal(r.status, 7);

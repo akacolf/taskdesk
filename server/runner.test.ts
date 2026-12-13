@@ -3,9 +3,11 @@
 // recorded, a teammate's reply is labelled, per-person settings and places, the agent tools in process, and the
 // single-user paths (normalized 'bob' events, LOCAL_CTX) stay as they were.
 import { test } from 'node:test';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import { until } from './testuntil.ts';
 import path from 'node:path';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-runner-'));
@@ -13,6 +15,8 @@ const data = path.join(dir, 'data');
 const log = path.join(dir, 'log');
 const work = path.join(dir, 'work');
 for (const d of [data, log, work]) fs.mkdirSync(d);
+// Keys exported in the shell that runs the tests would go along as the session's secrets (runas.ts SECRET_KEYS).
+for (const k of ['GH_TOKEN', 'ANTHROPIC_API_KEY', 'CODEX_API_KEY']) delete process.env[k];
 process.env.TASKDESK_DATA = data;
 process.env.HOME = dir; // the service user's ~/.claude (old sessions)
 process.env.TASKDESK_PEOPLE_HOME = log;
@@ -31,7 +35,7 @@ fs.writeFileSync(path.join(dir, 'sudo'), `#!/bin/bash\n[ "$1" = -n ] || exit 1\n
 fs.writeFileSync(
   path.join(dir, 'taskdesk-as'),
   `#!/bin/bash
-L='${log}'
+L="$(dirname "$0")/log"
 cmd=$1; shift
 if [ "$cmd" = stop ]; then echo "$*" >> "$L/stop"; exit 0; fi
 user=$1 mode=$2 unit=$3; shift 3
@@ -46,12 +50,31 @@ if [ "$mode" = pty ]; then
 fi
 if [ "$mode" = codex ]; then
   case "$*" in *"login status") echo "Logged in using ChatGPT"; exit 0;; esac
+  # A Codex turn that works until the test lets it go (hang-codex): each start is counted.
+  if [ -e "$L/hang-codex" ]; then
+    echo "$unit" >> "$L/codex-starts"
+    while [ ! -e "$L/release-codex" ]; do sleep 0.05; done
+    exit 1
+  fi
 fi
 printf '%s\\n' "$user" "$mode" "$unit" "$@" > "$L/$unit.args"
 n=0
 while [ $# -gt 0 ] && [ "$1" != -- ]; do [ "$1" = --secrets ] && n=$2; shift; done
 : > "$L/$unit.secrets"
 for ((i = 0; i < n; i++)); do IFS= read -r line; echo "$line" >> "$L/$unit.secrets"; done
+if [ "$mode" = kit ] && [ "$2" = codex-usage ]; then
+  shift
+  HOME="$L/$user" CODEX_HOME="$L/$user/.codex" exec '${process.execPath}' '${path.resolve(import.meta.dirname, '../kit/bin/taskdesk')}' "$@"
+fi
+if [ "$mode" = codex ] && [ "$2" = app-server ] && [ -f "$L/$user/app-server.cjs" ]; then
+  exec '${process.execPath}' "$L/$user/app-server.cjs"
+fi
+if [ "$mode" = codex ] && [ -f "$L/$unit.events" ]; then
+  cat > /dev/null
+  mv "$L/$unit.next-app-server" "$L/$user/app-server.cjs"
+  cat "$L/$unit.events"
+  exit 0
+fi
 if grep -q tok-xorg "$L/$unit.secrets"; then
   echo "$unit" >> "$L/xorg-runs"
   echo '{"type":"assistant","message":{"id":"m1","type":"message","role":"assistant","model":"x","content":[{"type":"text","text":"Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access"}],"stop_reason":null,"usage":{}},"parent_tool_use_id":null,"session_id":"s1","uuid":"u1"}'
@@ -83,8 +106,13 @@ const settings = await import('./settings.ts');
 const places = await import('./places.ts');
 const { agentCtx, callApi, ownerName, taskdeskTools } = await import('./tools.ts');
 
-// Removed at exit: the store may still write its files after the last test.
-process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+// Removed at exit: the store may still write its files after the last test. A turn's fake CLI can still be writing then
+// (seen on a Mac), and a temp folder left behind must not fail the file.
+process.on('exit', () => {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {}
+});
 
 const ownTask = (owner: string) => store.createTask({ prompt: 'p', cwd: work, model: 'opus', owner, createdBy: { kind: 'person', person: owner } });
 
@@ -175,7 +203,23 @@ test('other providers are refused in multiplayer', async () => {
   await send(task.id, 'hi', 'continue');
   // The provider is not configured here, so it is the removed-provider error; either way nothing ran.
   assert.ok(!fs.existsSync(path.join(log, `${unitForTask(task.id)}.args`)));
-  assert.equal(store.getTask(task.id)!.pending, 'error');
+  assert.equal(store.getTask(task.id)!.pending, 'limit');
+  store.deleteTask(task.id);
+});
+
+test('a removed provider waits with a hint instead of an error (#1369)', async () => {
+  const task = store.createTask({ prompt: 'p', cwd: work, model: 'x', provider: 'gone-provider', owner: 'sam' });
+  await send(task.id, 'hi', 'continue');
+  assert.ok(!fs.existsSync(path.join(log, `${unitForTask(task.id)}.args`)), 'nothing ran');
+  const t = store.getTask(task.id)!;
+  assert.equal(t.status, 'input');
+  assert.equal(t.pending, 'limit', 'waiting, not Error');
+  const evs = store.getEvents(task.id);
+  const hint = evs.find((e) => e.kind === 'status');
+  assert.ok(hint?.kind === 'status' && /was removed/.test(hint.text) && /Pick another model/.test(hint.text), 'plain hint as the status line');
+  assert.ok(!evs.some((e) => e.kind === 'error'), 'no red error line');
+  assert.ok(!evs.some((e) => e.kind === 'ask' && e.proposal?.kind === 'bug'), 'no bug-report card for a setup state');
+  store.deleteTask(task.id);
 });
 
 test('a shared server: OpenRouter and Codex run as the owner with their own key as a secret', async () => {
@@ -220,6 +264,215 @@ test('a shared server: OpenRouter and Codex run as the owner with their own key 
     delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
     if (before === undefined) delete process.env.TASKDESK_SECRETS_DIR;
     else process.env.TASKDESK_SECRETS_DIR = before;
+  }
+});
+
+test('a reply while a Codex turn works waits for the next turn: no second session next to the running one', { timeout: 30_000 }, async () => {
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([{ id: 'codex-busy', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] }]));
+  const { writeProviderKey } = await import('./tokenstore.ts');
+  const before = process.env.TASKDESK_SECRETS_DIR;
+  process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'secrets');
+  writeProviderKey('sam', 'OPENAI_API_KEY', 'oa-sam-secret');
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  fs.writeFileSync(path.join(log, 'hang-codex'), '');
+  const starts = () => (fs.existsSync(path.join(log, 'codex-starts')) ? fs.readFileSync(path.join(log, 'codex-starts'), 'utf8').trim().split('\n') : []);
+  try {
+    const cx = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'codex-busy', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+    const first = send(cx.id, 'first', 'continue');
+    for (let i = 0; i < 200 && !starts().length; i++) await new Promise((r) => setTimeout(r, 25));
+    assert.equal(starts().length, 1, 'the first turn runs');
+    await send(cx.id, 'second, while it works', 'continue', 'person', undefined, { person: 'sam' });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(starts().length, 1, 'no second turn while the first one works');
+    assert.ok(!fs.existsSync(path.join(log, 'stop')) || !fs.readFileSync(path.join(log, 'stop'), 'utf8').includes(unitForTask(cx.id)), 'the running turn was not stopped');
+    // Switching the task's provider to Claude mid-turn must not fool deliver() into starting a second turn
+    // alongside the running Codex turn when a phone approval or reply arrives.
+    store.updateTask(cx.id, { provider: undefined });
+    await send(cx.id, '[Taskdesk: Sam approved read only access to google-x. Call its tools again now.]', 'continue', 'system');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(starts().length, 1, 'no second turn after provider switch while Codex still works');
+    assert.ok(!fs.existsSync(path.join(log, 'stop')) || !fs.readFileSync(path.join(log, 'stop'), 'utf8').includes(unitForTask(cx.id)), 'the running Codex turn was still not stopped');
+    store.updateTask(cx.id, { provider: 'codex-busy' });
+    fs.writeFileSync(path.join(log, 'release-codex'), '');
+    await first;
+  } finally {
+    fs.writeFileSync(path.join(log, 'release-codex'), '');
+    for (const f of ['hang-codex', 'codex-starts']) fs.rmSync(path.join(log, f), { force: true });
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+    delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+    if (before === undefined) delete process.env.TASKDESK_SECRETS_DIR;
+    else process.env.TASKDESK_SECRETS_DIR = before;
+  }
+});
+
+test('Codex records each model response for the task owner, including on resume', async (t) => {
+  const { loadRows } = await import('./usagelog.ts');
+  const provider = { id: 'codex-usage', kind: 'codex', name: 'Codex', models: [''] };
+  const providersFile = path.join(data, 'providers.json');
+  const previousProviders = fs.existsSync(providersFile) ? fs.readFileSync(providersFile) : undefined;
+  fs.writeFileSync(providersFile, JSON.stringify([provider]));
+  t.after(() => previousProviders ? fs.writeFileSync(providersFile, previousProviders) : fs.rmSync(providersFile, { force: true }));
+  const previousCheck = process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  t.after(() => {
+    if (previousCheck === undefined) delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+    else process.env.TASKDESK_CODEX_SYSTEM_CHECK = previousCheck;
+  });
+  // Closing each app-server stops its unit asynchronously. Give those stops their own wrapper log.
+  const fixture = fs.mkdtempSync(path.join(dir, 'codex-usage-'));
+  const log = path.join(fixture, 'log');
+  fs.mkdirSync(log);
+  const previousWrapper = process.env.TASKDESK_RUNAS_WRAPPER!;
+  const wrapper = path.join(fixture, 'taskdesk-as');
+  fs.copyFileSync(previousWrapper, wrapper);
+  process.env.TASKDESK_RUNAS_WRAPPER = wrapper;
+  t.after(() => { process.env.TASKDESK_RUNAS_WRAPPER = previousWrapper; });
+
+  const task = store.createTask({ prompt: 'p', cwd: work, model: '', provider: provider.id, owner: 'sam' });
+  const threadId = randomUUID();
+  const home = path.join(log, 'td-sam');
+  const sessionDir = path.join(home, '.codex', 'sessions', '2026', '01', '01');
+  fs.mkdirSync(sessionDir, { recursive: true });
+  const file = path.join(sessionDir, `rollout-2026-01-01T10-00-00-${threadId}.jsonl`);
+  const started = Date.now();
+  const turns = [[['gpt-test', 100, 30, 5, 8], ['gpt-small', 20, 0, 0, 2]], [['gpt-test', 60, 20, 0, 4]]] as const;
+  let input = 0, cached = 0, written = 0, output = 0;
+  for (const responses of turns) {
+    const turnId = randomUUID();
+    for (const [model, input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens] of responses) {
+      input += input_tokens;
+      cached += cached_input_tokens;
+      written += cache_write_input_tokens;
+      output += output_tokens;
+      const usage = { input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens, reasoning_output_tokens: 1, total_tokens: input_tokens + output_tokens };
+      const payload = { thread_id: threadId, turn_id: turnId, response_id: randomUUID(), model, usage };
+      fs.appendFileSync(file, JSON.stringify({ timestamp: new Date().toISOString(), type: 'token_usage_record', payload }) + '\n');
+    }
+    fs.writeFileSync(path.join(log, `${unitForTask(task.id)}.next-app-server`), `
+      const reply = (data) => console.log(JSON.stringify(data));
+      require('node:readline').createInterface({input: process.stdin}).on('line', line => {
+        const {id, method, params} = JSON.parse(line);
+        if (method === 'initialize') reply({id, result: {}});
+        if (params?.threadId !== ${JSON.stringify(threadId)}) return;
+        if (method === 'thread/resume') {
+          reply({id, result: {thread: {id: params.threadId, path: ${JSON.stringify(file)}}}});
+          reply({method: 'thread/tokenUsage/updated', params: {threadId: params.threadId, tokenUsage: {last: {totalTokens: 10}, modelContextWindow: 100}}});
+        }
+        if (method === 'thread/turns/list') reply({id, result: {data: [{id: ${JSON.stringify(turnId)}, status: 'completed'}]}});
+      });
+    `);
+    // Codex exec prints cumulative thread totals, so these cannot stand in for individual responses.
+    const events = [
+      { type: 'thread.started', thread_id: threadId },
+      { type: 'turn.started' },
+      { type: 'item.completed', item: { type: 'agent_message', id: 'i1', text: 'Done' } },
+      { type: 'turn.completed', usage: { input_tokens: input, cached_input_tokens: cached, cache_write_input_tokens: written, output_tokens: output, reasoning_output_tokens: 1 } },
+    ];
+    fs.writeFileSync(path.join(log, `${unitForTask(task.id)}.events`), events.map(e => JSON.stringify(e)).join('\n') + '\n');
+    await send(task.id, 'hello', 'wait');
+    assert.equal(store.getTask(task.id)?.sessionId, threadId);
+  }
+  const rows = loadRows(started).filter(r => r.task === task.id);
+  assert.deepEqual(rows.map(r => [r.p, r.k, r.v, r.m, r.i, r.cr, r.cw, r.o]), [
+    ['sam', 'task', 'codex', 'gpt-test', 65, 30, 5, 8],
+    ['sam', 'task', 'codex', 'gpt-small', 20, 0, 0, 2],
+    ['sam', 'task', 'codex', 'gpt-test', 40, 20, 0, 4],
+  ]);
+});
+
+test('Send now works on non-Claude engines: stops the running step and delivers the queued message at once', { timeout: 30_000 }, async () => {
+  const { sendNow } = await import('./runner.ts');
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([{ id: 'codex-sendnow', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] }]));
+  const { writeProviderKey } = await import('./tokenstore.ts');
+  const before = process.env.TASKDESK_SECRETS_DIR;
+  process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'secrets');
+  writeProviderKey('sam', 'OPENAI_API_KEY', 'oa-sam-secret');
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  fs.writeFileSync(path.join(log, 'hang-codex'), '');
+  fs.rmSync(path.join(log, 'release-codex'), { force: true });
+  const starts = () => (fs.existsSync(path.join(log, 'codex-starts')) ? fs.readFileSync(path.join(log, 'codex-starts'), 'utf8').trim().split('\n') : []);
+  try {
+    const cx = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'codex-sendnow', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+    const first = send(cx.id, 'first', 'continue');
+    await until('the first Codex turn started', () => starts().length);
+    assert.equal(starts().length, 1);
+    await send(cx.id, 'urgent message', 'continue', 'person', undefined, { person: 'sam' });
+    const queuedEv = store.getEvents(cx.id).find((e) => e.kind === 'user' && e.text === 'urgent message');
+    assert.ok(queuedEv && queuedEv.kind === 'user' && queuedEv.queued, 'message is queued while non-Claude engine runs');
+    // Allow the next turn to finish once the current step is aborted.
+    fs.writeFileSync(path.join(log, 'release-codex'), '');
+    await sendNow(cx.id, queuedEv.id);
+    await first;
+    assert.ok(starts().length >= 2, 'Send now immediately started the next turn on the non-Claude engine');
+    const afterEv = store.getEvents(cx.id).find((e) => e.id === queuedEv.id);
+    assert.ok(afterEv && afterEv.kind === 'user' && !afterEv.queued, 'sent-now message is no longer queued');
+    assert.ok(store.getEvents(cx.id).some((e) => e.kind === 'activity' && e.text.includes('Sent now')), 'activity row recorded');
+  } finally {
+    fs.writeFileSync(path.join(log, 'release-codex'), '');
+    for (const f of ['hang-codex', 'codex-starts']) fs.rmSync(path.join(log, f), { force: true });
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+    delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+    if (before === undefined) delete process.env.TASKDESK_SECRETS_DIR;
+    else process.env.TASKDESK_SECRETS_DIR = before;
+  }
+});
+
+test('answering a card while a non-Claude engine is still finishing its post-card turn hands off immediately without queuing', { timeout: 30_000 }, async () => {
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([{ id: 'codex-card', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] }]));
+  const { writeProviderKey } = await import('./tokenstore.ts');
+  const before = process.env.TASKDESK_SECRETS_DIR;
+  process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'secrets');
+  writeProviderKey('sam', 'OPENAI_API_KEY', 'oa-sam-secret');
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  fs.writeFileSync(path.join(log, 'hang-codex'), '');
+  fs.rmSync(path.join(log, 'release-codex'), { force: true });
+  const starts = () => (fs.existsSync(path.join(log, 'codex-starts')) ? fs.readFileSync(path.join(log, 'codex-starts'), 'utf8').trim().split('\n') : []);
+  try {
+    const cx = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'codex-card', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+    const first = send(cx.id, 'first', 'continue');
+    await until('the first Codex turn started', () => starts().length);
+    assert.equal(starts().length, 1);
+    // Simulate a card shown by the running turn before the agent finishes its closing step.
+    const ask = store.addEvent(cx.id, { kind: 'ask', question: 'Coffee or tea?', options: [{ label: 'Coffee' }, { label: 'Tea' }], links: [], commands: [] });
+    fs.writeFileSync(path.join(log, 'release-codex'), '');
+    await send(cx.id, 'Coffee', 'continue', 'person', ask.id, { person: 'sam' });
+    const answerEv = store.getEvents(cx.id).find((e) => e.kind === 'user' && e.text === 'Coffee');
+    assert.ok(answerEv && answerEv.kind === 'user' && !answerEv.queued, 'card answer is not left queued');
+    await first;
+    assert.ok(starts().length >= 2, 'post-card turn handed off immediately to the next turn');
+  } finally {
+    fs.writeFileSync(path.join(log, 'release-codex'), '');
+    for (const f of ['hang-codex', 'codex-starts']) fs.rmSync(path.join(log, f), { force: true });
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+    delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+    if (before === undefined) delete process.env.TASKDESK_SECRETS_DIR;
+    else process.env.TASKDESK_SECRETS_DIR = before;
+  }
+});
+
+test('rewindPreview and rewind work on Antigravity (conversation rewind via session reset)', async () => {
+  const { rewindPreview, rewind } = await import('./runner.ts');
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([{ id: 'agy-rw', kind: 'antigravity', name: 'Google Antigravity', models: [''] }]));
+  try {
+    const t = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'agy-rw', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+    store.updateTask(t.id, { sessionId: 'agy-sess-1', sessionProvider: 'agy-rw' });
+    const m1 = store.addEvent(t.id, { kind: 'user', text: 'first question', by: 'person', mode: 'continue' });
+    store.addEvent(t.id, { kind: 'assistant', text: 'first answer' });
+    const m2 = store.addEvent(t.id, { kind: 'user', text: 'second question', by: 'person', mode: 'continue' });
+    store.addEvent(t.id, { kind: 'assistant', text: 'second answer' });
+    const prev = await rewindPreview(t.id, m2.id);
+    assert.equal(prev.conversation.ok, true);
+    assert.equal(prev.files.canRewind, false);
+    const res = await rewind(t.id, m2.id, { code: false, conversation: true });
+    assert.equal(res.text, 'second question');
+    const evs = store.getEvents(t.id);
+    assert.ok(evs.some((e) => e.id === m1.id), 'earlier message stays visible');
+    assert.ok(!evs.some((e) => e.id === m2.id), 'rewound message is hidden');
+    assert.equal(store.getTask(t.id)?.sessionId, null);
+    // The next turn starts a new session that hears the conversation before the rewound message.
+    assert.equal(store.getTask(t.id)?.lostSession, true);
+  } finally {
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
   }
 });
 
@@ -281,15 +534,20 @@ test('an agent starts no task itself: propose_split puts a card in the owner\'s 
 test('old sessions of the service user start fresh as the owner; uploads are copied to the owner', async () => {
   fs.mkdirSync(path.join(dir, '.claude', 'projects', '-old'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.claude', 'projects', '-old', 'old-session.jsonl'), '{}\n');
-  const up = path.join(data, 'uploads', '2026-11-19');
+  const up = path.join(data, 'uploads', 'people', 'sam', '2026-11-19');
   fs.mkdirSync(up, { recursive: true });
   fs.writeFileSync(path.join(up, 'note.txt'), 'secret note');
+  // Another person's upload named in the message is not copied: only the owner's and the writer's own files go.
+  const other = path.join(data, 'uploads', 'people', 'kim', '2026-11-19');
+  fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(path.join(other, 'theirs.txt'), 'not yours');
   const task = ownTask('sam');
   store.updateTask(task.id, { sessionId: 'old-session' });
-  await send(task.id, `look at ${path.join(up, 'note.txt')} please`, 'continue');
+  await send(task.id, `look at ${path.join(up, 'note.txt')} and ${path.join(other, 'theirs.txt')} please`, 'continue');
   const argv = fs.readFileSync(path.join(log, `${unitForTask(task.id)}.args`), 'utf8');
   assert.ok(!argv.includes('old-session'), 'no --resume of a session the owner cannot read');
   assert.equal(fs.readFileSync(path.join(log, 'td-sam', 'tmp', 'taskdesk-uploads', '2026-11-19-note.txt'), 'utf8'), 'secret note');
+  assert.ok(!fs.existsSync(path.join(log, 'td-sam', 'tmp', 'taskdesk-uploads', '2026-11-19-theirs.txt')), "another person's upload is not copied");
 });
 
 test('back on Claude from another provider: a new session with a handover, never --resume of that provider\'s session', async () => {
@@ -329,6 +587,10 @@ test('a bare Claude Code crash is tried again twice, an error with a cause is no
   assert.equal(d('Claude Code process exited with code 1. stderr: [claude-code:unrecognized_model] {"model":"x"}', 1), null);
   assert.equal(d('ENOSPC: no space left on device, write', 1), null);
   assert.equal(d(undefined, 1), null);
+  // The stderr Taskdesk adds to its own spawned sessions (stderrtail.ts): a cause is not retried, a passing one is.
+  assert.equal(d('Claude Code process exited with code 1. stderr: Error: EACCES: permission denied', 1), null);
+  assert.equal(d('Claude Code process exited with code 1. stderr: API Error: 529 overloaded_error', 1), 30);
+  assert.equal(d('Claude Code process exited with code 1. stderr: Failed to start transient service unit: Unit td-x.service was already loaded or has a fragment file.', 1), 30, 'the unit is stopped, the next try is free');
 });
 
 test('keyRefused: another provider refusing its key, not ordinary text or other errors (#875)', async () => {
@@ -351,6 +613,16 @@ test('keyRefused: another provider refusing its key, not ordinary text or other 
   const error = `My endpoint refused the key (${issue.replace(/\.$/, '')}). Check the key in Settings › Models.`;
   assert.equal(crashRetryDelay(error, 1, 3), null);
   assert.ok(notABug(error));
+});
+
+test('removed provider: matched, never a bug report (#1369)', async () => {
+  const { REMOVED_PROVIDER } = await import('./runner.ts');
+  const { notABug } = await import('./bugreport.ts');
+  const error = 'The provider "openrouter" of this task was removed. Pick another model: ⌘K → Change the model of this task.';
+  assert.ok(REMOVED_PROVIDER.test(error));
+  assert.ok(!REMOVED_PROVIDER.test('The place "x" of this task was removed. Pick another one: ⌘K → Run this task on….'), 'a removed place is another case');
+  assert.ok(notABug(error));
+  assert.ok(!notABug('The provider "openrouter" of this task failed with code 1.'), 'a real provider crash still reports');
 });
 
 test('a lost session and short API or network errors are tried again too', async () => {
@@ -376,6 +648,7 @@ test('a task on the Mac waits for it when the session ended because the Mac was 
   assert.ok(macWentAway('Could not reach the Mac: no answer', true));
   assert.ok(macWentAway('Claude Code process terminated by signal SIGTERM', false), 'the channel dropped with the session');
   assert.ok(!macWentAway('Claude Code process terminated by signal SIGTERM', true), 'a crash while connected: the crash retry');
+  assert.ok(macWentAway('Claude Code process exited with code 1. stderr: channel closed', false), 'with the stderr Taskdesk adds');
   assert.ok(!macWentAway('ENOSPC: no space left on device', false));
   assert.ok(!macWentAway(undefined, false));
   assert.ok(macWentAway('Could not create /Users/sam/Source on the Mac: The Mac went offline while it ran.', true), 'the folder step on the Mac');
@@ -472,7 +745,7 @@ test('an incognito task runs in its box: no Taskdesk prompt, tools or name; Task
   await send(normal.id, 'hello', 'continue', 'person', undefined, { person: 'sam' });
   assert.match(fs.readFileSync(path.join(log, `${unitForTask(normal.id)}.args`), 'utf8'), /--setting-sources=user,project,local/);
 
-  const up = path.join(data, 'uploads', 'u1');
+  const up = path.join(data, 'uploads', 'people', 'sam', 'u1');
   fs.mkdirSync(up, { recursive: true });
   fs.writeFileSync(path.join(up, 'note.txt'), 'file text');
   const task = store.createTask({ prompt: 'p', cwd: work, model: 'opus', owner: 'sam', createdBy: { kind: 'person', person: 'sam' }, incognito: true });
@@ -587,5 +860,140 @@ test('all Claude accounts already limited before a turn starts: falls back to a 
     if (beforeSecrets === undefined) delete process.env.TASKDESK_SECRETS_DIR;
     else process.env.TASKDESK_SECRETS_DIR = beforeSecrets;
     accounts.accountWorked('test');
+  }
+});
+
+test('a task moved to the person\'s computer after a limit does not go back to a provider that cannot run there (#1682)', async () => {
+  const { returnFromLimit, fitsPlace } = await import('./runner.ts');
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
+    { id: 'codex-fb', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] },
+  ]));
+  pairSamsMac();
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  try {
+    const { getProvider } = await import('./providers.ts');
+    const codex = getProvider('codex-fb');
+    const claude = getProvider('claude');
+    assert.equal(codex.kind, 'codex');
+    // Read for the owner: the timer that calls returnFromLimit runs with no person in scope.
+    assert.equal(fitsPlace(codex, { place: 'my-mac', owner: 'sam' }), false, 'Codex runs only on the server');
+    assert.equal(fitsPlace(claude, { place: 'my-mac', owner: 'sam' }), true, 'Claude Code runs on the computer');
+    assert.equal(fitsPlace(codex, { place: undefined, owner: 'sam' }), true, 'any provider on the server');
+    assert.equal(fitsPlace(claude, { place: 'gone', owner: 'sam' }), false, 'a removed place fits nothing, and does not throw');
+
+    // It left Codex at its limit for Claude, then moved to Sam's computer: Codex has room again, the task stays.
+    const task = store.createTask({ prompt: 'p', cwd: work, model: 'opus', owner: 'sam', createdBy: { kind: 'person', person: 'sam' }, place: 'my-mac' });
+    store.updateTask(task.id, { provider: undefined, model: 'opus', limitFrom: { provider: 'codex-fb', model: 'gpt-test' } });
+    returnFromLimit();
+    let t = store.getTask(task.id)!;
+    assert.equal(t.provider, undefined, 'still on Claude');
+    assert.deepEqual(t.limitFrom, { provider: 'codex-fb', model: 'gpt-test' }, 'remembers Codex for later');
+
+    // Back on the server: it returns to Codex as before.
+    store.updateTask(task.id, { place: undefined });
+    returnFromLimit();
+    t = store.getTask(task.id)!;
+    assert.equal(t.provider, 'codex-fb', 'back on Codex');
+    assert.equal(t.limitFrom, null);
+  } finally {
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+    fs.rmSync(path.join(data, 'mac.json'), { force: true });
+    delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+  }
+});
+
+test('uploads are copied to the owner for Codex and Antigravity turns too', async () => {
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
+    { id: 'codex-up', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] },
+    { id: 'agy-up', kind: 'antigravity', name: 'Google Antigravity', models: ['gemini-4-neon'] },
+  ]));
+  const { writeProviderKey } = await import('./tokenstore.ts');
+  const beforeSecrets = process.env.TASKDESK_SECRETS_DIR;
+  process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'secrets');
+  writeProviderKey('sam', 'OPENAI_API_KEY', 'oa-sam-secret');
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  const up = path.join(data, 'uploads', 'people', 'sam', '2026-12-11');
+  fs.mkdirSync(up, { recursive: true });
+  const cxFile = path.join(up, 'cx1-shot 1.png');
+  const agyFile = path.join(up, 'agy1-shot 2.png');
+  fs.writeFileSync(cxFile, 'codex-img');
+  fs.writeFileSync(agyFile, 'agy-img');
+  const readStdin = path.join(log, 'read-stdin');
+  fs.writeFileSync(readStdin, '');
+  try {
+    const cx = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'codex-up', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+    await send(cx.id, `see ${cxFile} (image #1)`, 'continue');
+    const cxCopied = path.join(log, 'td-sam', 'tmp', 'taskdesk-uploads', '2026-12-11-cx1-shot_1.png');
+    assert.equal(fs.readFileSync(cxCopied, 'utf8'), 'codex-img');
+    const cxStdin = fs.readFileSync(path.join(log, `${unitForTask(cx.id)}.stdin`), 'utf8');
+    assert.ok(cxStdin.includes(cxCopied), 'Codex receives the copied upload path');
+    assert.ok(!cxStdin.includes(cxFile), 'Codex does not receive the unreadable service upload path');
+
+    const agy = store.createTask({ prompt: 'p', cwd: work, model: 'gemini-4-neon', provider: 'agy-up', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+    await send(agy.id, `see ${agyFile} (image #1)`, 'continue');
+    const agyCopied = path.join(log, 'td-sam', 'tmp', 'taskdesk-uploads', '2026-12-11-agy1-shot_2.png');
+    assert.equal(fs.readFileSync(agyCopied, 'utf8'), 'agy-img');
+  } finally {
+    fs.rmSync(readStdin, { force: true });
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+    delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+    if (beforeSecrets === undefined) delete process.env.TASKDESK_SECRETS_DIR;
+    else process.env.TASKDESK_SECRETS_DIR = beforeSecrets;
+  }
+});
+
+test('a workflow state file still in ~/.claude/workflow-state keeps being used; new ones go to ~/.taskdesk', async () => {
+  const { statePathOf } = await import('./runner.ts');
+  const t = store.createTask({ prompt: 'p', cwd: work, model: '' });
+  const home = os.homedir();
+  const legacy = path.join(home, '.claude', 'workflow-state', `${t.id}-j1.md`);
+  assert.equal(statePathOf(t, 'j1'), `~/.taskdesk/workflow-state/${t.id}-j1.md`);
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  fs.writeFileSync(legacy, 'state');
+  try {
+    assert.equal(statePathOf(t, 'j1'), `~/.claude/workflow-state/${t.id}-j1.md`);
+  } finally {
+    fs.rmSync(legacy, { force: true });
+  }
+});
+
+test('resumeLimited skips tasks on the person\'s computer when moving to a provider that runs only here (#1551)', async () => {
+  const { resumeLimited } = await import('./runner.ts');
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
+    { id: 'codex-lim', kind: 'codex', name: 'OpenAI Codex', models: ['default'] },
+  ]));
+  const away = store.createTask({ prompt: 'p', cwd: work, model: 'opus', place: 'my-mac', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+  store.updateTask(away.id, { status: 'input', pending: 'limit' });
+  try {
+    assert.equal(resumeLimited({ provider: 'codex-lim', model: 'default' }, true), 0);
+    assert.equal(store.getTask(away.id)!.provider, undefined);
+    assert.equal(store.getTask(away.id)!.pending, 'limit');
+  } finally {
+    store.deleteTask(away.id);
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+  }
+});
+
+test('resumeOnFallback never moves a task whose provider was removed (#1369)', async () => {
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
+    { id: 'codex-fb', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] },
+  ]));
+  const beforeSecrets = process.env.TASKDESK_SECRETS_DIR;
+  process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'empty-secrets');
+  process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
+  try {
+    const task = store.createTask({ prompt: 'p', cwd: work, model: 'x', provider: 'gone-provider', owner: 'sam' });
+    store.updateTask(task.id, { status: 'input', pending: 'limit' });
+    const { resumeOnFallback } = await import('./runner.ts');
+    await resumeOnFallback();
+    assert.equal(store.getTask(task.id)!.provider, 'gone-provider', 'stays for the person to pick another model');
+    assert.equal(store.getTask(task.id)!.pending, 'limit');
+    assert.equal(store.getTask(task.id)!.limitFrom ?? null, null, 'no move recorded');
+    store.deleteTask(task.id);
+  } finally {
+    fs.rmSync(path.join(data, 'providers.json'), { force: true });
+    delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
+    if (beforeSecrets === undefined) delete process.env.TASKDESK_SECRETS_DIR;
+    else process.env.TASKDESK_SECRETS_DIR = beforeSecrets;
   }
 });

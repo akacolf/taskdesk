@@ -19,7 +19,7 @@ export const DE_CORE: Record<string, string> = {
   'admin': 'Admin',
   'offline': 'offline',
   'Service offline · ': 'Dienst offline · ',
-  'Settings, usage, shortcuts, language and help': 'Einstellungen, Nutzung, Tastenkürzel, Sprache und Hilfe',
+  'Settings, AI models, shortcuts, language and help': 'Einstellungen, KI-Modelle, Tastenkürzel, Sprache und Hilfe',
 
   // Sidebar
   'Needs you': 'Braucht dich',

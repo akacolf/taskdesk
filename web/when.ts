@@ -14,6 +14,15 @@ export const at = (base: Date, h: number, m = 0) => {
 const addDays = (base: Date, n: number) => new Date(base.getFullYear(), base.getMonth(), base.getDate() + n);
 /** The start of the next such weekday (0 = Sunday), never today; callers set the time. */
 export const nextWeekday = (now: Date, wd: number) => addDays(now, ((wd - now.getDay() + 7) % 7) || 7);
+/** The Saturday or Sunday of the weekend the person is in, when its h:m is still ahead; weekdays mean the coming
+ * Saturday; a weekend fully behind (Sunday after its time) means the one after that. */
+const nextWeekend = (now: Date, h: number, m: number) => {
+  const g = now.getDay();
+  const sat = addDays(now, g === 0 ? -1 : 6 - g);
+  const sunday = addDays(sat, 1);
+  for (const d of [sat, sunday]) if (at(d, h, m).getTime() > now.getTime()) return d;
+  return addDays(sat, 7);
+};
 /** Tomorrow at h:m. */
 export const tomorrowAt = (now: Date, h: number, m = 0) => at(addDays(now, 1), h, m);
 /** `n` months on at the same time; a day the month lacks is its last day (Jan 31 + 1 month = Feb 28, not Mar 3). */
@@ -69,13 +78,23 @@ function parseTime(t: string): [number, number] | null {
   return h < 24 && min < 60 ? [h, min] : null;
 }
 
+/** A time after a part of the day ("tonight 9", "this afternoon at 3"): a bare hour from 1 to 11, with no am or pm,
+ * is read in that part's half of the day, so "tonight 9" is 21:00 and not 9:00 that morning. An hour with am or pm,
+ * with "uhr" or "h", or of 12 and up stays as written. */
+function timeInPart(rest: string, part: [number, number]): [number, number] | null {
+  const t = parseTime(rest);
+  if (!t || part[0] < 12) return t;
+  const bare = /^(?:(?:at|um) )?\d{1,2}(?:[:.]\d{2})?$/.test(rest.trim());
+  return bare && t[0] >= 1 && t[0] < 12 ? [t[0] + 12, t[1]] : t;
+}
+
 /** A day at the start of `s` and what is left after it. `time` is the day's own default time (tonight = 18:00). */
 function parseDay(s: string, now: Date): { day: Date; rest: string; time?: [number, number]; calendar?: boolean; year?: boolean } | null {
   const words = s.split(' ');
   const take = (n: number) => words.slice(n).join(' ');
   const [w0, w1 = '', w2 = ''] = words;
   if (w0 === 'today' || w0 === 'heute') return { day: now, rest: take(1) };
-  if (w0 === 'this' && PARTS[w1]) return { day: now, rest: w1 };
+  if (w0 === 'this' && PARTS[w1]) return { day: now, rest: take(2), time: PARTS[w1] };
   if (w0 === 'tonight') return { day: now, rest: take(1), time: [18, 0] };
   if (/^(tomorrow|tmrw|tmr|tom|morgen)$/.test(w0)) return { day: addDays(now, 1), rest: take(1) };
   if (w0 === 'übermorgen' || (w0 === 'day' && w1 === 'after' && w2 === 'tomorrow')) return { day: addDays(now, 2), rest: take(w0 === 'day' ? 3 : 1) };
@@ -83,8 +102,13 @@ function parseDay(s: string, now: Date): { day: Date; rest: string; time?: [numb
   const word = isNext ? w1 : w0;
   const used = isNext ? 2 : 1;
   if (word === 'week' || word === 'woche') return isNext ? { day: nextWeekday(now, 1), rest: take(used) } : null;
-  if (word === 'weekend' || word === 'wochenende' || (word === 'the' && w1 === 'weekend'))
-    return { day: nextWeekday(now, 6), rest: take(word === 'the' ? 2 : used) };
+  if (word === 'weekend' || word === 'wochenende' || (word === 'the' && w1 === 'weekend')) {
+    // "this weekend" on a Saturday or Sunday is the weekend that is under way, not next week's: the first of its
+    // two days whose time still lies ahead (issue #1783).
+    const rest = take(word === 'the' ? 2 : used);
+    const [h, m] = parseTime(rest) ?? [9, 0];
+    return { day: nextWeekend(now, h, m), rest };
+  }
   if (word === 'month' || word === 'monat') {
     if (!isNext) return null;
     return { day: new Date(now.getFullYear(), now.getMonth() + 1, 1), rest: take(used) };
@@ -109,12 +133,19 @@ function parseDay(s: string, now: Date): { day: Date; rest: string; time?: [numb
   return null;
 }
 
+/** First year on or after year that contains February 29, including across a non-leap century. */
+function leapDay(year: number): Date {
+  let day = new Date(year, 1, 29);
+  while (day.getMonth() === 2) day = new Date(++year, 1, 29);
+  return day;
+}
+
 function dateRest(now: Date, month: number, date: number, rest: string[], year?: number) {
   let y = year;
   // "2026 9": a year after the day
   if (y === undefined && /^\d{4}$/.test(rest[0] ?? '')) y = Number(rest.shift());
   if (month < 0 || month > 11 || date < 1 || date > 31) return null;
-  const day = new Date(y ?? now.getFullYear(), month, date);
+  const day = y === undefined && month === 1 && date === 29 ? leapDay(now.getFullYear()) : new Date(y ?? now.getFullYear(), month, date);
   if (day.getMonth() !== month) return null; // 31.2.
   return { day, rest: rest.join(' '), calendar: true, year: y !== undefined };
 }
@@ -125,8 +156,8 @@ export function parseWhen(text: string, nowMs = Date.now()): number | null {
   if (!s) return null;
   const now = new Date(nowMs);
 
-  // Relative: "2h", "30 min", "2 days", "a week", "3 months", "2 days 9am" (that day at 9).
-  const rel = s.match(/^(?:in )?(\d+(?:\.\d+)?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|couple|few)(?: of)? ?(m|mins?|minutes?|minuten?|h|hrs?|hours?|stunden?|std|d|days?|tage?n?|w|wks?|weeks?|wochen?|mo|mos|months?|monate?n?)(?: (.+))?$/);
+  // Relative: "2h", "30 min", "2 days", "a week", "3 months", "2 days 9am" (that day at 9), "in a couple of days".
+  const rel = s.match(/^(?:in )?(?:a (?=couple |few ))?(\d+(?:\.\d+)?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|couple|few)(?: of)? ?(m|mins?|minutes?|minuten?|h|hrs?|hours?|stunden?|std|d|days?|tage?n?|w|wks?|weeks?|wochen?|mo|mos|months?|monate?n?)(?: (.+))?$/);
   if (rel) {
     const n = NUMBERS[rel[1]] ?? Number(rel[1]);
     const u = rel[2];
@@ -141,6 +172,9 @@ export function parseWhen(text: string, nowMs = Date.now()): number | null {
       if (unit === 'min' || unit === 'h' || unit === 's') return null;
       const t = parseTime(rel[3]);
       if (!t) return null;
+      // That calendar day, as with "tomorrow 9am". Not n × 24 hours on: across a night the clocks change, that can
+      // end on the day after, or still on today. A fraction of a day keeps the elapsed time.
+      if (unit !== 'mo' && Number.isInteger(n)) d = addDays(now, n * (unit === 'w' ? 7 : 1));
       d = at(d, ...t);
     }
     return d.getTime() > nowMs ? d.getTime() : null;
@@ -148,13 +182,14 @@ export function parseWhen(text: string, nowMs = Date.now()): number | null {
 
   const day = parseDay(s, now);
   if (day) {
-    const t = day.rest ? parseTime(day.rest) : (day.time ?? [9, 0]);
+    const t = day.rest ? (day.time ? timeInPart(day.rest, day.time) : parseTime(day.rest)) : (day.time ?? [9, 0]);
     if (!t) return null;
     let d = at(day.day, ...t);
     // A date without a year that has passed means next year ("24.12." in January is fine either way).
     if (d.getTime() <= nowMs && day.calendar && !day.year) {
-      d = new Date(d);
-      d.setFullYear(d.getFullYear() + 1);
+      const year = d.getFullYear() + 1;
+      if (d.getMonth() === 1 && d.getDate() === 29) d = at(leapDay(year), ...t);
+      else d.setFullYear(year);
     }
     return d.getTime() > nowMs ? d.getTime() : null;
   }
@@ -271,6 +306,8 @@ export function suggestWhen(text: string, nowMs = Date.now(), max = 8): Suggesti
     const q = (t: string) => parseWhen(`${day.toLowerCase()} ${t}`.trim(), nowMs);
     if (h > 23) return [];
     if (h === 0 || h > 12) return [[`${base}${h}:00`.trim(), q(`${h}:00`)]];
+    // Tonight is only PM: "tonight 9" never offers 9 in the morning.
+    if (/^tonight$/i.test(day)) return [[`${base}${hourLabel(h, 'pm')}`, q(`${h}pm`)]];
     // Daytime first: 1–7 most likely PM, 8–11 AM, 12 noon.
     const pmFirst = h <= 7 || h === 12;
     const am: [string, number | null] = [`${base}${hourLabel(h, 'am')}`, q(`${h}am`)];
@@ -285,10 +322,12 @@ function matches(words: string[], phrase: string) {
   return words.length <= ps.length && words.every((w, i) => ps[i].startsWith(w));
 }
 
-/** A readable name for an exact reading: the phrase it completes, else the text with a capital. */
-function labelFor(s: string, _at: number, now: Date) {
+/** A readable name for an exact reading: the phrase it completes when that phrase means the same time, else the text with a capital. */
+function labelFor(s: string, at: number, now: Date) {
   const words = s.split(' ');
-  const full = vocabulary(now).find((v) => v.toLowerCase() === s || (matches(words, v) && v.split(' ').length === words.length));
+  const full = vocabulary(now).find(
+    (v) => v.toLowerCase() === s || (matches(words, v) && v.split(' ').length === words.length && parseWhen(v.toLowerCase(), now.getTime()) === at),
+  );
   return full ?? cap(s.replace(/(\d) ?(am|pm)\b/g, (_, d, ap) => `${d} ${ap.toUpperCase()}`));
 }
 
@@ -303,7 +342,16 @@ export function remindAtOf(at: string, nowMs = Date.now()): number | null {
     const n = Number(rel[1]);
     const unit = rel[2].toLowerCase();
     const ms = unit === 'w' ? 7 * DAY : unit === 'd' ? DAY : unit === 'h' ? HOUR : 60_000;
-    return n > 0 ? nowMs + Math.round(n * ms) : null;
+    if (!(n > 0)) return null;
+    // Whole days or weeks land at 9:00 that calendar day, not at the clock time of the click (+1w at 17:49 is a week
+    // from now at 9:00); minutes and hours count from the click. Calendar days, not n × 24 hours: on the night the
+    // clocks jump forward, +1d at 23:30 is 24 hours later on the day after tomorrow (as with "1 day 9am").
+    if ((unit === 'd' || unit === 'w') && Number.isInteger(n)) {
+      const d = addDays(new Date(nowMs), n * (unit === 'w' ? 7 : 1));
+      d.setHours(9);
+      return d.getTime();
+    }
+    return nowMs + Math.round(n * ms);
   }
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) {
     const t = Date.parse(s);

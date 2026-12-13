@@ -34,7 +34,7 @@ type Operation =
   | { kind: 'fork'; lastTurnId: string }
   | { kind: 'revert'; beforeTurnId: string };
 
-type Result = { usage?: ContextUsage; id?: string };
+type Result = { usage?: ContextUsage; id?: string; rollout?: string };
 
 export async function readCodexContext(child: ChildProcess, threadId: string) {
   return (await threadOperation(child, threadId, { kind: 'context' }))?.usage;
@@ -45,7 +45,8 @@ export async function compactCodexThread(child: ChildProcess, threadId: string, 
 }
 
 export async function lastCodexTurn(child: ChildProcess, threadId: string) {
-  return (await threadOperation(child, threadId, { kind: 'lastTurn' }))?.id;
+  const result = await threadOperation(child, threadId, { kind: 'lastTurn' });
+  return result?.id ? { id: result.id, rollout: result.rollout } : undefined;
 }
 
 export async function forkCodexThread(child: ChildProcess, threadId: string, lastTurnId: string) {
@@ -69,6 +70,7 @@ async function threadOperation(child: ChildProcess, threadId: string, operation:
     let finished = false;
     let usage: ContextUsage | undefined;
     let compactTurn: string | undefined;
+    let rollout: string | undefined;
     const abort = () => finish();
     const finish = (result?: Result) => {
       if (finished) return;
@@ -76,8 +78,9 @@ async function threadOperation(child: ChildProcess, threadId: string, operation:
       compact?.removeEventListener('abort', abort);
       clearTimeout(timer);
       lines.close();
-      child.kill();
-      resolve(result);
+      // thread/resume makes this app server the thread's writer until its process is gone: the turn that comes right
+      // after (`codex exec resume`) would fail with "thread … already has an active writer" while it still stops.
+      void stopAppServer(child).then(() => resolve(result));
     };
     // Revert rewrites Codex's stored history, and a turn lookup decides a rewind point: give them time to answer (a
     // slow start through the run-as wrapper), so we never give up after Codex already changed the thread.
@@ -99,6 +102,7 @@ async function threadOperation(child: ChildProcess, threadId: string, operation:
         } else if (m.id === 2 && m.result && compact) {
           send({ id: 3, method: 'thread/compact/start', params: { threadId } });
         } else if (m.id === 2 && m.result && operation.kind === 'lastTurn') {
+          if (m.result.thread?.id === threadId && typeof m.result.thread.path === 'string') rollout = m.result.thread.path;
           send({ id: 3, method: 'thread/turns/list', params: { threadId, limit: 1 } });
         } else if (m.id === 2 && m.result && operation.kind === 'revert') {
           send({ id: 3, method: 'thread/revert', params: { threadId, beforeTurnId: operation.beforeTurnId } });
@@ -107,7 +111,7 @@ async function threadOperation(child: ChildProcess, threadId: string, operation:
         } else if (m.id === 3 && m.result && (operation.kind === 'lastTurn' || operation.kind === 'fork')) {
           const turn = m.result.data?.[0];
           const id = operation.kind === 'fork' ? m.result.thread?.id : turn?.status === 'completed' ? turn.id : null;
-          finish(typeof id === 'string' && id && id !== threadId ? { id } : undefined);
+          finish(typeof id === 'string' && id && id !== threadId ? { id, ...(rollout && { rollout }) } : undefined);
         } else if (m.error && (m.id === 1 || m.id === 2 || m.id === 3)) {
           finish();
         } else if (m.method === 'thread/tokenUsage/updated') {
@@ -131,5 +135,24 @@ async function threadOperation(child: ChildProcess, threadId: string, operation:
     compact?.addEventListener('abort', abort, { once: true });
     if (compact?.aborted) return finish();
     send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'taskdesk', version: '1' }, capabilities: null } });
+  });
+}
+
+/** Ends a Codex app server and waits until its process is gone: Codex lets go of a thread's writer lock only then.
+ *  One that ignores the stop is killed hard after `graceMs`; a process that never started, or a wrapper that never says
+ *  it ended, lets go after one second more, so a helper never holds up the turn for long. */
+export function stopAppServer(child: ChildProcess, graceMs = 2000): Promise<void> {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(hard);
+      clearTimeout(cap);
+      child.off('exit', done);
+      resolve();
+    };
+    const hard = setTimeout(() => child.kill('SIGKILL'), graceMs);
+    const cap = setTimeout(done, graceMs + 1000);
+    child.once('exit', done);
+    child.kill();
   });
 }

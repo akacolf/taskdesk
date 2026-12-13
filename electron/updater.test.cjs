@@ -2,7 +2,27 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { squirrelEvent, pickRelease, newer, downloadedBytes, updateExe, windowsIdentity, SQUIRREL_ID } = require('./updater.cjs');
+const { compileFunction } = require('node:vm');
+const { uninstallCleanup, windowsHomeFiles, wantsUpdateNow, squirrelEvent, pickRelease, newer, downloadedBytes, updateExe, loginItem, windowsIdentity, SQUIRREL_ID } = require('./updater.cjs');
+
+test('Windows installer hooks exit before loading normal desktop modules', () => {
+  const main = compileFunction(fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8'), ['require', 'process']);
+  const app = {};
+  const argv = ['Taskdesk.exe', '--squirrel-install', '0.1.5'];
+  let handled = false;
+  main((id) => {
+    if (id === 'electron') return { app };
+    if (id === './updater.cjs') return {
+      handleSquirrelEvent(actualApp) {
+        assert.equal(actualApp, app);
+        handled = squirrelEvent(argv) === 'install';
+        return handled;
+      },
+    };
+    assert.fail(`Loaded ${id} during the installer hook`);
+  }, { platform: 'win32', argv });
+  assert.equal(handled, true);
+});
 
 test('squirrelEvent reads the installer’s start arguments', () => {
   assert.equal(squirrelEvent(['Taskdesk.exe', '--squirrel-install', '0.1.5']), 'install');
@@ -43,6 +63,30 @@ test('pickRelease takes the newest desktop release with a RELEASES file', () => 
 test('updateExe sits one folder above app-<version>', () => {
   const p = updateExe('/x/taskdesk/app-0.1.5/Taskdesk.exe');
   assert.ok(p.replace(/\\/g, '/').endsWith('/x/taskdesk/Update.exe'), p);
+});
+
+test('the sign-in entry: Update.exe gets the bare exe name, Electron quotes the args itself', () => {
+  const exe = path.join('/x', 'taskdesk', 'app-0.4.130', 'Taskdesk.exe');
+  const item = loginItem(true, exe);
+  assert.deepEqual(item, { openAtLogin: true, path: path.resolve('/x', 'taskdesk', 'Update.exe'), args: ['--processStart', 'Taskdesk.exe'] });
+  assert.equal(loginItem(false, exe).openAtLogin, false);
+  // Electron 45 writes each arg into the Run key quoted by its own rules (AddQuoteForArg in
+  // shell/common/command_line_util_win.cc, here for args without a backslash), and Update.exe reads them back by
+  // CommandLineToArgvW's.
+  const runKey = (args) => args.map((a) => (/[ "]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)).join(' ');
+  const argv = (line) => [...line.matchAll(/(?:\\"|"(?:\\"|[^"])*"|[^\s"])+/g)].map((m) => m[0].replace(/\\"|"/g, (q) => (q === '"' ? '' : '"')));
+  assert.deepEqual(argv(runKey(item.args)), ['--processStart', 'Taskdesk.exe']);
+  // Quoted by hand, as before: the Run key said --processStart "\"Taskdesk.exe\"", Update.exe got the name with its
+  // quotes and failed with "Illegal characters in path", so Taskdesk never started at sign-in.
+  const before = ['--processStart', '"Taskdesk.exe"'];
+  assert.equal(runKey(before), '--processStart "\\"Taskdesk.exe\\""');
+  assert.deepEqual(argv(runKey(before)), before);
+});
+
+test('main.cjs takes the sign-in entry from loginItem and builds no Update.exe args itself', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  assert.match(src, /updater\.loginItem\(true\)/);
+  assert.doesNotMatch(src, /--processStart/);
 });
 
 test('the installed app claims the id Squirrel writes into its shortcuts', () => {
@@ -228,7 +272,7 @@ test('pickMacRelease: the newest release with this architecture\'s Mac zip and f
   assert.equal(pickMacRelease(null, '0.0.1'), null);
 });
 
-test('the universal bridge: the names apps of the earlier universal releases look for stay in the signing script until 2027-03-09', () => {
+test('the universal bridge: the names apps of the earlier universal releases look for stay in the signing script until 2026-12-20', () => {
   const { MAC_ZIP, MAC_FEED } = require('./updater.cjs');
   assert.equal(MAC_ZIP, 'Taskdesk-darwin-universal.zip');
   assert.equal(MAC_FEED, 'RELEASES.json');
@@ -448,4 +492,151 @@ test("main.cjs answers ipc 'update:channel' with ownChannel, which writes nothin
   assert.ok(line, "no ipc 'update:channel' handler");
   assert.match(line, /ownChannel\.get\(\)/);
   assert.doesNotMatch(line, /write: true/);
+});
+
+test('ownChannel.get() reflects an external edit to the channel file without restarting (#1347)', async () => {
+  const { ownChannel } = require('./updater.cjs');
+  const files = new Map([['/c', 'beta\n']]);
+  const fsx = {
+    readFileSync: (f) => { if (!files.has(f)) throw new Error('ENOENT'); return files.get(f); },
+    writeFileSync: () => assert.fail('nothing written'),
+    mkdirSync: () => {},
+  };
+  const own = ownChannel({ env: {}, file: '/c', fsx, pointer: async () => assert.fail('no network needed'), current: '0.4.124' });
+  assert.equal(await own.get(), 'beta');
+  files.set('/c', '\uFEFFedge\r\n');
+  assert.equal(await own.get(), 'edge');
+});
+
+test('hotfix desktop builds: edge skips release/X.Y builds, beta and stable take them via pointer', async () => {
+  const { isHotfixRelease, pickRelease } = require('./updater.cjs');
+  const api = 'https://api.github.com/repos/o/r';
+  const masterRel = rel('desktop-v0.4.200', { body: 'Built from master.' });
+  const hotfixRel = rel('desktop-v0.4.215', { body: 'Branch: release/0.4\n<!-- release-branch: release/0.4 -->' });
+  assert.equal(isHotfixRelease(masterRel), false);
+  assert.equal(isHotfixRelease(hotfixRel), true);
+
+  const src = releaseSource({
+    fetch: fakeGitHub({
+      [`${api}/releases?per_page=30`]: [hotfixRel, masterRel],
+      [`${api}/releases/tags/desktop-beta`]: { body: '<!-- desktop: desktop-v0.4.215 -->' },
+      [`${api}/releases/tags/desktop-stable`]: { body: '<!-- desktop: desktop-v0.4.215 -->' },
+      [`${api}/releases/tags/desktop-v0.4.215`]: hotfixRel,
+    }).fetch,
+    repo: 'o/r',
+  });
+
+  // Edge never sees the release/0.4 hotfix build even when its build number is higher.
+  const edgeList = await src('edge');
+  assert.deepEqual(edgeList.map((r) => r.tag_name), ['desktop-v0.4.200']);
+  assert.equal(pickRelease(edgeList, '0.4.200', 'o/r'), null);
+
+  // Beta and stable resolve the hotfix build through their channel pointers.
+  assert.deepEqual((await src('beta')).map((r) => r.tag_name), ['desktop-v0.4.215']);
+  assert.deepEqual((await src('stable')).map((r) => r.tag_name), ['desktop-v0.4.215']);
+  assert.equal(pickRelease(await src('stable'), '0.4.200', 'o/r').version, '0.4.215');
+});
+
+test('wantsUpdateNow: TaskdeskSetup.exe over an installed app passes --update-now', () => {
+  assert.equal(wantsUpdateNow(['Taskdesk.exe', '--update-now']), true);
+  assert.equal(wantsUpdateNow(['Taskdesk.exe', '--squirrel-install', '1.0.0']), false);
+  assert.equal(wantsUpdateNow(undefined), false);
+});
+
+test('uninstallCleanup: the install folder goes after Update.exe ended; settings only when the person says so', () => {
+  const exe = path.join('C:', 'Users', 'a', 'AppData', 'Local', 'taskdesk', 'app-1.0.0', 'Taskdesk.exe');
+  const settings = path.join('C:', 'Users', 'a', 'AppData', 'Roaming', 'Taskdesk');
+  const h = windowsHomeFiles(path.join('C:', 'Users', 'a'));
+  const c = uninstallCleanup({ execPath: exe, exists: () => true, settings, homeFiles: h.files, homeDir: h.dir, parentPid: 42 });
+  assert.equal(c.root, path.dirname(updateExe(exe)));
+  assert.equal(path.basename(c.root), 'taskdesk');
+  assert.equal(c.file, 'powershell.exe');
+  // a launcher starts the script file through Start-Process. It goes in as plain text: McAfee stops an encoded
+  // PowerShell that starts another hidden encoded one (RealProtect.DecodedPowershell, Node: spawn UNKNOWN), so the
+  // uninstall neither asked nor cleaned up. Nothing in it needs quoting on the command line: no path, no double quote.
+  assert.deepEqual(c.args, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', c.launcher]);
+  const launcher = c.args.at(-1);
+  assert.doesNotMatch(launcher, /"/);
+  assert.ok(!launcher.includes(c.root) && !launcher.includes(c.scriptPath));
+  assert.match(launcher, /Start-Process -FilePath powershell\.exe -WindowStyle Hidden/);
+  // the launcher reads Update.exe's command line while it still runs; the script only reads the answer
+  assert.match(launcher, /ProcessId=42/);
+  assert.match(launcher, /TASKDESK_UNINSTALL_SILENT = '0'/);
+  assert.ok(launcher.indexOf('Get-CimInstance') < launcher.indexOf('Start-Process'));
+  const inner = Buffer.from(/'-EncodedCommand','([^']+)'/.exec(launcher)[1], 'base64').toString('utf16le');
+  assert.equal(inner, `& ([scriptblock]::Create([IO.File]::ReadAllText('${c.scriptPath}')))`);
+  assert.equal(path.basename(c.scriptPath), 'taskdesk-uninstall.ps1');
+  const s = c.script;
+  assert.ok(s.includes(`$r = '${c.root}'`));
+  assert.match(s, /Get-Process -Name Update/);
+  // it leaves the install folder before anything else (Windows keeps a process's working folder)
+  assert.ok(s.startsWith('Set-Location -LiteralPath $env:TEMP'));
+  // the question: keep is the default button; a silent uninstall (-s, winget) asks nothing
+  assert.match(s, /'YesNo', 'Question', 'Button2'/);
+  assert.match(s, /\$silent = \(\$env:TASKDESK_UNINSTALL_SILENT -ne '0'\)/);
+  assert.doesNotMatch(s, /Get-CimInstance/);
+  assert.match(s, /if \(-not \$silent\)/);
+  assert.match(s, /Sollen auch deine Einstellungen gelöscht werden\?/);
+  // the settings only inside if ($wipe), the install folder always
+  const wipe = s.slice(s.indexOf('if ($wipe)'));
+  assert.ok(wipe.includes(settings) && !s.slice(0, s.indexOf('if ($wipe)')).includes(settings));
+  for (const f of h.files) assert.ok(wipe.includes(f));
+  assert.ok(s.slice(0, s.indexOf('if ($wipe)')).includes('Remove-Item -LiteralPath $r'));
+  // without a settings folder: no question at all
+  assert.doesNotMatch(uninstallCleanup({ execPath: exe, exists: () => true }).script, /MessageBox|\$wipe = \(/);
+  // not Squirrel's folder, or no Update.exe there: nothing
+  assert.equal(uninstallCleanup({ execPath: path.join('C:', 'Program Files', 'Other', 'app-1.0.0', 'Taskdesk.exe'), exists: () => true }), null);
+  assert.equal(uninstallCleanup({ execPath: exe, exists: () => false }), null);
+  // a quote in a path cannot end the PowerShell string
+  const odd = path.join('C:', "O'Neil", 'taskdesk', 'app-1.0.0', 'Taskdesk.exe');
+  assert.ok(uninstallCleanup({ execPath: odd, exists: () => true }).script.includes("O''Neil"));
+  assert.doesNotMatch(uninstallCleanup({ execPath: odd, exists: () => true }).launcher, /Neil|"/);
+});
+
+test('setup: a failed Update Now does not force-restart on a later background download', async () => {
+  const { EventEmitter } = require('node:events');
+  const { setup } = require('./updater.cjs');
+  const rel = {
+    tag_name: 'desktop-v0.4.2',
+    assets: ['RELEASES', 'RELEASES-darwin-arm64.json', 'Taskdesk-darwin-arm64.zip', 'RELEASES-darwin-x64.json', 'Taskdesk-darwin-x64.zip'].map((name) => ({ name, size: 10 })),
+  };
+  const make = () => {
+    let installs = 0;
+    const autoUpdater = Object.assign(new EventEmitter(), {
+      setFeedURL: () => {},
+      checkForUpdates: () => {},
+      quitAndInstall: () => { installs++; },
+    });
+    const app = { getVersion: () => '0.4.1', getPath: () => os.tmpdir() };
+    const net = {
+      fetch: async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => [rel] }),
+    };
+    const u = setup({ app, autoUpdater, net, repo: 'o/r', isInstalled: true, channel: async () => 'edge', firstAfter: null, every: null, log: () => {} });
+    return { u, autoUpdater, installs: () => installs };
+  };
+
+  // Download error after Update Now clears installWhenReady so a later background download stays ready without restarting.
+  const a = make();
+  assert.equal(await a.u.now(), 'downloading');
+  a.autoUpdater.emit('error', new Error('network down'));
+  assert.equal(a.u.state(), 'error');
+  a.autoUpdater.emit('update-downloaded');
+  assert.equal(a.u.state(), 'ready');
+  assert.equal(a.installs(), 0);
+
+  // update-not-available after Update Now also clears installWhenReady.
+  const b = make();
+  assert.equal(await b.u.now(), 'downloading');
+  b.autoUpdater.emit('update-not-available');
+  assert.equal(b.u.state(), 'latest');
+  b.autoUpdater.emit('update-downloaded');
+  assert.equal(b.installs(), 0);
+
+  // A successful Update Now still restarts once, then clears installWhenReady.
+  const c = make();
+  assert.equal(await c.u.now(), 'downloading');
+  c.autoUpdater.emit('update-downloaded');
+  assert.equal(c.installs(), 1);
+  c.autoUpdater.emit('update-downloaded');
+  assert.equal(c.installs(), 1);
 });

@@ -54,6 +54,112 @@ keep_setting() {
   printf '%s\n' "${val:-$def}"
 }
 
+# backup_time FILE: the time of the daily backup as HH:MM, from BACKUP_TIME in FILE (backup.env, read here, never run):
+# quoted or not and with or without the leading zero, as taskdesk-backup's shell reads it. Without it: 03:15. A value
+# that is no time of day (24:00, 7.30) keeps 03:15 and says so on stderr: systemd refuses it, the timer has no next run.
+backup_time() {
+  local t=""
+  [ -r "$1" ] && t="$(sed -n 's/^BACKUP_TIME=//p' "$1" | tail -1 | tr -d "'\"")"
+  if [[ $t =~ ^([01]?[0-9]|2[0-3]):([0-5][0-9])$ ]]; then
+    printf '%02d:%s\n' "$((10#${BASH_REMATCH[1]}))" "${BASH_REMATCH[2]}"
+    return
+  fi
+  [ -z "$t" ] || warn "BACKUP_TIME=$t in $1 is not a time of day (00:00 to 23:59): the backup runs at 03:15" >&2
+  echo 03:15
+}
+
+# is_public_v4 IP: 0 when IP is a valid IPv4 address outside private, loopback, link-local, CGNAT and multicast ranges.
+is_public_v4() {
+  local ip="${1:-}" a b c d
+  ip="$(printf '%s' "$ip" | tr -d '\r\n')"
+  [[ $ip =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+  a="${BASH_REMATCH[1]}" b="${BASH_REMATCH[2]}" c="${BASH_REMATCH[3]}" d="${BASH_REMATCH[4]}"
+  if [ "$a" -gt 255 ] || [ "$b" -gt 255 ] || [ "$c" -gt 255 ] || [ "$d" -gt 255 ]; then return 1; fi
+  if [ "$ip" != "$((10#$a)).$((10#$b)).$((10#$c)).$((10#$d))" ]; then return 1; fi
+  a=$((10#$a))
+  b=$((10#$b))
+  if [ "$a" -eq 0 ] || [ "$a" -eq 10 ] || [ "$a" -eq 127 ] || [ "$a" -ge 224 ]; then return 1; fi
+  if [ "$a" -eq 169 ] && [ "$b" -eq 254 ]; then return 1; fi
+  if [ "$a" -eq 192 ] && [ "$b" -eq 168 ]; then return 1; fi
+  if [ "$a" -eq 172 ] && [ "$b" -ge 16 ] && [ "$b" -le 31 ]; then return 1; fi
+  if [ "$a" -eq 100 ] && [ "$b" -ge 64 ] && [ "$b" -le 127 ]; then return 1; fi
+  return 0
+}
+
+# route_src_v4: prints the IPv4 source address the kernel uses toward 1.1.1.1.
+route_src_v4() {
+  ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1
+}
+
+# _imds_public_v4 HEADER URL: fetches a plain-text IP from cloud metadata. Returns 0 + IP on valid public IPv4, 1 on
+# HTTP error or non-public payload (try next vendor), or 2 on TCP/timeout error (metadata endpoint unreachable).
+_imds_public_v4() {
+  local header="$1" url="$2" ip="" rc=0
+  ip="$(curl -fsS --connect-timeout 1 --max-time 2 -H "$header" "$url" 2>/dev/null)" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    if is_public_v4 "$ip"; then
+      printf '%s\n' "$(printf '%s' "$ip" | tr -d '\r\n')"
+      return 0
+    fi
+    return 1
+  fi
+  [ "$rc" -eq 22 ] && return 1
+  return 2
+}
+
+# metadata_public_v4 [BASE_URL]: asks cloud instance metadata (AWS IMDSv2, Google Cloud, Azure) for a 1:1 NAT public
+# IPv4 using short timeouts. Stops immediately on TCP/timeout failures so non-cloud hosts do not wait across probes.
+metadata_public_v4() {
+  local base="${1:-http://169.254.169.254}" token="" rc=0
+  have curl || return 1
+
+  # AWS EC2 (IMDSv2): request a short-lived session token first, then read public-ipv4.
+  token="$(curl -fsS --connect-timeout 1 --max-time 2 -X PUT \
+    -H "X-aws-ec2-metadata-token-ttl-seconds: 60" \
+    "$base/latest/api/token" 2>/dev/null)" || rc=$?
+  if [ "$rc" -eq 0 ] && [ -n "$token" ]; then
+    rc=0
+    _imds_public_v4 "X-aws-ec2-metadata-token: $token" "$base/latest/meta-data/public-ipv4" || rc=$?
+    [ "$rc" -eq 0 ] && return 0
+    [ "$rc" -eq 2 ] && return 1
+  elif [ "$rc" -ne 0 ] && [ "$rc" -ne 22 ]; then
+    return 1
+  fi
+
+  # Google Cloud Compute Engine
+  rc=0
+  _imds_public_v4 "Metadata-Flavor: Google" \
+    "$base/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip" || rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  [ "$rc" -eq 2 ] && return 1
+
+  # Microsoft Azure
+  _imds_public_v4 "Metadata: true" \
+    "$base/metadata/instance/network/interface/0/ipv4/ipAddress/0/publicIpAddress?api-version=2021-02-01&format=text" \
+    && return 0
+  return 1
+}
+
+# mesh_addresses [IMDS_BASE]: prints "<public_ip>|<bind_ip>". A public route source uses that address for both; a
+# private route source whose cloud metadata yields a public IPv4 (1:1 NAT) binds 0.0.0.0 because the public IP is not
+# on a local interface; otherwise prints "|0.0.0.0" and returns 1.
+mesh_addresses() {
+  local base="${1:-http://169.254.169.254}" src="" ip=""
+  src="$(route_src_v4 || true)"
+  if is_public_v4 "$src"; then
+    printf '%s|%s\n' "$src" "$src"
+    return 0
+  fi
+  if [ -n "$src" ] || [ "$base" != "http://169.254.169.254" ]; then
+    if ip="$(metadata_public_v4 "$base")"; then
+      printf '%s|%s\n' "$ip" "0.0.0.0"
+      return 0
+    fi
+  fi
+  printf '|%s\n' "0.0.0.0"
+  return 1
+}
+
 # le_lines < JOURNAL: Headscale's ACME lines, without the noise of TLS handshakes that carry no answer of Let's
 # Encrypt ("http: TLS handshake error from …: acme/autocert: missing certificate", EOF): mesh.sh's own check of the
 # certificate makes one every few seconds, so they filled the newest lines and hid Let's Encrypt's own error (#1198).
@@ -107,13 +213,13 @@ le_retry_after() {
 # fw_fix: how to open the ports in the firewall in front of this server, for its provider: the same words the setup
 # page shows (electron/setupclaim.cjs PROVIDERS, through setup-report.mjs fix; TASKDESK_PROVIDER picks one).
 fw_fix() {
-  local fix="" def="Open 443/tcp, 3478/udp and 41642/udp in the firewall in front of the server (the cloud provider's firewall, security group or cloud firewall), from anywhere."
+  local fix="" def="Open 443/tcp, 8444/tcp, 3478/udp and 41642/udp in the firewall in front of the server (the cloud provider's firewall, security group or cloud firewall), from anywhere."
   if [ -f "$SETUP_REPORT" ] && have node; then fix="$(timeout 10 node "$SETUP_REPORT" fix 2>/dev/null || true)"; fi
   printf '%s\n' "${fix:-$def}"
 }
 
-# le_problem HOST IP LOG: the message for the person. A limit of Let's Encrypt is named as one; a connection error or
-# too many failed tries say plainly that 443/tcp is blocked from outside; when the log names no clear reason the
+# le_problem HOST IP LOG: the message for the person. A limit of Let's Encrypt is named as one; a connection error
+# points to a blocked port. A failed-authorization limit reports the pause; when the log names no clear reason the
 # blocked port is still the first thing to check (a firewall in front of the server leaves no connection error in
 # Headscale's log, #1198). Every 443/tcp message ends in how to open it at this server's provider (fw_fix).
 le_problem() {
@@ -128,7 +234,7 @@ le_problem() {
       printf '%s\n' "A rate limit of Let's Encrypt stops the certificate for $host. Install again with another name, e.g. TASKDESK_MESH_HOST=$other, or wait${when:+ until $when}." ;;
     failedauth)
       fix="$(fw_fix)"
-      printf '%s\n' "$blocked Let's Encrypt could not reach it for a certificate for $host and paused new tries after 5 failed ones in an hour. $fix Headscale tries again by itself${when:+ after $when}." ;;
+      printf '%s\n' "Let's Encrypt paused certificate requests for $host after 5 failed authorization attempts in an hour. Headscale tries again by itself${when:+ after $when}. If the provider firewall still blocks 443/tcp, check its rules: $fix" ;;
     connection)
       fix="$(fw_fix)"
       printf '%s\n' "$blocked Let's Encrypt could not reach it for a certificate for $host. $fix Headscale tries again by itself." ;;

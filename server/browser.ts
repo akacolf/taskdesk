@@ -9,6 +9,7 @@
 // Optional: the Mac's Taskdesk Chrome profile, when the person shares it over an SSH reverse tunnel to a Unix socket
 // (macbrowser.ts starts it on the Mac). Agents reach it as `browser_mac` through the same loopback endpoint.
 // Nothing here logs typed text, pasted keys, cookie values or storage values.
+import { hide, suggestFor } from './browserhistory.ts';
 import { macFocusFilter } from './macfocus.ts';
 import { attachBridgeClient, bridgeFill, bridgeTaskSig, bridgeTaskTab, chromeBridgeOnline, onChromeBridgeChange, verifyBridgeTaskSig } from './chromebridge.ts';
 import crypto from 'node:crypto';
@@ -748,8 +749,8 @@ export const PICK_JS = `(() => {
   if (window.__tdPick) return;
   const box = document.createElement('div');
   const tag = document.createElement('div');
-  Object.assign(box.style, { position: 'fixed', pointerEvents: 'none', zIndex: '2147483647', border: '2px solid #e5484d', background: 'rgba(229,72,77,0.10)', borderRadius: '2px', display: 'none', boxSizing: 'border-box' });
-  Object.assign(tag.style, { position: 'absolute', left: '-2px', top: '-22px', font: '11px/18px -apple-system, system-ui, sans-serif', background: '#e5484d', color: '#fff', padding: '0 6px', borderRadius: '3px', whiteSpace: 'nowrap' });
+  Object.assign(box.style, { position: 'fixed', pointerEvents: 'none', zIndex: '2147483647', border: '2px solid #2f6feb', background: 'rgba(47,111,235,0.10)', borderRadius: '3px', display: 'none', boxSizing: 'border-box' });
+  Object.assign(tag.style, { position: 'absolute', left: '-2px', top: '-26px', font: '600 11px/18px -apple-system, system-ui, sans-serif', background: '#2f6feb', color: '#fff', padding: '2px 7px', borderRadius: '6px', whiteSpace: 'nowrap', boxShadow: '0 1px 4px rgba(0,0,0,.25)' });
   box.appendChild(tag);
   const at = (x, y) => { box.style.display = 'none'; const e = document.elementFromPoint(x, y); return e && e !== document.documentElement ? e : null; };
   const name = (e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + [...e.classList].slice(0, 2).map((c) => '.' + c).join('');
@@ -775,7 +776,7 @@ export const PICK_JS = `(() => {
       const r = e.getBoundingClientRect();
       Object.assign(box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
       tag.textContent = name(e) + '  ' + Math.round(r.width) + '×' + Math.round(r.height);
-      tag.style.top = r.top < 24 ? '100%' : '-22px';
+      tag.style.top = r.top < 28 ? 'calc(100% + 4px)' : '-26px';
     },
     hide() { box.style.display = 'none'; },
     info(x, y) {
@@ -1193,6 +1194,8 @@ export class LiveView {
     this.uaMobile = null;
     this.metricsKey = '';
     this.inputK = null;
+    this.touchActive = false;
+    this.touchK = null;
     // A tab opened by a link can wait for a debugger (an agent's auto-attach) and then answers nothing: let it run.
     await this.cdp.call('Runtime.runIfWaitingForDebugger', {}, sessionId, 2_000).catch(() => {});
     await this.cdp.call('Page.enable', {}, sessionId, 5_000).catch(() => {});
@@ -1216,8 +1219,8 @@ export class LiveView {
     const f = this.fitOf();
     let w = 0, h = 0;
     if (f) {
-      w = f.w * f.dpr;
-      h = f.h * f.dpr;
+      w = f.w;
+      h = f.h;
     } else {
       const r = await this.cdp.call<{ result?: { value?: [number, number] } }>('Runtime.evaluate', { expression: '[innerWidth * devicePixelRatio, innerHeight * devicePixelRatio]', returnByValue: true }, s, INPUT_MS).catch(() => null);
       [w, h] = r?.result?.value ?? [1280, 800];
@@ -1272,8 +1275,11 @@ export class LiveView {
     // A phone's layout is a touch screen too: pages offer their touch controls (swipe, drag) to its touches.
     await this.cdp.call('Emulation.setTouchEmulationEnabled', { enabled: !!f?.mobile, maxTouchPoints: 5 }, s).catch(() => {});
     if (this.video.active) setTimeout(() => void this.updateVideo(), 300);
-    const metrics = f ? `${f.w}x${f.h}@${f.dpr}${f.mobile ? 'm' : ''}` : '';
-    if (f) await this.cdp.call('Emulation.setDeviceMetricsOverride', { width: f.w, height: f.h, deviceScaleFactor: f.dpr, mobile: f.mobile }, s).catch(() => {});
+    const metrics = f ? `${f.w}x${f.h}${f.mobile ? 'm' : ''}` : '';
+    // Keep Chrome's deviceScaleFactor at 1: overriding DPR > 1 on a DPR-1 display causes Chromium to clip
+    // cross-origin OOPIFs (e.g. reCAPTCHA, Stripe Elements) to 1/dpr width & height in screencasts and screenshots.
+    // Sharp Retina stills are still captured via Page.captureScreenshot's clip.scale in sendStill().
+    if (f) await this.cdp.call('Emulation.setDeviceMetricsOverride', { width: f.w, height: f.h, deviceScaleFactor: 1, mobile: f.mobile }, s).catch(() => {});
     else await this.cdp.call('Emulation.clearDeviceMetricsOverride', {}, s).catch(() => {});
     // A new pixel ratio stops Chrome's screencast frames: start it again at the new size.
     if (metrics !== this.metricsKey) {
@@ -1450,10 +1456,10 @@ export class LiveView {
     if (!this.cdp || !s || !base || !this.viewers.size || gen !== this.stillGen || this.stillBusy) return;
     // Everyone watches the video (already sharp): no capture, its repaint would show as a jolt in the video.
     if ([...this.viewers].every((v) => v.videoOn)) return;
-    // Someone is tapping or typing: a screenshot now can leave Chrome's input scaled (see inputK); wait until calm.
+    // Someone is tapping, dragging or typing: a screenshot now can leave Chrome's input scaled (see inputK); wait until calm.
     const calm = Date.now() - this.lastInputAt;
-    if (calm < STILL_AFTER_MS) {
-      setTimeout(() => void this.sendStill(gen).catch(() => {}), STILL_AFTER_MS - calm + 50).unref();
+    if (this.touchActive || calm < STILL_AFTER_MS) {
+      setTimeout(() => void this.sendStill(gen).catch(() => {}), this.touchActive ? STILL_AFTER_MS : STILL_AFTER_MS - calm + 50).unref();
       return;
     }
     const want = this.stillMax();
@@ -1466,9 +1472,8 @@ export class LiveView {
     try {
       const m = await this.cdp.call<{ cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number } }>('Page.getLayoutMetrics', {}, s, INPUT_MS);
       const vv = m.cssVisualViewport;
-      const dpr = this.fitOf()?.dpr ?? 1;
-      // The capture renders css × scale × device pixel ratio pixels.
-      const scale = Math.min(4, want / (Math.max(vv.clientWidth, vv.clientHeight) * dpr));
+      // Emulation.setDeviceMetricsOverride keeps DPR at 1 (see applyFit), so clip.scale renders directly at want pixels.
+      const scale = Math.min(4, want / Math.max(vv.clientWidth, vv.clientHeight));
       if (!(scale > 0) || gen !== this.stillGen || this.session !== s) return;
       const shot = await this.cdp.call<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: STILL_QUALITY, clip: { x: vv.pageX, y: vv.pageY, width: vv.clientWidth, height: vv.clientHeight, scale } }, s, 6_000);
       // Something moved meanwhile (a frame that is not the capture's own repaint): this picture is already old.
@@ -1541,6 +1546,10 @@ export class LiveView {
    * divides input by the pixel ratio (taps landed at a third of the spot); measured once per layout, then undone.
    */
   private inputK: number | null = null;
+  /** True while a touch gesture is active (between touchStart and touchEnd/touchCancel). */
+  private touchActive = false;
+  /** The input factor measured at touchStart, reused by every touchMove of that gesture so moves never probe mid-drag. */
+  private touchK: number | null = null;
   /** When the last tap, key or scroll came in (no sharp screenshot right then). */
   private lastInputAt = 0;
   /** The sharp capture in flight (sendStill); pointer input waits for it. */
@@ -1721,6 +1730,20 @@ export class LiveView {
         }
         return;
       }
+      // The address bar: suggestions from the profile's history (answered at once, never behind clicks), and a page
+      // removed from them (Shift+Delete).
+      if (m?.t === 'suggest') {
+        const id = m.id;
+        void suggestFor(DATA_DIR, this.profile, path.join(BROWSER_DIR, 'profiles', this.profile), String(m.q ?? '')).then(
+          (list) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: 'suggest', id, list })),
+          () => {},
+        );
+        return;
+      }
+      if (m?.t === 'forget') {
+        hide(DATA_DIR, this.profile, m.url);
+        return;
+      }
       if (m?.t === 'size' && m.ack === true) v.acks = true;
       // Pointer moves come many per second (a phone reports up to 120): while one is handled, only the newest waits
       // and goes next, so no backlog builds up behind a slow page and the finger's last position is never lost (it
@@ -1823,6 +1846,8 @@ export class LiveView {
       }
       this.casting = false;
       this.lastFrame = null;
+      this.touchActive = false;
+      this.touchK = null;
     } else if (hadFit) {
       await this.applyFit();
     }
@@ -1959,8 +1984,24 @@ export class LiveView {
     if ((m?.t === 'touch' && m.type === 'touchStart') || (m?.t === 'mouse' && m.type === 'mousePressed') || m?.t === 'contextmenu') this.inputK = null;
     const css = (x: unknown) => num(x) * k0;
     // Positions also undo Chrome's input factor (see inputK); measured at the message's point.
+    // Never probe during touchMove: touchFactor dispatches touchStart+touchCancel, which would abort an active drag
+    // if a concurrent screenshot cleared inputK between touchStart and touchMove.
     const firstPoint = m?.t === 'touch' && Array.isArray(m.points) && m.points[0] ? m.points[0] : m;
-    const k = s && ['mouse', 'touch', 'wheel', 'contextmenu'].includes(m?.t) && (m.t !== 'touch' || m.type === 'touchStart' || m.type === 'touchMove') ? await this.inputFactor(s, css(firstPoint?.x), css(firstPoint?.y), m.t === 'touch') : 1;
+    const k =
+      m?.t === 'touch' && m.type === 'touchMove'
+        ? (this.touchK ?? this.inputK ?? 1)
+        : s && ['mouse', 'touch', 'wheel', 'contextmenu'].includes(m?.t) && (m.t !== 'touch' || m.type === 'touchStart')
+          ? await this.inputFactor(s, css(firstPoint?.x), css(firstPoint?.y), m.t === 'touch')
+          : 1;
+    if (m?.t === 'touch') {
+      if (m.type === 'touchStart' && Array.isArray(m.points) && m.points.length > 0) {
+        this.touchActive = true;
+        this.touchK = k;
+      } else if (m.type === 'touchEnd' || m.type === 'touchCancel') {
+        this.touchActive = false;
+        this.touchK = null;
+      }
+    }
     const pos = (x: unknown) => css(x) / k;
     switch (m?.t) {
       case 'pin': {
@@ -2066,6 +2107,12 @@ export class LiveView {
       case 'reload':
         if (!s) return;
         return this.cdp.call('Page.reload', {}, s);
+      case 'shot': {
+        // The screenshot button: what is in view now, as a PNG (the stream's frames are JPEGs, smaller and blurred).
+        if (!s) return v.ws.send(JSON.stringify({ t: 'shot', data: null }));
+        const shot = await this.cdp.call<{ data: string }>('Page.captureScreenshot', { format: 'png' }, s, 8_000).catch(() => null);
+        return v.ws.send(JSON.stringify({ t: 'shot', data: shot?.data ?? null }));
+      }
       case 'pick': {
         // The element picker: an outline at the point (hover), off, or the element's facts and picture (click).
         if (!s) return;

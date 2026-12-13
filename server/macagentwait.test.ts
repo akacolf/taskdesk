@@ -3,6 +3,7 @@
 // without a restart of the service.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { until } from './testuntil.ts';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -18,20 +19,18 @@ delete process.env.TASKDESK_MAC_CHANNEL;
 
 const agent = await import('./macagent.ts');
 
-const until = async (fn: () => boolean, what: string, ms = 5_000) => {
-  const end = Date.now() + ms;
-  while (!fn()) {
-    if (Date.now() > end) throw new Error(`timed out: ${what}`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
-};
-
 // A server end that only counts the channel's connection attempts.
 const sock = path.join(dir, 'serve.sock');
 let upgrades = 0;
+let rejectNextUpgrade = false;
 const server = http.createServer((_q, r) => r.end());
 server.on('upgrade', (_req, socket) => {
   upgrades++;
+  if (rejectNextUpgrade) {
+    rejectNextUpgrade = false;
+    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    return;
+  }
   socket.destroy();
 });
 await new Promise<void>((r) => server.listen(sock, r));
@@ -54,7 +53,7 @@ test('a service that started without a server connects once the app saved one, w
 
   // The app saves (joins) a server.
   process.env.TASKDESK_MAC_CHANNEL_URL = `ws+unix://${sock}:`;
-  await until(() => upgrades > 0, 'the channel connects to the new server');
+  await until('the channel connects to the new server', () => upgrades > 0);
   assert.equal(agent.macAgentStatus().server, `ws+unix://${sock}:`);
 });
 
@@ -82,4 +81,18 @@ test('the channel switched off on purpose does not keep looking', async () => {
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(upgrades, before);
   agent.stopMacAgent();
+});
+
+test('an HTTP rejection during the handshake ends the attempt and retries', async () => {
+  const before = upgrades;
+  rejectNextUpgrade = true;
+  try {
+    agent.startMacAgent();
+    await until('the rejected handshake goes offline', () => agent.macAgentStatus().state === 'offline');
+    assert.equal(agent.macAgentStatus().error, 'The server refused the channel (HTTP 403).');
+    await until('the channel retries after the rejection', () => upgrades >= before + 2);
+  } finally {
+    rejectNextUpgrade = false;
+    agent.stopMacAgent();
+  }
 });

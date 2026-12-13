@@ -4,6 +4,7 @@
 // and sessions. Messages are routed by session id; ids are renumbered so clients never see each other's answers.
 // Agents can be paused (their messages wait until resume) and their activity per tab is tracked for the live view's
 // "agent is using this tab" bar. Message contents are never logged (typed text and pasted keys pass through here).
+import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
 
 export type Raw = { id?: number; method?: string; params?: any; result?: any; error?: { code: number; message: string }; sessionId?: string };
@@ -17,8 +18,9 @@ export class PipeTransport extends EventEmitter {
   constructor(out: NodeJS.WritableStream, inp: NodeJS.ReadableStream) {
     super();
     this.out = out;
-    inp.on('data', (d: Buffer) => {
-      this.buf += d.toString('utf8');
+    inp.setEncoding('utf8');
+    inp.on('data', (d: string) => {
+      this.buf += d;
       let i: number;
       while ((i = this.buf.indexOf('\0')) >= 0) {
         const s = this.buf.slice(0, i);
@@ -47,8 +49,11 @@ export class SocketTransport extends EventEmitter {
   constructor(sock: import('node:net').Socket, rest: Buffer = Buffer.alloc(0)) {
     super();
     this.sock = sock;
-    const onData = (d: Buffer) => {
-      this.buf += d.toString('utf8');
+    const decoder = new StringDecoder('utf8');
+    // Seed the decoder before the socket can deliver more data. Emit complete frames only
+    // after the caller has had a chance to subscribe.
+    this.buf = decoder.write(rest);
+    const flush = () => {
       let i: number;
       while ((i = this.buf.indexOf('\0')) >= 0) {
         const s = this.buf.slice(0, i);
@@ -56,7 +61,10 @@ export class SocketTransport extends EventEmitter {
         if (s) this.emit('message', s);
       }
     };
-    sock.on('data', onData);
+    sock.on('data', (d: Buffer) => {
+      this.buf += decoder.write(d);
+      flush();
+    });
     let closed = false;
     const close = () => {
       if (closed) return;
@@ -65,7 +73,7 @@ export class SocketTransport extends EventEmitter {
     };
     sock.on('close', close);
     sock.on('error', close);
-    if (rest.length) queueMicrotask(() => onData(rest));
+    if (rest.length) queueMicrotask(flush);
   }
   send(s: string) {
     if (this.sock.destroyed || this.sock.writableEnded) return;
@@ -86,6 +94,8 @@ export const RESUME_MS = 3_000;
 export const THAW_MS = 5_000;
 /** Each call of a redraw (a tab shown after a thaw in the background) waits at most this long. */
 export const REDRAW_STEP_MS = 3_000;
+/** Brief pause between tab switches in redraw() so Chromium's renderer processes WasShown → WasHidden → WasShown instead of coalescing back-to-back activations under load. */
+export const REDRAW_PAUSE_MS = 50;
 /**
  * Calls Chrome answers at once on a frozen page (each tested on one): what an agent's client (chrome-devtools-mcp,
  * Puppeteer) and Taskdesk's watchers send to every tab when they attach. They neither thaw a tab nor count as its use,
@@ -286,6 +296,8 @@ export class CdpMux extends EventEmitter {
   /** Tabs thawed in the background and not shown since (redraw): the first time a client brings one to the front, the
    *  mux shows another tab and it again first, so it draws. */
   private readonly thawedHidden = new Set<string>();
+  /** Pause between tab activations inside redraw() so Chromium's compositor processes each visibility change. */
+  redrawPauseMs = REDRAW_PAUSE_MS;
   /** targetId → when a client (not the freezer) last sent something for this tab. */
   readonly lastUse = new Map<string, number>();
   /** targetId → calls of clients on this tab that Chrome has not answered yet (a tab mid-call is never frozen). */
@@ -448,17 +460,22 @@ export class CdpMux extends EventEmitter {
     const r = await call('Target.getTargets', {});
     const pages = ((r.result?.targetInfos ?? []) as { targetId: string; type: string }[]).filter((t) => t.type === 'page' && t.targetId !== targetId);
     if (!pages.length) return;
+    // Prefer a non-frozen tab in the same window so redraw never activates another frozen tab.
+    const candidates = [...pages.filter((p) => !this.frozen.has(p.targetId)), ...pages.filter((p) => this.frozen.has(p.targetId))];
     const win = async (t: string) => ((await call('Browser.getWindowForTarget', { targetId: t })).result?.windowId as number | undefined) ?? -1;
     const mine = await win(targetId);
-    let other = pages[0].targetId;
-    for (const p of pages) {
+    let other = candidates[0].targetId;
+    for (const p of candidates) {
       if ((await win(p.targetId)) === mine) {
         other = p.targetId;
         break;
       }
     }
+    const pause = () => (this.redrawPauseMs > 0 ? new Promise<void>((r) => setTimeout(r, this.redrawPauseMs).unref()) : Promise.resolve());
     await call('Target.activateTarget', { targetId });
+    await pause();
     await call('Target.activateTarget', { targetId: other });
+    await pause();
   }
 
   /** Agents active on a target within ACTIVE_MS (or on any target when targetId is empty). */

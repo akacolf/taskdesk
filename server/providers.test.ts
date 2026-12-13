@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultKeyName, inferProvider, nearAddress, needsKey, parseCodexRateLimits, parseOpenRouterUsage, withCustomKey, type Provider } from './providers.ts';
+import { accountOf, cannotRunText, catalogExisting, claudeCannotRun, defaultKeyName, inferProvider, refusedModel, nearAddress, needsKey, parseCodexRateLimits, parseOpenRouterUsage, withCustomKey, type Provider } from './providers.ts';
 
 const claude: Provider = { id: 'claude', kind: 'claude', name: 'Claude', models: ['opus', 'sonnet'] };
 const openrouter: Provider = { id: 'openrouter', kind: 'openrouter', name: 'OpenRouter', models: ['moonshotai/kimi-k3.1-pro', 'shared/model'] };
@@ -28,11 +28,14 @@ test('a model offered by several providers keeps the default provider', () => {
   assert.equal(inferProvider('shared/model', 'claude', providers), 'claude');
 });
 
-test('Antigravity runs only here, like Codex, and keeps an empty "default model" entry', async () => {
-  const { elsewhereProblem, KINDS, engineOf } = await import('./providers.ts');
+test('Antigravity runs on other places only when moved there (not Codex), and keeps an empty "default model" entry', async () => {
+  const { elsewhereProblem, runsElsewhere, KINDS, engineOf } = await import('./providers.ts');
   const agy: Provider = { id: 'antigravity', kind: 'antigravity', name: 'Google Antigravity', models: [''] };
+  const codex: Provider = { id: 'codex', kind: 'codex', name: 'OpenAI Codex', models: [''] };
   assert.equal(engineOf(agy), 'antigravity');
-  assert.match(elsewhereProblem(agy, 'Build box', 'This Mac') ?? '', /runs only on This Mac/);
+  assert.equal(elsewhereProblem(agy, 'Build box', 'This Mac', true), null);
+  assert.equal(runsElsewhere(agy), false);
+  assert.match(elsewhereProblem(codex, 'Build box', 'This Mac', true) ?? '', /runs only on This Mac/);
   assert.deepEqual(KINDS.antigravity.models, ['']);
   assert.equal(KINDS.antigravity.keyOptional, true);
 });
@@ -126,27 +129,82 @@ test('custom endpoints at read time: a key name unless nearby or "No key", /v1 t
   assert.equal(needsKey(openrouter), true);
 });
 
-test('keyHelperCommand: the key store each platform has, quoted for the shell Claude Code runs it in', async () => {
+test('keyHelperCommand: the kit reads the key from the vaults on every platform, quoted for the shell Claude Code runs it in', async () => {
   const { keyHelperCommand } = await import('./providers.ts');
-  const base = { key: 'OPENROUTER_API_KEY', pid: 4242 };
-  // Server (no Keychain capability): the service's own environment.
+  const base = { key: 'OPENROUTER_API_KEY' };
+  // Mac and Linux: sh quoting (a path with a quote stays one word).
   assert.equal(
-    keyHelperCommand({ ...base, platform: 'linux', keychain: false, node: '/usr/bin/node', kit: '/opt/kit/bin/taskdesk' }),
-    "tr '\\0' '\\n' < /proc/4242/environ | sed -n 's/^TASKDESK_SECRET_OPENROUTER_API_KEY=//p'",
+    keyHelperCommand({ ...base, platform: 'darwin', node: '/opt/homebrew/bin/node', kit: '/Users/a/.taskdesk/app/kit/bin/taskdesk' }),
+    "'/opt/homebrew/bin/node' '/Users/a/.taskdesk/app/kit/bin/taskdesk' secret get OPENROUTER_API_KEY",
   );
-  // Mac: the Keychain.
   assert.equal(
-    keyHelperCommand({ ...base, platform: 'darwin', keychain: true, node: '/opt/homebrew/bin/node', kit: '/Users/a/.taskdesk/app/kit/bin/taskdesk' }),
-    '/usr/bin/security find-generic-password -s taskdesk -a OPENROUTER_API_KEY -w',
-  );
-  // Linux computer: the kit's key store, sh quoting (a path with a quote stays one word).
-  assert.equal(
-    keyHelperCommand({ ...base, platform: 'linux', keychain: true, node: '/usr/bin/node', kit: "/home/o'brien/.taskdesk/app/kit/bin/taskdesk" }),
+    keyHelperCommand({ ...base, platform: 'linux', node: '/usr/bin/node', kit: "/home/o'brien/.taskdesk/app/kit/bin/taskdesk" }),
     "'/usr/bin/node' '/home/o'\\''brien/.taskdesk/app/kit/bin/taskdesk' secret get OPENROUTER_API_KEY",
   );
-  // Windows: the kit's key store, cmd.exe quoting (single quotes mean nothing there; paths often hold spaces).
-  const win = keyHelperCommand({ ...base, platform: 'win32', keychain: true, node: 'C:\\Program Files\\nodejs\\node.exe', kit: 'C:\\Users\\Ann Lee\\.taskdesk\\app\\kit\\bin\\taskdesk' });
+  // Windows: cmd.exe quoting (single quotes mean nothing there; paths often hold spaces).
+  const win = keyHelperCommand({ ...base, platform: 'win32', node: 'C:\\Program Files\\nodejs\\node.exe', kit: 'C:\\Users\\Ann Lee\\.taskdesk\\app\\kit\\bin\\taskdesk' });
   assert.equal(win, '"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Ann Lee\\.taskdesk\\app\\kit\\bin\\taskdesk" secret get OPENROUTER_API_KEY');
   assert.doesNotMatch(win, /'/);
-  assert.throws(() => keyHelperCommand({ ...base, key: 'bad; rm -rf /', platform: 'linux', keychain: true, node: 'n', kit: 'k' }));
+  assert.throws(() => keyHelperCommand({ ...base, key: 'bad; rm -rf /', platform: 'linux', node: 'n', kit: 'k' }));
+});
+
+test('accountOf: every Codex or Antigravity provider but the first is an account of its own', () => {
+  assert.equal(accountOf({ id: 'codex', kind: 'codex' }), undefined);
+  assert.equal(accountOf({ id: 'codex-2', kind: 'codex' }), 'codex-2');
+  assert.equal(accountOf({ id: 'antigravity', kind: 'antigravity' }), undefined);
+  assert.equal(accountOf({ id: 'antigravity-3', kind: 'antigravity' }), 'antigravity-3');
+  assert.equal(accountOf({ id: 'openrouter-2', kind: 'openrouter' }), undefined);
+  assert.equal(accountOf({ id: 'kiro-2', kind: 'acp' }), undefined);
+  assert.equal(accountOf({ id: 'codex-fb', kind: 'codex' }), undefined, 'an id the add call does not make keeps the own sign-in');
+});
+
+test('a model the Claude login cannot run: other providers\' ids, never Claude\'s own names (#1600)', () => {
+  const withGemma = [...providers, { ...local, id: 'ollama-2', models: ['gemma4:e4b', 'qwen-coder'] }];
+  for (const m of ['gemma4:e4b', 'moonshotai/kimi-k3.1-pro', 'qwen-coder']) assert.equal(claudeCannotRun(m, withGemma), true, m);
+  for (const m of [undefined, '', '  ', 'opus', 'sonnet', 'claude-opus-5-5', 'claude-fable-5-2[1m]', 'us.anthropic.claude-sonnet-5-5', 'opus[1m]', 'some-new-name'])
+    assert.equal(claudeCannotRun(m, withGemma), false, String(m));
+});
+
+test('the model Claude Code refused, from either form of its error (#1600)', () => {
+  // Older Claude Code exits with this on stderr (the bug report); the SDK puts the stderr tail into its error.
+  assert.equal(refusedModel('Claude Code process exited with code 1. stderr: [claude-code:unrecognized_model] {"model":"gemma4:e4b","query_source":"sdk"}'), 'gemma4:e4b');
+  assert.equal(refusedModel('Claude Code process exited with code 1. stderr: [claude-code:unrecognized_model] {"query_source":"sdk"}'), '');
+  // Newer Claude Code ends the turn with this result (checked against a fake API that answers 404 for the model).
+  assert.equal(refusedModel("Claude Code returned an error result: There's an issue with the selected model (gemma4:e4b). It may not exist or you may not have access to it."), 'gemma4:e4b');
+  assert.equal(refusedModel("There's an issue with the selected model (llama3.2:3b). It may not exist or you may not have access to it."), 'llama3.2:3b');
+  for (const e of [null, undefined, '', 'Claude Code process exited with code 1', 'API Error: 529 overloaded', 'The agent wrote about the selected model in a file.'])
+    assert.equal(refusedModel(e), null, String(e));
+});
+
+test('plain words for a model Claude Code cannot run: which model, why, where to pick another (#1600)', () => {
+  const ollama: Provider = { id: 'ollama-2', kind: 'ollama', name: 'Ollama', models: ['gemma4:e4b'] };
+  assert.equal(
+    cannotRunText('gemma4:e4b', claude, [claude, ollama]),
+    'Claude Code cannot run the model gemma4:e4b on Claude: it runs Claude models only. Pick a Claude model, or the same model on Ollama: ⌘⇧M (⌘K → Model…).',
+  );
+  assert.equal(
+    cannotRunText('gemma4:e4b', claude, [claude]),
+    'Claude Code cannot run the model gemma4:e4b on Claude: it runs Claude models only. Pick a Claude model: ⌘⇧M (⌘K → Model…). A local model needs Ollama or LM Studio first (⇧A).',
+  );
+  assert.equal(
+    cannotRunText('gemma4:e4b', ollama, [claude, ollama]),
+    'Claude Code cannot run the model gemma4:e4b: Ollama does not have it. Download it (ollama pull gemma4:e4b) or pick another model: ⌘⇧M (⌘K → Model…).',
+  );
+  assert.equal(
+    cannotRunText('my-model', { id: 'lms', kind: 'lmstudio', name: 'LM Studio', models: [] }),
+    'Claude Code cannot run the model my-model: LM Studio does not know it. Pick another model: ⌘⇧M (⌘K → Model…).',
+  );
+});
+
+test('catalogExisting returns only lightweight provider summaries without endpoints or key names', () => {
+  const list: Provider[] = [
+    claude,
+    { id: 'gw', kind: 'anthropic', name: 'Gateway', baseUrl: 'https://gw.example.com', key: 'CUSTOM_GW_KEY', models: ['m1'], loop: true },
+    { id: 'kiro', kind: 'acp', agent: 'kiro', name: 'Kiro', key: 'AGENT_KIRO_KEY', models: [''] },
+  ];
+  assert.deepEqual(catalogExisting(list), [
+    { id: 'claude', kind: 'claude', name: 'Claude' },
+    { id: 'gw', kind: 'anthropic', name: 'Gateway' },
+    { id: 'kiro', kind: 'acp', name: 'Kiro', agent: 'kiro' },
+  ]);
 });

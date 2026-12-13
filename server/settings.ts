@@ -5,6 +5,9 @@
 // copies the old one to the admin's). Which person's file getSettings() reads comes from the scope a request or a turn
 // runs in (asPerson); outside any person's scope it is the server's own settings.json. The name is the person's name
 // from people.json.
+import { sidebarOf } from '../web/sidesort.ts';
+import type { Sidebar } from '../web/api.ts';
+import { doneWindowOf, type DoneWindow } from '../web/issues.ts';
 import { featuresOf, type FeatureSettings } from '../web/features.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
@@ -18,6 +21,7 @@ import { fallbackOf, type FallbackSettings } from './fallback.ts';
 import { botsOn } from './bots.ts';
 import { careReportsOf, type CareReports } from './care.ts';
 import { loadTour, tourDeveloper } from './onboarding.ts';
+import { setAside } from './setaside.ts';
 
 /** A folder (and everything below it) and the connectors (MCP servers) its sessions get. */
 export type McpRule = { folder: string; servers: string[] };
@@ -47,6 +51,8 @@ export type McpSettings = { rules: McpRule[]; default: string[] | null };
  *  Each person's own, off by default (on only when the person turned it on); only the Mac app acts on it (web/App.tsx, electron/main.cjs 'window:front'). */
 /** githubStar: the GitHub star prompt (web/StarPrompt.tsx) is over for this person: they closed it or starred. Each person's own. */
 /** appsBoxClosed: the person closed the apps box (web/AppsBox.tsx) for good. Each person's own. */
+/** doneWindow: how long done to-dos stay on the To-dos board and list: 1d, 7d, 14d (default) or all (web/issues.ts, #1465).
+ *  Each person's own; their agents may change it (POST /api/settings `{ doneWindow }`). */
 /** voice: voice input in the apps: the mic and ⌃⌥R (voice messages), hold fn in the Mac app (dictation), the iPhone's mic.
  *  Off for a person who dictates with another tool (e.g. macOS dictation). Each person's own, on by default. */
 /** bugOffers: Taskdesk offers to send a bug report to the Taskdesk team when it hits an error (bugreport.ts). Each person's
@@ -61,6 +67,14 @@ export type GithubStar = 'dismissed' | 'starred' | null;
  *  busy, or whenever it has room. */
 export type UseMac = 'off' | 'busy' | 'prefer';
 export const useMacOf = (v: unknown): UseMac => (v === 'busy' || v === 'prefer' ? v : 'off');
+/** macTasks (server mode, placement.ts): how many of the person's tasks may work on their paired computer at once
+ *  before new turns stay on the server. 3 by default, 1 to 999, or null for no task-count limit (CPU and memory
+ *  checks still apply). */
+export const MAC_TASKS = { default: 3, min: 1, max: 999 };
+export const macTasksOf = (v: unknown): number | null => (v === null ? null : typeof v === 'number' && Number.isInteger(v) && v >= MAC_TASKS.min && v <= MAC_TASKS.max ? v : MAC_TASKS.default);
+/** captchaOnComputer (server mode, prompts.ts): when the server browser hits a captcha, anti-bot check, or anything
+ *  else that fails there and the agent suspects it will work on the person's paired computer while it is online,
+ *  agents retry it on the computer first before asking the person. Each person's own, on by default. */
 
 /** memory: whose memory the agents use (memory.ts, docs/memory.md): Taskdesk's one store for every engine (default),
  *  each engine its own (native), or none (off). Each person's own. */
@@ -77,20 +91,6 @@ export const languageOf = (v: unknown): Language => (v === 'de' ? 'de' : 'en');
 
 /** features: the side products the person turned on or off by hand (web/features.ts); a missing one is automatic.
  *  gitSeen: a task of the person ran in a git folder once, which turns Developer on by itself (`noteGitFolder`). */
-
-/** How the person's sidebar lists tasks (web/sidesort.ts): one list (default), by group (Personal and the companies),
- *  or by their own folders. `folders` are the folder names in order; `taskFolders` puts a task into one. Each person's own. */
-export type SidebarSort = 'list' | 'groups' | 'folders';
-export type Sidebar = { sort: SidebarSort; folders: string[]; taskFolders: Record<string, string> };
-export function sidebarOf(v: unknown): Sidebar {
-  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
-  const sort: SidebarSort = o.sort === 'groups' || o.sort === 'folders' ? o.sort : 'list';
-  const folders = [...new Set((Array.isArray(o.folders) ? o.folders : []).filter((f): f is string => typeof f === 'string').map((f) => f.trim().slice(0, 40)).filter(Boolean))].slice(0, 50);
-  const taskFolders: Record<string, string> = {};
-  const tf = o.taskFolders && typeof o.taskFolders === 'object' ? (o.taskFolders as Record<string, unknown>) : {};
-  for (const [id, f] of Object.entries(tf)) if (typeof f === 'string' && folders.includes(f) && /^[\w-]{1,64}$/.test(id)) taskFolders[id] = f;
-  return { sort, folders, taskFolders };
-}
 
 /** A model the person starred in the model picker (provider id + model id), in their order. */
 export type Favorite = { provider: string; model: string };
@@ -110,7 +110,7 @@ export function favoritesOf(v: unknown): Favorite[] {
   return out;
 }
 
-export type Settings = { name: string; onboardedAt: number | null; use: { provider: string; model: string } | null; mcp: McpSettings; keepAwake: boolean; awakeServer: boolean; awakeComputerUse: boolean; place: string | null; onlyMine: boolean; macAuto: boolean; sameTask: boolean; quietFyi: boolean; workingChip: boolean; bringToFront: boolean; routeMode: RouteMode; bots: boolean; githubStar: GithubStar; appsBoxClosed: boolean; voice: boolean; bugOffers: boolean; useMac: UseMac; memory: MemoryMode; careRepair: boolean; careReports: CareReports; language: Language; namesInAppLanguage: boolean; fullContext: boolean; sidebar: Sidebar; features: FeatureSettings; gitSeen: boolean; smartOrder: boolean; fallback: FallbackSettings; favorites: Favorite[]; timeZone: string | null };
+export type Settings = { providerAccountOrder?: Record<string, string[]>; providerEmails?: Record<string, string>; name: string; onboardedAt: number | null; use: { provider: string; model: string } | null; mcp: McpSettings; keepAwake: boolean; awakeServer: boolean; awakeComputerUse: boolean; place: string | null; onlyMine: boolean; macAuto: boolean; sameTask: boolean; quietFyi: boolean; workingChip: boolean; bringToFront: boolean; routeMode: RouteMode; bots: boolean; githubStar: GithubStar; appsBoxClosed: boolean; voice: boolean; bugOffers: boolean; useMac: UseMac; macTasks: number | null; captchaOnComputer: boolean; memory: MemoryMode; careRepair: boolean; careReports: CareReports; language: Language; namesInAppLanguage: boolean; fullContext: boolean; sidebar: Sidebar; features: FeatureSettings; gitSeen: boolean; smartOrder: boolean; fallback: FallbackSettings; favorites: Favorite[]; timeZone: string | null; doneWindow: DoneWindow };
 
 const FILE = path.join(DATA_DIR, 'settings.json');
 
@@ -184,9 +184,16 @@ export function getSettings(person: string | null = currentPerson()): Settings {
     const dev = tourDeveloper(loadTour(person));
     if (dev !== undefined) features.developer = dev;
   }
-  const s: Settings = { name, onboardedAt: saved.onboardedAt ?? null, use: saved.use ?? null, mcp: cleanMcp(saved.mcp), keepAwake: saved.keepAwake !== false, awakeServer: saved.awakeServer !== false, awakeComputerUse: saved.awakeComputerUse !== false, place: typeof saved.place === 'string' && saved.place !== 'mac' ? saved.place : null, onlyMine: saved.onlyMine === true, macAuto: saved.macAuto === true, sameTask: saved.sameTask === true, quietFyi: saved.quietFyi !== false, workingChip: saved.workingChip === true, bringToFront: saved.bringToFront === true, routeMode: routeModeOf(saved.routeMode), bots: saved.bots !== false, githubStar: saved.githubStar === 'dismissed' || saved.githubStar === 'starred' ? saved.githubStar : null, appsBoxClosed: saved.appsBoxClosed === true, voice: saved.voice !== false, bugOffers: saved.bugOffers !== false, useMac: useMacOf(saved.useMac), memory: memoryModeOf(saved.memory), careRepair: saved.careRepair !== false, careReports: careReportsOf(saved.careReports), language: languageOf(saved.language), namesInAppLanguage: saved.namesInAppLanguage === true, fullContext: saved.fullContext === true, sidebar: sidebarOf(saved.sidebar), features, gitSeen: saved.gitSeen === true, smartOrder: saved.smartOrder === true, fallback: fallbackOf(saved.fallback), favorites: favoritesOf(saved.favorites), timeZone: typeof saved.timeZone === 'string' && saved.timeZone ? saved.timeZone : null };
+  const s: Settings = { providerAccountOrder: saved.providerAccountOrder, providerEmails: saved.providerEmails, name, onboardedAt: saved.onboardedAt ?? null, use: saved.use ?? null, mcp: cleanMcp(saved.mcp), keepAwake: saved.keepAwake !== false, awakeServer: saved.awakeServer !== false, awakeComputerUse: saved.awakeComputerUse !== false, place: typeof saved.place === 'string' && saved.place !== 'mac' ? saved.place : null, onlyMine: saved.onlyMine === true, macAuto: saved.macAuto === true, sameTask: saved.sameTask === true, quietFyi: saved.quietFyi !== false, workingChip: saved.workingChip === true, bringToFront: saved.bringToFront === true, routeMode: routeModeOf(saved.routeMode), bots: saved.bots !== false, githubStar: saved.githubStar === 'dismissed' || saved.githubStar === 'starred' ? saved.githubStar : null, appsBoxClosed: saved.appsBoxClosed === true, voice: saved.voice !== false, bugOffers: saved.bugOffers !== false, useMac: useMacOf(saved.useMac), macTasks: macTasksOf(saved.macTasks), captchaOnComputer: saved.captchaOnComputer !== false, memory: memoryModeOf(saved.memory), careRepair: saved.careRepair !== false, careReports: careReportsOf(saved.careReports), language: languageOf(saved.language), namesInAppLanguage: saved.namesInAppLanguage === true, fullContext: saved.fullContext === true, sidebar: sidebarOf(saved.sidebar), features, gitSeen: saved.gitSeen === true, smartOrder: saved.smartOrder === true, fallback: fallbackOf(saved.fallback), favorites: favoritesOf(saved.favorites), timeZone: typeof saved.timeZone === 'string' && saved.timeZone ? saved.timeZone : null, doneWindow: doneWindowOf(saved.doneWindow) };
   cache.set(key, s);
   return s;
+}
+
+/** The sidebar as saved before projects (folder names), once: none when it is kept already or was never there. */
+export function legacySidebar(raw: Record<string, unknown>): unknown {
+  const old = raw.sidebar as Record<string, unknown> | undefined;
+  if (raw.sidebarFolders !== undefined || !old || typeof old !== 'object' || Array.isArray(old.projects)) return undefined;
+  return Array.isArray(old.folders) && old.folders.length ? old : undefined;
 }
 
 export function saveSettings(patch: Partial<Settings>, person: string | null = currentPerson()): Settings {
@@ -197,10 +204,15 @@ export function saveSettings(patch: Partial<Settings>, person: string | null = c
   let raw: Record<string, unknown> = {};
   try {
     raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
-  } catch {
-    // first save
+  } catch (e) {
+    // Only a missing file is a first save; a file that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(file, e);
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  // Sidebar folders became projects (web/sidesort.ts `sidebarOf` reads the old shape the same way every time). The first
+  // save in the new shape keeps the old one next to it, so nothing of the person's sidebar is lost and it can go back.
+  const legacy = legacySidebar(raw);
+  if (legacy) raw.sidebarFolders = legacy;
   fs.writeFileSync(`${file}.tmp`, JSON.stringify({ ...raw, ...next }, null, 2));
   fs.renameSync(`${file}.tmp`, file);
   cache.set(person ?? '', next);

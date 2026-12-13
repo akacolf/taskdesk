@@ -3,8 +3,9 @@
 // account (a one-time code you send to the bot once), and who may write. docs/channels.md.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ChannelId, type ChannelStatus } from "./api.ts";
-import { SetGroup, SetRow, SetTitle } from "./Settings.tsx";
-import { Notice } from "./ui.tsx";
+import { SetAdvanced, SetFoot, SetGroup, SetRow, SetTitle } from "./Settings.tsx";
+import { Notice, Button, Badge, SkeletonRows } from "./ui.tsx";
+import { Input } from "./components/ui/input.tsx";
 import { t, tNodes, useT, useTN } from "./i18n.ts";
 
 /** What differs per messenger: the words, the key field and the steps to get it. */
@@ -217,13 +218,18 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
   const filled = spec.keys.every((k) => k.optional || keys[k.name]?.trim());
   const [add, setAdd] = useState("");
   const live = useRef(true);
+  const reqSeq = useRef(0);
+  const inFlight = useRef(false);
 
   const load = useCallback(
-    () =>
-      api
+    (force = true) => {
+      if (!force && inFlight.current) return;
+      const seq = ++reqSeq.current;
+      inFlight.current = true;
+      return api
         .channel(id)
         .then((s) => {
-          if (!live.current) return;
+          if (!live.current || seq !== reqSeq.current) return;
           setSt((old) => {
             // The code was used: the account is linked now.
             if (old?.code && s.allow.length > old.allow.length) {
@@ -235,30 +241,36 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
             return old?.code && (old.until ?? 0) > Date.now() ? { ...s, code: old.code, link: old.link, until: old.until } : s;
           });
         })
-        .catch((e) => live.current && setError((e as Error).message)),
+        .catch((e) => live.current && seq === reqSeq.current && setError((e as Error).message))
+        .finally(() => {
+          if (seq === reqSeq.current) inFlight.current = false;
+        });
+    },
     [id, onChanged, flash, spec.label],
   );
   useEffect(() => {
     live.current = true;
     setSt(null);
-    void load();
+    void load(true);
     return () => {
       live.current = false;
     };
   }, [load]);
   // While a link code waits (or the bot connects), look again every 2 s.
+  const polling = Boolean(st && (st.code || (st.bot && st.state === "connecting")));
   useEffect(() => {
-    if (!st || !(st.code || (st.bot && st.state === "connecting"))) return;
-    const t = setInterval(() => void load(), 2000);
+    if (!polling) return;
+    const t = setInterval(() => void load(false), 2000);
     return () => clearInterval(t);
-  }, [st, load]);
+  }, [polling, load]);
 
   const run = (p: Promise<ChannelStatus>, done?: string) => {
     setBusy(true);
     setError("");
+    const seq = ++reqSeq.current;
     return p
       .then((s) => {
-        setSt(s);
+        if (seq === reqSeq.current) setSt(s);
         onChanged();
         if (done) flash(done);
         return true;
@@ -283,7 +295,13 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
     return (
       <>
         <SetTitle title={name} />
-        {error ? <Notice tone="danger" inline as="p" className="mrow">{error}</Notice> : <span className="skel-line w40" />}
+        {error ? (
+          <Notice tone="danger" inline as="p" className="mrow">{error}</Notice>
+        ) : (
+          <SetGroup>
+            <SkeletonRows rows={3} label={tr("Loading…")} className="set-skel" />
+          </SetGroup>
+        )}
       </>
     );
   }
@@ -302,20 +320,25 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
   );
   return (
     <>
-      <SetTitle title={name}>
-        <span className={`badge ${state.tone}`} data-testid="ch-state">
-          {state.text}
+      {/* What it does and who reaches it: behind the title's ⓘ. Where messages go (privacy) stays on the page, at its end. */}
+      <SetTitle
+        title={name}
+        info={
+          <>
+            <p>{tr(spec.intro)}</p>
+            <ul className="wa-points">
+              <li>{spec.email ? tr("Only the addresses you link or allow below reach the assistant. Every other mail is ignored.") : tr("Only the accounts you link or allow below reach the assistant. Every other chat is ignored.")}</li>
+              <li>{tr(spec.points ?? "Voice notes work (Taskdesk writes them down), and so do photos and files. Questions come with buttons.")}</li>
+              <li>{tn("Commands: {list}.", { list: spec.commands() })}</li>
+            </ul>
+          </>
+        }
+      >
+        <span data-testid="ch-state">
+          <Badge tone={state.tone || "neutral"}>{state.text}</Badge>
         </span>
       </SetTitle>
       <AssistantNote mail={spec.email} />
-      <SetGroup>
-        <p className="wa-intro">{tr(spec.intro)}</p>
-        <ul className="wa-points">
-          <li>{spec.email ? tr("Only the addresses you link or allow below reach the assistant. Every other mail is ignored.") : tr("Only the accounts you link or allow below reach the assistant. Every other chat is ignored.")}</li>
-          <li>{tr(spec.points ?? "Voice notes work (Taskdesk writes them down), and so do photos and files. Questions come with buttons.")}</li>
-          <li>{tn("Commands: {list}.", { list: spec.commands() })}</li>
-        </ul>
-      </SetGroup>
 
       {!st.bot ? (
         <SetGroup title={tr(spec.connectTitle)}>
@@ -328,7 +351,7 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
           </div>
           {spec.keys.map((k, i) => (
             <SetRow key={k.name} label={tr(k.label)} tip={tr(k.tip ?? "It stays on this server, readable only by Taskdesk")}>
-              <input
+              <Input
                 className="set-input mono"
                 type={k.text ? "text" : "password"}
                 autoComplete="off"
@@ -341,9 +364,9 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
                 data-testid={`ch-key-${k.name}`}
               />
               {i === spec.keys.length - 1 && (
-                <button type="button" className="btn sm primary" onClick={() => void connect()} disabled={busy || !filled} data-testid="ch-connect">
+                <Button busy={busy} variant="primary" size="sm" onClick={() => void connect()} disabled={busy || !filled} data-testid="ch-connect">
                   {busy ? tr("Connecting…") : tr("Connect")}
-                </button>
+                </Button>
               )}
             </SetRow>
           ))}
@@ -352,12 +375,11 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
         <SetGroup title={tr(spec.botTitle)}>
           <SetRow
             label={<span className="mono">{spec.botWord(st.bot)}{st.team ? <span className="ch-id"> · {st.team}</span> : null}</span>}
-            tip={kind === "mailbox" ? tr("The mailbox Taskdesk answers as") : kind === "app" ? tr("The app Taskdesk answers as") : tr("The bot Taskdesk answers as")}
           >
-            <span className={`badge ${st.state === "connected" ? "ok" : st.state === "error" ? "bad" : ""}`}>{st.state === "connected" ? tr("Connected") : st.state === "error" ? tr("Problem") : tr("Connecting…")}</span>
-            <button type="button" className="btn sm" onClick={unlink} disabled={busy} data-tip={tr("Forget the bot's token and who may write")}>
+            <Badge tone={st.state === "connected" ? "ok" : st.state === "error" ? "bad" : "neutral"}>{st.state === "connected" ? tr("Connected") : st.state === "error" ? tr("Problem") : tr("Connecting…")}</Badge>
+            <Button size="sm" onClick={unlink} disabled={busy} tip={tr("Forget the bot's token and who may write")}>
               {tr("Disconnect")}
-            </button>
+            </Button>
           </SetRow>
           {st.error && <Notice tone="danger" inline as="p" className="mrow">{st.error}</Notice>}
         </SetGroup>
@@ -386,16 +408,17 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
             </div>
           ) : (
             <SetRow label="">
-              <button type="button" className={`btn sm ${st.allow.length ? "" : "primary"}`} onClick={() => void run(api.channelLink(id))} disabled={busy || st.state !== "connected"} data-testid="ch-link">
+              <Button variant={st.allow.length ? "outline" : "primary"} size="sm" onClick={() => void run(api.channelLink(id))} disabled={busy || st.state !== "connected"} data-testid="ch-link">
                 {st.allow.length ? (spec.email ? tr("Link another address") : tr("Link another account")) : spec.email ? tr("Link my address") : tr("Link my {name}", { name })}
-              </button>
+              </Button>
             </SetRow>
           )}
         </SetGroup>
       )}
 
       {st.bot && (
-        <SetGroup title={tr("Who may write to the assistant")} note={st.allow.length ? undefined : tr("Nobody yet: link your account above.")}>
+        <SetGroup title={tr("Who may write to the assistant")}>
+          {st.allow.length === 0 && <SetRow label={tr("Nobody yet: link your account above.")} />}
           {st.allow.map((n) => (
             <SetRow
               key={n}
@@ -407,13 +430,17 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
               }
               tip={tr(spec.idWord)}
             >
-              <button type="button" className="btn sm ghost" onClick={() => void saveAllow(st.allow.filter((x) => x !== n))} disabled={busy} data-tip={spec.email ? tr("Remove this address") : tr("Remove this account")}>
+              <Button variant="ghost" size="sm" onClick={() => void saveAllow(st.allow.filter((x) => x !== n))} disabled={busy} tip={spec.email ? tr("Remove this address") : tr("Remove this account")}>
                 {tr("Remove")}
-              </button>
+              </Button>
             </SetRow>
           ))}
+        </SetGroup>
+      )}
+      {st.bot && (
+        <SetAdvanced>
           <SetRow label={spec.email ? tr("Add an address") : tr("Add an account by ID")} tip={tr("A {id}; linking with a code is easier", { id: tr(spec.idWord) })}>
-            <input
+            <Input
               className="set-input mono"
               value={add}
               onChange={(e) => setAdd(e.target.value)}
@@ -424,26 +451,24 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
               aria-label={spec.email ? tr("Add an address") : tr("Add an account by ID")}
               spellCheck={false}
             />
-            <button type="button" className="btn sm" onClick={() => void saveAllow([...st.allow, add.trim()]).then((ok) => ok && setAdd(""))} disabled={busy || !add.trim()}>
+            <Button size="sm" onClick={() => void saveAllow([...st.allow, add.trim()]).then((ok) => ok && setAdd(""))} disabled={busy || !add.trim()}>
               {tr("Add")}
-            </button>
+            </Button>
           </SetRow>
-        </SetGroup>
+        </SetAdvanced>
       )}
       {error && <Notice tone="danger" inline as="p" className="mrow">{error}</Notice>}
-
-      <SetGroup title={tr("Privacy")}>
-        <p className="wa-intro wa-privacy">
-          {tn(
-            kind === "mailbox"
-              ? "Messages go through your mail provider's servers to your mailbox, and from there to this server; its app password and the chat log stay in Taskdesk's data folder here. Use one chat: the messengers share one assistant chat, which answers where you wrote last. An admin turns {name} off for the whole server with {env}."
-              : kind === "app"
-              ? "Messages go through {name}'s servers to your app, and from there to this server; its tokens and the chat log stay in Taskdesk's data folder here. Use one chat: the messengers share one assistant chat, which answers where you wrote last. An admin turns {name} off for the whole server with {env}."
-              : "Messages go through {name}'s servers to your bot, and from there to this server; its token and the chat log stay in Taskdesk's data folder here. Use one chat: the messengers share one assistant chat, which answers where you wrote last. An admin turns {name} off for the whole server with {env}.",
-            { name, env: <span className="mono">TASKDESK_{id.toUpperCase()}=off</span> },
-          )}
-        </p>
-      </SetGroup>
+      <SetFoot>
+        <b>{tr("Privacy")}</b>{" "}
+        {tn(
+          kind === "mailbox"
+            ? "Messages go through your mail provider's servers to your mailbox, and from there to this server; its app password and the chat log stay in Taskdesk's data folder here. Use one chat: the messengers share one assistant chat, which answers where you wrote last. An admin turns {name} off for the whole server with {env}."
+            : kind === "app"
+            ? "Messages go through {name}'s servers to your app, and from there to this server; its tokens and the chat log stay in Taskdesk's data folder here. Use one chat: the messengers share one assistant chat, which answers where you wrote last. An admin turns {name} off for the whole server with {env}."
+            : "Messages go through {name}'s servers to your bot, and from there to this server; its token and the chat log stay in Taskdesk's data folder here. Use one chat: the messengers share one assistant chat, which answers where you wrote last. An admin turns {name} off for the whole server with {env}.",
+          { name, env: <span className="mono">TASKDESK_{id.toUpperCase()}=off</span> },
+        )}
+      </SetFoot>
     </>
   );
 }

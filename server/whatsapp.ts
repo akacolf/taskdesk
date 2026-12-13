@@ -20,12 +20,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import type { Ctx } from './ctx.ts';
 import { DATA_DIR, type ChatEvent } from './store.ts';
 import { backfill } from './chatlog.ts';
 import { chatTaskId, inbound, inOrder, newChat as newChatCore, outgoingMd, registerChannel, saveFile, say, startChannels, toChatText, type Channel } from './channels.ts';
-import { mediaServable, uploadsDir } from './routes/media.ts';
+import { MEDIA_MAX, readMediaFor, uploadsDir } from './routes/media.ts';
 import { getPerson } from './people.ts';
 
 type Baileys = typeof import('baileys');
@@ -92,13 +93,14 @@ export function isDirect(key: { remoteJid?: string | null; fromMe?: boolean | nu
 }
 
 /** The sender's number of a 1:1 message: the jid itself or its phone-number twin (WhatsApp may key chats by LID). */
-export function senderNumber(key: { remoteJid?: string | null; remoteJidAlt?: string | null; senderPn?: string | null }, lidToPn?: (lid: string) => string | null): string | null {
+export async function senderNumber(key: { remoteJid?: string | null; remoteJidAlt?: string | null; senderPn?: string | null }, lidToPn?: (lid: string) => string | null | Promise<string | null>): Promise<string | null> {
   for (const j of [key.remoteJid, key.remoteJidAlt, key.senderPn]) {
     const n = numberOfJid(j);
     if (n) return n;
   }
   const lid = [key.remoteJid, key.remoteJidAlt].find((j) => j?.endsWith('@lid'));
-  return lid && lidToPn ? numberOfJid(lidToPn(lid)) : null;
+  // Baileys 7 answers the LID lookup with a promise: wait for it, else every LID sender looks unknown.
+  return lid && lidToPn ? numberOfJid(await lidToPn(lid)) : null;
 }
 
 /** Markdown as WhatsApp shows it: **bold** → *bold*, headings bold, [label](url) → label (url), no html. */
@@ -198,6 +200,9 @@ function dropQrFile(c: Conn) {
 const sent = new Map<string, unknown>(); // message id → content, for WhatsApp's retry requests
 let lib: Baileys | null = null;
 const load = async () => (lib ??= await import('baileys'));
+export function setBaileysForTest(mock: Baileys | null): void {
+  lib = mock;
+}
 
 const quiet = {
   level: 'silent',
@@ -336,12 +341,14 @@ async function connect(person: string | null, opts: { pair?: string | null } = {
   conns.set(key, conn);
   fs.mkdirSync(authDir(person), { recursive: true, mode: 0o700 });
   const { state, saveCreds } = await B.useMultiFileAuthState(authDir(person));
+  if (conn.stopped) return;
   let version: [number, number, number] | undefined;
   try {
     version = (await B.fetchLatestWaWebVersion({})).version as [number, number, number];
   } catch {
     // the library's own version
   }
+  if (conn.stopped) return;
   const sock = B.makeWASocket({
     auth: { creds: state.creds, keys: B.makeCacheableSignalKeyStore(state.keys, quiet as never) },
     logger: quiet as never,
@@ -354,7 +361,9 @@ async function connect(person: string | null, opts: { pair?: string | null } = {
     getMessage: async (k) => sent.get(k.id ?? '') as never,
   });
   conn.sock = sock;
-  sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('creds.update', () => {
+    if (!conn.stopped) void saveCreds();
+  });
   let asked = false;
   sock.ev.on('connection.update', (u) => {
     if (conn.stopped) return;
@@ -404,13 +413,13 @@ async function connect(person: string | null, opts: { pair?: string | null } = {
     }
   });
   sock.ev.on('messages.upsert', ({ messages, type }) => {
-    if (type !== 'notify') return;
+    if (conn.stopped || type !== 'notify') return;
     for (const m of messages) void inOrder(key, () => incoming(person, sock, m)).catch((e) => console.error(`[whatsapp] ${key}: ${(e as Error).message}`));
   });
 }
 
 /** The Taskdesk icon as the agent number's profile picture, once per link (`avatar` in the config). */
-const ICON = path.join(path.dirname(new URL(import.meta.url).pathname), '../ios/Taskdesk/Assets.xcassets/AppIcon.appiconset/icon.png');
+const ICON = path.join(path.dirname(fileURLToPath(import.meta.url)), '../ios/Taskdesk/Assets.xcassets/AppIcon.appiconset/icon.png');
 async function setAvatar(person: string | null, sock: Socket) {
   const me = sock.user?.id;
   if (!me || readConfig(person).avatar === me || !fs.existsSync(ICON)) return;
@@ -441,16 +450,16 @@ async function incoming(person: string | null, sock: Socket, m: WAMessage) {
   const B = await load();
   const k = m.key as WAMessage['key'] & { remoteJidAlt?: string; senderPn?: string };
   if (!isDirect(k) || !m.message) return;
-  const lidToPn = (lid: string) => {
-    const map = (sock as unknown as { signalRepository?: { lidMapping?: { getPNForLID?: (l: string) => string | null } } }).signalRepository?.lidMapping;
+  const lidToPn = async (lid: string) => {
+    const map = (sock as unknown as { signalRepository?: { lidMapping?: { getPNForLID?: (l: string) => string | null | Promise<string | null> } } }).signalRepository?.lidMapping;
     try {
-      const r = map?.getPNForLID?.(lid);
+      const r = await map?.getPNForLID?.(lid);
       return typeof r === 'string' ? r : null;
     } catch {
       return null;
     }
   };
-  const from = senderNumber(k, lidToPn);
+  const from = await senderNumber(k, lidToPn);
   const line = person;
   const lineCfg = readConfig(line);
   const msg = inner(m.message);
@@ -526,10 +535,11 @@ export const whatsappChannel: Channel = {
       if (r?.key.id) remember(r.key.id, r.message);
     }
     for (const f of msg.media) {
-      if (!mediaServable(f)) continue;
       const ext = path.extname(f).toLowerCase();
-      const content = ext === '.mp4' ? { video: fs.readFileSync(f) } : ['.png', '.jpg', '.jpeg', '.webp'].includes(ext) ? { image: fs.readFileSync(f) } : null;
-      if (!content) continue;
+      if (ext !== '.mp4' && !['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) continue;
+      const data = readMediaFor(person, f, MEDIA_MAX);
+      if (!data) continue;
+      const content = ext === '.mp4' ? { video: data } : { image: data };
       const r = await t.sock.sendMessage(t.to, content);
       if (r?.key.id) remember(r.key.id, r.message);
     }

@@ -10,6 +10,17 @@ const REF = /\[image[ \u00A0]#(\d+)\]/g;
 /** The text with every label's no-break space made a plain one again, for sending. */
 export const plainRefs = (text: string) => text.replace(/\[image\u00A0#(\d+)\]/g, '[image #$1]');
 
+/** First non-empty line of a prompt with inline `[image #n]` labels removed, for optimistic titles and labels. */
+export function promptFirstLine(text: string): string {
+  return (
+    text
+      .replace(REF, ' ')
+      .split('\n')
+      .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+      .find(Boolean) ?? ''
+  );
+}
+
 /** The text with the label of image `n` put in at `at` (spaces around it where needed); `caret` is right after it. */
 export function insertRef(text: string, at: number, n: number): { text: string; caret: number } {
   const i = Math.max(0, Math.min(at, text.length));
@@ -60,14 +71,15 @@ export function refParts(text: string): Array<string | { n: number; raw: string 
   return out;
 }
 
-/** Backspace (`back`) or Delete right next to a label removes the whole label, like a chip; null: a normal key press. */
-export function deleteRef(text: string, caret: number, back: boolean): { text: string; caret: number } | null {
+/** The label right before the cursor (Backspace, `back`) or right after it (Delete), as [start, end]: that key takes the
+ *  whole label, like a chip. Null: a normal key press. */
+export function refNextTo(text: string, caret: number, back: boolean): [number, number] | null {
   if (back) {
     const m = /\[image[ \u00A0]#\d+\]$/.exec(text.slice(0, caret));
-    return m ? { text: text.slice(0, m.index) + text.slice(caret), caret: m.index } : null;
+    return m ? [m.index, caret] : null;
   }
   const m = /^\[image[ \u00A0]#\d+\]/.exec(text.slice(caret));
-  return m ? { text: text.slice(0, caret) + text.slice(caret + m[0].length), caret } : null;
+  return m ? [caret, caret + m[0].length] : null;
 }
 
 /** Where a dragged label lands in `text` near `at`: never inside a word or another label (the nearer edge wins). */

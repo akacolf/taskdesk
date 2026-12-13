@@ -11,6 +11,7 @@
 // any local user can connect there, so the request must carry the token of its task), the terminals' owners, and
 // which live messages a WebSocket client gets.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Ctx } from './ctx.ts';
 import { getPerson, isMultiplayer, type Person } from './people.ts';
@@ -89,13 +90,43 @@ export function deniedMessage(task: { owner?: string }, action: Action): string 
 }
 
 /** The home folder of a person's Linux user (their code, worktrees and media live there). */
-export const personHome = (p: Pick<Person, 'linuxUser'>) => path.join(process.env.TASKDESK_PEOPLE_HOME ?? '/home', p.linuxUser);
+export const personHome = (p: Pick<Person, 'linuxUser'>) => path.resolve(process.env.TASKDESK_PEOPLE_HOME ?? '/home', p.linuxUser);
 
-/** A folder inside the person's home (where their tasks may run). */
-export function insideHome(p: Pick<Person, 'linuxUser'>, dir: string): boolean {
-  const home = personHome(p);
-  const resolved = path.resolve(dir);
-  return resolved === home || resolved.startsWith(home + path.sep);
+/** Where a path really is: symlinks followed as far as the path exists, the part that does not exist yet added on top
+ *  (it cannot be a link). Null for a dangling link, whose target could be made later. The raw path goes to the kernel
+ *  (`link/..` means the link target's parent there, not the link's folder), only the missing tail is joined. */
+export function realPlace(dir: string): string | null {
+  let cur = path.isAbsolute(dir) ? dir : path.join(process.cwd(), dir);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(cur), ...tail);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT' && (e as NodeJS.ErrnoException).code !== 'ENOTDIR') return null;
+      try {
+        fs.lstatSync(cur);
+        return null; // it exists as a link whose target does not
+      } catch {
+        /* missing: go up */
+      }
+      const up = path.dirname(cur);
+      if (up === cur) return null;
+      tail.unshift(path.basename(cur));
+      cur = up;
+    }
+  }
+}
+
+/** A folder inside the person's home (where their tasks may run), by where it really is: a symlink in the home that
+ *  points out of it (another home, Taskdesk's data) is outside. */
+export const insideHome = (p: Pick<Person, 'linuxUser'>, dir: string): boolean => insideReal(personHome(p), dir);
+
+/** `p` really is `root` or below it (both by realPlace). */
+export function insideReal(root: string, p: string): boolean {
+  const r = realPlace(root);
+  const real = realPlace(p);
+  if (!r || !real) return false;
+  return real === r || real.startsWith(r === path.sep ? r : r + path.sep);
 }
 
 // --- /mcp tokens --------------------------------------------------------------------------------------------------
@@ -103,6 +134,15 @@ export function insideHome(p: Pick<Person, 'linuxUser'>, dir: string): boolean {
 /** The header a Codex task sends its token in (put it into the task's MCP server config next to x-taskdesk). */
 export const MCP_TOKEN_HEADER = 'x-taskdesk-token';
 const mcpTokens = new Map<string, string>();
+const turnMcpTokens = new Map<string, Set<string>>();
+
+/** Constant-time equality for a secret token. */
+export function tokenEq(want: string, given: unknown): boolean {
+  if (typeof given !== 'string') return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(want);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 /** The /mcp token of a task: random, made on first use, kept while the service runs. The runner puts it into the
  *  Codex config as the MCP_TOKEN_HEADER header of `taskdesk` (`http_headers`). Never log it. */
@@ -125,16 +165,47 @@ export function restoreMcpToken(taskId: string, token: string) {
   if (/^[A-Za-z0-9_-]{40,}$/.test(token)) mcpTokens.set(taskId, token);
 }
 
-/** Forgets a task's token (the task was deleted). */
-export const dropMcpToken = (taskId: string) => void mcpTokens.delete(taskId);
+/** Forgets a task's tokens (the task was deleted). */
+export function dropMcpToken(taskId: string) {
+  mcpTokens.delete(taskId);
+  turnMcpTokens.delete(taskId);
+}
 
 /** The request's token is the task's (compared in constant time). Without a token made for the task: false. */
 export function mcpTokenOk(taskId: string, given: unknown): boolean {
   const want = mcpTokens.get(taskId);
-  if (!want || typeof given !== 'string') return false;
-  const a = Buffer.from(given);
-  const b = Buffer.from(want);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return !!want && tokenEq(want, given);
+}
+
+/** A fresh token for one turn on another place (e.g. the person's computer), valid only until `close()` runs in the
+ *  turn's `finally`. Separate from `mcpTokenFor`, so a token an agent saved on that machine's disk never works after
+ *  the turn — not on a later turn there, and never on the hub's own `/mcp`. */
+export function openTurnMcpToken(taskId: string): { token: string; close: () => void } {
+  const token = randomBytes(32).toString('base64url');
+  let set = turnMcpTokens.get(taskId);
+  if (!set) turnMcpTokens.set(taskId, (set = new Set()));
+  set.add(token);
+  let closed = false;
+  return {
+    token,
+    close: () => {
+      if (closed) return;
+      closed = true;
+      const cur = turnMcpTokens.get(taskId);
+      if (!cur) return;
+      cur.delete(token);
+      if (!cur.size) turnMcpTokens.delete(taskId);
+    },
+  };
+}
+
+/** The request's token is an active per-turn token of `taskId` (compared in constant time). */
+export function turnMcpTokenOk(taskId: string, given: unknown): boolean {
+  const set = turnMcpTokens.get(taskId);
+  if (!set || typeof given !== 'string') return false;
+  let ok = false;
+  for (const want of set) if (tokenEq(want, given)) ok = true;
+  return ok;
 }
 
 /** Multiplayer needs the token on /mcp; single-user keeps the loopback trust of before (a token, when sent, must fit). */

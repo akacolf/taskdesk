@@ -8,10 +8,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import { DATA_DIR } from './store.ts';
+import { slug as folderSlug } from './folderpick.ts';
 import { placeGhToken } from './accounts.ts';
-import { hubName } from './mode.ts';
+import { hubName, isServer } from './mode.ts';
 import { privateMode } from './private.ts';
 import { currentPerson, personDir } from './settings.ts';
 
@@ -48,18 +50,56 @@ export type PlaceStatus = {
 
 /** The machine the service runs on (id 'mac' also in server mode, so stored tasks keep working). */
 export const MAC: Place = { id: 'mac', name: hubName() };
+
+/** The machine Taskdesk runs on as the owner inside a sentence: "this computer's" outside server mode, "<host>'s" on a server. */
+const hubOwns = () => (isServer() ? `${hubName()}'s` : "this computer's");
+
 /** The places file of the person in scope (multiplayer), else the one of this Taskdesk. */
 function placesFile() {
   const person = currentPerson();
   return person ? path.join(personDir(person), 'places.json') : path.join(DATA_DIR, 'places.json');
 }
 
+export class PlacesStoreError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'PlacesStoreError';
+  }
+}
+
+function readFileStrict(file: string): Place[] {
+  let places: unknown;
+  try {
+    places = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw new PlacesStoreError('Could not read places.json.', { cause: e });
+  }
+  if (!Array.isArray(places)) throw new PlacesStoreError('Expected an array in places.json.');
+  return places.filter((p): p is Place => !!p && typeof p.id === 'string' && typeof p.ssh === 'string' && p.id !== 'mac');
+}
+
 function readFile(): Place[] {
   try {
-    const v = JSON.parse(fs.readFileSync(placesFile(), 'utf8')) as unknown;
-    return (Array.isArray(v) ? v : []).filter((p): p is Place => !!p && typeof p.id === 'string' && typeof p.ssh === 'string' && p.id !== 'mac');
+    return readFileStrict(placesFile());
   } catch {
     return [];
+  }
+}
+
+function writeFile(file: string, places: Place[]) {
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(places, null, 2));
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // Preserve the original write error if cleanup also fails.
+    }
+    throw new PlacesStoreError('Could not write places.json.', { cause: e });
   }
 }
 
@@ -90,27 +130,32 @@ export function getPlace(id?: string | null, person: string | null = currentPers
 export const isMacPlace = (p: Place) => !!p.mac;
 export const isRemote = (p: Place) => !!p.ssh;
 
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'place';
+/** A new place's id from its name: the folder slug (lowercase letters, digits and dashes; "Büro" → "buro"), cut to 30.
+ *  A name with none of those (Cyrillic, Greek, Japanese, …) gets "place-" and a short hash of the name: two such
+ *  places get two ids, the same name the same one (so it still counts as taken). */
+const slug = (s: string) => folderSlug(s).slice(0, 30).replace(/-+$/, '') || `place-${createHash('sha1').update(s).digest('hex').slice(0, 8)}`;
 
 export function savePlace(input: { id?: string; name: string; ssh: string; home?: string; claude?: string }): Place {
-  const list = readFile();
   const name = input.name.trim().slice(0, 40);
   const ssh = input.ssh.trim();
   if (!name || !ssh || /\s/.test(ssh) || ssh.startsWith('-')) throw new Error('A place needs a name and an SSH host (an alias from ~/.ssh/config or user@host).');
+  const file = placesFile();
+  const list = readFileStrict(file);
   const id = input.id && input.id !== 'mac' && input.id !== 'my-mac' ? input.id : slug(name);
   if (!input.id && (id === 'mac' || id === 'my-mac' || list.some((x) => x.id === id))) throw new Error(`A place with the name "${name}" is already there. Pick another name.`);
   const p: Place = { id, name, ssh, ...(input.home?.trim() ? { home: input.home.trim() } : {}), ...(input.claude?.trim() ? { claude: input.claude.trim() } : {}) };
   const next = [...list.filter((x) => x.id !== id), p];
-  const file = placesFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(next, null, 2));
+  writeFile(file, next);
   statusCache.delete(id);
   homes.delete(id);
   return p;
 }
 
 export function removePlace(id: string) {
-  fs.writeFileSync(placesFile(), JSON.stringify(readFile().filter((p) => p.id !== id), null, 2));
+  const file = placesFile();
+  const list = readFileStrict(file);
+  const next = list.filter((p) => p.id !== id);
+  if (next.length !== list.length) writeFile(file, next);
   statusCache.delete(id);
   homes.delete(id);
 }
@@ -204,7 +249,7 @@ export async function prepareFolder(p: Place, localCwd: string, log: (text: stri
     `${placeGhToken() ?? ''}\n`,
   );
   if (r.code !== 0) {
-    throw new Error(`Could not clone ${origin} on ${p.name}: ${r.err.trim().slice(0, 300)}\nCheck that this Mac's GitHub login (\`gh auth status\`) can read it, or move this task back to This Mac.`);
+    throw new Error(`Could not clone ${origin} on ${p.name}: ${r.err.trim().slice(0, 300)}\nCheck that ${hubOwns()} GitHub login (\`gh auth status\`) can read it, or move this task back to ${hubName()}.`);
   }
   return dir;
 }
@@ -249,6 +294,77 @@ export function remoteSpawner(p: Place, cwd: string, secrets: PlaceSecrets, onSt
     child.stderr.on('data', (d: Buffer) => onStderr?.(d.toString()));
     return child as unknown as SpawnedProcess;
   };
+}
+
+/** Names of environment variables that may go to an agent on a place (its own API key, its fixed settings). */
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
+
+// Runs on the SSH place next to the agent (process group `c`): ends that group when either the SSH session (`ppid`)
+// exits or the reverse-forwarded hub socket (`sock`) stops answering `GET /ping` (a silent network drop that sshd
+// would otherwise notice only at TCP keepalive, ~2 h). Exits by itself as soon as the agent exits.
+const REMOTE_WATCHER = [
+  'const h=require("node:http");',
+  'const [c,pp,s,iv,to,mx]=process.argv.slice(1).map((x,i)=>i===2?x:Number(x));',
+  'const alive=(p)=>{try{process.kill(p,0);return true}catch(e){return e&&e.code!=="ESRCH"}};',
+  'let dying=false,miss=0;',
+  'const die=()=>{if(dying)return;dying=true;try{process.kill(-c,"SIGTERM")}catch{}setTimeout(()=>{try{process.kill(-c,"SIGKILL")}catch{}process.exit(0)},5000)};',
+  'setInterval(()=>{if(!alive(c))process.exit(0);if(!alive(pp))die()},Math.min(2000,iv));',
+  'const ping=()=>{if(dying)return;if(!alive(c))return process.exit(0);let done=false;',
+  'const fail=()=>{if(done)return;done=true;if(++miss>=mx)die()};',
+  'const ok=()=>{if(done)return;done=true;miss=0};',
+  'const r=h.request({socketPath:s,path:"/ping",method:"GET",timeout:to},(res)=>{res.resume();res.statusCode===204?ok():fail()});',
+  'r.on("timeout",()=>{r.destroy();fail()});r.on("error",fail);r.end()};',
+  'setInterval(ping,iv);',
+].join('');
+
+/**
+ * An ACP agent (Antigravity, Kiro, OpenCode, …) on the place over SSH: `bin args` in the task's folder there, its
+ * stdin/stdout carry ACP. Its Taskdesk tools come back through SSH: the place's unix socket `sock` is forwarded to the
+ * turn's own socket here (`local`, mcpforward.ts), which serves only this task's MCP endpoints and requires this turn's
+ * token, never the service's port. Only the person's own user on the place can open `sock` (SSH makes it 0600). `env`:
+ * the agent's key and settings, sent on stdin (never in a command line or in `ps` there). The agent runs in its own
+ * process group, and a watcher ends that group both when SSH closes and when the hub stops answering `/ping` over the
+ * forward (a silent network drop).
+ */
+export function remoteAgent(
+  p: Place,
+  o: {
+    cwd: string;
+    bin: string;
+    args: string[];
+    env?: Record<string, string>;
+    sock: string;
+    local: string;
+    heartbeat?: { intervalMs?: number; timeoutMs?: number; maxMisses?: number };
+  },
+) {
+  const env = Object.entries(o.env ?? {}).filter(([k]) => ENV_NAME.test(k));
+  const reads = env.map(([k]) => `IFS= read -r ${k}; export ${k}; `).join('');
+  const iv = Math.max(50, Math.floor(o.heartbeat?.intervalMs ?? 15_000));
+  const to = Math.max(50, Math.floor(o.heartbeat?.timeoutMs ?? 10_000));
+  const mx = Math.max(1, Math.floor(o.heartbeat?.maxMisses ?? 4));
+  const script =
+    `cd ${sq(o.cwd)} || exit 1; ${reads}PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; export PATH; ` +
+    `command -v ${sq(o.bin)} >/dev/null 2>&1 || { echo ${sq(`${o.bin} is not installed on ${p.name}.`)} >&2; exit 127; }; ` +
+    `command -v node >/dev/null 2>&1 || { echo ${sq(`Node.js is not installed on ${p.name}; the agent's Taskdesk tools need it there.`)} >&2; exit 127; }; ` +
+    `exec 3<&0; setsid ${sq(o.bin)} ${o.args.map(sq).join(' ')} <&3 & c=$!; exec 3<&-; ` +
+    `node -e ${sq(REMOTE_WATCHER)} "$c" "$PPID" ${sq(o.sock)} ${iv} ${to} ${mx} </dev/null >/dev/null 2>&1 & w=$!; ` +
+    `wait $c; s=$?; kill "$w" 2>/dev/null; rm -f ${sq(o.sock)}; exit $s`;
+  const fwd = ['-o', 'ExitOnForwardFailure=yes', '-R', `${o.sock}:${o.local}`];
+  const child = spawn('ssh', [...SSH_OPTS, ...fwd, p.ssh!, script], { stdio: ['pipe', 'pipe', 'pipe'] });
+  child.stdin.on('error', () => {}); // EPIPE when it exited first: never crash the service
+  for (const [, v] of env) child.stdin.write(`${v.replace(/\n/g, '')}\n`);
+  return child;
+}
+
+/** The socket on the place for one task's forward (below its home, in the mirror folder Taskdesk keeps there). */
+export async function agentSocket(p: Place, taskId: string): Promise<string> {
+  const dir = path.posix.join(await remoteHome(p), '.taskdesk-mirror', 'sock');
+  const file = path.posix.join(dir, `mcp-${taskId.replace(/[^A-Za-z0-9_-]/g, '')}.sock`);
+  // A socket an earlier turn left (SSH ended hard) would stop the forward: gone first.
+  const r = await sshRun(p, `mkdir -p ${sq(dir)} && chmod 700 ${sq(dir)} && rm -f ${sq(file)}`);
+  if (r.code !== 0) throw new Error(`Could not prepare ${dir} on ${p.name}: ${r.err.trim().slice(0, 200)}`);
+  return file;
 }
 
 const statusCache = new Map<string, PlaceStatus>();
@@ -479,7 +595,7 @@ export function syncMirror(p: Place, log: (text: string) => void, force = false)
       if (c.code !== 0) log(`Setup on ${p.name}: ${c.err.trim().slice(0, 200)}`);
       s.at = Date.now();
     } catch (e) {
-      log(`Could not bring this Mac's Claude setup to ${p.name}: ${(e as Error).message}. The session runs with the last copy.`);
+      log(`Could not bring ${hubOwns()} Claude setup to ${p.name}: ${(e as Error).message}. The session runs with the last copy.`);
     } finally {
       s.running = null;
     }

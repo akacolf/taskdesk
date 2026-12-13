@@ -1,7 +1,9 @@
 // The Slack adapter against a fake Slack (Web API + a Socket Mode WebSocket): connecting the app, linking a user with a
 // one-time code, strangers ignored, buttons that carry their card, Disconnect; plus the mrkdwn and the text rules.
+import './testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { until } from './testuntil.ts';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -11,6 +13,8 @@ import { WebSocketServer, type WebSocket } from 'ws';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-sl-'));
 fs.mkdirSync(path.join(dir, 'data', 'events'), { recursive: true });
 process.env.TASKDESK_DATA = path.join(dir, 'data');
+// Bot tokens are vault secrets (docs/secrets.md): a vault's token file goes here, never to the server's /srv path.
+process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'secrets');
 process.env.HOME = dir;
 process.env.TASKDESK_MOBILE = '0';
 
@@ -54,13 +58,6 @@ after(() => {
   api.close();
 });
 
-const until = async (ok: () => boolean, ms = 3000) => {
-  const end = Date.now() + ms;
-  while (!ok()) {
-    if (Date.now() > end) throw new Error('timed out');
-    await new Promise((r) => setTimeout(r, 20));
-  }
-};
 let n = 0;
 const dm = (user: string, text: string) => sock!.send(JSON.stringify({ type: 'events_api', envelope_id: `e${++n}`, payload: { event: { type: 'message', channel: 'D0001', channel_type: 'im', user, text, ts: `1.${n}` } } }));
 const posted = () => calls.filter((c) => c.method === 'chat.postMessage');
@@ -91,9 +88,9 @@ test('connect, link with a code, then only the linked user is let in', async () 
   assert.match(link.code!, /^TD-[0-9A-F]{8}$/);
   assert.equal(link.link, 'https://slack.com/app_redirect?app=A0TEST&team=T000TEST');
   dm('UADA00001', link.code!);
-  await until(() => sl.slackStatus(null).allow.length === 1);
-  await until(() => posted().some((c) => /Linked/.test(c.body.text)));
-  await until(() => sl.slackStatus(null).names.UADA00001 === 'Ada Lovelace');
+  await until('slack user allowed', () => sl.slackStatus(null).allow.length === 1, 3000);
+  await until('linked reply posted', () => posted().some((c) => /Linked/.test(c.body.text)), 3000);
+  await until('slack user name loaded', () => sl.slackStatus(null).names.UADA00001 === 'Ada Lovelace', 3000);
   assert.equal(sl.slackStatus(null).linked, true);
   assert.equal(sl.slackChannel.live(null), true);
 
@@ -118,10 +115,23 @@ test('buttons carry their card; Slack gets form fields, blocks as JSON', async (
   );
 });
 
+test('a section cut at 3000 keeps a whole emoji, never half of one', async () => {
+  calls.length = 0;
+  // 2999 characters, then an emoji right where the section's 3000 limit falls, then the rest of a long part.
+  const part = `${'a'.repeat(2999)}😀${'b'.repeat(500)}`;
+  await sl.slackChannel.send(null, { parts: [part], media: [], choices: [{ label: 'Tea' }] } as never);
+  const blocks = JSON.parse(posted().at(-1)!.body.blocks) as { type: string; text: { text: string } }[];
+  assert.equal(blocks[0].type, 'section');
+  const shown = blocks[0].text.text;
+  assert.ok(shown.length <= 3000, "the section stays inside Slack's 3000");
+  assert.ok(!/[\ud800-\udbff]$/.test(shown), 'no section ends in half a pair');
+  assert.ok(shown.endsWith('a'), 'the cut moved back rather than splitting the emoji');
+});
+
 test('a slash command from another direct message answers in the direct message with the app', async () => {
   calls.length = 0;
   sock!.send(JSON.stringify({ type: 'slash_commands', envelope_id: 'sc1', payload: { user_id: 'UADA00001', channel_id: 'D0000009', text: 'help' } }));
-  await until(() => posted().some((c) => /new/.test(c.body.text ?? '')));
+  await until('new task reply posted', () => posted().some((c) => /new/.test(c.body.text ?? '')), 3000);
   assert.ok(posted().every((c) => c.body.channel === 'D0002'), 'never into the colleague chat');
 });
 
@@ -138,7 +148,7 @@ test('Disconnect forgets the tokens, who may write and open link codes', async (
   assert.throws(() => sl.slackLink(null), /tokens first/);
   // Connected again: the old code links nobody.
   await sl.setTokens(null, BOT, APP);
-  await until(() => !!sock && sock.readyState === 1);
+  await until('slack socket open', () => !!sock && sock.readyState === 1, 3000);
   dm('UZED00001', code!);
   await new Promise((r) => setTimeout(r, 200));
   assert.deepEqual(sl.slackStatus(null).allow, []);
@@ -151,4 +161,16 @@ test('mrkdwn out, plain text in', () => {
   assert.equal(sl.fromSlack('see <https://example.com|the site> &amp; <https://example.org> <@U012AB3CD|ada> &lt;3'), 'see the site (https://example.com) & https://example.org @ada <3');
   assert.equal(sl.reactionName('👍'), '+1');
   assert.equal(sl.reactionName('🦄'), null);
+});
+
+test('mrkdwn: a command keeps its first word, on a card and in a one-line ``` span', async () => {
+  const ch = await import('./channels.ts');
+  for (const command of ['sudo systemctl restart nginx', 'reboot', 'cd app\nnpm test']) {
+    const card = ch.cardAsk({ id: 'a', at: 1, kind: 'ask', question: 'Run it?', options: [], links: [], commands: [{ label: 'Run', command }] } as never);
+    assert.ok(sl.toSlack(card).includes('```' + command + '```'), command);
+  }
+  assert.equal(sl.toSlack('```sudo systemctl restart nginx```'), '```sudo systemctl restart nginx```');
+  assert.equal(sl.toSlack('```reboot```'), '```reboot```');
+  assert.equal(sl.toSlack('```\ncd app\nnpm test\n```'), '```cd app\nnpm test```');
+  assert.equal(sl.toSlack('```c++\nint x;\n```'), '```int x;```');
 });

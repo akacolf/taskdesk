@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct NewTaskView: View {
+    /// New task in a project (Projects.swift): the head says so and the task goes into it (`projectId`); the project's
+    /// folder replaces Automatic on the server, a folder picked here wins.
+    var project: ProjectsInfo.Project? = nil
     let onCreated: (String) -> Void
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
@@ -14,6 +17,12 @@ struct NewTaskView: View {
     @State private var place = ""
     /// Incognito: the agent runs in an empty box and knows nothing of the person. No folder, no place.
     @State private var incognito = false
+    /// The model picked here (nil: the default model; provider "auto": Automatic) and its options (reasoning, speed, …).
+    @State private var model: ModelRows.Pick?
+    @State private var traits: ModelOptions.Traits = [:]
+    @State private var models: [ModelItem] = []
+    @State private var providers: [ProviderUsage] = []
+    @State private var pickingModel = false
     @State private var error: String?
     @FocusState private var focused: Bool
     // Held, not observed (see TaskDetailView): only the voice row below observes them.
@@ -22,37 +31,58 @@ struct NewTaskView: View {
     @StateObject private var files = AttachmentDraft()
     /// Voice tasks whose start failed: their recordings wait here to be sent again.
     @ObservedObject private var voiceOutbox = VoiceOutbox.shared
+    @ObservedObject private var dictationJobs = DictationJobs.shared
 
     var body: some View {
         NavigationStack {
             Form {
                 if store.offline { Section { OfflineNote() }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()) }
                 Section(tr("Task")) {
-                    TextField(tr("What should the agent do?"), text: $prompt, axis: .vertical)
-                        .lineLimit(4 ... 12).focused($focused)
-                        .pastesFiles(into: files, api: store.api, focused: focused)
-                    // As in the reply box: tap the mic to speak the task, then ↑ starts it with the voice message at
-                    // once (Taskdesk transcribes it); the I-beam puts the text into the box instead.
+                    // As in the reply box: tap the mic to speak the task, live grey text shows while recording and
+                    // transcribing, ✓ puts the cleaned text into the box to edit, and Start sends it once ready.
                     VoiceObserving(voice: voice, dictation: dictation) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .center, spacing: 8) {
-                            if voice.phase == .idle {
-                                AttachButton(files: files, api: store.api).composerSlot()
-                                DictationStatus(dictation: dictation, quietWhileRecording: true)
-                                Spacer()
-                            } else {
-                                VoiceRecordingBar(voice: voice, dictation: dictation, edit: editVoice)
+                        let livePreview = [dictationJobs.preview(DictationJobs.newTask), voice.phase != .idle ? dictation.live : ""]
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " ")
+                        VStack(alignment: .leading, spacing: 4) {
+                            ZStack(alignment: .topLeading) {
+                                if prompt.isEmpty, !livePreview.isEmpty {
+                                    Text(livePreview)
+                                        .font(.body).foregroundStyle(Palette.inkFaint)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .allowsHitTesting(false)
+                                }
+                                TextField(livePreview.isEmpty ? tr("What should the agent do?") : "", text: $prompt, axis: .vertical)
+                                    .lineLimit(4 ... 12).focused($focused)
+                                    .pastesFiles(into: files, api: store.api, focused: focused)
                             }
-                            if dictation.busy && voice.phase == .idle {
-                                ProgressView().frame(width: 34, height: 34)
-                            } else if store.me?.micShown != false {
-                                VoiceMicButton(voice: voice, dictation: dictation, prepare: { focused = false; dictation.prefix = prompt },
-                                               send: sendVoice, stop: editVoice)
-                                .composerSlot()
+                            if !prompt.isEmpty, !livePreview.isEmpty {
+                                Text(livePreview)
+                                    .font(.body).foregroundStyle(Palette.inkFaint)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
-                        .animation(.easeOut(duration: 0.18), value: voice.phase)
-                    }
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .center, spacing: 8) {
+                                if voice.phase == .idle {
+                                    AttachButton(files: files, api: store.api).composerSlot()
+                                    DictationStatus(dictation: dictation, quietWhileRecording: true)
+                                    Spacer()
+                                } else {
+                                    VoiceRecordingBar(voice: voice, dictation: dictation, done: stopToBox)
+                                }
+                                if dictation.busy && voice.phase == .idle {
+                                    ProgressView().frame(width: 34, height: 34)
+                                } else if store.me?.micShown != false && voice.phase == .idle {
+                                    VoiceMicButton(voice: voice, dictation: dictation, prepare: { focused = false; dictation.prefix = prompt },
+                                                   stop: stopToBox)
+                                    .composerSlot()
+                                }
+                            }
+                            .animation(.easeOut(duration: 0.18), value: voice.phase)
+                            DictationJobStatus(box: DictationJobs.newTask)
+                        }
                     }
                     if !files.isEmpty { AttachmentChips(files: files) }
                 }
@@ -82,9 +112,12 @@ struct NewTaskView: View {
                     .pickerStyle(.navigationLink)
                     if !cwd.isEmpty && cwd != "auto" { Text(cwd).font(.caption).foregroundStyle(.secondary) }
                 } footer: {
-                    if cwd == "auto" { Text(tr("Taskdesk picks the folder from the task, or makes a new one.")) }
+                    if cwd == "auto", let f = project?.cwd, !f.isEmpty {
+                        Text(tr("Default working folder: {folder}", ["folder": f]))
+                    } else if cwd == "auto" { Text(tr("Taskdesk picks the folder from the task, or makes a new one.")) }
                 }
                 }
+                if !incognito { Section { modelField } }
                 if store.places.count > 1 && !incognito {
                     Section {
                         Picker(tr("Runs on"), selection: $place) {
@@ -102,18 +135,32 @@ struct NewTaskView: View {
                 }
                 if let error { Text(error).foregroundStyle(.red) }
             }
-            .navigationTitle(tr("New task"))
+            .sheet(isPresented: $pickingModel) {
+                if let api = store.api {
+                    ModelPicker(current: model ?? .init(provider: "", model: ""), picked: traits, api: api,
+                                startTab: UserDefaults.standard.string(forKey: "demoModelTab"), onTraits: { traits = $0 }) { provider, m in
+                        pickingModel = false
+                        let next = ModelRows.Pick(provider: provider, model: m ?? (provider == "auto" ? "auto" : ""))
+                        if next != model { traits = [:] }  // a new model starts with its defaults
+                        model = next
+                    }
+                }
+            }
+            .navigationTitle(project.map { tr("New task in {project}", ["project": $0.name]) } ?? tr("New task"))
             .scrollDismissesKeyboard(.interactively)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(tr("Start##verb")) { create() }
-                        .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || cwd.isEmpty || store.offline)
+                    Button(tr("Start##verb")) { start() }
+                        .disabled((prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !dictationJobs.working(DictationJobs.newTask) && voice.phase == .idle) || cwd.isEmpty || store.offline)
                 }
             }
             // A share that came while New task is open already.
             .onChange(of: store.shared) { _, _ in takeShared() }
+            // A dictated text that is ready goes into the box while New task shows (DictationJobs).
+            .onAppear { DictationJobs.shared.show(DictationJobs.newTask) { said in prompt = LiveSpeech.join(prompt, said) } }
+            .onDisappear { DictationJobs.shared.hide(DictationJobs.newTask) }
             .task {
                 if let d = store.newTaskDraft, prompt.isEmpty {
                     prompt = d
@@ -132,9 +179,25 @@ struct NewTaskView: View {
                     if v == "locked" { voice.phase = .locked }
                     return
                 }
-                #endif
+                // `-demoNewModel <provider>/<model>`: New task with that model picked; `-demoNewModels 1` opens the picker.
+                if let m = UserDefaults.standard.string(forKey: "demoNewModel"), let slash = m.firstIndex(of: "/") {
+                    model = .init(provider: String(m[..<slash]), model: String(m[m.index(after: slash)...]))
+                    traits = ["effort": .choice("high"), "fastMode": .on(true)]
+                }
+                if UserDefaults.standard.bool(forKey: "demoNewModels") {
+                    Task { try? await Task.sleep(for: .seconds(2)); pickingModel = true }
+                }
+                // The Model row's shots: no keyboard over it.
+                focused = UserDefaults.standard.string(forKey: "demoNewModel") == nil
+                #else
                 focused = true
+                #endif
                 guard let api = store.api else { return }
+                // For the Model field's name, logo and options; the picker loads its own.
+                async let m = try? api.models()
+                async let p = try? api.providers()
+                models = await m ?? []
+                providers = await p ?? []
                 do {
                     folders = try await api.folders()
                 } catch { self.error = error.localizedDescription }
@@ -142,6 +205,31 @@ struct NewTaskView: View {
                 if place.isEmpty { place = store.places.first { $0.default }?.id ?? store.places.first?.id ?? "" }
             }
         }
+    }
+
+    /// The model as a row like Folder: "Default", or the provider's logo, the model and its options ("Opus 5.5 · High ·
+    /// Fast"). A tap opens the model picker (ModelPicker, the same as a task's, with the options bar).
+    private var modelField: some View {
+        let pick = model
+        let m = pick.flatMap { p in models.first { $0.provider == p.provider && $0.id == p.model } }
+        let name = pick == nil ? tr("Default") : pick?.provider == "auto" ? tr("Automatic") : (m?.label.flatMap { $0.isEmpty ? nil : $0 } ?? pick?.model ?? "")
+        let detail = pick.map { ModelOptions.detail(ModelPicker.options(models, $0), traits).split(separator: " · ").map { tr(String($0)) }.joined(separator: " · ") } ?? ""
+        let provider = pick.flatMap { p in providers.first { $0.id == p.provider } }
+        return Button { pickingModel = true } label: {
+            HStack(spacing: 8) {
+                Text(tr("Model")).foregroundStyle(Palette.ink)
+                Spacer(minLength: 8)
+                if pick?.provider == "auto" { Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.secondary) }
+                else if let provider {
+                    ProviderLogo(key: ModelRows.logoKey(.init(id: provider.id, name: provider.name, kind: provider.kind, ready: provider.ready, agent: provider.agent)), size: 16)
+                }
+                Text(detail.isEmpty ? name : "\(name) · \(detail)").foregroundStyle(.secondary).lineLimit(1)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.inkFaint)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel([tr("Model"), name, detail].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     /// What another app shared: its text goes into the box (after what is there), its files are attached and uploaded.
@@ -155,18 +243,34 @@ struct NewTaskView: View {
         }
     }
 
-    /// "Edit as text" in the recording bar: the speech becomes text in the box; Start starts the task.
-    private func editVoice() {
-        withAnimation { voice.reset() }
-        Task { prompt = dictation.boxText(await dictation.finish(api: store.api)) }
-    }
-
-    /// Send in the recording bar: the task starts at once with the voice message (and the typed text, if any); nobody
-    /// waits for the transcript. Only silence: nothing starts, the box keeps its text.
-    private func sendVoice() {
+    /// ✓ in the recording pill: the text comes into the box to edit (DictationJobs; with New task closed it waits as
+    /// the next New task's text).
+    private func stopToBox() {
         withAnimation { voice.reset() }
         guard let file = dictation.finishRecording() else { return }
-        create(voice: file)
+        let st = store
+        DictationJobs.shared.start(box: DictationJobs.newTask, file: file, heard: dictation.lastHeard, before: prompt, api: store.api) { said in
+            st.newTaskDraft = LiveSpeech.join(st.newTaskDraft ?? "", said)
+        }
+    }
+
+    /// Start: with dictated text still being written down (or a recording running), the task starts at once and its
+    /// text follows when it is ready (VoiceOutbox with `asText`); else as typed.
+    private func start() {
+        if voice.phase != .idle || dictationJobs.working(DictationJobs.newTask) { return sendDictated() }
+        create()
+    }
+
+    /// ↑ in the recording bar (or Start while "Transcribing…"): the task starts now with the typed text, and the
+    /// dictated text follows once it is written down. Only silence: nothing starts, the box keeps its text.
+    private func sendDictated() {
+        withAnimation { voice.reset() }
+        var recs = DictationJobs.shared.take(DictationJobs.newTask).map { (file: $0.file, heard: $0.heard, voiceId: $0.voiceId) }
+        if dictation.state == .recording, let file = dictation.finishRecording() { recs.append((file, dictation.lastHeard, nil)) }
+        guard let first = recs.first else { return }
+        // A second recording still being written down at the same moment (rare): the task takes the first one.
+        for r in recs.dropFirst() { try? FileManager.default.removeItem(at: r.file) }
+        create(voice: first)
     }
 
     /// A voice task that did not start: Send tries it again (same task id, so it never starts twice), Delete drops it.
@@ -194,7 +298,10 @@ struct NewTaskView: View {
     /// The task as the list shows it until Taskdesk has it.
     private func pendingTask(id: String, text: String, voice: Bool, cwd: String, place: String, incognito: Bool) -> TaskItem {
         let now = Date().timeIntervalSince1970 * 1000
-        let first = text.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
+        let cleaned = text.replacing(#/\[image[ \u{00A0}]#\d+\]/#, with: " ")
+        let first = cleaned.split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.replacing(#/[ \t]+/#, with: " ").trimmingCharacters(in: .whitespaces) }
+            .first(where: { !$0.isEmpty }) ?? ""
         // The server's title for a voice task until its transcript is in (routes/tasks.ts VOICE_TITLE).
         let title = first.count > 80 ? String(first.prefix(77)) + "…" : (first.isEmpty ? (voice ? "Voice message" : "New task") : first)
         return TaskItem(id: id, title: title, prompt: text, cwd: cwd == "auto" || incognito ? "~" : cwd, status: "working", busy: true, pending: nil, updatedAt: now, createdAt: now, place: place.isEmpty || incognito ? nil : place, owner: store.me?.person, incognito: incognito ? true : nil)
@@ -204,12 +311,17 @@ struct NewTaskView: View {
     /// (the app picks the task id, like web/NewSession.tsx). A failure takes it out again and brings the text back.
     /// `voice`: a recording (Dictation.finishRecording) that goes with the task; VoiceOutbox sends it, and keeps it when
     /// the task cannot start.
-    private func create(voice file: URL? = nil) {
+    private func create(voice rec: (file: URL, heard: String, voiceId: String?)? = nil) {
+        let file = rec?.file
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = kept.flatMap { $0.text == text ? $0.id : nil } ?? String(format: "%08x", UInt32.random(in: .min ... .max))
         let t = pendingTask(id: id, text: text, voice: file != nil, cwd: cwd, place: place, incognito: incognito)
         let files = self.files
         let cwd = self.cwd, place = self.place, incognito = self.incognito
+        let pick = incognito ? nil : model, picks = incognito ? [:] : traits
+        let projectId = project?.id
+        // The new task shows under its project at once (the projects are read again only every 20 s).
+        if let projectId, !incognito { store.projects?.taskProjects[id] = projectId }
         if let file {
             let st = store
             store.add(t)
@@ -217,7 +329,10 @@ struct NewTaskView: View {
             onCreated(id)
             Task {
                 let full = await files.composeWhenReady(text)
-                VoiceOutbox.shared.send(taskId: id, file: file, typed: full, newTask: .init(cwd: cwd, place: place.isEmpty ? nil : place, incognito: incognito), store: st)
+                VoiceOutbox.shared.send(taskId: id, file: file, typed: full, newTask: .init(cwd: cwd, place: place.isEmpty ? nil : place, incognito: incognito,
+                                                                                                provider: pick?.provider, model: pick?.model, traits: picks.isEmpty ? nil : picks,
+                                                                                                projectId: incognito ? nil : projectId), store: st,
+                                        asText: true, heard: rec?.heard ?? "", voiceId: rec?.voiceId)
             }
             return
         }
@@ -228,7 +343,9 @@ struct NewTaskView: View {
         Task {
             do {
                 let full = await files.composeWhenReady(text)
-                _ = try await api.newTask(prompt: full, cwd: incognito ? "" : cwd, place: place.isEmpty ? nil : place, id: id, incognito: incognito)
+                _ = try await api.newTask(prompt: full, cwd: incognito ? "" : cwd, place: place.isEmpty ? nil : place, id: id, incognito: incognito,
+                                       provider: pick?.provider, model: pick?.model, traits: picks, projectId: projectId)
+                if projectId != nil { store.projectsDue() }
                 _ = await store.refresh()
             } catch {
                 // The answer may be what got lost: when the server knows the id, the task did start.
@@ -353,7 +470,7 @@ struct SettingsView: View {
                     }
                     NavigationLink { DevicesView() } label: { Label(tr("Places"), systemImage: "desktopcomputer.and.iphone") }
                 } header: { Text(tr("Devices")) } footer: {
-                    Text(tr("Your computer: Run on my computer without asking and the Computer guard. Places: where agents run, and your computers and phones on the Taskdesk network."))
+                    Text(tr("Your computer: Run on my computer without asking, linking it with this phone, and on a Mac the Computer guard. Places: where agents run, and your computers and phones on the Taskdesk network."))
                 }
                 if store.pairing?.isDemo == true {
                     Section {
@@ -496,7 +613,8 @@ struct BehaviorView: View {
     @AppStorage(Store.chatFullscreenKey) private var chatFullscreen = false
     @AppStorage(LinkOpening.key) private var linksInApp = false
     @AppStorage(QuickLink.key) private var quickLink = QuickLink.fallback
-    @AppStorage(SpeechToText.key) private var speechToText = SpeechToText.taskdesk
+    @AppStorage(SpeechToText.key) private var speechToText = SpeechToText.standard
+    @AppStorage(Haptics.key) private var haptics = true
     @State private var chipError: String?
     @State private var voiceError: String?
     @State private var languageError: String?
@@ -523,6 +641,12 @@ struct BehaviorView: View {
                     .tint(Palette.live)
             } header: { Text(tr("Wide screen")) } footer: {
                 Text(tr("On a wide screen (the Duo opened or turned, an iPad) a task opens with the chat over the full width and the list hidden. The button at the top left of the chat shows the list again. Off (default): list and chat side by side. This device only."))
+            }
+            Section {
+                Toggle(tr("Haptics"), isOn: $haptics)
+                    .tint(Palette.live)
+            } header: { Text(tr("Touch")) } footer: {
+                Text(tr("On (default): a light tap when you send, a firmer one when you answer a card, and one when the open task needs you or is done. Off: no taps from Taskdesk. The system's own haptics setting still applies. This device only."))
             }
             if store.me != nil {
                 Section {

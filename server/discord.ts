@@ -11,9 +11,8 @@
 //
 // Data per person: <data>/channels/discord/<person>/config.json (allowlist, the DM channel, the bot's names) and
 // secret.json (the bot token), 0600 in a 0700 folder. Routes: routes/channels.ts. Plain fetch and Node's own WebSocket.
-import fs from 'node:fs';
 import path from 'node:path';
-import { mediaServable } from './routes/media.ts';
+import { MEDIA_MAX, readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
@@ -229,10 +228,12 @@ async function connect(person: string | null) {
         const ws = new WebSocket(`${session?.url ?? GATEWAY()}/?v=10&encoding=json`);
         conn.ws = ws;
         let beat: NodeJS.Timeout | undefined;
+        let firstBeat: NodeJS.Timeout | undefined;
         let done = false;
         const finish = () => {
           if (done) return;
           done = true;
+          clearTimeout(firstBeat);
           clearInterval(beat);
           clearTimeout(hello);
           resolve();
@@ -268,9 +269,12 @@ async function connect(person: string | null) {
           if (f.op === 10) {
             clearTimeout(hello);
             const every = (f.d as { heartbeat_interval: number }).heartbeat_interval;
+            clearTimeout(firstBeat);
             clearInterval(beat);
-            setTimeout(heartbeat, Math.floor(every * Math.random()));
-            beat = setInterval(heartbeat, every);
+            firstBeat = setTimeout(() => {
+              heartbeat();
+              beat = setInterval(heartbeat, every);
+            }, Math.floor(every * Math.random()));
             if (session) send({ op: 6, d: { token: sec.token, session_id: session.id, seq: session.seq } });
             else send({ op: 2, d: { token: sec.token, intents: INTENTS, properties: { os: 'linux', browser: 'taskdesk', device: 'taskdesk' } } });
           } else if (f.op === 11) acked = true;
@@ -464,13 +468,17 @@ export const discordChannel: Channel = {
       if (i === 0 && q?.id && q.channel === chat) body.message_reference = { message_id: q.id, fail_if_not_exists: false };
       await call(sec.token, 'POST', `/channels/${chat}/messages`, body);
     }
-    // Files: up to ten per message, each only from the places Taskdesk serves media from.
-    const ok = msg.media.filter((f) => mediaServable(f));
+    // Files: up to ten per message, each only from the places Taskdesk serves media from and that this person may see,
+    // read once now (readMediaFor), so a file swapped for a link while a batch uploads cannot go out instead.
+    const ok = msg.media.flatMap((f) => {
+      const data = readMediaFor(person, f, MEDIA_MAX);
+      return data ? [{ f, data }] : [];
+    });
     for (let i = 0; i < ok.length; i += 10) {
       const form = new FormData();
       const batch = ok.slice(i, i + 10);
-      form.set('payload_json', JSON.stringify({ attachments: batch.map((f, n) => ({ id: n, filename: path.basename(f) })), allowed_mentions: { parse: [] } }));
-      batch.forEach((f, n) => form.set(`files[${n}]`, new Blob([fs.readFileSync(f)]), path.basename(f)));
+      form.set('payload_json', JSON.stringify({ attachments: batch.map(({ f }, n) => ({ id: n, filename: path.basename(f) })), allowed_mentions: { parse: [] } }));
+      batch.forEach(({ f, data }, n) => form.set(`files[${n}]`, new Blob([data]), path.basename(f)));
       await call(sec.token, 'POST', `/channels/${chat}/messages`, form);
     }
   },

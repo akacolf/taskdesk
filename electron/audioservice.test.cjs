@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { findAudioServicePids, restartAudioService } = require('./audioservice.cjs');
+const { findAudioServicePids, restartAudioService, restartSharedAudioService } = require('./audioservice.cjs');
 
 test('findAudioServicePids matches Audio Service utility processes only', () => {
   const pids = findAudioServicePids([
@@ -109,4 +109,31 @@ test('restartAudioService returns false and logs when no Audio Service is runnin
   assert.equal(goneLogs.length, 1);
   assert.match(goneLogs[0], /found pid 99/);
   assert.match(goneLogs[0], /ESRCH/);
+});
+
+test('restartSharedAudioService coalesces concurrent restarts and resets afterwards', async () => {
+  let kills = 0;
+  let releaseWait;
+  const opts = {
+    platform: 'win32',
+    getAppMetrics: () => [{ pid: 77, type: 'Utility', serviceName: 'audio.mojom.AudioService' }],
+    kill: () => {
+      kills++;
+    },
+    wait: () =>
+      new Promise((resolve) => {
+        releaseWait = resolve;
+      }),
+    waitMs: 50,
+  };
+  const first = restartSharedAudioService(opts);
+  const second = restartSharedAudioService(opts);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(kills, 1);
+  releaseWait();
+  assert.deepEqual(await Promise.all([first, second]), [true, true]);
+
+  // A subsequent call after the in-flight reset finishes runs a fresh restart.
+  assert.equal(await restartSharedAudioService({ ...opts, wait: async () => {} }), true);
+  assert.equal(kills, 2);
 });

@@ -67,4 +67,21 @@ async function restartAudioService({
   return true;
 }
 
-module.exports = { findAudioServicePids, restartAudioService };
+let inFlightReset = null;
+
+/**
+ * Coalesces concurrent Audio Service restarts in the main process so two callers (e.g. reply box and
+ * dictation overlay) share one reset instead of racing on ESRCH or killing a newly spawned process.
+ */
+function restartSharedAudioService(opts) {
+  if (!inFlightReset) {
+    inFlightReset = Promise.resolve()
+      .then(() => restartAudioService(opts))
+      .finally(() => {
+        inFlightReset = null;
+      });
+  }
+  return inFlightReset;
+}
+
+module.exports = { findAudioServicePids, restartAudioService, restartSharedAudioService };
