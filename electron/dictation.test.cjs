@@ -17,17 +17,22 @@ test('keyLabel: built-in keys, function keys, HID specs, and unknown specs', () 
 
 test('createLiveApple: stop while startLive is pending cancels the session instead of leaking it', async () => {
   let resolveStart;
+  let onStartCalled;
+  const startCalled = new Promise((r) => { onStartCalled = r; });
   let stoppedCount = 0;
   const live = createLiveApple({
     apple: {
-      startLive: () => new Promise((r) => { resolveStart = r; }),
+      startLive: () => {
+        onStartCalled();
+        return new Promise((r) => { resolveStart = r; });
+      },
     },
     readVoice: async () => {},
     getLanguages: () => ['en'],
     getSystemLanguages: () => ['en-US'],
   });
   const starting = live.start(() => {});
-  await new Promise((r) => setTimeout(r, 10));
+  await startCalled;
   await live.stop();
   resolveStart({ push() {}, stop: async () => { stoppedCount++; } });
   const res = await starting;
