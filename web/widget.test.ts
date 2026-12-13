@@ -46,6 +46,18 @@ test('a whole page keeps its own styles, gets the CSP first, and shows in a fixe
   // A page without <head> still gets the CSP before its content.
   const bare = widgetDoc('<html><body><p>x</p></body></html>', 'w3', t);
   assert.ok(bare.indexOf('Content-Security-Policy') < bare.indexOf('<p>x</p>'));
+  // A <!doctype html> page without <html> or <head> (including with <header>) still gets CSP, theme vars, and bridge first.
+  for (const [id, raw] of [
+    ['w4', '<!doctype html><body><script>1</script><p>x</p></body>'],
+    ['w5', '<!-- note --><!doctype html><header>Title</header><div>hi</div>'],
+  ] as const) {
+    const d = widgetDoc(raw, id, t);
+    assert.ok(d.includes(WIDGET_CSP), id);
+    assert.ok(d.includes('--ink:#111'), id);
+    assert.ok(d.includes(`"${id}"`), id);
+    assert.ok(d.indexOf('Content-Security-Policy') < d.indexOf(raw.includes('<script>') ? '<script>' : '<header>'), id);
+    assert.doesNotMatch(d, /<header><meta/, `${id}: must not inject inside <header>`);
+  }
 });
 
 test('comments: a picked element from the frame, and the text for the reply box', () => {
