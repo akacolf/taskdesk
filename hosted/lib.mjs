@@ -180,9 +180,6 @@ export const hetzner = {
     const r = await http('POST', '/servers', { name, server_type: p.type, image: 'ubuntu-24.04', location: 'nbg1', user_data: ud, ssh_keys: sshKeys.map(Number), labels: { taskdesk: 'hosted' } });
     return { id: String(r.server.id), eur: p.eur + p.setupEur };
   },
-  async reinstall() {
-    throw new Error('Hetzner has no warm pool (servers are ready in a minute): create a new one');
-  },
   async get(http, id) {
     const s = (await http('GET', `/servers/${id}`)).server;
     return { id: String(s.id), status: s.status, ip: (s.public_net && s.public_net.ipv4 && s.public_net.ipv4.ip) || '', name: s.name, cancelDate: null };
