@@ -2,6 +2,8 @@
 // model that eats memory never takes the service down, and ending the process frees every byte of the model. It keeps
 // the last model loaded; engine.ts ends the worker after the person's idle time. IPC with `serialization: 'advanced'`
 // (typed arrays pass as they are).
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type * as T from 'transcribe-cpp';
 
 type Req =
@@ -56,6 +58,42 @@ function languageFor(m: T.TranscribeModel, language: string | undefined): string
 
 const RATE = 16000;
 
+export function chunkVadSegments(
+  pcm: Float32Array,
+  segments: ReadonlyArray<{ startSample: number; endSample: number }>,
+  opts: { filterSilence: boolean; longForm: boolean; maxSamples: number },
+): Float32Array[] {
+  const pieces: Float32Array[] = [];
+  let cur: [number, number][] = [];
+  let len = 0;
+  const flush = () => {
+    if (!len) return;
+    const out = new Float32Array(len);
+    let o = 0;
+    for (const [a, b] of cur) {
+      out.set(pcm.subarray(a, b), o);
+      o += b - a;
+    }
+    pieces.push(out);
+    cur = [];
+    len = 0;
+  };
+  for (const seg of segments) {
+    const a = opts.filterSilence ? seg.startSample : (cur.length ? cur[cur.length - 1][1] : 0);
+    const b = seg.endSample;
+    if (!opts.longForm && len + (b - a) > opts.maxSamples) flush();
+    cur.push([a, b]);
+    len += b - a;
+  }
+  if (!opts.filterSilence && cur.length) {
+    const last = cur[cur.length - 1];
+    len += pcm.length - last[1];
+    last[1] = pcm.length;
+  }
+  flush();
+  return pieces;
+}
+
 async function transcribe(r: Extract<Req, { op: 'transcribe' }>): Promise<{ text: string; ms: number; backend: string }> {
   const started = Date.now();
   const m = await modelFor(r.model, r.backend);
@@ -69,30 +107,7 @@ async function transcribe(r: Extract<Req, { op: 'transcribe' }>): Promise<{ text
       const res = await s.run(r.pcm, { minSilenceMs: 300, speechPadMs: 200, ...(longForm ? {} : { maxSpeechMs: Math.floor(maxSamples / RATE) * 1000 }) });
       if (r.filterSilence && !res.segments.length) return { text: '', ms: Date.now() - started, backend: m.backend };
       if (res.segments.length) {
-        pieces = [];
-        let cur: number[][] = [];
-        let len = 0;
-        const flush = () => {
-          if (!len) return;
-          const out = new Float32Array(len);
-          let o = 0;
-          for (const [a, b] of cur) {
-            out.set(r.pcm.subarray(a, b), o);
-            o += b - a;
-          }
-          pieces.push(out);
-          cur = [];
-          len = 0;
-        };
-        for (const seg of res.segments) {
-          const a = r.filterSilence ? seg.startSample : (cur.length ? cur[cur.length - 1][1] : 0);
-          const b = seg.endSample;
-          if (!longForm && len + (b - a) > maxSamples) flush();
-          cur.push([a, b]);
-          len += b - a;
-        }
-        if (!r.filterSilence && cur.length) cur[cur.length - 1][1] = r.pcm.length;
-        flush();
+        pieces = chunkVadSegments(r.pcm, res.segments, { filterSilence: r.filterSilence, longForm, maxSamples });
       }
     }
   }
@@ -118,19 +133,21 @@ async function transcribe(r: Extract<Req, { op: 'transcribe' }>): Promise<{ text
   return { text, ms: Date.now() - started, backend: m.backend };
 }
 
-process.on('message', async (msg: Req) => {
-  try {
-    let value: unknown;
-    if (msg.op === 'backends') {
-      const t = await load();
-      value = (await t.getAvailableBackendsAsync()).map((b) => ({ kind: b.kind, deviceType: b.deviceType, name: b.name, description: b.description }));
-    } else if (msg.op === 'info') {
-      const m = await modelFor(msg.model, msg.backend);
-      value = { capabilities: m.capabilities, backend: m.backend, arch: m.arch };
-    } else value = await transcribe(msg);
-    process.send!({ id: msg.id, ok: true, value });
-  } catch (e) {
-    process.send!({ id: msg.id, ok: false, error: (e as Error).message || String(e) });
-  }
-});
-process.on('disconnect', () => process.exit(0));
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.on('message', async (msg: Req) => {
+    try {
+      let value: unknown;
+      if (msg.op === 'backends') {
+        const t = await load();
+        value = (await t.getAvailableBackendsAsync()).map((b) => ({ kind: b.kind, deviceType: b.deviceType, name: b.name, description: b.description }));
+      } else if (msg.op === 'info') {
+        const m = await modelFor(msg.model, msg.backend);
+        value = { capabilities: m.capabilities, backend: m.backend, arch: m.arch };
+      } else value = await transcribe(msg);
+      process.send!({ id: msg.id, ok: true, value });
+    } catch (e) {
+      process.send!({ id: msg.id, ok: false, error: (e as Error).message || String(e) });
+    }
+  });
+  process.on('disconnect', () => process.exit(0));
+}

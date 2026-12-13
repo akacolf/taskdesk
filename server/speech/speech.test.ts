@@ -274,3 +274,26 @@ test('learnSpeechWords: adds cleaned words, skips builtins, keeps hand-added cas
   assert.deepEqual(r2.added, []);
   assert.equal(speechPrefs(null).words[1]?.term, 'acmecorp');
 });
+
+test('chunkVadSegments: extending the final segment with filterSilence off preserves all trailing samples', async () => {
+  const { chunkVadSegments } = await import('./worker.ts');
+  const pcm = Float32Array.from({ length: 20 }, (_, i) => i + 1);
+  // Final VAD segment ends at 14 (< pcm.length 20), and the second segment triggers a flush before it.
+  const pieces = chunkVadSegments(
+    pcm,
+    [{ startSample: 2, endSample: 8 }, { startSample: 10, endSample: 14 }],
+    { filterSilence: false, longForm: false, maxSamples: 10 },
+  );
+  assert.equal(pieces.length, 2);
+  assert.deepEqual([...pieces[0]], [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual([...pieces[1]], [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+
+  // With filterSilence on, only the voiced ranges are kept.
+  const filtered = chunkVadSegments(
+    pcm,
+    [{ startSample: 2, endSample: 8 }, { startSample: 10, endSample: 14 }],
+    { filterSilence: true, longForm: false, maxSamples: 10 },
+  );
+  assert.equal(filtered.length, 1);
+  assert.deepEqual([...filtered[0]], [3, 4, 5, 6, 7, 8, 11, 12, 13, 14]);
+});
