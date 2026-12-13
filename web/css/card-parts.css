@@ -77,3 +77,26 @@
 .dock-card .dock-opts .dock-opt.first kbd { color: inherit; border-color: color-mix(in srgb, var(--on-action) 30%, transparent); }
 .dock-card .dock-opts > .dock-opt-wrap:has(> .dock-opt.first) > .opt-explain { color: var(--on-action); }
 .dock-card .dock-opts > .dock-opt-wrap:has(> .dock-opt.first) + .dock-opt-wrap { border-top-color: transparent; }
+
+/* Questions on a card (CardQA.tsx): under an option, the person's question and the agent's answer, and the field to
+   ask one. Quiet, indented to the option's text, so the options stay the card's main thing. */
+.card-qa { display: flex; flex-direction: column; gap: 8px; margin: 2px 0 6px 12px; padding-left: 10px; border-left: 2px solid var(--line-soft); }
+.card-qa-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.card-qa-q { font-size: var(--fs-sm); color: var(--ink-muted); overflow-wrap: anywhere; }
+.card-qa-who { font-weight: 600; color: var(--ink-faint); margin-right: 2px; }
+.card-qa-a { font-size: var(--fs-sm); color: var(--ink); min-width: 0; overflow-wrap: anywhere; }
+.card-qa-a > :first-child { margin-top: 0; }
+.card-qa-a > :last-child { margin-bottom: 0; }
+.card-qa-a.waiting { color: var(--ink-faint); display: flex; align-items: center; gap: 6px; }
+.card-qa-dots { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: card-qa-pulse 1.2s ease-in-out infinite; }
+@keyframes card-qa-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .card-qa-dots { animation: none; } }
+.card-ask { margin: 2px 0 6px 12px; }
+.card-ask-field { min-height: 0; }
+
+/* A card's media with captions (a decision stack's "Before" / "After"): side by side where there is room. */
+.media.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.media-item figcaption.media-caption { font-size: var(--fs-xs); font-weight: 600; opacity: .8; }
+/* Inside the options' box: a row of its own under the option, indented to the option's text. */
+.dock-card .dock-opts > .card-qa, .dock-card .dock-opts > .card-ask, .dock-card .dock-steps > .card-qa, .dock-card .dock-steps > .card-ask { margin: 0; border-left: 0; padding: 8px 12px 10px 38px; }
+.dock-card .dock-opts > :is(.card-qa, .card-ask) + .dock-opt-wrap { border-top: 0.5px solid var(--line-soft); }

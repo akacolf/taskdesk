@@ -53,7 +53,7 @@ import { getPerson, isMultiplayer, listPeople, personByLogin } from './people.ts
 import { asPerson } from './settings.ts';
 import { MCP_TOKEN_HEADER, can, canAttachTerminal, isAdmin, mcpAllowed, visibleTo } from './authz.ts';
 import { PREVIEW_PREFIX, servePreview } from './preview.ts';
-import { SHARE_PREFIX, canAccessShare, getShare, parseShareHost, parseSharePath, proxyShare, proxyShareUpgrade, shareOriginUrl, shareTailnetRedirect } from './meshshare.ts';
+import { SHARE_HEADER, SHARE_PREFIX, canAccessShare, getShare, parseSharePath, shareIdOf, proxyShare, proxyShareUpgrade, shareOriginUrl, shareTailnetRedirect } from './meshshare.ts';
 import { DEMO, DIST, Router, allowedHost, allowedOrigin, failed, json, markSocketConn, meshName, readBody, requestHost, requestUrl, viaSocket } from './routes/router.ts';
 import { serveMedia, sendMedia } from './routes/media.ts';
 import { MAIL_IMG, serveMailImage } from './mailimg.ts';
@@ -288,7 +288,7 @@ const onRequest: http.RequestListener = (req, res) => {
   }
   // Per-share origin (`<id>.share.localhost` / `<id>.share.<meshname>`, #1240): isolated from Taskdesk's own origin
   // so shared page scripts can never call `/api` or open `/ws`. Routes every path directly to the shared port.
-  const shareHostId = parseShareHost(requestHost(req), meshName());
+  const shareHostId = shareIdOf(requestHost(req), req.headers[SHARE_HEADER], meshName());
   if (shareHostId) {
     const share = getShare(shareHostId);
     if (!share) {
@@ -577,6 +577,9 @@ function flushBatches() {
 }
 
 const onUpgrade = (req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
+  // Node takes its own error listener off an upgraded socket: without one, a client that drops during the caller
+  // lookup (or before a refusal is written) ends the whole service.
+  socket.on('error', () => {});
   const url = requestUrl(req);
   if (!url) {
     socket.destroy();
@@ -595,7 +598,7 @@ const onUpgrade = (req: http.IncomingMessage, socket: import('node:stream').Dupl
 
 function upgradeAs(ctx: Ctx, req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer, url: URL) {
   // Per-share origin WebSocket upgrades (`<id>.share.*`): route strictly to the shared port, never Taskdesk's `/ws`.
-  const shareHostId = parseShareHost(requestHost(req), meshName());
+  const shareHostId = shareIdOf(requestHost(req), req.headers[SHARE_HEADER], meshName());
   if (shareHostId) {
     const share = getShare(shareHostId);
     if (!share) {
@@ -734,7 +737,7 @@ server.listen(PORT, '127.0.0.1', () => {
   // Older tasks' PR links for the search (Task.prs, web/prs.ts), once, in the background.
   setTimeout(() => void indexPrs().catch((e) => console.error('[prs] index failed', e)), 30_000);
   inboxRoutes.startInboxTimer();
-  // Model prices for Settings › Usage, fetched again every 12 hours (prices.ts).
+  // Model prices for Settings › Usage and costs, fetched again every 12 hours (prices.ts).
   startPrices(DATA_DIR);
   startPlanPrices(DATA_DIR);
   // A fresh server with no speech to text downloads the recommended local model once (dictate.ts speechFirstRun).

@@ -1,7 +1,8 @@
 // Start a task like a new session in Claude Code desktop: a big composer in the middle, folder and model in its bar.
+import { type Draft, openDraft, read, saveDraft, write } from './newdraft.ts';
 import { modKey } from './keys.ts';
 import { RefChips, useAttachments } from './Attach.tsx';
-import { dropRef, goneRefs, insertRef, plainRefs, promptFirstLine } from './imagerefs.ts';
+import { cutLine, dropRef, goneRefs, insertRef, plainRefs, promptFirstLine } from './imagerefs.ts';
 import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type GitInfo, type SidebarProject, type Task, type VoiceMeta } from './api.ts';
 import { createModelFields, resolveSessionModel } from './defaultModel.ts';
@@ -10,9 +11,8 @@ import { ModelPicker, optionsOf } from './ModelPicker.tsx';
 import { triggerDetail, validTraits, type Traits } from './modeloptions.ts';
 import { stickyTraits } from './modelpicker.ts';
 import { I } from './icons.tsx';
-import { DictationState, useDictation, useVoice, VoiceBar, VoiceError, VoiceLive, VoiceMic, isVoiceKey } from './Voice.tsx';
-import { around, dictate, insertAt, joinSaid, showBox, takeWorking } from './voicetext.ts';
-import { watchDictationEdits } from './dictlearn.ts';
+import { DictationState, useDictationBox, useVoice, VoiceBar, VoiceError, VoiceLive, VoiceMic, isVoiceKey } from './Voice.tsx';
+import { around, dictate, joinSaid, takeWorking } from './voicetext.ts';
 import type { Recording } from './voice.ts';
 import { folderName, tildify } from './md.tsx';
 import { PlacePicker, placeName, usePlaces } from './Places.tsx';
@@ -60,22 +60,6 @@ const AUTO_HINT = 'Picks the folder from the task, or makes one';
 /** The prompt "Add instructions" puts in the box: the agent writes the folder's CLAUDE.md. */
 const INSTRUCTIONS_PROMPT =
   'Write a short CLAUDE.md for this folder: what the project is, how to build, test and run it, and the rules an agent must follow here. Read the code first; keep it under 60 lines.';
-
-const read = (k: string) => {
-  try {
-    return localStorage.getItem(k);
-  } catch {
-    return null;
-  }
-};
-const write = (k: string, v: string | null) => {
-  try {
-    if (v === null) localStorage.removeItem(k);
-    else localStorage.setItem(k, v);
-  } catch {
-    // storage blocked
-  }
-};
 
 export function FolderPicker({ folders, current, onPick, onClose }: { folders: Folder[]; current: string; onPick: (p: string) => void; onClose: () => void }) {
   const tr = useT();
@@ -166,14 +150,17 @@ export type NewTask = {
 
 /** `developer` (web/features.ts): folders, branches and places show. Off: the agent picks the folder by itself and the
  *  chips are the person's projects (the sidebar's own folders) instead of folders on disk. */
-export function NewSession({ onCancel, onStart, error: startError, developer = true, projects = [], initialProject = null }: { onCancel: () => void; onStart: (n: NewTask) => void; error?: string | null; developer?: boolean; projects?: SidebarProject[]; initialProject?: string | null }) {
-  const [prompt, setPrompt] = useState(() => read('new-draft') ?? '');
+export function NewSession({ onCancel, onStart, waiting, onTake, developer = true, projects = [], initialProject = null }: { onCancel: () => void; onStart: (n: NewTask) => void; waiting: Draft[]; onTake: (draft: Draft) => void; developer?: boolean; projects?: SidebarProject[]; initialProject?: string | null }) {
+  const [draft] = useState(() => openDraft(waiting, initialProject));
+  const nextDraft = waiting.find((d) => d !== draft);
+  const [prompt, setPrompt] = useState(draft.text);
   // Every new task starts on "Automatic"; a folder picked here is for this task only.
   const [cwdPicked, setCwd] = useState(AUTO_FOLDER);
   // Developer off: always the automatic folder.
   const cwd = developer ? cwdPicked : AUTO_FOLDER;
-  const [project, setProject] = useState(initialProject);
-  useEffect(() => setProject(initialProject), [initialProject]);
+  const startProject = initialProject ?? draft.project;
+  const [project, setProject] = useState(startProject);
+  useEffect(() => setProject(startProject), [startProject]);
   const [newProject, setNewProject] = useState<string | null>(null);
   // The folder picker (FolderRef.tsx): "@" puts @path/ into the text.
   const [folderPick, setFolderPick] = useState<{ from: number; to: number } | null>(null);
@@ -205,14 +192,13 @@ export function NewSession({ onCancel, onStart, error: startError, developer = t
   // The place of the last task; else the default for new tasks (⇧P).
   const [place, setPlace] = useState<string | null>(() => read('last-place'));
   const placeId = place && places?.some((p) => p.id === place) ? place : (places?.find((p) => p.default)?.id ?? 'mac');
-  // A create that failed in the background brings the draft back here with its error.
   const [privateOn, setPrivateOn] = useState(false);
   // From the caps App already loaded (no pop-in when the screen opens); /api/setup below confirms it.
   const [canIncognito, setCanIncognito] = useState(() => getCaps().incognito);
   const [incognitoOn, setIncognitoOn] = useState(false);
   const incognito = incognitoOn && canIncognito;
   const [privateError, setPrivateError] = useState<string | null>(null);
-  const error = privateError ?? startError ?? null;
+  const error = privateError ?? draft.error;
   const textRef = useRef<HTMLTextAreaElement>(null);
   // Enter or R on the New task page while its text field lost focus (App's key handler sends it).
   useEffect(() => {
@@ -238,7 +224,10 @@ export function NewSession({ onCancel, onStart, error: startError, developer = t
     // Confirm the person's default model (fast settings read, no slow provider checks).
     void syncDefaultModel();
   }, []);
-  useEffect(() => write('new-draft', prompt || null), [prompt]);
+  useEffect(() => saveDraft(prompt, project), [prompt, project]);
+  useEffect(() => {
+    if (waiting.includes(draft)) onTake(draft);
+  }, [draft, waiting, onTake]);
   useEffect(() => {
     if (!cwd || cwd === AUTO_FOLDER) return setInfo(null);
     api
@@ -296,35 +285,10 @@ export function NewSession({ onCancel, onStart, error: startError, developer = t
   const voice = useVoice((rec) => {
     if (rec) dictate('new', rec, around(textRef.current, document.activeElement === textRef.current));
   });
-  const dictation = useDictation('new');
+  const dictation = useDictationBox('new', textRef, setPrompt);
   const liveText = [dictation.preview, voice.live].map((s) => s.trim()).filter(Boolean).join(' ');
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
-  useEffect(() => {
-    let stopLearn: (() => void) | null = null;
-    const off = showBox('new', (said) => {
-      const el = textRef.current;
-      const trimmed = said.trim();
-      setPrompt((cur) => {
-        const r = insertAt(cur, el && document.activeElement === el ? el.selectionStart : cur.length, said);
-        const spanStart = r.caret - trimmed.length;
-        requestAnimationFrame(() => {
-          const box = textRef.current;
-          if (!box) return;
-          if (document.activeElement === box) box.setSelectionRange(r.caret, r.caret);
-          if (trimmed && spanStart >= 0 && box.value.slice(spanStart, r.caret) === trimmed) {
-            stopLearn?.();
-            stopLearn = watchDictationEdits(box, spanStart, trimmed, (words) => void api.speechLearn(words).catch(() => {}));
-          }
-        });
-        return r.text;
-      });
-    });
-    return () => {
-      stopLearn?.();
-      off();
-    };
-  }, []);
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const v = voiceRef.current;
@@ -363,7 +327,7 @@ export function NewSession({ onCancel, onStart, error: startError, developer = t
       // The desktop app's own call; an app from before it still takes the link.
       if (app?.privateTask) void app.privateTask(task);
       else window.open(`taskdesk://private-task?d=${encodeURIComponent(JSON.stringify(task))}`);
-      write('new-draft', null);
+      saveDraft();
       setPrompt('');
       onCancel();
       return;
@@ -380,7 +344,7 @@ export function NewSession({ onCancel, onStart, error: startError, developer = t
     const firstLine = promptFirstLine(text);
     const task: Task = {
       id,
-      title: (firstLine.length > 80 ? `${firstLine.slice(0, 77)}…` : firstLine) || tr('New task'),
+      title: cutLine(firstLine, 80) || tr('New task'),
       prompt: text,
       cwd: incognito || cwd === AUTO_FOLDER ? '~' : cwd,
       model: useModel?.model ?? '',
@@ -401,7 +365,7 @@ export function NewSession({ onCancel, onStart, error: startError, developer = t
     const modelFields = createModelFields(picked, defaultModel, incognito, incognitoOk);
     const pickedTraits = shownModel && !isAutoPick(shownModel) ? validTraits(optionsOf(models, providers, shownModel), traits ?? stickyTraits(shownModel)) : {};
     if (Object.keys(pickedTraits).length) Object.assign(modelFields, { traits: pickedTraits });
-    const about = firstLine.length > 120 ? `${firstLine.slice(0, 117)}…` : firstLine;
+    const about = cutLine(firstLine, 120);
     const projectId = projects.find((p) => p.name === project)?.id;
     const body = incognito ? { cwd: '', ...modelFields, incognito: true, id } : { cwd, ...modelFields, place: placeId, id, ...(projectId ? { projectId } : {}), ...(cron ? { repeat: { cron, about }, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}) };
     setRepeat(REPEAT_OFF);
@@ -409,7 +373,7 @@ export function NewSession({ onCancel, onStart, error: startError, developer = t
     if (!incognito) {
       write('last-place', placeId);
     }
-    write('new-draft', null);
+    saveDraft();
     if (take) {
       setPrompt('');
       onStart({
@@ -752,6 +716,13 @@ export function NewSession({ onCancel, onStart, error: startError, developer = t
               </div>
             </div>
             {error && <Notice tone="danger" inline className="new-error">{error}</Notice>}
+            {nextDraft && (
+              <Notice tone="info" inline className="new-error">
+                {nextDraft.error && tr('An earlier task didn’t start.')} {prompt
+                  ? tr('Send or clear this draft, then reopen New task to recover the previous one.')
+                  : tr('Reopen New task to recover the saved draft.')}
+              </Notice>
+            )}
             <div className="composer-hint">
               <span className="hint-item"><Kbd>↵</Kbd> {tr('start')}</span>
               <span className="hint-item"><Kbd>⇧↵</Kbd> {tr('new line')}</span>

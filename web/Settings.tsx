@@ -48,6 +48,7 @@ export type SettingsId =
   | "email"
   | "chats"
   | "browser"
+  | "browser-sites"
   | "reports"
   | "care"
   | "profile"
@@ -66,8 +67,6 @@ export type SettingsSection = {
   /** A page inside another section (a messenger inside Personal assistant, Per folder inside Connectors): not in the list,
    *  its parent stays marked, and the page gets a back link to it. Search still finds its rows. */
   parent?: SettingsId;
-  /** A tab of its parent's page (Load in Usage): the page shows the tabs, so no back link. */
-  tab?: boolean;
 };
 
 /** Each section's tile in the list: its icon on a square, one tone for all (the look of the system settings on
@@ -100,6 +99,7 @@ const ICON: Record<SettingsId, keyof typeof I> = {
   secrets: "key",
   webhooks: "external",
   browser: "globe",
+  "browser-sites": "globe",
   mac: "laptop",
   import: "download",
   phone: "phone",
@@ -381,9 +381,9 @@ export function Settings({
       <div className="settings-top">
         {/* A phone's page: the bar's back goes up one level (the parent page, or the list), as in a phone's settings. */}
         {!beside && phone && paged ? (
-          <Button variant="ghost" size="sm" className="page-back" onClick={() => (parent && !current.tab ? onSection(parent.id) : setPaged(false))} tip={parent && !current.tab ? tr("Back to {section}", { section: tr(parent.label) }) : tr("All settings")}>
+          <Button variant="ghost" size="sm" className="page-back" onClick={() => (parent ? onSection(parent.id) : setPaged(false))} tip={parent ? tr("Back to {section}", { section: tr(parent.label) }) : tr("All settings")}>
             <I.back />
-            <span>{tr(parent && !current.tab ? parent.label : "Settings")}</span>
+            <span>{tr(parent ? parent.label : "Settings")}</span>
           </Button>
         ) : (
           !beside && !popup && (
@@ -495,7 +495,7 @@ export function Settings({
         </nav>
         <div className="settings-pane" ref={paneRef}>
           <div className="settings-pane-inner" key={current.id}>
-            {parent && !current.tab && !phone && (
+            {parent && !phone && (
               <Button variant="ghost" size="sm" className="page-back set-parent" onClick={() => onSection(parent.id)} tip={tr("Back to {section}", { section: tr(parent.label) })}>
                 <I.back />
                 <span>{tr(parent.label)}</span>
@@ -641,6 +641,23 @@ export function SetRow({ label, sub, status, tip, children }: { label: ReactNode
       )}
       <span className="set-value">{children}</span>
     </div>
+  );
+}
+
+/** A row that opens a page inside this section (Keys in Passwords and keys, Load in Usage and costs): its name, a
+ *  short state under it and Open ›. The page itself gets a back link here (`parent` in its section). Pages inside a
+ *  section instead of tabs over its title (docs/ui.md: the title always stands on top). */
+export function SubpageRow({ label, status, warn, keys, onOpen }: { label: string; status?: ReactNode; warn?: boolean; keys?: string; onOpen: () => void }) {
+  const tr = useT();
+  return (
+    <SetGroup>
+      <SetRow label={label} status={warn ? undefined : status}>
+        {warn && status && <Badge tone="warn">{status}</Badge>}
+        <Button variant="outline" size="sm" onClick={onOpen} tip={keys ? `${label} · ${keys}` : label}>
+          {tr("Open ›")}
+        </Button>
+      </SetRow>
+    </SetGroup>
   );
 }
 

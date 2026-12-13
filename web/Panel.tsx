@@ -172,7 +172,7 @@ function firstSentence(text: string) {
 }
 
 type PanelProps = { task: Task; events: ChatEvent[] | undefined; info: GitInfo | null; onConnectors: () => void; onPreview?: (l: Link) => void;
-  /** The person's own default (Settings › Behavior › Compact at): 1M instead of 400k. */
+  /** The person's own default (Settings › Tasks and replies › Compact at): 1M instead of 400k. */
   fullContext?: boolean };
 
 type OutKind = 'artifact' | 'pr' | 'local' | 'link' | 'media' | 'doc' | 'file';
@@ -330,7 +330,7 @@ function Env({ task, info, onConnectors }: Omit<PanelProps, 'events'>) {
   );
 }
 
-/** How full the session's context is. Where it compacts is a setting (Settings › Behavior › Compact at; ⇧K for one
+/** How full the session's context is. Where it compacts is a setting (Settings › Tasks and replies › Compact at; ⇧K for one
  *  task), not a control here. Other engines can report their own capacity. */
 function ContextSection({ task, fullContext }: { task: Task; fullContext: boolean }) {
   const tr = useT();

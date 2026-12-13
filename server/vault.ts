@@ -107,7 +107,7 @@ function savedClient(provider: ProviderId): string {
 /**
  * The phone-held kind (a Google or Microsoft account whose sign-in an older Taskdesk kept on the phone) goes after
  * this day (CLAUDE.md "Renames keep the old name working"; tested in vaultmove.test.ts): nothing adds one any more,
- * Google and Microsoft sign in on the server (Taskdesk › Connectors) with all three levels. Until then an existing
+ * Google and Microsoft sign in on the server (Settings › Connectors) with all three levels. Until then an existing
  * one still works (approve mints its access on the phone with `providers`, TASKDESK_VAULT_GOOGLE_CLIENT_ID /
  * TASKDESK_VAULT_MICROSOFT_CLIENT_ID or the saved client), and its row says "Sign in again on the server", which moves
  * it to the server's own connector at "Asks you" (`movedToServer`). Then remove: `providers`, SCOPES' phone use,
@@ -184,7 +184,7 @@ export type Account = {
   connector?: string;
   /** Writing was allowed at the sign-in on the phone. */
   write?: boolean;
-  /** Level "Never for agents" (Taskdesk › Connectors): no task gets the connector; else it is "Asks you". */
+  /** Level "Never for agents" (Settings › Connectors): no task gets the connector; else it is "Asks you". */
   off?: boolean;
 };
 export type Call = { at: number; tool: string; status: 'ok' | 'error' | 'refused'; detail?: string };

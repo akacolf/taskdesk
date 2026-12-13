@@ -14,6 +14,7 @@ import { createCipheriv, createECDH, createPrivateKey, hkdfSync, randomBytes, si
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './store.ts';
+import { setAside } from './setaside.ts';
 
 /** One browser's subscription (PushSubscription.toJSON()), the person it belongs to (single-user: null). */
 export type WebSub = { endpoint: string; p256dh: string; auth: string; person: string | null; name?: string; at: number };
@@ -50,26 +51,14 @@ export function endpointAllowed(endpoint: string): boolean {
 
 // ---------- subscriptions ----------
 
-/** The subscriptions as saved. Only a missing file is none; a file that does not read throws, so that no subscribe or
- *  unsubscribe saves over it and drops every other browser. */
-function readSubs(): WebSub[] {
-  let list: unknown;
-  try {
-    list = JSON.parse(fs.readFileSync(SUBS_FILE, 'utf8'));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw new Error(`The list of browsers for notifications does not read: ${(e as Error).message}`);
-  }
-  if (!Array.isArray(list)) throw new Error('The list of browsers for notifications does not read: it is not a list.');
-  return (list as WebSub[]).filter((s) => s && typeof s.endpoint === 'string' && endpointAllowed(s.endpoint));
-}
-
-/** For sending and showing: a list that does not read counts as no browsers, and the log says why. */
 export function webSubscriptions(): WebSub[] {
   try {
-    return readSubs();
+    const list = JSON.parse(fs.readFileSync(SUBS_FILE, 'utf8')) as WebSub[];
+    if (!Array.isArray(list)) throw new Error('not a list');
+    return list.filter((s) => s && typeof s.endpoint === 'string' && endpointAllowed(s.endpoint));
   } catch (e) {
-    console.error(`[webpush] ${(e as Error).message}`);
+    // Only a missing file is no browsers; a file that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(SUBS_FILE, e);
     return [];
   }
 }
@@ -93,20 +82,13 @@ export function addWebSub(input: { endpoint?: unknown; keys?: unknown; name?: un
   const name = typeof input.name === 'string' ? input.name.slice(0, 80) : undefined;
   const sub: WebSub = { endpoint, p256dh, auth, person, ...(name ? { name } : {}), at: now };
   // An endpoint is one browser profile: whoever subscribes it last owns it.
-  saveSubs([...readSubs().filter((s) => s.endpoint !== endpoint), sub]);
+  saveSubs([...webSubscriptions().filter((s) => s.endpoint !== endpoint), sub]);
   return sub;
 }
 
 /** The browser unsubscribed (notifications off) or the push service says it is gone. Only the person's own. */
 export function removeWebSub(endpoint: string, person?: string | null) {
-  let list: WebSub[];
-  try {
-    list = readSubs();
-  } catch (e) {
-    // Kept as it is: the other browsers stay in it.
-    console.error(`[webpush] ${(e as Error).message}`);
-    return;
-  }
+  const list = webSubscriptions();
   const keep = list.filter((s) => !(s.endpoint === endpoint && (person === undefined || s.person === person)));
   if (keep.length !== list.length) saveSubs(keep);
 }

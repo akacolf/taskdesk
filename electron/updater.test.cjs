@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { compileFunction } = require('node:vm');
-const { uninstallCleanup, windowsHomeFiles, wantsUpdateNow, squirrelEvent, pickRelease, newer, downloadedBytes, updateExe, loginItem, windowsIdentity, SQUIRREL_ID } = require('./updater.cjs');
+const { uninstallCleanup, windowsHomeFiles, wantsUpdateNow, squirrelEvent, pickRelease, newer, downloadedBytes, updateExe, loginItem, startupItem, windowsIdentity, SQUIRREL_ID } = require('./updater.cjs');
 
 test('Windows installer hooks exit before loading normal desktop modules', () => {
   const main = compileFunction(fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8'), ['require', 'process']);
@@ -87,6 +87,102 @@ test('main.cjs takes the sign-in entry from loginItem and builds no Update.exe a
   const src = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
   assert.match(src, /updater\.loginItem\(true\)/);
   assert.doesNotMatch(src, /--processStart/);
+});
+
+// Electron 45's Windows login item calls (shell/browser/browser_win.cc) on a fake registry: the Run key and
+// Explorer\StartupApproved\Run, where Task Manager › Startup apps marks an entry on (02…) or off (03…).
+function fakeWindows(name) {
+  const run = new Map();
+  const approved = new Map();
+  const line = (s) => [s.path, ...(s.args || [])].join(' '); // stands in for FormatCommandLineString
+  const on = (mark) => mark === undefined || /^0[02]00/.test(mark); // no mark, 00… or 02…: on
+  const app = {
+    setLoginItemSettings(s) {
+      if (!s.openAtLogin) return void (approved.delete(name), run.delete(name));
+      run.set(name, { path: s.path, args: s.args || [], line: line(s) });
+      // `enabled` defaults to true, and true deletes the mark: the bug, Task Manager's off undone at every start.
+      if (s.enabled === false) approved.set(name, '030000000000000000000000');
+      else approved.delete(name);
+    },
+    getLoginItemSettings(o) {
+      const launchItems = [...run]
+        .filter(([, v]) => v.path.toLowerCase() === o.path.toLowerCase())
+        .map(([k, v]) => ({ name: k, path: v.path, args: v.args, scope: 'user', enabled: on(approved.get(k)) }));
+      const openAtLogin = run.get(name)?.line === line(o);
+      return { openAtLogin, executableWillLaunchAtLogin: launchItems.some((i) => i.enabled), launchItems };
+    },
+  };
+  return {
+    app,
+    approved,
+    run,
+    taskManager: {
+      disable: () => approved.set(name, '030000001B71D1FDE08ADD01'),
+      enable: () => approved.set(name, '020000000000000000000000'),
+    },
+  };
+}
+const exe = path.join('/x', 'taskdesk', 'app-0.5.192', 'Taskdesk.exe');
+// What main.cjs does at every start of the installed app.
+function start(w) {
+  const item = loginItem(true, exe);
+  const set = startupItem(item, w.app.getLoginItemSettings({ path: item.path, args: item.args }), SQUIRREL_ID);
+  if (set) w.app.setLoginItemSettings(set);
+}
+
+test('start at sign-in: Disable in Task Manager stays off at the next start', () => {
+  const w = fakeWindows(SQUIRREL_ID);
+  start(w);
+  assert.equal(w.run.get(SQUIRREL_ID).line, `${updateExe(exe)} --processStart Taskdesk.exe`);
+  assert.equal(w.approved.has(SQUIRREL_ID), false, 'a new install starts at sign-in');
+  w.taskManager.disable();
+  start(w);
+  assert.equal(w.approved.get(SQUIRREL_ID), '030000001B71D1FDE08ADD01', 'still off, untouched');
+  // Before: every start wrote the entry with Electron's default enabled: true, and the off was gone.
+  const before = fakeWindows(SQUIRREL_ID);
+  before.app.setLoginItemSettings(loginItem(true, exe));
+  before.taskManager.disable();
+  before.app.setLoginItemSettings(loginItem(true, exe));
+  assert.equal(before.approved.has(SQUIRREL_ID), false);
+  // Turned on again in Task Manager: stays on.
+  w.taskManager.enable();
+  start(w);
+  assert.equal(w.approved.get(SQUIRREL_ID), '020000000000000000000000');
+});
+
+test('start at sign-in: an old Run key is written anew, and an off stays off', () => {
+  // 0.5.186 and older wrote --processStart "\"Taskdesk.exe\"" (#1688); the next start puts the right command in.
+  const w = fakeWindows(SQUIRREL_ID);
+  w.app.setLoginItemSettings({ openAtLogin: true, path: updateExe(exe), args: ['--processStart', '"Taskdesk.exe"'] });
+  w.taskManager.disable();
+  start(w);
+  assert.equal(w.run.get(SQUIRREL_ID).line, `${updateExe(exe)} --processStart Taskdesk.exe`);
+  assert.match(w.approved.get(SQUIRREL_ID), /^03/, 'off');
+  const on = fakeWindows(SQUIRREL_ID);
+  on.app.setLoginItemSettings({ openAtLogin: true, path: updateExe(exe), args: ['--processStart', '"Taskdesk.exe"'] });
+  start(on);
+  assert.equal(on.run.get(SQUIRREL_ID).line, `${updateExe(exe)} --processStart Taskdesk.exe`);
+  assert.equal(on.approved.has(SQUIRREL_ID), false, 'on');
+});
+
+test('startupItem: only our own entry of this sign-in counts', () => {
+  const item = loginItem(true, exe);
+  const entry = { name: SQUIRREL_ID, path: item.path, args: item.args, scope: 'user', enabled: true };
+  const other = (o) => ({ openAtLogin: false, launchItems: [{ ...entry, ...o }] });
+  assert.equal(startupItem(item, { openAtLogin: true, launchItems: [] }, SQUIRREL_ID), null);
+  assert.deepEqual(startupItem(item, { openAtLogin: false, launchItems: [] }, SQUIRREL_ID), item);
+  assert.deepEqual(startupItem(item, undefined, SQUIRREL_ID), item);
+  const off = { ...item, enabled: false };
+  assert.deepEqual(startupItem(item, other({ enabled: false }), SQUIRREL_ID.toUpperCase()), off);
+  assert.deepEqual(startupItem(item, other({ enabled: false, name: 'Another app' }), SQUIRREL_ID), item);
+  assert.deepEqual(startupItem(item, other({ enabled: false, scope: 'machine' }), SQUIRREL_ID), item);
+});
+
+test('main.cjs writes the sign-in entry only through startupItem', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  assert.match(src, /updater\.startupItem\(item, now, WIN_ID\.appId\)/);
+  assert.match(src, /if \(set\) app\.setLoginItemSettings\(set\)/);
+  assert.doesNotMatch(src, /app\.setLoginItemSettings\(viaSquirrel/);
 });
 
 test('the installed app claims the id Squirrel writes into its shortcuts', () => {
@@ -212,7 +308,7 @@ test('setupLinux: the AppImage downloads and is ready; a .deb only hears of it',
   const sum = crypto.createHash('sha256').update(fresh).digest('hex');
   const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
   const debArch = process.arch === 'arm64' ? 'arm64' : 'amd64';
-  const list = [lrel('desktop-v0.3.1', [`Taskdesk-${arch}.AppImage`, `taskdesk_${debArch}.deb`, 'SHA256SUMS'], {})];
+  const list = [lrel('desktop-edge', [`Taskdesk-${arch}.AppImage`, `taskdesk_${debArch}.deb`, 'SHA256SUMS'], { prerelease: true, body: '<!-- desktop: desktop-v0.3.1 -->' })];
   list[0].assets.forEach((a) => (a.digest = null));
   const net = {
     fetch: async (u) => {
@@ -243,9 +339,9 @@ test('setupLinux: the AppImage downloads and is ready; a .deb only hears of it',
   assert.equal(await d.check(), true);
   assert.equal(d.state(), 'available');
   await d.check();
-  assert.deepEqual(told, [['0.3.1', 'https://example.com/desktop-v0.3.1']]); // told once per version
+  assert.deepEqual(told, [['0.3.1', 'https://example.com/desktop-edge']]); // told once per version
   assert.equal(await d.now(), 'notice');
-  assert.deepEqual(opened, ['https://example.com/desktop-v0.3.1']);
+  assert.deepEqual(opened, ['https://example.com/desktop-edge']);
 
   assert.equal(setupLinux({ app: fakeApp, net, shell: {}, kind: 'portable', every: 0 }).state(), 'off');
   assert.equal(setupLinux({ app: fakeApp, net, shell: {}, kind: 'appimage', appImage: path.join(dir, 'gone'), every: 0 }).state(), 'off');
@@ -342,40 +438,95 @@ function fakeGitHub(routes) {
   return { fetch, calls };
 }
 
-test('releaseSource: edge takes the list, stable and beta the build their pointer names', async () => {
+test('releaseSource: edge takes desktop-edge, beta the betas and releases, stable the releases with a desktop build', async () => {
   const api = 'https://api.github.com/repos/o/r';
-  const build = (v) => ({ tag_name: `desktop-v${v}`, assets: [{ name: 'RELEASES' }] });
+  const withBuild = (tag, v, extra = {}) => ({ tag_name: tag, body: `Notes.\n<!-- desktop: desktop-v${v} -->`, assets: [{ name: 'RELEASES' }], ...extra });
   const routes = {
-    [`${api}/releases?per_page=30`]: [build('0.3.62'), build('0.3.61'), build('0.3.60')],
-    [`${api}/releases/tags/desktop-stable`]: { body: '<!-- desktop: desktop-v0.3.60 -->' },
-    [`${api}/releases/tags/desktop-beta`]: { body: '<!-- desktop: desktop-v0.3.61 -->' },
-    [`${api}/releases/tags/desktop-v0.3.60`]: build('0.3.60'),
-    [`${api}/releases/tags/desktop-v0.3.61`]: build('0.3.61'),
+    [`${api}/releases?per_page=100`]: [
+      withBuild('v0.5.0-beta.2', '0.5.61', { prerelease: true }),
+      { tag_name: 'v0.5.0-beta.1', prerelease: true, body: 'No desktop files (before the v… releases carried them).' },
+      withBuild('v0.4.1', '0.4.70'),
+      withBuild('v0.4.0', '0.4.60'),
+      withBuild('desktop-beta', '0.5.61', { prerelease: true }), // a pointer: only the apps from before read it
+      { tag_name: 'desktop-v0.5.62', assets: [{ name: 'RELEASES' }] }, // the bridge, for the apps from before
+      { tag_name: 'v0.6.0-rc1', body: '<!-- desktop: desktop-v0.6.1 -->' }, // no channel's tag
+    ],
+    [`${api}/releases/tags/desktop-edge`]: withBuild('desktop-edge', '0.5.64', { prerelease: true }),
   };
   const gh = fakeGitHub(routes);
   const src = releaseSource({ fetch: gh.fetch, repo: 'o/r' });
-  assert.deepEqual((await src('edge')).map((r) => r.tag_name), ['desktop-v0.3.62', 'desktop-v0.3.61', 'desktop-v0.3.60']);
-  assert.deepEqual((await src('stable')).map((r) => r.tag_name), ['desktop-v0.3.60']);
-  assert.deepEqual((await src('beta')).map((r) => r.tag_name), ['desktop-v0.3.61']);
-  assert.equal(pickRelease(await src('stable'), '0.3.62', 'o/r'), null, 'no channel goes back to an older build');
-  assert.equal(pickRelease(await src('stable'), '0.3.59', 'o/r').version, '0.3.60');
-  // beta also gets a release that is newer than its beta
-  routes[`${api}/releases/tags/desktop-stable`] = { body: '<!-- desktop: desktop-v0.3.62 -->' };
-  routes[`${api}/releases/tags/desktop-v0.3.62`] = build('0.3.62');
-  const fresh = releaseSource({ fetch: fakeGitHub(routes).fetch, repo: 'o/r' });
-  assert.deepEqual((await fresh('beta')).map((r) => r.tag_name), ['desktop-v0.3.62']);
-  // no pointer yet: nothing to update to
+  assert.deepEqual((await src('edge')).map((r) => r.tag_name), ['desktop-edge']);
+  assert.deepEqual((await src('beta')).map((r) => r.tag_name), ['v0.5.0-beta.2', 'v0.4.1', 'v0.4.0']);
+  assert.deepEqual((await src('stable')).map((r) => r.tag_name), ['v0.4.1', 'v0.4.0']);
+  assert.equal(pickRelease(await src('edge'), '0.5.61', 'o/r').version, '0.5.64');
+  assert.equal(pickRelease(await src('beta'), '0.5.0', 'o/r').version, '0.5.61');
+  assert.deepEqual(pickRelease(await src('stable'), '0.4.62', 'o/r'), { version: '0.4.70', shown: '0.4.1 (build 70)', feed: 'https://github.com/o/r/releases/download/v0.4.1', size: 0 });
+  assert.equal(pickRelease(await src('stable'), '0.5.61', 'o/r'), null, 'no channel goes back to an older build');
+  assert.equal(await src.pointer('stable'), 'desktop-v0.4.70');
+  assert.equal(await src.pointer('beta'), 'desktop-v0.5.61');
+  // nothing yet: nothing to update to
   const none = releaseSource({ fetch: fakeGitHub({}).fetch, repo: 'o/r' });
   assert.deepEqual(await none('stable'), []);
+  assert.deepEqual(await none('edge'), []);
+  assert.equal(await none.pointer('beta'), null);
+  // a stable promoted from an older commit sits on a later page of the list; the pointers of before until the first
+  const many = Array.from({ length: 100 }, (_, i) => ({ tag_name: `desktop-v0.5.${300 - i}`, assets: [{ name: 'RELEASES' }] }));
+  const paged = releaseSource({ fetch: fakeGitHub({
+    [`${api}/releases?per_page=100`]: many,
+    [`${api}/releases?per_page=100&page=2`]: [withBuild('v0.4.1', '0.4.70')],
+    [`${api}/releases/tags/desktop-beta`]: { tag_name: 'desktop-beta', prerelease: true, body: '<!-- desktop: desktop-v0.5.163 -->' },
+  }).fetch, repo: 'o/r' });
+  assert.deepEqual((await paged('stable')).map((r) => r.tag_name), ['v0.4.1']);
+  assert.equal(await paged.pointer('stable'), 'desktop-v0.4.70');
+  assert.equal(await paged.pointer('beta'), 'desktop-v0.4.70', 'a stable counts for beta too');
+  const before = releaseSource({ fetch: fakeGitHub({ [`${api}/releases/tags/desktop-beta`]: { tag_name: 'desktop-beta', prerelease: true, body: '<!-- desktop: desktop-v0.5.163 -->' } }).fetch, repo: 'o/r' });
+  assert.equal(await before.pointer('beta'), 'desktop-v0.5.163', 'before the first beta with files: the pointer of before');
+  assert.equal(await before.pointer('stable'), null);
 });
 
 test('releaseSource sends the ETag again and reuses the answer of a 304', async () => {
-  const url = 'https://api.github.com/repos/o/r/releases?per_page=30';
-  const gh = fakeGitHub({ [url]: [{ tag_name: 'desktop-v0.3.62' }] });
+  const url = 'https://api.github.com/repos/o/r/releases/tags/desktop-edge';
+  const gh = fakeGitHub({ [url]: { tag_name: 'desktop-edge', body: '<!-- desktop: desktop-v0.3.62 -->' } });
   const src = releaseSource({ fetch: gh.fetch, repo: 'o/r' });
   assert.equal((await src('edge')).length, 1);
-  assert.equal((await src('edge')).length, 1, 'the 304 gives the cached list');
+  assert.equal((await src('edge')).length, 1, 'the 304 gives the cached release');
   assert.equal(gh.calls.length, 2);
+});
+
+test('releaseSource gives up on a fetch that never answers', async () => {
+  const { releaseSource } = require('./updater.cjs');
+  let sawSignal = false;
+  // The fetch honors `signal` like net.fetch: the timeout ends the call, so the check's busy flag clears and the
+  // next 5-minute tick asks again.
+  const hung = (u, o) => {
+    sawSignal = o?.signal instanceof AbortSignal;
+    return new Promise((_, reject) => o.signal.addEventListener('abort', () => reject(o.signal.reason)));
+  };
+  const src = releaseSource({ fetch: hung, repo: 'o/r', timeout: 10 });
+  // AbortSignal.timeout's own timer does not keep the event loop alive (the app's ticks do); the test needs a holder.
+  const hold = setInterval(() => {}, 25);
+  try {
+    await assert.rejects(src('stable'), /abort|Timeout/i);
+  } finally {
+    clearInterval(hold);
+  }
+  assert.equal(sawSignal, true);
+});
+
+test('releaseSource with a list of its own (the install checks): desktop-edge comes from that list', async () => {
+  const src = releaseSource({ fetch: fakeGitHub({ local: [{ tag_name: 'desktop-edge', body: '<!-- desktop: desktop-v0.3.9 -->' }, { tag_name: 'v0.3.0' }] }).fetch, repo: 'o/r', list: 'local' });
+  assert.deepEqual((await src('edge')).map((r) => r.tag_name), ['desktop-edge']);
+});
+
+test('buildOf: the build a release names, or a build release of its own; the bridge stays until LEGACY_UNTIL', () => {
+  const { buildOf, LEGACY_UNTIL } = require('./updater.cjs');
+  assert.deepEqual(buildOf({ tag_name: 'v0.5.0', body: '<!-- desktop: desktop-v0.5.70 -->' }), { version: '0.5.70', tag: 'desktop-v0.5.70' });
+  assert.deepEqual(buildOf({ tag_name: 'desktop-v0.5.62' }), { version: '0.5.62', tag: 'desktop-v0.5.62' });
+  assert.equal(buildOf({ tag_name: 'desktop-v0.5.62', prerelease: true }), null);
+  assert.equal(buildOf({ tag_name: 'v0.5.0', body: '<!-- desktop: desktop-v0.5.70 -->', draft: true }), null);
+  assert.equal(buildOf({ tag_name: 'v0.5.0-beta.1', body: 'no files' }), null);
+  assert.match(LEGACY_UNTIL, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(LEGACY_UNTIL >= '2027-03-13', 'apps from before keep updating for at least three months');
 });
 
 test('startChannel: a fresh install starts on the channel of its own build', () => {
@@ -427,7 +578,7 @@ test('ownChannel: a new beta install hands on beta before its first update check
   assert.equal(await own.get(), 'beta');
   assert.equal(asked, 2, 'the pointers once');
   files.set('/c', 'edge\n');
-  assert.equal(own.now(), 'edge', 'the file (Settings › Care, the update check) wins');
+  assert.equal(own.now(), 'edge', 'the file (Settings › Maintenance, the update check) wins');
   assert.equal(ownChannel({ env: { TASKDESK_UPDATE_CHANNEL: 'stable' }, file: '/c', fsx, pointer, current: '0.3.64' }).now(), 'stable');
   // Offline: stable for now, asked again next time.
   let up = false;
@@ -441,13 +592,6 @@ test('ownChannel: a new beta install hands on beta before its first update check
   assert.equal(await hung.get(), 'stable');
 });
 
-test('releaseSource.pointer names the build of a pointer release', async () => {
-  const api = 'https://api.github.com/repos/o/r';
-  const src = releaseSource({ fetch: fakeGitHub({ [`${api}/releases/tags/desktop-beta`]: { body: '<!-- desktop: desktop-v0.3.64 -->' } }).fetch, repo: 'o/r' });
-  assert.equal(await src.pointer('beta'), 'desktop-v0.3.64');
-  assert.equal(await src.pointer('stable'), null);
-});
-
 test('a release shows the name a person reads: the Taskdesk version and the build, not the updaters\' number', () => {
   const { shownOf, pickRelease } = require('./updater.cjs');
   assert.equal(shownOf({ name: 'Taskdesk desktop 0.3.3 (build 195)' }, '0.3.195'), '0.3.3 (build 195)');
@@ -459,6 +603,10 @@ test('a release shows the name a person reads: the Taskdesk version and the buil
   const p = pickRelease(list, '0.3.94', 'o/r');
   assert.equal(p.version, '0.3.195');
   assert.equal(p.shown, '0.3.3 (build 195)');
+  // A beta or a release names its own version and the build; the rolling edge release its title.
+  assert.equal(shownOf({ tag_name: 'v0.5.0-beta.2' }, '0.5.210'), '0.5.0-beta.2 (build 210)');
+  assert.equal(shownOf({ tag_name: 'v0.5.0' }, '0.5.210'), '0.5.0 (build 210)');
+  assert.equal(shownOf({ tag_name: 'desktop-edge', name: 'Taskdesk edge 0.5.0 (build 212)' }, '0.5.212'), '0.5.0 (build 212)');
 });
 
 test('reading the channel at start writes nothing, so a new Beta install still starts on beta (#1099)', async () => {
@@ -508,33 +656,22 @@ test('ownChannel.get() reflects an external edit to the channel file without res
   assert.equal(await own.get(), 'edge');
 });
 
-test('hotfix desktop builds: edge skips release/X.Y builds, beta and stable take them via pointer', async () => {
+test('hotfix desktop builds: a release/X.Y release is a lower build, so apps on the next minor never take it', async () => {
   const { isHotfixRelease, pickRelease } = require('./updater.cjs');
+  assert.equal(isHotfixRelease({ body: 'Branch: release/0.4\n<!-- release-branch: release/0.4 -->' }), true);
+  assert.equal(isHotfixRelease({ body: 'Built from master.' }), false);
   const api = 'https://api.github.com/repos/o/r';
-  const masterRel = rel('desktop-v0.4.200', { body: 'Built from master.' });
-  const hotfixRel = rel('desktop-v0.4.215', { body: 'Branch: release/0.4\n<!-- release-branch: release/0.4 -->' });
-  assert.equal(isHotfixRelease(masterRel), false);
-  assert.equal(isHotfixRelease(hotfixRel), true);
-
   const src = releaseSource({
     fetch: fakeGitHub({
-      [`${api}/releases?per_page=30`]: [hotfixRel, masterRel],
-      [`${api}/releases/tags/desktop-beta`]: { body: '<!-- desktop: desktop-v0.4.215 -->' },
-      [`${api}/releases/tags/desktop-stable`]: { body: '<!-- desktop: desktop-v0.4.215 -->' },
-      [`${api}/releases/tags/desktop-v0.4.215`]: hotfixRel,
+      [`${api}/releases?per_page=100`]: [
+        { tag_name: 'v0.4.1', body: '<!-- desktop: desktop-v0.4.215 -->', assets: [{ name: 'RELEASES' }] },
+        { tag_name: 'v0.5.0', body: '<!-- desktop: desktop-v0.5.200 -->', assets: [{ name: 'RELEASES' }] },
+      ],
     }).fetch,
     repo: 'o/r',
   });
-
-  // Edge never sees the release/0.4 hotfix build even when its build number is higher.
-  const edgeList = await src('edge');
-  assert.deepEqual(edgeList.map((r) => r.tag_name), ['desktop-v0.4.200']);
-  assert.equal(pickRelease(edgeList, '0.4.200', 'o/r'), null);
-
-  // Beta and stable resolve the hotfix build through their channel pointers.
-  assert.deepEqual((await src('beta')).map((r) => r.tag_name), ['desktop-v0.4.215']);
-  assert.deepEqual((await src('stable')).map((r) => r.tag_name), ['desktop-v0.4.215']);
-  assert.equal(pickRelease(await src('stable'), '0.4.200', 'o/r').version, '0.4.215');
+  assert.equal(pickRelease(await src('stable'), '0.4.190', 'o/r').version, '0.5.200');
+  assert.equal(pickRelease(await src('stable'), '0.5.200', 'o/r'), null);
 });
 
 test('wantsUpdateNow: TaskdeskSetup.exe over an installed app passes --update-now', () => {
@@ -593,11 +730,59 @@ test('uninstallCleanup: the install folder goes after Update.exe ended; settings
   assert.doesNotMatch(uninstallCleanup({ execPath: odd, exists: () => true }).launcher, /Neil|"/);
 });
 
+// updater.cjs as Squirrel's uninstall hook runs it: Update.exe faked (it ends at once), the hook's log in a temp
+// folder.
+async function uninstallHook(app) {
+  const { EventEmitter } = require('node:events');
+  const os = require('node:os');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-uninstall-'));
+  const spawn = () => {
+    const child = new EventEmitter();
+    setImmediate(() => child.emit('close', 0));
+    return child;
+  };
+  const file = path.join(__dirname, 'updater.cjs');
+  const mod = { exports: {} };
+  const fakes = { 'node:child_process': { spawn }, 'node:os': { ...os, tmpdir: () => tmp } };
+  const own = (id) => fakes[id] || require(id);
+  const params = ['require', 'module', 'exports', '__dirname', '__filename'];
+  compileFunction(fs.readFileSync(file, 'utf8'), params)(own, mod, mod.exports, __dirname, file);
+  const quit = new Promise((resolve) => (app.quit = resolve));
+  app.getPath = () => path.join(tmp, 'userData');
+  assert.equal(mod.exports.handleSquirrelEvent(app, ['Taskdesk.exe', '--squirrel-uninstall']), true);
+  await quit;
+  const log = fs.readFileSync(path.join(tmp, 'taskdesk-uninstall-hook.log'), 'utf8');
+  fs.rmSync(tmp, { recursive: true, force: true });
+  return log;
+}
+
+test('the uninstall hook takes the taskdesk:// handler back, like the sign-in entry', async () => {
+  // Left behind, HKCU\Software\Classes\taskdesk named the deleted app-<version>\Taskdesk.exe: a taskdesk:// link
+  // then got "Application not found" from Windows.
+  const calls = [];
+  const app = {
+    setLoginItemSettings: (s) => calls.push(['sign-in', s.openAtLogin]),
+    removeAsDefaultProtocolClient: (scheme) => (calls.push(['link', scheme]), true),
+  };
+  const log = await uninstallHook(app);
+  assert.deepEqual(calls, [['sign-in', false], ['link', 'taskdesk']]);
+  assert.match(log, /taskdesk:\/\/ handler removed: true/);
+  // It fails: written down, and the uninstall goes on (the app still quits).
+  const failing = await uninstallHook({
+    setLoginItemSettings: () => {},
+    removeAsDefaultProtocolClient: () => {
+      throw new Error('registry busy');
+    },
+  });
+  assert.match(failing, /taskdesk:\/\/ handler not removed: registry busy/);
+});
+
 test('setup: a failed Update Now does not force-restart on a later background download', async () => {
   const { EventEmitter } = require('node:events');
   const { setup } = require('./updater.cjs');
   const rel = {
-    tag_name: 'desktop-v0.4.2',
+    tag_name: 'desktop-edge',
+    body: '<!-- desktop: desktop-v0.4.2 -->',
     assets: ['RELEASES', 'RELEASES-darwin-arm64.json', 'Taskdesk-darwin-arm64.zip', 'RELEASES-darwin-x64.json', 'Taskdesk-darwin-x64.zip'].map((name) => ({ name, size: 10 })),
   };
   const make = () => {
@@ -609,7 +794,7 @@ test('setup: a failed Update Now does not force-restart on a later background do
     });
     const app = { getVersion: () => '0.4.1', getPath: () => os.tmpdir() };
     const net = {
-      fetch: async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => [rel] }),
+      fetch: async (u) => ({ ok: true, status: 200, headers: new Headers(), json: async () => (u.endsWith('/releases/tags/desktop-edge') ? rel : [rel]) }),
     };
     const u = setup({ app, autoUpdater, net, repo: 'o/r', isInstalled: true, channel: async () => 'edge', firstAfter: null, every: null, log: () => {} });
     return { u, autoUpdater, installs: () => installs };

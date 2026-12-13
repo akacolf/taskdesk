@@ -36,12 +36,25 @@ async function deviceLogin(name, c) {
   if (code !== 0) throw new Error(`${name}: the Microsoft login did not finish (exit ${code}).`)
 }
 
-function client(name) {
-  const child = spawn(NODE, [BIN, 'run', name], { stdio: ['pipe', 'pipe', 'ignore'] })
+export function client(name, spawnChild = () => spawn(NODE, [BIN, 'run', name], { stdio: ['pipe', 'pipe', 'ignore'] })) {
+  const child = spawnChild()
+  child.stdin?.on('error', () => {})
   let buf = ''
   let id = 0
+  let dead = null
   const waiting = new Map()
-  child.stdout.on('data', d => {
+  const failAll = err => {
+    if (dead) return
+    dead = err
+    for (const entry of waiting.values()) {
+      clearTimeout(entry.timer)
+      entry.reject(err)
+    }
+    waiting.clear()
+  }
+  child.on('error', e => failAll(new Error(`${name}: could not start (${e.message})`)))
+  child.on('exit', (code, signal) => failAll(new Error(`${name}: exited early (${signal ?? code ?? 'unknown'})`)))
+  child.stdout?.on('data', d => {
     buf += d
     let i
     while ((i = buf.indexOf('\n')) >= 0) {
@@ -55,22 +68,28 @@ function client(name) {
         continue
       }
       if (msg.id != null && waiting.has(msg.id)) {
-        waiting.get(msg.id)(msg)
+        const entry = waiting.get(msg.id)
         waiting.delete(msg.id)
+        clearTimeout(entry.timer)
+        msg.error ? entry.reject(new Error(msg.error.message)) : entry.resolve(msg.result)
       }
     }
   })
-  const send = obj => child.stdin.write(`${JSON.stringify(obj)}\n`)
-  const call = (method, params, ms = 120000) =>
-    new Promise((resolve, reject) => {
+  const send = obj => {
+    if (!dead && child.stdin?.writable) child.stdin.write(`${JSON.stringify(obj)}\n`)
+  }
+  const call = (method, params, ms = 120000) => {
+    if (dead) return Promise.reject(dead)
+    return new Promise((resolve, reject) => {
       const me = ++id
-      const t = setTimeout(() => reject(new Error(`${name}: no answer to ${method}`)), ms)
-      waiting.set(me, msg => {
-        clearTimeout(t)
-        msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result)
-      })
+      const timer = setTimeout(() => {
+        waiting.delete(me)
+        reject(new Error(`${name}: no answer to ${method}`))
+      }, ms)
+      waiting.set(me, { resolve, reject, timer })
       send({ jsonrpc: '2.0', id: me, method, params })
     })
+  }
   return {
     async start() {
       await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'taskdesk', version: '1' } })

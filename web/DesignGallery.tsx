@@ -57,7 +57,7 @@ function SegDemo() {
   const [b, setB] = useState<"backlog" | "doing" | "done">("doing");
   return (
     <>
-      <Segmented label={tr("Automatic leans to")} value={a} onChange={setA} options={[{ value: "economy", label: tr("Economy") }, { value: "balanced", label: tr("Balanced") }, { value: "quality", label: tr("Quality") }]} />
+      <Segmented label={tr("Automatic choice prefers")} value={a} onChange={setA} options={[{ value: "economy", label: tr("Economy") }, { value: "balanced", label: tr("Balanced") }, { value: "quality", label: tr("Quality") }]} />
       <Segmented tabs label={tr("Bot work")} value={b} onChange={setB} options={[{ value: "backlog", label: tr("Backlog"), count: 4 }, { value: "doing", label: tr("Now"), count: 1 }, { value: "done", label: tr("Done"), count: 12 }]} />
     </>
   );
@@ -230,7 +230,7 @@ function FormDemo() {
           <Label htmlFor="dg-cb-off">{tr("Disabled")}</Label>
         </span>
       </div>
-      <RadioGroup value={radio} onValueChange={setRadio} aria-label={tr("Automatic leans to")} className="dg-line">
+      <RadioGroup value={radio} onValueChange={setRadio} aria-label={tr("Automatic choice prefers")} className="dg-line">
         {(["economy", "balanced", "quality"] as const).map((v) => (
           <span key={v} className="dg-check">
             <RadioGroupItem id={`dg-r-${v}`} value={v} />
@@ -491,7 +491,7 @@ export function DesignGallery({ onBack }: { onBack: () => void }) {
           </Card>
           <UiCard>
             <CardHeader>
-              <CardTitle>{tr("Nightly care")}</CardTitle>
+              <CardTitle>{tr("Nightly check-up")}</CardTitle>
               <CardDescription>{tr("Every night at 03:30")}</CardDescription>
             </CardHeader>
             <CardContent className="muted">{tr("Checks the failed runs of the day and fixes what it can.")}</CardContent>

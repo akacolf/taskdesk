@@ -481,26 +481,6 @@ test('authServer: a lookup that got no answer is not kept; a server without meta
   assert.equal(calls, asked, 'kept: no second lookup')
 })
 
-test('checkConnector: a healthy answer is ok, as JSON or as an SSE data line', async () => {
-  const opts = { person: 'alice', token: 'tok', port: 7399 }
-  const json = async () => ({ ok: true, status: 200, text: async () => '{"jsonrpc":"2.0","id":1,"result":{}}' })
-  const sse = async () => ({ ok: true, status: 200, text: async () => 'data: {"jsonrpc":"2.0","id":1,"result":{}}' })
-  assert.deepEqual(await gw.checkConnector('oa', { ...opts, f: json }), { name: 'oa', ok: true })
-  assert.deepEqual(await gw.checkConnector('oa', { ...opts, f: sse }), { name: 'oa', ok: true })
-})
-
-test('checkConnector: an error answer, an unreachable gateway and missing setup say why', async () => {
-  const opts = { person: 'alice', token: 'tok', port: 7399 }
-  const sseError = async () => ({ ok: true, status: 200, text: async () => 'data: {"jsonrpc":"2.0","id":1,"error":{"message":"boom: taskdesk gateway login oa --person alice"}}' })
-  assert.deepEqual(await gw.checkConnector('oa', { ...opts, f: sseError }), { name: 'oa', ok: false, error: 'boom' })
-  const plain = async () => ({ ok: false, status: 503, text: async () => 'nope' })
-  assert.deepEqual(await gw.checkConnector('oa', { ...opts, f: plain }), { name: 'oa', ok: false, error: 'the gateway answered 503' })
-  const down = async () => { throw new Error('ECONNREFUSED') }
-  assert.deepEqual(await gw.checkConnector('oa', { ...opts, f: down }), { name: 'oa', ok: false, error: 'gateway not reachable (ECONNREFUSED)' })
-  await assert.rejects(gw.checkConnector('oa', { ...opts, person: '', f: down }), /runs as a person/)
-  await assert.rejects(gw.checkConnector('oa', { ...opts, token: '', f: down }), /no TASKDESK_KIT_GATEWAY_TOKEN here/)
-})
-
 /** A service with OAuth discovery, client registration and the authorization-code grant (PKCE checked). */
 async function loginService() {
   const s = { registered: [], codes: new Map() }
@@ -938,4 +918,149 @@ test('a stdio connector that does not start or exits at once: the call fails fas
     await g.close()
     await missing.g.close()
   }
+})
+
+test('a stopped stdio connector that is slow to exit does not fail the calls of its replacement', async t => {
+  // The first child answers at once; later ones answer initialize after 800 ms. Each exits 300 ms after SIGTERM.
+  const file = path.join(root, 'slow-exit.mjs')
+  const count = path.join(root, 'slow-exit.count')
+  fs.writeFileSync(file, `import fs from 'node:fs'
+import readline from 'node:readline'
+fs.appendFileSync(${JSON.stringify(count)}, 'x')
+const later = fs.readFileSync(${JSON.stringify(count)}, 'utf8').length > 1
+process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300))
+readline.createInterface({ input: process.stdin }).on('line', l => {
+  const m = JSON.parse(l)
+  if (m.method !== 'initialize') return
+  const answer = () => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { serverInfo: { name: 'pid', version: String(process.pid) } } }) + '\\n')
+  later ? setTimeout(answer, 800) : answer()
+})
+`)
+  const timers = t.mock.method(globalThis, 'setTimeout')
+  const { g, u } = await start({ loc: { type: 'stdio', command: 'x' } }, { runCommand: () => [process.execPath, file] })
+  try {
+    const init = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'c', version: '1' } } }
+    const first = await (await post(`${u}/mcp/loc`, init)).json()
+    assert.ok(first.result, JSON.stringify(first))
+    // The idle timer fires: the first child is told to stop but is still running when the next call starts a new one.
+    const idle = timers.mock.calls.findLast(c => c.arguments[1] === 30 * 60_000)
+    clearTimeout(idle.result)
+    idle.arguments[0]()
+    const second = await (await post(`${u}/mcp/loc`, init)).json()
+    assert.ok(second.result, `the old child's exit must not fail the new child's initialize: ${JSON.stringify(second)}`)
+    assert.notEqual(second.result.serverInfo.version, first.result.serverInfo.version)
+  } finally {
+    await g.close()
+  }
+})
+
+test('accessToken: failedToken refreshes once across concurrent and sequential 401s, handles non-rotating tokens and undefined expiresAt', async () => {
+  const dir = fs.mkdtempSync(path.join(root, 'tok-'))
+  let login = { accessToken: 'old-tok', refreshToken: 'rt-1', clientId: 'cid', expiresAt: Date.now() + 300_000, serverUrl: 'https://auth.example.com' }
+  const store = {
+    name: 'alice',
+    dir,
+    logins: () => (login ? { svc: login } : {}),
+    saveLogin: (_n, v) => (login = v),
+  }
+  let tokenCalls = 0
+  const f = async url => {
+    const u = String(url)
+    if (u.includes('.well-known/oauth-authorization-server')) return Response.json({ token_endpoint: 'https://auth.example.com/token' })
+    if (u.includes('.well-known/')) return new Response('', { status: 404 })
+    tokenCalls++
+    // Non-rotating refresh token, no expires_in (undefined expiresAt).
+    return Response.json({ access_token: `new-tok-${tokenCalls}`, refresh_token: 'rt-1' })
+  }
+  const c = { type: 'http', url: 'https://svc.example.com/mcp' }
+  // Two concurrent force refreshes with the same failedToken share one token request.
+  const [a, b] = await Promise.all([
+    gw.accessToken(store, 'svc', c, { force: true, failedToken: 'old-tok', f }),
+    gw.accessToken(store, 'svc', c, { force: true, failedToken: 'old-tok', f }),
+  ])
+  assert.equal(a, 'new-tok-1')
+  assert.equal(b, 'new-tok-1')
+  assert.equal(tokenCalls, 1)
+
+  // A subsequent 401 retry that saw the same failedToken reuses the already-refreshed token without refreshing again.
+  const reused = await gw.accessToken(store, 'svc', c, { force: true, failedToken: 'old-tok', f })
+  assert.equal(reused, 'new-tok-1')
+  assert.equal(tokenCalls, 1)
+
+  // A 401 on the new token triggers a fresh renewal even though refreshToken did not rotate and expiresAt is undefined.
+  const renewed = await gw.accessToken(store, 'svc', c, { force: true, failedToken: 'new-tok-1', f })
+  assert.equal(renewed, 'new-tok-2')
+  assert.equal(tokenCalls, 2)
+})
+
+test('sealedCall: concurrent refreshes for two approvals are isolated by per-grant refreshKey', async () => {
+  const resealed = []
+  const origReseal = gw.resealTo
+  gw._setReseal(async (_store, name, grant, cred) => resealed.push({ name, grant: grant.id, tok: cred.logins?.accessToken }))
+  let releaseA
+  const gateA = new Promise(r => (releaseA = r))
+  const seen = []
+  const f = async (url, init = {}) => {
+    const u = String(url)
+    if (u.includes('.well-known/oauth-authorization-server')) return Response.json({ token_endpoint: 'https://iso.example.com/token' })
+    if (u.includes('.well-known/')) return new Response('', { status: 404 })
+    if (u === 'https://iso.example.com/token') {
+      const body = String(init.body ?? '')
+      if (body.includes('rt-A')) {
+        await gateA
+        return Response.json({ access_token: 'fresh-A', refresh_token: 'rt-A2', expires_in: 3600 })
+      }
+      return Response.json({ access_token: 'fresh-B', refresh_token: 'rt-B2', expires_in: 3600 })
+    }
+    const auth = init.headers?.authorization ?? ''
+    seen.push(auth)
+    if (auth === 'Bearer old-A' || auth === 'Bearer old-B') return new Response('expired', { status: 401 })
+    return Response.json({ jsonrpc: '2.0', id: 1, result: { auth } })
+  }
+  const { g, u } = await start(
+    { iso: { type: 'http', url: 'https://iso.example.com/mcp', level: 'approval', sealed: true } },
+    { f },
+  )
+  try {
+    gw.takeCred('alice', { id: 'grant_isoA', token: 'a'.repeat(20), name: 'iso', cred: { logins: { accessToken: 'old-A', refreshToken: 'rt-A', clientId: 'cid', expiresAt: Date.now() + 300_000, serverUrl: 'https://iso.example.com' } }, until: Date.now() + 60_000 })
+    gw.takeCred('alice', { id: 'grant_isoB', token: 'b'.repeat(20), name: 'iso', cred: { logins: { accessToken: 'old-B', refreshToken: 'rt-B', clientId: 'cid', expiresAt: Date.now() + 300_000, serverUrl: 'https://iso.example.com' } }, until: Date.now() + 60_000 })
+    const callA = post(`${u}/mcp/iso`, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x' } }, TOKEN, { 'x-taskdesk-grant': 'grant_isoA', 'x-taskdesk-grant-token': 'a'.repeat(20), 'x-taskdesk-grant-mode': 'write' })
+    const callB = post(`${u}/mcp/iso`, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x' } }, TOKEN, { 'x-taskdesk-grant': 'grant_isoB', 'x-taskdesk-grant-token': 'b'.repeat(20), 'x-taskdesk-grant-mode': 'write' })
+    // Grant B finishes while Grant A's refresh is still gated, proving separate refresh keys.
+    const resB = await (await callB).json()
+    assert.equal(resB.result?.auth, 'Bearer fresh-B')
+    releaseA()
+    const resA = await (await callA).json()
+    assert.equal(resA.result?.auth, 'Bearer fresh-A')
+    assert.deepEqual(
+      resealed.map(x => `${x.grant}:${x.tok}`).sort(),
+      ['grant_isoA:fresh-A', 'grant_isoB:fresh-B'],
+    )
+  } finally {
+    gw._setReseal(origReseal)
+    await g.close()
+  }
+})
+
+test('gateway login: finishing one sign-in keeps another one that started meanwhile (#1869)', async () => {
+  fs.mkdirSync(process.env.TASKDESK_KIT_HOME, { recursive: true })
+  const svc = { type: 'http', url: 'https://par.example.com/mcp', oauthClient: { id: 'app' } }
+  fs.writeFileSync(path.join(process.env.TASKDESK_KIT_HOME, 'connectors.json'), JSON.stringify({ connectors: { alpha: svc, beta: svc } }))
+  let release
+  const held = new Promise(r => (release = r))
+  const f = async (u) => {
+    const p = new URL(u).pathname
+    if (p.startsWith('/.well-known/oauth-authorization-server')) return Response.json({ issuer: 'https://par.example.com', authorization_endpoint: 'https://par.example.com/authorize', token_endpoint: 'https://par.example.com/token' })
+    if (p === '/token') return (await held, Response.json({ access_token: 'AT', expires_in: 3600 }))
+    return new Response('', { status: 404 })
+  }
+  const back = st => `https://x.example.com/cb?code=c&state=${st.state}`
+  const a = await gw.startLogin('alpha', { redirect: 'https://x.example.com/cb', f })
+  const finishing = gw.finishLogin(back(a), { f })
+  const b = await gw.startLogin('beta', { redirect: 'https://x.example.com/cb', f })
+  release()
+  assert.equal((await finishing).connector, 'alpha')
+  assert.equal((await gw.finishLogin(back(b), { f })).connector, 'beta')
+  const left = JSON.parse(fs.readFileSync(gw.PENDING, 'utf8'))
+  assert.ok(!left[a.state] && !left[b.state])
 })

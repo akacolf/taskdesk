@@ -5,17 +5,38 @@ import { DONE_WINDOWS, doneWindowOf } from '../../web/issues.ts';
 import { featuresOf } from '../../web/features.ts';
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
-import { NAME_RULE, favoritesOf, getSettings, languageOf, memoryModeOf, saveSettings, setOwnName, useMacOf, MAC_TASKS } from '../settings.ts';
+import { NAME_RULE, favoritesOf, getSettings, type Settings, languageOf, memoryModeOf, saveSettings, setOwnName, useMacOf, MAC_TASKS } from '../settings.ts';
 import { broadcast } from '../store.ts';
 import { fallbackOf } from '../fallback.ts';
 import { awakeSettingChanged } from '../awake.ts';
-import { isAdmin } from '../authz.ts';
+import { ctxPerson, isAdmin, personHome } from '../authz.ts';
+import { defaultFolderOf, homeRelative } from '../folderpick.ts';
+import os from 'node:os';
 import { ROUTE_MODES, type RouteMode } from '../modelroute.ts';
 import { actingPerson } from '../authz.ts';
 import { isMultiplayer } from '../people.ts';
 import { applyMode } from '../memory.ts';
 import { replanJobs, zoneOrNull } from '../cronzone.ts';
 import { STAR_REPO, isStarred, starRepo } from '../githubstar.ts';
+
+/** The default folder of new tasks (folderpick.ts): a folder path in the person's home, or null/'' for none. Kept as `~/…`. */
+function saveDefaultFolder(ctx: Parameters<typeof ctxPerson>[0], raw: unknown): { status: number; body: unknown } {
+  if (raw === null || raw === '') return { status: 200, body: saveSettings({ defaultFolder: null }) };
+  if (typeof raw !== 'string') return { status: 400, body: { error: 'defaultFolder must be a folder path or null' } };
+  const p = ctxPerson(ctx);
+  const home = p ? personHome(p) : os.homedir();
+  const abs = defaultFolderOf(raw, home);
+  if (!abs) return { status: 400, body: { error: 'defaultFolder must be an existing folder in your home folder' } };
+  return { status: 200, body: saveSettings({ defaultFolder: homeRelative(abs, home) }) };
+}
+
+/** Settings › Tasks and replies: the person's own switches the phone apps read and write through one lean route
+ *  (GET/POST /api/settings/personal, mobile.ts allows it); the web saves the same keys through POST /api/settings. */
+const PERSONAL_SWITCHES = ['smartOrder', 'bots', 'onlyMine', 'sameTask', 'quietFyi', 'fullContext'] as const;
+function personalView() {
+  const s = getSettings();
+  return { smartOrder: s.smartOrder, bots: s.bots, onlyMine: s.onlyMine, sameTask: s.sameTask, quietFyi: s.quietFyi, fullContext: s.fullContext, defaultFolder: s.defaultFolder };
+}
 
 export function register(router: Router) {
   router.add(async (ctx, req, res, url) => {
@@ -63,6 +84,22 @@ export function register(router: Router) {
       if (body.language !== 'en' && body.language !== 'de') return json(res, 400, { error: 'language must be en or de' });
       return json(res, 200, { language: saveSettings({ language: languageOf(body.language) }).language });
     }
+    // Settings › Profile on the phone apps (mobile.ts allows it): the person's own name. Only the person, never an agent
+    // (as in POST /api/settings): on a shared server a name is how people see each other.
+    if (parts[1] === 'settings' && parts[2] === 'name' && parts.length === 3 && method === 'POST') {
+      if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only the person changes their name.' });
+      if (isMultiplayer() && !actingPerson(ctx)) return json(res, 403, { error: 'You are not a person of this server.' });
+      const body = await readBody(req);
+      if (typeof body.name !== 'string' || !setOwnName(body.name)) return json(res, 400, { error: NAME_RULE });
+      broadcast({ type: 'me', ...(ctx.person ? { person: ctx.person } : {}) });
+      return json(res, 200, { name: getSettings().name });
+    }
+    // Settings › Profile › "Task names in the app's language" on the phone apps (mobile.ts allows it): each person's own.
+    if (parts[1] === 'settings' && parts[2] === 'names-in-app-language' && parts.length === 3 && method === 'POST') {
+      const body = await readBody(req);
+      if (typeof body.on !== 'boolean') return json(res, 400, { error: 'on must be true or false' });
+      return json(res, 200, { on: saveSettings({ namesInAppLanguage: body.on }).namesInAppLanguage });
+    }
     // The person's favorite models (the model picker's stars): the whole list in their order. The person and their own
     // agents may set it.
     // GET: the list alone, for the phone apps' model picker (mobile.ts allows GET and POST, not the whole settings).
@@ -98,6 +135,24 @@ export function register(router: Router) {
         return json(res, 400, { error: 'action must be star or dismiss' });
       }
     }
+    // Settings › Tasks and replies on the phone apps (mobile.ts allows it): read them, change one at a time.
+    if (parts[1] === 'settings' && parts[2] === 'personal' && parts.length === 3) {
+      if (method === 'GET') return json(res, 200, personalView());
+      if (method === 'POST') {
+        const body = await readBody(req);
+        const keys = Object.keys(body);
+        if (keys.length !== 1) return json(res, 400, { error: 'Send one setting at a time.' });
+        const key = keys[0];
+        if (key === 'defaultFolder') {
+          const r = saveDefaultFolder(ctx, body.defaultFolder);
+          return json(res, r.status, r.status === 200 ? personalView() : r.body);
+        }
+        if (!(PERSONAL_SWITCHES as readonly string[]).includes(key)) return json(res, 400, { error: `${key} is not a setting the phone changes.` });
+        if (typeof body[key] !== 'boolean') return json(res, 400, { error: `${key} must be true or false` });
+        saveSettings({ [key]: body[key] } as Partial<Settings>);
+        return json(res, 200, personalView());
+      }
+    }
     if (parts[1] === 'settings') {
       const timeZoneReport = parts.length === 3 && parts[2] === 'time-zone';
       if (parts.length > 2 && !timeZoneReport) return false;
@@ -123,6 +178,11 @@ export function register(router: Router) {
         // The tour's end sends the name together with `onboarded`: the name is then ignored, so the end still counts.
         // "Only my tasks" is each person's own too.
         if (typeof body.onlyMine === 'boolean' && Object.keys(body).length === 1) return json(res, 200, saveSettings({ onlyMine: body.onlyMine }));
+        // The default folder of new tasks (folderpick.ts): each person's own; their agents may change it. Kept as `~/…`.
+        if (body.defaultFolder !== undefined && Object.keys(body).length === 1) {
+          const r = saveDefaultFolder(ctx, body.defaultFolder);
+          return json(res, r.status, r.body);
+        }
         // "Follow-ups in the same task" is each person's own too.
         if (typeof body.sameTask === 'boolean' && Object.keys(body).length === 1) return json(res, 200, saveSettings({ sameTask: body.sameTask }));
         // "Runs decide what needs you" (quietFyi) is each person's own too.

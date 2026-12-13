@@ -1,10 +1,10 @@
-// Settings › Passwords (server): Taskdesk's own password manager first (server/pwstore.ts, docs/passwords.md: vaults
+// Settings › Passwords and keys (server): Taskdesk's own password manager first (server/pwstore.ts, docs/passwords.md: vaults
 // with a level each, items, import from every common password manager, copying a connected vault in), then the
 // connected password managers (docs/logins.md): 1Password, Bitwarden / Vaultwarden or a KeePass file
 // (server/pwmanagers.ts), the quickest of which is a free vault from a read-only credential typed into hidden fields
 // (checked and stored on the server, never shown or sent back). Vaults that ask each time are set up on the phone or the
 // computer, where their tokens stay sealed.
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { api } from "./api.ts";
 import { OwnVaults } from "./PasswordVaults.tsx";
 import { useSiteLogins } from "./Mac.tsx";
@@ -59,7 +59,7 @@ function howOf(m: Manager, tr: (k: string) => string, tn: ReturnType<typeof useT
   return tr("A KeePass database (.kdbx) on this server, e.g. one you keep in sync with KeePassXC. Only entries in the group you name are ever read; the recycle bin and old versions never.");
 }
 
-export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
+export function PasswordsPage({ flash, top }: { flash: (text: string) => void; /** right under the title: the row that opens Keys */ top?: ReactNode }) {
   const tr = useT();
   const tn = useTN();
   const [page, reload] = useSiteLogins();
@@ -76,7 +76,8 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
   if (!page)
     return (
       <>
-        <SetTitle title={tr("Passwords")} />
+        <SetTitle title={tr("Passwords and keys")} />
+        {top}
         <SetGroup title={tr("Your vaults")}>
           <SkeletonRows rows={2} label={tr("Loading…")} className="set-skel" />
         </SetGroup>
@@ -88,7 +89,8 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
   if (!page.available)
     return (
       <>
-        <SetTitle title={tr("Passwords")} />
+        <SetTitle title={tr("Passwords and keys")} />
+        {top}
         <SetGroup note={tr("Website logins from your password manager work when agents run on a server.")}>{null}</SetGroup>
       </>
     );
@@ -147,7 +149,8 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
   const connected = page.vaults.filter((v) => v.manager !== "taskdesk");
   return (
     <>
-      <SetTitle title={tr("Passwords")} />
+      <SetTitle title={tr("Passwords and keys")} />
+        {top}
       <OwnVaults flash={flash} />
       <SetGroup
         title={tr("Connected password managers")}
@@ -176,7 +179,7 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
 
       {connecting && (
       <SetGroup
-        title={tr("Connect a vault that fills at once")}
+        title={tr("Connect a password manager")}
         actions={
           <Button variant="ghost" size="sm" onClick={() => (setConnecting(false), setError(""))}>
             {tr("Cancel")}

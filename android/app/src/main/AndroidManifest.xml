@@ -57,7 +57,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="taskdesk" android:host="pair" />
             </intent-filter>
-            <!-- An invite link of the Taskdesk network (Settings › Places › Taskdesk network › Add a phone, docs/mesh.md). -->
+            <!-- An invite link of the Taskdesk network (Settings › Environments › Taskdesk network › Add a phone, docs/mesh.md). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

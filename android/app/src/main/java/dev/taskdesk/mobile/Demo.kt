@@ -22,6 +22,8 @@ object Demo {
     const val HOST = "demo.taskdesk.invalid"
     private const val S = "/home/alice/Source/"
     private const val WORK_MS = 6_000L
+    /** How long the demo agent takes to answer a question on a card (tests set 0). */
+    internal var answerMs = 2_500L
     /** The demo's task files (`/preview/…`) load from the app itself under this address; nothing goes out. */
     const val PREVIEW_BASE = "https://demo.taskdesk.invalid"
 
@@ -48,7 +50,7 @@ object Demo {
             mutableMapOf("name" to "in person", "color" to "#10b981"), mutableMapOf("name" to "post", "color" to "#f59e0b"), mutableMapOf("name" to "infra", "color" to "#0ea5e9"))
         val issueSeq = mutableMapOf("CO" to 14, "API" to 13, "I" to 0)
         val groups = mutableListOf<Obj>(mutableMapOf("id" to "g1", "name" to "Home", "color" to "#2f855a"), mutableMapOf("id" to "g2", "name" to "Work", "color" to "#2b6cb0"))
-        val me: Obj = mutableMapOf("person" to "demo", "name" to "Alice", "multiplayer" to false, "workingChip" to false, "voice" to false, "incognito" to true)
+        val me: Obj = mutableMapOf("person" to "demo", "name" to "Alice", "multiplayer" to false, "workingChip" to false, "voice" to false, "incognito" to true, "namesInAppLanguage" to false)
         /** The demo Bot's settings (GET /api/bots reads them; the Bot sheet changes them). */
         val bot: Obj = mutableMapOf("name" to "Scout", "face" to "🔭", "job" to "Finds new customers on forums and drafts a short reply for each.", "budget" to 50.0, "level" to 1,
             "company" to "Acme", "unit" to "Growth / Forums", "team" to listOf("td-bob"), "notify" to "manager")
@@ -58,6 +60,8 @@ object Demo {
         /** The people of the demo's Bots (GET /api/people): the Bot sheet shows its People and Owner rows with them. */
         val people = listOf(mapOf("id" to "demo", "name" to "Alice"), mapOf("id" to "td-bob", "name" to "Bob"), mapOf("id" to "td-carol", "name" to "Carol"))
         val workUntil = mutableMapOf<String, Long>()
+        /** Questions on cards the demo agent answers soon (question id → when), as server/cardqa.ts's card_answer. */
+        val answerAt = mutableMapOf<String, Long>()
         /** The demo person's projects (GET /api/projects): the list groups its chats under them. */
         val projects = listOf<Obj>(
             mutableMapOf("id" to "p-launch", "name" to "Launch", "cwd" to S + "web-app", "icon" to "star", "color" to "green",
@@ -71,7 +75,7 @@ object Demo {
         var active = "a1"
         var stripeKeyOk = false
         val reports = mutableListOf<Obj>()
-        // Approvals (Settings › Protected and the popup): the card payment of "Renew the domain" asks once its chat is opened.
+        // Approvals (Settings › Connectors and the popup): the card payment of "Renew the domain" asks once its chat is opened.
         val grants = mutableListOf<Obj>()
         var n = 100
 
@@ -259,10 +263,23 @@ object Demo {
     fun reset() { synchronized(this) { state = State(System.currentTimeMillis()) } }
 
     /** One call of the phone listener, answered here: the JSON text the server would send. */
+    /** Settings › Tasks and replies: the person's own switches (the demo keeps them with the person). */
+    private fun personal(s: State): Map<String, Any?> = mapOf(
+        "smartOrder" to (s.me["smartOrder"] ?: false), "bots" to (s.me["bots"] ?: true), "onlyMine" to (s.me["onlyMine"] ?: false),
+        "sameTask" to (s.me["sameTask"] ?: false), "quietFyi" to (s.me["quietFyi"] ?: true), "fullContext" to (s.me["fullContext"] ?: false),
+        "defaultFolder" to s.me["defaultFolder"],
+    )
+
+    /** Settings › Dictation: languages, dictionary and snippets of the demo person. */
+    private fun speechPrefs(s: State): Map<String, Any?> = mapOf(
+        "languages" to (s.me["speech.languages"] ?: emptyList<String>()), "words" to (s.me["speech.words"] ?: emptyList<Any>()), "snippets" to (s.me["speech.snippets"] ?: emptyList<Any>()),
+    )
+
     fun handle(path: String, method: String, body: String?): String = synchronized(this) {
         val s = state ?: State(System.currentTimeMillis()).also { state = it }
         val now = System.currentTimeMillis()
         finishWork(s, now)
+        answerQuestions(s, now)
         val url = path.substringBefore('?')
         val p = url.split('/').filter { it.isNotEmpty() }
         if (method == "GET") {
@@ -298,12 +315,15 @@ object Demo {
                 ))
                 url == "/api/people" -> encode(s.people)
                 url == "/api/logins" -> logins(s, now)
+                url == "/api/connectors/prompt" -> encode(mapOf("prompt" to "Connect " + (CATALOG_TITLES[path.substringAfter("id=", "").substringBefore('&')] ?: "it") + " as a connector for all my agents."))
                 url == "/api/logins/summary" -> encode(mapOf("broken" to if (s.stripeKeyOk) 0 else 1))
                 url == "/api/providers" -> encode(mapOf("providers" to listOf(mapOf("id" to "claude", "kind" to "claude", "name" to "Claude", "ready" to true, "status" to "ok"))))
+                url == "/api/settings/personal" -> encode(personal(s))
+                url == "/api/speech/prefs" -> encode(mapOf("prefs" to speechPrefs(s), "appLanguage" to (s.me["language"] ?: "en")))
                 url == "/api/settings/favorites" -> encode(mapOf("favorites" to (s.me["favorites"] ?: emptyList<Any>())))
                 url == "/api/usage" -> usage(now)
                 url == "/api/folders" -> encode(listOf("api", "web-app", "admin", "infra", "docs").mapIndexed { i, d -> mapOf("path" to S + d, "recent" to (i < 2)) })
-                url == "/api/places" -> encode(listOf(mapOf("id" to "auto", "name" to "Auto", "default" to true), mapOf("id" to "mac", "name" to "This server", "default" to false, "tasks" to 3, "status" to mapOf("ok" to true, "memAvailableMb" to 41000, "memTotalMb" to 64000)), mapOf("id" to "laptop", "name" to "Your computer", "default" to false, "tasks" to 0, "status" to mapOf("ok" to true, "memAvailableMb" to 9000, "memTotalMb" to 16000))))
+                url == "/api/places" -> encode(listOf(mapOf("id" to "auto", "name" to "Auto", "default" to true), mapOf("id" to "mac", "name" to "This server", "default" to false, "tasks" to 3, "status" to mapOf("ok" to true, "memAvailableMb" to 41000, "memTotalMb" to 64000)), mapOf("id" to "laptop", "name" to "Your computer", "mac" to true, "default" to false, "tasks" to 1, "status" to mapOf("ok" to true, "memAvailableMb" to 9000, "memTotalMb" to 16000)), mapOf("id" to "build", "name" to "Build server", "ssh" to "ci@build.example.com", "default" to false, "tasks" to 0, "status" to mapOf("ok" to true, "memAvailableMb" to 30000, "memTotalMb" to 32000)), mapOf("id" to "old", "name" to "Old box", "ssh" to "me@old.example.com", "default" to false, "tasks" to 0, "status" to mapOf("ok" to false, "error" to "Not reachable"))))
                 url == "/api/mesh" -> encode(mapOf("on" to true, "devices" to listOf(mapOf("id" to "1", "name" to "work-laptop", "ip" to "100.64.0.2", "online" to true), mapOf("id" to "2", "name" to "phone", "ip" to "100.64.0.3", "online" to false, "lastSeen" to "2026-12-01T09:00:00Z"))))
                 p.size == 4 && p[1] == "tasks" && p[3] == "events" -> { if (p[2] == "t12") askToPay(s, now); encode(s.events[p[2]] ?: emptyList<Any>()) }
                 url == "/api/vault" -> encode(mapOf("logins" to mapOf("person" to "demo", "grants" to s.grants)))
@@ -325,7 +345,11 @@ object Demo {
             }
             url == "/api/settings/working-chip" -> { s.me["workingChip"] = b["on"] == true; return encode(mapOf("on" to s.me["workingChip"])) }
             url == "/api/settings/voice" -> return encode(mapOf("on" to false))
+            url == "/api/settings/personal" -> { b.forEach { (k, v) -> s.me[k] = v }; return encode(personal(s)) }
+            url == "/api/speech/prefs" -> { b.forEach { (k, v) -> s.me["speech." + k] = v }; return encode(mapOf("prefs" to speechPrefs(s))) }
             url == "/api/settings/favorites" -> { s.me["favorites"] = b["favorites"] ?: emptyList<Any>(); return encode(mapOf("favorites" to s.me["favorites"])) }
+            url == "/api/settings/name" -> { s.me["name"] = (b["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: s.me["name"]; return encode(mapOf("name" to s.me["name"])) }
+            url == "/api/settings/names-in-app-language" -> { s.me["namesInAppLanguage"] = b["on"] == true; return encode(mapOf("on" to s.me["namesInAppLanguage"])) }
             url == "/api/settings/language" -> { s.me["language"] = if (b["language"] == "de") "de" else "en"; return encode(mapOf("language" to s.me["language"])) }
             // Accounts and connectors: the switch and a key change work here; a sign-in page needs a real Taskdesk.
             url == "/api/accounts/switch" -> { s.active = if (b["account"] == "a2") "a2" else "a1"; return OK }
@@ -484,10 +508,20 @@ object Demo {
                     else -> work()
                 }
             }
-            "explain" -> {
-                val i = (b["index"] as? Number)?.toInt() ?: 0
-                list.add(mutableMapOf("id" to "x${++s.n}", "at" to now, "kind" to "assistant",
-                    "text" to "Option ${i + 1}, in more detail: on your own Taskdesk the agent explains its option here, and the card stays open until you pick one."))
+            // "?" on an option, a next step or a stack card (server/cardqaflow.ts askOnCard): the question goes onto the
+            // card, nothing is picked, and the demo agent answers into the card a moment later (answerQuestions).
+            "explain", "stack-ask" -> {
+                val stack = p[3] == "stack-ask"
+                val ev = list.firstOrNull { it["id"] == (if (stack) b["stack"] else b["cardId"]) } ?: return OK
+                @Suppress("UNCHECKED_CAST") val holder: Obj = if (stack) ((ev["cards"] as? List<Obj>)?.firstOrNull { it["id"] == b["card"] } ?: return OK) else ev
+                val i = (b["index"] as? Number)?.toInt()
+                @Suppress("UNCHECKED_CAST") val items = (if (ev["kind"] == "done") ev["nextSteps"] else holder["options"]) as? List<Obj>
+                val label = i?.let { items?.getOrNull(it)?.get("label") as? String }
+                val q = (b["text"] as? String)?.trim().orEmpty().ifEmpty { if (label != null) "Explain \"$label\" before I decide." else "Explain this card before I decide." }
+                val qid = "q-${++s.n}"
+                @Suppress("UNCHECKED_CAST") val qa = (holder["qa"] as? List<Obj>).orEmpty()
+                holder["qa"] = qa + mutableMapOf<String, Any?>("id" to qid, "q" to q, "option" to i, "by" to "demo", "at" to now.toDouble())
+                s.answerAt[qid] = now + answerMs
             }
             "archive" -> t.putAll(mapOf("status" to "archived", "pending" to null, "busy" to false, "archivedAt" to now))
             "unarchive" -> t.putAll(mapOf("status" to "input", "pending" to "done", "archivedAt" to null))
@@ -527,6 +561,25 @@ object Demo {
         return id
     }
 
+    /** Questions on cards whose time came get the demo agent's answer inside the card. */
+    private fun answerQuestions(s: State, now: Long) {
+        if (s.answerAt.values.none { it <= now }) return
+        @Suppress("UNCHECKED_CAST")
+        fun holders(e: Obj): List<Obj> = listOf(e) + ((e["cards"] as? List<Obj>).orEmpty())
+        for ((tid, list) in s.events) for (e in list) for (h in holders(e)) {
+            @Suppress("UNCHECKED_CAST") val qa = h["qa"] as? List<Obj> ?: continue
+            if (qa.none { (s.answerAt[it["id"]] ?: Long.MAX_VALUE) <= now }) continue
+            h["qa"] = qa.map { q ->
+                val due = s.answerAt[q["id"]]
+                if (due == null || due > now) q else {
+                    s.answerAt.remove(q["id"])
+                    q.toMutableMap().apply { put("a", "In the demo nothing runs, so this is a sample answer. On your own Taskdesk the agent answers your question right here in the card, with a screenshot when that shows it better, and the card stays open until you decide."); put("aAt", now.toDouble()) }
+                }
+            }
+            s.tasks.firstOrNull { it["id"] == tid }?.set("updatedAt", now)
+        }
+    }
+
     /** A task whose demo work is over comes back with a done card, as an agent would. */
     private fun finishWork(s: State, now: Long) {
         for ((id, until) in s.workUntil.toMap()) {
@@ -544,7 +597,7 @@ object Demo {
         }
     }
 
-    /** Settings › Usage in the demo: a week of sample numbers (one person, one Claude account on Max). */
+    /** Settings › Usage and costs in the demo: a week of sample numbers (one person, one Claude account on Max). */
     private fun usage(now: Long): String {
         val days = (6 downTo 0).map { i -> java.time.LocalDate.now().minusDays(i.toLong()).toString() }
         val costs = listOf(31.0, 44.5, 27.2, 52.8, 38.1, 61.4, 22.9)
@@ -575,6 +628,7 @@ object Demo {
     private const val OK = "{\"ok\":true}"
 
     /** Settings › Access › Connectors in the demo: one connector of each kind, the Stripe key broken until replaced. */
+    private val CATALOG_TITLES = mapOf("google" to "Google Workspace", "ms365" to "Microsoft 365", "slack" to "Slack", "notion" to "Notion", "github" to "GitHub", "linear" to "Linear", "hubspot" to "HubSpot")
     private fun logins(s: State, now: Long): String {
         fun iso(ago: Long) = java.time.Instant.ofEpochMilli(now - ago).toString()
         val stripe = mapOf("service" to "taskdesk", "name" to "STRIPE_API_KEY", "updatedAt" to iso(40 * 86_400_000L),
@@ -591,6 +645,16 @@ object Demo {
             "secrets" to listOf(stripe, mapOf("service" to "taskdesk", "name" to "CLOUDFLARE_API_TOKEN", "updatedAt" to iso(9 * 86_400_000L),
                 "check" to mapOf("ok" to true, "at" to iso(5 * 3_600_000L)))),
             "broken" to if (s.stripeKeyOk) emptyList<Any>() else listOf(mapOf("kind" to "secret", "id" to "secret:taskdesk/STRIPE_API_KEY", "name" to "STRIPE_API_KEY", "reason" to "The key check failed: 401 expired key")),
+            // Connect a service (server/routes/logins.ts `catalogFor`): the catalog's popular services.
+            "catalog" to listOf(
+                mapOf("id" to "google", "title" to "Google Workspace", "about" to "Gmail, Calendar, Drive, Docs, Sheets", "connected" to "google-work"),
+                mapOf("id" to "ms365", "title" to "Microsoft 365", "about" to "Outlook mail and calendar, OneDrive, To Do", "connected" to null),
+                mapOf("id" to "slack", "title" to "Slack", "about" to "Read, search and post messages as you", "connected" to null),
+                mapOf("id" to "notion", "title" to "Notion", "about" to "Search, read and edit pages and databases", "connected" to null),
+                mapOf("id" to "github", "title" to "GitHub", "about" to "Repos, issues, pull requests and Actions", "connected" to "github"),
+                mapOf("id" to "linear", "title" to "Linear", "about" to "Issues, projects and cycles", "connected" to "linear"),
+                mapOf("id" to "hubspot", "title" to "HubSpot", "about" to "Contacts, deals and companies", "connected" to null),
+            ),
         ))
     }
     private fun model(provider: String, id: String, label: String) = mapOf("provider" to provider, "id" to id, "label" to label)

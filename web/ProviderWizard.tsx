@@ -2,14 +2,15 @@
 // main kinds, the ACP agents behind "Show more", a search) → Name → Settings (per kind, providerwizard.ts) → Sign in
 // (every way the provider signs in, server/loginmethods.ts: a link from a sign-in command with Copy link and a code
 // field, a one-time code, the app terminal, or a key field that goes to the key store). The status line follows the
-// provider's live status. Opened from Settings › Models (A), the model picker's + and ⌘K "Add a provider…".
+// provider's live status. Opened from Settings › AI models (A), the model picker's + and ⌘K "Add a provider…".
 // Installing an agent is never done from here: an admin gets the exact pinned install command to run.
 import { ariaKeys } from './keys.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api, logoKey, type CatalogEntry, type LoginMethod, type ProviderCatalog, type ProviderKind, type ProviderStatus, type ProviderStub } from './api.ts';
 import { KIND_INFO } from './dialogs.tsx';
 import { Logo } from './Logo.tsx';
-import { TerminalPane, type TermSpec } from './Terminal.tsx';
+import { TerminalPane } from './TerminalLazy.tsx';
+import type { TermSpec } from './Terminal.tsx';
 import { TourSignIn } from './TourSignIn.tsx';
 import { CopySignInLink } from './CopySignInLink.tsx';
 import { reserveLoginTab } from './tourSignIn.ts';
@@ -51,12 +52,14 @@ import {
   type WizardStep,
 } from './providerwizard.ts';
 
-/** An older server without the catalog: the kinds it always had (a function: dialogs.tsx imports this file too). */
-const fallback = (): ProviderCatalog => ({
+/** The catalog did not load (offline, an error): the kinds Taskdesk always has and the providers the opener passed in
+ *  (a function: dialogs.tsx imports this file too). */
+const fallback = (existing: Known[] = []): ProviderCatalog => ({
   entries: [
     { kind: 'claude', label: 'Claude', hint: 'Your Claude account.', multi: false }, // i18n-ignore: tr() at render
     ...KIND_INFO.map((k) => ({ kind: k.kind, label: k.label, hint: k.hint, multi: k.kind === 'openrouter' || k.kind === 'anthropic' || k.kind === 'ollama' || k.kind === 'lmstudio' })),
   ],
+  existing,
   admin: false,
   canEdit: true,
   server: false,
@@ -98,17 +101,14 @@ export function ProviderWizard({ initialKind, existing, onClose, onAdded }: { in
     let live = true;
     // Step 1 shows as soon as the catalog is here: it lists the providers already added (`existing`), so it never
     // waits on GET /api/providers, whose live status checks take seconds per CLI provider.
-    api.providerCatalog().catch(fallback).then((c) => {
+    api.providerCatalog().catch(() => fallback(existing)).then((c) => {
       if (!live) return;
       // Keep the live status the opener passed in for a provider the catalog lists too.
-      const list: Known[] = c.existing ? c.existing.map((x) => existing?.find((p) => p.id === x.id) ?? x) : (existing ?? []);
+      const list: Known[] = c.existing.map((x) => existing?.find((p) => p.id === x.id) ?? x);
       setCatalog(c);
       setProviders(list);
       const start = initialKind ? c.entries.find((e) => e.kind === initialKind) : undefined;
       if (start) choose(start, list);
-      // Older servers without `existing`: the list comes in the background, step 1 does not wait for it.
-      if (!c.existing)
-        api.providers().then((r) => live && setProviders((l) => r.providers.reduce<Known[]>((acc, p) => mergeProvider(acc, p), l))).catch(() => {});
     });
     return () => {
       live = false;
@@ -564,7 +564,8 @@ function SignInStep({
         </div>
 
         {/* Claude adds an account each time (several accounts take turns at their limits), also when one is ready. */}
-        {claude && ready && <p className="tm-note">{tr('Claude is ready. Add another Claude account here: tasks move to the next account when one reaches its limit.')}</p>}
+        {claude && ready && catalog.admin !== false && <p className="tm-note">{tr('Claude is ready. Add another Claude account here: tasks move to the next account when one reaches its limit.')}</p>}
+        {claude && ready && catalog.admin === false && <p className="tm-note">{tr('Claude is ready. Add your own Claude account here to bring your claude.ai connectors.')}</p>}
         {ready && !claude ? (
           <p className="tm-note">{tr('{name} is ready. New tasks can run on it: pick it in the model picker.', { name: status?.name ?? tr(entry.label) })}</p>
         ) : missing ? (
@@ -586,7 +587,7 @@ function SignInStep({
           catalog.admin ? (
             <AddAccount onCancel={onBack} onDone={(msg) => (setNote(msg), check(true))} />
           ) : (
-            <p className="tm-note">{tr('An admin adds the Claude accounts of this server (Settings › Models).')}</p>
+            <AddAccount own onCancel={onBack} onDone={(msg) => (setNote(msg), check(true))} />
           )
         ) : !methods.length ? (
           <p className="tm-note">{status && (status.kind === 'ollama' || status.kind === 'lmstudio') ? tr('Nothing to sign in to. Start the server on this computer; the status updates by itself.') : tr('Nothing to sign in to.')}</p>

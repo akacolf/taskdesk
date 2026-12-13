@@ -1,4 +1,4 @@
-// Settings › Usage (⇧U): where the Claude capacity went, from the service's usage ledger (GET /api/usage).
+// Settings › Usage and costs (⇧U): where the Claude capacity went, from the service's usage ledger (GET /api/usage).
 // Shares per person (admins only), per kind (task turns, workflow runs, subagents, orchestrator, …), per category
 // (coding, ops, …: a small model on OpenRouter sorts each task) and per model, the reasons the limits fill fast, and
 // the tasks that cost most. Cost is the list price of the tokens (a price list the service fetches every 12 hours,
@@ -6,13 +6,14 @@
 // the calls paid per use (OpenRouter, an API key, a custom endpoint) plus the Claude accounts' monthly fees, spread over
 // the days shown (server/fees.ts: prices from claude.com/pricing, plans from Anthropic or picked in Subscriptions).
 import { keyAway } from "./surface.tsx";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, type Account, type UsagePlanList, type UsageShare, type UsageSummary, type UsageVendor } from "./api.ts";
 import { SetAdvanced, SetGroup, SetTitle } from "./Settings.tsx";
-import { Progress, Select, Segmented, Badge, Button, Card, IconButton, SkeletonRows } from "./ui.tsx";
+import { Progress, Select, Segmented, Badge, Button, Card, IconButton, SkeletonRows, Notice } from "./ui.tsx";
 import { UsageBars } from "./dialogs.tsx";
 import { personColor, personName } from "./team.ts";
 import { isTyping } from "./typing.ts";
+import { I } from "./icons.tsx";
 import { getLang, langLocale, t, uiLocale, useT } from "./i18n.ts";
 
 // English keeps its "en" number format; German uses de-DE.
@@ -215,7 +216,7 @@ function PlanPick({ id, plan, plans, onSaved }: { id: string; plan: string | nul
 
 const DAYS = [7, 14, 30];
 
-export function UsagePage({ onOpenTask }: { onOpenTask?: (id: string) => void }) {
+export function UsagePage({ onOpenTask, top }: { onOpenTask?: (id: string) => void; /** right under the title: the row that opens Load */ top?: ReactNode }) {
   const tr = useT();
   const [days, setDays] = useState(7);
   // A calendar month (YYYY-MM) instead of the last N days; null = the last N days.
@@ -273,7 +274,7 @@ export function UsagePage({ onOpenTask }: { onOpenTask?: (id: string) => void })
   }, [month, thisMonth]);
   return (
     <>
-      <SetTitle title={tr("Usage")}>
+      <SetTitle title={tr("Usage and costs")}>
         <Segmented
           as="span"
           label={tr("Period")}
@@ -282,6 +283,7 @@ export function UsagePage({ onOpenTask }: { onOpenTask?: (id: string) => void })
           options={[...DAYS.map((d) => ({ value: String(d), label: tr("{n} days", { n: d }), tip: tr("The last {n} days · D", { n: d }) })), { value: "month", label: tr("Month"), tip: tr("One calendar month · M") }]}
         />
       </SetTitle>
+      {top}
       {month && (
         <div className="umonth">
           <IconButton label={tr("Previous month")} tip={tr("Previous month · ←")} onClick={() => setMonth(shiftMonth(month, -1))}>
@@ -336,6 +338,12 @@ export function UsagePage({ onOpenTask }: { onOpenTask?: (id: string) => void })
               </Card>
             )}
           </div>
+          <Notice tone="warn" className="unote">
+            <span className="unote-icon" aria-hidden>{I.warn()}</span>
+            <span>
+              <b>{tr("List price is not what you pay.")}</b> {tr("It is a hypothetical number: what these tokens would cost at pay-per-token API prices. A subscription costs its flat plan price, not this. What you really pay is under “actually paid”.")}
+            </span>
+          </Notice>
           <Limits />
           <SetGroup title={month ? monthName(month) : tr("Per day")}>
             {month ? <Daily s={s} rows={fillMonth(s, month)} dense /> : <Daily s={s} />}
@@ -347,11 +355,11 @@ export function UsagePage({ onOpenTask }: { onOpenTask?: (id: string) => void })
           )}
           {s.fees.length > 0 && <Subscriptions s={s} onChange={() => setReload((n) => n + 1)} />}
           {s.paid.length > 0 && (
-            <SetGroup title={tr("Paid per use")} tip={`${tr("What the calls paid per use cost, per model.")} ${priceNote(s)}`}>
+            <SetGroup title={tr("Pay-per-use costs")} tip={`${tr("What the calls paid per use cost, per model.")} ${priceNote(s)}`}>
               <Bars rows={s.paid} />
             </SetGroup>
           )}
-          <SetGroup title={tr("Top tasks")}>
+          <SetGroup title={tr("Most expensive tasks")}>
             {s.top.map((t) => (
               <div key={t.id} className={`mrow utop ${onOpenTask && !t.id.includes(":") ? "link" : ""}`} onClick={() => onOpenTask && !t.id.includes(":") && onOpenTask(t.id)}>
                 <div className="mrow-main">

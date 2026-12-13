@@ -104,13 +104,9 @@ const isCreditProvider = (p: FallbackProvider) =>
 
 const LOCAL_URL = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i;
 
-/** Whether `p` can run on another place (paired Mac or SSH machine), matching `elsewhereProblem` on the server. */
-const runsElsewhere = (p: FallbackProvider) => {
-  if (p.kind === 'claude') return true;
-  if (p.caps ? !p.caps.elsewhere : p.kind === 'codex') return false;
-  if (p.baseUrl ? LOCAL_URL.test(p.baseUrl.trim()) : p.kind === 'ollama' || p.kind === 'lmstudio') return false;
-  return true;
-};
+/** Whether `p` can run on another place (paired computer or SSH machine), as `elsewhereProblem` on the server: its
+ *  engine's caps (server/engines.ts) say so, and it does not listen on an address of this machine only. */
+const runsElsewhere = (p: FallbackProvider) => !!p.caps?.elsewhere && !(p.baseUrl && LOCAL_URL.test(p.baseUrl.trim()));
 
 /** Ready, non-exhausted resetting/flat-rate providers other than Claude and `current` (Codex plan, Antigravity, local). */
 export function freeFallbacks(providers: FallbackProvider[], current: string | undefined, now = Date.now(), away = false): FallbackProvider[] {

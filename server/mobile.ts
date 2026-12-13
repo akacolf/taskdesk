@@ -308,7 +308,7 @@ export function slimEvents(list: ChatEvent[]) {
   });
 }
 
-const TASK_ACTIONS = new Set(['reply', 'react', 'send-now', 'cancel-queued', 'explain', 'next', 'todo', 'archive', 'unarchive', 'stop', 'resume', 'start-now', 'compact', 'clear', 'remind', 'unremind', 'place', 'card-command',
+const TASK_ACTIONS = new Set(['reply', 'react', 'send-now', 'cancel-queued', 'explain', 'next', 'todo', 'archive', 'unarchive', 'stop', 'resume', 'start-now', 'compact', 'clear', 'remind', 'unremind', 'place', 'card-command', 'stack-pick', 'stack-undo', 'stack-ask',
   // A Bot from the phone (docs/bots.md): its settings and End Bot, a rename, and its routines (pause, resume, run now).
   'bot', 'rename', 'pause-job', 'resume-job', 'run-job',
   // Take a Bot over that its owner offered to the person, or say no (handover.ts checks it is their own click; the
@@ -330,6 +330,8 @@ const TASK_ACTIONS = new Set(['reply', 'react', 'send-now', 'cancel-queued', 'ex
 export function allowed(method: string, parts: string[]): boolean {
   if (parts[0] !== 'api') return false;
   if (parts[1] === 'folders' && parts.length === 2) return method === 'GET';
+  // A task's chat as a Markdown file (Export as Markdown; the route checks that the person may read the task).
+  if (parts[1] === 'tasks' && parts.length === 4 && parts[3] === 'export.md') return method === 'GET';
   // Who the phone acts as and the people on a shared server (owners and authors in the list and chat).
   if ((parts[1] === 'me' || parts[1] === 'people') && parts.length === 2) return method === 'GET';
   // The Bots section and a Bot's stat tiles (hiring stays on the web; a Bot's settings are task actions below).
@@ -345,7 +347,7 @@ export function allowed(method: string, parts: string[]): boolean {
   if (parts[1] === 'accounts' && parts.length === 2) return method === 'GET';
   // POST: add a provider from the phone (below).
   if (parts[1] === 'providers' && parts.length === 2) return method === 'GET' || method === 'POST';
-  // Settings › Usage: list price, actually paid, subscriptions and the breakdowns (read only; the route scopes it: admins
+  // Settings › Usage and costs: list price, actually paid, subscriptions and the breakdowns (read only; the route scopes it: admins
   // see everyone, others their own tasks). Picking an account's plan (POST /api/usage/plan) stays on the web.
   if (parts[1] === 'usage' && parts.length === 2) return method === 'GET';
   // The models of every provider (ids and labels only): the model picker of a new task and of a task.
@@ -374,10 +376,16 @@ export function allowed(method: string, parts: string[]): boolean {
   // computer's app).
   if (parts[1] === 'projects' && parts.length === 2) return method === 'GET';
   // The phone can write specific personal settings through their dedicated routes.
-  if (parts[1] === 'settings' && parts.length === 3 && (parts[2] === 'working-chip' || parts[2] === 'voice' || parts[2] === 'bug-offers' || parts[2] === 'language' || parts[2] === 'time-zone')) return method === 'POST';
+  if (parts[1] === 'settings' && parts.length === 3 && (parts[2] === 'working-chip' || parts[2] === 'voice' || parts[2] === 'bug-offers' || parts[2] === 'language' || parts[2] === 'time-zone' || parts[2] === 'name' || parts[2] === 'names-in-app-language')) return method === 'POST';
+  // Settings › Tasks and replies: the person's own switches and default folder (routes/settings.ts), one lean route.
+  if (parts[1] === 'settings' && parts.length === 3 && parts[2] === 'personal') return method === 'GET' || method === 'POST';
+  // Settings › Dictation: the person's languages, dictionary and snippets (routes/speech.ts), nothing else of the speech API.
+  if (parts[1] === 'speech' && parts.length === 3 && parts[2] === 'prefs') return method === 'GET' || method === 'POST';
+  // Settings › Profile › Profile picture (shared server only: the route answers 404 elsewhere).
+  if (parts[1] === 'profile-picture' && parts.length === 2) return method === 'GET' || method === 'POST';
   // The favourite models of the model picker (the same list on every device): read and save the whole list.
   if (parts[1] === 'settings' && parts.length === 3 && parts[2] === 'favorites') return method === 'GET' || method === 'POST';
-  // Settings › Care (routes/care.ts, docs/care.md): the status and the person's own care settings.
+  // Settings › Maintenance (routes/care.ts, docs/care.md): the status and the person's own care settings.
   if (parts[1] === 'care') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && parts[2] === 'settings' && method === 'POST');
   // Bug reports to the Taskdesk team (routes/reports.ts): the list, a preview, sending, an offered report.
   if (parts[1] === 'bug-reports') return (parts.length === 2 && (method === 'GET' || method === 'POST')) || (parts.length === 3 && (parts[2] === 'preview' || parts[2] === 'github' ? method === 'POST' : parts[2] !== 'offer' && method === 'GET'));
@@ -385,6 +393,8 @@ export function allowed(method: string, parts: string[]): boolean {
   // (pairing and unpairing stay on the web).
   // The phone is the person's own: it may also allow or refuse a computer that waits, and undo a refusal.
   if (parts[1] === 'mac') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (parts[2] === 'auto' || parts[2] === 'closing' || parts[2] === 'pairing') && method === 'POST') || (parts.length === 4 && parts[2] === 'refused' && parts[3] === 'forget' && method === 'POST');
+  // The brief of a task that connects one service of the catalog (Settings › Connectors › Connect a service).
+  if (parts[1] === 'connectors' && parts.length === 3 && parts[2] === 'prompt') return method === 'GET';
   // Logins: the person's connector logins and keys (names only), log in again, replace or check a key.
   if (parts[1] === 'logins') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (parts[2] === 'summary' ? method === 'GET' : ['login', 'check', 'secret'].includes(parts[2]) && method === 'POST'));
   // Attachments for a new task or a reply (photos, files): saved like the Mac's, the message names their paths.
@@ -578,9 +588,9 @@ export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.
         }
         return json(res, 200, { vault: vaultInfo(setPhoneToken(person, { name: body.name, account: body.account, sealed: body.sealed })) });
       }
-      // A Taskdesk vault goes with the vault itself (Settings › Passwords), never as a website-logins entry.
+      // A Taskdesk vault goes with the vault itself (Settings › Passwords and keys), never as a website-logins entry.
       if (parts.length === 4 && parts[3] === 'remove') {
-        if (isOwnVault(person, body.vault)) return json(res, 400, { error: 'Delete this vault in Settings › Passwords.' });
+        if (isOwnVault(person, body.vault)) return json(res, 400, { error: 'Delete this vault in Settings › Passwords and keys.' });
         const ok = removeVault(person, body.vault);
         // The computer forgets its token for it too (now, or when it connects next).
         if (ok && typeof body.vault === 'string') forgetOnMac(person, [body.vault]);
@@ -599,11 +609,11 @@ export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.
       return json(res, 404, { error: 'Not found' });
     }
     // No new account on the phone (vault.ts PHONE_ACCOUNTS_UNTIL): Google and Microsoft sign in on the server, in
-    // Taskdesk › Connectors. An older app that still offers "Add" gets the way there.
-    if (parts.length === 3 && parts[2] === 'accounts') return json(res, 410, { error: 'Google and Microsoft accounts are added in Taskdesk › Connectors now: their sign-in stays on the server, and "Asks you" still asks here first.' });
+    // Settings › Connectors. An older app that still offers "Add" gets the way there.
+    if (parts.length === 3 && parts[2] === 'accounts') return json(res, 410, { error: 'Google and Microsoft accounts are added in Settings › Connectors now: their sign-in stays on the server, and "Asks you" still asks here first.' });
     if (parts.length === 4 && parts[2] === 'accounts' && parts[3] === 'remove') {
-      // A kit connector at "Asks you" is not the phone's to remove: its level is set in Taskdesk › Connectors.
-      if (typeof body.id === 'string' && body.id.startsWith('kit_')) return json(res, 400, { error: 'This connector is not on this phone: change its level in Taskdesk › Connectors.' });
+      // A kit connector at "Asks you" is not the phone's to remove: its level is set in Settings › Connectors.
+      if (typeof body.id === 'string' && body.id.startsWith('kit_')) return json(res, 400, { error: 'This connector is not on this phone: change its level in Settings › Connectors.' });
       const a = removeAccount(person, body.id);
       const p = getPerson(person);
       if (a?.connector && p) await kitText(p, ['remove', a.connector]).catch(() => '');
@@ -743,6 +753,8 @@ const refuse = (socket: Duplex, status: string) => socket.end(`HTTP/1.1 ${status
  */
 export function mobileUpgrade(liveView: LiveViewUpgrade, whois: Whois = tailscaleWhois) {
   return (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+    // A phone that drops while whois runs: without a listener that error ends the whole service.
+    socket.on('error', () => {});
     if (!fromTailnet(req)) return void socket.destroy();
     const url = requestUrl(req);
     if (!url) return void socket.destroy();
@@ -767,7 +779,7 @@ export function mobileUpgrade(liveView: LiveViewUpgrade, whois: Whois = tailscal
 /** The Tailscale address the iPhone listener is bound to now (null: off, no Tailscale, or failed). */
 let bound: string | null = null;
 /** The Tailscale listener is up: the pairing QR code (`pairLink`) needs its address. A server only on the Taskdesk
- *  network pairs phones with the network's phone invite link instead (Settings › Phone app, ⇧I, and Settings › Places;
+ *  network pairs phones with the network's phone invite link instead (Settings › Phone app, ⇧I, and Settings › Environments;
  *  caps.ts `has('iphone')`, `phoneItemFor`). */
 export const mobileListening = () => bound !== null;
 

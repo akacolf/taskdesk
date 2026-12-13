@@ -28,9 +28,11 @@ import { isMultiplayer, getPerson } from './people.ts';
 import { DATA_DIR, getEvents, getTask, listTasks, onChange, type ChatEvent, type Task } from './store.ts';
 import { joinVoice, saveVoice, voiceResult } from './voice.ts';
 import { agentEntry, appendChat } from './chatlog.ts';
-import { uploadsDir } from './routes/media.ts';
+import { uploadsDir, writeUnique } from './routes/media.ts';
+import { safeFileName } from './filenames.ts';
 import { DEFAULT_SERVICE, findSecret, oldStoresRead, pw, putSecret, removeSecret, serverSecret } from './secrets.ts';
 import { archivedSecretOf } from './pwstore.ts';
+import { setAside } from './setaside.ts';
 import { getSettings, type Language } from './settings.ts';
 import { serverTextIn } from '../web/i18n/server.ts';
 
@@ -148,12 +150,13 @@ export function writeJson(file: string, value: unknown) {
 export function readJson<T>(file: string, fallback: T): T {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
-  } catch {
+  } catch (e) {
+    if (e instanceof SyntaxError) setAside(file, e); // never written over: the allowlist, the chat and the names stay
     return fallback;
   }
 }
 
-/** The plain keys of a messenger: kept as secrets in the person's vaults (Settings › Secrets, secrets.ts), under
+/** The plain keys of a messenger: kept as secrets in the person's vaults (Settings › Keys, secrets.ts), under
  *  these names; secret.json keeps only the rest (an email account's servers). */
 export const MESSENGER_KEYS: Partial<Record<ChannelId, Record<string, string>>> = {
   telegram: { token: 'MESSENGER_TELEGRAM_TOKEN' },
@@ -586,12 +589,10 @@ export function wavOf(audio: Buffer): Promise<Buffer> {
 
 /** A file the person sent, under their uploads folder (the agent reads it by path; /media knows whose it is). */
 export function saveFile(buf: Buffer, name: string, tag: string, person: string | null): string {
-  const safe = path.basename(name).replace(/[^\w.\- ]+/g, '_').slice(-120) || 'file';
+  const safe = safeFileName(name, 'file');
   const dir = path.join(uploadsDir(person), new Date().toISOString().slice(0, 10));
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${Date.now().toString(36)}-${tag}-${safe}`);
-  fs.writeFileSync(file, buf);
-  return file;
+  return writeUnique(dir, `${Date.now().toString(36)}-${tag}-${safe}`, buf);
 }
 
 /** One message of the person from a messenger. The adapter checked the sender already. */

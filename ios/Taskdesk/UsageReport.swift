@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Usage of the web (web/Usage.tsx) on the phone: list price, actually paid, the subscriptions per vendor and
+/// Settings › Usage and costs of the web (web/Usage.tsx) on the phone: list price, actually paid, the subscriptions per vendor and
 /// the breakdowns, from GET /api/usage?days=N (read only; admins see everyone, others their own tasks). Picking an
 /// account's plan stays on the web. The pure parts (`UsageReport`) are tested in UsageReportTests.swift.
 struct UsageSummary: Codable {
@@ -101,7 +101,7 @@ enum UsageReport {
         }
         if unknown {
             notes.append(s.feesEditable == true
-                ? tr("Anthropic doesn't tell Taskdesk the plan of some Claude accounts. Pick it in Settings › Usage on the web.")
+                ? tr("Anthropic doesn't tell Taskdesk the plan of some Claude accounts. Pick it in Settings › Usage and costs on the web.")
                 : tr("Anthropic doesn't tell Taskdesk the plan of some Claude accounts. An admin can pick it on the web."))
         }
         if broken.isEmpty && !unknown { notes.append(tr("{cost} a month in total.", ["cost": money(fees.reduce(0) { $0 + ($1.monthly ?? 0) })])) }
@@ -161,7 +161,7 @@ struct UsageReportView: View {
         .background(Palette.bg)
         .refreshable { await load() }
         .task(id: days) { await load() }
-        .navigationTitle(tr("Cost"))
+        .navigationTitle(tr(SettingsTree.entry("usage").key))
         .navigationBarTitleDisplayMode(.inline)
     }
 

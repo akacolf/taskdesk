@@ -1,6 +1,7 @@
 // Dictation into a box (voicetext.ts): where the text goes, and Send while it is still being written down.
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 
 const store = new Map<string, string>();
 (globalThis as { localStorage?: unknown }).localStorage = {
@@ -19,7 +20,7 @@ let textReady = new Promise<string>((ok) => (ready = ok));
 };
 
 const v = await import('./voicetext.ts');
-const recording = { wav: new Blob([new Uint8Array(44)]), seconds: 2, heard: true } as never;
+const recording = { wav: new Blob([new Uint8Array(44)]), seconds: 2, heard: true };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 test('insertAt puts the text at the cursor with spaces where needed', () => {
@@ -90,6 +91,85 @@ test('previewOf keeps the live grey preview until the final text replaces it, or
   assert.equal(v.previewOf('t4'), 'Zweiter Test');
   v.dropWorking('t4');
   assert.equal(v.previewOf('t4'), '');
+});
+
+// Start each recording immediately and choose when its transcription finishes.
+const { api } = await import('./api.ts');
+function dictations(t: TestContext) {
+  v._reset();
+  store.clear();
+  let id = 0;
+  const replies: Promise<string>[] = [];
+  t.mock.method(api, 'voice', async () => ({ id: String(id++), seconds: recording.seconds }));
+  t.mock.method(api, 'voiceText', async (id: string) => ({ state: 'done', text: await replies[Number(id)] }));
+  return (box: string, live = '') => {
+    let finish!: (text: string | Error) => void;
+    replies.push(new Promise<string>((resolve, reject) => {
+      finish = (s) => s instanceof Error ? reject(s) : resolve(s);
+    }));
+    v.dictate(box, { ...recording, live });
+    return (text: string | Error) => {
+      finish(text);
+      return setImmediate(); // Let the transcription's promise callbacks run before the next action.
+    };
+  };
+}
+
+test('a correction that finishes first goes after the original words, in one cursor insertion', async (t) => {
+  const record = dictations(t);
+  const got: string[] = [];
+  v.showBox('new', (s) => got.push(s));
+  const first = record('new', 'Monday');
+  const next = record('new', 'Tuesday');
+  await next('Actually, use Tuesday.');
+  assert.deepEqual(got, []);
+  assert.equal(v.previewOf('new'), 'Monday Tuesday');
+  await first('Schedule it for Monday.');
+  assert.deepEqual(got, ['Schedule it for Monday. Actually, use Tuesday.']);
+  assert.equal(v.working('new'), 0);
+});
+
+test('Send takes the whole pending dictation, including a later part that is already ready', async (t) => {
+  const record = dictations(t);
+  const first = record('send');
+  const next = record('send');
+  await next('two');
+  const take = v.takeWorking('send');
+  assert.ok(take);
+  assert.equal(await take.rec, null);
+  assert.equal(take.seconds, 4);
+  assert.equal(v.takeWorking('send'), null);
+  await first('one');
+  assert.equal(await take.text(), 'one two');
+  assert.equal(store.has('draft:send'), false);
+});
+
+test('Drop releases the box and a late result cannot change the next draft', async (t) => {
+  const record = dictations(t);
+  const first = record('drop');
+  const last = record('drop');
+  await last('old');
+  v.dropWorking('drop');
+  const fresh = record('drop');
+  await first(new Error('discarded'));
+  assert.equal(v.errorOf('drop'), null);
+  assert.equal(v.working('drop'), 1);
+  await fresh('new');
+  assert.equal(store.get('draft:drop'), 'new');
+});
+
+test('failed and empty recordings let the next words through', async (t) => {
+  const record = dictations(t);
+  const first = record('gap');
+  const empty = record('gap');
+  const last = record('gap');
+  await last('kept');
+  await first(new Error('no speech'));
+  assert.equal(store.has('draft:gap'), false);
+  await empty('  ');
+  assert.equal(store.get('draft:gap'), 'kept');
+  assert.equal(v.errorOf('gap'), 'no speech');
+  assert.equal(v.working('gap'), 0);
 });
 
 test('a failed transcription shows in the box until the next recording', async () => {

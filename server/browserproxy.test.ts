@@ -10,7 +10,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { SiteProxy, isLocalHost, splitHostPort } from './browserproxy.ts';
+import { until } from './testuntil.ts';
+import { SiteProxy, isLocalHost, proxyPort, splitHostPort } from './browserproxy.ts';
 import { browserNetworkArgs, proxyConfig } from './browsernet.ts';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'td-browserproxy-test-'));
@@ -154,6 +155,15 @@ const waitFor = async (ok: () => boolean, ms = 5_000) => {
   while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
   return ok();
 };
+
+test('proxyPort falls back to default ports stripped by WHATWG URL', () => {
+  assert.equal(proxyPort(new URL('http://host:80')), 80);
+  assert.equal(proxyPort(new URL('https://host:443')), 443);
+  assert.equal(proxyPort(new URL('http://host:8080')), 8080);
+  assert.equal(proxyPort(new URL('https://host:8443')), 8443);
+  assert.equal(proxyPort(new URL('socks5://host:1080')), 1080);
+  assert.equal(proxyPort(new URL('socks5://host')), 1080);
+});
 
 test('host names, CONNECT targets and local hosts', () => {
   assert.deepEqual(splitHostPort('example.com:443'), { host: 'example.com', port: 443 });
@@ -385,4 +395,19 @@ test('Chrome switches a site to another exit without a restart', { skip: BIN ? f
     await exited;
     p.close();
   }
+});
+
+test('an upgrade client that drops before reading the refusal does not end the process', async () => {
+  const proxy = new SiteProxy();
+  const port = await proxy.listen();
+  const server = (proxy as unknown as { server: http.Server }).server;
+  let held: import('node:stream').Duplex | undefined;
+  server.on('upgrade', (_req, sock) => (held = sock));
+  const c = net.connect(port, '127.0.0.1', () => c.write('GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n'));
+  c.on('error', () => {});
+  await until('the refusal is written', () => held?.writableEnded, 5_000);
+  c.resetAndDestroy();
+  await until('the proxy sees the reset', () => held?.destroyed, 5_000);
+  server.closeAllConnections();
+  server.close();
 });

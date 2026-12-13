@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CdpCaller } from './cdpmux.ts';
+import { safeFileName } from './filenames.ts';
 
 export type Download = {
   id: string;
@@ -27,7 +28,7 @@ const LIST_MAX = 20;
 
 /** A safe file name, unique in dir. */
 function freeName(dir: string, name: string): string {
-  const safe = path.basename(name).replace(/[^\w.\- ()]+/g, '_').slice(-120) || 'download';
+  const safe = safeFileName(name, 'download', { parens: true });
   const ext = path.extname(safe);
   const base = safe.slice(0, safe.length - ext.length);
   let out = safe;
@@ -53,28 +54,33 @@ export async function watchDownloads(o: {
   cdp: CdpCaller;
   dir: string;
   taskOf: (frameId: string) => string | undefined;
-  onChange: (list: Download[]) => void;
+  onChange: (list: Download[], busyFrames: string[]) => void;
 }): Promise<void> {
   fs.mkdirSync(o.dir, { recursive: true });
   sweep(o.dir);
   const list: Download[] = [];
-  const byId = new Map<string, Download>();
+  // The view can forget a download while Chrome is still writing it.
+  const active = new Map<string, Download>();
+  const show = (d: Download) => {
+    if (list.includes(d)) return;
+    list.push(d);
+    if (list.length > LIST_MAX) list.shift();
+  };
   let lastSent = 0;
   const changed = (force: boolean) => {
     const now = Date.now();
     if (!force && now - lastSent < 400) return;
     lastSent = now;
-    o.onChange(list.slice(-LIST_MAX));
+    o.onChange(list.slice(), [...active.values()].flatMap(d => d.tab ? [d.tab] : []));
   };
   o.cdp.on('event', (method: string, p: any) => {
     if (method === 'Browser.downloadWillBegin' && typeof p?.guid === 'string') {
       const d: Download = { id: p.guid, name: String(p.suggestedFilename || 'download'), url: String(p.url ?? ''), task: o.taskOf(String(p.frameId ?? '')), tab: typeof p.frameId === 'string' ? p.frameId : undefined, at: Date.now(), state: 'progress', received: 0, total: 0 };
-      byId.set(d.id, d);
-      list.push(d);
-      if (list.length > LIST_MAX * 2) for (const old of list.splice(0, list.length - LIST_MAX)) byId.delete(old.id);
+      active.set(d.id, d);
+      show(d);
       changed(true);
     } else if (method === 'Browser.downloadProgress' && typeof p?.guid === 'string') {
-      const d = byId.get(p.guid);
+      const d = active.get(p.guid);
       if (!d) return;
       d.received = Number(p.receivedBytes) || 0;
       d.total = Number(p.totalBytes) || 0;
@@ -92,11 +98,12 @@ export async function watchDownloads(o: {
           if (fs.existsSync(src)) d.path = src;
         }
         d.state = 'done';
-        changed(true);
       } else if (p.state === 'canceled') {
         d.state = 'canceled';
-        changed(true);
-      } else changed(false);
+      } else return changed(false);
+      active.delete(d.id);
+      show(d);
+      changed(true);
     }
   });
   await o.cdp.call('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: o.dir, eventsEnabled: true });

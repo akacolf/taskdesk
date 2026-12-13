@@ -57,7 +57,7 @@ object UsageRules {
             val at = p.fetched ?: continue
             notes += tr("Prices from {date}, the pricing page could not be read ({source}). {vendor} subscriptions count at the last known prices.", "date" to dateText(at), "source" to p.source, "vendor" to (VENDOR_NAME[v] ?: v))
         }
-        if (unknown) notes += if (s.feesEditable) tr("Anthropic doesn't tell Taskdesk the plan of some Claude accounts. Pick it in Settings › Usage on the web.")
+        if (unknown) notes += if (s.feesEditable) tr("Anthropic doesn't tell Taskdesk the plan of some Claude accounts. Pick it in Settings › Usage and costs on the web.")
         else tr("Anthropic doesn't tell Taskdesk the plan of some Claude accounts. An admin can pick it on the web.")
         if (broken.isEmpty() && !unknown) notes += tr("{amount} a month in total.", "amount" to money(s.fees.sumOf { it.monthly ?: 0.0 }))
         notes += tr("List prices: discounts and vouchers are not included.")

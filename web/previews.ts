@@ -26,7 +26,7 @@ export function previewAgo(at: number, now: number): string {
  *  `stopped` nothing listens at its address any more (its dev server ended, or its task closed the port when it was
  *  done; tailscale serve answers HTTP 502 with an empty body when the local port is closed), `other` the rest. */
 export function previewFailure(url: string, error: string): 'local' | 'stopped' | 'other' {
-  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url)) return 'local';
+  if (/^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i.test(url)) return 'local';
   return /ERR_CONNECTION_REFUSED|ERR_ADDRESS_UNREACHABLE|HTTP_50[234]/.test(error) ? 'stopped' : 'other';
 }
 

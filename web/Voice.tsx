@@ -2,14 +2,16 @@
 // and Send while recording or transcribing sends the text once it is ready. Older voice messages show as a voice bubble
 // ("Transcribing…", then the text). See web/voice.ts, web/voicetext.ts and server/voice.ts.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { api, type VoiceMeta } from "./api.ts";
+import { watchDictationEdits } from "./dictlearn.ts";
 import { I } from "./icons.tsx";
 import { Button, IconButton } from "./ui/parts.tsx";
 import { askSpeechAgain, clock, micErrorHere, Recorder, voiceBubble, type Recording } from "./voice.ts";
-import { clearError, dropWorking, errorOf, previewOf, watch as watchDictation, working } from "./voicetext.ts";
+import { clearError, dropWorking, errorOf, insertAt, previewOf, showBox, watch as watchDictation, working } from "./voicetext.ts";
 import { getLang, translate, useT } from "./i18n.ts";
 
-/** Speech to text for this person: works (`ready`), not set up anywhere yet (`setup`: the mic leads to Settings › Voice),
+/** Speech to text for this person: works (`ready`), not set up anywhere yet (`setup`: the mic leads to Settings › Dictation),
  *  or voice input turned off (`off`: no mic). Apple Speech in the desktop app on a Mac counts as ready even when the
  *  service has no speech to text. */
 type SpeechState = "ready" | "setup" | "off";
@@ -90,7 +92,7 @@ function useVoiceAvailable(): SpeechState {
 
 export type Voice = {
   available: boolean;
-  /** Speech to text is not set up yet: the mic leads to Settings › Voice. */
+  /** Speech to text is not set up yet: the mic leads to Settings › Dictation. */
   setup: boolean;
   recording: boolean;
   started: number;
@@ -192,11 +194,12 @@ export function useVoice(onToggleStop: (r: Recording | null) => void): Voice {
     const heardLive = liveRef.current.trim();
     liveRef.current = "";
     setLive("");
-    await stopLive();
+    // Stop the mic and queue this recording now, even if its live recognizer is slow to exit.
+    const liveStopped = stopLive();
     if (!r) return null;
     const out = await r.stop();
     if (!out.heard && !heardLive) return null;
-    return out.seconds >= 0.5 ? { ...out, live: heardLive || undefined } : null;
+    return out.seconds >= 0.5 ? { ...out, live: heardLive || undefined, liveStopped } : null;
   }, [stopLive]);
   const cancel = useCallback(() => {
     rec.current?.cancel();
@@ -243,7 +246,7 @@ export function VoiceMic({ voice }: { voice: Voice }) {
         className="voice-mic voice-setup"
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => (location.hash = "#/settings/voice")}
-        tip={tr("Speech to text is not set up: Apple Speech on your Mac or iPhone, a cloud key (Gemini is free to start) or a model that fits this computer · Settings › Voice")}
+        tip={tr("Speech to text is not set up: Apple Speech on your Mac or iPhone, a cloud key (Gemini is free to start) or a model that fits this computer · Settings › Dictation")}
         label={tr("Set up speech to text")}
       >
         <I.mic />
@@ -297,7 +300,7 @@ export function VoiceBar({ voice }: { voice: Voice }) {
   );
 }
 
-/** The live waveform of a recording (the reply box's recording bar, Settings › Voice › Test). */
+/** The live waveform of a recording (the reply box's recording bar, Settings › Dictation › Test). */
 export function Bars({ levels }: { levels: number[] }) {
   const shown = levels.slice(-72);
   return (
@@ -479,6 +482,30 @@ export function useDictation(box: string): { working: number; preview: string; e
   const [, setTick] = useState(0);
   useEffect(() => watchDictation(() => setTick((n) => n + 1)), []);
   return { working: working(box), preview: previewOf(box), error: errorOf(box) };
+}
+
+/** Put dictated words at the cursor in New task or Reply, or append them when the box is unfocused. */
+export function useDictationBox(box: string, ref: React.RefObject<HTMLTextAreaElement | null>, setText: React.Dispatch<React.SetStateAction<string>>) {
+  useEffect(() => {
+    let stopLearn: (() => void) | undefined;
+    const off = showBox(box, (said) => {
+      const el = ref.current;
+      const value = el?.value ?? "";
+      const at = el && document.activeElement === el ? el.selectionStart : null;
+      const { text, caret } = insertAt(value, at ?? value.length, said);
+      // Commit the text and advance the selection before another result reads the same cursor.
+      flushSync(() => setText((cur) => (cur === value ? text : insertAt(cur, at ?? cur.length, said).text)));
+      if (!el || ref.current !== el || el.value !== text) return;
+      if (document.activeElement === el) el.setSelectionRange(caret, caret);
+      stopLearn?.();
+      stopLearn = watchDictationEdits(el, caret - said.length, said, (words) => void api.speechLearn(words).catch(() => {}));
+    });
+    return () => {
+      stopLearn?.();
+      off();
+    };
+  }, [box, ref, setText]);
+  return useDictation(box);
 }
 
 /** The pill in the box's bottom row while its dictated text is being written down: × drops it, "Transcribing…";

@@ -65,8 +65,8 @@ function deep(dict: Record<string, string>, s: string, depth: number): string {
 const cache = new Map<string, string>();
 
 function translateIn(dict: Record<string, string>, s: string, depth: number, nested: boolean): string | null {
-  if (s in DE_SERVER) return dict[s] ?? s;
-  if (nested && s in DE) return DE[s];
+  if (Object.hasOwn(DE_SERVER, s)) return dict[s] ?? s;
+  if (nested && Object.hasOwn(DE, s)) return DE[s];
   if (depth > 3) return null;
   for (const tpl of allTemplates()) {
     const m = tpl.re.exec(s);

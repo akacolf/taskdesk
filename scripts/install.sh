@@ -189,7 +189,10 @@ LOGINS_SHORT="$(printf %s "$LOGINS_STAMP" | cut -c1-12)"
 if [ "${TASKDESK_SIGNED_LOGINS:-1}" != 0 ] && [ "$(cat "$LOGINS_APP.build" 2>/dev/null)" != "$LOGINS_SHORT" ]; then
   LARCH="$(uname -m)"; [ "$LARCH" = x86_64 ] && LARCH=x64
   LNAME="TaskdeskLogins-$LOGINS_SHORT-darwin-$LARCH.zip"
-  LURL="$(curl -fsSL --max-time 20 "https://api.github.com/repos/${TASKDESK_RELEASES_REPO:-taskdeskdev/taskdesk}/releases?per_page=30" 2>/dev/null \
+  # The rolling edge release first (every master build's files, docs/RELEASING.md "The desktop app"), then the newest
+  # releases (a beta or stable, and the desktop-v… releases from before).
+  LAPI="https://api.github.com/repos/${TASKDESK_RELEASES_REPO:-taskdeskdev/taskdesk}/releases"
+  LURL="$( { curl -fsSL --max-time 20 "$LAPI/tags/desktop-edge"; curl -fsSL --max-time 20 "$LAPI?per_page=30"; } 2>/dev/null \
     | grep -o "\"browser_download_url\": *\"https://[^\"]*/$LNAME\"" | head -1 | sed 's/.*"\(https:[^"]*\)"$/\1/')"
   if [ -n "$LURL" ]; then
     LTMP="$(mktemp -d)"
@@ -252,9 +255,9 @@ elif [ -f "$UPPLIST" ]; then
   ok "Updates: job off (this checkout is yours to update; scripts/update-mac.sh goes back to the copy)"
 fi
 
-# Dictation: Apple Speech on this Mac by default (the desktop app, Settings › Voice), no download. WITH_DICTATION=1
+# Dictation: Apple Speech on this Mac by default (the desktop app, Settings › Dictation), no download. WITH_DICTATION=1
 # installs the older local path as before: whisper.cpp with large-v3-turbo, the Silero voice detector and the Qwen3-4B
-# clean-up (about 3.5 GB). Settings › Voice also offers smaller local models that fit this Mac.
+# clean-up (about 3.5 GB). Settings › Dictation also offers smaller local models that fit this Mac.
 if [ "${WITH_DICTATION:-0}" = 1 ]; then
   command -v whisper-server >/dev/null || brew install whisper-cpp >/dev/null || echo "Dictation: install whisper-cpp with brew"
   M="$HOME/.taskdesk/models"; mkdir -p "$M"

@@ -235,7 +235,7 @@ export const DE_SERVER: Record<string, string> = {
 
   // Default task titles the server gives (shown only while the title is still exactly that)
   'Set up Taskdesk': 'Taskdesk einrichten',
-  'Nightly care': 'Nächtliche Pflege',
+  "Nightly check-up": "Nächtlicher Check",
   'Nightly retro': 'Nächtliche Retro',
   'Claude account re-login': 'Claude-Konto neu anmelden',
   'Voice message': 'Sprachnachricht',
@@ -263,6 +263,7 @@ export const DE_SERVER: Record<string, string> = {
   'Key missing: {key}': 'Schlüssel fehlt: {key}',
   'Key does not work ({error})': 'Schlüssel funktioniert nicht ({error})',
   'Running · {models}': 'Läuft · {models}',
+  'Running, but no model yet: add one in {name}': 'Läuft, aber noch ohne Modell: füge eins in {name} hinzu',
   'Not running at {url}': 'Läuft nicht unter {url}',
   'Signed in · {models}': 'Angemeldet · {models}',
   // ACP agents (server/providers.ts acpStatus, server/acpprobe.ts)
@@ -338,6 +339,16 @@ export const DE_SERVER: Record<string, string> = {
   'Error: {text}': 'Fehler: {text}',
   '{label} waits for your passkey': '{label} wartet auf deinen Passkey',
   'Recommended: {label}': 'Empfohlen: {label}',
+  // To-do reminders (server/todos.ts noteText): whole titles, so the German keeps the dative ("in 2 Tagen"); the
+  // singular steps need their own key, the templates are plural
+  'To-do due now': 'To-do jetzt fällig',
+  'To-do due in 1 hour': 'To-do in 1 Stunde fällig',
+  'To-do due in 1 day': 'To-do in 1 Tag fällig',
+  'To-do due in 1 week': 'To-do in 1 Woche fällig',
+  'To-do due in {n} min': 'To-do in {n} Min. fällig',
+  'To-do due in {n} hours': 'To-do in {n} Stunden fällig',
+  'To-do due in {n} days': 'To-do in {n} Tagen fällig',
+  'To-do due in {n} weeks': 'To-do in {n} Wochen fällig',
   'Use your Mac?': 'Deinen Mac nutzen?',
   'Access to {connector}?': 'Zugriff auf {connector}?',
   'Write access to {connector}?': 'Schreibzugriff auf {connector}?',
@@ -350,6 +361,18 @@ export const DE_SERVER: Record<string, string> = {
   '{from} hands this Bot over to you. Open its chat to take it over or say no.': '{from} übergibt dir diesen Bot. Öffne seinen Chat, um ihn zu übernehmen oder abzulehnen.',
   '{name} wants to connect': '{name} möchte sich verbinden',
   'Allow it to run your tasks, or refuse it.': 'Erlaube ihm, deine Aufgaben auszuführen, oder lehne ab.',
+  // The test notification (push.ts notifyTest, routes/notify.ts), a login that broke (logins.ts: the reason is
+  // translated again, the kit's own error text stays) and a sealed sign-in back to "Fills at once" (connseal.ts)
+  'Notifications work.': 'Benachrichtigungen funktionieren.',
+  'A login needs you': 'Ein Login braucht dich',
+  '{name}: {reason}. Open Connectors to fix it.': '{name}: {reason}. Öffne die Konnektoren, um es zu beheben.',
+  '{name}: {reason} (and {n} more). Open Connectors to fix it.': '{name}: {reason} (und {n} weitere). Öffne die Konnektoren, um es zu beheben.',
+  'Sign-in broken: {error}': 'Anmeldung kaputt: {error}',
+  'Sign-in ended ({n} days)': 'Anmeldung beendet ({n} Tage)',
+  'Sign in again: no linked device opens its sign-in': 'Erneut anmelden: Kein verknüpftes Gerät öffnet seine Anmeldung',
+  'The last check failed': 'Die letzte Prüfung ist fehlgeschlagen',
+  '{name} to Fills at once?': '{name} zurück auf „Füllt sofort aus“?',
+  'Its sign-in goes back to the server, readable by it. Approve with Face ID or Touch ID.': 'Seine Anmeldung geht zurück an den Server, für ihn lesbar. Gib sie mit Face ID oder Touch ID frei.',
 
   // What the install step installs (server/installer.ts)
   "The agent that does the work in each task. Anthropic’s own installer.": "Der Agent, der in jeder Aufgabe die Arbeit macht. Anthropics eigener Installer.",
@@ -414,4 +437,6 @@ export const DE_SERVER: Record<string, string> = {
   'Tap a step to go on.': 'Tippe auf einen Schritt, um weiterzumachen.',
   'Reply with a number (or several) to go on.': 'Antworte mit einer Zahl (oder mehreren), um weiterzumachen.',
   '(open it in the Taskdesk app)': '(in der Taskdesk-App öffnen)',
+  "That is your own WhatsApp number. Taskdesk needs a WhatsApp account of its own with a second number: you write to it from your own WhatsApp. Install WhatsApp Business as a second app, register it with a second number and link that account instead.": "Das ist deine eigene WhatsApp-Nummer. Taskdesk braucht ein eigenes WhatsApp-Konto mit einer zweiten Nummer: Du schreibst ihm von deinem eigenen WhatsApp. Lade WhatsApp Business als zweite App, registriere es mit einer zweiten Nummer und verknüpfe stattdessen dieses Konto.",
+  "That is the number Taskdesk is linked to. Add the number you write from, your own WhatsApp.": "Das ist die Nummer, mit der Taskdesk verknüpft ist. Füge die Nummer hinzu, von der du schreibst: dein eigenes WhatsApp.",
 };

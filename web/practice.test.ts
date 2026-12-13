@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { atZero, current, keysFor, left, press, remindRows, start, typed, undo } from './practice.ts';
+import { atZero, current, keysFor, left, press, remindRows, sayFor, start, typed, undo } from './practice.ts';
 
 const k = (key: string, more: Partial<{ meta: boolean; ctrl: boolean; shift: boolean }> = {}) => ({ key, ...more });
 
@@ -66,6 +66,11 @@ test('remind rows filter by word starts', () => {
   assert.deepEqual(remindRows('tom'), ['Tomorrow morning']);
   assert.deepEqual(remindRows('mo'), ['Tomorrow morning', 'Monday morning']);
   assert.equal(remindRows('').length, 4);
+});
+
+test('the remind hint names only times the practice accepts', () => {
+  const { why } = sayFor(press(press(press(start(), k('e')), k('1')), k('h')));
+  for (const ex of why.match(/“[^”]+”/g) ?? []) assert.ok(remindRows(ex.slice(1, -1)).length > 0, ex);
 });
 
 test('at zero Z brings the last task back', () => {

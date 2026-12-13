@@ -33,6 +33,9 @@ test('English passes through unchanged, unknown text too', () => {
   }
   assert.equal(serverTextIn('de', 'Something an agent wrote'), 'Something an agent wrote');
   assert.equal(serverTextIn('de', 'Moved to'), 'Moved to');
+  // A task titled like an Object.prototype member is unknown text, not a table entry:
+  // `in` walks the prototype chain and used to hand back the inherited function.
+  for (const s of ['constructor', 'toString', 'hasOwnProperty', 'valueOf']) assert.equal(serverTextIn('de', s), s);
 });
 
 test('German: exact texts, templates and translated parts', () => {

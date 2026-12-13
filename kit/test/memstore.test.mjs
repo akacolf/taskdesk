@@ -11,7 +11,7 @@ const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tdmem-')))
 process.env.HOME = root
 process.env.TASKDESK_KIT_HOME = path.join(root, '.config', 'taskdesk')
 delete process.env.TASKDESK_MEMORY_DIR
-const { Store, parseNote, renderNote, secretIn, similarity, slugOf, importClaude, adoptClaude, unadoptClaude, projectPath, claudeFolders, storeDir, runOp, LIMITS, pathGone } = await import('../lib/memstore.mjs')
+const { Store, parseNote, renderNote, secretIn, similarity, slugOf, importClaude, adoptClaude, unadoptClaude, projectPath, claudeFolders, storeDir, runOp, LIMITS, pathGone, indexLine } = await import('../lib/memstore.mjs')
 const { syncSides, localSide } = await import('../lib/memsync.mjs')
 
 let n = 0
@@ -34,6 +34,8 @@ test('a note round-trips, and Claude Code notes (type at the top or under metada
   assert.equal(parseNote('---\nname: x\ndescription: d\ntype: reference\n---\nB').meta.type, 'reference')
   assert.equal(parseNote('no frontmatter').body, 'no frontmatter')
   assert.equal(slugOf('Größe & Über: Test!'), 'grosse-uber-test')
+  assert.equal(slugOf('Æsop Søren Akıncı Łukasz Þór Đakovo Œuvre'), 'aesop-soren-akinci-lukasz-thor-dakovo-oeuvre')
+  assert.equal(slugOf('STRAẞE'), 'strasse')
 })
 
 test('a backslash reads back as it was saved, so saving a note as read never doubles it', () => {
@@ -381,4 +383,20 @@ test('save: updating a note with $ replacement patterns in title or description 
     idx,
     `- [Shell $$ PID](shell.md) — Use $& and $' carefully\n- [Other](other.md) — Second note\n`,
   )
+})
+
+test('indexLine: a description cut at 150 keeps whole characters', () => {
+  const line = indexLine({ name: 'x', file: 'x.md', description: 'a'.repeat(149) + '😀rest' })
+  assert.equal(line.endsWith('😀'), true)
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(line), false)
+})
+
+test('save: a long non-Latin description keeps whole characters in the index title', () => {
+  const { store } = fresh()
+  const description = 'あ'.repeat(79) + '😀' + 'more text'
+  store.save({ description, type: 'user', body: 'Body.' })
+  const idx = store.indexText()
+  const title = idx.match(/^- \[(.*)\]\(/m)?.[1] ?? ''
+  assert.equal(title.endsWith('😀'), true, idx)
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(idx), false)
 })

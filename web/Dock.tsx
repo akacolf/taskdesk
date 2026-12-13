@@ -3,7 +3,8 @@
 
 import type { ChatEvent, Command, RemindFrom, Task } from "./api.ts";
 import { ArtifactCards, artifactsIn } from "./Artifact.tsx";
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { AskField, QuestionThread, questionsFor } from "./CardQA.tsx";
 import { Badge, Button, Chip, IconButton, Kbd } from "./ui.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -12,6 +13,7 @@ import { RadioGroup, RadioGroupItem } from "./components/ui/radio-group.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu.tsx";
 import { answerText, answered, emptyPage, pagesOf, pickOn, type PageState } from "./multiask.ts";
+import { loadCardDraft, saveCardDraft } from "./carddraft.ts";
 import { ariaKeys, modKey } from "./keys.ts";
 import { archiveKey } from "./view.ts";
 import {
@@ -26,7 +28,6 @@ import {
   remindTip,
   stepText,
   useExplainKey,
-  useExplained,
   usePicks,
   type CardRef,
 } from "./Chat.tsx";
@@ -40,6 +41,7 @@ import { canDo, onlyText, personName, type OwnerAction } from "./team.ts";
 import { remindAtOf } from "./when.ts";
 import { useT, useTN, whenAt } from "./i18n.ts";
 import { FIRST_EVENT } from "./keyhints.ts";
+import { StackDock } from "./Stack.tsx";
 
 /** A number key (1–9) for the focused open card (App.tsx sends it). */
 export const DOCK_KEY = "taskdesk:dock-key";
@@ -61,7 +63,8 @@ export type DockProps = {
   /** A button of a proposal ("Taskdesk suggests"). */
   onProposal: (reply: string, askId: string) => void;
   onCommand: (c: Command, card: CardRef) => void;
-  onExplain: (cardId: string, index: number) => void;
+  /** "?" under an option or a next step: a question on it (empty text: "Explain this option"); the answer shows in the card (CardQA.tsx). */
+  onExplain: (cardId: string, index: number, text?: string) => void;
   onRemind: (until: number | null, from?: RemindFrom) => void;
   onArchive: () => void;
   onNext: (index: number, note: string) => void;
@@ -86,6 +89,13 @@ export function OpenCards(p: DockProps) {
     return (
       <section className="dock" aria-label={tr("Needs you")}>
         {ask.offer && ask.options.length >= 2 && !ask.commands.length ? <DockOffer key={ask.id} p={p} ask={ask} /> : <DockAsk key={ask.id} p={p} ask={ask} />}
+      </section>
+    );
+  }
+  if (dock.stack) {
+    return (
+      <section className="dock" aria-label={tr("Needs you")}>
+        <StackDock key={dock.stack.id} task={p.task} stack={dock.stack} />
       </section>
     );
   }
@@ -147,8 +157,18 @@ function DockAsk({ p, ask }: { p: DockProps; ask: AskEv }) {
   const { task } = p;
   const note = p.note.trim();
   // The card's form values live here, not in the form: an option's button sends them too (replyWithFields), so a typed value is never lost.
-  const [fieldState, setFieldState] = useState(() => ({ id: ask.id, values: (ask.fields ?? []).map((f) => f.value ?? "") }));
-  const fieldValues = fieldState.id === ask.id ? fieldState.values : (ask.fields ?? []).map((f) => f.value ?? "");
+  // What was typed stays as a draft of this card on this device (carddraft.ts): leaving the task never loses it.
+  const fieldsAt = (id: string) => {
+    const given = (ask.fields ?? []).map((f) => f.value ?? "");
+    const kept = loadCardDraft<string[]>(id, "fields");
+    return Array.isArray(kept) && kept.length === given.length && kept.every((v) => typeof v === "string") ? kept : given;
+  };
+  const [fieldState, setFieldStateRaw] = useState(() => ({ id: ask.id, values: fieldsAt(ask.id) }));
+  const setFieldState = (s: { id: string; values: string[] }) => {
+    setFieldStateRaw(s);
+    saveCardDraft(s.id, "fields", s.values.some((v) => v.trim()) ? s.values : undefined);
+  };
+  const fieldValues = fieldState.id === ask.id ? fieldState.values : fieldsAt(ask.id);
   const withFields = (reply: string) => replyWithFields(ask.fields, fieldValues, reply);
   // Number keys follow the order on the card: the commands, then the options (no reminders).
   const opts = ask.options.flatMap((o, i) => (o.kind === "remind" ? [] : [{ o, i }]));
@@ -163,8 +183,8 @@ function DockAsk({ p, ask }: { p: DockProps; ask: AskEv }) {
   useMinuteTick(!!approval?.expires && !gone);
   const cmds = ask.commands.length + (approval ? 1 : 0);
   const picks = usePicks(multi && on, (idx) => p.onPick(withFields(combineReplies(idx.map((k) => opts[k]).filter(Boolean).map(({ o }) => o.reply || o.label))), ask.id, note), cmds);
-  const explained = useExplained((k: number) => p.onExplain(ask.id, k));
-  useExplainKey(on, (k) => k >= cmds && k - cmds < opts.length && explained.explain(opts[k - cmds].i));
+  const [asking, setAsking] = useState<number | null>(null);
+  useExplainKey(on, (k) => k >= cmds && k - cmds < opts.length && setAsking(opts[k - cmds].i));
   const runs = cardRuns(p.events, ask);
   const pick = (k: number) => {
     if (approval && k === ask.commands.length) return gone ? undefined : openApproval(approval.url);
@@ -284,7 +304,8 @@ function DockAsk({ p, ask }: { p: DockProps; ask: AskEv }) {
         {!paged && opts.length > 0 && (
           <div className="dock-opts">
             {opts.map(({ o, i }, k) => (
-              <div className={`dock-opt-wrap${picks.picked.includes(k) ? " picked" : ""}`} key={o.label + i}>
+              <Fragment key={o.label + i}>
+              <div className={`dock-opt-wrap${picks.picked.includes(k) ? " picked" : ""}`}>
                 <button
                   type="button"
                   className={`dock-opt${k === 0 && !approval ? " first" : ""}`}
@@ -302,8 +323,11 @@ function DockAsk({ p, ask }: { p: DockProps; ask: AskEv }) {
                   {k === 0 && recommendedTag && <span className="dock-rec">{tr("Recommended")}</span>}
                 </button>
                 {multi && <PickBox on={picks.picked.includes(k)} n={cmds + k + 1} keys={on} onToggle={() => picks.toggle(k)} />}
-                <ExplainBtn n={cmds + k + 1} keys={on} what="option" asked={explained.asked.includes(i)} onExplain={() => explained.explain(i)} />
+                <ExplainBtn n={cmds + k + 1} keys={on} what="option" asked={questionsFor(ask.qa, i).length > 0} onExplain={() => setAsking((a) => (a === i ? null : i))} />
               </div>
+              {asking === i && <AskField onSend={(text) => p.onExplain(ask.id, i, text)} onClose={() => setAsking(null)} />}
+              <QuestionThread qa={ask.qa} option={i} />
+              </Fragment>
             ))}
             {multi && <PicksBar count={picks.picked.length} keys={on} onSend={picks.send} onClear={picks.clear} what="options" />}
           </div>
@@ -375,8 +399,19 @@ function DockPages({ ask, cmds, onRunCmd, onSend }: { ask: AskEv; cmds: number; 
   const tr = useT();
   const uid = useId();
   const pages = pagesOf(ask);
-  const [at, setAt] = useState(0);
-  const [states, setStates] = useState<PageState[]>(() => pages.map(emptyPage));
+  // The picks, Other texts and the shown page stay as a draft of this card on this device (carddraft.ts), so leaving
+  // the task and coming back goes on where it was.
+  const [kept] = useState(() => {
+    const d = loadCardDraft<{ at: number; states: PageState[] }>(ask.id, "pages");
+    const ok = d && Array.isArray(d.states) && d.states.length === pages.length && d.states.every((x) => x && Array.isArray(x.picked));
+    return ok ? { at: Math.min(Math.max(0, d.at | 0), pages.length - 1), states: d.states } : null;
+  });
+  const [at, setAt] = useState(kept?.at ?? 0);
+  const [states, setStates] = useState<PageState[]>(() => kept?.states ?? pages.map(emptyPage));
+  useEffect(() => {
+    const touched = at > 0 || states.some((x) => x.skipped || x.picked.length > 0 || x.other !== null);
+    saveCardDraft(ask.id, "pages", touched ? { at, states } : undefined);
+  }, [ask.id, at, states]);
   const otherRef = useRef<HTMLTextAreaElement>(null);
   const page = pages[at];
   const st = states[at] ?? emptyPage();
@@ -465,7 +500,9 @@ function DockPages({ ask, cmds, onRunCmd, onSend }: { ask: AskEv; cmds: number; 
     );
   };
   const otherBox = st.other !== null && (
+    // One field per page (key): a write that comes after the page changed (an IME commit on blur) stays on its page.
     <Textarea
+            key={at}
             ref={otherRef}
             rows={1}
             className="ask-other"
@@ -723,8 +760,8 @@ function DockDone({ p, done }: { p: DockProps; done: DoneEv }) {
   const openTodos = todos.filter((t) => !t.done).length;
   const s = doneSteps(steps, done.reminded);
   const picks = usePicks(true, (idx) => p.onNextMany(idx.map((k) => s.keys[k]).filter((i) => i !== undefined), note));
-  const explained = useExplained((i: number) => p.onExplain(done.id, i));
-  useExplainKey(true, (k) => k < s.keys.length && explained.explain(s.keys[k]));
+  const [asking, setAsking] = useState<number | null>(null);
+  useExplainKey(true, (k) => k < s.keys.length && setAsking(s.keys[k]));
   // With only reminders, 1 sets the first one (the card's main button).
   const firstRemind = s.main === "remind" ? remindAtOf(steps[s.remind[0]].at ?? "") : null;
   useDockKey(true, (n) => {
@@ -759,7 +796,8 @@ function DockDone({ p, done }: { p: DockProps; done: DoneEv }) {
         {s.keys.length > 0 && (
           <div className="dock-steps">
             {s.keys.map((i, k) => (
-              <div className={`dock-opt-wrap${picks.picked.includes(k) ? " picked" : ""}`} key={steps[i].label + i}>
+              <Fragment key={steps[i].label + i}>
+              <div className={`dock-opt-wrap${picks.picked.includes(k) ? " picked" : ""}`}>
                 <button
                   type="button"
                   className={`dock-opt${k === 0 ? " first" : ""}`}
@@ -775,8 +813,11 @@ function DockDone({ p, done }: { p: DockProps; done: DoneEv }) {
                   {kindTag(steps[i].kind)}
                 </button>
                 {s.keys.length > 1 && <PickBox on={picks.picked.includes(k)} n={k + 1} keys onToggle={() => picks.toggle(k)} />}
-                <ExplainBtn n={k + 1} keys what="next step" asked={explained.asked.includes(i)} onExplain={() => explained.explain(i)} />
+                <ExplainBtn n={k + 1} keys what="next step" asked={questionsFor(done.qa, i).length > 0} onExplain={() => setAsking((a) => (a === i ? null : i))} />
               </div>
+              {asking === i && <AskField placeholder={tr("Your question on this next step. ↵ sends, empty ↵ asks for an explanation")} onSend={(text) => p.onExplain(done.id, i, text)} onClose={() => setAsking(null)} />}
+              <QuestionThread qa={done.qa} option={i} />
+              </Fragment>
             ))}
             {s.keys.length > 1 && <PicksBar count={picks.picked.length} keys onSend={picks.send} onClear={picks.clear} what="next steps" />}
           </div>

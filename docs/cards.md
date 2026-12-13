@@ -61,7 +61,7 @@ happened. There is no pinned dock and no Questions column: the open card is the 
 
 ## One open card
 
-A task has at most **one open card of its agent**. A new `ask_user` card replaces the earlier open one: the server
+A task has at most **one open card of its agent** (a decision stack is not such a card, see "Decision stack"). A new `ask_user` card replaces the earlier open one: the server
 closes it ("Replaced by a newer card.", `tools.ts`) and tells the agent, whose instructions say to put everything that
 still needs the person on the one new card. A done card closes open questions too. No client has tabs for several
 questions. "Taskdesk suggests" cards (merge, split, move,
@@ -76,6 +76,68 @@ its answer". A card never comes back by itself. Before this, a side question kep
 the screen while the person talked about something else. Cards that stay open are named under every message ("still
 open", `stillOpen`). Older chats may still have a side question stamped `asks` that the card stayed open for:
 `cardAnswers` skips it and reads the pick after it as the answer.
+
+## Decision stack
+
+When an agent needs many decisions of the person at once (a round of PRs, a pile of mails to sort, a review of what
+agents decided), one card after the other makes the person wait for the agent after every answer. The agent puts them
+up as one **decision stack** instead (the `decisions` tool, `server/tools.ts`; rules `server/stack.ts`, effects
+`server/stackflow.ts`; tests `stack.test.ts`, `stackflow.test.ts`).
+
+- **One event** `stack` in the chat: `{title, cards[], closed?}`. Each card: `id` (the agent's, e.g. "pr-2059"),
+  question, context, links, options (the recommendation first, at most 9), `explain` and `risks` (plain words the agent
+  writes beforehand, shown on "?" without an agent turn), `after` (ids it waits for: it shows "waits for …" and can still
+  be decided), `items` (a group card: several things decided together, the person may leave some out), `rev`, `state`,
+  `decision`, `note`, `link`, `changed`.
+- **States:** open → decided (the person's pick) → running → done | failed (the agent's status). `back`: the agent
+  brought it back to the person with a note (master moved, a test failed); it waits like an open card. `withdrawn`: the
+  agent took it off with a reason.
+- **The stack is not "a card"** of "One open card": `ask_user` does not close it, and a question card shows in front of
+  it. Any message of the person leaves it open too. The task is under **Needs you** while any card waits, also while the
+  agent works (`waitsOnCard` counts it, so `Task.asking`; no change to `web/view.ts`). Ending a turn while cards wait
+  needs no orchestrator: the task waits for the picks.
+- **Media and questions:** a card may show `media` with `captions` (before and after), and the person can ask about a card or an option; see "Questions on a card" below.
+- **A pick** (`POST /api/tasks/:id/stack-pick {stack, card, option, rev, note?, skip?}`, the person only, never an
+  agent; also on the phone listener) is checked against `rev`: a card the agent changed since the person saw it answers
+  409 with the new card. A card someone else decided first answers 409 with who and what. The next card shows at once.
+- **To the agent:** picks go out 5 s after the newest one (`GRACE_MS`), at most 15 s after the oldest waiting one
+  (`BUNDLE_MAX_MS`), several in one message (`decisionsText`), as Taskdesk's own message: live into a running turn
+  (Claude Code), else it starts the next turn (Codex and Antigravity get it at the turn's end). The chat shows its first
+  line, "Decisions: pr-2059 Merge · …". `Task.stackDue` keeps the time across a restart (`resumeStackFlushes`).
+- **Undo** (`stack-undo {stack, card}`): before it went out, the pick is gone without a word; after, a decided card
+  waits again and the agent hears it was taken back; once running or done, the agent is asked whether it can still be
+  undone and answers with the card's status.
+- **The agent** keeps the stack right with the same tool: `update` (a new question, options or items void a decision
+  not started yet; the card shows "Changed"), `withdraw`, `order`, `status`; without arguments it reads the stack back.
+  `report_done` is refused while cards wait, run or a pick is not sent yet.
+- **Push:** the task comes into Needs you once ("2 decisions wait: PR round 2"), not once per card.
+- Archive of a workflow task closes its waiting stack, like its open cards.
+
+## Questions on a card
+
+The person can ask about an option of a question card, a next step of a done card, or a decision stack card (one of its
+options or the whole card) before deciding, and the answer shows **inside that card**, not in the chat (`server/cardqa.ts`
+the rules, `server/cardqaflow.ts` the effects; tests `server/cardqa.test.ts`).
+
+- **The data:** `qa: CardQuestion[]` on the `ask` and `done` events and on each stack card: `{id, q, option?, by?, at, a?,
+  aAt?, media?, fromChat?}`. `option` is the index of the option or next step; none means the whole card. No `a` yet:
+  the agent has not answered.
+- **Asking:** "?" next to an option or a next step opens a small field under it (⌥1–9 on the web); ↵ sends, an empty ↵
+  sends the default "Explain … before I decide." A stack card also has Ask (Q on the web) for the whole card. Calls:
+  `explain {cardId, index, text?}` (ask and done cards; an old client without `text` gets the default question) and
+  `stack-ask {stack, card, text, index?}`; both are person-only, also on the phone listener.
+- **To the agent:** the person's text as a message with `explain` (it answers no card, the task stays where it is, a
+  running turn gets it live) and `cardQ {card, stackCard?, q}` on the chat event, plus a note only the agent reads with
+  the question id. The chat leaves these messages out (the card shows them).
+- **The answer:** the agent calls `card_answer {question, text, media?}`; the answer shows under the option. A turn that
+  ends without one (and without an error) takes the agent's chat text after the question as the answer (`fillFromChat`,
+  never Claude Code's own error lines), so a card never waits forever.
+- **Stack order:** a waiting card with an open question goes to the end of the person's queue, after the skipped ones
+  (`queueOf` in `web/stack.ts`, cases in `web/stack.cases.json`); after asking, the next card shows with a short note, and
+  the card comes back to its place once answered. The card on screen stays put while answers come in.
+- **Media on stack cards:** `media` (paths, checked like a card's media) with `captions` ("Before", "After"); captioned
+  pictures stand side by side where there is room. The agents are told that a UI change goes up with a before and an
+  after screenshot taken on a test instance (`agentAppend`), and adding media later never voids a decision.
 
 ## 1. The dock
 
@@ -220,7 +282,7 @@ Answer cards are gone):
 ## 3. Inbox flow
 
 After a decision in a task (an option, a next step, a proposal, Archive, a reminder) every client stays in the task: the toast has a **Next task** button (web: →) that opens the next task that needs the person. The iPhone has
-a setting on the device, "Open the next task after a decision" (off by default), that opens it **at once** instead; the web and the desktop app have one for a task that is put away, "Open the next task after Archive or a reminder" (off by default, per device: Archive, a merge or a reminder opens it at once, a task that goes on stays open). Off is the default on every device, so the person sees what they just decided and can press Undo. The task's row leaves Needs you at once (only the chat stays open). The call never waits (no waiting bar, no waiting for the network: the call runs behind the screen). A toast
+a setting on the device, "Open the next task after a decision" (off by default), that opens it **at once** instead; the web and the desktop app have the same switch, by the same name, for a task that is put away (off by default, per device: Archive, a merge or a reminder opens it at once, a task that goes on stays open). Off is the default on every device, so the person sees what they just decided and can press Undo. The task's row leaves Needs you at once (only the chat stays open). The call never waits (no waiting bar, no waiting for the network: the call runs behind the screen). A toast
 says what happened ("Sent", "Archived", "Back Fri 9:35"), with **Undo** when the action has one (Archive, reminder).
 Next = the task in Needs you that waits longest (oldest `updatedAt`), not the current one. Nothing left: back to the
 list (iPhone) or stay (web), with "Nothing else needs you". A call that fails after the screen moved on shows as an
@@ -248,7 +310,7 @@ alert (iPhone) or a toast (web).
   buttons; Apple's Duo guidelines adapt only standard bars). New task is the compose button in the Tasks page's bar
   (with the quick link), as in Mail and Notes. On Tasks, a segmented control **Active · Later · Archive · Flows** over
   grouped rows (swipe: Archive, Remind 1h). Active is Needs you with Working below it (a section head over each when both have
-  tasks), so nobody switches between two tabs; its count is what needs the person. Settings › "Working as its own chip"
+  tasks), so nobody switches between two tabs; its count is what needs the person. Settings › "Working tasks in their own tab"
   (each person's own, `workingChip` in settings.ts, off by default) shows **Needs you · Working** as two segments
   instead of Active. An open task: back chevron, Later (clock) and Archive as small buttons in the top bar, and at the
   bottom only the big reply box (paperclip inside) and the mic.
@@ -295,3 +357,7 @@ go on." with **Sign in again**. The web opens ⇧A; the iPhone opens its account
   open (click) or closed with its draft kept (esc, then 1–9).
 - The To-dos row sits under Later and Workflows in the sidebar. A working task's Now
   line replaces the row's folder line while it works.
+
+### Decision stack on the web
+
+`web/Stack.tsx` draws the stack's waiting card as the last thing in the chat (`OpenCards` in `Dock.tsx`, when no question card is open; `dockOf` in `web/dock.ts` picks it with `openStackOf`). Keys: 1–9 pick (the server checks `rev`), W the prepared plain words and risks, S or → skip (it comes again at the end), ← the card before (also a decided one, to change or ask to undo it), B the overview of every card with its state, Z undoes the last pick (`record` in `web/undo.ts`). Where the stack was put up, the chat shows one line with the counts (`StackRow`), a click shows the overview. The order rules are `web/stack.ts`, with the cases in `web/stack.cases.json` that the phone apps run too.

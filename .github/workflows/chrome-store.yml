@@ -6,7 +6,9 @@ name: Chrome extension
 #     stable can make it live at once. A beta with the same package as an earlier one leaves a running review alone.
 #   - stable: the approved (staged) version goes live; one still in review goes live once approved. The commit gets the
 #     tag chrome-v<version>.
-# Both put chrome-extension-<version>.zip on the service release. By hand (Actions › Chrome extension) the same step
+# Both put chrome-extension-<version>.zip on the service release (the store's package of that version, with Taskdesk's
+# version as its version_name; scripts/build-chrome-extension.mjs). A promotion without a new extension version only
+# attaches the file (promote.yml's job "Chrome extension file"), so every beta and stable release carries it. By hand (Actions › Chrome extension) the same step
 # runs for one commit, for example to make a version live that was still in review at the stable.
 # Sign-in: the environment chrome-web-store signs in to Google through GitHub's OIDC token (no key), as the service
 # account added in the Chrome Web Store developer dashboard (Account); CWS_PUBLISHER_ID names the publisher.
@@ -124,6 +126,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE: ${{ inputs.release }}
-        run: |
-          node scripts/build-chrome-extension.mjs --out "$RUNNER_TEMP/chrome"
-          gh release upload "$RELEASE" "$RUNNER_TEMP"/chrome/chrome-extension-*.zip --clobber --repo "$GITHUB_REPOSITORY"
+        run: node scripts/chrome-store.mjs attach --release "$RELEASE"

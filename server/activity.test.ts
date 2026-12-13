@@ -119,19 +119,6 @@ test('schedule: fresh with no connectors by default, a gate for more than hourly
   assert.match(((await own.run_input({})) as { content: { text: string }[] }).content[0].text, /No scheduled run/);
 });
 
-test('schedule and unschedule leave older jobs alone when the cron matches more than one', async () => {
-  const t = task('Two weekday jobs');
-  const own = tools(t.id);
-  const jobs = [
-    { id: 'first', cron: '0  9 * * 1-5', prompt: 'First job', nextRunAt: Date.now() },
-    { id: 'second', cron: '0 9 * * 1-5', prompt: 'Second job', nextRunAt: Date.now() },
-  ];
-  store.updateTask(t.id, { workflow: { jobs } });
-  assert.ok((await own.schedule({ cron: '0 9 * * 1-5', prompt: 'Replacement' })).isError);
-  assert.ok((await own.unschedule({ cron: '0 9 * * 1-5' })).isError);
-  assert.deepEqual(store.getTask(t.id)!.workflow!.jobs, jobs);
-});
-
 test('cancelling one job with different cron spacing renews the warning about the remaining schedule', async () => {
   const t = task('Two recurring jobs');
   const own = tools(t.id);

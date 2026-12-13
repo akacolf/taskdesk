@@ -43,6 +43,7 @@ const oauthListen = require('./oauthcallback.cjs');
 const joinhandover = require('./joinhandover.cjs');
 const setupClaim = require('./setupclaim.cjs');
 const appPage = require('./apppage.cjs');
+const soundGate = require('./soundgate.cjs');
 // The app's own page (apppage.cjs): the scheme must be known before the app is ready.
 appPage.registerScheme(protocol);
 const setupWatch = require('./setupwatch.cjs');
@@ -68,14 +69,17 @@ const APPIMAGE = LINUX_KIND === 'appimage' ? process.env.APPIMAGE : null;
 // waiter of its own starts the app (an AppImage from its file, not its mount) once this process is gone, and the app
 // quits the normal way (linux.cjs restartApp, #1110). Mac and Windows: Electron's relaunch, then exit.
 let restarting = false;
-function restart(opts) {
+function restart() {
   if (restarting) return;
   restarting = true;
+  // Never hand the new process the way this one was started: a `--server=` it has since saved itself, or a
+  // taskdesk:// link that is used up by now (a join that ran, a setup it watches) and would open again otherwise.
+  const args = platform.restartArgs(process.argv.slice(1));
   if (!LINUX) {
-    app.relaunch(opts);
+    app.relaunch({ args });
     return void app.exit(0);
   }
-  linux.restartApp({ app, plan: linux.restartPlan({ appImage: APPIMAGE, args: opts?.args }), log: (t) => console.log('[restart]', t) });
+  linux.restartApp({ app, plan: linux.restartPlan({ appImage: APPIMAGE, args }), log: (t) => console.log('[restart]', t) });
 }
 if (LINUX) for (const k of ['APPIMAGE', 'APPDIR', 'ARGV0', 'OWD']) delete process.env[k];
 
@@ -94,6 +98,8 @@ function taskbarDetails(w) {
 }
 
 app.setName('Taskdesk');
+// Keep Chromium's network service off raw LAN DNS on macOS so every lookup goes through mDNSResponder (#1370).
+netcheck.disableAsyncDns(app.commandLine);
 const SERVER_FILE = path.join(app.getPath('userData'), 'server.json');
 // `Taskdesk.exe --server=https://…` (Windows, Linux): save the address once, like install.sh does on the Mac.
 const SERVER_ARG = platform.serverArg(process.argv);
@@ -158,7 +164,10 @@ function readPrefs() {
 function setPref(key, value) {
   const prefs = { ...readPrefs(), [key]: value };
   try {
-    fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs, null, 2));
+    // Through a temp file and a rename, so a crash mid-write never leaves a broken prefs.json.
+    const tmp = `${PREFS_FILE}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(prefs, null, 2));
+    fs.renameSync(tmp, PREFS_FILE);
   } catch (err) {
     console.log('[prefs] could not save:', err.message);
   }
@@ -244,8 +253,8 @@ function sameOrigin(url) {
 function fromTaskdesk(e) {
   return !!win && e.sender === win.webContents && !!e.senderFrame && !e.senderFrame.parent && sameOrigin(e.senderFrame.url);
 }
-/** The calls of the tour's "Where" screen: from the server's page, or from the app's own start page (apppage.cjs). */
-function fromTourWhere(e) {
+/** The calls of the setup wizard's server screens (web/ServerWizard.tsx): from the server's page, or from the app's own start page (apppage.cjs). */
+function fromWizard(e) {
   return fromTaskdesk(e) || (!!WEB_DIR && !!win && e.sender === win.webContents && !!e.senderFrame && !e.senderFrame.parent && appPage.isAppPage(e.senderFrame.url));
 }
 ipcMain.handle('claude-session:profiles', async (e) => {
@@ -274,7 +283,7 @@ ipcMain.on('window:clicked', (e) => {
   w.focus();
 });
 
-// A task newly needs the person (web/App.tsx, Settings › Behavior › "Bring Taskdesk to the front", on by default):
+// A task newly needs the person (web/App.tsx, Settings › Tasks and replies › "Bring Taskdesk to the front", on by default):
 // the window that asked comes to the front. Only the top frame of the main or the private window may ask, and
 // nothing happens while Taskdesk is already the active app (no jumping while the person works in it). Answers true
 // when it brought the window forward: the page then opens the task that needs the person, and only then.
@@ -550,7 +559,7 @@ ipcMain.handle('audio:reset', (e) => {
   });
 });
 
-// Settings › General › Server › Add server… (also File › Server › Add Server…): the start page with Cancel; a server
+// Settings › Updates and system › Server › Add server… (also File › Server › Add Server…): the start page with Cancel; a server
 // it connects to joins the saved ones and becomes the current one.
 ipcMain.handle('server:change', (e) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
@@ -585,7 +594,7 @@ ipcMain.handle('servers:name', (e, name) => {
 // invite link, checked here so the tour can say what is wrong; then the same join as the
 // start page's field. Typed by the person in the Taskdesk window, like the start page, so no extra yes is asked.
 ipcMain.handle('server:join', (e, code) => {
-  if (!fromTourWhere(e)) throw new Error('not allowed');
+  if (!fromWizard(e)) throw new Error('not allowed');
   const value = String(code || '').trim();
   try {
     if (mesh.looksLikeJoin(value)) {
@@ -598,12 +607,12 @@ ipcMain.handle('server:join', (e, code) => {
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
-  restart({ args: process.argv.slice(1).filter((a) => !a.startsWith('--server=')) });
+  restart();
   return { ok: true };
 });
 // The same tour screen's "Set up a new server" (older pages): the tour's server wizard (openWizard).
 ipcMain.handle('server:setup', (e) => {
-  if (!fromTourWhere(e)) throw new Error('not allowed');
+  if (!fromWizard(e)) throw new Error('not allowed');
   openNewServer();
   return true;
 });
@@ -611,24 +620,24 @@ ipcMain.handle('server:setup', (e) => {
 // watcher and join for every way of setting a server up, shown in the tour. Start goes on with the setup being watched
 // (or the saved one), else makes a token; the model comes back and every change after it as 'setup:state'.
 ipcMain.handle('setup:start', async (e) => {
-  if (!fromTourWhere(e)) throw new Error('not allowed');
+  if (!fromWizard(e)) throw new Error('not allowed');
   if (setupModel?.token) return tourSetupModel();
   const saved = readSetup();
   const token = saved?.token || (await setupClaim.makeToken());
   openSetup(token, { trusted: saved ? saved.trusted !== false : true, fresh: !saved });
   return tourSetupModel();
 });
-ipcMain.handle('setup:state', (e) => (fromTourWhere(e) ? tourSetupModel() : null));
+ipcMain.handle('setup:state', (e) => (fromWizard(e) ? tourSetupModel() : null));
 // The waiting screen's Join (a setup from a link waits for the person's click; the dialog still names the server).
 ipcMain.handle('setup:join', (e) => {
-  if (!fromTourWhere(e)) throw new Error('not allowed');
+  if (!fromWizard(e)) throw new Error('not allowed');
   const code = setupModel?.view?.join?.code;
   if (code) void setupJoin(code);
   return Boolean(code);
 });
 // Start over: forget the setup on this computer (the server, if one was made, goes on; delete it at the provider).
 ipcMain.handle('setup:forget', (e) => {
-  if (!fromTourWhere(e)) throw new Error('not allowed');
+  if (!fromWizard(e)) throw new Error('not allowed');
   forgetSetup();
   setupModel = null;
   return true;
@@ -636,7 +645,7 @@ ipcMain.handle('setup:forget', (e) => {
 // The wizard opened with `cancel=1` (openWizard): its Cancel/Back on the first screen goes back to the server the window
 // showed. Only from the wizard page itself (where.html of the app or of the server). The setup being watched goes on.
 ipcMain.handle('setup:leave', (e) => {
-  if (!fromTourWhere(e) || !wizardPage(e.senderFrame.url)) throw new Error('not allowed');
+  if (!fromWizard(e) || !wizardPage(e.senderFrame.url)) throw new Error('not allowed');
   leaveWizard();
   return true;
 });
@@ -644,7 +653,7 @@ ipcMain.handle('setup:leave', (e) => {
 // POST /api/setup/create-server; older tours too): the tour's server wizard at the hosting company list, preset to a
 // provider and size when given (createflow.cjs keeps only known values). The token is pasted by the person there.
 ipcMain.handle('create:open', (e, preset) => {
-  if (!fromTourWhere(e)) throw new Error('not allowed');
+  if (!fromWizard(e)) throw new Error('not allowed');
   const p = createFlowMod.presetOf(preset);
   openWizard(createFlow?.creating() ? { at: 'create' } : { at: 'host', ...p });
   return true;
@@ -654,14 +663,14 @@ ipcMain.handle('create:open', (e, preset) => {
 // memory only: never logged, never in an address, a file or a returned view (the view has only `tokenMasked`).
 const CREATE_ACTIONS = new Set(['provider', 'next', 'region', 'tier', 'vps', 'key', 'reload', 'create', 'forget', 'unforget', 'back', 'cancel']);
 ipcMain.handle('create:start', (e, preset) => {
-  if (!fromTourWhere(e)) throw new Error('not allowed');
+  if (!fromWizard(e)) throw new Error('not allowed');
   // A Create already running keeps its state (createflow.cjs `start`).
   ensureCreateFlow().start(createFlowMod.presetOf(preset));
   return createFlow.view();
 });
-ipcMain.handle('create:get', (e) => (fromTourWhere(e) && createFlow ? createFlow.view() : null));
+ipcMain.handle('create:get', (e) => (fromWizard(e) && createFlow ? createFlow.view() : null));
 ipcMain.handle('create:act', async (e, action, params) => {
-  if (!fromTourWhere(e)) throw new Error('not allowed');
+  if (!fromWizard(e)) throw new Error('not allowed');
   const name = String(action || '');
   if (!CREATE_ACTIONS.has(name)) throw new Error('unknown action');
   const flow = ensureCreateFlow();
@@ -680,13 +689,13 @@ ipcMain.handle('create:act', async (e, action, params) => {
   return flow.view();
 });
 ipcMain.handle('create:token', async (e, token) => {
-  if (!fromTourWhere(e)) throw new Error('not allowed');
+  if (!fromWizard(e)) throw new Error('not allowed');
   const flow = ensureCreateFlow();
   await flow.act('token', new URLSearchParams(), async () => (typeof token === 'string' ? token : ''));
   return flow.view();
 });
 ipcMain.handle('create:open-url', (e, arg) => {
-  if (!fromTourWhere(e)) throw new Error('not allowed');
+  if (!fromWizard(e)) throw new Error('not allowed');
   const v = ensureCreateFlow().view();
   const p = cloudCreate.PROVIDERS[v.provider];
   const which = arg && typeof arg === 'object' ? arg.which : arg;
@@ -747,7 +756,7 @@ ipcMain.handle('dictation:toggle', (e) => {
   return true;
 });
 
-// Settings › Voice › "On this Mac: Apple Speech" (applespeech.cjs): this Mac makes the text of a dictation, also when
+// Settings › Dictation › "On this Mac: Apple Speech" (applespeech.cjs): this Mac makes the text of a dictation, also when
 // the app shows a server.
 ipcMain.handle('speech:apple', async (e) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
@@ -792,6 +801,13 @@ ipcMain.handle('speech:mics', (e, order) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
   dict?.setMics(order);
   return true;
+});
+
+// The Needs you sound (web/sound.ts asks first): none on a Mac whose output device is also an input while the
+// microphone is not granted, since playing it there makes macOS ask for the microphone (soundgate.cjs, #1374).
+ipcMain.handle('sound:allowed', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return soundGate.allowed({ micStatus: () => (MAC ? systemPreferences.getMediaAccessStatus('microphone') : 'granted') });
 });
 
 app.on('web-contents-created', (_e, contents) => {
@@ -1196,7 +1212,7 @@ async function joinServer(code) {
     console.log(`[smoke] joined ${mesh.serverName(j.target)}`);
     return void app.exit(0);
   }
-  restart({ args: process.argv.slice(1).filter((a) => !a.startsWith('--server=') && !/^taskdesk:\/\//i.test(a)) });
+  restart();
 }
 
 async function load() {
@@ -1295,7 +1311,7 @@ function setServer(url) {
     showOffline({ ...state, body: String(err?.message || err), server: value, failed: true });
     return;
   }
-  restart({ args: process.argv.slice(1).filter((a) => !a.startsWith('--server=')) });
+  restart();
 }
 
 // Taskdesk is a normal app with a Dock icon and the menu bar. Should anything turn it into a UIElement (Electron does
@@ -1805,7 +1821,7 @@ function deviceOf(where) {
 let cua = null;
 // The Mac app from the download (it carries the service, BUNDLE) keeps Cua Driver too, with or without a server: the
 // Mac's own tasks and the server's `cua_mac` both use it. It installs a missing one only after the person's yes to
-// computer use (the welcome tour, Settings › Features: this Mac's service or the server says `computerUse: true`),
+// computer use (the welcome tour, Settings › Optional features: this Mac's service or the server says `computerUse: true`),
 // keeps an installed one current, and serves the welcome tour's install (server/installer.ts asks through a file). A
 // Mac whose service is not the app's (install.sh's checkout, a service run by hand) keeps it with
 // scripts/cua-maintain.sh instead; the smoke test installs nothing.
@@ -1853,7 +1869,7 @@ function startComputer() {
     stateFile: path.join(app.getPath('userData'), 'cua-driver.json'),
     log: (...a) => console.log('[cua]', ...a),
     // Like the Mac: a missing Cua Driver is installed only after the person's yes to computer use (the server's tour,
-    // Settings › Features), never unasked; an installed one is kept current.
+    // Settings › Optional features), never unasked; an installed one is kept current.
     consent: async () => cuaDriver.consented(await settingsAt(URL, meshHeaders())),
     onChange: () => computer?.refresh(),
   });
@@ -2113,7 +2129,7 @@ async function openProtocol(url) {
     try {
       token = setupClaim.parseToken(url).token;
     } catch (err) {
-      void dialog.showMessageBox(win, { type: 'error', message: 'This setup link does not work', detail: String(err?.message || err) });
+      void dialog.showMessageBox(win, { type: 'error', message: L('This setup link does not work'), detail: String(err?.message || err) });
       return void openNewServer();
     }
     openSetup(token, { trusted: false });
@@ -2148,9 +2164,10 @@ async function confirmJoin(code, { expect = '' } = {}) {
   const current = MESH ? new globalThis.URL(MESH.control || 'https://x').host : server.read(SERVER_FILE) ? new globalThis.URL(URL).host : '';
   const { response } = await dialog.showMessageBox(win, {
     type: 'question',
-    message: L('Connect to the Taskdesk server at {host}?', { host }),
-    detail: `${expect ? `${expect}\n\n` : ''}${current && current !== host ? L("This computer connects to that server's Taskdesk network, and Taskdesk opens on it instead of {current}.", { current }) : L("This computer connects to that server's Taskdesk network, and Taskdesk opens on it.")} ${L('Only connect to a server you set up yourself, with an invite link you made in Settings › Taskdesk network or a setup you started.')}`,
-    buttons: [L('Connect to {host}', { host }), L('Cancel')],
+    // A short question and button; the server's address stays in the detail, so a strange invite link still shows.
+    message: L('Join your Taskdesk network?'),
+    detail: `${L('Server: {host}', { host })}\n\n${expect ? `${expect}\n\n` : ''}${current && current !== host ? L("This computer connects to that server's Taskdesk network, and Taskdesk opens on it instead of {current}.", { current }) : L("This computer connects to that server's Taskdesk network, and Taskdesk opens on it.")} ${L('Only connect to a server you set up yourself, with an invite link you made in Settings › Taskdesk network or a setup you started.')}`,
+    buttons: [L('Join Taskdesk Network'), L('Cancel')],
     defaultId: 0,
     cancelId: 1,
     noLink: true,
@@ -2200,7 +2217,7 @@ function keepServiceLoaded() {
   });
 }
 
-// File › Server › Add Server… (every computer, also Settings › General and the welcome tour's "Join your server"): the start
+// File › Server › Add Server… (every computer, also Settings › Updates and system and the welcome tour's "Join your server"): the start
 // page with the invite link field, the current address filled in, and a Cancel back to it.
 function changeServer() {
   if (!win) return;
@@ -2217,7 +2234,7 @@ function changeServer() {
 
 // File › Server (every computer, one code path): one item per saved server (⌘⌥1 to ⌘⌥9, Ctrl+Alt elsewhere; the
 // checked one is current), Add Server… (the start page with Cancel) and Remove This Server…. The page has the same
-// list (Settings › General › Server, ⌘K, the sidebar's switcher; web/serverswitch.ts).
+// list (Settings › Updates and system › Server, ⌘K, the sidebar's switcher; web/serverswitch.ts).
 function serverMenu() {
   let saved = { list: [], current: null };
   try {
@@ -2257,7 +2274,7 @@ function switchServer(id) {
   // new join code, and nothing logs the node we leave out of its network. The background nodes of the watchers end
   // first (the target's own one holds the folder and port the restarted app takes).
   leaving = true;
-  void stopAllWatchers().then(() => restart({ args: process.argv.slice(1).filter((a) => !a.startsWith('--server=') && !/^taskdesk:\/\//i.test(a)) }));
+  void stopAllWatchers().then(() => restart());
   return true;
 }
 
@@ -2299,7 +2316,7 @@ async function removeSavedServer(id) {
   if (r.switched) {
     leaving = true;
     await stopAllWatchers();
-    restart({ args: process.argv.slice(1).filter((a) => !a.startsWith('--server=') && !/^taskdesk:\/\//i.test(a)) });
+    restart();
     return true;
   }
   menu();
@@ -2554,7 +2571,7 @@ function openSetup(token, { trusted = true, fresh = false, server: made = null, 
       console.log('[setup] the invite link is there');
       // The install takes a while: someone who went to another window hears that the server is ready.
       if (win && !win.isFocused() && Notification.isSupported()) {
-        const n = new Notification({ title: 'Your Taskdesk server is ready', body: trusted ? 'Taskdesk asks once, then connects to it.' : 'Open Taskdesk to connect to it.' });
+        const n = new Notification({ title: L('Your Taskdesk server is ready'), body: trusted ? L('Taskdesk asks once, then connects to it.') : L('Open Taskdesk to connect to it.') });
         n.on('click', () => win?.show());
         n.show();
       }
@@ -2578,9 +2595,10 @@ async function setupJoin(code) {
   renderSetup();
   const srv = v.server || {};
   const made = setupModel.made;
+  const reported = [srv.ip, srv.meshHost].filter(Boolean).join(' · ');
   const expect = made
-    ? `You created this server at ${made.providerName}${made.ip ? ` (${made.ip})` : ''}, and it reported ${[srv.ip, srv.meshHost].filter(Boolean).join(' · ')}.`
-    : `Your setup reported this server: ${[srv.ip, srv.meshHost].filter(Boolean).join(' · ')}.`;
+    ? L('You created this server at {provider}, and it reported {reported}.', { provider: made.ip ? `${made.providerName} (${made.ip})` : made.providerName, reported })
+    : L('Your setup reported this server: {reported}.', { reported });
   if (!(await confirmJoin(code, { expect }))) {
     if (setupModel) setupModel = { ...setupModel, joining: false };
     return renderSetup();
@@ -2718,18 +2736,18 @@ function openCreate(preset = {}) {
 /** A server this app created and this computer did not join: open its console, or the person says it is deleted. */
 async function askCreated(e) {
   const name = cloudCreate.PROVIDERS[e.provider]?.name || e.provider;
-  const script = e.scriptId && !e.scriptDropped ? ` Its setup script “Taskdesk setup …” (it holds a setup token) may still be in your Hostinger account: delete it under VPS › Settings › Post-install scripts.` : '';
+  const script = e.scriptId && !e.scriptDropped ? ` ${L('Its setup script “Taskdesk setup …” (it holds a setup token) may still be in your Hostinger account: delete it under VPS › Settings › Post-install scripts.')}` : '';
   const r = await dialog.showMessageBox(win, {
     type: 'warning',
-    buttons: [`Open ${name}`, 'I deleted it', 'Cancel'],
+    buttons: [L('Open {provider}', { provider: name }), L('I deleted it'), L('Cancel')],
     defaultId: 0,
     cancelId: 2,
-    message: `A server Taskdesk created at ${name} is not connected yet: ${e.name || e.id}`,
-    detail: `Created ${new Date(e.at || Date.now()).toLocaleString()}, id ${e.id}. ${name} bills it until you delete it. Connect to it from File › Set Up a New Server…, or delete it in ${name}’s console.${script}`,
+    message: L('A server Taskdesk created at {provider} is not connected yet: {server}', { provider: name, server: e.name || e.id }),
+    detail: L('Created {time}, id {id}. {provider} bills it until you delete it. Connect to it from File › Set Up a New Server…, or delete it in {provider}’s console.', { time: new Date(e.at || Date.now()).toLocaleString(), id: e.id, provider: name }) + script,
   });
   if (r.response === 0 && e.consoleUrl) void shell.openExternal(e.consoleUrl);
   if (r.response === 1) {
-    const sure = await dialog.showMessageBox(win, { type: 'question', buttons: ['Yes, it is deleted', 'Cancel'], defaultId: 1, cancelId: 1, message: `Forget the server ${e.name || e.id} at ${name}?`, detail: 'Only when you deleted it in the console: Taskdesk then stops reminding you of it.' });
+    const sure = await dialog.showMessageBox(win, { type: 'question', buttons: [L('Yes, it is deleted'), L('Cancel')], defaultId: 1, cancelId: 1, message: L('Forget the server {server} at {provider}?', { server: e.name || e.id, provider: name }), detail: L('Only when you deleted it in the console: Taskdesk then stops reminding you of it.') });
     if (sure.response === 0) createdServers.remove(e.provider, e.id);
   }
 }
@@ -2744,35 +2762,35 @@ function createdNotice() {
   void dialog
     .showMessageBox(win, {
       type: 'warning',
-      buttons: ['Open Create my server', 'Later'],
+      buttons: [L('Open Create my server'), L('Later')],
       defaultId: 0,
       cancelId: 1,
-      message: `A server creation at ${name} did not finish`,
-      detail: `It may have made a server that ${name} bills. Create my server checks for it first with a ${name} token and never makes a second one; or check ${name}’s console.`,
+      message: L('A server creation at {provider} did not finish', { provider: name }),
+      detail: L('It may have made a server that {provider} bills. Create my server checks for it first with a {provider} token and never makes a second one; or check {provider}’s console.', { provider: name }),
     })
     .then((r) => r.response === 0 && openCreate({ provider: pending.provider }));
 }
 
 /** File › Delete This Server at <provider>…: a server this app created; opens the provider's console (no API delete). */
 function cloudItems() {
-  const waiting = createdServers.read().map((e) => ({ label: `Server at ${cloudCreate.PROVIDERS[e.provider]?.name || e.provider} Not Joined (${e.name || e.id})…`, click: () => void askCreated(e) }));
+  const waiting = createdServers.read().map((e) => ({ label: L('Server at {provider} Not Joined ({server})…', { provider: cloudCreate.PROVIDERS[e.provider]?.name || e.provider, server: e.name || e.id }), click: () => void askCreated(e) }));
   const pending = createFlowMod.fileStore(CREATE_PENDING_FILE).read();
-  if (pending && !createFlow?.creating()) waiting.push({ label: `Unfinished Server Creation at ${cloudCreate.PROVIDERS[pending.provider].name}…`, click: () => openCreate({ provider: pending.provider }) });
+  if (pending && !createFlow?.creating()) waiting.push({ label: L('Unfinished Server Creation at {provider}…', { provider: cloudCreate.PROVIDERS[pending.provider].name }), click: () => openCreate({ provider: pending.provider }) });
   const c = server.readCloud(SERVER_FILE);
   if (!c || !cloudCreate.PROVIDERS[c.provider]) return waiting;
   const name = cloudCreate.PROVIDERS[c.provider].name;
   return [
     ...waiting,
     {
-      label: `Delete This Server at ${name}…`,
+      label: L('Delete This Server at {provider}…', { provider: name }),
       click: async () => {
         const r = await dialog.showMessageBox(win, {
           type: 'warning',
-          buttons: [`Open ${name}`, 'Cancel'],
+          buttons: [L('Open {provider}', { provider: name }), L('Cancel')],
           defaultId: 1,
           cancelId: 1,
-          message: `Delete this server at ${name}?`,
-          detail: `Taskdesk does not delete it for you. This opens the server “${c.name || c.id}” in ${name}’s console, where you delete it. Everything on it (tasks, files, sign-ins) goes with it, and ${name} stops billing it.`,
+          message: L('Delete this server at {provider}?', { provider: name }),
+          detail: L('Taskdesk does not delete it for you. This opens the server “{server}” in {provider}’s console, where you delete it. Everything on it (tasks, files, sign-ins) goes with it, and {provider} stops billing it.', { server: c.name || c.id, provider: name }),
         });
         if (r.response === 0) void shell.openExternal(cloudCreate.PROVIDERS[c.provider].consoleUrl(c.id));
       },
@@ -3041,10 +3059,14 @@ app.whenReady().then(async () => {
   // show "Login Item Added" / "App Background Activity" at once, and the tour explains it on the screen before. An app
   // that already has the item keeps it; nothing to do here.
   // Windows: the installed app starts at sign-in, like the Mac app from /Applications. Through Update.exe, whose path
-  // stays when an update moves the app to a new app-<version> folder; a portable copy (the zip) starts itself.
+  // stays when an update moves the app to a new app-<version> folder; a portable copy (the zip) starts itself. Written
+  // only when it is missing or out of date, and an entry the person turned off in Task Manager stays off (startupItem).
   if (WIN && app.isPackaged && process.env.TASKDESK_SMOKE !== '1') {
     const viaSquirrel = fs.existsSync(updater.updateExe());
-    app.setLoginItemSettings(viaSquirrel ? updater.loginItem(true) : { openAtLogin: true });
+    const item = viaSquirrel ? updater.loginItem(true) : { openAtLogin: true };
+    const now = app.getLoginItemSettings(viaSquirrel ? { path: item.path, args: item.args } : {});
+    const set = updater.startupItem(item, now, WIN_ID.appId);
+    if (set) app.setLoginItemSettings(set);
   }
   if ((WIN || (MAC && BUNDLE)) && process.env.TASKDESK_SMOKE !== '1') {
     upd = updater.setup({

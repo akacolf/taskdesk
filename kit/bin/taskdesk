@@ -95,7 +95,7 @@ Connectors
                              JSON (redirect: https, or http on localhost), --finish takes the address the browser
                              ended on and saves the login
 
-Keys: in your Taskdesk vaults (Settings › Secrets) once Taskdesk linked this kit; before that, and as the kit's own
+Keys: in your Taskdesk vaults (Settings › Keys) once Taskdesk linked this kit; before that, and as the kit's own
 store, the macOS Keychain (service "taskdesk") or ~/.config/taskdesk/secrets.json (mode 600) elsewhere
   secret set <NAME>          store a key (hidden input;
                              --stdin reads it from a pipe)
@@ -104,7 +104,7 @@ store, the macOS Keychain (service "taskdesk") or ~/.config/taskdesk/secrets.jso
   secret get <NAME>          the value on stdout, for $(…) in scripts and agents (--service s: a Keychain-style service)
   secret check <NAME>        one cheap request to the service: does the key still work? (secret-checks.json, prefixes)
   secret import <file>       store a Google OAuth client file (client_secret_….json)
-  secret rm <NAME>           delete a key kept on this computer (one in your vaults: Settings › Secrets)
+  secret rm <NAME>           delete a key kept on this computer (one in your vaults: Settings › Keys)
   secret where               where keys are kept now
   secret link [--stdin|--hash]  the link to Taskdesk's vaults (Taskdesk sets it; --hash prints the key's hash and address)
   secret migrate [--json]    move this computer's own keys into the vaults (Taskdesk runs it; again changes nothing)
@@ -228,7 +228,7 @@ const opt = f => {
   const i = rest.indexOf(f)
   return i >= 0 ? rest[i + 1] : undefined
 }
-const positional = () => rest.filter((a, i) => !a.startsWith('--') && !rest[i - 1]?.match(/^--(name|profile|user|memory|person|port|redirect|finish|account|email|note|where|url|pr|repo|by|session|minutes|coordinator-dir|coordinator-port|usage-threshold|context-window|context-threshold|partner-name|partner-slack|partner-dm|partner-interval|at|signed-in-at|hash|service|remote|local|host|slug|client-id)$/))
+const positional = () => rest.filter((a, i) => !a.startsWith('--') && !rest[i - 1]?.match(/^--(name|profile|profile-dir|user|memory|person|port|redirect|finish|account|email|note|where|url|pr|repo|by|session|minutes|coordinator-dir|coordinator-port|usage-threshold|context-window|context-threshold|partner-name|partner-slack|partner-dm|partner-interval|at|signed-in-at|hash|service|remote|local|host|slug|client-id|client-secret-key|parts|dir)$/))
 
 async function listAccounts() {
   const all = await accounts.list()
@@ -244,7 +244,7 @@ async function listAccounts() {
 function removeCommand(service, name) {
   const label = service === DEFAULT_SERVICE ? name : `${service}/${name}`
   const r = removeKey(service, name)
-  if (r.inVault) throw new Error(`${label} is in your vaults: deleting it is your click in Settings › Secrets.${r.local ? ' Its old copy on this computer is deleted.' : ''}`)
+  if (r.inVault) throw new Error(`${label} is in your vaults: deleting it is your click in Settings › Keys.${r.local ? ' Its old copy on this computer is deleted.' : ''}`)
   return console.log(r.local ? `Deleted ${label}` : `No key ${label}`)
 }
 
@@ -517,7 +517,7 @@ async function main() {
       if (sub === 'check') {
         if (!name) throw new Error('taskdesk secret check <NAME> [--service s] [--json]')
         const r = await checkSecret(service, name)
-        // The vaults keep the result too (Settings › Secrets shows it).
+        // The vaults keep the result too (Settings › Keys shows it).
         if (vaultLink()) callLink(vaultLink(), '/kitapi/secret/checked', { body: { name, service, ok: r.ok, detail: r.detail } })
         if (flag('--json')) return console.log(JSON.stringify(r))
         return console.log(`${r.ok === true ? 'ok' : r.ok === false ? 'FAILED' : '?'}  ${r.detail}`)
@@ -531,7 +531,7 @@ async function main() {
         setItem(service, name, value)
         return console.log(`Stored ${service}/${name}.`)
       }
-      if (sub === 'where') return console.log(vaultLink() ? `Taskdesk's vaults (Settings › Secrets), through ${vaultLink().url}` : secretBackend() === 'keychain' ? 'macOS Keychain, service "taskdesk"' : path.join(CONFIG_DIR, 'secrets.json'))
+      if (sub === 'where') return console.log(vaultLink() ? `Taskdesk's vaults (Settings › Keys), through ${vaultLink().url}` : secretBackend() === 'keychain' ? 'macOS Keychain, service "taskdesk"' : path.join(CONFIG_DIR, 'secrets.json'))
       if (sub === 'link') {
         // Taskdesk hands the kit its link (server/kitlink.ts): the address and the person's key, on stdin.
         if (flag('--stdin')) {
@@ -547,7 +547,7 @@ async function main() {
         const l = vaultLink()
         if (!l) return console.log('Not linked: keys stay in this computer\'s own store.')
         const r = callLink(l, '/kitapi/ping', {})
-        return console.log(r.status === 200 ? `Linked to Taskdesk at ${l.url}: keys are in your vaults (Settings › Secrets).` : `Linked to ${l.url}, but it ${r.status === 0 ? 'does not answer' : `answered ${r.status}`}: keys are read from this computer's old copies until it does.`)
+        return console.log(r.status === 200 ? `Linked to Taskdesk at ${l.url}: keys are in your vaults (Settings › Keys).` : `Linked to ${l.url}, but it ${r.status === 0 ? 'does not answer' : `answered ${r.status}`}: keys are read from this computer's old copies until it does.`)
       }
       if (sub === 'tidy') {
         // Taskdesk runs it after a key changed in the vaults (another level, a new value, deleted): the old copy here goes.
@@ -565,7 +565,7 @@ async function main() {
         const results = r.body?.results ?? []
         if (flag('--json')) return console.log(JSON.stringify({ results: results.map(({ service, name, status, error }) => ({ service, name, status, ...(error ? { error } : {}) })) }))
         const n = (st) => results.filter((x) => x.status === st).length
-        console.log(`Moved ${n('added')} key${n('added') === 1 ? '' : 's'} into your vaults; ${n('kept')} were there already${n('conflict') ? `; ${n('conflict')} had another value there (kept the vaults' one, see Settings › Secrets)` : ''}${n('error') ? `; ${n('error')} failed (run again)` : ''}.`)
+        console.log(`Moved ${n('added')} key${n('added') === 1 ? '' : 's'} into your vaults; ${n('kept')} were there already${n('conflict') ? `; ${n('conflict')} had another value there (kept the vaults' one, see Settings › Keys)` : ''}${n('error') ? `; ${n('error')} failed (run again)` : ''}.`)
         for (const x of results.filter((x) => x.status === 'error')) console.error(`  ${x.service === DEFAULT_SERVICE ? x.name : `${x.service}/${x.name}`}: ${x.error}`)
         return
       }

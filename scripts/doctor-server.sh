@@ -199,7 +199,7 @@ fi
 # The release before Tailscale goes (TAS-298): a server Taskdesk still reaches over Tailscale is told to move. Remove
 # with the Tailscale code; Tailscale itself (SSH, other services) may stay on the machine.
 if have tailscale && tailscale serve status 2>/dev/null | grep -qE "unix:.*taskdesk|127\.0\.0\.1:$PORT"; then
-  warn "Taskdesk stops supporting Tailscale with the next release: let every device join the Taskdesk network (sudo taskdesk-join, or Settings › Places › Taskdesk network)$([ -z "$MESH_CONTROL" ] && echo ", set it up first: sudo scripts/server/mesh.sh")"
+  warn "Taskdesk stops supporting Tailscale with the next release: let every device join the Taskdesk network (sudo taskdesk-join, or Settings › Environments › Taskdesk network)$([ -z "$MESH_CONTROL" ] && echo ", set it up first: sudo scripts/server/mesh.sh")"
 fi
 
 echo "Sockets"

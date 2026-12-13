@@ -15,7 +15,8 @@ import { linkTarget } from "./mode.ts";
 import { openLink, PREVIEW_OK, previewNavKey } from "./links.ts";
 import { previewUrlHere } from "./netlinks.ts";
 import { canCapture, FrameHost, framePlace, frameShot, frameSrc, frameViewShot, isFilePreview, shownAddress } from "./framehost.ts";
-import { ShotToast, shotName } from "./ShotToast.tsx";
+import { attachShot, flashNote, shotName } from "./shot.ts";
+import { AreaSelect, type Rect } from "./AreaSelect.tsx";
 import { pickScript, type Picked } from "./picker.ts";
 import { isTyping } from "./typing.ts";
 import { t, useT, useTN } from "./i18n.ts";
@@ -33,6 +34,9 @@ export const DEV_RESTART = "taskdesk:dev-restart";
 /** The key of DEV_RESTART: ⌥⇧R (by key code: ⌥ changes the letter on a Mac). */
 export const isDevRestartKey = (e: { altKey: boolean; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; code: string }) => e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === "KeyR";
 export type PickedDetail = { taskId: string; pick: Picked; file: File | null; note?: string };
+/** A comment typed after the pick was already in the reply box: `{ taskId, pick, note }` (the same `pick` object). */
+export const PICK_NOTE_EVENT = "taskdesk:pick-note";
+export type PickNoteDetail = { taskId: string; pick: Picked; note: string };
 
 export const inElectron = navigator.userAgent.includes("Electron");
 
@@ -225,7 +229,7 @@ async function shotOf(wv: WebviewEl, p: Picked, n: number): Promise<File | null>
 
 
 /** `onFail`: whether the page failed to load (App forgets such a preview on close, so no chip points to a dead page). */
-export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }: { preview: Preview; onClose: () => void; hidden?: boolean; onFail?: (failed: boolean) => void; taskId: string }) {
+export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, onList }: { preview: Preview; onClose: () => void; hidden?: boolean; onFail?: (failed: boolean) => void; taskId: string; /** Shows the task's list of pages and dev servers (PreviewList.tsx). */ onList?: () => void }) {
   // A share link (taskdesk://netshare/<id>, web/netlinks.ts) shows at this client's own address for it.
   const preview = useMemo(() => ({ ...given, url: previewUrlHere(given.url, location.origin) }), [given]);
   const tr = useT();
@@ -284,8 +288,9 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
   const [picking, setPicking] = useState(false);
   const run = useRef(0);
   const picked = useRef(0);
-  // After each pick: the comment field right at it (like a comment on a design). ↵ adds the pick with the comment to the
-  // reply box (the comment may stay empty), esc drops this pick. Picking goes on until Done, P or esc in the page.
+  // After each pick (already in the reply box): the comment field right at it (like a comment on a design). ↵ puts the
+  // comment next to the element in the reply box, esc or an empty ↵ leaves it without one. Picking goes on until Done,
+  // P or esc in the page.
   const [ask, setAsk] = useState<{ pick: Picked; done: (note: string | null) => void } | null>(null);
   const askRef = useRef(ask);
   askRef.current = ask;
@@ -311,12 +316,12 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
         const got = (await wv.executeJavaScript(pickScript(), true)) as Picked | null;
         if (run.current !== mine || !got) break;
         const file = await shotOf(wv, got, picked.current + 1);
+        // Into the reply box at once; the comment field after it is optional (its text goes next to the element).
+        picked.current++;
+        window.dispatchEvent(new CustomEvent<PickedDetail>(PICKED_EVENT, { detail: { taskId, pick: got, file } }));
         const note = await askNote(got);
         if (run.current !== mine) break;
-        if (note !== null) {
-          picked.current++;
-          window.dispatchEvent(new CustomEvent<PickedDetail>(PICKED_EVENT, { detail: { taskId, pick: got, file, note } }));
-        }
+        if (note) window.dispatchEvent(new CustomEvent<PickNoteDetail>(PICK_NOTE_EVENT, { detail: { taskId, pick: got, note } }));
         // The keys go back to the page (↑ ↓, Enter, Esc) for the next pick.
         setTimeout(() => run.current === mine && wv.focus(), 60);
       }
@@ -343,12 +348,12 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
         if (run.current !== mine || !got) break;
         // The picture first: frameShot takes it from the window, the comment field must not be in it.
         const file = await frameShot(f, got, picked.current + 1);
+        // Into the reply box at once; the comment field after it is optional (its text goes next to the element).
+        picked.current++;
+        window.dispatchEvent(new CustomEvent<PickedDetail>(PICKED_EVENT, { detail: { taskId, pick: got, file } }));
         const note = await askNote(got);
         if (run.current !== mine) break;
-        if (note !== null) {
-          picked.current++;
-          window.dispatchEvent(new CustomEvent<PickedDetail>(PICKED_EVENT, { detail: { taskId, pick: got, file, note } }));
-        }
+        if (note) window.dispatchEvent(new CustomEvent<PickNoteDetail>(PICK_NOTE_EVENT, { detail: { taskId, pick: got, note } }));
         setTimeout(() => run.current === mine && h.focus(), 60);
       }
     } finally {
@@ -399,46 +404,56 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
     setNav({ back: hs.at > 0, forward: hs.at < hs.list.length - 1, away: !!frameUrl && frameUrl.split("#")[0] !== new URL(frameSrc(preview.url), location.href).href.split("#")[0] });
   }, [framed, frameUrl, preview.url]);
 
-  // The screenshot button: what the page shows now, as a PNG; a note in the corner offers what to do with it.
-  const [shot, setShot] = useState<File | null>(null);
+  // The screenshot button (⇧⌘S): the person drags over an area (a click takes the whole view); its picture goes
+  // straight into the reply box, and a short note at the bottom says so.
+  const [marking, setMarking] = useState(false);
   const [flashKey, setFlashKey] = useState(0);
   const [shooting, setShooting] = useState(false);
-  const takeShot = async () => {
+  const takeShot = async (area: Rect) => {
+    setMarking(false);
     if (shooting) return;
     setShooting(true);
-    setShot(null);
     try {
+      // The layer is gone before the picture: let the window paint once more.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const name = shotName(new Date());
       let file: File | null = null;
       if (framed) {
-        if (frameRef.current) file = await frameViewShot(frameRef.current, name);
+        if (frameRef.current) file = await frameViewShot(frameRef.current, name, area);
       } else if (ref.current) {
-        const img = await ref.current.capturePage();
+        const v = (ref.current as unknown as HTMLElement).getBoundingClientRect();
+        const rect = { x: Math.round(area.x - v.left), y: Math.round(area.y - v.top), width: Math.round(area.width), height: Math.round(area.height) };
+        const img = await ref.current.capturePage(rect);
         if (!img.isEmpty()) file = new File([await (await fetch(img.toDataURL())).blob()], name, { type: "image/png" });
       }
       if (file) {
         setFlashKey((k) => k + 1);
-        setShot(file);
-      } else window.dispatchEvent(new CustomEvent("taskdesk:flash", { detail: t("No screenshot: this page cannot be captured here.") }));
+        attachShot(taskId, file, flashNote, t);
+      } else flashNote(t("No screenshot: this page cannot be captured here."));
     } catch {
-      window.dispatchEvent(new CustomEvent("taskdesk:flash", { detail: t("No screenshot: this page cannot be captured here.") }));
+      flashNote(t("No screenshot: this page cannot be captured here."));
     } finally {
       setShooting(false);
     }
   };
+  const startShot = () => {
+    if (!ready || shooting) return;
+    if (run.current) pickRef.current.stopPick();
+    setMarking((m) => !m);
+  };
   const canShot = framed ? canCapture() : !!desktop;
-  const shotRef = useRef(takeShot);
-  shotRef.current = takeShot;
+  const shotRef = useRef(startShot);
+  shotRef.current = startShot;
   useEffect(() => {
     if (hidden) return;
-    const on = () => void shotRef.current();
+    const on = () => shotRef.current();
     window.addEventListener(PREVIEW_SHOT, on);
     return () => window.removeEventListener(PREVIEW_SHOT, on);
   }, [hidden]);
-  useEffect(() => setShot(null), [preview.url]);
+  useEffect(() => setMarking(false), [preview.url, hidden]);
   const pickRef = useRef({ startPick, stopPick });
   pickRef.current = { startPick, stopPick };
-  const togglePick = () => (run.current ? pickRef.current.stopPick() : void pickRef.current.startPick());
+  const togglePick = () => (setMarking(false), run.current ? pickRef.current.stopPick() : void pickRef.current.startPick());
   // P (App) toggles it on the shown preview; Esc in Taskdesk's own page stops it too (in the page the picker has its own).
   useEffect(() => {
     if (hidden || !shown) return;
@@ -659,33 +674,8 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
       window.removeEventListener(DEV_RESTART, onEv);
     };
   }, [hidden, dev]);
-  // Full screen (the expand button, ⇧V): the pane covers the whole window; Esc or the button again ends it.
-  const [full, setFull] = useState(false);
-  useEffect(() => {
-    if (hidden) setFull(false);
-  }, [hidden, preview.url]);
-  useEffect(() => {
-    if (hidden) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e)) return;
-      if (e.key === "V" && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setFull((f) => !f);
-      } else if (e.key === "Escape" && full && !document.querySelector("dialog[open], .modal, .palette")) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setFull(false);
-      }
-    };
-    const onToggle = () => setFull((f) => !f);
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener(PREVIEW_FULL, onToggle);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener(PREVIEW_FULL, onToggle);
-    };
-  }, [hidden, full]);
+  // Full screen is the side panel's (RightPanel.tsx, ⇧V): its tabs stay on screen.
+  const full = false;
   useEffect(() => {
     if (hidden || !shown) return;
     const onKey = (e: KeyboardEvent) => {
@@ -736,9 +726,15 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
   return (
     <aside className={`preview${full ? " full" : ""}`} hidden={hidden}>
       <div className="preview-head">
-        <span className="artifact-icon sm">
-          <I.artifact />
-        </span>
+        {onList ? (
+          <IconButton size="sm" onClick={onList} tip={tr("All pages and dev servers of this task")} label={tr("All pages and dev servers of this task")}>
+            <I.listView />
+          </IconButton>
+        ) : (
+          <span className="artifact-icon sm">
+            <I.artifact />
+          </span>
+        )}
         {shown ? (
           <Omnibox
             className="preview-address"
@@ -793,9 +789,11 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
         )}
         {shown && canShot && (
           <IconButton
+            on={marking}
+            className={marking ? "on" : undefined}
             disabled={!ready || shooting}
-            onClick={() => void takeShot()}
-            tip={tr("Screenshot of what the page shows · ⇧⌘S")}
+            onClick={startShot}
+            tip={marking ? tr("Cancel the screenshot · esc") : tr("Screenshot of an area, into the chat · ⇧⌘S")}
             label={tr("Screenshot")}
           >
             <I.camera />
@@ -821,21 +819,6 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
         >
           <I.external />
         </IconButton>
-        <IconButton
-          on={full}
-          className={full ? "on" : undefined}
-          onClick={() => setFull((f) => !f)}
-          tip={full ? tr("Back next to the chat · ⇧V or Esc") : tr("Full screen · ⇧V")}
-          label={full ? tr("Exit full screen") : tr("Full screen")}
-        >
-          {full ? <I.shrink /> : <I.expand />}
-        </IconButton>
-        {/* Beside the chat the panel's tab has the ×; full screen has no tab strip, so it keeps its own. */}
-        {full && (
-          <IconButton onClick={onClose} tip={tr("Close preview · V")} label={tr("Close preview")}>
-            <I.close />
-          </IconButton>
-        )}
       </div>
       {picking && (
         <div className="preview-note pick-note">
@@ -969,7 +952,7 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId }
         className: dead ? "preview-view is-dead" : "preview-view",
       })}
       {flashKey > 0 && <div key={flashKey} className="shot-flash" onAnimationEnd={() => setFlashKey(0)} />}
-      {shot && <ShotToast file={shot} taskId={taskId} onClose={() => setShot(null)} />}
+      {marking && <AreaSelect target={(framed ? frameRef.current : ref.current) as HTMLElement | null} onDone={(r) => void takeShot(r)} onCancel={() => setMarking(false)} />}
     </aside>
   );
 }
@@ -1008,7 +991,7 @@ function PickComment({ pick, view, onDone }: { pick: Picked; view: HTMLElement |
           ref={input}
           rows={1}
           value={text}
-          placeholder={tr("Comment on {what} (optional)", { what })}
+          placeholder={tr("In the chat. Comment on {what} (optional)", { what })}
           aria-label={tr("Comment for the agent")}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -1022,7 +1005,7 @@ function PickComment({ pick, view, onDone }: { pick: Picked; view: HTMLElement |
             }
           }}
         />
-        <IconButton size="sm" className="pick-comment-send" onClick={send} tip={tr("Add to your reply · ↵")} label={tr("Add to your reply")}>
+        <IconButton size="sm" className="pick-comment-send" onClick={send} tip={tr("Add the comment · ↵")} label={tr("Add the comment")}>
           <I.arrowUp />
         </IconButton>
       </div>

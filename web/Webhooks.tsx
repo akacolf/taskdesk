@@ -20,6 +20,8 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
   const [allowReply, setAllowReply] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Why the list could not load: shown in the list itself, so a failed load never reads as "no webhooks".
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ name: string; url: string } | null>(null);
   // The form for a new webhook opens from the list's New webhook button.
   const [adding, setAdding] = useState(false);
@@ -35,9 +37,9 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
       .then((res) => {
         setItems(res.webhooks);
         setPrivateBase(res.basePublic === false);
-        setError(null);
+        setLoadError(null);
       })
-      .catch((e) => setError((e as Error).message))
+      .catch((e) => setLoadError((e as Error).message))
       .finally(() => setLoading(false));
   };
 
@@ -148,6 +150,17 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
       >
         {loading ? (
           <SetRow label={tr("Loading…")}>{null}</SetRow>
+        ) : loadError ? (
+          <Notice
+            tone="danger"
+            action={
+              <Button variant="outline" size="sm" onClick={load}>
+                {tr("Try again")}
+              </Button>
+            }
+          >
+            {loadError}
+          </Notice>
         ) : items.length === 0 ? (
           <SetRow label={tr("No incoming webhooks yet")}>
             <Badge>{tr("Off")}</Badge>
@@ -216,7 +229,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
         </SetRow>
         <SetSwitch
           label={tr("May reply to existing tasks")}
-          tip={tr("Off by default so an external payload cannot inject messages into unrelated active tasks.")}
+          tip={tr("Off by default. When on, a delivery that names a link one of your open tasks made (its pull request, its deploy) goes into that task instead of starting one.")}
           on={allowReply}
           onChange={setAllowReply}
         />

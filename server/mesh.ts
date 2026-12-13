@@ -34,8 +34,8 @@ export function meshConfig(env = process.env): { control: string; target: string
 export function notAPersonText(api: boolean, mesh: boolean): string {
   if (mesh)
     return api
-      ? 'Forbidden: this device is not on this server\'s Taskdesk network as one of its people. Connect to it with an invite link from Settings › Places › Taskdesk network on a device that is in already (or sign in with a Tailscale login of this server).'
-      : 'Forbidden: open Taskdesk in the desktop app or the phone app after connecting to this server\'s Taskdesk network with an invite link from Settings › Places › Taskdesk network on a device that is in already (or through its Tailscale name with a login of this server).';
+      ? 'Forbidden: this device is not on this server\'s Taskdesk network as one of its people. Connect to it with an invite link from Settings › Environments › Taskdesk network on a device that is in already (or sign in with a Tailscale login of this server).'
+      : 'Forbidden: open Taskdesk in the desktop app or the phone app after connecting to this server\'s Taskdesk network with an invite link from Settings › Environments › Taskdesk network on a device that is in already (or through its Tailscale name with a login of this server).';
   return api ? 'Forbidden: sign in with a Tailscale login of this server.' : 'Forbidden: open Taskdesk through its Tailscale name with a login of this server.';
 }
 
@@ -96,7 +96,7 @@ export type JoinResult = { ok: true; code: string; control: string; target: stri
 export async function joinCode(ctx: Ctx, kind: 'desktop' | 'phone' = 'desktop', now = Date.now()): Promise<JoinResult> {
   const cfg = meshConfig();
   if (!cfg) return { ok: false, status: 409, error: 'The Taskdesk network is not set up on this server (scripts/server/mesh.sh).' };
-  if (byAgent(ctx)) return { ok: false, status: 403, error: 'Only the person can add a device: Settings › Places › Taskdesk network.' };
+  if (byAgent(ctx)) return { ok: false, status: 403, error: 'Only the person can add a device: Settings › Environments › Taskdesk network.' };
   const user = userFor(ctx);
   if (!user) return { ok: false, status: 403, error: 'Forbidden' };
   const id = await userId(user, true);

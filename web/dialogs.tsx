@@ -68,7 +68,7 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['G D', 'Design system: tokens and shared parts'],
     ['G L', 'Load: is this machine big enough?'],
     ['G P', 'Passwords: website logins of your vaults'],
-    ['G K', 'Secrets: keys and tokens for agents, connectors and models'],
+    ['G K', 'Keys (secrets): API keys and tokens for agents, connectors and models'],
     ['⇧⌘E', 'New scheduled task (on New task: Repeat)'],
     ['J / K   or   ↓ / ↑', 'Next / previous task'],
     ['#Inbox', ''],
@@ -157,8 +157,14 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['⇧1 – ⇧9, then ⇧↵', 'Tick several, then send them'],
     ['⌥1 – ⌥9', 'Ask the agent to explain an option'],
     ['→  (Next task)', 'After a decision: open the next task that needs you'],
+    ['W  (decision stack)', 'Decision stack: the card in plain words, with its risks'],
+    ['S   or   →  (decision stack)', 'Decision stack: skip the card, it comes again at the end'],
+    ['←  (decision stack)', 'Decision stack: the card before, also a decided one to change it'],
+    ['B  (decision stack)', 'Decision stack: every card with its state'],
+    ['Z  (decision stack)', 'Decision stack: undo your last pick'],
     ['#This task', ''],
     ['⌘F', 'Find in this task: ↵ older match, ⇧↵ newer'],
+    ['M', 'Export as Markdown'],
     ['E', 'Archive / unarchive'],
     ['Z', 'Undo archive or reminder'],
     ['H', 'Remind: hide until a time'],
@@ -177,7 +183,7 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['⇧C', 'Compact the session: the agent summarizes and goes on from the summary'],
     ['⇧F', 'Workflow: run the next scheduled run now (without its gate)'],
     ['⇧Z', 'Workflow: pause or resume the scheduled runs'],
-    ['+', 'Side panel: open a tool (preview, browser, changes, files, terminal, background jobs)'],
+    ['+', 'Side panel: open a tool (preview, browser, changes, files, terminal)'],
     ['−', 'Side panel: close the tab on screen'],
     ['← / →  (a tab focused)', 'Side panel: the tab before or after'],
     ['D', 'Side panel: Changes (the folder\'s uncommitted diff)'],
@@ -210,12 +216,12 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
       ? ([
           ['O', 'Mine / Everyone'],
           ['⇧O', 'Only my tasks'],
-          ['⇧A', 'AI models and providers'],
+          ['⇧A', 'AI models'],
           ['⇧M   or   ⇧L', 'Connectors'],
         ] as [string, string][])
       : ([
-          ['⇧A', 'AI models and providers'],
-          ['⇧M', 'Connectors per folder'],
+          ['⇧A', 'AI models'],
+          ['⇧M', 'Connectors'],
         ] as [string, string][])),
     ['⇧P', tr('Places: {here} or another machine', { here: tr(here()) })],
     ['⇧Y', 'Usage: where the limits go'],
@@ -965,7 +971,7 @@ export function AccountSwitch({
                     </>
                   }
                   sub={[p.email, sub].filter(Boolean).join(' · ')}
-                  note={removing === p.id ? tr('Press ⌫ again to remove this provider (its key stays on Settings › Secrets).') : !p.ready && checkingIds.includes(p.id) ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? serverText(p.status) : undefined}
+                  note={removing === p.id ? tr('Press ⌫ again to remove this provider (its key stays on Settings › Keys).') : !p.ready && checkingIds.includes(p.id) ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? serverText(p.status) : undefined}
                   noteBad={!p.ready && !checkingIds.includes(p.id)}
                   bars={removing !== p.id && <WinBars wins={wins} />}
                   keys={[
@@ -995,7 +1001,7 @@ export function AccountSwitch({
       {/* The head like T3 Code's provider settings: title and what the page does on the left, Refresh and the one
           primary action, Add provider (A), on the right. It wraps under the text on a narrow window. */}
       <SetTitle
-        title={providersOnly ? 'AI providers' : 'AI models and providers'} // i18n-ignore: SetTitle translates it
+        title={providersOnly ? 'AI providers' : 'AI models'} // i18n-ignore: SetTitle translates it
         sub={
           noModel && noModel === waiting
             ? waiting > 1

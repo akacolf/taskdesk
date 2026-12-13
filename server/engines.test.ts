@@ -59,8 +59,8 @@ test('other places follow the engine caps, then the address', (t) => {
   // Codex runs only here, on the person's computer and on SSH machines alike.
   assert.equal(can(engineOf(p('codex')), 'elsewhere'), false);
   assert.equal(can(engineOf(p('codex')), 'ssh'), false);
-  assert.match(elsewhereProblem(p('codex'), 'Box', 'Here')!, /runs only on Here/);
-  assert.match(elsewhereProblem(p('codex'), 'Box', 'Here', true)!, /runs only on Here/);
+  assert.match(elsewhereProblem(p('codex'), 'Box', 'Here')!, /runs only on here/);
+  assert.match(elsewhereProblem(p('codex'), 'Box', 'Here', true)!, /runs only on here/);
   // Antigravity runs on both, with that machine's own install and sign-in; "Auto" still keeps it here.
   assert.equal(elsewhereProblem(p('antigravity'), 'Box', 'Here'), null);
   assert.equal(elsewhereProblem(p('antigravity'), 'Box', 'Here', true), null);
@@ -68,7 +68,7 @@ test('other places follow the engine caps, then the address', (t) => {
   assert.equal(runsElsewhere(p('claude')), true);
   // On the own loop OpenRouter runs only here (in the service's process).
   process.env.TASKDESK_OWN_LOOP = '1';
-  assert.match(elsewhereProblem(p('openrouter'), 'Box', 'Here')!, /runs only on Here/);
+  assert.match(elsewhereProblem(p('openrouter'), 'Box', 'Here')!, /runs only on here/);
 });
 
 test('the run-as wrapper and runas.ts agree on modes and secret keys', () => {

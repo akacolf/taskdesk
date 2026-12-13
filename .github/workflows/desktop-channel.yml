@@ -1,18 +1,22 @@
 name: Desktop channel
 
-# Puts a desktop build (a release desktop-v<version> of desktop-release.yml) on the beta or stable channel, the same
-# channels as the service (docs/RELEASING.md, "Channels and promotion"). promote.yml calls it with the newest desktop
-# build on or before the promoted commit; by hand (Actions › Desktop channel) it can set a channel to any build.
-#   - Both channels: the pointer release desktop-<channel> (a pre-release) names the build in its body
-#     (<!-- desktop: desktop-v<version> -->); the installed apps on that channel update to it (electron/updater.cjs).
-#     The build's own release notes get a line with the channel and the service release.
-#   - beta also: the pointer release desktop-beta carries the build's files under fixed names, the website's "Beta"
-#     download links. An app installed from them starts on beta by itself (electron/updater.cjs, firstChannel: its own
-#     build is newer than stable's).
+# Puts a desktop build (a build tag desktop-v<version> of desktop-release.yml) on the beta or stable channel, the same
+# channels as the service (docs/RELEASING.md, "Channels and promotion"). promote.yml calls it with the build of the
+# promoted commit and the service release it made; by hand (Actions › Desktop channel) it can put any build on one.
+#   - Both channels: the build's files go onto the service release itself (vX.Y.Z-beta.N or vX.Y.Z), with the macOS
+#     update feeds made for it and the line <!-- desktop: desktop-v<version> --> in its notes; the installed apps on
+#     that channel update to it (electron/updater.cjs). The files come from the build's artifact (desktop-build, 90
+#     days; scripts/desktop-files.mjs fetch), or, for a build from before, its own release.
+#   - beta also: the pointer release desktop-beta carries the files under the same fixed names, the website's "Beta"
+#     download links. An app installed from them starts on beta by itself (electron/updater.cjs, firstChannel).
 #   - stable also: the fixed download links (the release `desktop`, under the same file names) and the apt and dnf
-#     repositories (the apt index on `desktop`, the dnf repodata through the website) get that build; then clean
-#     Ubuntu and Fedora containers install it from them. So downloads and package managers are on stable.
-# Builds that are not promoted stay on edge: every installed app on edge takes every build.
+#     repositories (the apt index on `desktop`, the dnf repodata through the website, both pointing into the service
+#     release); then clean Ubuntu and Fedora containers install it from them.
+#   - Until LEGACY_UNTIL (scripts/desktop-files.mjs): the apps from before the v… releases carried the desktop files
+#     read desktop-v<version> releases and the pointer releases desktop-beta / desktop-stable. They get a bridge: each
+#     build promoted this way also gets a release of its own (desktop-v<version>, marked <!-- bridge -->, made once per
+#     build), and the channel's pointer names it. Such an app updates to the bridge once and from then on reads the v… releases.
+# Builds that are not promoted stay on edge (the rolling pre-release desktop-edge).
 on:
   workflow_call:
     inputs:
@@ -24,7 +28,7 @@ on:
         type: string
         required: true
       service:
-        description: 'The service release it belongs to (vX.Y.Z or vX.Y.Z-beta.N), for the notes'
+        description: 'The service release that gets the files (vX.Y.Z or vX.Y.Z-beta.N)'
         type: string
         default: ''
   workflow_dispatch:
@@ -38,7 +42,7 @@ on:
         description: 'The desktop build, desktop-v<version>'
         required: true
       service:
-        description: 'The service release it belongs to (vX.Y.Z or vX.Y.Z-beta.N), for the notes'
+        description: 'The service release that gets the files (vX.Y.Z or vX.Y.Z-beta.N; empty: only a build from before, which has a release of its own)'
         default: ''
 
 permissions:
@@ -53,14 +57,17 @@ concurrency:
 jobs:
   point:
     if: github.repository == 'taskdeskdev/taskdesk'
-    name: Point ${{ inputs.channel }} at ${{ inputs.tag }}
+    name: Put ${{ inputs.tag }} on ${{ inputs.channel }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    environment: desktop-release # the signing key of the package repositories (stable)
+    timeout-minutes: 30
     permissions:
       contents: write
+      actions: read # the build's artifact
     outputs:
-      previous: ${{ steps.point.outputs.previous }}
-      version: ${{ steps.point.outputs.version }}
+      previous: ${{ steps.files.outputs.previous }}
+      previous_version: ${{ steps.files.outputs.previous_version }}
+      version: ${{ steps.files.outputs.version }}
     env:
       GH_TOKEN: ${{ github.token }}
       R: ${{ github.repository }}
@@ -68,93 +75,104 @@ jobs:
       TAG: ${{ inputs.tag }}
       SERVICE: ${{ inputs.service }}
     steps:
-      - id: point
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: src
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: src/.nvmrc
+      - name: The build's files on the release
+        id: files
         run: |
           case "$CHANNEL" in beta|stable) ;; *) echo "channel must be beta or stable"; exit 1 ;; esac
           [[ "$TAG" =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag must be desktop-v<version>, not $TAG"; exit 1; }
-          body="$(gh release view "$TAG" -R "$R" --json body,isDraft --jq 'if .isDraft then error("draft") else .body end')" || { echo "$TAG is no published release"; exit 1; }
-          sha="$(gh api "repos/$R/commits/$TAG" --jq .sha)"
+          D=src/scripts/desktop-files.mjs
           v="${TAG#desktop-v}"
-          pointer="desktop-$CHANNEL"
-          prev="$(gh release view "$pointer" -R "$R" --json body --jq .body 2>/dev/null | sed -n 's/.*<!-- desktop: \(desktop-v[0-9.]*\) -->.*/\1/p' | head -1 || true)"
-          echo "previous=$prev" >> "$GITHUB_OUTPUT"
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          label="$CHANNEL"; [ -n "$SERVICE" ] && label="$CHANNEL, $SERVICE"
-          # The name a person reads (desktop-release.yml's title "Taskdesk desktop 0.3.3 (build 195)"; docs/RELEASING.md,
-          # "Version names"); a build from before names only its technical version.
-          shown="$(gh release view "$TAG" -R "$R" --json name --jq .name 2>/dev/null | sed -n 's/^Taskdesk desktop //p' || true)"; [ -n "$shown" ] || shown="$v"
-          files="Not a download: the files are on $TAG."
-          [ "$CHANNEL" = beta ] && files="The beta downloads (Taskdesk-arm64.dmg, Taskdesk-x64.dmg, TaskdeskSetup.exe, Taskdesk-x86_64.AppImage, …) are attached here; an app installed from them starts on the beta channel."
-          notes="$(printf 'The desktop build on the %s channel: [%s, %s](https://github.com/%s/releases/tag/%s)%s. Installed apps on %s update to it (Settings › Care › Channel). %s\n\n<!-- desktop: %s -->\n' \
-            "$CHANNEL" "$shown" "$TAG" "$R" "$TAG" "${SERVICE:+ (Taskdesk $SERVICE)}" "$CHANNEL" "$files" "$TAG")"
+          node $D fetch --tag "$TAG" --out out > info.json
+          cat info.json
+          own_release=false
+          gh release view "$TAG" -R "$R" >/dev/null 2>&1 && own_release=true
+          # Where the files are for the download links and the package repositories: the service release, else (a
+          # build from before, put on a channel by hand) its own release.
+          at="$SERVICE"
+          if [ -n "$SERVICE" ]; then
+            node $D put --release "$SERVICE" --tag "$TAG" --dir out
+          elif [ "$own_release" = true ]; then
+            at="$TAG"
+          else
+            echo "Name the service release (service) that gets the files of $TAG."; exit 1
+          fi
+          echo "at=$at" >> "$GITHUB_OUTPUT"
+          # The stable build before (for the repositories check): the release the fixed links' notes name.
+          if [ "$CHANNEL" = stable ]; then
+            dbody="$(gh release view desktop -R "$R" --json body --jq .body 2>/dev/null || true)"
+            pat="$(sed -n 's/.*<!-- files: \([^ ]*\) -->.*/\1/p' <<<"$dbody" | head -1)"
+            pv="$(sed -n 's/.*<!-- desktop: desktop-v\([0-9.]*\) -->.*/\1/p' <<<"$dbody" | head -1)"
+            if [ -z "$pat" ]; then
+              # The fixed links from before name no files: the pointer desktop-stable names the build, whose release has them.
+              pt="$(gh release view desktop-stable -R "$R" --json body --jq .body 2>/dev/null | sed -n 's/.*<!-- desktop: \(desktop-v[0-9.]*\) -->.*/\1/p' | head -1 || true)"
+              pat="$pt"; pv="${pt#desktop-v}"
+            fi
+            echo "previous=$pat" >> "$GITHUB_OUTPUT"
+            echo "previous_version=$pv" >> "$GITHUB_OUTPUT"
+          fi
+          echo "$TAG → ${CHANNEL} (files on $at)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The bridge and the pointers, for apps from before
+        # Remove after LEGACY_UNTIL (scripts/desktop-files.mjs, electron/updater.cjs): the apps from before the v…
+        # releases carried the desktop files read the pointer desktop-<channel> and then the desktop-v<version>
+        # release it names (a published release, not a pre-release, with RELEASES / the macOS feed / the AppImage and
+        # SHA256SUMS), and on edge the newest such release of the list. The promoted build's bridge release serves
+        # them: once updated to it, an app reads the v… releases like every new one.
+        env:
+          AT: ${{ steps.files.outputs.at }}
+        run: |
+          D=src/scripts/desktop-files.mjs
+          until="$(node --input-type=module -e "import { LEGACY_UNTIL } from './src/scripts/desktop-files.mjs'; console.log(LEGACY_UNTIL)")"
+          if [[ "$(date -u +%F)" > "$until" ]]; then echo "::warning::The bridge for apps from before ended on $until: remove this step and the pointer releases (docs/RELEASING.md)."; exit 0; fi
+          # The promoted build itself is the bridge: a build from before has its release already; a newer one gets
+          # one now, once (never an edge build that no channel took: apps on beta or stable must not get it).
+          target="$TAG"
+          if ! gh release view "$TAG" -R "$R" >/dev/null 2>&1; then
+            notes="$(printf 'Only for desktop apps installed before the betas and releases (v…) carried the desktop files: they update to this build once, and from then on follow their channel on the v… releases. Not a download: the files are on %s.\n\n<!-- bridge -->\n' "$AT")"
+            gh release create "$TAG" -R "$R" --target "$(gh api "repos/$R/commits/$TAG" --jq .sha)" --title "Taskdesk desktop bridge (${TAG#desktop-v})" --notes "$notes" --latest=false
+            echo "Made the bridge $TAG for apps from before." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # A bridge gets its files every time (put replaces them, --clobber): a run that made the release but failed
+          # during the upload is completed by the next one before the pointer names it. A build from before keeps its
+          # own release as it is.
+          if gh release view "$TAG" -R "$R" --json name --jq .name | grep -q '^Taskdesk desktop bridge'; then
+            node $D put --release "$TAG" --tag "$TAG" --dir out
+          fi
+          pointer="desktop-$CHANNEL"
+          files="Not a download: the files are on [$AT](https://github.com/$R/releases/tag/$AT)."
+          [ "$CHANNEL" = beta ] && files="The beta downloads (Taskdesk-arm64.dmg, Taskdesk-x64.dmg, TaskdeskSetup.exe, Taskdesk-x86_64.AppImage, …) are attached here; an app installed from them starts on the beta channel. The beta itself: [$AT](https://github.com/$R/releases/tag/$AT)."
+          notes="$(printf 'The desktop app on the %s channel: %s. Kept for links and for apps from before; installed apps update from the v… releases (Settings › Maintenance › Channel). %s\n\n<!-- desktop: %s -->\n' "$CHANNEL" "$AT" "$files" "$target")"
           if gh release view "$pointer" -R "$R" >/dev/null 2>&1; then
             gh release edit "$pointer" -R "$R" --title "Taskdesk desktop ($CHANNEL)" --notes "$notes" --prerelease --latest=false
           else
-            gh release create "$pointer" -R "$R" --target "$sha" --title "Taskdesk desktop ($CHANNEL)" --notes "$notes" --prerelease --latest=false
+            gh release create "$pointer" -R "$R" --target "$(gh api "repos/$R/commits/$TAG" --jq .sha)" --title "Taskdesk desktop ($CHANNEL)" --notes "$notes" --prerelease --latest=false
           fi
-          # The build's own notes say which channels it is on (one line per channel, the newest promotion wins).
-          clean="$(printf '%s\n' "$body" | grep -v "^Channel $CHANNEL:" || true)"
-          gh release edit "$TAG" -R "$R" --notes "$(printf '%s\nChannel %s: %s\n' "$clean" "$CHANNEL" "${SERVICE:-yes}")"
-          echo "$pointer → $TAG ($label), before: ${prev:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # beta: the build's files on the pointer release desktop-beta under fixed names (the website's Beta downloads).
-  beta-downloads:
-    needs: point
-    if: inputs.channel == 'beta'
-    name: Beta download links
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      R: ${{ github.repository }}
-      TAG: ${{ inputs.tag }}
-    steps:
-      - name: The build's files on desktop-beta
+          echo "$pointer → $target (apps from before)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Beta download links (desktop-beta)
+        if: inputs.channel == 'beta'
         run: |
-          mkdir out && cd out
-          gh release download "$TAG" -R "$R" --pattern 'Taskdesk*' --pattern 'taskdesk*' --pattern 'SHA256SUMS*'
-          sha256sum -c SHA256SUMS --ignore-missing --strict
+          cd out
           files=(TaskdeskSetup.exe Taskdesk-win32-x64.zip Taskdesk-x86_64.AppImage Taskdesk-aarch64.AppImage taskdesk_amd64.deb taskdesk_arm64.deb taskdesk-x86_64.rpm taskdesk-aarch64.rpm SHA256SUMS)
-          for f in Taskdesk-arm64.dmg Taskdesk-x64.dmg; do [ -f "$f" ] && files+=("$f"); done
-          [ -f SHA256SUMS.asc ] && files+=(SHA256SUMS.asc)
-          for f in "${files[@]}"; do [ -f "$f" ] || { echo "missing $f in $TAG"; exit 1; }; done
+          for f in Taskdesk-arm64.dmg Taskdesk-x64.dmg SHA256SUMS.asc; do [ -f "$f" ] && files+=("$f"); done
           gh release upload desktop-beta -R "$R" "${files[@]}" --clobber
           # The old name Taskdesk.dmg keeps working (the website, app.sh and links people saved still point at it): a
           # copy of the Apple silicon dmg, since most Macs are. Remove after 2027-03-31, once nothing links it.
           if [ -f Taskdesk-arm64.dmg ]; then cp Taskdesk-arm64.dmg Taskdesk.dmg && gh release upload desktop-beta -R "$R" Taskdesk.dmg --clobber; fi
-          echo "Beta downloads on desktop-beta: $TAG" >> "$GITHUB_STEP_SUMMARY"
-      - name: Download links answer
-        run: |
-          for f in TaskdeskSetup.exe Taskdesk-x86_64.AppImage Taskdesk-arm64.dmg Taskdesk-x64.dmg Taskdesk.dmg; do
+          for f in TaskdeskSetup.exe Taskdesk-x86_64.AppImage Taskdesk-arm64.dmg; do
             echo "$f: $(curl -fsSIL "https://github.com/$R/releases/download/desktop-beta/$f" | grep -i '^content-length' | tail -1)"
           done
-
-  # stable: the fixed download links and the package repositories get the build.
-  downloads:
-    needs: point
-    if: inputs.channel == 'stable'
-    name: Downloads and package repositories
-    runs-on: ubuntu-24.04
-    environment: desktop-release
-    timeout-minutes: 20
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      R: ${{ github.repository }}
-      TAG: ${{ inputs.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          path: src
-      - name: Signing tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm createrepo-c=0.17.3-2ubuntu3 >/dev/null
       - name: Signing key
+        if: inputs.channel == 'stable'
         env:
           LINUX_SIGNING_KEY: ${{ secrets.LINUX_SIGNING_KEY }}
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq rpm createrepo-c=0.17.3-2ubuntu3 >/dev/null
           [ -n "$LINUX_SIGNING_KEY" ] || { echo "The secret LINUX_SIGNING_KEY of the environment desktop-release is missing."; exit 1; }
           export GNUPGHOME="$RUNNER_TEMP/gnupg"
           mkdir -m 700 "$GNUPGHOME"
@@ -164,43 +182,34 @@ jobs:
           [ "$have" = "$key" ] || { echo "The secret key is $have, the packages trust $key (deploy/linux/taskdesk.asc)."; exit 1; }
           echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
           echo "LINUX_KEY=$key" >> "$GITHUB_ENV"
-      - name: The build's files
-        run: |
-          mkdir out && cd out
-          gh release download "$TAG" -R "$R" --pattern 'Taskdesk*' --pattern 'taskdesk*' --pattern 'SHA256SUMS*'
-          sha256sum -c SHA256SUMS --ignore-missing --strict
-          ls -la
-      - name: Fixed download links and repositories
+      - name: Fixed download links and repositories (desktop)
+        if: inputs.channel == 'stable'
+        env:
+          AT: ${{ steps.files.outputs.at }}
         run: |
           cd out
           L=../src/scripts/linux-repo.mjs
-          # The .rpm files of the release are signed already (desktop-release.yml); the indexes point into $TAG.
-          node $L apt --key "$LINUX_KEY" --tag "$TAG" --out apt taskdesk_amd64.deb taskdesk_arm64.deb
-          node $L rpm --key "$LINUX_KEY" --baseurl "https://github.com/$R/releases/download/$TAG/" --out rpm taskdesk-x86_64.rpm taskdesk-aarch64.rpm
+          # The .rpm files are signed already (desktop-release.yml); the indexes point into the release with the files.
+          node $L apt --key "$LINUX_KEY" --tag "$AT" --out apt taskdesk_amd64.deb taskdesk_arm64.deb
+          node $L rpm --key "$LINUX_KEY" --baseurl "https://github.com/$R/releases/download/$AT/" --out rpm taskdesk-x86_64.rpm taskdesk-aarch64.rpm
           tar -czf rpm-repodata.tar.gz -C rpm repodata
           cp ../src/deploy/linux/taskdesk.asc taskdesk.asc
-          v="${TAG#desktop-v}"
-          shown="$(gh release view "$TAG" -R "$R" --json name --jq .name 2>/dev/null | sed -n 's/^Taskdesk desktop //p' || true)"; [ -n "$shown" ] || shown="$v"
           title="Taskdesk desktop (stable)"
-          dnotes="$(printf 'The Taskdesk desktop app on the stable channel: %s (%s). macOS: Taskdesk-arm64.dmg (Apple silicon) or Taskdesk-x64.dmg (Intel). Windows: TaskdeskSetup.exe. Linux: Taskdesk-x86_64.AppImage (or -aarch64), taskdesk_amd64.deb, taskdesk-x86_64.rpm (also arm64). The apps update themselves on the channel set in Settings › Care; every build: the releases desktop-v…' "$shown" "$TAG")"
+          dnotes="$(printf 'The Taskdesk desktop app on the stable channel: %s (build %s). macOS: Taskdesk-arm64.dmg (Apple silicon) or Taskdesk-x64.dmg (Intel). Windows: TaskdeskSetup.exe. Linux: Taskdesk-x86_64.AppImage (or -aarch64), taskdesk_amd64.deb, taskdesk-x86_64.rpm (also arm64). The same files are on the newest release, https://github.com/%s/releases/latest. The apps update themselves on the channel set in Settings › Maintenance. This release also holds the apt index of the package repositories.\n\n<!-- files: %s -->\n<!-- desktop: %s -->\n' "$AT" "${TAG#desktop-v}" "$R" "$AT" "$TAG")"
           if ! gh release view desktop -R "$R" >/dev/null 2>&1; then
             gh release create desktop -R "$R" --target "$(gh api "repos/$R/commits/$TAG" --jq .sha)" --latest=false --title "$title" --notes "$dnotes"
-          else
-            gh release edit desktop -R "$R" --title "$title" --notes "$dnotes"
           fi
           files=(TaskdeskSetup.exe Taskdesk-win32-x64.zip Taskdesk-x86_64.AppImage Taskdesk-aarch64.AppImage taskdesk_amd64.deb taskdesk_arm64.deb taskdesk-x86_64.rpm taskdesk-aarch64.rpm SHA256SUMS SHA256SUMS.asc)
           for f in Taskdesk-arm64.dmg Taskdesk-x64.dmg; do [ -f "$f" ] && files+=("$f"); done
-          for f in "${files[@]}"; do [ -f "$f" ] || { echo "missing $f in $TAG"; exit 1; }; done
           gh release upload desktop -R "$R" "${files[@]}" taskdesk.asc rpm-repodata.tar.gz --clobber
           # The old name Taskdesk.dmg keeps working (the website, app.sh and links people saved still point at it): a
           # copy of the Apple silicon dmg, since most Macs are. Remove after 2027-03-31, once nothing links it.
           if [ -f Taskdesk-arm64.dmg ]; then cp Taskdesk-arm64.dmg Taskdesk.dmg && gh release upload desktop -R "$R" Taskdesk.dmg --clobber; fi
-          # apt's index last, InRelease at the very end: its Filename lines point into $TAG.
+          # apt's index last, InRelease at the very end: its Filename lines point into $AT.
           gh release upload desktop -R "$R" apt/Packages.gz apt/Packages apt/Release apt/Release.gpg --clobber
           gh release upload desktop -R "$R" apt/InRelease --clobber
-          echo "Downloads and the apt index on desktop: $TAG" >> "$GITHUB_STEP_SUMMARY"
-      - name: Download links answer
-        run: |
+          gh release edit desktop -R "$R" --title "$title" --notes "$dnotes"
+          echo "Downloads and the apt index on desktop: $TAG (files on $AT)" >> "$GITHUB_STEP_SUMMARY"
           for f in TaskdeskSetup.exe Taskdesk-x86_64.AppImage taskdesk_amd64.deb taskdesk-x86_64.rpm Taskdesk-arm64.dmg Taskdesk-x64.dmg Taskdesk.dmg; do
             echo "$f: $(curl -fsSIL "https://github.com/$R/releases/download/desktop/$f" | grep -i '^content-length' | tail -1)"
           done
@@ -208,7 +217,8 @@ jobs:
   # The package repositories as people use them: clean Ubuntu and Fedora containers install (or update the previous
   # stable build's package) from the real apt and dnf repositories.
   repositories:
-    needs: [point, downloads]
+    needs: point
+    if: inputs.channel == 'stable'
     name: Package repositories (apt, dnf)
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -243,10 +253,10 @@ jobs:
       - name: apt on Ubuntu and dnf on Fedora
         run: |
           prev='${{ needs.point.outputs.previous }}'
+          pv='${{ needs.point.outputs.previous_version }}'
           v='${{ needs.point.outputs.version }}'
           # Only an older stable build can be updated from (a stable set back by hand to an older build has none).
           if [ -n "$prev" ]; then
-            pv="${prev#desktop-v}"
             if [ "$pv" = "$v" ] || [ "$(printf '%s\n%s\n' "$pv" "$v" | sort -V | tail -1)" = "$pv" ]; then prev=''; fi
           fi
           SITE_URL='${{ vars.SITE_URL || 'https://taskdesk.dev' }}' scripts/linux-repo-check.sh live -VersionB "$v" ${prev:+-Previous "$prev"}

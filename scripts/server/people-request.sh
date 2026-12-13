@@ -116,5 +116,5 @@ if [ "$SERVER_MESH" = true ]; then
   CODE="$("$MESH" --join "$ID" --raw 2>>"$LOG" | tail -n 1)" || fail "could not make the invite link"
   case "$CODE" in taskdesk://join\?*) ;; *) fail "mesh.sh made no invite link" ;; esac
 fi
-status done "$ID" "$NAME" "" "$CODE"
+status "done" "$ID" "$NAME" "" "$CODE"
 ok "$NAME added ($ID)"

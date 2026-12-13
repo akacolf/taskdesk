@@ -9,6 +9,7 @@ import {
   mobilePlatforms, releasePlatformChoice, phoneBuildsFromNotes, chromeChoice, newestChromeTag,
   desktopProblem, marketingVersionOf, notesFromCommits, parseReleaseBranch, thanksLines, versionGap, versionLabel, parseVersion, pickBuild, nightlyCi, pickNightly, pickStableBeta, releaseTags, retagAfterStable, trunkTags, unreleasedEntries,
 } from './release-lib.mjs'
+import { parseInfo } from './desktop-files.mjs'
 
 export const REPO = process.env.GITHUB_REPOSITORY || 'taskdeskdev/taskdesk'
 export const BRANCH = process.env.RELEASE_BRANCH || 'master'
@@ -100,11 +101,25 @@ export function releaseDate(tag, sha) {
 export function releaseAssets(tag) {
   return gh(`repos/${REPO}/releases/tags/${encodeURIComponent(tag)}`)?.assets?.map((a) => a.name) ?? []
 }
-const hasMacFiles = (tag) => releaseAssets(tag).some((a) => /\.dmg$/.test(a))
+
+/**
+ * What a desktop build tag says (scripts/desktop-files.mjs parseInfo): its annotated tag's message (run, fingerprint,
+ * macOS files), else, for a build from before, its own release. null for an unknown tag.
+ */
+export function desktopInfo(tag) {
+  const ref = gh(`repos/${REPO}/git/ref/tags/${encodeURIComponent(tag)}`)
+  if (!ref) return null
+  const message = ref.object?.type === 'tag' ? gh(`repos/${REPO}/git/tags/${ref.object.sha}`)?.message ?? '' : ''
+  const release = /^Run: \d+/m.test(message) ? null : gh(`repos/${REPO}/releases/tags/${encodeURIComponent(tag)}`)
+  return parseInfo(tag, { message, release })
+}
+const hasMacFiles = (tag) => !!desktopInfo(tag)?.mac
+/** The files desktopProblem checks: a build with its macOS files counts as having its dmg. */
+const desktopAssets = (tag) => (hasMacFiles(tag) ? ['Taskdesk-arm64.dmg'] : [])
 
 /** Throws when the desktop build of a plan is not the app of its commit (desktopProblem). */
 function checkDesktop(builds, sha, older, stable = false) {
-  const problem = desktopProblem({ build: builds.desktop, sha, assets: builds.desktop ? releaseAssets(builds.desktop.tag) : [], older, stable })
+  const problem = desktopProblem({ build: builds.desktop, sha, assets: builds.desktop ? desktopAssets(builds.desktop.tag) : [], older, stable })
   if (problem) throw new Error(problem)
 }
 
@@ -189,8 +204,8 @@ export function versionBumpState(tags) {
 export const openIssues = (label) => gh(`repos/${REPO}/issues?labels=${label}&state=open&per_page=100`, { paginate: true, jq: '.[] | select(.pull_request == null) | {number, title, url: .html_url, createdAt: .created_at}' }) ?? []
 
 /**
- * The desktop build of a commit itself (release-lib pickNightly): 'complete' (a desktop-v* release on it with its macOS
- * files), 'incomplete' (one without them), else what desktop-release.yml did on it: 'running', 'failed' or 'none'.
+ * The desktop build of a commit itself (release-lib pickNightly): 'complete' (a desktop-v* build tag on it with its
+ * macOS files), 'incomplete' (one without them), else what desktop-release.yml did on it: 'running', 'failed' or 'none'.
  */
 export function desktopStateOf(sha, tags) {
   const tag = buildTags(tags).desktop.find((d) => d.sha === sha)
@@ -452,10 +467,10 @@ export function planText(p, dryRun) {
     : 'iPhone: channel stays on its current build.')
   out.push(p.android ? `Android: ${versionLabel(p.android.versionName, p.android.versionCode)} (${p.android.tag}) → Play track ${p.to === 'beta' ? 'beta (open testing)' : 'production'}`
     : 'Android: channel stays on its current build.')
-  out.push(p.desktop ? `Desktop app: ${p.desktop.tag} → the ${p.to} channel (desktop-${p.to})${p.to === 'stable' ? ', the download links and the apt/dnf repositories' : ''}`
+  out.push(p.desktop ? `Desktop app: ${p.desktop.tag} → its files on ${p.tag ?? 'the release'} (the ${p.to} channel)${p.to === 'stable' ? ', the download links and the apt/dnf repositories' : ''}`
     : 'Desktop app: no build on this commit, skipped.')
   out.push(p.chrome ? `Chrome extension: ${p.chrome.version} → the Chrome Web Store, ${p.to === 'beta' ? 'submitted for review and staged (it goes live with the stable)' : 'published (at once when its beta review passed, else once approved)'}; the file ${p.chrome.zip} on the release`
-    : 'Chrome extension: no new version, the store keeps its current one.')
+    : 'Chrome extension: no new version, the store keeps its current one; its package goes on the release too.')
   if (p.to === 'stable' && p.ios) out.push('Check first: the selected iPhone build passed Public Beta review.')
   if (p.to === 'stable' && p.android) out.push('Check first: the selected Android build is live on open testing.')
   if (p.to === 'stable' && p.chrome) out.push(`Check first: the Chrome Web Store approved ${p.chrome.version} (Status "Staged" in the developer dashboard), else it goes live only after its review.`)

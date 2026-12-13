@@ -2108,9 +2108,16 @@ export class LiveView {
         if (!s) return;
         return this.cdp.call('Page.reload', {}, s);
       case 'shot': {
-        // The screenshot button: what is in view now, as a PNG (the stream's frames are JPEGs, smaller and blurred).
+        // The screenshot button: the area the person marked (page coordinates of the view, like a click's), else
+        // what is in view, as a PNG (the stream's frames are JPEGs, smaller and blurred).
         if (!s) return v.ws.send(JSON.stringify({ t: 'shot', data: null }));
-        const shot = await this.cdp.call<{ data: string }>('Page.captureScreenshot', { format: 'png' }, s, 8_000).catch(() => null);
+        let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
+        if ([m.x, m.y, m.w, m.h].every((n) => Number.isFinite(Number(n))) && num(m.w) > 0 && num(m.h) > 0) {
+          const lm = await this.cdp.call<{ cssVisualViewport: { pageX: number; pageY: number } }>('Page.getLayoutMetrics', {}, s, INPUT_MS).catch(() => null);
+          const vv = lm?.cssVisualViewport ?? { pageX: 0, pageY: 0 };
+          clip = { x: vv.pageX + css(m.x), y: vv.pageY + css(m.y), width: Math.min(4000, Math.max(1, css(m.w))), height: Math.min(4000, Math.max(1, css(m.h))), scale: 2 };
+        }
+        const shot = await this.cdp.call<{ data: string }>('Page.captureScreenshot', { format: 'png', ...(clip ? { clip } : {}) }, s, 8_000).catch(() => null);
         return v.ws.send(JSON.stringify({ t: 'shot', data: shot?.data ?? null }));
       }
       case 'pick': {
@@ -2741,8 +2748,8 @@ export async function startBrowsers() {
             cdp,
             dir: path.join(BROWSER_DIR, 'downloads', name),
             taskOf: (id) => tabTask(name, id).task ?? callingTask.get(name) ?? undefined,
-            onChange: (list) => {
-              downloading.set(name, list.filter((d) => d.state === 'progress' && d.tab).map((d) => d.tab!));
+            onChange: (list, busyFrames) => {
+              downloading.set(name, busyFrames);
               p.view.setDownloads(list);
             },
           }),

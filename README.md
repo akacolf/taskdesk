@@ -57,7 +57,7 @@ These are the **stable** builds. The **beta** gets each release a few days earli
 [TaskdeskSetup.exe](https://github.com/taskdeskdev/taskdesk/releases/download/desktop-beta/TaskdeskSetup.exe),
 [AppImage](https://github.com/taskdeskdev/taskdesk/releases/download/desktop-beta/Taskdesk-x86_64.AppImage)
 ([arm64](https://github.com/taskdeskdev/taskdesk/releases/download/desktop-beta/Taskdesk-aarch64.AppImage)); an app
-installed from them stays on beta. Switch any time in Settings › Care › Channel: Stable, Beta, or Edge (every merge).
+installed from them stays on beta. Switch any time in Settings › Maintenance › Channel: Stable, Beta, or Edge (every merge).
 
 ### 2. Or let your AI agent install it
 

@@ -4,6 +4,9 @@
 const DESKTOP_TAG_RE = /^desktop-v(\d+\.\d+\.\d+)$/;
 const POINTER_RE = /<!--\s*desktop:\s*(desktop-v\d+\.\d+\.\d+)\s*-->/;
 const TITLE_RE = /^Taskdesk desktop (\d+\.\d+\.\d+)(?:\s*\(build\s+(\d+)\))?$/;
+const RELEASE_TAG_RE = /^v(\d+\.\d+\.\d+)(-beta\.\d+)?$/;
+const SHOWN_RE = /(\d+\.\d+\.\d+)(?:-beta\.\d+)?\s*\(build\s+\d+\)/;
+export const EDGE_TAG = 'desktop-edge';
 const SMOKE_OK_RE = /^\[smoke\] ok:\s*([^,]+),\s*([^,]+),\s*page drawn \((\d+) chars,\s*([^,]+),\s*"([^"]*)"\)(?:,\s*version "([^"]*)")?\s*$/;
 
 /** Parses a dotted numeric version ("0.4.118") into a tuple of integers, or null. */
@@ -36,23 +39,49 @@ export function releaseArch(platform, arch) {
   return 'x64';
 }
 
-/** Extracts the shown version info from a GitHub desktop release's title ("Taskdesk desktop 0.4.0 (build 118)"). */
+/**
+ * Where a desktop build's files are (docs/RELEASING.md, "The desktop app"). Builds themselves are git tags
+ * desktop-v<version> without a release; their files are on:
+ *   - the rolling pre-release desktop-edge (kind "edge"),
+ *   - the service releases vX.Y.Z-beta.N ("beta") and vX.Y.Z ("stable"),
+ * each naming its build in the body (<!-- desktop: desktop-v<version> -->, electron/updater.cjs buildOf). Releases
+ * desktop-v<version> from before carry their own build's files ("legacy"; pre-releases among them are not builds). A
+ * bridge release (desktop-v<version> marked <!-- bridge -->, desktop-channel.yml) is such a release of a new build: its
+ * app reads the v… releases, so it is kind "bridge" (an app installed from it updates like a new one).
+ * The pointers desktop-beta / desktop-stable / desktop hold fixed-name copies and are never a source here.
+ * Returns { tag (the release to download from), technical, version, build, label, assets, kind } or null.
+ */
 export function parseReleaseInfo(release) {
-  if (!release || typeof release.tag_name !== 'string') return null;
-  const tm = DESKTOP_TAG_RE.exec(release.tag_name);
-  if (!tm) return null;
-  const technical = tm[1];
-  const nm = TITLE_RE.exec(String(release.name || '').trim());
-  const version = nm ? nm[1] : technical;
-  const build = nm && nm[2] !== undefined ? Number(nm[2]) : null;
-  const label = build === null ? version : `${version} (build ${build})`;
+  if (!release || typeof release.tag_name !== 'string' || release.draft) return null;
+  const tag = release.tag_name;
+  const assets = Array.isArray(release.assets) ? release.assets.map((a) => (typeof a === 'string' ? a : a?.name)).filter(Boolean) : [];
+  const tm = DESKTOP_TAG_RE.exec(tag);
+  if (tm) {
+    if (release.prerelease) return null;
+    const technical = tm[1];
+    const nm = TITLE_RE.exec(String(release.name || '').trim());
+    const version = nm ? nm[1] : technical;
+    const build = nm && nm[2] !== undefined ? Number(nm[2]) : null;
+    const label = build === null ? version : `${version} (build ${build})`;
+    return { tag, technical, version, build, label, assets, kind: /<!--\s*bridge\s*-->/.test(String(release.body || '')) ? 'bridge' : 'legacy' };
+  }
+  const rt = RELEASE_TAG_RE.exec(tag);
+  if (tag !== EDGE_TAG && !rt) return null;
+  const named = parsePointerTag(release.body);
+  if (!named) return null;
+  const technical = named.slice('desktop-v'.length);
+  // "Taskdesk edge 0.5.0 (build 210)"; a v… release says its version in its tag.
+  const shown = SHOWN_RE.exec(String(release.name || ''));
+  const version = shown ? shown[1] : rt ? rt[1] : null;
+  const build = version ? parseVersionTuple(technical)[2] : null;
   return {
-    tag: release.tag_name,
+    tag,
     technical,
-    version,
+    version: version ?? technical,
     build,
-    label,
-    assets: Array.isArray(release.assets) ? release.assets.map((a) => (typeof a === 'string' ? a : a?.name)).filter(Boolean) : [],
+    label: version ? `${version} (build ${build})` : technical,
+    assets,
+    kind: tag === EDGE_TAG ? 'edge' : rt[2] ? 'beta' : 'stable',
   };
 }
 
@@ -74,34 +103,48 @@ export function hasPlatformAssets(release, platform, arch) {
   return false;
 }
 
+/** A desktop-v<version> release of its own (from before, or a bridge). */
+const ownRelease = (r) => r.kind === 'legacy' || r.kind === 'bridge';
+
+/** The kinds of release a channel's build comes from (electron/updater.cjs releaseSource). */
+const CHANNEL_KINDS = { edge: ['edge'], beta: ['beta', 'stable'], stable: ['stable'] };
+
 /**
- * Selects { target, previous } desktop releases for a platform+arch from a list of GitHub releases.
- * Skips drafts, prereleases, non-desktop tags, and releases missing this platform's assets.
+ * Selects { target, previous } for a platform+arch from a list of GitHub releases (parseReleaseInfo), counting only
+ * releases with this platform's files.
+ *   target: `targetTag` when given (a release tag, or a build desktop-v<version>: the release carrying it, a v… or
+ *   desktop-edge before one from before); else the channel's newest build: edge desktop-edge, beta the newest
+ *   vX.Y.Z-beta.N or vX.Y.Z, stable the newest vX.Y.Z. Before the first such release (the switch): the build the old
+ *   pointer names (`pointerTag`, desktop-beta / desktop-stable), or for edge the newest desktop-v release.
+ *   previous: the newest release with an older build, from the channel's own kinds first, else any (one from before
+ *   included), so the update runs from a build a person on that channel had.
  */
 export function selectReleasePair(releases, { platform, arch, channel = 'beta', targetTag = '', pointerTag = '' }) {
   const eligible = (releases || [])
-    .filter((r) => r && !r.draft && !r.prerelease)
     .map(parseReleaseInfo)
     .filter((r) => r && hasPlatformAssets(r, platform, arch))
-    .sort((a, b) => compareVersions(a.technical, b.technical));
+    // Oldest first; of one build, a release from before ahead of the new ones, so the newest pick is a new one.
+    .sort((a, b) => compareVersions(a.technical, b.technical) || (ownRelease(a) ? -1 : 0) - (ownRelease(b) ? -1 : 0));
+  const where = `${platform}/${releaseArch(platform, arch)}`;
+  if (!eligible.length) throw new Error(`No published desktop releases with ${where} assets found.`);
+  const newest = (list) => (list.length ? list[list.length - 1] : null);
+  const kinds = CHANNEL_KINDS[channel];
+  if (!kinds) throw new Error(`Unknown channel ${channel}.`);
 
-  if (!eligible.length) {
-    throw new Error(`No published desktop releases with ${platform}/${releaseArch(platform, arch)} assets found.`);
-  }
-
-  const wantedTag = targetTag || (channel !== 'edge' ? pointerTag : '');
   let target;
-  if (wantedTag) {
-    target = eligible.find((r) => r.tag === wantedTag);
-    if (!target) {
-      throw new Error(`Release ${wantedTag} does not exist or has no ${platform}/${releaseArch(platform, arch)} assets.`);
-    }
+  if (targetTag) {
+    const build = DESKTOP_TAG_RE.exec(targetTag)?.[1];
+    target = eligible.find((r) => r.tag === targetTag) || (build ? newest(eligible.filter((r) => r.technical === build)) : null);
+    if (!target) throw new Error(`Release ${targetTag} does not exist or has no ${where} assets.`);
   } else {
-    target = eligible[eligible.length - 1];
+    target = newest(eligible.filter((r) => kinds.includes(r.kind)));
+    if (!target && channel !== 'edge' && pointerTag) target = eligible.find((r) => r.tag === pointerTag) || null;
+    if (!target && channel === 'edge') target = newest(eligible.filter(ownRelease));
+    if (!target) throw new Error(`No ${channel} build with ${where} assets found${pointerTag ? ` (the pointer names ${pointerTag})` : ''}.`);
   }
 
   const older = eligible.filter((r) => compareVersions(r.technical, target.technical) < 0);
-  const previous = older.length ? older[older.length - 1] : null;
+  const previous = newest(older.filter((r) => kinds.includes(r.kind))) || newest(older);
   return { target, previous };
 }
 

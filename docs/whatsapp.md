@@ -4,17 +4,19 @@ Talk to your Taskdesk agent from WhatsApp, like to an assistant in a chat. You w
 
 ## What you need
 
-- A WhatsApp number of its own for Taskdesk: a second SIM, an eSIM, or a WhatsApp Business number. Do not use your main number (see "Risks").
-- A phone with WhatsApp on that number, for the link step only.
+- A second WhatsApp account with a number of its own for Taskdesk. Never link your own WhatsApp: a WhatsApp account cannot chat with itself, and you write to the assistant from your own one. The easiest way: install **WhatsApp Business** as a second app on your phone and register it with a second number (a second SIM, an eSIM or a prepaid number).
+- A phone with that second WhatsApp, for the link step only.
 - `ffmpeg` on the machine that runs Taskdesk, for voice notes.
 
 ## Link a number
 
-1. Open Taskdesk › Settings › Personal assistant › WhatsApp (key `⇧H`, or ⌘K › "Add WhatsApp").
-2. Choose **QR code** (or **Code by phone number** when you cannot scan this screen).
-3. On the phone with the Taskdesk number: WhatsApp › Settings › Linked devices › Link a device. Scan the QR code, or tap "Link with phone number instead" and type the 8-character code.
-4. The page turns to **Linked**, and the WhatsApp row in Settings shows the same state.
-5. Under **Who may write to the assistant**, add your own WhatsApp number with its country code (e.g. `+1 555 0100`).
+1. Open Taskdesk › Settings › Chat apps › WhatsApp (key `⇧H`, or ⌘K › "Add WhatsApp").
+2. **Step 1:** type your own WhatsApp number with its country code (e.g. `+1 555 0100`). It goes on **Who may write to the assistant** and is never linked.
+3. **Step 2:** set up the second WhatsApp (WhatsApp Business with a second number) and tick that you did.
+4. **Step 3:** choose **QR code** (or **Code by phone number** when you cannot scan this screen). In the second WhatsApp: Settings › Linked devices › Link a device. Scan the QR code, or tap "Link with phone number instead" and type the 8-character code.
+5. The page turns to **Linked**, and the WhatsApp row in Settings shows the same state.
+
+Taskdesk refuses your own number as the linked one: a pairing code for it is not made, and a QR code scanned with your own WhatsApp is logged out again at once, with a note what to do instead.
 
 Now write to the Taskdesk number from your own WhatsApp.
 

@@ -2,7 +2,7 @@
 // holds 20 KB and file.read 200 KB of text, so PowerShell writes the file gzip+base64 in parts of 180 KB into a folder
 // of its own under %TEMP% (td-import-<token>, the same as the import's read, server/computerimport.ts chunksOf), the
 // server reads the parts and deletes the folder. The path goes into the script only as base64 (no quoting of what
-// the PC named). Used by the password import (Settings › Passwords, Import from your computer), so a Windows PC
+// the PC named). Used by the password import (Settings › Passwords and keys, Import from your computer), so a Windows PC
 // works there as a Mac or Linux computer does.
 import { randomBytes } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';

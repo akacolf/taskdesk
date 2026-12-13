@@ -6,7 +6,7 @@ import UIKit
 /// a website login, a card payment, a change in 1Password, an SMS code, your Mac) pops up over whatever is on screen,
 /// one at a time, with what it is, who asks and why, and two big buttons: Approve with Face ID and Deny. It opens
 /// from the request's push, when the app comes to the front, and while the app is open. "Later" hides that request
-/// here; it stays on Settings › Protected / Your Mac until it is decided or runs out. The decisions run the same code
+/// here; it stays on Settings › Passwords and keys / Your computer until it is decided or runs out. The decisions run the same code
 /// as those pages (ApproveActions.swift).
 @MainActor
 final class ApprovalCenter: ObservableObject {

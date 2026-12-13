@@ -171,7 +171,7 @@ export function noticeText(list: Broken[]): string {
 export function chatText(list: Broken[], host?: string): string {
   if (host && /(^|\.)(ts\.net|internal|invalid|localhost)$/i.test(host)) host = undefined;
   const where = host ? `https://${host}/` : 'Connectors';
-  return `🔑 ${noticeText(list)}. Sign in again in Taskdesk › Connectors${host ? `: ${where}` : '.'}`;
+  return `🔑 ${noticeText(list)}. Sign in again in Settings › Connectors${host ? `: ${where}` : '.'}`;
 }
 
 // ---- State per person ----

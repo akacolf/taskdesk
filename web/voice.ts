@@ -3,7 +3,15 @@
 import { firstMic, loadOrder } from './mics.ts';
 import { clientOs } from './device.ts';
 
-export type Recording = { wav: Blob; seconds: number; heard: boolean; /** live on-device preview heard while recording */ live?: string };
+export type Recording = {
+  wav: Blob;
+  seconds: number;
+  heard: boolean;
+  /** Live on-device preview heard while recording. */
+  live?: string;
+  /** Apple Speech can start its final pass once the live recognizer has exited. */
+  liveStopped?: Promise<void>;
+};
 
 /** Float samples (any rate) downsampled to 16 kHz mono 16-bit PCM. */
 export function downsamplePcm16(samples: Float32Array, rate: number): Int16Array {
@@ -76,7 +84,7 @@ export class Recorder {
   }
 
   async start(): Promise<void> {
-    // Settings › Voice › Microphone: the first connected microphone of this device's order (web/mics.ts).
+    // Settings › Dictation › Microphone: the first connected microphone of this device's order (web/mics.ts).
     const order = loadOrder();
     this.stream = await openMicStream(async () => {
       const chosen = order.length ? firstMic(order, await navigator.mediaDevices.enumerateDevices().catch(() => [])).deviceId : null;

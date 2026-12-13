@@ -10,7 +10,7 @@ import UIKit
 /// - `error`: a send or a decision that failed.
 /// - `selection`: swipe actions, Pin, Priority, segmented pickers and chips, the tab bar.
 /// - `light` / `medium`: small taps of their own (copy, play, a long press in the live browser).
-/// Settings › Behavior › Haptics turns them all off (this device only); the system's own switch still wins.
+/// Settings › Tasks and replies › Haptics turns them all off (this device only); the system's own switch still wins.
 @MainActor
 enum Haptics {
     /// UserDefaults: off when false; nothing saved = on.

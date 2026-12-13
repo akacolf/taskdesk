@@ -119,6 +119,31 @@ test('a shared company account stays as it is: the connectors login is an accoun
   assert.ok(!(await accounts.loginFor('kim', { accountPin: 'team-example-com' }))?.env);
 });
 
+test('an account already here, the person\'s own alone: the same account becomes the full login', async () => {
+  const orderBefore = accounts.accountOrderOf('kim');
+  const reg = await import('./serveraccounts.ts');
+  const r = reg.loadRegistry();
+  r.accounts.push({ id: 'kim-work-example-com', label: 'KIM_WORK', email: 'kim.work@example.com', plan: '', org: '', owner: 'kim', sharedWith: [] });
+  reg.saveRegistry(r);
+  accounts._resetRegistry();
+  store.writeToken('kim-work-example-com', `sk-ant-oat01-${'w'.repeat(30)}`);
+  // Only its owner may do it.
+  await assert.rejects(accounts.startAddAccount(sam, { account: 'kim-work-example-com', connectors: true }), /Only its owner/);
+  const v = await accounts.startAddAccount(kim, { account: 'kim-work-example-com', connectors: true });
+  assert.equal(urlOf(v).searchParams.get('login_hint'), 'kim.work@example.com');
+  answer = grant('kim.work@example.com');
+  const done = await accounts.addAccountCodeAny(kim, v.id, 'code-12345678');
+  assert.equal(done.state, 'done', done.message);
+  assert.equal(done.accountId, 'kim-work-example-com', 'no second account');
+  assert.equal(accounts.accountByKeyMp('kim-work-example-com')!.full, true);
+  assert.ok(store.readFullLogin('kim-work-example-com'));
+  assert.equal(accounts.accountOrderOf('kim')[0], 'kim-work-example-com');
+  // Kim's order as before, without it, for the tests below.
+  accounts.removeAccountMp(kim, 'kim-work-example-com');
+  accounts.setAccountOrder(kim, orderBefore);
+  assert.deepEqual(accounts.accountOrderOf('kim'), orderBefore);
+});
+
 test('renewal: once, when the token ends within 3 h; parallel turns wait for the same one', async () => {
   const id = accounts.accountOrderOf('kim')[0];
   const before = store.readToken(id);

@@ -1,6 +1,5 @@
 // Website logins from 1Password: tiers, host matching (anti-phishing), approvals per task + site, bundling, sealed
 // tokens (ECIES with a fake phone key), the approval flow and that no secret reaches a log, a file or the agent.
-import './testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,7 +13,7 @@ const sl = await import('./sitelogins.ts');
 const sealed = await import('./sealed.ts');
 const op = await import('./onepass.ts');
 const flow = await import('./loginflow.ts');
-const { FILL_FN } = await import('./loginfill.ts');
+const { FILL_FN, sameSiteFrame } = await import('./loginfill.ts');
 const { _personOf, _openRequests, _phoneOnly } = await import('./routes/sitelogins.ts');
 
 // ---------- fakes ----------
@@ -268,11 +267,24 @@ test('the page function checks its own address again and fills only login fields
   assert.ok(!JSON.stringify(ok).includes('"p"'), 'the result never carries a value');
 });
 
-test('the page function fills a listed sign-in frame only as a child of the checked tab host (#1432)', () => {
-  assert.deepEqual(sl.frameHostsFor('appstoreconnect.apple.com'), ['idmsa.apple.com']);
-  assert.deepEqual(sl.frameHostsFor('AppStoreConnect.apple.com.'), ['idmsa.apple.com']);
-  assert.deepEqual(sl.frameHostsFor('evil.example'), []);
-  assert.deepEqual(sl.frameHostsFor('idmsa.apple.com'), []);
+test('a child frame on the same registrable domain as the tab may get the login, nothing else (#1432)', () => {
+  assert.equal(sameSiteFrame('https://idmsa.apple.com/appleauth/auth/signin', 'appstoreconnect.apple.com'), 'idmsa.apple.com', "Apple's widget in App Store Connect");
+  assert.equal(sameSiteFrame('https://IDMSA.apple.com./x', 'AppStoreConnect.apple.com.'), 'idmsa.apple.com');
+  assert.equal(sameSiteFrame('https://idmsa.apple.com/', 'developer.apple.com'), 'idmsa.apple.com');
+  assert.equal(sameSiteFrame('https://accounts.example.com/', 'example.com'), 'accounts.example.com');
+  assert.equal(sameSiteFrame('https://login.other-site.com/', 'app.example.com'), undefined, 'another registrable domain');
+  assert.equal(sameSiteFrame('https://idmsa.apple.com/', 'evil.example'), undefined);
+  assert.equal(sameSiteFrame('http://idmsa.apple.com/', 'appstoreconnect.apple.com'), undefined, 'the frame is not https');
+  assert.equal(sameSiteFrame('https://apple.com.evil.io/', 'appstoreconnect.apple.com'), undefined, 'a lookalike');
+  assert.equal(sameSiteFrame('https://bob.github.io/', 'alice.github.io'), undefined, 'two tenants of a public suffix are two sites');
+  assert.equal(sameSiteFrame('https://evil.s3.amazonaws.com/', 'console.amazonaws.com'), undefined, 'a tenant under a deeper public suffix');
+  assert.equal(sameSiteFrame('https://evil.vercel.app/', 'good.vercel.app'), undefined);
+  assert.equal(sameSiteFrame('https://github.io/', 'github.io'), undefined, 'a public suffix itself is no site');
+  assert.equal(sameSiteFrame('https://localhost/', 'localhost'), undefined);
+  assert.equal(sameSiteFrame('https://192.0.2.1/', '192.0.2.1'), undefined);
+  assert.equal(sameSiteFrame('about:blank', 'appstoreconnect.apple.com'), undefined);
+  assert.equal(sameSiteFrame(undefined, 'appstoreconnect.apple.com'), undefined);
+  assert.equal(sameSiteFrame('https://idmsa.apple.com/', undefined), undefined, 'no checked tab host: no frame');
   const mk = (type: string, name: string) => {
     const el: Record<string, unknown> = { type, name, id: name, placeholder: '', autocomplete: '', disabled: false, readOnly: false, maxLength: -1, form: null, labels: [] };
     el.getAttribute = () => null;
@@ -283,7 +295,7 @@ test('the page function fills a listed sign-in frame only as a child of the chec
     return el;
   };
   // `top`: the frame is the tab's page itself; else a child frame under these ancestor origins (nearest first).
-  const run = (opts: { top?: boolean; ancestors?: string[]; frameHosts?: string[]; hostname?: string }) => {
+  const run = (opts: { top?: boolean; ancestors?: string[]; frameHost?: string; hostname?: string; tabSite?: string }) => {
     const inputs = [mk('email', 'accountName'), mk('password', 'password')];
     for (const i of inputs) Object.defineProperty(i, 'value', { value: '', writable: true, configurable: true });
     const proto = {};
@@ -293,14 +305,14 @@ test('the page function fills a listed sign-in frame only as a child of the chec
     win.top = opts.top ? win : {};
     const fn = new Function('location', 'document', 'getComputedStyle', 'HTMLInputElement', 'Event', 'KeyboardEvent', 'window', `return (${FILL_FN})(arguments[7]);`);
     const r = fn({ hostname: opts.hostname ?? 'idmsa.apple.com', protocol: 'https:', ancestorOrigins: opts.ancestors ?? ['https://appstoreconnect.apple.com'] }, { querySelectorAll: () => inputs, querySelector: () => null }, () => ({ visibility: 'visible', display: 'block' }), { prototype: proto }, Ev, Ev, win,
-      { hosts: ['appstoreconnect.apple.com'], tabHost: 'appstoreconnect.apple.com', frameHosts: opts.frameHosts ?? ['idmsa.apple.com'], username: 'u', password: 'p', submit: false });
+      { hosts: ['appstoreconnect.apple.com'], tabHost: 'appstoreconnect.apple.com', frameHost: 'frameHost' in opts ? opts.frameHost : 'idmsa.apple.com', tabSite: 'tabSite' in opts ? opts.tabSite : 'apple.com', username: 'u', password: 'p', submit: false });
     return { r, typed: inputs.map((i) => i.value) };
   };
   const ok = run({});
   assert.equal(ok.r.ok, true, "Apple's sign-in widget in App Store Connect is filled");
   assert.deepEqual(ok.typed, ['u', 'p']);
-  const unlisted = run({ frameHosts: [] });
-  assert.equal(unlisted.r.error, 'host', 'without the fixed list the frame stays refused');
+  const unlisted = run({ frameHost: undefined });
+  assert.equal(unlisted.r.error, 'host', 'without the frame host the server allowed the frame stays refused');
   assert.equal(unlisted.r.frame, true);
   assert.equal(unlisted.r.fields.password, true, 'it says it has a password field');
   assert.deepEqual(unlisted.typed, ['', ''], 'nothing typed');
@@ -313,6 +325,11 @@ test('the page function fills a listed sign-in frame only as a child of the chec
   assert.equal(run({ top: true }).r.error, 'host', 'the widget opened as the tab itself is not the checked host');
   assert.equal(run({ top: true }).r.frame, undefined);
   assert.equal(run({ hostname: 'idmsa.apple.com.evil.io' }).r.error, 'host', 'a lookalike frame host');
+  assert.equal(run({ hostname: 'login.apple.com' }).r.error, 'host', 'the frame moved to another host since the server allowed it');
+  assert.equal(run({ ancestors: ['https://widgets.other-site.com', 'https://appstoreconnect.apple.com'] }).r.error, 'host', 'a frame of the site nested in a third-party frame');
+  assert.equal(run({ ancestors: ['http://www.apple.com', 'https://appstoreconnect.apple.com'] }).r.error, 'host', 'a frame in between that is not https');
+  assert.equal(run({ ancestors: ['https://www.apple.com', 'https://appstoreconnect.apple.com'] }).r.ok, true, 'frames in between on the same site');
+  assert.equal(run({ tabSite: undefined }).r.error, 'host', 'without the site the server computed: refused');
 });
 
 test('the page function sends the form only to https on the same site, else fills and leaves it', () => {

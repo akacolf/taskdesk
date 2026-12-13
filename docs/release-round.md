@@ -44,7 +44,7 @@ has room for one VM at a time next to one emulator.
    needs a commit that was a beta; the 3-day age rule is the owner's call.
 9. **Right after stable**: open the `changelog-vX.Y.Z` branch as a pull request with `queue:hotfix` and get it merged
    (no beta until then, and Apple refuses uploads of X.Y.Z once it approved X.Y.Z); set the holds back to `off`;
-   tell the team; check downloads (`desktop-stable` points at the build, the files answer), the apt/dnf job, a stable
+   tell the team; check downloads (the stable release `vX.Y.Z` carries the desktop files and the Chrome extension, `desktop` has the same files, they answer), the apt/dnf job, a stable
    server's update; comment on the release issue. Then the clean-up list (worktrees, probe branches, test servers, VMs)
    goes to the owner before anything is deleted.
 

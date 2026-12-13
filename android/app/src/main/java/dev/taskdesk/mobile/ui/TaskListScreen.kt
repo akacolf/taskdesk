@@ -20,7 +20,6 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
@@ -396,7 +395,7 @@ private fun ProjectHead(name: String, count: Int, folded: Boolean, onFold: () ->
 
 /** Transition banner: this phone reaches the server over Tailscale, which the next release drops; says to join the
  *  Taskdesk network (ServerInfo.tailscaleNotice). A line like the list's offline and error lines, above the task list
- *  and at the top of Settings › Server. Remove with the Tailscale code (TAS-298). */
+ *  and at the top of Settings › Updates and system. Remove with the Tailscale code (TAS-298). */
 @Composable
 internal fun TailscaleNote(text: String) {
     Text(text, color = LocalPalette.current.inkMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -429,7 +428,7 @@ private fun SwipeRow(
         // A teammate's task: no swipes, only Pin in the long-press menu.
         if (pin == null && seen == null) { content(null); return }
         Box {
-            content { haptic.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }
+            content { dev.taskdesk.mobile.Haptics.longPress(haptic); menu = true }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) { pinItem() }
         }
         return
@@ -462,7 +461,7 @@ private fun SwipeRow(
                     if (a != null) Text(rowActionLabel(a.second), color = if (strong) p.onInk else p.ink, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
                 }
             },
-        ) { Box(Modifier.background(p.bg)) { content { haptic.performHapticFeedback(HapticFeedbackType.LongPress); menu = true } } }
+        ) { Box(Modifier.background(p.bg)) { content { dev.taskdesk.mobile.Haptics.longPress(haptic); menu = true } } }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             pinItem()
             actions.leading?.let { (name, _) ->

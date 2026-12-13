@@ -2,6 +2,7 @@
 // above the reply box. Which ones, given the task's events. Pure, tested in dock.test.ts.
 import type { ChatEvent, NextStep } from './api.ts';
 import { isPagedAnswer } from './multiask.ts';
+import { openStackOf, type StackEv } from './stack.ts';
 import { proposalShown } from './takeover.ts';
 
 type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>;
@@ -16,6 +17,8 @@ export type Dock = {
   proposal: AskEv | null;
   /** The open done card, shown only when nothing else is open. */
   done: DoneEv | null;
+  /** A decision stack with cards that wait (stack.ts), shown when no question is open: before a proposal or a done card. */
+  stack?: StackEv | null;
 };
 
 /** An ask card that waits for the person: not answered, not closed, not still with the orchestrator, not rewound. */
@@ -63,6 +66,8 @@ export function dockOf(events: ChatEvent[], live: boolean, me: string | null = n
   const open = events.filter((e): e is AskEv => isOpenAsk(e) && !byMsg.has(e.id) && proposalShown(e.proposal, me));
   const asks = open.filter((a) => !a.proposal);
   if (asks.length) return { asks: asks.slice(-1), proposal: null, done: null };
+  const stack = openStackOf(events);
+  if (stack) return { asks: [], proposal: null, done: null, stack };
   const proposal = open.findLast((a) => !!a.proposal) ?? null;
   if (proposal) return { asks: [], proposal, done: null };
   return { asks: [], proposal: null, done: openDoneOf(events) };
@@ -75,7 +80,7 @@ export function dockOf(events: ChatEvent[], live: boolean, me: string | null = n
  *  still with the orchestrator, which come back as cards). Same rule on the iPhone and Android (`replyArchive`). */
 export function replyArchiveOf(events: ChatEvent[], dock: Dock, task: { busy?: boolean; status: string; pending?: string | null }, unanswered: number): string | null {
   if (task.busy || task.status !== 'input') return null;
-  if (unanswered || openCardOf(dock)) return null;
+  if (unanswered || openCardOf(dock) || dock.stack) return null;
   const last = events.findLast((e) => !e.hidden && (e.kind === 'user' || e.kind === 'ask' || e.kind === 'done' || e.kind === 'assistant'));
   return last?.kind === 'assistant' ? last.id : null;
 }
@@ -103,7 +108,8 @@ export const letGoOfBox = (before: AskEv | DoneEv | null, now: AskEv | DoneEv | 
 export function sentAfterCard(events: ChatEvent[], cardId: string): number {
   const at = events.findIndex((e) => e.id === cardId);
   if (at < 0) return 0;
-  return events.slice(at + 1).filter((e) => e.kind === 'user' && !e.hidden && (e.by === 'person' || e.by === 'coordinator') && e.voice?.state !== 'empty').length;
+  // A question on a card (`cardQ`, CardQA.tsx) shows inside the card with its answer: it folds nothing.
+  return events.slice(at + 1).filter((e) => e.kind === 'user' && !e.hidden && (e.by === 'person' || e.by === 'coordinator') && e.voice?.state !== 'empty' && !e.cardQ).length;
 }
 
 /** The folds of the open card on this device: `fold` a card folded at once by a click (an Explain, before the service

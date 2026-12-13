@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { setAside } from './setaside.ts';
 import { type GrantPayload, type GuardScope, ALL_TASKS, GUARD_SCOPES, isPairCommit, isPairNonce, pairCode, pairCommit, publicKeyOf, readGrant, readRevoke, readUnpairOf, scopeOf } from './macguardsig.ts';
 
 const FILE = process.env.TASKDESK_MAC_GUARD_FILE || path.join(os.homedir(), '.taskdesk', 'mac-guard.json');
@@ -36,21 +37,32 @@ type Saved = {
   window?: number;
 };
 
+/** The guard's file, read on every call. A missing one is a first start (the guard off); one that does not read is kept
+ *  aside (setaside.ts) and the new one starts with the guard ON and no phone: it goes off only with Touch ID here or
+ *  the paired phone's signed unpair, never by a broken file. */
 function load(): Saved {
+  let broken = false;
   try {
-    const v = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
-    if (typeof v.mac === 'string' && v.mac.length >= 16) return v;
-  } catch {
-    // made below
+    const v = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved | null;
+    if (typeof v?.mac === 'string' && v.mac.length >= 16) return v;
+    throw new Error('no Mac id in it');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+      setAside(FILE, e);
+      broken = true;
+    }
   }
-  const v: Saved = { mac: randomBytes(12).toString('hex') };
+  const v: Saved = { mac: randomBytes(12).toString('hex'), ...(broken ? { on: true } : {}) };
   save(v);
   return v;
 }
+/** Through a temp file and a rename, so a stop in the middle of a save leaves the old file, not a cut-off one. */
 function save(v: Saved) {
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify(v, null, 1), { mode: 0o600 });
-  fs.chmodSync(FILE, 0o600);
+  const tmp = `${FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(v, null, 1), { mode: 0o600 });
+  fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, FILE);
 }
 
 export const guardFile = () => FILE;

@@ -151,19 +151,24 @@ test('creditFallbacks only offers credit-based providers once all resetting prov
 
 test('fallbacks on another place skip server-only and local providers (#1551)', () => {
   const now = 1_000_000;
+  // The engine's caps as the server sends them (server/engines.ts): only `elsewhere` matters here.
+  const caps = (label: string, elsewhere: boolean) => ({ label, rewind: true, forkSession: true, compact: true, liveMessages: false, incognito: false, elsewhere, ssh: elsewhere, sharedServer: true, contextSize: true });
+  const claudeCode = caps('Claude Code', true);
   const providers = [
-    { id: 'claude', kind: 'claude' as const, name: 'Claude', ready: true, status: 'Claude account' },
-    { id: 'codex-plan', kind: 'codex' as const, name: 'Codex Plan', ready: true, status: 'Logged in using ChatGPT' },
-    { id: 'antigravity', kind: 'antigravity' as const, name: 'Google Antigravity', ready: true, status: 'Signed in' },
-    { id: 'ollama', kind: 'ollama' as const, name: 'Ollama', ready: true, status: 'Running' },
-    { id: 'local-custom', kind: 'anthropic' as const, name: 'Local Proxy', ready: true, status: 'http://127.0.0.1:4000', baseUrl: 'http://127.0.0.1:4000' },
-    { id: 'remote-custom', kind: 'anthropic' as const, name: 'Remote Proxy', ready: true, status: 'https://api.example.com', baseUrl: 'https://api.example.com' },
-    { id: 'openrouter', kind: 'openrouter' as const, name: 'OpenRouter', ready: true, status: 'Key works · $49.76 left' },
-    { id: 'loop-or', kind: 'openrouter' as const, name: 'Loop OR', ready: true, status: 'Key works · $10.00 left', caps: { label: 'Loop', rewind: false, forkSession: false, compact: false, liveMessages: false, incognito: false, elsewhere: false, ssh: false, sharedServer: true, contextSize: true } },
+    { id: 'claude', kind: 'claude' as const, name: 'Claude', ready: true, status: 'Claude account', caps: claudeCode },
+    { id: 'codex-plan', kind: 'codex' as const, name: 'Codex Plan', ready: true, status: 'Logged in using ChatGPT', caps: caps('OpenAI Codex', false) },
+    { id: 'antigravity', kind: 'antigravity' as const, name: 'Google Antigravity', ready: true, status: 'Signed in', caps: caps('Google Antigravity', true) },
+    { id: 'ollama', kind: 'ollama' as const, name: 'Ollama', ready: true, status: 'Running', baseUrl: 'http://127.0.0.1:11434', caps: claudeCode },
+    { id: 'local-custom', kind: 'anthropic' as const, name: 'Local Proxy', ready: true, status: 'http://127.0.0.1:4000', baseUrl: 'http://127.0.0.1:4000', caps: claudeCode },
+    { id: 'remote-custom', kind: 'anthropic' as const, name: 'Remote Proxy', ready: true, status: 'https://api.example.com', baseUrl: 'https://api.example.com', caps: claudeCode },
+    { id: 'openrouter', kind: 'openrouter' as const, name: 'OpenRouter', ready: true, status: 'Key works · $49.76 left', caps: claudeCode },
+    { id: 'loop-or', kind: 'openrouter' as const, name: 'Loop OR', ready: true, status: 'Key works · $10.00 left', caps: caps('Loop', false) },
+    { id: 'no-caps', kind: 'openrouter' as const, name: 'No caps', ready: true, status: 'Key works · $5.00 left' },
   ];
 
   assert.deepEqual(freeFallbacks(providers, undefined, now, true).map((p) => p.id), ['antigravity']);
   // Antigravity runs on the person's computer too, so it is the free offer there; without it, the credit ones.
   const credit = providers.filter((p) => p.id !== 'antigravity');
-  assert.deepEqual(creditFallbacks(credit, undefined, now, true).map((p) => p.id), ['openrouter', 'remote-custom']);
+  assert.deepEqual(creditFallbacks(credit, undefined, now, true).map((p) => p.id), ['openrouter', 'remote-custom'], 'without caps a provider is not offered elsewhere');
 });
+

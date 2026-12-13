@@ -125,8 +125,24 @@ test('TSX: a <Select> inside a <label> is a finding; next to its text it is not'
     '  <Select value={v} options={o} onChange={set} ariaLabel="Day" />',
     '</div>',
     '<label>Name</label> <Select value={v} options={o} onChange={set} ariaLabel="Name" />',
+    '<Select value={v} options={o} onChange={set} ariaLabel="Name" /> <label>Name</label>',
+    '<label>Day <Select value={v} options={o} onChange={set} ariaLabel="Day" /></label>',
+    '<label>A</label> <label>B <Select value={v} options={o} onChange={set} ariaLabel="B" /></label>',
+    '<label>',
+    '  <span>Day</span>',
+    '</label> <Select value={v} options={o} onChange={set} ariaLabel="Day" />',
+    '<label',
+    '  className="row"',
+    '>',
+    '  <Select',
+    '    value={v}',
+    '  />',
+    '</label>',
   ].join('\n')
-  assert.deepEqual(rules('web/x.tsx', tsx), ['select-in-label'])
+  assert.deepEqual(
+    lintText('web/x.tsx', tsx).map(x => `${x.rule}:${x.line}`),
+    ['select-in-label:3', 'select-in-label:11', 'select-in-label:12', 'select-in-label:19'],
+  )
 })
 
 test('CSS: a hover face on a toggle must leave the pressed one out', () => {

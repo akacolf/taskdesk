@@ -490,9 +490,9 @@ export function reviewOutcome(status, body = '') {
 export function betaDownloadNotes(repo, site = 'https://taskdesk.dev') {
   return [
     '**Downloads**',
-    `- Beta (this build): desktop app ${site}/download.html?channel=beta (files: https://github.com/${repo}/releases/tag/desktop-beta); iPhone: https://testflight.apple.com/join/5MjGPRa6 (TestFlight); Android: https://play.google.com/apps/testing/dev.taskdesk.mobile (open testing).`,
+    `- Beta (this build): desktop app ${site}/download.html?channel=beta (the files are attached to this release, with the Chrome extension); iPhone: https://testflight.apple.com/join/5MjGPRa6 (TestFlight); Android: https://play.google.com/apps/testing/dev.taskdesk.mobile (open testing).`,
     `- Stable: ${site}/download.html; iPhone: the App Store; Android: Google Play.`,
-    '- Edge (every merge): no download; switch an install in Settings › Care › Channel.',
+    '- Edge (every merge): no download; switch an install in Settings › Maintenance › Channel.',
   ].join('\n')
 }
 

@@ -108,7 +108,7 @@ export function sayFor(p: Practice): { say: string; why: string } {
   const t = current(p);
   if (!t) return { say: 'Nothing needs you.', why: '' };
   // i18n-ignore (English keys, translated where they show)
-  if (p.mode === 'remind') return { say: 'Bring it back tomorrow morning.', why: 'Type a time like “tom”, “fri 3pm” or “2 days”, then ↵. The task waits in Later and comes back by itself.' };
+  if (p.mode === 'remind') return { say: 'Bring it back tomorrow morning.', why: 'Type a time like “tom”, “eve” or “week”, then ↵. The task waits in Later and comes back by itself.' };
   // i18n-ignore (English keys, translated where they show)
   if (p.mode === 'reply') return { say: 'Write the price, then send it.', why: 'While the reply box is open, letters are text. ↵ sends, esc closes the box.' };
   switch (t.need) {

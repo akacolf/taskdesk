@@ -189,6 +189,7 @@ test('hotfix from release/X.Y: beta ignores newer-minor master betas and pre-sta
     [`${R}/compare/${sha('a')}...${sha('h')}?per_page=100`]: [{ sha: sha('h'), subject: 'Hotfix 0.4.1' }],
     [`${R}/releases/tags/v0.4.0`]: { body: 'iPhone build: 2150. Android: 0.4.0 (250).' },
     [`${R}/releases/tags/desktop-v0.4.211`]: { published_at: hoursAgo(3), assets: [{ name: 'Taskdesk-arm64.dmg' }] },
+    [`${R}/git/ref/tags/desktop-v0.4.211`]: { object: { type: 'commit', sha: 'x' } }, // a build from before: its release has the files
     [`${R}/contents/package.json?ref=${sha('h')}`]: pkg('0.4.1'),
     [`${R}/contents/ios/project.yml?ref=${sha('h')}`]: yml('0.4.1'),
     [`${R}/contents/CHANGELOG.md?ref=${sha('h')}`]: file('# Changelog\n\n## Unreleased\n\n## 0.4.1 (2026-12-10)\n\n- Fix stable crash.\n'),
@@ -261,7 +262,9 @@ test('a master beta after a hotfix beta: the hotfix beta (release/0.4, not on ma
     [`${R}/compare/${sha('a')}...${sha('m')}?per_page=1`]: [{ status: 'ahead' }],
     [`${R}/compare/${sha('a')}...${sha('m')}?per_page=100`]: [{ sha: sha('m'), subject: 'M' }],
     [`${R}/releases/tags/v0.4.0`]: { body: 'iPhone build: 2150. Android: 0.4.0 (250).' },
-    [`${R}/releases/tags/desktop-v0.5.300`]: { published_at: hoursAgo(1), assets: [{ name: 'Taskdesk-arm64.dmg' }] },
+    // A build tag of desktop-release.yml (no release): its message says the macOS files are there.
+    [`${R}/git/ref/tags/desktop-v0.5.300`]: { object: { type: 'tag', sha: 'tagobj300' } },
+    [`${R}/git/tags/tagobj300`]: { message: 'Taskdesk desktop 0.5.0 (build 300)\n\nCommit: x\nRun: 300\nFingerprint: f\nmacOS: yes\n', object: { sha: 'x' } },
     [`${R}/contents/package.json?ref=${sha('m')}`]: pkg('0.5.0'),
   }
   writeFileSync(fixture, JSON.stringify(fx))

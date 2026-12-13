@@ -12,6 +12,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spellLetters } from './letters.mjs'
 
 export const INDEX = 'MEMORY.md'
 export const TYPES = ['user', 'feedback', 'project', 'reference']
@@ -34,8 +35,7 @@ export const storeDir = (home = os.homedir(), env = process.env) => expand(env.T
 
 /** A note's name from free text: lower-case kebab, at most 60 characters. */
 export const slugOf = (s) =>
-  String(s ?? '')
-    .replace(/ß/g, 'ss')
+  spellLetters(String(s ?? ''))
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
@@ -312,7 +312,7 @@ export class Store {
     const f = `${name}.md`
     if (input.title || !lines.has(f)) {
       // A hashed name says little: the index line keeps the words it came from.
-      const line = indexLine({ ...meta, file: f, title: input.title || (name === slugOf(from) ? undefined : oneLine(from).slice(0, 80)) })
+      const line = indexLine({ ...meta, file: f, title: input.title || (name === slugOf(from) ? undefined : [...oneLine(from)].slice(0, 80).join('')) })
       const idx = this.indexText()
       const next = lines.has(f) ? idx.replace(lines.get(f), () => line) : `${idx.replace(/\n*$/, idx ? '\n' : '')}${line}\n`
       writeAtomic(path.join(this.dir, INDEX), next)
@@ -495,7 +495,7 @@ const excerpt = (body, q) => {
 
 export const indexLine = (n) => {
   const title = oneLine(n.title || titleOf(n.name))
-  return `- [${title}](${n.file ?? `${n.name}.md`}) — ${oneLine(n.description).slice(0, 150)}`
+  return `- [${title}](${n.file ?? `${n.name}.md`}) — ${[...oneLine(n.description)].slice(0, 150).join('')}`
 }
 const titleOf = (name) => {
   const t = String(name).replace(/[-_]+/g, ' ').trim()

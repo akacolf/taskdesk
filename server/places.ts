@@ -11,6 +11,7 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import { DATA_DIR } from './store.ts';
+import { setAside } from './setaside.ts';
 import { slug as folderSlug } from './folderpick.ts';
 import { placeGhToken } from './accounts.ts';
 import { hubName, isServer } from './mode.ts';
@@ -60,47 +61,23 @@ function placesFile() {
   return person ? path.join(personDir(person), 'places.json') : path.join(DATA_DIR, 'places.json');
 }
 
-export class PlacesStoreError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = 'PlacesStoreError';
-  }
-}
-
-function readFileStrict(file: string): Place[] {
-  let places: unknown;
+function readFile(file = placesFile()): Place[] {
   try {
-    places = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const v = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    if (!Array.isArray(v)) throw new Error('not a list');
+    return v.filter((p): p is Place => !!p && typeof p.id === 'string' && typeof p.ssh === 'string' && p.id !== 'mac');
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw new PlacesStoreError('Could not read places.json.', { cause: e });
-  }
-  if (!Array.isArray(places)) throw new PlacesStoreError('Expected an array in places.json.');
-  return places.filter((p): p is Place => !!p && typeof p.id === 'string' && typeof p.ssh === 'string' && p.id !== 'mac');
-}
-
-function readFile(): Place[] {
-  try {
-    return readFileStrict(placesFile());
-  } catch {
+    // Only a missing file is empty; a file that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(file, e);
     return [];
   }
 }
 
 function writeFile(file: string, places: Place[]) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${randomUUID()}.tmp`;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(tmp, JSON.stringify(places, null, 2));
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      // Preserve the original write error if cleanup also fails.
-    }
-    throw new PlacesStoreError('Could not write places.json.', { cause: e });
-  }
+  fs.writeFileSync(tmp, JSON.stringify(places, null, 2));
+  fs.renameSync(tmp, file);
 }
 
 /** The person's Mac as a place (macplace.ts registers it; server mode only). Without a paired Mac: none. */
@@ -140,7 +117,7 @@ export function savePlace(input: { id?: string; name: string; ssh: string; home?
   const ssh = input.ssh.trim();
   if (!name || !ssh || /\s/.test(ssh) || ssh.startsWith('-')) throw new Error('A place needs a name and an SSH host (an alias from ~/.ssh/config or user@host).');
   const file = placesFile();
-  const list = readFileStrict(file);
+  const list = readFile(file);
   const id = input.id && input.id !== 'mac' && input.id !== 'my-mac' ? input.id : slug(name);
   if (!input.id && (id === 'mac' || id === 'my-mac' || list.some((x) => x.id === id))) throw new Error(`A place with the name "${name}" is already there. Pick another name.`);
   const p: Place = { id, name, ssh, ...(input.home?.trim() ? { home: input.home.trim() } : {}), ...(input.claude?.trim() ? { claude: input.claude.trim() } : {}) };
@@ -153,7 +130,7 @@ export function savePlace(input: { id?: string; name: string; ssh: string; home?
 
 export function removePlace(id: string) {
   const file = placesFile();
-  const list = readFileStrict(file);
+  const list = readFile(file);
   const next = list.filter((p) => p.id !== id);
   if (next.length !== list.length) writeFile(file, next);
   statusCache.delete(id);

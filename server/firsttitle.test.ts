@@ -8,6 +8,11 @@ test('promptTitle: first line, cut at 80, New task when empty', () => {
   assert.equal(promptTitle('   \n  '), 'New task');
 });
 
+test('promptTitle: the cut at 80 never splits an emoji (a lone surrogate failed the phones\' task list)', () => {
+  assert.equal(promptTitle(`${'a'.repeat(76)}😀 and more`), `${'a'.repeat(76)}…`);
+  assert.equal(promptTitle(`${'a'.repeat(75)}😀${'b'.repeat(10)}`), `${'a'.repeat(75)}😀…`);
+});
+
 test('promptTitle: strips [image #n] chips and attached-files blocks', () => {
   assert.equal(promptTitle('[image #1] [image #2] Zwei Bugs in Taskdesk'), 'Zwei Bugs in Taskdesk');
   assert.equal(promptTitle('[image #1] [image #2]Please make medium default'), 'Please make medium default');

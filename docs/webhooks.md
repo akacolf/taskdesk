@@ -8,7 +8,7 @@ Incoming webhooks are **off by default**: no tokens exist until you create one i
 
 - **Full agent rights:** a webhook starts a task that runs with your full agent rights — it is as powerful as you are. Treat every webhook URL like a password and revoke it immediately if it leaks.
 - **Untrusted payloads:** payloads from public or external sources (issue titles, alert text, form submissions) can carry instructions aimed at the agent. Taskdesk frames incoming text as untrusted external input and attaches a task note naming the webhook, so the agent knows where the text came from, but only wire up sources you are comfortable letting trigger work.
-- **Replying to existing tasks is off by default:** each webhook has a **May reply to existing tasks** switch (`allowReply`), off by default, so a webhook cannot inject messages into unrelated active sessions unless you turn it on for that webhook.
+- **Replying to existing tasks is off by default:** each webhook has a **May reply to existing tasks** switch (`allowReply`), off by default, so a webhook cannot inject messages into unrelated active sessions unless you turn it on for that webhook. With it on, a delivery that names a link one of your open tasks produced goes into that task (below). Replies go in as Taskdesk, never as you, so they cannot answer a card.
 - **Secret handling:** tokens (`tdwh_…`, 256 bits of entropy) are shown once on creation, stored only as SHA-256 hashes in `<DATA_DIR>/webhooks.json` (mode `0600`), and verified in constant time. Only the person can create, change, or revoke webhooks — agents cannot.
 
 ## Create a webhook
@@ -19,7 +19,7 @@ Incoming webhooks are **off by default**: no tokens exist until you create one i
 
 ## Call a webhook
 
-Start a new task with JSON (`text` is required; `title`, `cwd`, and `source` are optional):
+Start a new task with JSON (`text` is required; `title`, `cwd`, and `source` are optional; `cwd` is ignored when the webhook has a default folder):
 
 ```bash
 curl -X POST 'https://your-host.example/webhook/tdwh_...' \
@@ -51,11 +51,20 @@ curl -X POST 'https://your-host.example/webhook/tdwh_...' \
   -d '{"taskId": "task-id-here", "text": "Follow-up logs from retry #2"}'
 ```
 
+### Deliveries about a task's own work go to that task
+
+With **May reply to existing tasks** on, a delivery without `taskId` that names a link one of your open tasks produced goes into that task as a message instead of starting a new one. "Produced" means the task's agent printed the link: in a command's output (`gh pr create`, a deploy), its own text or its done card. So a review or a comment on the pull request a task opened, or an alert about the deploy it made, reaches the agent that knows the change.
+
+- Taskdesk reads the `https://` links of the delivery's text (at most 50) and compares them exactly, without `#fragment` and letter case: `/pull/12` never matches `/pull/123`. A link that another link of the delivery extends (the repository of a pull request) does not count. Neither does who sent it: a GitHub delivery's text has no account page (below).
+- Several tasks produced it: the most specific link first, then your newest open task. A side chat counts for its main task. Only your own tasks; archived and incognito tasks never.
+- The message goes in as Taskdesk, not as you, framed as untrusted input like any webhook text, with the link it matched. It answers no card you have open.
+- No task produced any of the links: a new task starts as before. A webhook without **May reply to existing tasks** works as before.
+
 ## From GitHub, Sentry or Linear
 
 These services post their own JSON, without a `text` field. Paste the webhook URL into their webhook settings as it is; Taskdesk tells them apart by their event header (`X-GitHub-Event`, `Sentry-Hook-Resource`, `Linear-Event`):
 
-- The task's title says what happened, for example `GitHub workflow_run completed: CI` or `Sentry issue created: TypeError …`. The text is the delivery's JSON (GitHub's API links left out, cut to 32,000 characters), framed as untrusted input like any other webhook text.
+- The task's title says what happened, for example `GitHub workflow_run completed: CI` or `Sentry issue created: TypeError …`. The text is the delivery's JSON (GitHub's API links and account pages left out, cut to 32,000 characters), framed as untrusted input like any other webhook text.
 - GitHub: either content type works (`application/json`, or the default `application/x-www-form-urlencoded`). GitHub's `ping`, sent when you add the hook, gets `200 OK` and starts no task.
 - A redelivery (a timeout, a `5xx`, or **Redeliver** in GitHub) within 15 minutes gets the first answer again, with `Idempotent-Replay: true`, instead of starting a second task. Taskdesk matches it by the delivery's id (`X-GitHub-Delivery`, Sentry's `Request-ID`, `Linear-Delivery`). Any other caller can do the same with an `Idempotency-Key` header.
 - Pick only the events you want a task for: every delivery starts a task, and the 10-per-minute limit below still holds. Deliveries over 64 KiB (a push with many commits, for example) are refused with `413`.

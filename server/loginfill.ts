@@ -6,16 +6,21 @@
 // input/change events (React, Vue and plain forms all see them) and, if asked, submits the form. It returns only
 // which kinds of fields it filled, never a value. No Runtime.enable on the page (bot checks see it).
 import { randomBytes } from 'node:crypto';
+import { getDomain } from 'tldts';
 import type { CdpCaller } from './cdpmux.ts';
+import { hostMatch, idpOf } from './sitelogins.ts';
 
 export type FillValues = { username?: string; password?: string; otp?: string };
 /** `tabHost`: the exact host the server checked (`fillAllowed`); the page then fills only on that host. Without it the
  *  page uses the item's hosts (the same host or a subdomain of one). */
 /** `sites`: the registrable domains the form may send to besides `tabHost` and `hosts` (sitelogins.ts `siteOf`, made
  *  on the server: the page has no Public Suffix List). */
-/** `frameHosts`: exact hosts of a sign-in widget the site at `tabHost` embeds in a frame (sitelogins.ts `frameHostsFor`,
- *  a fixed list); such a frame fills only as a child frame of a top page on `tabHost`. */
-export type FillRequest = FillValues & { hosts: string[]; tabHost?: string; sites?: string[]; frameHosts?: string[]; submit: boolean };
+/** `frameHost`: set by `fillTarget` per frame from the frame tree, never by a caller: the frame's exact host when it
+ *  may get the login (`sameSiteFrame`: https and the same registrable domain as `tabHost`, and a host of the item,
+ *  `hostMatch`); the page uses it only in a child frame under an https top page on `tabHost`. */
+/** `tabSite`: set by `fillTarget` too: the registrable domain of `tabHost` (the page has no Public Suffix List); every
+ *  frame between the child frame and the top page must be https on it. */
+export type FillRequest = FillValues & { hosts: string[]; tabHost?: string; sites?: string[]; frameHost?: string; tabSite?: string; submit: boolean };
 /** `notSent`: the fields were filled but the form was not sent, because it sends to this address (another site, or
  *  not https). `frame`: the answer of a child frame. `blocked`: no frame filled, and a frame of this host has login
  *  fields but may not get this item (fillTab). */
@@ -35,14 +40,21 @@ export const FILL_FN = `function (req) {
   // A child frame (not the tab's page itself). No window (the tests' fake page): the top frame.
   let child = false;
   try { child = typeof window !== 'undefined' && window.top !== window; } catch (e) { child = true; }
-  // A sign-in widget the site embeds from another host (idmsa.apple.com on appstoreconnect.apple.com): only a child
-  // frame on one of the server's exact frameHosts, and only while the tab's top page is still https on tabHost.
+  // A sign-in widget the site embeds from another host of its own site (idmsa.apple.com on appstoreconnect.apple.com):
+  // only a child frame on the exact frameHost the server allowed for this frame (sameSiteFrame), and only while the
+  // tab's top page is still https on tabHost.
   // The top origin's scheme and host, like the server's check (fillAllowed): an origin carries a port only when it is
   // not 443.
   const anc = location.ancestorOrigins ? [...location.ancestorOrigins] : [];
   let topOk = false;
   try { const t = new URL(anc[anc.length - 1]); topOk = t.protocol === 'https:' && t.hostname.toLowerCase().replace(/\\.$/, '') === tabRaw; } catch (e) { topOk = false; }
-  const frameOk = child && !!tabRaw && (req.frameHosts || []).some((h) => String(h || '').toLowerCase() === raw) && topOk;
+  // Every frame between this one and the top too (like card_fill): https on the tab's registrable domain, which the
+  // server computed (tabSite), so the tab's own widget nested in a third-party frame gets nothing.
+  const site = String(req.tabSite || '').toLowerCase();
+  const allOnSite = !!site && anc.length > 0 && anc.every((a) => {
+    try { const u = new URL(a); const h = u.hostname.toLowerCase().replace(/\\.$/, ''); return u.protocol === 'https:' && (h === site || h.endsWith('.' + site)); } catch (e) { return false; }
+  });
+  const frameOk = child && !!tabRaw && !!req.frameHost && String(req.frameHost).toLowerCase() === raw && topOk && allOnSite;
   const okHost = !local && (frameOk || (tabRaw ? raw === tabRaw : itemHost(raw)));
   const okProto = location.protocol === 'https:';
   const out = { ok: false, host, filled: [], fields: { username: false, password: false, otp: false }, submitted: false };
@@ -113,21 +125,46 @@ export const FILL_FN = `function (req) {
   return out;
 }`;
 
-type FrameTree = { frame: { id: string }; childFrames?: FrameTree[] };
+type FrameTree = { frame: { id: string; url?: string }; childFrames?: FrameTree[] };
 
 /** The host of a child frame that has login fields but was refused for this item, else undefined. */
 const blockedHost = (r: FillResult | null): string | undefined =>
   r && r.error === 'host' && r.frame && (r.fields.username || r.fields.password || r.fields.otp) ? r.host : undefined;
 const NONE: FillResult = { ok: false, host: '', filled: [], fields: { username: false, password: false, otp: false }, submitted: false, error: 'nofields' };
 
+/** The registrable domain by the Public Suffix List, private suffixes included (vercel.app, github.io, pages.dev,
+ *  s3.amazonaws.com are suffixes, so each tenant is its own site); null when there is none (a suffix itself,
+ *  localhost, an IP address). */
+export function registrable(host: string): string | null {
+  return getDomain(host.toLowerCase().replace(/\.$/, ''), { allowPrivateDomains: true }) || null;
+}
+
+/** A child frame of a tab on `tabHost` may get the login when it is on https and on the same registrable domain as
+ *  `tabHost` (Apple's idmsa.apple.com sign-in widget in appstoreconnect.apple.com: both apple.com). Never across a
+ *  public suffix (alice.github.io and bob.github.io are two sites), never a lookalike (apple.com.evil.io). Returns the
+ *  frame's exact host, which the page checks again (FILL_FN), else undefined. Pure, tested. */
+export function sameSiteFrame(frameUrl: string | undefined, tabHost: string | undefined): string | undefined {
+  if (!frameUrl || !tabHost) return undefined;
+  let u: URL;
+  try {
+    u = new URL(frameUrl);
+  } catch {
+    return undefined;
+  }
+  if (u.protocol !== 'https:') return undefined;
+  const host = u.hostname.toLowerCase().replace(/\.$/, '');
+  const site = registrable(host);
+  return site && site === registrable(tabHost) ? host : undefined;
+}
+
 /** The frames of the tab, main frame first, then its child frames breadth-first (a code field in a dialog's iframe,
  *  e.g. TK's smsTAN). Each frame checks its own address in FILL_FN, so a frame of another site fills nothing. */
-export function framesOf(tree: FrameTree): string[] {
-  const out: string[] = [];
+export function framesOf(tree: FrameTree): { id: string; url?: string }[] {
+  const out: { id: string; url?: string }[] = [];
   const queue = [tree];
   while (queue.length && out.length < 20) {
     const t = queue.shift()!;
-    out.push(t.frame.id);
+    out.push({ id: t.frame.id, url: t.frame.url });
     queue.push(...(t.childFrames ?? []));
   }
   return out;
@@ -160,13 +197,22 @@ async function fillTarget(cdp: CdpCaller, targetId: string, req: FillRequest): P
     const tree = await cdp.call<{ frameTree: FrameTree }>('Page.getFrameTree', {}, sessionId);
     let first: FillResult | null = null;
     let blocked: string | undefined;
-    for (const frameId of framesOf(tree.frameTree)) {
+    for (const { id: frameId, url } of framesOf(tree.frameTree)) {
+      // Set here for each frame, so a caller's own value never counts. A frame of the tab's site gets the login only when
+      // its host also fits the item (the rule a top page passes): on a provider's sign-in tab (appleid.apple.com with an
+      // icloud.com login) another apple.com frame gets nothing, but the provider's own sign-in frame (idmsa.apple.com,
+      // a fixed host of the same provider, idpOf) gets it as the top page would.
+      const same = sameSiteFrame(url, req.tabHost);
+      const idp = same && req.tabHost ? idpOf(req.tabHost) : null;
+      const fits = !!same && (req.hosts.some((h) => hostMatch(h, same) > 0) || (!!idp && idpOf(same) === idp));
+      const frameHost = fits ? same : undefined;
+      const frameReq: FillRequest = { ...req, frameHost, tabSite: req.tabHost ? (registrable(req.tabHost) ?? undefined) : undefined };
       let r: FillResult;
       try {
         const { executionContextId } = await cdp.call<{ executionContextId: number }>('Page.createIsolatedWorld', { frameId, worldName: `w${randomBytes(6).toString('hex')}`, grantUniveralAccess: false }, sessionId);
         const out = await cdp.call<{ result: { value?: FillResult }; exceptionDetails?: unknown }>(
           'Runtime.callFunctionOn',
-          { functionDeclaration: FILL_FN, executionContextId, arguments: [{ value: req }], returnByValue: true, userGesture: true },
+          { functionDeclaration: FILL_FN, executionContextId, arguments: [{ value: frameReq }], returnByValue: true, userGesture: true },
           sessionId,
         );
         // Never pass on exception details: they could quote the argument.

@@ -103,6 +103,11 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
     setItems((list) => [...list, { key, name: pick.selector, size: 0, pick, pickOnly: true }]);
   }, []);
 
+  /** A comment typed later on a picked element that has no picture (a chip only): it travels with the element. */
+  const commentPick = useCallback((pick: Picked, comment: string) => {
+    setItems((list) => list.map((it) => (it.pick === pick ? { ...it, pick: { ...pick, comment } } : it)));
+  }, []);
+
   const remove = (key: string) => {
     setOpen(null);
     const images = items.filter((x) => x.preview);
@@ -294,7 +299,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
   const previews = images.map((it) => it.preview!);
   // Per image number: the short name of the element it shows, when it is a pick (RefChips draws it as an element).
   const pickNames = images.map((it) => (it.pick ? (it.pick.area ? tr("area") : pickName(it.pick.selector, 12)) : undefined));
-  return { add, addPick, restore, items, ready, uploading, compose, settled, clear, removeImages, dropProps, onPaste, pick, picker, chips, overlay, previews, pickNames };
+  return { add, addPick, commentPick, restore, items, ready, uploading, compose, settled, clear, removeImages, dropProps, onPaste, pick, picker, chips, overlay, previews, pickNames };
 }
 
 /**
@@ -436,7 +441,7 @@ export function RefChips({ target, text, images, picks = [], onMove }: { target:
           <mark key={i} data-at={at} data-len={label.length}>
             <span className="ref-label">{label}</span>
             {picks[p.n - 1] ? (
-              <span className="ref-chip pick">
+              <span className="ref-chip ref-chip-pick">
                 <I.pick />
                 {picks[p.n - 1]}
               </span>

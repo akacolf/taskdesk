@@ -5,16 +5,10 @@ import { type By, activity } from './activity.ts';
 import { nameJobs } from './runner.ts';
 import { nextCron, personZone, timeLabel, zoneOrNull } from './cronzone.ts';
 import { GATE_MIN_GAP, minGap } from './schedgate.ts';
-import { getTask, updateTask, type WorkflowJob } from './store.ts';
+import { getTask, updateTask } from './store.ts';
 
+/** A cron with single spaces between its fields: "0  9 * * *" and "0 9 * * *" are the same job. */
 export const normalizeCron = (raw: string) => raw.trim().replace(/\s+/g, ' ');
-
-/** Older jobs can differ only in whitespace. Their ids still name separate state files. */
-export function jobAtCron(jobs: WorkflowJob[], cron: string) {
-  const matches = jobs.filter((j) => normalizeCron(j.cron) === cron);
-  if (matches.length > 1) return { error: `More than one job has the cron "${cron}". Pick a job in Scheduled.` };
-  return { job: matches.at(0) };
-}
 
 /** A cron that fires on one date only (a fixed day of the month in a fixed month): a one-off timer, not a recurring run. */
 export const isOneDateCron = (cron: string) => {
@@ -62,10 +56,8 @@ export function addJob(taskId: string, args: JobArgs) {
   const tz = zoneOrNull(args.tz) ?? personZone(t?.owner);
   const { cron } = args;
   const current = t?.workflow?.jobs ?? [];
-  const match = jobAtCron(current, cron);
-  if (match.error !== undefined) return { error: match.error };
-  const old = match.job;
-  const jobs = current.filter((j) => j !== old);
+  const old = current.find((j) => normalizeCron(j.cron) === cron);
+  const jobs = current.filter((j) => normalizeCron(j.cron) !== cron);
   const next = nextCron(cron, Date.now(), tz)!;
   const gate = args.gate?.trim() || undefined;
   const model = args.model?.trim() || undefined;

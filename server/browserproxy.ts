@@ -130,7 +130,10 @@ export class SiteProxy {
     const server = http.createServer((req, res) => void this.plain(req, res));
     this.server = server;
     server.on('connect', (req: http.IncomingMessage, sock: net.Socket, head: Buffer) => void this.connect(req, sock, head));
-    server.on('upgrade', (_req, sock: net.Socket) => sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'));
+    server.on('upgrade', (_req, sock: net.Socket) => {
+      sock.on('error', () => {}); // a client that drops before the refusal is read would end the process
+      sock.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+    });
     server.on('clientError', (_e, sock: net.Socket) => sock.destroy());
     return new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -225,7 +228,7 @@ export class SiteProxy {
       if (/^https?:/.test(via)) {
         // An HTTP proxy takes the request in absolute form on its own connection.
         const p = new URL(via);
-        sock = await dial(p.hostname, Number(p.port), p.protocol === 'https:');
+        sock = await dial(p.hostname, proxyPort(p), p.protocol === 'https:');
         path = url.href;
       } else sock = await openUpstream(via, host, port);
     } catch (e) {
@@ -340,11 +343,16 @@ function readAnswer(sock: net.Socket, enough: (b: Buffer) => number | null): Pro
   });
 }
 
+/** Upstream proxy port: WHATWG URL strips default ports (80 for http:, 443 for https:), leaving p.port empty. */
+export function proxyPort(p: URL): number {
+  return Number(p.port) || (p.protocol === 'https:' ? 443 : p.protocol === 'http:' ? 80 : 1080);
+}
+
 /** A connection to host:port through an upstream ('' = direct). */
 export async function openUpstream(via: string, host: string, port: number): Promise<net.Socket> {
   if (!via) return dial(host, port);
   const p = new URL(via);
-  const pport = Number(p.port);
+  const pport = proxyPort(p);
   if (p.protocol === 'socks5:' || p.protocol === 'socks5h:') {
     const sock = await dial(p.hostname, pport);
     sock.write(Buffer.from([5, 1, 0]));

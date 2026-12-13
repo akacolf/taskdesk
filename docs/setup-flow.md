@@ -114,6 +114,7 @@ Rules: Back always returns to exactly the screen shown before, with the answers 
 ### P0 `practice`: Practice the keys
 
 - Phase: You. Main button: “Next”, with Skip.
+- Shown only: where there is a keyboard (not in the iPhone and Android apps).
 - Needs you is empty (or Skip the practice) → P1 `hello`
 
 ### P1 `hello`: What should your agents call you?

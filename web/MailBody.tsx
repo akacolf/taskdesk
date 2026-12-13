@@ -5,7 +5,7 @@
 // Quoted earlier mail, the signature and the footer after the sign-off fold behind "···" (rules in mailview.ts).
 // Plain-text mail (and Slack) shows with links and the same fold.
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { isSignoff, linkify, proxyCss, styledHtml, trimText } from "./mailview.ts";
+import { isProse, isSignoff, linkify, proxyCss, styledHtml, trimText } from "./mailview.ts";
 import { useT } from "./i18n.ts";
 import { Button } from "./ui.tsx";
 
@@ -116,11 +116,14 @@ export function prepareHtml(html: string, images: Record<string, string> = {}, o
     range.setEnd(body, body.childNodes.length);
     const tail = range.cloneContents();
     const tailText = (tail.textContent ?? "").trim();
+    // Its first line as the person sees it: up to the next block or <br> (a line break in the HTML's source is a space).
+    tail.querySelectorAll("br, div, p, table, tr, td, th, ul, ol, li, hr, h1, h2, h3, h4, h5, h6").forEach((e) => (e.before("\u2028"), e.after("\u2028")));
+    const next = (tail.textContent ?? "").split("\u2028").find((l) => l.trim()) ?? "";
     const beforeRange = doc.createRange();
     beforeRange.setStart(body, 0);
     beforeRange.setEndBefore(sign);
     const beforeText = (beforeRange.toString() ?? "").trim();
-    if (tailText && tailText.length < 1500 && beforeText.length >= 2) {
+    if (tailText && tailText.length < 1500 && beforeText.length >= 2 && !isProse(next)) {
       const frag = range.extractContents();
       const box = doc.createElement("div");
       box.appendChild(frag);
@@ -171,7 +174,11 @@ export function TrimToggle({ open, onToggle }: { open: boolean; onToggle: () => 
 
 export function HtmlMail({ html, images }: { html: string; images?: Record<string, string> }) {
   const dark = useDark();
-  const prepared = useMemo(() => prepareHtml(html, images), [html, images]);
+  const base = useMemo(() => prepareHtml(html, images), [html, images]);
+  // Mail whose own CSS paints a background (a card, a table) that styledHtml's text check missed: found after it loaded.
+  const [painted, setPainted] = useState(false);
+  useEffect(() => setPainted(false), [html]);
+  const prepared = useMemo(() => (painted ? { ...base, styled: true } : base), [base, painted]);
   const [open, setOpen] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(60);
@@ -193,6 +200,16 @@ export function HtmlMail({ html, images }: { html: string; images?: Record<strin
     const onLoad = () => {
       measure();
       const d = f.contentDocument;
+      if (d?.body && !prepared.styled && dark) {
+        const w = d.defaultView;
+        const els = [...d.body.querySelectorAll("*")].slice(0, 800);
+        const paints = (e: Element) => {
+          const m = w?.getComputedStyle(e).backgroundColor.match(/rgba?\(([^)]+)\)/);
+          const p = m?.[1].split(/[ ,/]+/).map(Number);
+          return !!p && p.length >= 3 && (p.length < 4 || Number.isNaN(p[3]) || p[3] > 0.5);
+        };
+        if (els.some(paints)) setPainted(true);
+      }
       if (d?.documentElement && "ResizeObserver" in window) {
         ro = new ResizeObserver(measure);
         ro.observe(d.documentElement);
@@ -204,7 +221,7 @@ export function HtmlMail({ html, images }: { html: string; images?: Record<strin
       f.removeEventListener("load", onLoad);
       ro?.disconnect();
     };
-  }, [doc]);
+  }, [doc, prepared.styled, dark]);
   return (
     <div className={`ib-html ${prepared.styled ? "styled" : ""}`}>
       <iframe

@@ -73,10 +73,12 @@ object IssueRules {
     )
     private val STATUS_RANK = mapOf("progress" to 0, "review" to 1, "todo" to 2, "backlog" to 3, "done" to 4, "canceled" to 5)
     private fun missing(f: OrderBy, x: Issue) = when (f) { OrderBy.PRIORITY -> x.priority == 0; OrderBy.DUE -> x.due.isNullOrEmpty(); else -> false }
+    /** A due date as it sorts: a day without a time is due at 9:00 (TodoRules.date), so it sorts there (#1440). */
+    private fun dueKey(due: String) = if (due.isEmpty() || TodoRules.hasTime(due)) due else "${due}T09:00"
     /** One key in its natural order (urgent first, soonest first, newest first, A to Z, doing first, your order). */
     private fun field(f: OrderBy, a: Issue, b: Issue): Int = when (f) {
         OrderBy.PRIORITY -> a.priority.compareTo(b.priority)
-        OrderBy.DUE -> (a.due ?: "").compareTo(b.due ?: "")
+        OrderBy.DUE -> dueKey(a.due ?: "").compareTo(dueKey(b.due ?: ""))
         OrderBy.UPDATED -> b.updatedAt.compareTo(a.updatedAt)
         OrderBy.CREATED -> b.at.compareTo(a.at)
         OrderBy.TITLE -> java.text.Collator.getInstance(java.util.Locale.ROOT).apply { strength = java.text.Collator.PRIMARY }.compare(a.text, b.text)

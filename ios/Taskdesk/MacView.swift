@@ -57,14 +57,14 @@ struct MacView: View {
                     ProgressView()
                 }
             } footer: {
-                if mac != nil && mac?.paired == nil { Text(tr("Connect your computer in Taskdesk on the computer first (⇧D on the web).")) }
+                if mac != nil && mac?.paired == nil { Text(tr("Connect your computer first: Settings › Your computer in Taskdesk on the computer.")) }
             }
             if let m = mac, m.paired != nil {
                 Section {
                     Toggle(tr("Run on my computer without asking"), isOn: Binding(get: { m.auto?.on ?? false }, set: { on in Task { await setMacAuto(on: on) } }))
                         .tint(Palette.live) // the global tint (ink) is near white in dark mode: the white knob would vanish
                 } footer: {
-                    Text(tr("On: your agents' commands and moving a task to your computer run at once, without a card. While the computer is offline they wait and run when it is back. Every run is in the log (⇧D on the web)."))
+                    Text(tr("On: your agents' commands and moving a task to your computer run at once, without a card. While the computer is offline they wait and run when it is back. Every run is in the log: Settings › Your computer in Taskdesk on the computer."))
                 }
             }
             if let m = mac, m.paired != nil, m.online == true {
@@ -194,7 +194,7 @@ struct MacView: View {
     }
 
     private func guardFooter(_ g: VaultMac, here: Bool, on: Bool) -> String {
-        let set = tr("You can also turn the guard on or off on your computer (⇧D or ⌘K in Taskdesk there), each time with Touch ID.")
+        let set = tr("You can also turn the guard on or off on your computer (Settings › Your computer in Taskdesk there), each time with Touch ID.")
         if !g.connected && g.id != nil && here { return tr("Your computer is offline right now; this is what it said last. This phone approves its requests again as soon as it is back.") + " " + set }
         if on && here {
             return macWindow == 0
@@ -435,7 +435,7 @@ struct MacView: View {
                 note = (true, tr("Stopped here."))
             } else {
                 let why = (o["error"] as? String) ?? tr("no answer")
-                note = (false, ComputerCheck.hasGuard(platform) ? tr("Stopped here, but your computer did not take it ({error}). On the computer: Taskdesk ⇧D › Computer guard › Forget the phone (Touch ID). Turning it on again here also replaces it.", ["error": why]) : tr("Stopped here, but your computer did not take it ({error}). Linking this phone again replaces it.", ["error": why]))
+                note = (false, ComputerCheck.hasGuard(platform) ? tr("Stopped here, but your computer did not take it ({error}). On the computer: Settings › Your computer › Computer guard › Forget the phone (Touch ID). Turning it on again here also replaces it.", ["error": why]) : tr("Stopped here, but your computer did not take it ({error}). Linking this phone again replaces it.", ["error": why]))
             }
         } catch MacGuardKey.Failure.cancelled {
             return

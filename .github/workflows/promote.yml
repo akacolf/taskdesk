@@ -263,6 +263,7 @@ jobs:
     name: Desktop app
     permissions:
       contents: write
+      actions: read # desktop-channel.yml downloads the build's artifact (a called workflow gets at most these)
     uses: ./.github/workflows/desktop-channel.yml
     with:
       channel: ${{ needs.plan.outputs.to }}
@@ -286,6 +287,29 @@ jobs:
       version: ${{ needs.plan.outputs.chrome_version }}
       release: ${{ needs.plan.outputs.tag }}
     secrets: inherit
+
+  # Without a new extension version the release still carries the extension: the package the store has of the
+  # commit's version (scripts/chrome-store.mjs attach), so every beta and stable release has the desktop files and it.
+  chrome-file:
+    needs: [plan, release]
+    if: ${{ !inputs.dry_run && needs.plan.outputs.chrome_version == '' && needs.plan.outputs.tag != '' }}
+    name: Chrome extension file
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      - name: The extension on ${{ needs.plan.outputs.tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ needs.plan.outputs.tag }}
+        run: node scripts/chrome-store.mjs attach --release "$RELEASE"
 
   changelog:
     needs: [plan, release]

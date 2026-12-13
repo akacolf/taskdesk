@@ -12,6 +12,7 @@ process.env.HOME = dir;
 process.env.TASKDESK_MOBILE = '0';
 
 const wa = await import('./whatsapp.ts');
+const { until } = await import('./testuntil.ts');
 const ch = await import('./channels.ts');
 type Ev = Parameters<typeof wa.outgoing>[0];
 const ev = (e: Record<string, unknown>): Ev => ({ id: String(e.id ?? Math.random()), at: 1, ...e }) as Ev;
@@ -210,6 +211,63 @@ test('unlink while connect() is awaiting version check aborts without creating a
     const st = await linking;
     assert.equal(socketsMade, 0);
     assert.equal(st.state, 'off');
+  } finally {
+    wa.setBaileysForTest(null);
+  }
+});
+
+// The person's own WhatsApp (the number they write from, on the allowlist) can never be the linked one: a WhatsApp
+// account cannot chat with itself. Refused before the link (pairing code) and right after it (a QR code scanned with it).
+function fakeBaileys(me: string) {
+  const handlers: Record<string, (u: unknown) => void> = {};
+  const calls = { logout: 0, pair: 0 };
+  const mock = {
+    useMultiFileAuthState: async () => ({ state: { creds: {}, keys: {} }, saveCreds: async () => {} }),
+    fetchLatestWaWebVersion: async () => ({ version: [2, 3000, 1] }),
+    makeWASocket: () => ({
+      user: { id: `${me}:7@s.whatsapp.net` },
+      ev: { on: (name: string, fn: (u: unknown) => void) => void (handlers[name] = fn) },
+      end() {},
+      logout: async () => void calls.logout++,
+      requestPairingCode: async () => (calls.pair++, 'ABCDEFGH'),
+    }),
+    makeCacheableSignalKeyStore: (k: unknown) => k,
+    Browsers: { ubuntu: () => ['Ubuntu', 'Chrome', '1'] },
+    DisconnectReason: { loggedOut: 401, restartRequired: 515 },
+  };
+  return { mock, handlers, calls };
+}
+
+test('the own WhatsApp number is refused as the linked one', async () => {
+  const person = { person: 'gina', actor: { kind: 'person', person: 'gina' } } as const;
+  wa.setAllow(person, ['+1 555 0177']);
+  const own = fakeBaileys('15550177');
+  wa.setBaileysForTest(own.mock as never);
+  try {
+    // A pairing code for the own number: refused before anything starts.
+    await assert.rejects(wa.link('gina', '+1 555 0177'), /your own WhatsApp number/);
+    assert.equal(own.calls.pair, 0);
+    // A QR code scanned with the own WhatsApp: logged out again at once, the error says why.
+    const linking = wa.link('gina');
+    await until('the socket listens', () => own.handlers['connection.update']);
+    own.handlers['connection.update']({ qr: 'qr-data' });
+    await linking;
+    own.handlers['connection.update']({ connection: 'open' });
+    const st = await wa.status('gina');
+    assert.equal(st.state, 'off');
+    assert.match(st.error ?? '', /your own WhatsApp number/);
+    await until('logged out again', () => own.calls.logout === 1);
+    // The linked number cannot be put on the allowlist either.
+    const second = fakeBaileys('15550188');
+    wa.setBaileysForTest(second.mock as never);
+    const l2 = wa.link('gina');
+    await until('the second socket listens', () => second.handlers['connection.update']);
+    second.handlers['connection.update']({ qr: 'qr-data' });
+    await l2;
+    second.handlers['connection.update']({ connection: 'open' });
+    assert.equal((await wa.status('gina')).state, 'connected');
+    assert.throws(() => wa.setAllow(person, ['+15550177', '+15550188']), /linked to/);
+    await wa.unlink('gina');
   } finally {
     wa.setBaileysForTest(null);
   }

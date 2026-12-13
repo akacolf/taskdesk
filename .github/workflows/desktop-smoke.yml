@@ -3,7 +3,8 @@ name: Desktop smoke (Mac, Windows, Linux)
 # Automated Layer 3 release smoke test (#1058): runs on Mac, Windows, and Linux runners for every beta tag,
 # manually via workflow_dispatch, and on PRs that touch the smoke script or workflow.
 #   1. Starts a real local Taskdesk server from the checked-out commit.
-#   2. Downloads and starts the published packaged desktop app for the channel (default: beta) against that server,
+#   2. Downloads and starts the published packaged desktop app for the channel (default: beta; edge = desktop-edge,
+#      beta = the newest vX.Y.Z-beta.N or vX.Y.Z, stable = the newest vX.Y.Z, each naming its build) against that server,
 #      verifying it reaches the server (service page, not the start page) and reports the expected version.
 #   3. Verifies real auto-update from the previous published build (Squirrel.Mac, Squirrel.Windows, Linux AppImage).
 
@@ -19,7 +20,7 @@ on:
         options: [beta, edge, stable]
         default: beta
       tag:
-        description: 'Optional explicit desktop release tag (desktop-vX.Y.Z); overrides channel'
+        description: 'Optional release (desktop-edge, vX.Y.Z-beta.N, vX.Y.Z) or build (desktop-vX.Y.Z); overrides the channel'
         required: false
         default: ''
       skip_update:
@@ -41,9 +42,34 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The channel can move while a runner waits in the queue (#2140): the build is resolved once and every job tests it
+  # (an explicit desktop-v<version> maps to the release that carries it, desktop-smoke-lib.mjs selectReleasePair).
+  resolve:
+    if: inputs.tag == '' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.pin.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+      - id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel || 'beta' }}
+        shell: bash
+        run: |
+          build=$(node scripts/desktop-smoke.mjs --resolve-only --channel "$CHANNEL" | jq -er '.target.technical')
+          echo "tag=desktop-v$build" | tee -a "$GITHUB_OUTPUT"
+
   smoke:
     name: Desktop smoke (${{ matrix.os }})
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    needs: resolve
+    if: ${{ !cancelled() && (inputs.tag != '' || needs.resolve.result == 'success') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -82,11 +108,10 @@ jobs:
         shell: bash
         env:
           CHANNEL: ${{ inputs.channel || 'beta' }}
-          TAG: ${{ inputs.tag || '' }}
+          TAG: ${{ inputs.tag || needs.resolve.outputs.tag }}
           SKIP_UPDATE: ${{ inputs.skip_update && '--skip-update' || '' }}
         run: |
-          args=(--channel "$CHANNEL")
-          [ -n "$TAG" ] && args+=(--tag "$TAG")
+          args=(--channel "$CHANNEL" --tag "${TAG:?Missing desktop build}")
           [ -n "$SKIP_UPDATE" ] && args+=("$SKIP_UPDATE")
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run -a node scripts/desktop-smoke.mjs "${args[@]}"

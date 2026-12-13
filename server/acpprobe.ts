@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DATA_DIR } from './store.ts';
 import { cleanEnv } from './env.ts';
+import { STATUS_OUT_CAP, capOutput } from './capout.ts';
 import { isServer } from './mode.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { engineRelay, runAs, type RunAsChild } from './runas.ts';
@@ -117,14 +118,12 @@ export function acpRun(spec: AcpAgentSpec, person: string | null | undefined, ar
     } catch (e) {
       return resolve({ ok: false, out: (e as Error).message });
     }
-    let out = '';
     child.stdin?.end();
-    child.stdout?.on('data', (d: Buffer) => (out += d.toString()));
-    child.stderr?.on('data', (d: Buffer) => (out += d.toString()));
+    const out = capOutput(child, [child.stdout, child.stderr], STATUS_OUT_CAP);
     const timer = setTimeout(() => child.kill('SIGTERM'), timeout);
     child.on('exit', (code: number | null) => {
       clearTimeout(timer);
-      resolve({ ok: code === 0, out: out.trim().slice(0, 2000) });
+      resolve({ ok: code === 0 && !out.over, out: out.text.trim().slice(0, 2000) });
     });
     child.on('error', (e: Error) => {
       clearTimeout(timer);

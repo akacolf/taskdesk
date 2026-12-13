@@ -53,6 +53,20 @@ Open http://127.0.0.1:5271 in your browser on Windows: WSL passes 127.0.0.1 thro
 
 The `[push] no Apple push key` and `[push] no Firebase key` lines are normal here.
 
+### Actions only the person may do
+
+Some actions are only for the person, never for an agent: Settings › Webhooks, pairing a computer, allowlists, join codes, bug reports and a few more ([local-callers.md](local-callers.md)). Taskdesk tells the person from an agent by the process that holds the connection. A request from the Windows browser comes in through WSL's localhost relay, which belongs to root, so Taskdesk cannot see that process and treats the browser as an agent: these actions answer 403, and the service log says `the connection belongs to root, not to this user (on WSL: its localhost relay from Windows …)`.
+
+This is on purpose. A Windows program an agent starts (WSL can run Windows programs from Linux, `curl.exe` for example) comes in through the same relay and looks exactly the same, so trusting the relay would let agents act as you.
+
+To try these actions on a throwaway dev instance, start it with the check off:
+
+```bash
+env -u TASKDESK_SOCKET -u TASKDESK_ADMIN_SOCKET TASKDESK_LOCAL_CALLERS=off TASKDESK_DATA=/tmp/td-dev TASKDESK_PORT=5271 TASKDESK_MOBILE=0 node server/index.ts
+```
+
+Then every local caller is the person, agents too. Use it only on an instance whose agents you don't run on anything that matters.
+
 ## 5. What you can skip
 
 - **The welcome tour.** It installs Claude Code only when you pick Claude on "Connect your AI account", and the GitHub CLI only on "Connect GitHub"; only agents need them. Pick another AI account or Connect later (S), or press Esc to skip the whole tour. The UI, settings and most pages work without them.

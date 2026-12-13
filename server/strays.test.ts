@@ -77,6 +77,9 @@ test('startup: strays of runs that are over end, a live run of another instance 
   };
   const [a, b] = [await start(gone), await start(live)];
   try {
+    // Until setsid has exec'd sleep, /proc/<pid>/environ can read empty: wait for both before the sweep runs. A sweep of
+    // another test (the runOp test's delayed second look) may already have ended a, whose run is over: that counts too.
+    await until('daemons visible in /proc', () => (!alive(a) || pidsWithEnv((e) => e === `OP_CONFIG_DIR=${gone}`).includes(a)) && pidsWithEnv((e) => e === `OP_CONFIG_DIR=${live}`).includes(b), 3000);
     // The runOp test's delayed second look (3 s) may end this stray first, so count nothing here: check it is gone.
     endOpStrays();
     await until('stray of a finished run ended', () => !alive(a), 3000);

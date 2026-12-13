@@ -323,7 +323,7 @@ export function gatewayUrl(host, port = DEFAULT_PORT, { live = readLive(), run =
     if (peer) return `http://${name}:${port}`
   } else if (name) return `http://${name}:${port}`
   if (mesh) return meshGatewayBase(live)
-  throw new Error(`Could not read the Tailscale name of ${host} (tailscale status on the server). On the Taskdesk network, use the server's name the desktop app shows (Settings › Places › Taskdesk network) while the app runs.`)
+  throw new Error(`Could not read the Tailscale name of ${host} (tailscale status on the server). On the Taskdesk network, use the server's name the desktop app shows (Settings › Environments › Taskdesk network) while the app runs.`)
 }
 
 /** This Mac's person on the server: --person, else the login name. */

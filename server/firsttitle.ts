@@ -3,6 +3,8 @@
 // Only a title that is still the automatic one is replaced: a title the person, the agent (set_title), a to-do or a
 // next step gave stays. Pure, tested in firsttitle.test.ts.
 
+import { cutLine } from '../web/imagerefs.ts';
+
 const IMAGE_REF = /\[image[ \u00A0]#\d+\]/gi;
 const ATTACHED_MARKERS = ['\n\nAttached files (open them with the Read tool):', '\n\nElements picked in the preview'];
 const LEADING_MARKERS = ['Attached files (open them with the Read tool):', 'Elements picked in the preview'];
@@ -26,7 +28,7 @@ export function promptTitle(prompt: string): string {
       .split('\n')
       .map((l) => l.replace(/[ \t]+/g, ' ').trim())
       .find(Boolean) ?? '';
-  return (first.length > 80 ? `${first.slice(0, 77)}…` : first) || 'New task';
+  return cutLine(first, 80) || 'New task';
 }
 
 /** The small model's instructions: one title line and one summary line. */

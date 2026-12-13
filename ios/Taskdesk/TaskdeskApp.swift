@@ -43,7 +43,7 @@ struct TaskdeskApp: App {
             .id(l10n.lang)
             .environment(\.locale, l10n.locale)
             .tint(Palette.ink)
-            // Every link (cards, messages): Safari, or Safari's in-app view when Settings › Behavior says so.
+            // Every link (cards, messages): Safari, or Safari's in-app view when Settings › Tasks and replies says so.
             .environment(\.openURL, RootLinks.open)
             .onOpenURL { url in
                 // otpauth://: a verification code to keep (a site's QR code, iOS's "Set Up Verification Codes Using").
@@ -143,7 +143,7 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if paired { TaskListView().modifier(OnboardingGate(store: store)) } else { WelcomeView() }
+            if paired { TaskListView().modifier(OnboardingGate(store: store)) } else { SetupWizardView() }
         }
         .onReceive(store.$pairing.map { $0 != nil }.removeDuplicates()) { p in if p != paired { paired = p } }
         // A new server's setup that was being watched goes on (Create my server, CreateServer.swift).
@@ -157,15 +157,15 @@ enum RootLinks {
     static let open = OpenURLAction { LinkOpening.handle($0) }
 }
 
-/// "Yes, I have a code" (WelcomeView): pair with Taskdesk (a computer or a shared server). Every Taskdesk code works:
+/// The setup wizard's "Scan the QR code" (J1, SetupWizardView): pair with Taskdesk (a computer or a shared server). Every Taskdesk code works:
 /// a server's setup code or a computer's join code (Store.join asks for the phone's token), a phone code, ⇧I's
 /// taskdesk://pair?… link (a Tailscale pairing, until the Tailscale code goes, TAS-298; the screen no longer offers
 /// typing one in); this screen scans it with the camera right away. Pasting the code is the fallback below
-/// (opened by itself when the camera is off or denied). Pushed in WelcomeView's NavigationStack, or shown as a sheet
+/// (opened by itself when the camera is off or denied). Pushed in SetupWizardView's NavigationStack, or shown as a sheet
 /// in its own NavigationStack from Add server (`onClose`).
 struct PairView: View {
     @EnvironmentObject var store: Store
-    /// Opened from Settings › Server › Add server or the switcher in the task list (a sheet): Cancel closes it, and a
+    /// Opened from Settings › Updates and system › Add server or the switcher in the task list (a sheet): Cancel closes it, and a
     /// new server closes it once it is added and current. nil: the first start (no server yet).
     var onClose: (() -> Void)? = nil
     @Environment(\.scenePhase) private var phase
@@ -182,7 +182,7 @@ struct PairView: View {
         Form {
             Section {
                 // LocalizedStringKey keeps the **bold** of the key cap.
-                Text(LocalizedStringKey(tr("Scan any Taskdesk code: your server's setup code, a computer code or a phone code from Settings › Places › Taskdesk network.")))
+                Text(LocalizedStringKey(tr("Scan any Taskdesk code: your server's setup code, a computer code or a phone code from Settings › Environments › Taskdesk network.")))
                     .font(.callout)
                 scanner
                     .listRowInsets(EdgeInsets())

@@ -4,6 +4,7 @@
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
 import { addWebSub, removeWebSub, sendWebPush, vapid, webSubscriptions } from '../webpush.ts';
+import { inLang } from '../push.ts';
 
 export function register(router: Router) {
   router.add(async (ctx, req, res, url) => {
@@ -33,7 +34,7 @@ export function register(router: Router) {
     if (parts.length === 3 && parts[2] === 'test') {
       const sub = mine(body.endpoint);
       if (!sub) return json(res, 404, { error: 'This browser is not subscribed' });
-      const r = await sendWebPush(sub, { title: 'Taskdesk', body: 'Notifications work.', tag: 'test' });
+      const r = await sendWebPush(sub, { title: 'Taskdesk', body: inLang(ctx.person, 'Notifications work.'), tag: 'test' });
       return json(res, 200, { ok: r.ok, status: r.status });
     }
     return false;

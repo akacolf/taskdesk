@@ -128,8 +128,9 @@ export function canCapture(): boolean {
   return !!(window as Window & { taskdeskApp?: App }).taskdeskApp?.capture;
 }
 
-/** The screenshot button on a framed page: what the frame shows now, as a PNG file (null outside the desktop app). */
-export async function frameViewShot(frame: HTMLIFrameElement, name: string): Promise<File | null> {
+/** The screenshot button on a framed page: the marked area (window coordinates) or what the frame shows, as a PNG
+ *  file (null outside the desktop app). */
+export async function frameViewShot(frame: HTMLIFrameElement, name: string, area?: { x: number; y: number; width: number; height: number }): Promise<File | null> {
   const app = (window as Window & { taskdeskApp?: App }).taskdeskApp;
   if (!app?.capture) return null;
   try {
@@ -140,12 +141,12 @@ export async function frameViewShot(frame: HTMLIFrameElement, name: string): Pro
     img.src = data;
     await img.decode();
     const k = img.naturalWidth / window.innerWidth;
-    const box = frame.getBoundingClientRect();
+    const box = area ?? frame.getBoundingClientRect();
     const c = document.createElement('canvas');
     c.width = Math.round(box.width * k);
     c.height = Math.round(box.height * k);
     if (c.width < 1 || c.height < 1) return null;
-    c.getContext('2d')!.drawImage(img, box.left * k, box.top * k, c.width, c.height, 0, 0, c.width, c.height);
+    c.getContext('2d')!.drawImage(img, box.x * k, box.y * k, c.width, c.height, 0, 0, c.width, c.height);
     const blob = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/png'));
     return blob ? new File([blob], name, { type: 'image/png' }) : null;
   } catch {

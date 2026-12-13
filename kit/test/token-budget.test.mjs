@@ -12,7 +12,7 @@ import { compactWindow, openTasks, parseTokens, rotationOn, runningAgents, scanT
 import { wantedAutoCompact } from '../lib/compact.mjs'
 import { claudeCommand, handoffBrief, shellQuote } from '../lib/status.mjs'
 import { toDeny } from '../lib/mcp.mjs'
-import { claudeMdFiles, memoryFile, missedCompactions } from '../lib/budget.mjs'
+import { claudeMdFiles, memoryFile, missedCompactions, recentTranscripts } from '../lib/budget.mjs'
 import { contextReminder, contextStep, suggestMessage } from '../hooks/status-reminder.mjs'
 import { insideGitTree, instructions, snapshot, snapshotDir } from '../hooks/pre-compact.mjs'
 
@@ -323,7 +323,7 @@ test('doctor budget: CLAUDE.md with imports, MEMORY.md, sessions that did not co
   const mdir = path.join(home, '.claude', 'projects', '-w-proj', 'memory')
   fs.mkdirSync(mdir, { recursive: true })
   fs.writeFileSync(path.join(mdir, 'MEMORY.md'), '- a\n- b\n')
-  assert.equal(memoryFile('/w/proj', home).lines, 3)
+  assert.equal(memoryFile('/w/proj', home).lines, 2)
   assert.equal(memoryFile('/w/other', home), null)
   const ok = path.join(home, 'ok.jsonl')
   const bad = path.join(home, 'bad.jsonl')
@@ -335,6 +335,18 @@ test('doctor budget: CLAUDE.md with imports, MEMORY.md, sessions that did not co
   assert.deepEqual(missedCompactions([bad], { pct: undefined, settings, env: {} }), [])
   assert.deepEqual(missedCompactions([bad], { pct: '55', settings, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '500000' } }).map(m => [m.pct, m.window]), [[66, 500000]], 'the variable wins here too')
   fs.rmSync(home, { recursive: true, force: true })
+})
+
+test('recentTranscripts skips dangling links and directories', t => {
+  const home = tmp()
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  const dir = path.join(home, '.claude', 'projects', '-w')
+  fs.mkdirSync(dir, { recursive: true })
+  const valid = path.join(dir, 'valid.jsonl')
+  fs.writeFileSync(valid, '{}\n')
+  fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, 'stale.jsonl'))
+  fs.mkdirSync(path.join(dir, 'directory.jsonl'))
+  assert.deepEqual(recentTranscripts(home), [valid])
 })
 
 test('doctor budget lines in a fresh home: no crash, hooks off, MCP counted, missed compaction flagged', () => {

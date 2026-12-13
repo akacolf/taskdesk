@@ -52,7 +52,7 @@ class UsageRulesTest {
     @Test fun notesNameBrokenSourcesAndUnknownPlans() {
         assertEquals("actually paid · some plans unknown", UsageRules.paidNote(s))
         val notes = UsageRules.subscriptionNotes(s)
-        assertTrue(notes.contains("Pick it in Settings › Usage on the web"))
+        assertTrue(notes.contains("Pick it in Settings › Usage and costs on the web"))
         assertFalse("a vendor no row uses is not named", notes.contains("one.google.com"))
         assertFalse(notes.contains("a month in total"))
     }

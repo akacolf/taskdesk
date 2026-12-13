@@ -31,12 +31,13 @@ import { type StoredVault, createVault, deleteItem, hasDevice, putItem, storedVa
 import { isSealed } from './sealed.ts';
 import { type Cred, type Grant, approve, deny, end, fail, getGrant, grantsOf, kitAccountId, onGrantChange, renewCred, setKitAsk, setLinker, tokenOk } from './vault.ts';
 import { type LoginGrant, boxFor, computersOf, endLogin, getLoginGrant, loginGrantsOf, onLoginGrantChange, phoneKeyOf, requestSecret, takeSecretValues, vaultsOf } from './sitelogins.ts';
+import { setAside } from './setaside.ts';
 
 /** Why "Asks you" is not offered to a person without a device (the level form, the level route). */
-export const NO_DEVICE = '“Asks you” keeps the sign-in sealed to your devices: set up the phone app or this computer first (Settings › Passwords › Your devices).';
+export const NO_DEVICE = '“Asks you” keeps the sign-in sealed to your devices: set up the phone app or this computer first (Settings › Passwords and keys › Your devices).';
 /** A sealed sign-in no linked device opens any more. */
 export const LOCKED = 'Sign in again: its sign-in was sealed to devices that are no longer linked';
-/** The task id of an unseal request (the person's own, from Taskdesk › Connectors). */
+/** The task id of an unseal request (the person's own, from Settings › Connectors). */
 const UNSEAL = 'connector-level:';
 
 /** keys: the connector's keys moved to "Asks you" with it; cred: a sign-in item was sealed (a connector with keys only
@@ -46,8 +47,11 @@ const FILE = () => path.join(DATA_DIR, 'connseal.json');
 function load(): Record<string, Record<string, Rec>> {
   try {
     const j = JSON.parse(fs.readFileSync(FILE(), 'utf8'));
-    return j && typeof j === 'object' ? j : {};
-  } catch {
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not an object');
+    return j;
+  } catch (e) {
+    // Only a missing file is a first start; a file that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(FILE(), e);
     return {};
   }
 }
@@ -231,7 +235,7 @@ function link(g: Grant): string | null {
   const name = g.account.replace(/^kit_/, '');
   const seal = sealOf(g.person, name);
   if (seal === 'none') return null;
-  if (seal === 'locked') throw new Error(`${name}: ${LOCKED} (Taskdesk › Connectors).`);
+  if (seal === 'locked') throw new Error(`${name}: ${LOCKED} (Settings › Connectors).`);
   const [first, ...more] = itemsOf(g.person, name);
   const lg = requestSecret({ person: g.person, taskId: g.taskId, taskTitle: g.taskTitle, reason: `${modeText(g)}, ${g.minutes} min · ${g.reason}`, item: first, more, site: `${name} (${modeText(g)})`, minutes: g.minutes });
   return lg.id;
@@ -312,7 +316,7 @@ export function unsealConnector(p: KitPerson, name: string): LoginGrant {
   const had = unsealing(p.id, name);
   if (had) return had;
   const [first, ...more] = itemsOf(p.id, name);
-  const lg = requestSecret({ person: p.id, taskId: `${UNSEAL}${name}`, taskTitle: 'Taskdesk › Connectors', reason: `${name} to “Fills at once”: its sign-in goes back to the server, readable by it`, item: first, more, site: `${name} (Fills at once)`, minutes: 5 });
+  const lg = requestSecret({ person: p.id, taskId: `${UNSEAL}${name}`, taskTitle: 'Settings › Connectors', reason: `${name} to “Fills at once”: its sign-in goes back to the server, readable by it`, item: first, more, site: `${name} (Fills at once)`, minutes: 5 });
   void import('./push.ts').then((m) => m.notifyVault(p.id || null, `${name} to Fills at once?`, 'Its sign-in goes back to the server, readable by it. Approve with Face ID or Touch ID.', lg.id)).catch(() => {});
   broadcast({ type: 'logins', person: p.id });
   return lg;

@@ -14,6 +14,12 @@ test('normalize: arc flags written together come apart, implicit repeats stay', 
   assert.equal(normalize('M.5.5L1e-1 2z'), 'M .5 .5 L 1e-1 2 z');
 });
 
+test('normalize: throws on unknown path commands instead of looping', () => {
+  assert.throws(() => normalize('M0 0 X 1 2'), /unknown path command 'X' at 5/);
+  assert.throws(() => normalize('x10'), /unknown path command 'x' at 0/);
+  assert.throws(() => normalize('M0 0 B'), /unknown path command 'B' at 5/);
+});
+
 test('logosOf: every entry with its paths and stroke attributes', () => {
   const l = logosOf(`  a: <path d="M0 0h1"></path>,\n  'b-c': <><path d="M1 1l2 2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /><path d="M0 0h2" fillOpacity=".3"></path></>,\n`);
   assert.deepEqual(l.map((x) => x.key), ['a', 'b-c']);

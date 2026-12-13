@@ -35,10 +35,13 @@ type Props = {
   onClose: (id: TabId) => void;
   /** Closes the panel (all its tabs stay for the next time). None on New task (only the docked browser shows there). */
   onHide?: () => void;
+  /** Over the whole window, tabs included (⇧V); `onFull` toggles it. */
+  full?: boolean;
+  onFull?: () => void;
   children: ReactNode;
 };
 
-export function RightPanel({ off = false, tabs, active, narrow, items, launcher, setLauncher, onPick, onClose, onHide, children }: Props) {
+export function RightPanel({ off = false, tabs, active, narrow, items, launcher, setLauncher, onPick, onClose, onHide, full = false, onFull, children }: Props) {
   const tr = useT();
   const strip = useRef<HTMLDivElement>(null);
   // ← → (and Home, End) move between the tabs while one has the focus, like any tab strip.
@@ -70,7 +73,7 @@ export function RightPanel({ off = false, tabs, active, narrow, items, launcher,
       ),
     );
   return (
-    <aside className={`rpanel${off ? " off" : narrow ? " narrow" : ""}`} aria-label={off ? undefined : tr("Side panel")}>
+    <aside className={`rpanel${off ? " off" : full ? " full" : narrow ? " narrow" : ""}`} aria-label={off ? undefined : tr("Side panel")}>
       <div className="preview-head rp-strip">
         <div className="rp-tabs" role="tablist" aria-label={tr("Open tools")} ref={strip} onKeyDown={onKey}>
           {tabs.map((t) => (
@@ -95,6 +98,11 @@ export function RightPanel({ off = false, tabs, active, narrow, items, launcher,
             {list(true)}
           </DropdownMenuContent>
         </DropdownMenu>}
+        {onFull && !off && (
+          <IconButton className="rp-full" onClick={onFull} tip={full ? tr("Back next to the chat · ⇧V or Esc") : tr("Full screen · ⇧V")} label={full ? tr("Exit full screen") : tr("Full screen")}>
+            {full ? <I.shrink /> : <I.expand />}
+          </IconButton>
+        )}
         {onHide && (
           <IconButton className="rp-hide" onClick={onHide} tip={tr("Close the side panel")} label={tr("Close the side panel")}>
             <I.close />

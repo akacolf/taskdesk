@@ -103,6 +103,18 @@ test('a notification reaches Apple as "A task needs you" plus a blob only the ph
   assert.ok(!relayCalls.join('').includes('Notifications work'));
 });
 
+test('the test notification reads in the language of the app (Settings › Language)', async () => {
+  const { saveSettings } = await import('./settings.ts');
+  apple.length = 0;
+  saveSettings({ language: 'de' }, null);
+  try {
+    assert.equal((await notifyTest(null)).sent, 1);
+  } finally {
+    saveSettings({ language: 'en' }, null);
+  }
+  assert.deepEqual(open(Buffer.from(KEY, 'base64'), apple[0].body.e!), { aps: { alert: { title: 'Taskdesk', body: 'Benachrichtigungen funktionieren.' }, sound: 'default' } });
+});
+
 test('relayBody: alerts, silent pushes, badge-only pushes, and a text too long is cut to fit', () => {
   const key = randomBytes(32);
   const alert = relayBody(key, { aps: { alert: { title: 'T', body: 'secret question' }, badge: 2, 'interruption-level': 'time-sensitive' }, taskId: 't1' }, 't1', 'alert')!;

@@ -6,7 +6,7 @@
 // On a computer that is connected to a server, the phone belongs to the server: this page says so first, and this
 // computer's own code (its private side only) stays folded behind a button.
 // A server on the Taskdesk network (docs/mesh.md) shows the phone invite link instead (POST /api/mesh/join, the same as
-// Settings › Places › Taskdesk network › Add a phone; one scan connects and pairs, no Tailscale on the phone). When the
+// Settings › Environments › Taskdesk network › Add a phone; one scan connects and pairs, no Tailscale on the phone). When the
 // server runs Tailscale too, its code stays one click away ("Use Tailscale instead").
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';

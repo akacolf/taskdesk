@@ -327,7 +327,7 @@ function createKeyStore({ platform, file, safeStorage }) {
     /** The private half, for one use (opened after the person's yes, never kept). */
     privateKey() {
       const v = read();
-      if (!v) throw new Error('This computer has no key yet: set it up in Settings › Passwords › Your devices.');
+      if (!v) throw new Error('This computer has no key yet: set it up in Settings › Passwords and keys › Your devices.');
       const b64 = v.store === 'file' ? v.secret : safeStorage.decryptString(Buffer.from(v.secret, 'base64'));
       const priv = Buffer.from(b64, 'base64');
       // The private half must belong to the public half on file (a swapped file opens nothing).
@@ -543,7 +543,7 @@ function createDevice({ platform, host, keyStore, presence, pairFile, now = () =
       const s = readPair();
       return { on: false, paired: !!s.key, ...(s.key ? { phone: s.key } : {}), mac: s.mac, grants: [] };
     },
-    /** Settings › Passwords › Your devices › Set up (the person's click; the server asks over the channel). */
+    /** Settings › Passwords and keys › Your devices › Set up (the person's click; the server asks over the channel). */
     async register() {
       try {
         const publicKey = keyStore.ensure();

@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setAside } from './setaside.ts';
 
 export type ServerAccount = { label: string; id: string; email: string; org: string; plan: string; token: string };
 /** What survives a restart (no tokens): the active account, limits until their reset, rejected tokens. */
@@ -647,9 +648,9 @@ export function loadRegistry(): Registry {
   try {
     return cleanRegistry(JSON.parse(fs.readFileSync(registryFile(), 'utf8')));
   } catch (e) {
-    // Only a missing file starts empty; a file that does not read must not be overwritten by the next save.
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { accounts: [] };
-    throw new Error(`The account registry (accounts.json) does not read: ${(e as Error).message}`);
+    // Only a missing file starts empty; a file that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(registryFile(), e);
+    return { accounts: [] };
   }
 }
 
@@ -684,8 +685,8 @@ export function writePersonOrder(person: string, order: string[]) {
   try {
     s = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
   } catch (e) {
-    // Only a missing file is the first setting of this person; a file that does not read must not be overwritten.
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`Your settings file does not read, so the order was not saved: ${(e as Error).message}`);
+    // Only a missing file is the first setting of this person; a file that does not read is kept aside.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(file, e);
   }
   s.accountOrder = order;
   fs.mkdirSync(path.dirname(file), { recursive: true });

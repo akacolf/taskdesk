@@ -135,6 +135,20 @@ test('relay: an offset it no longer has, or no relay, is "gone" (exit 75)', asyn
   assert.equal(c.child.gone, true, 'missing relay marks gone');
 });
 
+test('relay: what the session writes to stderr right before it exits arrives before the exit code', async () => {
+  // The reason of a failed start is often the last thing on stderr. A long one, so the relay still reads it when the
+  // process is gone; a few runs, because it is a race.
+  for (let i = 0; i < 5; i++) {
+    const sock = path.join(dir, `e${i}.sock`);
+    const relay = spawn(...serveCmd(['serve', sock, '--', 'sh', '-c', 'sleep 0.3; printf "%060000d the reason" 1 >&2; exit 3']), { stdio: 'ignore', env });
+    const a = attach(sock, 0);
+    lines(a.child);
+    assert.equal(await exited(a.child), 3);
+    assert.ok(a.errs.join('').endsWith('the reason'), `run ${i}: the end of stderr is there`);
+    await until('relay.exitCode !== null', () => relay.exitCode !== null, 5000);
+  }
+});
+
 test('RelayChild: attach exit 75 sets gone, while a relayed child exiting 75 does not', async () => {
   const p1 = fakeProc();
   const c1 = new RelayChild(p1 as never, { from: 42, proto: 'jsonrpc', stopUnit: () => {} });
@@ -349,4 +363,26 @@ test('relay with plain lines: a Codex-like child reads its prompt to eof; a new 
   assert.deepEqual(JSON.parse(gotB[0]), { type: 'item', n: 0, p: 'the prompt' });
   assert.equal(gotB[4], '{"type":"turn.completed"}');
   await until('relay.exitCode !== null', () => relay.exitCode !== null, 5000);
+});
+
+test('relay: a last line without a newline keeps the frames after it: the exit code and late stderr still arrive', async () => {
+  // A CLI killed in the middle of a line, or one whose last words have no newline. The frame after it must start a line
+  // of its own, else the client takes it for output and reports the attach's exit code 0 instead of the session's.
+  const run = async (name: string, script: string) => {
+    const sock = path.join(dir, name);
+    const relay = spawn(...serveCmd(['serve', sock, '--', process.execPath, '-e', script]), { stdio: 'ignore', env });
+    const a = attach(sock, 0);
+    const got = lines(a.child);
+    const code = await exited(a.child);
+    await until('relay.exitCode !== null', () => relay.exitCode !== null, 5000);
+    return { got, code, errs: a.errs.join('') };
+  };
+  const killed = await run('k.sock', `process.stdout.write('{"a":1}\\n{"type":"resu',()=>process.kill(process.pid,'SIGKILL'));`);
+  assert.equal(killed.code, 137, 'the kill is seen, not exit 0');
+  assert.deepEqual(killed.got, ['{"a":1}', '{"type":"resu']);
+  // stdout ends first, stderr and the exit come later.
+  const late = await run('l.sock', `process.stdout.write('not signed in',()=>{require('fs').closeSync(1);setTimeout(()=>{process.stderr.write('oops\\n',()=>setTimeout(()=>process.exit(3),200));},200);});`);
+  assert.equal(late.code, 3);
+  assert.deepEqual(late.got, ['not signed in']);
+  assert.ok(late.errs.includes('oops'), 'stderr after the last line');
 });

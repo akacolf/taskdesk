@@ -5,9 +5,9 @@
 // Android: an asset page), then calls `TaskdeskPhone.receive(msg)`; this page posts its messages back with `post`.
 //
 // From the app: {type: 'start', saved, tz, channel, raw} | {type: 'act', action, params, token?} | {type: 'reply', id,
-// status, body, error?} | {type: 'forget', joined} | {type: 'stop'}.
+// status, body, error?} | {type: 'setupStart'} | {type: 'forget', joined} | {type: 'stop'}.
 // To the app: {type: 'request', id, url, method, headers, body} | the messages of phonesetup.cjs (model, watch, join,
-// end, persist) | {type: 'state', state} | {type: 'ready'} | {type: 'error', message}.
+// end, persist, texts) | {type: 'state', state} | {type: 'ready'} | {type: 'error', message}.
 // The provider token comes in only with an `act` of action `token` and lives in phonesetup.cjs's memory only.
 // Tested in phonesetup.test.cjs (runs this file in a vm with the real files).
 (function (root) {
@@ -44,6 +44,7 @@
     b.toString = (enc) => {
       if (enc === 'hex') return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
       if (enc === 'base64') return toB64(b);
+      if (enc === 'base64url') return toB64(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
       return new TextDecoder().decode(b);
     };
     return b;
@@ -52,6 +53,7 @@
     from(v, enc) {
       if (typeof v !== 'string') return wrap(new Uint8Array(v));
       if (enc === 'base64') return wrap(fromB64(v));
+      if (enc === 'base64url') return wrap(fromB64(v.replace(/-/g, '+').replace(/_/g, '/')));
       if (enc === 'hex') return wrap(new Uint8Array((v.match(/../g) || []).map((h) => parseInt(h, 16))));
       return wrap(utf8(v));
     },
@@ -135,6 +137,12 @@
       if (msg.type === 'act') {
         Promise.resolve(setup.act(String(msg.action), msg.params || {}, msg.action === 'token' ? String(msg.token || '') : ''))
           .then((r) => post({ type: 'state', state: setup.state(), ...(r === 'leave' ? { leave: true } : {}) }))
+          .catch((e) => post({ type: 'error', message: String((e && e.message) || e) }));
+        return;
+      }
+      if (msg.type === 'setupStart') {
+        Promise.resolve(setup.setupStart())
+          .then(() => post({ type: 'state', state: setup.state() }))
           .catch((e) => post({ type: 'error', message: String((e && e.message) || e) }));
         return;
       }

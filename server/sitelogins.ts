@@ -26,8 +26,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { getDomain } from 'tldts';
 import { DATA_DIR } from './store.ts';
+import { setAside } from './setaside.ts';
+import { registrable } from './loginfill.ts';
 import { type CardMeta, type CardSecrets, type ItemMeta, type ItemSecrets, type OpRunner, runOp, slugOf } from './onepass.ts';
 import { type ManagerId, ITEM_ID, isManagerId, managerFor, managerOfToken } from './pwmanagers.ts';
 import { type Sealed, isMacKeyText, isSealed, keyCode } from './sealed.ts';
@@ -81,7 +82,7 @@ export type MacKey = {
   at?: number;
   text?: string;
   signature?: string;
-  /** `computer`: the computer set itself up (Settings › Passwords › This computer, the person's own click): it holds its
+  /** `computer`: the computer set itself up (Settings › Passwords and keys › This computer, the person's own click): it holds its
    *  own vaults and approves them with Touch ID without a phone. A paired phone signs the same key later (`text`,
    *  `signature`) and seals its own vaults to it too (linking). Missing: added by the phone after the pairing. */
   by?: 'computer';
@@ -117,7 +118,7 @@ export type MacVaults = { slugs: string[]; at: number };
 export type MacPairing = { phoneKey: string; loginsKey: string | null; host: string; at: number; platform?: 'windows' | 'linux'; node?: string };
 /** `paused`: vault slug → until when 1Password limits its reads (a rate limit the iPhone or the Mac hit): no device is
  *  asked to read it before then, the agent is told at once (vaulterrors.ts). */
-/** `removed`: 1Password vault slug → when the person removed it (Settings › Passwords). The computer forgets its token
+/** `removed`: 1Password vault slug → when the person removed it (Settings › Passwords and keys). The computer forgets its token
  *  for it (items-forget) and its lists no longer bring the vault back, unless it was set up there again since. */
 type PersonCfg = { key?: PhoneKey; computers?: MacKey[]; /** Before several computers (12.2026): read into `computers` until COMPUTERS_COMPAT_UNTIL. */ mac?: MacKey; paired?: MacPairing; vaults: VaultCfg[]; minutes?: number; macVaults?: MacVaults; paused?: Record<string, number>; removed?: Record<string, number> };
 
@@ -237,30 +238,11 @@ export const IDPS: { id: 'google' | 'microsoft' | 'apple'; name: string; hosts: 
   { id: 'apple', name: 'Apple', hosts: ['appleid.apple.com', 'idmsa.apple.com', 'account.apple.com'], domains: ['apple.com', 'icloud.com', 'me.com'] },
 ];
 
-/** Sign-in widgets a site embeds in a frame of another host: the frame's exact host and the exact tab hosts it may get
- *  that site's login on (loginfill.ts `frameHosts`: only as a child frame, only under a top page on that tab host).
- *  Fixed and reviewed, never from a page or an agent: App Store Connect's sign-in is Apple's idmsa widget. */
-export const FRAME_LOGINS: { frame: string; tabs: string[] }[] = [
-  { frame: 'idmsa.apple.com', tabs: ['appstoreconnect.apple.com', 'developer.apple.com'] },
-];
-
-/** The frame hosts a login may be filled into on a tab of this host (FRAME_LOGINS). */
-export function frameHostsFor(tabHost: string): string[] {
-  const t = tabHost.toLowerCase().replace(/\.$/, '');
-  return FRAME_LOGINS.filter((f) => f.tabs.includes(t)).map((f) => f.frame);
-}
-
 /** The identity provider whose sign-in page this host is, or null. */
 export const idpOf = (host: string) => {
   const h = host.toLowerCase().replace(/\.$/, '');
   return IDPS.find((p) => p.hosts.includes(h)) ?? null;
 };
-
-/** The registrable domain by the Public Suffix List, private suffixes included (vercel.app, github.io, pages.dev
- *  are suffixes, so each app is its own site); null when there is none. */
-export function registrable(host: string): string | null {
-  return getDomain(host.toLowerCase().replace(/\.$/, ''), { allowPrivateDomains: true }) || null;
-}
 
 /** localhost and IP addresses: never filled (any local user can listen on a port of the shared server). */
 const isLocal = (h: string) => h === 'localhost' || h.endsWith('.localhost') || /^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(':');
@@ -294,36 +276,15 @@ let saved: Saved | null = null;
 
 function load(): Saved {
   if (saved) return saved;
-  // Only a missing file is a first start. Any other read error (EACCES, EIO, EMFILE, a lock on Windows) may pass:
-  // throw and keep nothing in memory, so the next call reads the file again, as issues.ts does. A file that reads but
-  // is not JSON, or not an object, stays next to it: the next save would otherwise write over every person's vaults,
-  // pairing and open requests.
-  let text: string | null = null;
   try {
-    text = fs.readFileSync(FILE, 'utf8');
+    const v = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
+    saved = { people: v.people ?? {}, grants: Array.isArray(v.grants) ? v.grants : [] };
   } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT') throw new Error(`site-logins.json could not be read (${code ?? (e as Error).name}); nothing was changed, the next call tries again`);
+    // Only a missing file is a first start; a file that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(FILE, e);
+    saved = { people: {}, grants: [] };
   }
-  let v: unknown = null;
-  let why = '';
-  if (text !== null) {
-    try {
-      v = JSON.parse(text);
-      if (!v || typeof v !== 'object' || Array.isArray(v)) why = 'is not an object';
-    } catch (e) {
-      // The kind only: a parse error's message quotes the file, and the file holds sealed tokens.
-      why = (e as Error).name;
-    }
-  }
-  if (why) {
-    const aside = `${FILE}.broken-${Date.now()}`;
-    fs.renameSync(FILE, aside);
-    console.error(`[site-logins] site-logins.json did not read (${why}); kept as ${path.basename(aside)}`);
-    v = null;
-  }
-  const s = (v ?? {}) as Partial<Saved>;
-  saved = { people: s.people ?? {}, grants: Array.isArray(s.grants) ? s.grants : [] };
   // "Add this Mac" waited for the iPhone until 28.11.2026; the pairing does it now, so a waiting key is gone.
   for (const c of Object.values(saved.people)) delete (c as { macPending?: unknown }).macPending;
   for (const c of Object.values(saved.people)) migrateComputers(c);
@@ -455,7 +416,7 @@ export function notePairing(person: string, p: { phoneKey: string; loginsKey: st
 export function setMacKey(person: string, input: { publicKey: unknown; text: unknown; signature: unknown; sealed: unknown }, now = Date.now()): MacKey {
   const c = load().people[person];
   const p = c?.paired;
-  if (!c || !p?.loginsKey) throw new Error('Pair this phone with your computer first (Settings → Your computer → Pair): the pairing tells the phone which key is the computer\'s.');
+  if (!c || !p?.loginsKey) throw new Error('Pair this phone with your computer first (Settings › Your computer › Pair): the pairing tells the phone which key is the computer\'s.');
   if (input.publicKey !== p.loginsKey) throw new Error('This is not the logins key of the paired Mac.');
   if (!isMacKeyText(input.text, p.loginsKey)) throw new Error('The signed text does not name this Mac key.');
   if (typeof input.signature !== 'string' || input.signature.length < 40 || input.signature.length > 400 || !checkSigned(p.phoneKey, input.text, input.signature)) throw new Error('Not signed by the paired phone.');
@@ -514,7 +475,7 @@ export function registerComputerKey(person: string, input: { publicKey: unknown;
   // before several computers has none and stands for the default computer) only with `replace`: its copies go.
   // A key without a node is the one computer of before several computers: "Set up again" there (replace) swaps it.
   const before = list.find((m) => (node && m.node === node) || (!m.node && (input.node === undefined || replace)));
-  if (before && !replace) throw new Error(`${before.host} is set up for passwords already with another key. Remove it first (Settings › Passwords), then set up this computer.`);
+  if (before && !replace) throw new Error(`${before.host} is set up for passwords already with another key. Remove it first (Settings › Passwords and keys), then set up this computer.`);
   if (before) dropComputer(person, c, before.publicKey);
   const m: MacKey = { publicKey, host, requestedAt: now, at: now, by: 'computer', ...bound, ...computerFacts(input), ...(node ? { node } : {}) };
   c.computers = [...(c.computers ?? []), m];
@@ -574,7 +535,7 @@ export function removeMacKey(person: string, opts: { pairing?: boolean; publicKe
   return m?.publicKey ?? null;
 }
 
-/** The phone published its key (Settings → Protected → Website logins). A new key makes the sealed tokens useless:
+/** The phone published its key (Settings › Protected › Website logins). A new key makes the sealed tokens useless:
  *  only with `replace`, and those vaults then need the setup again. */
 export function setPhoneKey(person: string, publicKey: unknown, signed: { text?: unknown; signature?: unknown } | undefined, replace = false): PhoneKey {
   if (typeof publicKey !== 'string') throw new Error('No key.');
@@ -629,9 +590,9 @@ export function putVault(person: string, input: { /** Taskdesk's own vaults (pws
     const toPhone = input.sealed !== undefined && input.sealed !== null;
     const toMac = input.sealedMac !== undefined && input.sealedMac !== null;
     // Each device holds its own copy: the phone's, the computer's, or both. A vault needs at least one of them.
-    if (!toPhone && !toMac) throw new Error(c.key || c.computers?.length ? 'An on-request vault needs its token sealed to your phone or your computer.' : 'No phone or computer key yet: set up the phone app (Settings → Protected → Website logins) or this computer (Settings › Passwords › This computer).');
+    if (!toPhone && !toMac) throw new Error(c.key || c.computers?.length ? 'An on-request vault needs its token sealed to your phone or your computer.' : 'No phone or computer key yet: set up the phone app (Settings › Protected › Website logins) or this computer (Settings › Passwords and keys › This computer).');
     if (toPhone) {
-      if (!c.key) throw new Error('No phone key yet: on the phone, Settings → Protected → Website logins → Set up.');
+      if (!c.key) throw new Error('No phone key yet: on the phone, Settings › Protected › Website logins › Set up.');
       if (!isSealed(input.sealed, c.key.publicKey)) throw new Error('The sealed token does not fit the phone key the server has.');
       v.sealed = input.sealed as Sealed;
     }
@@ -756,9 +717,9 @@ export function setPhoneToken(person: string, input: { name: unknown; account: u
   const slug = slugOf(name);
   if (!name || name.length > 100 || !SLUG.test(slug)) throw new Error('A vault name is needed.');
   // The computer's own share (items-share) of a vault the person removed: refused. A setup (the person) adds it again.
-  if (fromComputer && !c.vaults.some((x) => x.slug === slug) && stillRemoved(c, slug, input.addedAt)) throw new Error(`${name} was removed in Settings › Passwords.`);
+  if (fromComputer && !c.vaults.some((x) => x.slug === slug) && stillRemoved(c, slug, input.addedAt)) throw new Error(`${name} was removed in Settings › Passwords and keys.`);
   if (!fromComputer && c.removed?.[slug] !== undefined) delete c.removed[slug];
-  if (!c.key) throw new Error('No phone key yet: on the phone, Settings → Protected → Website logins → Set up.');
+  if (!c.key) throw new Error('No phone key yet: on the phone, Settings › Protected › Website logins › Set up.');
   if (!isSealed(input.sealed, c.key.publicKey)) throw new Error('The sealed token does not fit the phone key the server has.');
   let v = c.vaults.find((x) => x.slug === slug);
   if (v && v.tier === 'request') throw new Error(`${v.name} is on request here: remove it first.`);
@@ -893,15 +854,7 @@ export function sweep(now = Date.now()) {
   if (changed) save();
 }
 // Secrets go at their end even when nothing else happens.
-// A file that cannot be read makes load() throw; a timer must not take the service down with it.
-export function sweepTick() {
-  try {
-    sweep();
-  } catch (e) {
-    console.error(`[site-logins] sweep skipped: ${(e as Error).message}`);
-  }
-}
-setInterval(sweepTick, 30_000).unref();
+setInterval(() => sweep(), 30_000).unref();
 
 /** The task's active approval for this site that holds this item's secrets (or any item of the site). */
 export function activeFor(taskId: string, site: string, key?: string): LoginGrant | undefined {
@@ -992,7 +945,7 @@ export function requestLogin(input: { person: string; taskId: string; taskTitle:
   return { grant: g, joined: false };
 }
 
-// ---------- keys (Settings › Secrets, server/secrets.ts) ----------
+// ---------- keys (Settings › Keys, server/secrets.ts) ----------
 
 /** The label a key's request shows where a login shows its site (phones, the computer's dialog). */
 export const keySite = (name: string) => `${name} (key)`;

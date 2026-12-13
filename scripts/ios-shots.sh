@@ -22,11 +22,17 @@ OUT="$ROOT/ios-shots"; DATA="$(mktemp -d)"; IP="${SHOTS_IP:-100.64.0.11}"; PORT=
 # Android's. Named store-*; store/compose.py frames them.
 # SHOTS_ONLY=german for the app in German (the person's setting `language`), shots named de-*.
 # SHOTS_ONLY=projects for the list in projects and a project's page (on the in-app demo).
+# SHOTS_ONLY=environments for Settings › Environments as a map.
+# SHOTS_ONLY=settings for the Settings tab, its Tasks and replies and Profile pages, and Settings in dark mode.
 mkdir -p "$OUT" "$DATA/events"
-[ "${SHOTS_ONLY:-}" = workingchip ] && echo '{"workingChip":true}' > "$DATA/settings.json"
-[ "${SHOTS_ONLY:-}" = german ] && echo '{"language":"de"}' > "$DATA/settings.json"
+# The person's settings. Always a finished welcome tour (onboardedAt) and a name: without them the app puts the
+# tour ("What should Taskdesk call you?", OnboardingGate in OnboardingView.swift) over every shot.
+EXTRA='{}'
+[ "${SHOTS_ONLY:-}" = workingchip ] && EXTRA='{"workingChip":true}'
+[ "${SHOTS_ONLY:-}" = german ] && EXTRA='{"language":"de"}'
 # SHOTS_ONLY=models: the model picker (ModelPicker.swift) on ♥ with a favourite, and on the Claude tab; New task's Model row.
-[ "${SHOTS_ONLY:-}" = models ] && echo '{"favorites":[{"provider":"claude","model":"haiku"}]}' > "$DATA/settings.json"
+[ "${SHOTS_ONLY:-}" = models ] && EXTRA='{"favorites":[{"provider":"claude","model":"haiku"}]}'
+node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ name: "Sam", onboardedAt: Date.now(), ...JSON.parse(process.argv[2]) }))' "$DATA/settings.json" "$EXTRA"
 # The phone listener binds to a Tailscale address only: give the loopback one.
 ifconfig | grep -q "inet $IP " || sudo ifconfig lo0 alias "$IP" up
 NOW=$(($(date +%s) * 1000))
@@ -269,6 +275,8 @@ cat > "$DATA/events/demo-quote.jsonl" <<JSON
 {"id":"q3","at":$((NOW - 120000)),"kind":"user","by":"person","text":"[Replying to the agent's message]\n> Staging is renewed. Production uses a different chain: the old intermediate is still on 3 hosts.\n> Shall I swap the chain on those hosts first, or renew production as it is?\n\nSwap the chain first, then renew."}
 {"id":"q4","at":$((NOW - 60000)),"kind":"assistant","text":"Done: the 3 hosts have the new chain and production is renewed. The monitoring shows the new fingerprint."}
 JSON
+# The welcome tour is done: a fresh data folder would open the app on its first step, over every page the shots go to.
+echo "{\"marks\":{},\"finishedAt\":$NOW,\"finishedBy\":\"person\"}" > "$DATA/onboarding.json"
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 TASKDESK_MODE=server TASKDESK_BOTS=on TASKDESK_DATA="$DATA" TASKDESK_PORT=5290 TASKDESK_MOBILE_PORT=$PORT TASKDESK_MOBILE_HOST=$IP \
   TASKDESK_ACCOUNT_USAGE=off TASKDESK_BROWSER_BIN="$CHROME" node "$ROOT/server/index.ts" > "$OUT/server.log" 2>&1 &
@@ -294,6 +302,9 @@ shot() { # name, wait seconds, launch args…
   sleep "$wait"
   xcrun simctl io "$DEV" screenshot ${SHOTS_DISPLAY:+--display="$SHOTS_DISPLAY" --mask=black} "$OUT/$name.png"
 }
+# One launch before the first shot: the first launches on a fresh server and simulator come up without the person
+# (Settings' profile card says "Add your name") or with an empty screen.
+shot _warmup 15; rm -f "$OUT/_warmup.png"
 # SHOTS_ONLY=serve: set up the demo server and the app, write $OUT/shot.sh (shot <name> <wait> <args…>) and keep the
 # server running, so shots can be taken by hand between pose changes (the Duo's Closed/Open in the simulator's
 # Device Hub). SHOTS_DISPLAY picks the screen (the Duo: primary = outer, primary-1 = inner).
@@ -475,6 +486,21 @@ if [ "${SHOTS_ONLY:-}" = german ]; then
   shot de-8-preview-new 10 -demoOpen demo-preview -previewSeenSince 0
   kill %1 2>/dev/null || true; exit 0
 fi
+# SHOTS_ONLY=settings: the Settings tab, Tasks and replies, Profile, and the Settings tab in dark mode.
+if [ "${SHOTS_ONLY:-}" = settings ]; then
+  shot 4b-settings 8 -demoSettings 1
+  shot 4c-settings-behavior 8 -demoSettings 1 -demoBehavior 1 -linksInApp 1
+  shot 4e-settings-notifications 8 -demoSettings 1 -demoNotifications 1
+  xcrun simctl ui "$DEV" appearance dark
+  shot 65-dark-settings 8 -demoSettings 1
+  xcrun simctl ui "$DEV" appearance light
+  kill %1 2>/dev/null || true; exit 0
+fi
+# SHOTS_ONLY=environments: Settings › Environments as a map (the demo places: this server, a linked computer, an SSH machine, an offline one).
+if [ "${SHOTS_ONLY:-}" = environments ]; then
+  shot 93-environments-map 10 -demoSettings 1 -demoEnvironments 1
+  kill %1 2>/dev/null || true; exit 0
+fi
 if [ "${SHOTS_ONLY:-}" = workingchip ]; then
   shot 50-chips-needs-you 8
   shot 51-chips-working 8 -demoSection working
@@ -509,6 +535,12 @@ model_shots() { # the model picker (ModelPicker.swift): ♥, then the Claude tab
   shot 88-new-task-model-picker 12 -demoNew 1 -demoNewModel claude/opus -demoNewModels 1 -demoModelTab claude
 }
 if [ "${SHOTS_ONLY:-}" = models ]; then model_shots; kill %1 2>/dev/null || true; exit 0; fi
+# SHOTS_ONLY=connect: Settings › Connectors with Connect a service (the in-app demo's catalog).
+if [ "${SHOTS_ONLY:-}" = connect ]; then
+  shot 91-connect-service 12 -demoApp 1 -demoLogins 1
+  kill %1 2>/dev/null || true
+  exit 0
+fi
 if [ "${SHOTS_ONLY:-}" = remind ]; then
   shot 13-remind-done 10 -demoOpen demo-remind-done
   shot 14-remind-ask 10 -demoOpen demo-remind-ask
@@ -520,6 +552,8 @@ fi
 # full set (master, the label, a run by hand).
 full() { [ "${SHOTS_SET:-all}" != checked ]; }
 shot 1-ask-card 10 -demoOpen demo-ask
+# Settings › Connectors with Connect a service (the built-in demo's catalog).
+shot 91-connect-service 12 -demoApp 1 -demoLogins 1
 if full; then shot 70-approval-card 10 -demoOpen demo-approval; fi
 if full; then shot 48-answered-cards 10 -demoOpen demo-answered; fi
 if full; then shot 49-reply-archive 10 -demoOpen demo-reply; fi
@@ -527,6 +561,8 @@ if full; then shot 2-live-view 16 -demoBrowser https://example.com/; fi
 if full; then shot 4-task-list 8; fi
 # A page the agent opened that was not opened here yet: the Preview button with its dot and the "Open preview" row (#1413).
 if full; then shot 84-preview-new 10 -demoOpen demo-preview -previewSeenSince 0; fi
+# Settings › Environments as a map (the server, this app and the other machines, lines for in use, standby and offline).
+shot 93-environments-map 10 -demoSettings 1 -demoEnvironments 1
 # The list while the app cannot reach Taskdesk yet: the note says from when the list on screen is.
 shot 4f-task-list-stale 8 -demoStaleList 1
 # Opening on an old list: shadow rows in its place until the new list is in.

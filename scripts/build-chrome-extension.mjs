@@ -2,6 +2,10 @@
 // Builds the Chrome Web Store package of the Taskdesk extension: dist/chrome-extension-<version>.zip with every file
 // of chrome-extension/extension/ at the zip's root, and an empty config.js (the store version connects with a connect
 // code from Taskdesk, never with a built-in server or token). Usage: pnpm chrome-extension:build [--out <dir>]
+// [--version-name <X.Y.Z>|'']. One version across Taskdesk: the manifest's `version` is the store's own counter (it only
+// grows, like the desktop app's build number) and stays hidden; the version people see (`version_name`, shown in
+// chrome://extensions) is Taskdesk's, from the root package.json (X.Y.Z without -beta.N, so a beta's package is the
+// stable's). An empty --version-name leaves it out (a package from before, rebuilt to compare, chrome-store.mjs).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +15,8 @@ const root = path.resolve(import.meta.dirname, '..');
 const src = path.join(root, 'chrome-extension', 'extension');
 const outIdx = process.argv.indexOf('--out');
 const outDir = outIdx > 0 ? path.resolve(process.argv[outIdx + 1]) : path.join(root, 'dist');
+const nameIdx = process.argv.indexOf('--version-name');
+const versionName = nameIdx > 0 ? (process.argv[nameIdx + 1] ?? '') : /^\d+\.\d+\.\d+/.exec(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version)?.[0] ?? '';
 
 const files = {};
 const walk = (dir, rel) => {
@@ -24,6 +30,11 @@ walk(src, '');
 files['config.js'] = Buffer.from('// The store version keeps no server or token here: connect it from Taskdesk (Settings › Your Chrome › Connect).\nexport const CONFIG = {}\n');
 
 const manifest = JSON.parse(files['manifest.json'].toString('utf8'));
+if (versionName) {
+  if (!/^\d+\.\d+\.\d+$/.test(versionName)) throw new Error(`--version-name ${versionName}: X.Y.Z`);
+  manifest.version_name = versionName;
+  files['manifest.json'] = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+}
 if (manifest.host_permissions?.length) throw new Error('The store version asks for no host permissions.');
 for (const [name, buf] of Object.entries(files)) {
   if (/\.(js|html)$/.test(name) && /\beval\(|new Function\(|https?:\/\/[^'"\s]+\.js['"]/.test(buf.toString('utf8'))) throw new Error(`${name}: no eval and no remote scripts in the store version.`);

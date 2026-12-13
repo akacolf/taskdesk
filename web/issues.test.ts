@@ -46,7 +46,7 @@ test('the sidebar count: my open ones only', () => {
   assert.equal(myOpenCount([], 'me'), 0);
 });
 
-import { addFieldsFor, cleanGroupBy, cleanHidden, cleanOrderDir, cleanOrderField, displayChanged, dropFields, groupingsFor, groupIssues, hasDirection, nextGroupBy, NO_LABEL, orderSorter, recentEnough, uniqueOrder, doneWindowOf, doneWindowMs, RECENT_DONE_MS } from './issues.ts';
+import { addFieldsFor, cleanGroupBy, cleanHidden, cleanOrderDir, cleanOrderField, displayChanged, dropFields, existingGroup, groupingsFor, groupIssues, hasDirection, nextGroupBy, NO_LABEL, orderSorter, recentEnough, uniqueOrder, doneWindowOf, doneWindowMs, RECENT_DONE_MS } from './issues.ts';
 
 // Display (Linear's): one Ordering key with a direction, fixed tie-breakers inside it.
 const rows = [
@@ -73,6 +73,13 @@ test('Ordering: priority, then due date, then last updated; the direction flips 
   assert.equal(cleanOrderField(null), 'priority');
   assert.equal(cleanOrderField('due'), 'due', 'the old Order menu value carries over');
   assert.equal(cleanOrderDir('x'), 'asc');
+});
+
+test('the older Order menu sorts a day without a time at 09:00 too (#1440)', async () => {
+  const { sorter } = await import('./issues.ts');
+  const same = { priority: 2, order: 0, at: 1, updatedAt: 1, text: '' };
+  const xs = [{ ...same, n: 'A', due: '2026-12-20' }, { ...same, n: 'B', due: '2026-12-20T06:00' }, { ...same, n: 'C', due: '2026-12-20T12:00' }];
+  assert.equal(xs.sort(sorter('due')).map((x) => x.n).join(''), 'BAC');
 });
 
 const ctx = { me: 'me', people: ['me', 'bob'], groups: ['g1', 'g2'], labels: ['bug', 'design', 'ios', 'backend'] };
@@ -106,6 +113,8 @@ test('Grouping per layout, the drop into a board column, recent done ones, prope
   assert.deepEqual(dropFields(a, 'label', 'bug', 'ios'), { labels: ['ios'] }, 'no label twice');
   assert.deepEqual(dropFields(a, 'label', 'bug', NO_LABEL), { labels: [] });
   assert.equal(dropFields(a, 'status', 'todo', 'todo'), null);
+  assert.equal(existingGroup([{ id: '1', name: 'Bills' }], ' bills ')?.id, '1');
+  assert.equal(existingGroup([{ id: '1', name: 'Bills' }], 'Tax'), undefined);
   const now = 100 * 86_400_000;
   const done = (days: number) => ({ status: 'done', doneAt: now - days * 86_400_000, updatedAt: 0 });
   assert.ok(recentEnough(done(3), now) && !recentEnough(done(20), now));
@@ -144,13 +153,22 @@ test('the shared Display cases (web/issues.cases.json, also run by the phone app
   const c = JSON.parse(readFileSync(new URL('./issues.cases.json', import.meta.url), 'utf8')) as {
     rows: Row[]; ordering: { order: Parameters<typeof orderSorter>[0]; dir: 'asc' | 'desc'; expect: string }[]; groupingOrder: Parameters<typeof orderSorter>[0];
     grouping: { by: Parameters<typeof groupIssues>[1]; empty?: boolean; expect: string[] }[]; ctx: Parameters<typeof groupIssues>[2];
+    dueOrdering: { rows: Row[]; ordering: { order: Parameters<typeof orderSorter>[0]; dir: 'asc' | 'desc'; expect: string }[] };
     defaults: { list: string; board: string; boardHasNone: boolean }; recent: { now: number; cases: { status: string; doneAgoDays: number; shown: boolean }[] };
   };
   for (const o of c.ordering) assert.equal([...c.rows].sort(orderSorter<Row>(o.order, o.dir)).map((x) => x.n).join(''), o.expect, `${o.order} ${o.dir}`);
+  for (const o of c.dueOrdering.ordering) assert.equal([...c.dueOrdering.rows].sort(orderSorter<Row>(o.order, o.dir)).map((x) => x.n).join(''), o.expect, `due times: ${o.order} ${o.dir}`);
   const cmp = orderSorter<Row>(c.groupingOrder);
   for (const g of c.grouping) assert.deepEqual(keyed(groupIssues(c.rows, g.by, c.ctx, cmp, !!g.empty)), g.expect, g.by);
   assert.equal(cleanGroupBy(null, 'list'), c.defaults.list);
   assert.equal(cleanGroupBy(null, 'board'), c.defaults.board);
   assert.equal(groupingsFor('board').some((x) => x.id === 'none'), c.defaults.boardHasNone);
   for (const r of c.recent.cases) assert.equal(recentEnough({ status: r.status, doneAt: c.recent.now - r.doneAgoDays * 86_400_000, updatedAt: 0 }, c.recent.now), r.shown, JSON.stringify(r));
+});
+
+test('a drop into a label column tags the label as it is written ("Bug"), not as its lower-case column key', () => {
+  // Board › Display › Grouping › Label: the columns are keyed in lower case (groupKeys), the label keeps its case.
+  assert.deepEqual(dropFields(rows[2], 'label', NO_LABEL, 'bug', 'Bug'), { labels: ['Bug'] });
+  assert.deepEqual(dropFields(rows[3], 'label', 'design', 'bug', 'Bug'), { labels: ['Bug'] }, 'swaps design for Bug');
+  assert.deepEqual(dropFields(rows[1], 'label', 'bug', 'design', 'design'), { labels: ['design'] }, 'Bug goes, whatever its case');
 });

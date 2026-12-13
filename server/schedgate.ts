@@ -14,13 +14,14 @@ export const SKIP_CODE = 1;
 export const SKIP_MARKER = 'TASKDESK_SKIP';
 const GATE_TIMEOUT = 60_000;
 const MAX_OUT = 4000;
+const SKIP_LINE = new RegExp(`^${SKIP_MARKER}\\b`, 'm');
 
 export type GateResult = { code: number | null; out: string; err: string; timedOut: boolean };
 export type GateDecision = { run: false } | { run: true; note: string };
 
 /** What a gate's result means for the run (pure). */
 export function gateDecision(r: GateResult): GateDecision {
-  if ((!r.timedOut && r.code === SKIP_CODE) || new RegExp(`^${SKIP_MARKER}\\b`, 'm').test(r.out)) return { run: false };
+  if ((!r.timedOut && r.code === SKIP_CODE) || SKIP_LINE.test(r.out)) return { run: false };
   const out = r.out.trim().slice(-MAX_OUT);
   if (!r.timedOut && r.code === 0) return { run: true, note: out ? `\n\n[Taskdesk: the gate of this run printed:]\n${out}` : '' };
   const why = r.timedOut ? `did not finish in ${GATE_TIMEOUT / 1000} s` : `exited with ${r.code}`;
@@ -31,7 +32,7 @@ export function gateDecision(r: GateResult): GateDecision {
 /** A gate that went wrong, for the care failure log (care.ts; pure): a timeout, or an exit other than 0 (run) and 1 /
  *  TASKDESK_SKIP (skip). null: the gate worked. */
 export function gateFailure(r: GateResult): 'gate-timeout' | 'gate-error' | null {
-  if (r.code === SKIP_CODE || new RegExp(`^${SKIP_MARKER}\\b`, 'm').test(r.out)) return null;
+  if (r.code === SKIP_CODE || SKIP_LINE.test(r.out)) return null;
   if (r.timedOut) return 'gate-timeout';
   if (r.code === 0) return null;
   return 'gate-error';
@@ -55,7 +56,12 @@ export function runGate(cmd: string, cwd: string, owner: RunAsPerson | null, tas
     let out = '';
     let err = '';
     let timedOut = false;
-    child.stdout?.on('data', (d: Buffer) => (out = (out + d.toString()).slice(-64_000)));
+    child.stdout?.on('data', (d: Buffer) => {
+      out += d.toString();
+      if (out.length <= 64_000) return;
+      // A skip line the trim cuts off still counts: it stays in front of the kept end.
+      out = (SKIP_LINE.test(out) ? `${SKIP_MARKER}\n` : '') + out.slice(-64_000);
+    });
     child.stderr?.on('data', (d: Buffer) => (err = (err + d.toString()).slice(-8_000)));
     let settled = false;
     let late: NodeJS.Timeout | undefined;

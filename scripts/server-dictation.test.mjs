@@ -2,7 +2,7 @@
 // TD_DICTATION_LIB=1 (the request word, the env file) and the units' text.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +12,8 @@ const SCRIPT = fileURLToPath(new URL('./server/dictation.sh', import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-dict-sh-'));
 // dictation.sh runs on the Linux server only and uses GNU mv and dd, which a Mac does not have.
 const skip = process.platform === 'darwin' && 'needs the GNU tools of the Linux server';
+// status() writes its JSON with jq, which a Linux server has (install-server.sh) but `pnpm test` does not need.
+const noJq = spawnSync('jq', ['--version']).status !== 0 && 'jq is not installed';
 
 /** Runs `fn args...` from dictation.sh in bash with extra env; returns its output. */
 function runEnv(env, fn, ...args) {
@@ -47,6 +49,14 @@ test('take_request: never through a link', { skip }, () => {
   assert.equal(run('take_request', data), '');
   assert.equal(fs.readFileSync(target, 'utf8'), 'install\n', 'the target stays');
   assert.ok(!fs.existsSync(path.join(data, 'dictation', 'request')), 'the link itself is gone');
+  // No request folder: nothing, quietly.
+  assert.equal(run('take_request', path.join(tmp, 'nothing-here')), '');
+});
+
+// It marks the install failed through status(), which needs jq.
+test('take_request: a link where the folder belongs is refused, moved aside and marked failed', { skip: skip || noJq }, () => {
+  const data = path.join(tmp, 'd2b');
+  fs.mkdirSync(path.join(data, 'dictation'), { recursive: true });
   // A link where the folder belongs: refused, moved aside (so the path unit does not start again), exit 0, failed.
   const linked = path.join(tmp, 'd3');
   const state = path.join(tmp, 'state3');
@@ -59,8 +69,6 @@ test('take_request: never through a link', { skip }, () => {
   assert.ok(fs.readdirSync(linked).some((n) => n.startsWith('dictation.refused.')));
   assert.equal(fs.readFileSync(path.join(data, 'dictation', 'request'), 'utf8'), 'install\n', 'the link target stays');
   assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'status.json'), 'utf8')).state, 'failed');
-  // No request folder: nothing, quietly.
-  assert.equal(run('take_request', path.join(tmp, 'nothing-here')), '');
 });
 
 test('take_request: a folder named request is moved aside, so the path unit stops', { skip }, () => {

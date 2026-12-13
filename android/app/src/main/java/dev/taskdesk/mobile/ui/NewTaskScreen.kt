@@ -84,6 +84,8 @@ fun NewTaskScreen(
     onOpenTask: (String) -> Unit = {},
     /** New task in a project (a project heading or page): the title names it and the task goes into it. */
     project: dev.taskdesk.mobile.Project? = null,
+    /** More new tasks that did not start wait for the next New task (web NewSession's hint). */
+    moreWaiting: Boolean = false,
 ) {
     val p = LocalPalette.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -170,7 +172,8 @@ fun NewTaskScreen(
                 ModelField(model, traits, models, providers) { picking = true }
             }
             if (offline) Text(tr("Offline · view only"), color = p.inkFaint, style = MaterialTheme.typography.bodySmall)
-            if (error != null) Text(error, color = p.danger, style = MaterialTheme.typography.bodySmall)
+            (error ?: shared?.why)?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodySmall) }
+            if (moreWaiting) Text(if (prompt.isBlank()) tr("Reopen New task to recover the saved draft.") else tr("Send or clear this draft, then reopen New task to recover the previous one."), color = p.inkMuted, style = MaterialTheme.typography.bodySmall)
             Button(onClick = { onStart(NewTask(prompt, cwd, place, model, files, null, incognito && incognitoOn && project == null, traits, project?.id)) }, enabled = (prompt.isNotBlank() || files.isNotEmpty()) && cwd.isNotBlank() && !sending && !offline, modifier = Modifier.fillMaxWidth()) {
                 Text(if (sending) tr("Starting…") else tr("Start##verb"))
             }

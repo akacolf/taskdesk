@@ -118,3 +118,27 @@ test('/gateway/ end to end: the real Host check, only the caller\'s own gateway,
     await new Promise<void>((r) => gw.close(() => r()));
   }
 });
+
+test('proxyGateway: an upstream that breaks after the header breaks the answer, no 502 text appended', async () => {
+  const gw = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: one\n\n', () => req.socket.destroy());
+  });
+  await new Promise<void>((r) => gw.listen(0, '127.0.0.1', () => r()));
+  const front = http.createServer((req, res) => proxyGateway(req, res, { port: (gw.address() as AddressInfo).port, path: '/u/alice/mcp/linear' }));
+  await new Promise<void>((r) => front.listen(0, '127.0.0.1', () => r()));
+  try {
+    const got = await new Promise<{ status: number; body: string; complete: boolean }>((resolve) => {
+      http.get({ host: '127.0.0.1', port: (front.address() as AddressInfo).port, path: '/gateway/u/alice/mcp/linear' }, (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('error', () => {});
+        res.on('close', () => resolve({ status: res.statusCode ?? 0, body, complete: res.complete }));
+      }).on('error', () => {});
+    });
+    assert.deepEqual(got, { status: 200, body: 'data: one\n\n', complete: false });
+  } finally {
+    front.close();
+    gw.close();
+  }
+});

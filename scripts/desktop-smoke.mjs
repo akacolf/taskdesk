@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Three-OS desktop release smoke test (Mac, Windows, Linux; .github/workflows/desktop-smoke.yml, #1058 layer 3):
-//   1. Resolves the target desktop release (from --tag, or the desktop-<channel> pointer, or the newest edge build)
-//      and the previous published release with this OS/arch's assets.
+//   1. Resolves the release with the channel's build and the one with the build before it (desktop-smoke-lib.mjs
+//      selectReleasePair): edge desktop-edge, beta the newest vX.Y.Z-beta.N or vX.Y.Z, stable the newest vX.Y.Z,
+//      each naming its build desktop-v<version>; releases desktop-v<version> from before count too (the switch).
 //   2. Starts a real local Taskdesk server on a free port with an isolated data folder (no live sockets).
 //   3. Installs and starts the packaged app in TASKDESK_SMOKE=1 TASKDESK_SMOKE_SERVICE=1 mode against that server,
 //      checking that it reaches the server (service page, not the start page) and reports the expected version.
@@ -9,7 +10,9 @@
 //      (mac-update-check.sh on macOS, windows-install-check.ps1 on Windows, linux-install-check.sh on Linux) and
 //      verifies the updated app reaches the server with the target version.
 //
-//   node scripts/desktop-smoke.mjs [--channel beta|edge|stable] [--tag desktop-vX.Y.Z] [--repo owner/repo] [--skip-update]
+//   node scripts/desktop-smoke.mjs [--channel beta|edge|stable] [--tag <release or desktop-vX.Y.Z>] [--repo owner/repo] [--skip-update]
+//   node scripts/desktop-smoke.mjs --resolve-only [--channel …] [--tag …] [--platform darwin|win32|linux] [--arch arm64|x64]
+//     prints { target, previous } as JSON and stops (scripts/mac-update-check.sh uses it).
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -17,6 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  EDGE_TAG,
   parsePointerTag,
   parseSmokeOutput,
   releaseArch,
@@ -35,8 +39,10 @@ const CHANNEL = flag('--channel', 'beta');
 const EXPLICIT_TAG = flag('--tag', '');
 const REPO = flag('--repo', process.env.GITHUB_REPOSITORY || 'taskdeskdev/taskdesk');
 const SKIP_UPDATE = args.includes('--skip-update');
-const PLATFORM = process.platform;
-const ARCH = releaseArch(PLATFORM, process.arch);
+const RESOLVE_ONLY = args.includes('--resolve-only');
+const PLATFORM = flag('--platform', process.platform);
+const NODE_ARCH = flag('--arch', process.arch);
+const ARCH = releaseArch(PLATFORM, NODE_ARCH);
 
 const ok = (msg) => console.log(`ok: ${msg}`);
 const fail = (msg) => {
@@ -58,6 +64,18 @@ function ghJson(apiPath) {
   return JSON.parse(run('gh', ['api', apiPath]));
 }
 
+/** The releases to choose from: the newest 100, and desktop-edge by its tag (old by date, it may be past the page). */
+function listReleases() {
+  const releases = ghJson(`repos/${REPO}/releases?per_page=100`);
+  if (!releases.some((r) => r.tag_name === EDGE_TAG)) {
+    try {
+      releases.push(ghJson(`repos/${REPO}/releases/tags/${EDGE_TAG}`));
+    } catch {}
+  }
+  return releases;
+}
+
+/** The old pointer's build (desktop-beta / desktop-stable), for the switch: until a v… release carries a build. */
 function resolvePointerTag(channel) {
   if (channel === 'edge') return '';
   try {
@@ -252,15 +270,20 @@ async function runLinux({ target, previous, serverUrl, workDir }) {
 const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-desktop-smoke-'));
 let server = null;
 try {
-  const releases = ghJson(`repos/${REPO}/releases?per_page=40`);
+  const releases = listReleases();
   const pointerTag = EXPLICIT_TAG ? '' : resolvePointerTag(CHANNEL);
   const { target, previous } = selectReleasePair(releases, {
     platform: PLATFORM,
-    arch: process.arch,
+    arch: NODE_ARCH,
     channel: CHANNEL,
     targetTag: EXPLICIT_TAG,
     pointerTag,
   });
+  if (RESOLVE_ONLY) {
+    console.log(JSON.stringify({ target, previous }));
+    fs.rmSync(workDir, { recursive: true, force: true });
+    process.exit(0);
+  }
   console.log(`Desktop smoke (${PLATFORM}/${ARCH}): target ${target.tag} (${target.label}), previous ${previous ? previous.tag : 'none'}`);
 
   server = await startLocalServer(workDir);

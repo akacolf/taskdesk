@@ -21,7 +21,6 @@ import {
   fillAllowed,
   freeItems,
   freeSecrets,
-  frameHostsFor,
   hostMatch,
   IDPS,
   idpOf,
@@ -183,9 +182,7 @@ async function doFill(ctx: FlowCtx, tab: TaskTab, c: Candidate, s: ItemSecrets, 
   const tabHost = allowed.host;
   // The form may send to the tab's own site (its registrable domain) or the item's hosts, nowhere else (loginfill.ts).
   const sites = [siteOf(tabHost)];
-  // A sign-in widget the site embeds from another host (FRAME_LOGINS, a fixed list): its frame may get the login too.
-  const frameHosts = frameHostsFor(tabHost);
-  const req: FillRequest = kind === 'otp' ? { hosts: c.meta.hosts, tabHost, sites, frameHosts, otp: code, submit } : { hosts: c.meta.hosts, tabHost, sites, frameHosts, username: s.username, password: s.password, otp: code, submit };
+  const req: FillRequest = kind === 'otp' ? { hosts: c.meta.hosts, tabHost, sites, otp: code, submit } : { hosts: c.meta.hosts, tabHost, sites, username: s.username, password: s.password, otp: code, submit };
   let r: FillResult;
   try {
     r = await deps.fill(tab.profile, tab.targetId, req, tab);

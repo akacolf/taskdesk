@@ -15,7 +15,7 @@
 //   never     the token is only sealed to the devices for "keep": agents can never use it; only the person's own
 //             devices read it.
 //
-// Each device is a key holder of its own: a phone alone, a computer alone (Settings › Passwords › This computer), or
+// Each device is a key holder of its own: a phone alone, a computer alone (Settings › Passwords and keys › This computer), or
 // both. Linking them (the pairing) gives each device the other's vaults: the phone seals its copies to the computer
 // (setMacKey + `setKeepMac`), the computer seals its copies to the phone (`macShareNeeds` + `setKeepPhone`).
 //
@@ -42,7 +42,7 @@ export type Level = 'free' | 'approval' | 'never';
 export const LEVELS: Level[] = ['free', 'approval', 'never'];
 const RANK: Record<Level, number> = { free: 0, approval: 1, never: 2 };
 /** `secret`: a key that programs and agents use (an API key, a token, an OAuth client secret), not typed into a
- *  website: Settings › Secrets, `taskdesk secret`, server/secrets.ts. Its one sealed field is `value`. */
+ *  website: Settings › Keys, `taskdesk secret`, server/secrets.ts. Its one sealed field is `value`. */
 export type Kind = 'login' | 'card' | 'note' | 'passkey' | 'secret';
 export type Field = 'username' | 'password' | 'otp' | 'notes' | 'card' | 'passkey' | 'value';
 const FIELDS: Field[] = ['username', 'password', 'otp', 'notes', 'card', 'passkey', 'value'];
@@ -67,7 +67,7 @@ export type SecretMeta = {
   /** When a new value replaced the one it had: an old copy on the kit's computer is stale (never read, deleted). */
   replaced?: number;
   /** The move found another value for this name in an older store (`from`) than the vaults keep: the person picks
-   *  (Settings › Secrets shows it as needing them); a new value settles it. */
+   *  (Settings › Keys shows it as needing them); a new value settles it. */
   conflict?: { at: number; from: string };
 };
 
@@ -125,7 +125,7 @@ const MAX_ITEMS = 20_000;
 
 // ---------- devices ----------
 
-const NO_DEVICE = 'A vault that needs your approval opens on your devices: set up the phone app (Settings › Protected › Website logins) or this computer (Settings › Passwords › This computer) first.';
+const NO_DEVICE = 'A vault that needs your approval opens on your devices: set up the phone app (Settings › Protected › Website logins) or this computer (Settings › Passwords and keys › This computer) first.';
 /** The computer the phone's linking is about (its last pairing), once it is set up (by itself or added by the phone). */
 const computerKey = (person: string) => {
   const m = macKeyOf(person);
@@ -514,7 +514,7 @@ export function phoneVaultsOf(person: string) {
     keep: v.keep ?? null,
     from: v.from ?? null,
     // Secrets (kind `secret`) stay off the phones for now: their apps list and edit website items only, and a phone
-    // that does not know the kind must never turn one into a login. Settings › Secrets on the web has them.
+    // that does not know the kind must never turn one into a login. Settings › Keys on the web has them.
     items: v.items.filter((i) => i.kind !== 'secret').map((i) => ({ id: i.id, kind: i.kind, title: i.title, urls: i.urls, hosts: i.hosts, folder: i.folder ?? null, last4: i.last4 ?? null, exp: i.exp ?? null, updatedAt: i.updatedAt, archived: !!i.archivedAt, versions: i.history?.length ?? 0, fields: i.fields })),
   }));
 }
@@ -873,7 +873,7 @@ export function itemsOf(person: string, slug: unknown) {
     const t = readVaultToken(person, v.slug);
     priv = t ? keyOfToken(t).priv : null;
   }
-  // Secrets have a page of their own (Settings › Secrets, server/secrets.ts).
+  // Secrets have a page of their own (Settings › Keys, server/secrets.ts).
   return v.items.filter((i) => i.kind !== 'secret').map((i) => itemView(i, priv ? (openField(person, v, priv, i, 'username') ?? '') : undefined)).sort((a, b) => a.title.localeCompare(b.title));
 }
 
@@ -1133,22 +1133,22 @@ export function agentChange(person: string, a: { op?: string; vault?: string; it
   }
   const it = v.items.find((i) => i.id === a.item_id && !i.archivedAt);
   if (!it) throw new Error('No such item in that vault (item_id from login_list).');
-  if (it.kind === 'secret') throw new Error(`"${it.title}" is a secret: use \`taskdesk secret set|rm ${it.secret?.name ?? ''}\`, or the person changes it in Settings › Secrets.`);
-  if (it.kind !== 'login' && a.op !== 'delete') throw new Error(`"${it.title}" is a ${it.kind}, not a login: only the person changes it (Settings › Passwords).`);
+  if (it.kind === 'secret') throw new Error(`"${it.title}" is a secret: use \`taskdesk secret set|rm ${it.secret?.name ?? ''}\`, or the person changes it in Settings › Keys.`);
+  if (it.kind !== 'login' && a.op !== 'delete') throw new Error(`"${it.title}" is a ${it.kind}, not a login: only the person changes it (Settings › Passwords and keys).`);
   if (a.op === 'edit') {
     // Where a login is filled and what it is called stay the person's: an agent that moves "Bank" to another site
     // could then fill the password there. And an agent never empties a field (the history would be all that is left).
-    if (input.urls !== undefined || input.title !== undefined) throw new Error(`Only the person changes the website or the title of a saved login (Settings › Passwords). Create a new login for another site.`);
+    if (input.urls !== undefined || input.title !== undefined) throw new Error(`Only the person changes the website or the title of a saved login (Settings › Passwords and keys). Create a new login for another site.`);
     const empty = (['username', 'password', 'otp', 'notes'] as const).filter((k) => input[k] === '');
-    if (empty.length) throw new Error(`Only the person empties a field (${empty.join(', ')}) in Settings › Passwords.`);
+    if (empty.length) throw new Error(`Only the person empties a field (${empty.join(', ')}) in Settings › Passwords and keys.`);
     putItem(person, v.slug, { id: it.id, ...input, agent: true });
     const what = Object.entries(input).filter(([, x]) => x !== undefined).map(([k]) => (k === 'urls' ? 'url' : k));
     return { item: it.id, text: `Changed ${what.join(', ') || 'nothing'} of "${it.title}" in ${v.name}${generated ? ' (a new strong password)' : ''}. The old values stay in its history.`, line: `Changed ${what.join(', ')} of the login "${it.title}" in ${v.name}` };
   }
   if (a.op === 'delete') {
-    if (a.archive === false) throw new Error(`Only the person deletes an item for good (Settings › Passwords). Without archive: false it goes to the archive.`);
+    if (a.archive === false) throw new Error(`Only the person deletes an item for good (Settings › Passwords and keys). Without archive: false it goes to the archive.`);
     deleteItem(person, v.slug, it.id, true);
-    return { item: it.id, text: `"${it.title}" is in the archive of ${v.name} now (restorable in Settings › Passwords).`, line: `Moved the login "${it.title}" of ${v.name} to the archive` };
+    return { item: it.id, text: `"${it.title}" is in the archive of ${v.name} now (restorable in Settings › Passwords and keys).`, line: `Moved the login "${it.title}" of ${v.name} to the archive` };
   }
   if (a.op === 'move') {
     const to = mustRead(person, a.to);

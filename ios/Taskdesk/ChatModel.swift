@@ -40,6 +40,8 @@ struct ChatDerived: Equatable {
     var dockProposal: ChatEvent?
     /// The open done card.
     var dockDone: ChatEvent?
+    /// The decision stack whose cards wait (Stack.swift): in the dock while no question card is open.
+    var dockStack: ChatEvent?
     var askAnswers: [String: PastAnswer] = [:]
     var doneAnswers: [String: PastAnswer] = [:]
     /// Messages that only picked an option of a card: the folded card shows them, not a bubble.
@@ -66,7 +68,7 @@ struct ChatDerived: Equatable {
     var sentAfterCard = 0
 
     /// The open card (the one the dock draws).
-    var openCardId: String? { focusedAsk?.id ?? dockProposal?.id ?? dockDone?.id }
+    var openCardId: String? { focusedAsk?.id ?? dockStack?.id ?? dockProposal?.id ?? dockDone?.id }
 }
 
 /// One open chat: its events, the poll, and what is worked out from them (`d`). Owned by the chat screen through
@@ -405,8 +407,11 @@ final class ChatModel: ObservableObject {
                 if !after { out.dockDone = d }
             }
         }
+        if dockAsks.isEmpty { out.dockStack = Stacks.openStack(events) }
         if !dockAsks.isEmpty {
             out.dockIds = Set(dockAsks.map(\.id) + [out.dockProposal?.id].compactMap { $0 })
+        } else if let st = out.dockStack {
+            out.dockIds = [st.id]
         } else {
             out.dockIds = Set([out.dockProposal?.id, out.dockDone?.id].compactMap { $0 })
         }
@@ -482,6 +487,8 @@ final class ChatModel: ObservableObject {
         for (i, e) in events.enumerated() {
             if isReply(e), !held.isEmpty { rows += held; held = [] }
             if picks.contains(e.id), e.queued != true { continue }
+            // A question on a card (CardQA.swift): the card shows it with its answer, not a bubble.
+            if e.kind == "user", e.cardQ != nil, e.queued != true { continue }
             // The step list's own tool calls: the steps line above the reply box shows them (Steps.swift).
             if e.kind == "tool", Plan.tools.contains(e.name ?? "") { continue }
             guard !pinned.contains(e.id), !(e.kind == "user" && e.by == "system"), e.kind != "status" else { continue }

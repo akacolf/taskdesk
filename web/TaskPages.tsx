@@ -237,7 +237,7 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
                       onDone={(rp) => {
                         setEditing(null);
                         const cron = toCron(rp);
-                        if (cron && cron !== j.cron) void undoable(tr("Changed the schedule of {name}", { name }), () => api.cronJob(t.id, j.id, cron), () => api.cronJob(t.id, j.id, j.cron)).then(() => flash(tr("{name}: {when}", { name, when: cronWords(cron, tr) })), fail);
+                        if (cron && cron !== j.cron) void undoable(tr("Changed the schedule of {name}", { name }), () => api.cronJob(t.id, j.id, cron), () => api.cronJob(t.id, j.id, j.cron, j.tz ?? null)).then(() => flash(tr("{name}: {when}", { name, when: cronWords(cron, tr) })), fail);
                       }}
                     />
                   </PickPopover>

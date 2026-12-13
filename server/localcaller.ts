@@ -175,7 +175,7 @@ async function pidsOfInode(inode: number, uid: number): Promise<number[]> {
 }
 
 /** The processes (with their ancestors) that hold the client end of a connection to this service. */
-export async function lookupLinux(remoteIp: string, remotePort: number, localIp: string, localPort: number): Promise<{ peers: number[]; procs: Map<number, ProcInfo> }> {
+export async function lookupLinux(remoteIp: string, remotePort: number, localIp: string, localPort: number): Promise<Found> {
   const procs = new Map<number, ProcInfo>();
   const local = tcpHex(remoteIp, remotePort); // the client's own end
   const remote = tcpHex(localIp, localPort);
@@ -184,6 +184,7 @@ export async function lookupLinux(remoteIp: string, remotePort: number, localIp:
   const sock = findTcp(table, local, remote);
   if (!sock) return { peers: [], procs };
   const peers = await pidsOfInode(sock.inode, sock.uid);
+  if (!peers.length) return { peers, procs, owner: sock.uid };
   for (const peer of peers) {
     for (let pid = peer, depth = 0; pid > 1 && !procs.has(pid) && depth < MAX_DEPTH; depth++) {
       const p = await readProcLinux(pid);
@@ -332,7 +333,7 @@ export function callerOf(
     // The service runs on macOS and Linux only; anywhere else the old rule (no lookup there).
     if (!found) return { kind: 'person', pid: 0 };
     // Nobody of this user holds it (another user, or it went away): no answer to keep, the next request looks again.
-    if (!found.peers.length) throw new Error('no process of this user holds the connection');
+    if (!found.peers.length) throw new Error(noPeerWhy(found.owner, process.getuid?.()));
     return classify(found.peers, found.procs, rules());
   };
   let timer: NodeJS.Timeout | undefined;
@@ -350,7 +351,19 @@ export function callerOf(
   return p;
 }
 
-export type Found = { peers: number[]; procs: Map<number, ProcInfo> };
+/** Linux: `owner` is the uid of the socket's client end, when the lookup found the socket but no process of it. */
+export type Found = { peers: number[]; procs: Map<number, ProcInfo>; owner?: number };
+
+/**
+ * Why no process holds the connection, for the log. Another user's socket stays an agent's (fails closed); the log only
+ * names it. uid 0 is how WSL's localhost relay shows a connection from Windows (the Windows browser, but also a Windows
+ * program an agent starts through interop, so it is never trusted): docs/windows-wsl.md.
+ */
+export function noPeerWhy(owner: number | undefined, self: number | undefined): string {
+  if (owner === undefined || owner === self) return 'no process of this user holds the connection';
+  if (owner === 0) return 'the connection belongs to root, not to this user (on WSL: its localhost relay from Windows, see docs/windows-wsl.md)';
+  return `the connection belongs to another user (uid ${owner})`;
+}
 function lookupOf(sock: net.Socket, platform: NodeJS.Platform): Promise<Found | null> {
   const { remoteAddress, remotePort, localAddress, localPort } = sock;
   if (platform === 'linux') return lookupLinux(remoteAddress!, remotePort!, localAddress!, localPort!);

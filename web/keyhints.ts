@@ -1,7 +1,7 @@
 // Shortcut hints: a main action done with the mouse (a click on Archive, the mic, Later, …) shows a
 // small pill for a moment with its key ("Next time: E"). Only the main actions (the ones the tour teaches), never
 // moving through the list. Rarely: one hint at most every few minutes, the same one at most once a day, at most
-// five times each, and never again once the person used that key a few times. Off with Settings › Behavior ›
+// five times each, and never again once the person used that key a few times. Off with Settings › Tasks and replies ›
 // "Shortcut hints" or ⌘K (this device). Buttons opt in with `data-hint="<id>"` (and `data-hint-key` for a key that
 // varies, like a card option's number). Pure rules here, tested in keyhints.test.ts; the pill is web/KeyHint.tsx.
 

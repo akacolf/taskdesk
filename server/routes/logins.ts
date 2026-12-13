@@ -1,5 +1,5 @@
 // Logins (multiplayer): the person's connector logins and stored keys, from any device (server/logins.ts).
-//   GET  /api/logins            the page: connectors, keys (names only), what is broken
+//   GET  /api/logins            the page: connectors, keys (names only), what is broken, `catalog` (Connect a service)
 //   GET  /api/logins/summary    { broken } for a badge (the last state; read once if there is none)
 //   POST /api/logins/login      { name, app?, redirect? } → { url }: the provider's sign-in; app: it ends in the iPhone app (a
 //                               Google account: Taskdesk's own page /oauth/google/<name>, googlesignin.ts); redirect: the
@@ -35,18 +35,27 @@ import { accountsOf, movedToServer, setAccountLevel, setKitAsk } from '../vault.
 import { NO_DEVICE, dropSeal, sealConnector, sealOf, unsealConnector } from '../connseal.ts';
 import { hasDevice } from '../pwstore.ts';
 import { openTerminal } from '../terminal.ts';
+import { CATALOG, connectedAs } from '../../web/connectorCatalog.ts';
 
 function me(ctx: Ctx): Person | null {
   if (!isMultiplayer()) return null;
   return actingPerson(ctx) ?? null;
 }
 const fail = (res: http.ServerResponse, e: unknown) => json(res, e instanceof KitError && e.code === null ? 400 : 502, { error: e instanceof Error ? e.message : String(e) });
-const page = async (p: Person, ctx: Ctx) => ({
-  available: true,
-  ...(await refreshLogins(p, { notify: false })),
-  // The server's own sign-in address and whether anything outside the server reached it yet (signinreturn.ts).
-  signinAddress: signinReturnStatus(),
-});
+/** The most used services of the catalog (web/connectorCatalog.ts), each with the connector that has it: the phone
+ *  apps' "Connect a service" (the web shows the whole catalog). Connect starts a task with GET /api/connectors/prompt. */
+export const catalogFor = (names: string[]) =>
+  CATALOG.filter((e) => e.popular).map((e) => ({ id: e.id, title: e.title, about: e.about, connected: connectedAs(e, names) }));
+const page = async (p: Person, ctx: Ctx) => {
+  const l = await refreshLogins(p, { notify: false });
+  return {
+    available: true,
+    ...l,
+    catalog: catalogFor(l.connectors.map((c) => c.name)),
+    // The server's own sign-in address and whether anything outside the server reached it yet (signinreturn.ts).
+    signinAddress: signinReturnStatus(),
+  };
+};
 
 /**
  * A phone-held account to the server's own connector: the kit makes it under the same name and address at "Asks you"
@@ -99,8 +108,8 @@ export function register(router: Router) {
         // A phone-held account: "Sign in again on the server" (from any device) moves it first. Microsoft then signs in
         // with a code in a terminal (POST /api/logins/device), which only the computer's app shows.
         if (row?.group === 'protected') {
-          if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only the person signs an account in again on the server, in Taskdesk › Connectors.' });
-          if (row.provider === 'microsoft') return json(res, 409, { error: 'A Microsoft account signs in on the server with a code: open Taskdesk › Connectors on your computer and click “Sign in again on the server”.' });
+          if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only the person signs an account in again on the server, in Settings › Connectors.' });
+          if (row.provider === 'microsoft') return json(res, 409, { error: 'A Microsoft account signs in on the server with a code: open Settings › Connectors on your computer and click “Sign in again on the server”.' });
           // Nothing changes before the server can sign it in: its own address or a public name (below).
           if (!signinReturnOrigin() && !publicHost(req)) return json(res, 400, { error: noSigninHost() });
           row = await moveToServer(p, name);
@@ -162,7 +171,7 @@ export function register(router: Router) {
         return json(res, 200, { ok: true, ...(r ? { result: r } : {}), ...(await page(p, ctx)) });
       }
       if (what === 'level' && method === 'POST') {
-        if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: "Only the person sets a connector's level, in Taskdesk › Connectors." });
+        if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: "Only the person sets a connector's level, in Settings › Connectors." });
         const body = await readBody(req);
         const name = String(body.name ?? '');
         const level = String(body.level ?? '');

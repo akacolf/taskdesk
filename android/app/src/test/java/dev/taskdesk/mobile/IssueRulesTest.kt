@@ -96,17 +96,24 @@ class IssueRulesTest {
     @Test fun sharedDisplayCases() {
         val root = json.parseToJsonElement(javaClass.classLoader!!.getResource("issues.cases.json")!!.readText()).jsonObject
         fun JsonElement?.str() = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
-        val rows = root["rows"]!!.jsonArray.map { r ->
+        fun rowsOf(a: JsonElement) = a.jsonArray.map { r ->
             val o = r.jsonObject
             i(o["n"].str()!!, status = o["status"].str()!!, assignee = o["assignee"].str(), priority = o["priority"]!!.jsonPrimitive.int,
                 order = o["order"]!!.jsonPrimitive.double, at = o["at"]!!.jsonPrimitive.double, updatedAt = o["updatedAt"]!!.jsonPrimitive.double,
                 due = o["due"].str(), labels = o["labels"]!!.jsonArray.map { it.jsonPrimitive.content }, group = o["group"].str(), text = o["text"].str()!!)
         }
+        val rows = rowsOf(root["rows"]!!)
         fun order(id: String) = IssueRules.OrderBy.entries.first { it.name.lowercase() == id }
         fun group(id: String) = IssueRules.GroupBy.entries.first { it.name.lowercase() == id }
         for (c in root["ordering"]!!.jsonArray.map { it.jsonObject }) {
             val got = rows.sortedWith(IssueRules.sorter(order(c["order"].str()!!), c["dir"].str() == "desc")).joinToString("") { it.key }
             assertEquals("${c["order"]} ${c["dir"]}", c["expect"].str(), got)
+        }
+        val due = root["dueOrdering"]!!.jsonObject
+        val dueRows = rowsOf(due["rows"]!!)
+        for (c in due["ordering"]!!.jsonArray.map { it.jsonObject }) {
+            val got = dueRows.sortedWith(IssueRules.sorter(order(c["order"].str()!!), c["dir"].str() == "desc")).joinToString("") { it.key }
+            assertEquals("due times ${c["order"]} ${c["dir"]}", c["expect"].str(), got)
         }
         val ctx = root["ctx"]!!.jsonObject.let { x ->
             fun list(k: String) = x[k]!!.jsonArray.map { it.jsonPrimitive.content }

@@ -6,12 +6,17 @@
 //                                          release-lib chromeStoreSteps says: beta submits it for review as staged,
 //                                          stable publishes it. Puts the file on the release <tag>; stable also tags
 //                                          the commit chrome-v<version> (the version the next promotion compares with).
+//   attach --release <tag>                 only the file on the release (a promotion without a new store version):
+//                                          every beta and stable release carries the extension.
+// The package of a version the store has seen is kept: a release that carries chrome-extension-<version>.zip whose
+// files are this checkout's (rebuilt with that zip's version_name, so the same bytes) gives its file again, so a
+// running review is never restarted by a newer Taskdesk version name alone. Changed files make a new package.
 // Needs CWS_TOKEN (an access token with the scope https://www.googleapis.com/auth/chromewebstore, from the service
 // account the workflow signs in as, no key), CWS_PUBLISHER_ID, and gh (GH_TOKEN) for the release and the tag.
 // The item id is CHROME_STORE_ID in server/chromebridge.ts (CWS_ITEM_ID overrides).
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromeStoreSteps } from './release-lib.mjs'
@@ -78,8 +83,55 @@ const gh = (args, input) => execFileSync('gh', args, { encoding: 'utf8', input, 
 /** Whether a release other than `except` carries this very file (same name, same sha256): it was submitted before. */
 function submittedBefore(name, sha256, except) {
   let releases = []
-  try { releases = JSON.parse(gh(['api', `repos/${REPO}/releases?per_page=40`])) } catch { return false }
+  try { releases = JSON.parse(gh(['api', `repos/${REPO}/releases?per_page=100`, '--jq', '[.[] | {tag_name, assets: [.assets[] | {name, digest}]}]'])) } catch { return false }
   return releases.some((r) => r.tag_name !== except && r.assets?.some((a) => a.name === name && a.digest === `sha256:${sha256}`))
+}
+
+const sha256Of = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
+const build = (out, versionName) => {
+  mkdirSync(out, { recursive: true })
+  execFileSync(process.execPath, [join(root, 'scripts/build-chrome-extension.mjs'), '--out', out, ...(versionName === undefined ? [] : ['--version-name', versionName])], { stdio: 'inherit' })
+}
+
+/**
+ * The package of `version` for this checkout: the file an earlier release (newest first, not `except`) carries when its
+ * files are this checkout's, else a new build with Taskdesk's version as version_name. { file, name, sha256, from }.
+ */
+export function pickPackage(version, except) {
+  const name = `chrome-extension-${version}.zip`
+  const out = mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), 'chrome-'))
+  let releases = []
+  try { releases = JSON.parse(gh(['api', `repos/${REPO}/releases?per_page=100`, '--jq', '[.[] | {tag_name, assets: [.assets[] | {name, digest}]}]'])) } catch {}
+  const earlier = releases.find((r) => r.tag_name !== except && r.assets?.some((a) => a.name === name))
+  if (earlier) {
+    try {
+      const dir = join(out, 'earlier')
+      gh(['release', 'download', earlier.tag_name, '--repo', REPO, '-p', name, '-D', dir])
+      const manifest = JSON.parse(execFileSync('unzip', ['-p', join(dir, name), 'manifest.json'], { encoding: 'utf8' }))
+      const again = join(out, 'again')
+      build(again, manifest.version_name ?? '')
+      if (sha256Of(join(again, name)) === sha256Of(join(dir, name))) {
+        say(`${name}: the files are the ones on ${earlier.tag_name}, so its package stays (version name ${manifest.version_name ?? 'none'}).`)
+        return { file: join(dir, name), name, sha256: sha256Of(join(dir, name)), from: earlier.tag_name }
+      }
+      say(`${name}: the files changed since ${earlier.tag_name}: a new package.`)
+    } catch (e) {
+      say(`${name}: the package on ${earlier.tag_name} could not be compared (${String(e.message).split('\n')[0]}): a new package.`)
+    }
+  }
+  const fresh = join(out, 'new')
+  build(fresh)
+  return { file: join(fresh, name), name, sha256: sha256Of(join(fresh, name)), from: null }
+}
+
+async function attach() {
+  const release = opt('release')
+  if (!release) throw new Error('--release <tag>')
+  const version = JSON.parse(readFileSync(join(root, 'chrome-extension/extension/manifest.json'), 'utf8')).version
+  const pkg = pickPackage(version, release)
+  if (dryRun) { say(`Dry run: ${pkg.name} would go on ${release}.`); return }
+  gh(['release', 'upload', release, pkg.file, '--clobber', '--repo', REPO])
+  say(`The file ${pkg.name} is on the release ${release}${pkg.from ? ` (the package of ${pkg.from})` : ''}.`)
 }
 
 async function send() {
@@ -91,11 +143,8 @@ async function send() {
   if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error('--version X.Y.Z')
   const manifest = JSON.parse(readFileSync(join(root, 'chrome-extension/extension/manifest.json'), 'utf8'))
   if (manifest.version !== version) throw new Error(`This checkout's extension is ${manifest.version}, not ${version}: check out the promoted commit.`)
-  const out = mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), 'chrome-'))
-  execFileSync(process.execPath, [join(root, 'scripts/build-chrome-extension.mjs'), '--out', out], { stdio: 'inherit' })
-  const name = `chrome-extension-${version}.zip`
-  const zip = readFileSync(join(out, name))
-  const sha256 = createHash('sha256').update(zip).digest('hex')
+  const { file, name, sha256 } = pickPackage(version, release)
+  const zip = readFileSync(file)
 
   const before = await fetchState()
   say(`Chrome Web Store before: ${stateText(before)}`)
@@ -126,7 +175,7 @@ async function send() {
   say(`Chrome Web Store now: ${stateText(await fetchState())}`)
 
   if (release) {
-    gh(['release', 'upload', release, join(out, name), '--clobber', '--repo', REPO])
+    gh(['release', 'upload', release, file, '--clobber', '--repo', REPO])
     say(`The file ${name} is on the release ${release}.`)
   }
   if (channel === 'stable' && sha) {
@@ -146,9 +195,9 @@ async function status() {
   console.log(stateText(s))
 }
 
-const steps = { send, status }
+const steps = { send, status, attach }
 if (import.meta.main ?? process.argv[1] === import.meta.filename) {
-  if (!steps[cmd]) { console.error('Usage: chrome-store.mjs status | send --channel beta|stable --version X.Y.Z [--sha <commit>] [--release <tag>] [--dry-run]'); process.exit(2) }
+  if (!steps[cmd]) { console.error('Usage: chrome-store.mjs status | send --channel beta|stable --version X.Y.Z [--sha <commit>] [--release <tag>] [--dry-run] | attach --release <tag> [--dry-run]'); process.exit(2) }
   try { await steps[cmd]() } catch (e) {
     console.error(`::error::${e.message}`)
     summary(`**Failed:** ${e.message}`)

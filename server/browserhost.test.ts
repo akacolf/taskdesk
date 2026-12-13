@@ -15,7 +15,7 @@ process.env.TASKDESK_DATA = path.join(TMP, 'data');
 const SOCK = path.join(TMP, 'host.sock');
 process.env.TASKDESK_BROWSER_HOST_SOCKET = SOCK;
 const { ServerBrowser, findChrome, hostUp } = await import('./browser.ts');
-const { startHost } = await import('./browserhost.ts');
+const { Browser, startHost } = await import('./browserhost.ts');
 
 const BIN = findChrome();
 const skip = BIN ? false : 'no Chrome or Chromium on this machine';
@@ -112,4 +112,13 @@ test('stop through the host ends Chrome; the next start is a fresh one', { skip,
   assert.ok(m, `start after stop failed: ${c.error}`);
   assert.equal(c.adopted, false);
   await c.stop();
+});
+
+// Two overlapping starts of one profile launch one process (a Node process stands in for Chrome, no Xvfb needed).
+test('overlapping starts for one profile launch once and adopt once', async (t) => {
+  const browser = new Browser('overlap');
+  t.after(() => browser.proc?.kill('SIGKILL'));
+  const req = { op: 'ensure' as const, name: 'overlap', dir: path.join(TMP, 'overlap'), xvfb: path.join(TMP, 'missing-xvfb'), bin: process.execPath, args: ['-e', 'setTimeout(() => {}, 30000)'] };
+  const [first, second] = await Promise.all([browser.ensure(req), browser.ensure(req)]);
+  assert.deepEqual([first.adopted, second.adopted], [false, true]);
 });

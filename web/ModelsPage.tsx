@@ -188,7 +188,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
   modelsRef.current = models;
   const [sharing, setSharing] = useState<string | null>(null);
   const [capFor, setCapFor] = useState<string | null>(null);
-  const [adding, setAdding] = useState<{ again?: TeamAccount } | null>(null);
+  const [adding, setAdding] = useState<{ again?: TeamAccount; upgrade?: TeamAccount } | null>(null);
   const [addKind, setAddKind] = useState<ProviderKind | 'any' | null>(null);
   // The preferred model's picker: a Popover under its button (Radix keeps it on screen, closes it on Esc or a click outside).
   const [picker, setPicker] = useState(false);
@@ -459,6 +459,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       }, fail);
   };
 
+  const mineWithConnectors = new Set((accounts ?? []).filter((x) => x.connectors && x.owner === me && x.email).map((x) => x.email.toLowerCase()));
   const accountRow = (a: TeamAccount, pos: number) => {
     const canManage = admin || a.owner === me;
     const st = accountState(a);
@@ -473,6 +474,8 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       ...(canManage && a.problem ? [{ label: tr('Check again'), run: () => api.accountCheck(a.id).then(() => load(), fail) }] : []),
       // A full login (claude.ai connectors) is signed in again only by its owner.
       ...(canManage && (a.expired || !a.hasToken) && (!a.connectors || a.owner === me) ? [{ label: tr('Sign in again'), run: () => setAdding({ again: a }) }] : []),
+      // An account here without the connectors: a full sign-in brings the person's claude.ai connectors (claudelogin.ts).
+      ...(!a.connectors && a.mayUse && a.email && !mineWithConnectors.has(a.email.toLowerCase()) ? [{ label: tr('Bring my claude.ai connectors'), run: () => setAdding({ upgrade: a }) }] : []),
       ...(canManage ? [{ label: a.cap ? tr('Usage cap ({cap})', { cap: capText(a.cap) }) : tr('Usage cap'), run: () => setCapFor((s) => (s === a.id ? null : a.id)) }] : []),
       // A full login brings its owner's claude.ai connectors: it is never shared (server/claudelogin.ts).
       ...(admin && !a.connectors ? [{ label: tr('Sharing'), run: () => setSharing((s) => (s === a.id ? null : a.id)) }] : []),
@@ -684,12 +687,12 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         </div>
         {isAutoPick(current) && (
           <div className="mtop-line">
-            <TopLabel label={tr('Automatic leans to')} info={tr('How often Automatic takes the strong model. Economy saves usage, Quality runs every task on the strong model.')} />
+            <TopLabel label={tr('Automatic choice prefers')} info={tr('How often Automatic takes the strong model. Economy saves usage, Quality runs every task on the strong model.')} />
             <span className="mtop-ctl">
               {!metaLoaded ? (
                 <Skeleton shape="block" className="mtop-skel-seg" />
               ) : (
-                <Segmented as="span" label={tr('Automatic leans to')} value={mode} onChange={pickMode} options={(Object.keys(ROUTE_MODE_INFO) as RouteMode[]).map((m) => ({ value: m, label: tr(ROUTE_MODE_INFO[m].label), tip: tr(ROUTE_MODE_INFO[m].tip) }))} />
+                <Segmented as="span" label={tr('Automatic choice prefers')} value={mode} onChange={pickMode} options={(Object.keys(ROUTE_MODE_INFO) as RouteMode[]).map((m) => ({ value: m, label: tr(ROUTE_MODE_INFO[m].label), tip: tr(ROUTE_MODE_INFO[m].tip) }))} />
               )}
             </span>
           </div>
@@ -779,6 +782,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         <AddAccount
           dialog
           again={adding.again}
+          upgrade={adding.upgrade}
           onCancel={() => setAdding(null)}
           onDone={(m) => {
             setAdding(null);

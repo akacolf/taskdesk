@@ -45,8 +45,27 @@ test('the phone may set its own Working chip and language', () => {
   assert.equal(ok('POST', '/api/settings/working-chip'), true);
   assert.equal(ok('GET', '/api/settings/working-chip'), false);
   assert.equal(ok('POST', '/api/settings/language'), true);
+  assert.equal(ok('POST', '/api/settings/name'), true);
+  assert.equal(ok('POST', '/api/settings/names-in-app-language'), true);
+  assert.equal(ok('GET', '/api/settings/name'), false);
   assert.equal(ok('POST', '/api/settings'), false);
   assert.equal(ok('POST', '/api/settings/other'), false);
+});
+
+test('the phone reads and changes the personal switches, dictation choices and profile picture through lean routes', () => {
+  assert.equal(ok('GET', '/api/settings/personal'), true);
+  assert.equal(ok('POST', '/api/settings/personal'), true);
+  assert.equal(ok('DELETE', '/api/settings/personal'), false);
+  assert.equal(ok('POST', '/api/settings/personal/x'), false);
+  assert.equal(ok('GET', '/api/speech/prefs'), true);
+  assert.equal(ok('POST', '/api/speech/prefs'), true);
+  for (const p of ['/api/speech', '/api/speech/machine', '/api/speech/key', '/api/speech/test', '/api/speech/prefs/x', '/api/speech/models/x/download']) {
+    assert.equal(ok('GET', p), false, `GET ${p}`);
+    assert.equal(ok('POST', p), false, `POST ${p}`);
+  }
+  assert.equal(ok('GET', '/api/profile-picture'), true);
+  assert.equal(ok('POST', '/api/profile-picture'), true);
+  assert.equal(ok('DELETE', '/api/profile-picture'), false);
 });
 
 test('the phone may read and save the favourite models, not the other settings', () => {
@@ -172,4 +191,15 @@ test('phone builds in the stores can still reach their core routes', () => {
     ['POST', '/api/voice'],
     ['POST', '/api/upload'],
   ]) assert.equal(ok(method, path), true, `${method} ${path}`);
+});
+
+test('the phone may read the brief of a Connect, nothing else of the connectors API', () => {
+  assert.equal(ok('GET', '/api/connectors/prompt'), true);
+  for (const [m, p] of [
+    ['POST', '/api/connectors/prompt'],
+    ['GET', '/api/connectors'],
+    ['POST', '/api/connectors/add'],
+    ['GET', '/api/connectors/keys'],
+    ['GET', '/api/connectors/prompt/x'],
+  ]) assert.equal(ok(m, p), false, `${m} ${p}`);
 });

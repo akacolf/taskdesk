@@ -75,9 +75,11 @@ class PhoneSetupTest {
         assertTrue(Checklist.muted("skipped"))
         assertFalse(Checklist.muted("todo"))
         assertEquals(listOf("hello", "use", "model", "github", "intro"), Onboarding.STEPS)
-        assertEquals(1, Onboarding.number("hello"))
-        assertEquals(5, Onboarding.number("intro"))
-        assertEquals(0, Onboarding.number("computer"))
-        assertEquals(0, Onboarding.number(null))
+        // The tour's steps as the wizard's screens: use is part of P1.
+        assertEquals("hello", Onboarding.screenOf("use"))
+        assertEquals("model", Onboarding.screenOf("model"))
+        assertEquals("intro", Onboarding.screenOf("intro"))
+        assertEquals(null, Onboarding.screenOf("install"))
+        assertEquals(null, Onboarding.screenOf(null))
     }
 }

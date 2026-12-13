@@ -92,7 +92,7 @@ function createFlow(deps) {
   const newId = deps.newRequestId || (() => cc.newRequestId());
   const now = deps.now || (() => Date.now());
   let running = false; // a Create is under way: nothing resets, leaves or starts another until it ends
-  const makeHttp = deps.http || ((provider, token) => cc.makeHttp(provider, token, { fetchImpl: deps.fetchImpl }));
+  const makeHttp = deps.http || ((provider, token) => cc.makeHttp(provider, token, { fetchImpl: deps.fetchImpl, device: deps.device || 'computer' }));
   let secret = ''; // the provider token: memory only, dropped on leave() and after the creation
   let http = null;
   let catalog = null;
@@ -143,7 +143,7 @@ function createFlow(deps) {
   /** The model the page draws (no token: only its masked form). */
   function view() {
     const prov = p();
-    const out = { ...m, ...said('busy'), ...said('error'), providerName: prov.name, kind: prov.kind, tokenUrl: prov.tokenUrl, tokenHelp: prov.tokenHelp, buyUrl: prov.buyUrl || '', creating: running, pending: pendingView() };
+    const out = { ...m, ...said('busy'), ...said('error'), providerName: prov.name, kind: prov.kind, tokenUrl: prov.tokenUrl, tokenHelp: (cc.factsOf(m.provider, deps.device) || prov).tokenHelp, buyUrl: prov.buyUrl || '', creating: running, pending: pendingView() };
     if (m.step === 'plan' && catalog) {
       out.regions = catalog.regions.map((r) => ({ id: r.id, label: r.label }));
       out.tiers = cc.tiersIn(catalog.sizes, m.region).map((t) => ({ id: t.id, label: t.label, note: t.note, available: !!t.size, price: t.price == null ? '' : cc.formatPrice(t.price, catalog.currency), size: t.size ? t.size.id : '' }));

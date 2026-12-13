@@ -1,4 +1,4 @@
-// Taskdesk's own password manager (server/pwstore.ts, docs/passwords.md): Settings › Passwords.
+// Taskdesk's own password manager (server/pwstore.ts, docs/passwords.md): Settings › Passwords and keys.
 //   GET  /api/passwords                     { available, vaults, formats, phone, connected }
 //   GET  /api/passwords/<slug>/items        the items of a vault, no secrets (a free vault's usernames)
 //   POST /api/passwords/vault               { name, level }: a new vault
@@ -66,7 +66,7 @@ export async function readMacFile(person: string | null, taskId: string, macPath
   const m = resolveMac(person, typeof mac === 'string' ? mac : null);
   if (!m.ok) throw new Error(m.error);
   if (!m.online) throw new Error(`${m.name} is not connected.`);
-  if (agent && !macAutoRuns(person)) throw new Error('Commands on the computer ask first here (Run without asking is off): ask the person to import the file in Settings › Passwords, or to turn on Run without asking.');
+  if (agent && !macAutoRuns(person)) throw new Error('Commands on the computer ask first here (Run without asking is off): ask the person to import the file in Settings › Passwords and keys, or to turn on Run without asking.');
   // A Windows PC: PowerShell and file.read in parts (server/winfile.ts); the same limits.
   if (computerPlatform(person, m.id) === 'windows') {
     if (!WIN_FILE.test(p)) throw new Error('macPath: a path on the PC (C:\\…, or ~\\…).');
@@ -180,7 +180,7 @@ export function register(router: Router) {
       }
       if (method !== 'POST' || parts.length !== 3) return json(res, 404, { error: 'Not found' });
       const what = parts[2];
-      if (byAgent(ctx) && !AGENT_OK.has(what)) return json(res, 403, { error: 'Only the person does that, in Settings › Passwords. Agents save and change logins with login_change.' });
+      if (byAgent(ctx) && !AGENT_OK.has(what)) return json(res, 403, { error: 'Only the person does that, in Settings › Passwords and keys. Agents save and change logins with login_change.' });
       const body = await readBody(req, 45 * 1024 * 1024);
       // An agent adds; changing an item is login_change (which keeps the old values).
       if (what === 'item' && byAgent(ctx) && body.id !== undefined) return json(res, 403, { error: 'Change an item with login_change: it keeps the old values in the history.' });
@@ -188,7 +188,7 @@ export function register(router: Router) {
       switch (what) {
         case 'vault': {
           // An agent makes only the person's first vault (the setup agent, after a yes on its card); more are the person's.
-          if (byAgent(ctx) && storedVaults(p).length > 0) return json(res, 403, { error: `There is a vault already (${storedVaults(p).map((v) => v.name).join(', ')}): import into it, or the person makes another one in Settings › Passwords.` });
+          if (byAgent(ctx) && storedVaults(p).length > 0) return json(res, 403, { error: `There is a vault already (${storedVaults(p).map((v) => v.name).join(', ')}): import into it, or the person makes another one in Settings › Passwords and keys.` });
           const v = createVault(p, { name: body.name, level: body.level });
           changed(p);
           return json(res, 200, { vault: { slug: v.slug, name: v.name, level: v.level } });

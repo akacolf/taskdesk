@@ -119,3 +119,21 @@ test('the pages: English as before, German in German', () => {
   assert.match(pages.de.start, /Jetzt erneut versuchen/);
   assert.match(pages.de.start, /<html lang="de">/);
 });
+
+// keysUsed sees only literals passed to L()/h(): a template string in main.cjs never reaches it. The menu items and
+// dialogs about a server this app created and the setup watch's notification were English in German that way (#1400).
+test('main.cjs: menu items, dialogs and notifications go through L(), no English template of their own', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  const raw = [...src.matchAll(/\b(?:label|message|detail|title|body):\s*(['"`])([A-Z][a-z]+ [a-z][^'"`]*)\1?/g)].map((m) => m[2]);
+  assert.deepEqual(raw, []);
+  const buttons = [...src.matchAll(/\bbuttons:\s*\[\s*['"`]/g)].map((m) => src.slice(m.index, m.index + 60));
+  assert.deepEqual(buttons, []);
+});
+
+test('a server this app created: its menu items and dialogs in German', () => {
+  const de = (key, vars) => i18n.tr('de', key, vars);
+  assert.equal(de('Delete This Server at {provider}…', { provider: 'Hetzner' }), 'Diesen Server bei Hetzner löschen …');
+  assert.equal(de('Server at {provider} Not Joined ({server})…', { provider: 'Hetzner', server: 'taskdesk' }), 'Server bei Hetzner nicht verbunden (taskdesk) …');
+  assert.match(de('Created {time}, id {id}. {provider} bills it until you delete it. Connect to it from File › Set Up a New Server…, or delete it in {provider}’s console.', { time: '1.1.2027', id: '42', provider: 'Hetzner' }), /Datei › Neuen Server einrichten …/);
+  assert.equal(de('Your Taskdesk server is ready'), 'Dein Taskdesk-Server ist bereit');
+});

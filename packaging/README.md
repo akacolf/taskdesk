@@ -4,7 +4,10 @@ Package manager manifests for the Taskdesk desktop app, kept here so the release
 `desktop-v*` release (its `SHA256SUMS` lists every file). Nothing here is used by the build; submitting to an outside
 repository is a separate step per target, listed below with its gate.
 
-Current version in all manifests: 0.3.51 (`desktop-v0.3.51`).
+Current version in all manifests: 0.3.51 (`desktop-v0.3.51`, a release from before). Since the release scheme with one
+version (docs/RELEASING.md, "The desktop app") the files of a version are on the stable release `vX.Y.Z` itself and no
+longer on a `desktop-v*` release: the next bump points the URLs at `releases/download/v<version>/` and uses the
+`X.Y.Z` people see as the package version (the build number stays in the `<!-- desktop: … -->` line of the notes).
 
 | Target | Files | Status | Gate |
 |---|---|---|---|

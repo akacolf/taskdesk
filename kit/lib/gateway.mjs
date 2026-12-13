@@ -214,19 +214,24 @@ export function loginState(l, now = Date.now()) {
 
 const refreshing = new Map()
 /** A valid access token for this connector, refreshed here when it is (nearly) expired or `force`. */
-export function accessToken(store, name, c, { force = false, f = fetch } = {}) {
+export function accessToken(store, name, c, { force = false, failedToken = null, f = fetch } = {}) {
   const e = store.logins()[name]
   if (!e?.accessToken) return Promise.reject(new Error(`${name} has no login on the server: taskdesk gateway login ${name} --person ${store.name}`))
   if (!force && (!e.expiresAt || e.expiresAt - Date.now() > 60_000)) return Promise.resolve(e.accessToken)
+  if (failedToken && e.accessToken !== failedToken && (!e.expiresAt || e.expiresAt - Date.now() > 60_000)) return Promise.resolve(e.accessToken)
   if (!e.refreshToken || !e.clientId) return Promise.reject(new Error(`${name}: the login expired: taskdesk gateway login ${name} --person ${store.name}`))
-  const key = `${store.dir}|${name}`
+  const key = store.refreshKey ? store.refreshKey(name) : `${store.dir}|${name}`
   if (refreshing.has(key)) return refreshing.get(key)
   const p = (async () => {
     try {
       // Read again: another refresh may have just finished.
       const now = store.logins()[name]
-      if (now.refreshToken !== e.refreshToken && now.expiresAt - Date.now() > 60_000) return now.accessToken
-      const m = await authServer(e.serverUrl ?? c.url, f)
+      if (!now?.accessToken) throw new Error('the login was removed')
+      const stillFresh = !now.expiresAt || now.expiresAt - Date.now() > 60_000
+      const renewed = failedToken ? now.accessToken !== failedToken : now.refreshToken !== e.refreshToken || now.accessToken !== e.accessToken
+      if (stillFresh && renewed) return now.accessToken
+      if (!now.refreshToken || !now.clientId) throw new Error('no refresh token')
+      const m = await authServer(now.serverUrl ?? e.serverUrl ?? c.url, f)
       const t = await tokenRequest(m.token_endpoint, { grant_type: 'refresh_token', refresh_token: now.refreshToken, resource: m.resource }, now, f)
       const { error: _e, errorAt: _a, ...clean } = now
       store.saveLogin(name, { ...clean, accessToken: t.access_token, refreshToken: t.refresh_token ?? now.refreshToken, expiresAt: t.expires_in ? Date.now() + t.expires_in * 1000 : undefined, refreshedAt: Date.now() })
@@ -330,9 +335,11 @@ export async function finishLogin(callbackUrl, { name, f = fetch, now = Date.now
   const p = all[q.get('state') ?? '']
   if (!p || p.expiresAt <= now) throw new Error('No login waits for this address (unknown or expired state): start it again.')
   if (name && p.connector !== name) throw new Error(`That address belongs to the login of ${p.connector}, not ${name}.`)
+  // Read the file again: other sign-ins may have started or finished while the token request ran.
   const done = () => {
-    delete all[q.get('state')]
-    writeJson(PENDING, all)
+    const cur = readJson(PENDING, {})
+    delete cur[q.get('state')]
+    writeJson(PENDING, cur)
   }
   if (q.get('error')) {
     done()
@@ -387,8 +394,12 @@ async function passThrough(store, name, c, req, res, body, f = fetch, onText = n
   for (const [k, v] of Object.entries(c.headers ?? {})) headers[k] = fill(v, n => store.secret(n) ?? '')
   const open = isOAuth(c) && isOpen(c, store.logins()[name])
   const oauth = isOAuth(c) && !open
-  const go = async force => {
-    if (oauth) headers.authorization = `Bearer ${await accessToken(store, name, c, { force, f })}`
+  let sentToken = null
+  const go = async (force, failedToken = null) => {
+    if (oauth) {
+      sentToken = await accessToken(store, name, c, { force, failedToken, f })
+      headers.authorization = `Bearer ${sentToken}`
+    }
     return f(c.url, { method: req.method, headers, body: ['GET', 'HEAD', 'DELETE'].includes(req.method) ? undefined : body, signal: AbortSignal.timeout(CALL_MS) })
   }
   let r
@@ -396,7 +407,7 @@ async function passThrough(store, name, c, req, res, body, f = fetch, onText = n
     r = await go(false)
     if (r.status === 401 && oauth) {
       await r.body?.cancel()
-      r = await go(true)
+      r = await go(true, sentToken)
     }
   } catch (e) {
     return send(res, 502, rpcError(idOf(body), e.message))
@@ -461,11 +472,16 @@ class Local {
     const [cmd, ...args] = this.command
     const p = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'ignore'], cwd: os.homedir(), env: this.env })
     this.proc = p
-    readline.createInterface({ input: p.stdout }).on('line', line => this.onLine(line))
+    // A replaced child can still talk or exit while its successor starts: only the current one acts on this connector.
+    readline.createInterface({ input: p.stdout }).on('line', line => {
+      if (this.proc === p) this.onLine(line)
+    })
     const ended = err => {
+      if (this.proc !== p) return
+      this.proc = null
+      this.ready = null
       for (const { reject } of this.pending.values()) reject(err)
       this.pending.clear()
-      if (this.proc === p) (this.proc = null), (this.ready = null)
     }
     p.on('exit', () => ended(new Error(`${this.name} stopped`)))
     // A command that does not start (ENOENT, EACCES) emits 'error' and never 'exit': fail its calls at once.
@@ -474,16 +490,21 @@ class Local {
     p.stdin.on('error', () => {})
     this.ready = (async () => {
       const init = await this.call('initialize', { protocolVersion: PROTOCOL, capabilities: { roots: { listChanged: false } }, clientInfo: { name: 'taskdesk-gateway', version: '1' } }, 120_000)
-      this.write({ jsonrpc: '2.0', method: 'notifications/initialized' })
+      if (this.proc === p) this.write({ jsonrpc: '2.0', method: 'notifications/initialized' })
       return init
     })()
-    this.ready.catch(() => this.stop())
+    this.ready.catch(() => {
+      if (this.proc === p) this.stop()
+    })
     return this.ready
   }
   stop() {
     this.proc?.kill('SIGTERM')
     this.proc = null
     this.ready = null
+    // Its exit handler will no longer act, so settle its calls now.
+    for (const { reject } of this.pending.values()) reject(new Error(`${this.name} stopped`))
+    this.pending.clear()
     this.onStop?.()
   }
   touch() {
@@ -675,6 +696,7 @@ async function sealedCall(store, name, c, req, res, body, grant, e, { locals, ru
     // A remote connector: its OAuth sign-in and keys from the approval, in memory.
     const overlay = {
       ...store,
+      refreshKey: n => `${store.dir}|${n}#${grant.id}`,
       logins: () => ({ ...store.logins(), [name]: e.cred.logins }),
       saveLogin: (n, entry) => (n === name ? reseal(store, name, grant, e, { ...e.cred, logins: entry }, log) : store.saveLogin(n, entry)),
       secret: n => e.cred.keys?.[n] ?? store.secret(n),
