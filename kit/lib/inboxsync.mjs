@@ -53,7 +53,42 @@ const clip = s => String(s ?? '').replace(/\r/g, '').trim().slice(0, MAX_TEXT)
 
 const b64 = s => Buffer.from(String(s ?? '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')
 
-const header = (p, name) => p?.headers?.find(h => h.name.toLowerCase() === name.toLowerCase())?.value ?? ''
+/** One RFC 2047 encoded-word ("=?charset?B?…?=" / "=?charset?Q?…?=") as text; a word that is malformed or in a
+ * charset we do not read stays as it came. */
+function decodeWord(m) {
+  const w = m.match(/^=\?([^?]+)\?([bq])\?([^?]*)\?=$/i)
+  if (!w) return m
+  try {
+    const raw =
+      w[2].toLowerCase() === 'b'
+        ? Buffer.from(w[3].replace(/\s/g, ''), 'base64')
+        : Buffer.from(
+            w[3].replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (_x, hex) => String.fromCharCode(parseInt(hex, 16))),
+            'latin1',
+          )
+    const cs = w[1].toLowerCase().replace(/[^a-z0-9]/g, '')
+    if (cs === 'utf8') return raw.toString('utf8')
+    if (cs === 'iso88591' || cs === 'latin1' || cs === 'usascii' || cs === 'ascii') return raw.toString('latin1')
+  } catch {
+    /* undecodable: as it came */
+  }
+  return m
+}
+
+/** RFC 2047 encoded-words in a header value as text: the Gmail API keeps them verbatim in `format=full`, so a sender
+ * named "Jürgen Müller" or a subject with non-ASCII letters would reach the Inbox as `=?UTF-8?…?=` markup without
+ * this. Whitespace between two adjacent encoded-words belongs to the encoding, not the text. */
+export function decodeWords(v) {
+  const s = String(v ?? '')
+  if (!s.includes('=?')) return s
+  const words = []
+  const marked = s.replace(/=\?[^?]+\?[bqBQ]\?[^?]*\?=/g, m => `\0${words.push(decodeWord(m)) - 1}\0`)
+  return marked
+    .replace(/(\0\d+\0)\s+(?=\0\d+\0)/g, '$1')
+    .replace(/\0(\d+)\0/g, (_m, i) => words[Number(i)])
+}
+
+const header = (p, name) => decodeWords(p?.headers?.find(h => h.name.toLowerCase() === name.toLowerCase())?.value ?? '')
 
 /** "Jane Weber <jane@example.com>" → { name: "Jane Weber", email: "jane@example.com" }. */
 export function parseAddress(v) {
@@ -187,6 +222,13 @@ export function gmailThread(th, me, { any = false } = {}) {
   }
 }
 
+/** Parses a Google token expiry timestamp; naive ISO-8601 values (as written by google-auth) are UTC, not local time. */
+export function parseUtcExpiry(s) {
+  const v = String(s ?? '').trim()
+  if (!v) return NaN
+  return Date.parse(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(v) ? `${v}Z` : v)
+}
+
 /** A fresh access token for a Google connector: the cached one, the token file's own, or a refresh. */
 async function googleToken(c, fetcher, dir) {
   const file = tokenFile(c, dir)
@@ -197,7 +239,7 @@ async function googleToken(c, fetcher, dir) {
   const cached = readJson(cacheFile, null)
   const now = Date.now()
   if (cached?.token && cached.exp - now > 120_000) return cached.token
-  const own = Date.parse(t.expiry ?? '')
+  const own = parseUtcExpiry(t.expiry)
   if (t.token && Number.isFinite(own) && own - now > 120_000) return t.token
   const r = await fetcher(t.token_uri || 'https://oauth2.googleapis.com/token', {
     method: 'POST',

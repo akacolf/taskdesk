@@ -1,6 +1,8 @@
 // The kit's small shared helpers (lib/util.mjs): slug, fill and placeholders, readJson's fallback and writeJson's
 // atomic write. HOME / TASKDESK_KIT_HOME are temp folders, set before the import (util.mjs reads them at import time).
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -20,6 +22,12 @@ test('slug: lower case, words joined by one dash, no dashes at the ends', () => 
   assert.equal(slug('Notion Work!'), 'notion-work')
   assert.equal(slug('  Google -- Drive  '), 'google-drive')
   assert.equal(slug('!!!'), '')
+})
+
+test('slug: letters that do not split into a base letter and a mark are spelled, not dropped', () => {
+  assert.equal(slug('Akıncı Notları'), 'akinci-notlari')
+  assert.equal(slug('Søren Łukasz'), 'soren-lukasz')
+  assert.equal(slug('Groß'), 'gross')
 })
 
 test('slug: plain titles', () => {
@@ -71,4 +79,45 @@ test('writeJson: makes the folders, writes mode 600 and leaves no temp file behi
   assert.equal(fs.readFileSync(file, 'utf8'), '{"b":2}\n')
   assert.deepEqual(readJson(file, null), { b: 2 })
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['data.json'])
+})
+
+test('writeJson: removes its temp file if the rename fails', () => {
+  const dir = fs.mkdtempSync(path.join(root, 'write-err-'))
+  const targetDir = path.join(dir, 'occupied.json')
+  fs.mkdirSync(targetDir)
+  assert.throws(() => writeJson(targetDir, { ok: true }))
+  assert.deepEqual(fs.readdirSync(dir), ['occupied.json'])
+})
+
+test('writeJson: concurrent writers across processes do not collide or leave temp files', async t => {
+  const dir = fs.mkdtempSync(path.join(root, 'write-concurrent-'))
+  const file = path.join(dir, 'shared.json')
+  const moduleUrl = new URL('../lib/util.mjs', import.meta.url).href
+  const steps = 25
+
+  const startWorker = async i => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `
+      import { writeJson } from ${JSON.stringify(moduleUrl)}
+      process.send('ready')
+      process.once('message', () => {
+        for (let step = 0; step < ${steps}; step++) {
+          writeJson(${JSON.stringify(file)}, { worker: ${i}, step })
+        }
+        process.disconnect()
+      })
+    `], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+    t.after(() => child.kill())
+    const exit = once(child, 'exit')
+    await Promise.race([once(child, 'message'), exit.then(() => { throw new Error('child exited before ready') })])
+    return { child, exit }
+  }
+
+  const workers = await Promise.all(Array.from({ length: 8 }, (_, i) => startWorker(i)))
+  for (const { child } of workers) child.send('go')
+  for (const { exit } of workers) assert.deepEqual(await exit, [0, null])
+
+  assert.deepEqual(fs.readdirSync(dir), ['shared.json'])
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.equal(typeof parsed.worker, 'number')
+  assert.equal(typeof parsed.step, 'number')
 })

@@ -228,7 +228,7 @@ const opt = f => {
   const i = rest.indexOf(f)
   return i >= 0 ? rest[i + 1] : undefined
 }
-const positional = () => rest.filter((a, i) => !a.startsWith('--') && !rest[i - 1]?.match(/^--(name|profile|user|memory|person|port|redirect|finish|account|email|note|where|url|pr|repo|by|session|minutes|coordinator-dir|coordinator-port|usage-threshold|context-window|context-threshold|partner-name|partner-slack|partner-dm|partner-interval|at|signed-in-at|hash|service|remote|local|host|slug|client-id)$/))
+const positional = () => rest.filter((a, i) => !a.startsWith('--') && !rest[i - 1]?.match(/^--(name|profile|profile-dir|user|memory|person|port|redirect|finish|account|email|note|where|url|pr|repo|by|session|minutes|coordinator-dir|coordinator-port|usage-threshold|context-window|context-threshold|partner-name|partner-slack|partner-dm|partner-interval|at|signed-in-at|hash|service|remote|local|host|slug|client-id|client-secret-key|parts|dir)$/))
 
 async function listAccounts() {
   const all = await accounts.list()

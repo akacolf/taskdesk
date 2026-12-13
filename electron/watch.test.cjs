@@ -90,3 +90,79 @@ test('createWatcher: reads with the headers, sends the ETag, reports counts and 
   assert.equal(calls.filter((c) => c[0].endsWith('/api/me')).length, 1);
   assert.equal(calls.at(-1)[1]['if-none-match'], 'v2');
 });
+
+test('createWatcher: poke() during an in-flight read does not spawn duplicate poll loops', async () => {
+  let nextTimerId = 1;
+  const activeTimers = new Map();
+  const setTimer = (fn, ms) => {
+    const id = nextTimerId++;
+    activeTimers.set(id, { fn, ms });
+    return id;
+  };
+  const clearTimer = (id) => {
+    activeTimers.delete(id);
+  };
+
+  let inFlightFetches = 0;
+  let maxConcurrentFetches = 0;
+  let taskFetches = 0;
+  let resolveFirstTasks;
+  let firstTasksEntered;
+  const firstTasksReady = new Promise((r) => { firstTasksEntered = r; });
+
+  const fetchImpl = async (u) => {
+    inFlightFetches += 1;
+    maxConcurrentFetches = Math.max(maxConcurrentFetches, inFlightFetches);
+    try {
+      if (u.endsWith('/api/me')) {
+        return { ok: true, status: 200, json: async () => ({ person: null, multiplayer: false }) };
+      }
+      taskFetches += 1;
+      if (taskFetches === 1) {
+        firstTasksEntered();
+        await new Promise((r) => { resolveFirstTasks = r; });
+      }
+      return { ok: true, status: 200, json: async () => [], headers: new Headers() };
+    } finally {
+      inFlightFetches -= 1;
+    }
+  };
+
+  const reads = [];
+  const w = W.createWatcher({ base: 'https://a.example.com', fetchImpl, onRead: (r) => reads.push(r), setTimer, clearTimer });
+  w.start();
+  assert.equal(activeTimers.size, 1);
+
+  const [[firstId, firstTimer]] = [...activeTimers.entries()];
+  activeTimers.delete(firstId);
+  const tick1 = firstTimer.fn();
+
+  await firstTasksReady;
+  assert.equal(taskFetches, 1);
+  assert.equal(inFlightFetches, 1);
+
+  w.poke();
+  w.poke();
+  assert.equal(activeTimers.size, 0);
+  assert.equal(taskFetches, 1);
+
+  resolveFirstTasks();
+  await tick1;
+
+  assert.equal(reads.length, 1);
+  assert.equal(activeTimers.size, 1);
+  const [[secondId, secondTimer]] = [...activeTimers.entries()];
+  assert.equal(secondTimer.ms, 1000);
+
+  activeTimers.delete(secondId);
+  await secondTimer.fn();
+
+  assert.equal(reads.length, 2);
+  assert.equal(maxConcurrentFetches, 1);
+  assert.equal(activeTimers.size, 1);
+  const [[, thirdTimer]] = [...activeTimers.entries()];
+  assert.equal(thirdTimer.ms, 60_000);
+
+  w.stop();
+  assert.equal(activeTimers.size, 0);
+});
