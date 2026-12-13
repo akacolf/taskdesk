@@ -52,6 +52,14 @@ test("readable: mail text without entities, invisible filler or blank runs", () 
   assert.equal(readable("Hallo &#x1F44B;, &zwnj;&zwnj; es gibt &amp; mehr"), "Hallo 👋, es gibt & mehr");
   assert.equal(readable("  Hi \n \u00a0\u200c\u00a0\u200c\n\n\n\n   Ende  "), "Hi\n\nEnde");
   assert.equal(readable("&bogus; stays"), "&bogus; stays");
+  assert.equal(
+    readable("&constructor; &toString; &valueOf; &hasOwnProperty; &isPrototypeOf; &__proto__;"),
+    "&constructor; &toString; &valueOf; &hasOwnProperty; &isPrototypeOf; &__proto__;",
+  );
+  assert.equal(
+    readable("A&NBSP;&AMP;&NBSP;&LT;B&GT;&NBSP;&QUOT;C&QUOT;&NBSP;&APOS;D&APOS;&ZWNJ;&ZWJ;&SHY;&Amp;"),
+    "A & <B> \"C\" 'D'&",
+  );
 });
 
 test("foldThread: the newest and the unanswered messages open, older ones one line, a long run folded", () => {

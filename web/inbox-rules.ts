@@ -374,7 +374,8 @@ export function readable(t: string): string {
         const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1));
         return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
       }
-      return named[e] ?? m;
+      const key = e.toLowerCase();
+      return Object.hasOwn(named, key) ? named[key] : m;
     })
     .replace(/[\u200b-\u200f\u00ad\ufeff\u034f\u2060-\u2064\u180e]/g, "")
     .replace(/[\u00a0\t ]+/g, " ")
