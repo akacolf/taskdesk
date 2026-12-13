@@ -35,6 +35,26 @@ export type MeshDevice = { id: string; name: string; ip: string | null; online: 
 export type MeshShare = { id: string; port: number; label: string; owner: string; people: string[]; task?: string; createdAt: number; path: string; link: string };
 
 export type Status = 'working' | 'input' | 'archived';
+export type ChatSearchKind = 'user' | 'assistant' | 'ask' | 'done' | 'error';
+export type ChatSearchHit = {
+  taskId: string;
+  title: string;
+  status: Status;
+  cwd: string;
+  updatedAt: number;
+  archived: boolean;
+  eventId: string;
+  eventAt: number;
+  eventKind: ChatSearchKind;
+  snippet: string;
+  ranges: [number, number][];
+  matches: number;
+};
+export type ChatSearchResult = {
+  query: string;
+  hits: ChatSearchHit[];
+  truncated: boolean;
+};
 export type Pending = 'ask' | 'done' | 'reply' | 'stopped' | 'error' | 'limit' | null;
 /** The Now line of a working task: a wait for a heavy-job slot comes first (it explains why nothing moves). */
 export function nowLine(t: Pick<Task, "busy" | "now" | "heavyWait">): { text: string; step?: number; of?: number; title?: string } | null {
@@ -628,6 +648,14 @@ const rawApi = {
     if (before) p.set('before', before);
     if (q?.trim()) p.set('q', q.trim());
     return call<{ tasks: Task[]; next: string | null }>('GET', `/api/tasks/archive${p.size ? `?${p}` : ''}`);
+  },
+  /** Full-text search across task chats (server/chatsearch.ts). */
+  searchChats: (q: string, opts?: { archived?: boolean; limit?: number }) => {
+    const p = new URLSearchParams();
+    if (q.trim()) p.set('q', q.trim());
+    if (opts?.archived) p.set('archived', '1');
+    if (opts?.limit) p.set('limit', String(opts.limit));
+    return call<ChatSearchResult>('GET', `/api/tasks/search${p.size ? `?${p}` : ''}`);
   },
   /** The whole task, with its session details (the list leaves them out). */
   task: (id: string) => call<Task>('GET', `/api/tasks/${id}`),

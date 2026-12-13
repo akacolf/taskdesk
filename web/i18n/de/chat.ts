@@ -590,4 +590,19 @@ export const DE_CHAT: Record<string, string> = {
   "Decision stack: the card before, also a decided one to change it": "Entscheidungsstapel: die Karte davor, auch eine entschiedene, um sie zu ändern",
   "Decision stack: every card with its state": "Entscheidungsstapel: alle Karten mit ihrem Stand",
   "Decision stack: undo your last pick": "Entscheidungsstapel: deine letzte Wahl rückgängig",
+
+  // Global chat search (⇧⌘F, ChatSearch.tsx)
+  "Search all chats": "Alle Chats durchsuchen",
+  "Find messages across every task": "Nachrichten in allen Aufgaben finden",
+  "Search messages across all tasks…": "Nachrichten in allen Aufgaben durchsuchen…",
+  "Search messages across all tasks": "Nachrichten in allen Aufgaben durchsuchen",
+  "Include archived tasks · ⌥A": "Archivierte Aufgaben einbeziehen · ⌥A",
+  "Matching chats": "Passende Chats",
+  "Search across all task chats": "Alle Aufgaben-Chats durchsuchen",
+  "Type words or “quoted phrases” to find messages, answers and summaries.": "Gib Wörter oder „Phrasen in Anführungszeichen“ ein, um Nachrichten, Antworten und Zusammenfassungen zu finden.",
+  "No matching messages": "Keine passenden Nachrichten",
+  "Try different words.": "Versuche andere Wörter.",
+  "Try different words, or include archived tasks.": "Versuche andere Wörter oder beziehe archivierte Aufgaben ein.",
+  "+{n} more": "+{n} weitere",
+  "Showing the newest matches. Add more words to narrow down.": "Es werden die neuesten Treffer gezeigt. Füge weitere Wörter hinzu, um einzugrenzen.",
 };

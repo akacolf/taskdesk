@@ -21,6 +21,7 @@ import { chatLoadError, openChatToLoad, reloadOnReconnect } from "./chatload.ts"
 import { CHAT_TAIL } from "./chattail.ts";
 import { reportError } from "./errors.ts";
 import { OPEN_FIND, fold, hasFolded } from "./find.ts";
+import { ChatSearch } from "./ChatSearch.tsx";
 import { hasPr, prQuery } from "./prs.ts";
 import { askArchive, foundInArchive, type ArchiveFound } from "./tasksearch.ts";
 import {
@@ -385,6 +386,7 @@ export function App() {
     return TABS.some((t) => t.id === v) ? (v as View) : "input";
   });
   const [palette, setPalette] = useState(false);
+  const [chatSearch, setChatSearch] = useState(false);
   const [settingJump, setSettingJump] = useState<{ find: string; at: number } | null>(null);
   const [remind, setRemind] = useState(false);
   const [account, setAccount] = useState<AccountInfo | null>(null);
@@ -4953,6 +4955,14 @@ export function App() {
         run: () => window.dispatchEvent(new Event(OPEN_FIND)),
       },
       {
+        id: "search-all-chats",
+        label: tr("Search all chats"),
+        group: "Navigate",
+        keys: "⇧ ⌘ F",
+        hint: tr("Find messages across every task"),
+        run: () => setChatSearch(true),
+      },
+      {
         id: "quote-selection",
         label: tr("Reply quoting the selected text"),
         group: "This task",
@@ -5369,6 +5379,12 @@ export function App() {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f" && selectedRef.current) {
         e.preventDefault();
         window.dispatchEvent(new Event(OPEN_FIND));
+        return;
+      }
+      // ⇧⌘F (Ctrl+Shift+F): full-text search across all task chats.
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setChatSearch((v) => !v);
         return;
       }
       if (
@@ -7517,6 +7533,18 @@ export function App() {
           extra={paletteExtra}
           onRun={runPalette}
           onClose={() => setPalette(false)}
+        />
+      )}
+      {chatSearch && (
+        <ChatSearch
+          onSelect={(id, archived) => {
+            const t = tasksRef.current.find((x) => x.id === id);
+            setSettings(null);
+            if (t) setTab(viewOf(t));
+            else if (archived) setTab("archived");
+            setSelected(id);
+          }}
+          onClose={() => setChatSearch(false)}
         />
       )}
       {serverPick && (

@@ -17,6 +17,7 @@ import { githubReportPrompt } from '../prompts.ts';
 import type { Router } from './router.ts';
 import { expandHome, json, jsonCached, jsonCachedBy, readBody, route } from './router.ts';
 import { archivePage, archiveQuery, listOf, slimTask } from '../tasklist.ts';
+import { searchTaskChats } from '../chatsearch.ts';
 import { modelFor } from './accounts.ts';
 import { listAccounts } from '../accounts.ts';
 import { folders, gitInfoAs } from './system.ts';
@@ -983,6 +984,14 @@ export function register(router: Router) {
     if (parts[1] === 'tasks' && parts[2] === 'archive' && parts.length === 3 && method === 'GET') {
       const page = archivePage(listFor(ctx), archiveQuery(url));
       return jsonCached(req, res, { tasks: page.tasks.map(slimTask), next: page.next });
+    }
+    // Full-text search across task chats (chatsearch.ts): `q`, optional `archived=1`, optional `limit`.
+    if (parts[1] === 'tasks' && parts[2] === 'search' && parts.length === 3 && method === 'GET') {
+      const q = url.searchParams.get('q') ?? '';
+      const archived = url.searchParams.get('archived') === '1';
+      const rawLimit = Number(url.searchParams.get('limit') ?? '');
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : undefined;
+      return json(res, 200, searchTaskChats(listFor(ctx), getEvents, { q, archived, limit }));
     }
     if (parts[1] === 'tasks' && parts[2]) {
       const task = getTask(parts[2]);

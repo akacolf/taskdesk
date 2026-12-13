@@ -1,0 +1,17 @@
+/* Global search across all task chats (⇧⌘F, ChatSearch.tsx). */
+.csearch-dialog { width: min(640px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 80px)); display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.csearch-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.csearch-icon { display: inline-grid; color: var(--ink-faint); flex: none; }
+.csearch-head input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: var(--fs-sm); }
+.csearch-body { flex: 1; min-height: 160px; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.csearch-hit { display: flex; flex-direction: column; gap: 4px; width: 100%; text-align: left; padding: 8px 10px; border-radius: var(--radius-sm); cursor: pointer; }
+.csearch-hit:hover, .csearch-hit.active { background: var(--surface-hover); }
+.csearch-hit-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.csearch-title { font-weight: 600; font-size: var(--fs-sm); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csearch-fill { flex: 1; }
+.csearch-meta { font-size: var(--fs-xs); flex: none; }
+.csearch-snippet { font-size: var(--fs-sm); color: var(--ink-muted); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.csearch-kind { font-size: var(--fs-xs); font-weight: 600; color: var(--ink-faint); margin-right: 6px; }
+.csearch-mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inherit; border-radius: var(--radius-xs); padding: 0 1px; }
+.csearch-foot { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csearch-note { margin: 8px 10px; font-size: var(--fs-xs); text-align: center; }

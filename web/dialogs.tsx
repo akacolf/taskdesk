@@ -164,6 +164,7 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['Z  (decision stack)', 'Decision stack: undo your last pick'],
     ['#This task', ''],
     ['⌘F', 'Find in this task: ↵ older match, ⇧↵ newer'],
+    ['⇧⌘F', 'Search across all task chats'],
     ['M', 'Export as Markdown'],
     ['E', 'Archive / unarchive'],
     ['Z', 'Undo archive or reminder'],
