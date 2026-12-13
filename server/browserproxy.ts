@@ -133,8 +133,14 @@ export class SiteProxy {
     server.on('upgrade', (_req, sock: net.Socket) => sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'));
     server.on('clientError', (_e, sock: net.Socket) => sock.destroy());
     return new Promise((resolve, reject) => {
-      server.once('error', reject);
+      const onErr = (e: Error) => {
+        if (this.server === server) this.server = null;
+        reject(e);
+      };
+      server.once('error', onErr);
       server.listen(port, '127.0.0.1', () => {
+        server.off('error', onErr);
+        server.on('error', (e) => this.log(`proxy server: ${e.message}`));
         this.port = (server.address() as net.AddressInfo).port;
         resolve(this.port);
       });
@@ -219,6 +225,14 @@ export class SiteProxy {
     const headers: http.OutgoingHttpHeaders = {};
     for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k) && v !== undefined) headers[k] = v;
     headers.connection = 'close';
+    let reqErr = false;
+    const onEarlyReqErr = () => {
+      reqErr = true;
+      if (!res.destroyed && !res.writableEnded) res.destroy();
+    };
+    const onEarlyResErr = () => {};
+    req.on('error', onEarlyReqErr);
+    res.on('error', onEarlyResErr);
     let sock: net.Socket;
     let path = url.pathname + url.search;
     try {
@@ -230,27 +244,49 @@ export class SiteProxy {
       } else sock = await openUpstream(via, host, port);
     } catch (e) {
       this.log(`GET ${host}:${port} via ${via || 'direct'}: ${(e as Error).message}`);
-      if (!res.headersSent) res.writeHead(502).end();
+      if (!res.headersSent && !res.destroyed && !res.writableEnded) res.writeHead(502).end();
+      return;
+    }
+    if (reqErr || res.destroyed || res.writableEnded) {
+      sock.destroy();
       return;
     }
     const t: Tunnel = { host, via, close: () => (sock.destroy(), req.socket.destroy()) };
     this.tunnels.add(t);
     const done = () => this.tunnels.delete(t);
     sock.on('close', done);
+    sock.on('error', () => {});
     const upReq = http.request({ createConnection: () => (process.nextTick(() => sock.resume()), sock), method: req.method, path, headers, setHost: false });
+    const fail = () => {
+      done();
+      sock.destroy();
+      upReq.destroy();
+      if (!res.destroyed && !res.writableEnded) {
+        if (!res.headersSent) res.writeHead(502).end();
+        else res.destroy();
+      }
+    };
     upReq.on('response', (up) => {
+      if (res.destroyed || res.writableEnded) {
+        up.resume();
+        sock.destroy();
+        return;
+      }
       const out: http.OutgoingHttpHeaders = {};
       for (const [k, v] of Object.entries(up.headers)) if (!HOP.has(k) && v !== undefined) out[k] = v;
       res.writeHead(up.statusCode ?? 502, up.statusMessage, out);
+      up.on('error', fail);
+      up.on('aborted', fail);
       up.pipe(res);
     });
-    upReq.on('error', () => {
-      done();
-      if (!res.headersSent) res.writeHead(502).end();
-      else res.destroy();
-    });
+    upReq.on('error', fail);
+    req.off('error', onEarlyReqErr);
+    res.off('error', onEarlyResErr);
+    req.on('error', fail);
+    res.on('error', fail);
     res.on('close', () => {
       done();
+      if (!res.writableFinished) upReq.destroy();
       sock.destroy();
     });
     req.pipe(upReq);

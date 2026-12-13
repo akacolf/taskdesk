@@ -395,3 +395,77 @@ test('Chrome switches a site to another exit without a restart', { skip: BIN ? f
     p.close();
   }
 });
+
+test('plain HTTP handles upstream resets, client aborts, and post-listen server errors without crashing', async () => {
+  const dropUpstream = http.createServer((req, res) => {
+    if (req.url === '/mid-reset') {
+      res.writeHead(200, { 'content-type': 'text/plain', 'content-length': '1000' });
+      res.write('partial');
+      setTimeout(() => res.socket?.resetAndDestroy(), 20);
+      return;
+    }
+    if (req.url === '/early-drop') {
+      res.socket?.resetAndDestroy();
+      return;
+    }
+    res.writeHead(200, { 'content-length': '2' }).end('ok');
+  });
+  const dropPort = await listen(dropUpstream);
+
+  const plainReq = (port: number, url: string) =>
+    new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const u = new URL(url);
+      let settled = false;
+      const fail = (e: Error) => {
+        if (!settled) {
+          settled = true;
+          reject(e);
+        }
+      };
+      const req = http.request({ host: '127.0.0.1', port, path: url, headers: { host: u.host, 'proxy-connection': 'keep-alive' }, agent: false }, (res) => {
+        let body = '';
+        res.on('data', (d) => (body += d));
+        res.on('error', fail);
+        res.on('close', () => fail(new Error('stream closed before end')));
+        res.on('end', () => {
+          if (!settled) {
+            settled = true;
+            resolve({ status: res.statusCode ?? 0, body });
+          }
+        });
+      });
+      req.on('error', fail);
+      req.end();
+    });
+
+  const p = new SiteProxy();
+  const port = await p.listen();
+  p.configure({ fallback: null, routes: [], exits: {}, routesFile: null });
+  try {
+    // Upstream reset mid-body after 200 headers: client errors/aborts cleanly and proxy stays up.
+    await assert.rejects(() => plainReq(port, `http://127.0.0.1:${dropPort}/mid-reset`));
+
+    // Upstream drop before headers: returns 502.
+    const early = await plainReq(port, `http://127.0.0.1:${dropPort}/early-drop`);
+    assert.equal(early.status, 502);
+
+    // Client request destroyed mid-upload: tears down cleanly.
+    await new Promise<void>((resolve) => {
+      const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `http://127.0.0.1:${dropPort}/upload`, headers: { host: `127.0.0.1:${dropPort}`, 'content-length': '1000' }, agent: false });
+      req.on('error', () => resolve());
+      req.on('close', () => resolve());
+      req.write('hello');
+      setTimeout(() => req.destroy(new Error('client aborted')), 20);
+    });
+
+    // Post-listen server error event does not crash the process.
+    (p as unknown as { server: http.Server }).server.emit('error', new Error('transient accept error'));
+
+    // Subsequent plain requests still succeed.
+    const ok = await plainReq(port, `http://127.0.0.1:${dropPort}/ok`);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body, 'ok');
+  } finally {
+    p.close();
+  }
+});
