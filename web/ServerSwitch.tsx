@@ -1,7 +1,7 @@
 // Several servers, one switch (docs: .claude/rules/multi-server.md). The desktop app keeps the saved servers in
 // server.json (preload `servers()`, electron/servers.cjs) and starts again on the one picked; a plain browser keeps
 // them in this origin's localStorage and goes to the other origin, the list handed over in the URL fragment
-// (serverswitch.ts). The same `Servers` feeds the sidebar's switcher, Settings › General › Server, ⌘K and G S.
+// (serverswitch.ts). The same `Servers` feeds the sidebar's switcher, Settings › Updates and system › Server, ⌘K and G S.
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button, Dialog, Kbd } from "./ui.tsx";
 import { ariaKeys } from "./keys.ts";

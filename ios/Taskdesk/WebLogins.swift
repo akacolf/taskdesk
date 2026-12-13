@@ -339,7 +339,7 @@ func sendList(api: API, person: String, slug: String, name: String, token: Strin
 /// /api/vault's `logins` part, read on its own so a part it cannot read never breaks the rest of the page.
 struct LoginsEnvelope: Codable { var logins: WebLoginsPage? }
 
-/// The "Website logins" part of Settings → Protected: requests (Approve with Face ID / Deny), approvals now (End
+/// The "Website logins" part of Settings › Passwords and keys: requests (Approve with Face ID / Deny), approvals now (End
 /// now), this iPhone's key and the vaults.
 struct WebLoginsSections: View {
     @EnvironmentObject var store: Store
@@ -383,8 +383,8 @@ struct WebLoginsSections: View {
                 .disabled(busy != nil)
             }
             if page.key != nil, page.mac == nil, page.macToAdd != nil {
-                // The Mac is set up only on Settings → Your Mac (pairing adds its key; unpairing removes it).
-                Text(tr("Open Settings → Your computer to let your computer approve too ({biometry} once).", ["biometry": Biometry.name])).font(.caption).foregroundStyle(.secondary)
+                // The Mac is set up only on Settings › Your computer (pairing adds its key; unpairing removes it).
+                Text(tr("Open Settings › Your computer to let your computer approve too ({biometry} once).", ["biometry": Biometry.name])).font(.caption).foregroundStyle(.secondary)
             }
             ForEach(page.vaults) { v in
                 HStack {
@@ -647,7 +647,7 @@ struct AddVaultSheet: View {
 
     private func add() async {
         guard let api = store.api else { return }
-        guard let mine = LoginsKey.existing() else { error = tr("This phone has no key for website logins yet. Set it up on the Protected page first."); return }
+        guard let mine = LoginsKey.existing() else { error = tr("This phone has no key for website logins yet. Set it up on the Passwords page first."); return }
         busy = true
         defer { busy = false }
         let t = token.trimmingCharacters(in: .whitespacesAndNewlines)

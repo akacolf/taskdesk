@@ -192,6 +192,31 @@ describe('payload parsing & untrusted framing', () => {
 });
 
 describe('HTTP trigger & management routes', () => {
+  test("a request's cwd never replaces the webhook's own folder", async () => {
+    const started: Array<string | undefined> = [];
+    const pinned = webhooks.createWebhook(null, { name: 'Pinned', cwd: tmpDir });
+    const open = webhooks.createWebhook(null, { name: 'Open' });
+    await withServer(
+      (req, res) => {
+        void routes.handleIncomingWebhook(req, res, new URL(req.url ?? '/', 'http://127.0.0.1'), {
+          startTask: async (_ctx, opts) => {
+            started.push(opts.cwd);
+            return { status: 201, body: {} };
+          },
+        });
+      },
+      async (baseUrl) => {
+        for (const { token } of [pinned, open])
+          await fetch(`${baseUrl}/webhook/${token}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ text: 'hello', cwd: '/elsewhere' }),
+          });
+      },
+    );
+    assert.deepEqual(started, [tmpDir, '/elsewhere']);
+  });
+
   test('POST /webhook/<token> starts a task, Bearer replies to an existing task, enforces limits & guards', async () => {
     const started: Array<{ title?: string; prompt: string; cwd?: string; note: string; webhookName: string }> = [];
     const replied: Array<{ taskId: string; prompt: string; webhookName: string }> = [];

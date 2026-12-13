@@ -173,6 +173,18 @@ test('calls from before connectors come out in the new form (tool, ok/error)', a
   assert.deepEqual(g?.calls, [{ at: 2, tool: 'v1.0/me/messages', status: 'ok' }, { at: 3, tool: 'v1.0/me/x', status: 'error' }]);
 });
 
+// A vault.json that parses but holds entries of the wrong kind (a hand edit, another tool): left out, never a throw
+// (it is read at start, taskapprovals.ts closeAtStart).
+test('vault.json: grants, calls and accounts that are not objects are left out, the rest reads', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const grant = { id: 'grant_ok', person: 'alice', taskId: 't-ok', taskTitle: 'x', account: 'a', mode: 'read', reason: 'r', minutes: 5, createdAt: 1, state: 'pending', calls: [null, { at: 2, tool: 'x', status: 'ok' }] };
+  fs.writeFileSync(v._file, JSON.stringify({ accounts: { alice: [null, { id: 'a', provider: 'google', email: 'a@example.com', addedAt: 1 }], bob: 'x' }, grants: [null, 5, grant] }));
+  const again = await import(`./vault.ts?shape=${Date.now()}`);
+  assert.deepEqual(again.getGrant('grant_ok')?.calls, [{ at: 2, tool: 'x', status: 'ok' }]);
+  assert.deepEqual(again.accountsOf('alice').map((a: { id: string }) => a.id), ['a']);
+  assert.deepEqual(again.accountsOf('bob'), []);
+});
+
 test('approve exists only on the phone listener, not in the app API allowlist', async () => {
   assert.equal(allowed('POST', ['api', 'vault', 'grants', 'x', 'approve']), false);
   v._reset();

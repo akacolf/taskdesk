@@ -133,6 +133,24 @@ test('store: downloads with resume, checks the hash, refuses a wrong file', asyn
   }
 });
 
+test('store: fetchInto rejects cleanly when opening the output file fails instead of crashing', async () => {
+  const body = crypto.randomBytes(256);
+  const m = { id: 'test/eisdir', revision: 'r', filename: 'eisdir.gguf', size: 1_000_000, sha256: '0'.repeat(64) };
+  const part = path.join(store.MODELS_DIR, 'eisdir.gguf.part');
+  fs.mkdirSync(part, { recursive: true });
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(body, { status: 206 })) as typeof fetch;
+  try {
+    await assert.rejects(
+      store.fetchInto(m, part, { downloaded: 0, abort: new AbortController() }),
+      (err: NodeJS.ErrnoException) => err.code === 'EISDIR',
+    );
+  } finally {
+    globalThis.fetch = real;
+    fs.rmSync(part, { recursive: true, force: true });
+  }
+});
+
 test('clean-up without a pick: a cheap model of the main provider', async () => {
   const { mainCleanupModel } = await import('./llm.ts');
   const prov = (id: string, kind: string, models: string[] = []) => ({ id, name: id, kind, models }) as never;

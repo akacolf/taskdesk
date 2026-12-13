@@ -3,7 +3,7 @@
 // paneltabs.test.ts.
 import type { Pane } from "./sidepane.ts";
 
-/** The tools of the panel. A file opened from Changes or Files is a tab of its own: `file:<path>`. */
+/** The tools of the panel. `file:<path>`: a file tab of older versions (files now open inside Files); read as Files. */
 export type Tool = "preview" | "browser" | "changes" | "files" | "terminal" | "jobs" | "details";
 export type TabId = Tool | `file:${string}`;
 /** One task's panel. `open` with no tab: the panel shows the launcher in its middle (the "+" key on a closed panel);
@@ -86,7 +86,8 @@ export function panelMode(s: PanelTabs, visible: TabId[]): "tabs" | "empty" | nu
 export function restore(had: { preview?: boolean; pane?: Pane | null; details?: boolean }): PanelTabs {
   const tabs: TabId[] = [];
   if (had.preview) tabs.push("preview");
-  const paneTabs = (had.pane?.tabs ?? []).map((t) => (t.kind === "file" ? fileTab(t.path) : t.kind));
+  // An opened file now shows inside Files (its own strip there): an old file tab becomes the Files tab.
+  const paneTabs = [...new Set((had.pane?.tabs ?? []).map((t): TabId => (t.kind === "file" ? "files" : t.kind)))];
   for (const id of paneTabs) if (!tabs.includes(id)) tabs.push(id);
   if (had.details) tabs.push("details");
   if (!tabs.length) return CLOSED;
@@ -112,8 +113,11 @@ export function readAll(raw: string | null): Record<string, PanelTabs> {
   for (const [id, v] of Object.entries(data as Record<string, unknown>)) {
     if (!v || typeof v !== "object") continue;
     const o = v as Record<string, unknown>;
-    const tabs = Array.isArray(o.tabs) ? [...new Set(o.tabs.filter(isTab))] : [];
-    const active = isTab(o.active) && tabs.includes(o.active) ? o.active : tabs[tabs.length - 1] ?? null;
+    // A file tab from before the Files tab held its open files: it becomes the Files tab.
+    const asFiles = (t: TabId): TabId => (filePath(t) !== null ? "files" : t);
+    const tabs = Array.isArray(o.tabs) ? [...new Set(o.tabs.filter(isTab).map(asFiles))] : [];
+    const act = isTab(o.active) ? asFiles(o.active) : null;
+    const active = act && tabs.includes(act) ? act : tabs[tabs.length - 1] ?? null;
     out[id] = { tabs, active, open: typeof o.open === "boolean" ? o.open : tabs.length > 0 };
   }
   return out;

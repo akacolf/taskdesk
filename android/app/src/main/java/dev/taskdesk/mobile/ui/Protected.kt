@@ -76,6 +76,7 @@ import dev.taskdesk.mobile.vault.VaultCall
 import dev.taskdesk.mobile.vault.VaultGrant
 import dev.taskdesk.mobile.vault.VaultMac
 import dev.taskdesk.mobile.vault.VaultModel
+import dev.taskdesk.mobile.vault.VaultPage
 import dev.taskdesk.mobile.vault.VaultProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -113,7 +114,7 @@ internal fun NoteRow(n: Note?) {
 }
 
 @Composable
-private fun Ticker(): Long {
+internal fun Ticker(): Long {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
     return now
@@ -146,8 +147,9 @@ internal fun Page(title: String, onBack: () -> Unit, state: LazyListState = reme
 }
 
 /**
- * Settings › Protected (ios VaultView): requests and accesses of protected accounts, SMS codes, website logins, and the
- * accounts themselves. Every Approve asks for the phone's fingerprint, face or screen lock first.
+ * Settings › Access › Passwords and keys (ios VaultView): SMS codes, website logins and Taskdesk's own vaults. Every Approve asks
+ * for the phone's fingerprint, face or screen lock first. Connectors that ask you are on Settings › Connectors
+ * (asksYouSection below).
  */
 @Composable
 fun ProtectedScreen(vm: VaultModel, onBack: () -> Unit) {
@@ -156,7 +158,6 @@ fun ProtectedScreen(vm: VaultModel, onBack: () -> Unit) {
     val error by vm.error.collectAsState()
     val busy by vm.busy.collectAsState()
     val now = Ticker()
-    var removing by remember { mutableStateOf<VaultAccount?>(null) }
     var vault by remember { mutableStateOf<String?>(null) }
     val passwords by Passwords.list.collectAsState()
     val p = LocalPalette.current
@@ -166,76 +167,90 @@ fun ProtectedScreen(vm: VaultModel, onBack: () -> Unit) {
         PasswordVaultScreen(vm, s) { vault = null }
         return
     }
-    Page(tr("Protected"), onBack) {
+    Page(tr(dev.taskdesk.mobile.SettingsTree.section("passwords").key), onBack) {
         item { NoteRow(note) }
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
         val pg = page
         if (pg == null) { item { CircularProgressIndicator(Modifier.padding(24.dp)) }; return@Page }
-        val open = pg.grants.filter { it.state == "pending" }
-        if (open.isNotEmpty()) {
-            item { Head(tr("Asks for access")) }
-            open.forEach { g -> item(key = "cg-" + g.id) { ConnectorRequest(vm, g, pg.name(g.account), busy) } }
-        }
-        val active = pg.grants.filter { it.state == "active" }
-        if (active.isNotEmpty()) {
-            item { Head(tr("Account access now")) }
-            active.forEach { g ->
-                item(key = "ca-" + g.id) {
-                    Panel {
-                        Row { Text(pg.name(g.account), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); if (g.mode == "write") Text(tr("WRITE"), color = p.danger, style = MaterialTheme.typography.labelSmall); Spacer(Modifier.size(8.dp)); left(g.until, now)?.let { Text(it, color = p.inkFaint) } }
-                        Text("${g.taskTitle}: ${g.reason}", style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
-                        Calls(g.calls)
-                        OutlinedButton(onClick = { vm.end("/api/vault/grants/${g.id}") }) { Text(tr("End now"), color = p.danger) }
-                    }
-                }
-            }
-        }
         smsSection(vm, pg.sms, busy)
         pg.logins?.let { l -> loginsSection(vm, l, busy, now) }
         passwordsSection(passwords) { vault = it }
-        item { Head(tr("Connectors that ask you")) }
-        if (pg.accounts.isEmpty()) item { Text(tr("None yet"), color = p.inkFaint, modifier = Modifier.padding(horizontal = 16.dp)) }
-        pg.accounts.forEach { a ->
-            item(key = "acc-" + a.id) {
-                val has = a.isServerConnector || (vm.hasSignIn(a) && a.connector != null)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(a.connector ?: a.email, color = if (has) p.ink else p.danger)
-                        Text(when {
-                            a.isServerConnector -> tr("Key or sign-in on the server · asks you here")
-                            // Its sign-in on this phone works until 2027-06-30 (server/vault.ts PHONE_ACCOUNTS_UNTIL).
-                            // One without a connector (from before connector names) has no row in Connectors to move it from.
-                            a.connector == null -> a.email
-                            else -> tr("{email} · sign in again on the server: Taskdesk › Connectors", "email" to a.email)
-                        }, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-                    }
-                    if (!a.isServerConnector) TextButton(onClick = { removing = a }) { Text(tr("Remove"), color = p.danger) }
-                }
-            }
-        }
-        item { Foot(tr("Connectors at the level “Asks you”: every task needs your approval here first (fingerprint or face). Add Google, Microsoft and the others in Taskdesk › Connectors; their sign-in stays on the server.")) }
-        val past = pg.grants.filter { it.state != "pending" && it.state != "active" }.take(10)
-        if (past.isNotEmpty()) {
-            item { Head(tr("Earlier")) }
-            past.forEach { g ->
-                item(key = "cp-" + g.id) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Text("${pg.name(g.account)} · ${when (g.state) { "denied" -> tr("denied"); "expired" -> tr("not answered"); else -> if (g.calls.isEmpty()) tr("ended, nothing used") else tr("ended · {n} calls", "n" to g.calls.size) }}") // i18n-ignore: its parts go through tr()
-                        Text("${g.taskTitle}: ${g.reason}", style = MaterialTheme.typography.bodySmall, color = p.inkFaint, maxLines = 2)
-                    }
+    }
+}
+
+/**
+ * Connectors at the level "Asks you" (Settings › Access › Connectors, docs: connectors-asks-you): their open requests,
+ * the accesses running now, the connectors themselves and the earlier accesses. `onRemove`: a phone-held account
+ * (until 2027-06-30) is removed after AsksYouRemoveDialog.
+ */
+internal fun LazyListScope.asksYouSection(vm: VaultModel, pg: VaultPage, busy: String?, now: Long, onRemove: (VaultAccount) -> Unit) {
+    val open = pg.grants.filter { it.state == "pending" }
+    if (open.isNotEmpty()) {
+        item { Head(tr("Asks for access")) }
+        open.forEach { g -> item(key = "cg-" + g.id) { ConnectorRequest(vm, g, pg.name(g.account), busy) } }
+    }
+    val active = pg.grants.filter { it.state == "active" }
+    if (active.isNotEmpty()) {
+        item { Head(tr("Account access now")) }
+        active.forEach { g ->
+            item(key = "ca-" + g.id) {
+                val p = LocalPalette.current
+                Panel {
+                    Row { Text(pg.name(g.account), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); if (g.mode == "write") Text(tr("WRITE"), color = p.danger, style = MaterialTheme.typography.labelSmall); Spacer(Modifier.size(8.dp)); left(g.until, now)?.let { Text(it, color = p.inkFaint) } }
+                    Text("${g.taskTitle}: ${g.reason}", style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                    Calls(g.calls)
+                    OutlinedButton(onClick = { vm.end("/api/vault/grants/${g.id}") }) { Text(tr("End now"), color = p.danger) }
                 }
             }
         }
     }
-    removing?.let { a ->
-        AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text(tr("Remove {name}?", "name" to a.email)) },
-            text = { Text(tr("The sign-in is deleted from this phone and agents can no longer ask for it. To revoke it at the provider too, remove Taskdesk in the account's app permissions.")) },
-            confirmButton = { TextButton(onClick = { removing = null; vm.removeAccount(a) }) { Text(tr("Remove"), color = p.danger) } },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text(tr("Cancel")) } },
-        )
+    item { Head(tr("Connectors that ask you")) }
+    if (pg.accounts.isEmpty()) item { Text(tr("None yet"), color = LocalPalette.current.inkFaint, modifier = Modifier.padding(horizontal = 16.dp)) }
+    pg.accounts.forEach { a ->
+        item(key = "acc-" + a.id) {
+            val p = LocalPalette.current
+            val has = a.isServerConnector || (vm.hasSignIn(a) && a.connector != null)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(a.connector ?: a.email, color = if (has) p.ink else p.danger)
+                    Text(when {
+                        a.isServerConnector -> tr("Key or sign-in on the server · asks you here")
+                        // Its sign-in on this phone works until 2027-06-30 (server/vault.ts PHONE_ACCOUNTS_UNTIL).
+                        // One without a connector (from before connector names) has no row in Connectors to move it from.
+                        a.connector == null -> a.email
+                        else -> tr("{email} · sign in again on the server: Settings › Connectors", "email" to a.email)
+                    }, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                }
+                if (!a.isServerConnector) TextButton(onClick = { onRemove(a) }) { Text(tr("Remove"), color = p.danger) }
+            }
+        }
     }
+    item { Foot(tr("Every task needs your approval here first (fingerprint or face). Set a connector to “Asks you” in Taskdesk on your computer; its sign-in stays on the server.")) }
+    val past = pg.grants.filter { it.state != "pending" && it.state != "active" }.take(10)
+    if (past.isNotEmpty()) {
+        item { Head(tr("Earlier")) }
+        past.forEach { g ->
+            item(key = "cp-" + g.id) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Text("${pg.name(g.account)} · ${when (g.state) { "denied" -> tr("denied"); "expired" -> tr("not answered"); else -> if (g.calls.isEmpty()) tr("ended, nothing used") else tr("ended · {n} calls", "n" to g.calls.size) }}") // i18n-ignore: its parts go through tr()
+                    Text("${g.taskTitle}: ${g.reason}", style = MaterialTheme.typography.bodySmall, color = LocalPalette.current.inkFaint, maxLines = 2)
+                }
+            }
+        }
+    }
+}
+
+/** Asks before a phone-held account is removed (asksYouSection's Remove). */
+@Composable
+internal fun AsksYouRemoveDialog(vm: VaultModel, a: VaultAccount, onDone: () -> Unit) {
+    val p = LocalPalette.current
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(tr("Remove {name}?", "name" to a.email)) },
+        text = { Text(tr("The sign-in is deleted from this phone and agents can no longer ask for it. To revoke it at the provider too, remove Taskdesk in the account's app permissions.")) },
+        confirmButton = { TextButton(onClick = { onDone(); vm.removeAccount(a) }) { Text(tr("Remove"), color = p.danger) } },
+        dismissButton = { TextButton(onClick = onDone) { Text(tr("Cancel")) } },
+    )
 }
 
 
@@ -657,7 +672,7 @@ private fun MacActive(vm: VaultModel, r: MacGrant, now: Long) {
 /**
  * The approval popup (ios ApprovalPrompt): every request that waits for the person pops up over whatever is on screen,
  * one at a time, with what it is, who asks and why: Approve (fingerprint, face or screen lock) and Deny. Later hides it
- * here; it stays on Settings › Protected / Your computer until it is decided or runs out.
+ * here; it stays on Settings › Connectors, Passwords or Your computer until it is decided or runs out.
  */
 @Composable
 fun ApprovalPopup(vm: VaultModel) {

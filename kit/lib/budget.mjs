@@ -20,7 +20,7 @@ export function claudeMdFiles(home = HOME) {
     if (seen.has(file) || depth > 5 || !fs.existsSync(file)) return
     seen.add(file)
     const text = fs.readFileSync(file, 'utf8')
-    out.push({ file, lines: text.split('\n').length, bytes: Buffer.byteLength(text) })
+    out.push({ file, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0), bytes: Buffer.byteLength(text) })
     for (const m of text.matchAll(/^@(\S+)\s*$/gm)) {
       const p = m[1].replace(/^~(?=\/)/, home)
       walk(path.isAbsolute(p) ? p : path.resolve(path.dirname(file), p), depth + 1)
@@ -35,7 +35,7 @@ export function memoryFile(cwd = process.cwd(), home = HOME) {
   const file = path.join(home, '.claude', 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'), 'memory', 'MEMORY.md')
   if (!fs.existsSync(file)) return null
   const text = fs.readFileSync(file, 'utf8')
-  return { file, lines: text.split('\n').length, bytes: Buffer.byteLength(text) }
+  return { file, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0), bytes: Buffer.byteLength(text) }
 }
 
 const tooBig = f => f.lines > MAX_LINES || f.bytes > MAX_BYTES

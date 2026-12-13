@@ -16,7 +16,14 @@ async function getJson(url) {
 }
 
 async function serverMetadata(issuer) {
-  const i = new URL(issuer)
+  if (typeof issuer !== 'string') return null
+  let i
+  try {
+    i = new URL(issuer)
+  } catch {
+    return null
+  }
+  if (i.protocol !== 'http:' && i.protocol !== 'https:') return null
   const p = i.pathname.replace(/\/$/, '')
   const tries = [`${i.origin}/.well-known/oauth-authorization-server${p}`, `${i.origin}/.well-known/openid-configuration${p}`]
   if (p) tries.push(`${i.origin}/.well-known/oauth-authorization-server`, `${i.origin}${p}/.well-known/openid-configuration`)
@@ -34,12 +41,14 @@ export async function loginMethod(url) {
   } catch {
     return 'unknown'
   }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'unknown'
   // A server that answers without a sign-in is open, even when it also offers one (Context7, Exa): no login needed.
   if (await answersOpen(url)) return 'open'
   const path = u.pathname.replace(/\/$/, '')
   const resource =
     (await getJson(`${u.origin}/.well-known/oauth-protected-resource${path}`)) ?? (await getJson(`${u.origin}/.well-known/oauth-protected-resource`))
-  const issuers = resource?.authorization_servers?.length ? resource.authorization_servers : [u.origin]
+  const listed = Array.isArray(resource?.authorization_servers) ? resource.authorization_servers : []
+  const issuers = listed.length ? listed : [u.origin]
   for (const iss of issuers) {
     const m = await serverMetadata(iss)
     if (m) {

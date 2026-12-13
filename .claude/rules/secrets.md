@@ -17,7 +17,7 @@ paths:
   - "web/css/secrets-page.css"
 ---
 
-Secrets (Settings › Secrets, docs/secrets.md): keys for programs and agents are vault items of kind `secret` in the person's vaults "Keys", "Keys (asks you)", "Keys (never for agents)" (`server/pwstore.ts`; levels as for passwords).
+Secrets (Settings › Keys, docs/secrets.md): keys for programs and agents are vault items of kind `secret` in the person's vaults "Keys", "Keys (asks you)", "Keys (never for agents)" (`server/pwstore.ts`; levels as for passwords).
 
 - One reader per side: the service `serverSecret(person, name)` (Fills at once only; providers, voice, messengers), the kit `readValue` (vaults over loopback `/kitapi/secret/*` with the person's kit key, `server/kitlink.ts`; "Asks you" per task through `TASKDESK_TASK` plus the session's `TASKDESK_TASK_KEY` (`mcpTokenFor`) and a login grant of kind `secret`, `requestSecret` in `server/sitelogins.ts`). Never read a key file, the Keychain or `TASKDESK_SECRET_*` directly in new code: older stores are read only through `oldSecret` until `OLD_STORES_UNTIL` (2027-06-30), then removed.
 - The service process never calls its own `/kitapi` (`setLocalOnly(true)` at import of secrets.ts: deadlock otherwise).

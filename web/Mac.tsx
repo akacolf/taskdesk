@@ -59,7 +59,7 @@ export function SiteLoginRequests({ taskId }: { taskId?: string } = {}) {
       .then((x) => setNote({ id, ok: x.ok, text: x.ok ? ok : bad }))
       .catch((e) => setNote({ id, ok: false, text: (e as Error).message }));
   const phoneButton = (id: string) => (
-    <Button size="sm" tip={tr("Send your phone a notification that opens this approval (fingerprint or face)")} onClick={() => run(id, () => api.siteLoginsAskPhone(id), tr("Sent to your phone: tap the notification, then Approve (fingerprint or face)."), tr("Your phone did not get it: open Taskdesk on the phone (Settings → Protected)."))}>
+    <Button size="sm" tip={tr("Send your phone a notification that opens this approval (fingerprint or face)")} onClick={() => run(id, () => api.siteLoginsAskPhone(id), tr("Sent to your phone: tap the notification, then Approve (fingerprint or face)."), tr("Your phone did not get it: open Taskdesk on the phone (Settings › Protected)."))}>
       <I.phone /> {tr("Open on phone")}
     </Button>
   );
@@ -312,7 +312,7 @@ function ChromeBridgeRow({ online }: { online: boolean }) {
 }
 
 /** ⇧D's part for website logins: whether this Mac approves on-request logins with Touch ID. No step of its own: pairing
- *  the iPhone with the Mac (iPhone → Settings → Your Mac) adds it. */
+ *  the iPhone with the Mac (iPhone → Settings › Your Mac) adds it. */
 function MacLogins() {
   const tr = useT();
   const [p, reload] = useSiteLogins();
@@ -581,14 +581,14 @@ function MacGuard({ guard, online }: { guard: MacGuardState | null; online: bool
     <div className="mrow" data-tip={tip}>
       <div className="mrow-main">
         <span className={`team-state ${guard?.on ? "ok" : guard ? "bad" : "wait"}`} />
-        <span className="set-label">{tr("Computer guard")}</span>
+        <span className="set-label">{tr("Approve commands first")}</span>
         <Badge tone={guard?.on ? "ok" : "neutral"}>{!guard ? tr("Computer offline") : `${tr(guard.on ? "On" : "Off")}${guard.live === false ? ` · ${tr("offline")}` : ""}`}</Badge>
         {can && (
           <Button size="sm" variant={guard.on ? "ghost" : "primary"} busy={busy === "on" || busy === "off"} disabled={!!busy && busy !== "on" && busy !== "off"} onClick={() => void go(guard.on ? "off" : "on")} tip={tr("Your computer asks you to unlock (fingerprint, face or password); only then it changes")}>
             {tr(guard.on ? "Turn off" : "Turn on")}
           </Button>
         )}
-        <RowMenu label={tr("Computer guard")} items={can && guard.paired ? [{ label: tr("Forget the phone"), run: () => void go("forget") }] : []} />
+        <RowMenu label={tr("Approve commands first")} items={can && guard.paired ? [{ label: tr("Forget the phone"), run: () => void go("forget") }] : []} />
       </div>
       {busy && <div className="mrow-note">{tr("Confirm on your computer (fingerprint, face or password)…")}</div>}
       {error && <div className="mrow-note bad">{error}</div>}
@@ -795,7 +795,7 @@ export function MacDialog({ onClose, onImport }: { onClose: () => void; onImport
                   <span className="chev">
                     <I.chevron />
                   </span>
-                  {tr("What ran")}{s.log.length ? ` (${s.log.length})` : ""}
+                  {tr("Command history")}{s.log.length ? ` (${s.log.length})` : ""}
                   <span className="mrow-fill" />
                   <Kbd hint>W</Kbd>
                 </CollapsibleTrigger>

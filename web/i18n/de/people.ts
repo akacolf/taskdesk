@@ -1,4 +1,4 @@
-// German for Settings › People (web/People.tsx, see web/i18n/de.ts). Keys are the English source strings.
+// German for Settings › Team (web/People.tsx, see web/i18n/de.ts). Keys are the English source strings.
 export const DE_PEOPLE: Record<string, string> = {
   'Add a person': 'Person hinzufügen',
   'Add a person to this server…': 'Person zu diesem Server hinzufügen…',
@@ -9,7 +9,7 @@ export const DE_PEOPLE: Record<string, string> = {
   'People on this server': 'Personen auf diesem Server',
   'Send this invite link to {name} (valid once, for 30 minutes). They paste it into the Taskdesk desktop app on their computer. Keep it private: whoever uses it acts as {name}.': 'Schick diesen Einladungslink an {name} (einmal gültig, 30 Minuten). Die Person fügt ihn in der Taskdesk-Desktop-App auf dem eigenen Computer ein. Halte ihn privat: Wer ihn benutzt, handelt als {name}.',
   'Setting up {name}… this takes a minute, and Taskdesk restarts once.': '{name} wird eingerichtet… das dauert eine Minute, und Taskdesk startet einmal neu.',
-  'Settings › People: a new person gets their own tasks, keys and connectors': 'Einstellungen › Personen: Eine neue Person bekommt eigene Aufgaben, Schlüssel und Connectors',
+  'Settings › Team: a new person gets their own tasks, keys and connectors': 'Einstellungen › Team: Eine neue Person bekommt eigene Aufgaben, Schlüssel und Connectors',
   'Tailscale login': 'Tailscale-Login',
   'the person': 'die Person',
   'They connect with a one-time invite link. No account of theirs is needed.': 'Sie verbinden sich mit einem einmaligen Einladungslink. Ein eigenes Konto ist nicht nötig.',

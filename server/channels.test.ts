@@ -95,6 +95,11 @@ test('cardAsk: callouts read as signs, fields as lines to fill in', () => {
   assert.match(text, /VAT ID: \(e\.g\. DE123456789\)\nCode: …/);
 });
 
+test('cardAsk: a command is a code block of its own, so no messenger reads its first word as the language', () => {
+  const text = ch.cardAsk({ id: 'a', at: 1, kind: 'ask', question: 'Restart it?', options: [], links: [], commands: [{ label: 'Restart', command: 'sudo systemctl restart nginx' }] } as never);
+  assert.match(text, /▶ Restart:\n```\nsudo systemctl restart nginx\n```\n/);
+});
+
 test('messengerLink: share links become the app deep link, server and tailnet pages are left out, public links stay', async () => {
   const { messengerLink } = await import('./channels.ts');
   const hosts = ['box.tailxxxx.ts.net', 'taskdesk.mesh.internal'];

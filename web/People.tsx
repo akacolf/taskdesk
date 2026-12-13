@@ -1,4 +1,4 @@
-// Settings › People (admins of a shared server): who is on this server, and adding a person. The service cannot create
+// Settings › Team (admins of a shared server): who is on this server, and adding a person. The service cannot create
 // Linux users (it never gets root), so the click leaves a request that a root unit carries out (server/addperson.ts,
 // scripts/server/people-request.sh): the Linux user, the connector gateway, then the service restarts once. On a
 // Taskdesk network server the page then shows the new person's first invite link (valid 30 minutes), which you send them.
@@ -75,7 +75,7 @@ export function PeoplePage({ flash }: { flash: (text: string) => void }) {
 
   return (
     <>
-      <SetTitle title={tr("People")} sub={tr("Everyone who can sign in to this server. Each person has their own tasks, keys and connectors.")} />
+      <SetTitle title={tr("Team")} sub={tr("Everyone who can sign in to this server. Each person has their own tasks, keys and connectors.")} />
       {error && <Notice tone="danger" inline className="mrow">{error}</Notice>}
       {data && st?.installed === false && (
         <Notice tone="warn" inline className="mrow">

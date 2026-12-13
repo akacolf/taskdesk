@@ -15,7 +15,7 @@ test('the phone item: not applicable only with neither the phone listener nor th
   assert.equal(resolveOne('iphone', phoneState({ listener: false, mesh: true, phones: [], seen: false }), empty).state, 'todo');
 });
 
-test('the phone item on a server only on the Taskdesk network opens Settings › Places (its phone invite link), not the QR code', () => {
+test('the phone item on a server only on the Taskdesk network opens Settings › Environments (its phone invite link), not the QR code', () => {
   const server = itemsFor('server');
   const phone = (l: typeof server) => l.find((i) => i.id === 'iphone')!;
   const mesh = phone(phoneItemFor(server, { listener: false, mesh: true }));
@@ -217,7 +217,11 @@ test('setup session: own server first on a computer, GitHub only for software de
   const { setupAgentPrompt } = await import('./setupPrompt.ts');
   const p = setupAgentPrompt({ platform: 'mac', items: everyday.ask, later: everyday.later, name: 'Alice' });
   // The done card names the later items from the live checklist only, never from a list fixed at the start.
-  assert.match(p, /Set up the rest later" step\. For it, call `GET \/api\/setup-items` right before report_done/);
+  assert.match(p, /For it, call `GET \/api\/setup-items` right before report_done/);
+  // Its click starts the rest at once, so the button never says "later" (it did, and a click started the very items
+  // the person had just put off).
+  assert.match(p, /then one "Set up the rest" step\. A click on it starts those items at once/);
+  assert.doesNotMatch(p, /Set up the rest later/);
   assert.match(p, /like GitHub and Notifications/);
   assert.match(p, /Never name an item from this message or from memory/);
   assert.match(p, /started on this computer only/);
@@ -296,4 +300,11 @@ test('phone: only what a computer must do is marked companion; the rest works fr
   }
   // The server's list keeps the reason (itemsFor only swaps in the `server` words).
   assert.ok(itemsFor('server').find((i) => i.id === 'import')?.phone);
+
+});
+
+test('the setup agent writes in the app language until the person writes', async () => {
+  const { setupAgentPrompt } = await import('./setupPrompt.ts');
+  assert.match(setupAgentPrompt({ platform: 'server', items: SETUP_ITEMS, name: 'Jan Example', language: 'de' }), /write in German, the language of Jan's Taskdesk app/);
+  assert.match(setupAgentPrompt({ platform: 'server', items: SETUP_ITEMS, name: 'Jan Example' }), /write in English, the language of Jan's Taskdesk app/);
 });

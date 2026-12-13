@@ -293,7 +293,7 @@ export function register(router: Router) {
         chunks.push(chunk as Buffer);
       }
       if (!dictationStatus(ctx.person).installed) return json(res, 503, { error: 'Speech to text is not set up on this Taskdesk.' });
-      if (!getSettings().voice) return json(res, 403, { error: 'Voice input is off (Settings › Behavior).' });
+      if (!getSettings().voice) return json(res, 403, { error: 'Voice input is off (Settings › Tasks and replies).' });
       try {
         // `before`/`after`: the box's text around the cursor (dictation into a box), for the clean-up.
         return json(res, 200, saveVoice(Buffer.concat(chunks), ctx.person, url.searchParams.get('lang') ?? 'auto', boxDraftOf(url.searchParams.get('before'), url.searchParams.get('after'))));
@@ -317,7 +317,7 @@ export function register(router: Router) {
         return json(res, 200, { ...s, installed: s.installed && !off, off, languages: languagesOf(speechPrefs(ctx.person), getSettings(ctx.person).language) });
       }
       if (method === 'POST') {
-        if (!getSettings().voice) return json(res, 403, { error: 'Voice input is off (Settings › Behavior).' });
+        if (!getSettings().voice) return json(res, 403, { error: 'Voice input is off (Settings › Tasks and replies).' });
         const chunks: Buffer[] = [];
         let size = 0;
         for await (const chunk of req) {
@@ -341,12 +341,12 @@ export function register(router: Router) {
       // computer, or a shared server); a single-user server takes them in its env file.
       // `tailscale`: this device came over Tailscale, the apps show the banner of the release before it goes (TAS-298).
       const tailscale = viaTailscale(req) ? { tailscale: true } : {};
-      if (!p) return json(res, 200, { ...tailscale, person: null, name: userName(), multiplayer: false, addsAccounts: !isServer() || isMultiplayer(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, caps: capsFor(ctx) });
+      if (!p) return json(res, 200, { ...tailscale, person: null, name: userName(), multiplayer: false, addsAccounts: !isServer() || isMultiplayer(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, namesInAppLanguage: getSettings().namesInAppLanguage, caps: capsFor(ctx) });
       // The picture of the person's sign-in account, as `tailscale serve` names it (trusted like the login header: only
       // on serve's socket, only once): kept as a copy in the background; everyone's apps load the people again then.
       const pic = viaUnixSocket(req) ? singleHeader(req, PIC_HEADER) : null;
       if (pic) void noteSsoPicture(p.id, pic).then((changed) => changed && broadcast({ type: 'me' }));
-      return json(res, 200, { ...tailscale, person: p.id, name: p.name, admin: p.admin, avatar: avatarUrl(p.id), multiplayer: true, addsAccounts: true, people: withAvatars(publicPeople()), incognito: incognitoAvailable(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, caps: capsFor(ctx) });
+      return json(res, 200, { ...tailscale, person: p.id, name: p.name, admin: p.admin, avatar: avatarUrl(p.id), multiplayer: true, addsAccounts: true, people: withAvatars(publicPeople()), incognito: incognitoAvailable(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, namesInAppLanguage: getSettings().namesInAppLanguage, caps: capsFor(ctx) });
     }
     // Multiplayer: who is on this Taskdesk (names and colors for owners and authors); single-user: nobody.
     if (parts[1] === 'people' && parts.length === 2 && method === 'GET') {

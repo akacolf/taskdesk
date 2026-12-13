@@ -130,7 +130,7 @@ struct DockAskCard: View {
             if let c = event.context, !c.isEmpty {
                 Markdown(text: c, card: true).font(.subheadline).foregroundStyle(Palette.inkMuted)
             }
-            if let fields = event.fields, !fields.isEmpty, let answer { CardForm(fields: fields, send: answer) }
+            if let fields = event.fields, !fields.isEmpty, let answer { CardForm(cardId: event.id, fields: fields, send: answer) }
             MediaList(paths: event.mediaPaths)
             if let page = event.browser, !page.isEmpty { LiveBrowserButton(url: page) }
             if let a = event.approval { ApprovalButton(approval: a, open: event.answered != true && event.closed == nil) }
@@ -781,6 +781,7 @@ enum DockRules {
 /// A card's small form (ask_user `fields`): one field per value, one Send for all. The message says "label: value"
 /// per line (CardParts.fieldsReply), like the web's CardFields.
 struct CardForm: View {
+    let cardId: String
     let fields: [CardFieldItem]
     let send: (String) -> Void
     @State private var values: [String] = []
@@ -824,6 +825,14 @@ struct CardForm: View {
                 .disabled(!ready)
             }
         }
-        .onAppear { if values.count != fields.count { values = fields.map { $0.value ?? "" } } }
+        .onAppear {
+            guard values.count != fields.count else { return }
+            // What was typed stays as a draft of this card (CardDrafts): leaving the task never loses it.
+            if let kept = CardDrafts.load(cardId, "fields", as: [String].self), kept.count == fields.count { values = kept } else { values = fields.map { $0.value ?? "" } }
+        }
+        .onChange(of: values) { _, v in
+            guard v.count == fields.count else { return }
+            CardDrafts.save(cardId, "fields", v.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ? v : nil)
+        }
     }
 }

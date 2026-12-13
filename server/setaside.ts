@@ -10,3 +10,12 @@ export function setAside(file: string, err: unknown): string {
   console.error(`[taskdesk] ${path.basename(file)} does not read (${(err as Error).message}); kept as ${to}`);
   return to;
 }
+
+/** A data file that parses but holds no object (null, a list, plain text: a hand edit, another tool) reads as empty,
+ *  with one log line, so a module that reads it at start or on every request does not throw. */
+export const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+export function objectOf(v: unknown, file: string): Record<string, unknown> {
+  if (isPlainObject(v)) return v;
+  console.error(`[taskdesk] ${path.basename(file)} is not an object; read as empty`);
+  return {};
+}

@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Settings › Server: the Taskdesk this phone is paired with, in one place. How the app reaches it (Tailscale or the
-/// Taskdesk network), who is signed in, the version and how far it is behind, the server's updates (Update now, and for
-/// an admin automatic updates and the channel), the saved servers (switch, add, remove; Servers.swift) and Disconnect.
+/// Settings › Updates and system: the Taskdesk this phone is paired with, in one place, in the spec's groups (SettingsTree.General,
+/// web/settings.cases.json): the server's updates first (Update now), then Server (its address, how the app reaches it,
+/// the saved servers: switch, add, remove; Servers.swift; Disconnect), Update settings (for an admin automatic updates
+/// and the channel; the version and how far it is behind) and Help (the privacy policy). In the demo: Leave the demo.
 /// Android's ServerPage (ui/ServerPage.kt) is the same page; the words come from ServerInfo (web/serverinfo.ts).
 struct ServerView: View {
     @EnvironmentObject var store: Store
@@ -17,68 +18,47 @@ struct ServerView: View {
     @State private var adding = false
     @State private var removing: SavedServer?
     private let timer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+    private typealias G = SettingsTree.General
 
     var body: some View {
         Form {
-            // Transition banner while the pairing is over Tailscale; remove with the Tailscale code (TAS-298).
-            if let text = ServerInfo.tailscaleNotice(tailscale: store.pairing?.overTailscale == true) {
-                Section { TailscaleNote(text: text) }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-            }
-            serversSection
-            if let note {
-                Section { Label(note.text, systemImage: note.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(note.ok ? Color.green : Color.red).font(.subheadline) }
-            }
-            if let t = track, t.mismatch { trackSection(t) }
-            if let p = store.pairing {
+            if store.pairing?.isDemo == true {
                 Section {
-                    LabeledContent(tr("Address"), value: p.mesh?.controlHost ?? "\(p.host):\(p.port)")
-                    LabeledContent(tr("Connected via"), value: ServerInfo.connectionWord(mesh: p.mesh != nil))
-                    LabeledContent(tr("Status"), value: store.offline ? tr("Offline (view only)") : tr("Connected"))
-                    if let me = store.me, me.multiplayer, let name = me.name {
-                        LabeledContent(tr("Signed in as"), value: me.admin == true ? tr("{name} · admin", ["name": name]) : name)
-                    }
-                } header: { Text(tr("Connection")) } footer: {
-                    Text(p.mesh != nil
-                        ? (Host.isServer ? tr("The app reaches the server over the Taskdesk network, through its own connection in the app. Nothing else to keep on.") : tr("The app reaches Taskdesk over the Taskdesk network, through its own connection in the app. Nothing else to keep on."))
-                        : (Host.isServer ? tr("The app reaches the server over Tailscale. Keep Tailscale on, on this {device} and where Taskdesk runs.", ["device": Device.name]) : tr("The app reaches Taskdesk over Tailscale. Keep Tailscale on, on this {device} and where Taskdesk runs.", ["device": Device.name])))
+                    Text(tr("The demo: sample tasks, nothing runs."))
+                    Button(tr("Leave the demo"), role: .destructive) { store.unpair(); dismiss() }
+                } header: { Text(tr("Demo")) } footer: {
+                    Text(tr("To use your own Taskdesk, leave the demo and connect to it: open Settings › Phone app in Taskdesk on your computer and scan the code."))
                 }
-            }
-            if let v = version ?? update?.version, v.commit != nil {
+            } else {
+                // Transition banner while the pairing is over Tailscale; remove with the Tailscale code (TAS-298).
+                if let text = ServerInfo.tailscaleNotice(tailscale: store.pairing?.overTailscale == true) {
+                    Section { TailscaleNote(text: text) }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+                if let note {
+                    Section { Label(note.text, systemImage: note.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(note.ok ? Color.green : Color.red).font(.subheadline) }
+                }
+                if let t = track, t.mismatch { trackSection(t) }
+                if Host.isServer, let u = update { updates(u) }
+                serverSection
+                serversSection
                 Section {
-                    if let c = v.commit {
-                        LabeledContent(tr("Running")) {
-                            HStack(spacing: 6) {
-                                Text(ServerInfo.serverVersion(v.version, commit: c) ?? String(c.prefix(7))).font(.body.monospaced())
-                                if let at = v.at { Text("· \(Date(timeIntervalSince1970: at / 1000), format: .dateTime.day().month())") } // i18n-ignore: a date only
-                            }
-                        }
+                    Button(role: .destructive) { confirmDisconnect = true } label: {
+                        Label(Host.isServer ? tr("Disconnect from the server") : tr("Disconnect from Taskdesk"), systemImage: "rectangle.portrait.and.arrow.right")
                     }
-                    if let app = ServerInfo.thisApp { LabeledContent(tr("This app"), value: app) }
-                    // When the person can switch the channel in Updates below, don't show a duplicate display-only Channel row here (#1325).
-                    if !(Host.isServer && ServerInfo.canSwitchChannel(update)) {
-                        LabeledContent(tr("Channel"), value: ServerInfo.channelName(update?.channel ?? v.channel))
-                    }
-                    LabeledContent(tr("Newest"), value: ServerInfo.behindLabel(v.behind?.commits) ?? tr("Up to date"))
-                } header: { Text(tr("Version")) } footer: {
-                    if let b = v.behind, b.commits > 0, let latest = b.latest {
-                        Text(tr("Compared with the newest Taskdesk of its channel on GitHub ({latest}).", ["latest": latest]))
-                    }
+                } footer: {
+                    Text(store.servers.count > 1
+                        ? (Host.isServer ? tr("This {device} forgets the server and switches to the next saved one.", ["device": Device.name]) : tr("This {device} forgets this Taskdesk and switches to the next saved server.", ["device": Device.name]))
+                        : (Host.isServer ? tr("This {device} forgets the server. Connect it again, or to another server, any time.", ["device": Device.name]) : tr("This {device} forgets Taskdesk. Connect it again, or to another server, any time.", ["device": Device.name])))
                 }
+                updateSettings
             }
-            if Host.isServer, let u = update { updates(u) }
             Section {
-                Button(role: .destructive) { confirmDisconnect = true } label: {
-                    Label(Host.isServer ? tr("Disconnect from the server") : tr("Disconnect from Taskdesk"), systemImage: "rectangle.portrait.and.arrow.right")
-                }
-            } footer: {
-                Text(store.servers.count > 1
-                    ? (Host.isServer ? tr("This {device} forgets the server and switches to the next saved one.", ["device": Device.name]) : tr("This {device} forgets this Taskdesk and switches to the next saved server.", ["device": Device.name]))
-                    : (Host.isServer ? tr("This {device} forgets the server. Connect it again, or to another server, any time.", ["device": Device.name]) : tr("This {device} forgets Taskdesk. Connect it again, or to another server, any time.", ["device": Device.name])))
-            }
+                Link(destination: Privacy.url) { Label(tr(G.privacy), systemImage: "hand.raised") }
+            } header: { Text(tr(G.help)) }
         }
-        .navigationTitle(Host.isServer ? tr("Server") : "Taskdesk")
+        .navigationTitle(tr(SettingsTree.entry("general").key))
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(Host.isServer ? tr("Disconnect from the server?") : tr("Disconnect from Taskdesk?"), isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button(tr("Disconnect"), role: .destructive) {
@@ -104,6 +84,81 @@ struct ServerView: View {
             // Follow an update while it runs; otherwise the page shows what it loaded.
             if update?.pending == true || update?.state == "updating" || update?.state == "waiting" { Task { await load() } }
         }
+    }
+
+    /// Server: the address first, then how the app reaches it.
+    @ViewBuilder private var serverSection: some View {
+        if let p = store.pairing {
+            Section {
+                LabeledContent(tr(G.address), value: p.mesh?.controlHost ?? "\(p.host):\(p.port)")
+                LabeledContent(tr("Connected via"), value: ServerInfo.connectionWord(mesh: p.mesh != nil))
+                LabeledContent(tr("Status"), value: store.offline ? tr("Offline (view only)") : tr("Connected"))
+            } header: { Text(tr(G.server)) } footer: {
+                Text(p.mesh != nil
+                    ? (Host.isServer ? tr("The app reaches the server over the Taskdesk network, through its own connection in the app. Nothing else to keep on.") : tr("The app reaches Taskdesk over the Taskdesk network, through its own connection in the app. Nothing else to keep on."))
+                    : (Host.isServer ? tr("The app reaches the server over Tailscale. Keep Tailscale on, on this {device} and where Taskdesk runs.", ["device": Device.name]) : tr("The app reaches Taskdesk over Tailscale. Keep Tailscale on, on this {device} and where Taskdesk runs.", ["device": Device.name])))
+            }
+        }
+    }
+
+    /// Update settings: for an admin automatic updates and the channel, for everyone the version and how far it is behind.
+    @ViewBuilder private var updateSettings: some View {
+        let v = version ?? update?.version
+        let u = Host.isServer ? update : nil
+        if u?.installed == true || v?.commit != nil {
+            Section {
+                if let u, u.installed {
+                    if u.admin == true {
+                        Toggle(tr("Update automatically"), isOn: Binding(get: { u.auto != false }, set: { on in
+                            Task { await ask(["auto": on], done: on ? tr("Automatic updates on") : tr("Automatic updates paused (Update now still works)")) }
+                        }))
+                        .tint(Palette.live)
+                        .disabled(busy || store.offline)
+                        Picker(tr("Channel"), selection: Binding(get: { ServerInfo.channelId(u.channel) }, set: { c in
+                            if c != ServerInfo.channelId(u.channel) {
+                                Task { await ask(["channel": c], done: tr("Channel: {channel}. The server follows it from the next check.", ["channel": ServerInfo.channelName(c)])) }
+                            }
+                        })) {
+                            ForEach(ServerInfo.channels, id: \.id) { c in Text(c.label).tag(c.id) }
+                        }
+                        .disabled(busy || store.offline)
+                    } else {
+                        LabeledContent(tr("Update automatically"), value: u.auto == false ? tr("Paused") : tr("On"))
+                    }
+                }
+                if let v, let c = v.commit {
+                    LabeledContent(tr("Running")) {
+                        HStack(spacing: 6) {
+                            Text(ServerInfo.serverVersion(v.version, commit: c) ?? String(c.prefix(7))).font(.body.monospaced())
+                            if let at = v.at { Text("· \(Date(timeIntervalSince1970: at / 1000), format: .dateTime.day().month())") } // i18n-ignore: a date only
+                        }
+                    }
+                    if let app = ServerInfo.thisApp { LabeledContent(tr("This app"), value: app) }
+                    // When the person can switch the channel above, don't show a duplicate display-only Channel row (#1325).
+                    if !(Host.isServer && ServerInfo.canSwitchChannel(update)) {
+                        LabeledContent(tr("Channel"), value: ServerInfo.channelName(update?.channel ?? v.channel))
+                    }
+                    LabeledContent(tr("Newest"), value: ServerInfo.behindLabel(v.behind?.commits) ?? tr("Up to date"))
+                }
+            } header: { Text(tr(G.updateSettings)) } footer: {
+                Text(updateSettingsNote(u, v))
+            }
+        }
+    }
+
+    private func updateSettingsNote(_ u: ServerUpdate?, _ v: VersionInfo?) -> String {
+        var parts: [String] = []
+        if let u, u.installed {
+            if u.admin == true {
+                parts.append(tr("Checks every 5 minutes. A new version that restarts the service waits up to 10 minutes for a moment without a working task; tasks resume after it.") + " " + (ServerInfo.channels.first { $0.id == ServerInfo.channelId(u.channel) }?.tip ?? ""))
+            } else {
+                parts.append(u.admins?.isEmpty == false ? tr("{admins} can change the channel and automatic updates.", ["admins": u.admins!.joined(separator: ", ")]) : tr("An admin of the server can change the channel and automatic updates."))
+            }
+        }
+        if let b = v?.behind, b.commits > 0, let latest = b.latest {
+            parts.append(tr("Compared with the newest Taskdesk of its channel on GitHub ({latest}).", ["latest": latest]))
+        }
+        return parts.joined(separator: " ")
     }
 
     /// The saved servers: tap one to switch to it, swipe to remove it, Add server to pair another one. The current one
@@ -132,7 +187,7 @@ struct ServerView: View {
                 }
             }
             Button { adding = true } label: { Label(tr("Add server"), systemImage: "plus") }
-        } header: { Text(tr("Servers")) } footer: {
+        } header: { Text(tr(G.yourServers)) } footer: {
             Text(tr("Tap a server to switch to it. Notifications come from every saved server."))
         }
         // On the section, not the page: the page has its own dialog (Disconnect).
@@ -149,10 +204,12 @@ struct ServerView: View {
         return Servers.labels(store.servers)[i]
     }
 
+    /// The updates, first on the page: their state and Update now (everyone of the server). Automatic updates and the
+    /// channel are in Update settings.
     @ViewBuilder private func updates(_ u: ServerUpdate) -> some View {
         Section {
             if let l = ServerInfo.updateLabel(u) {
-                LabeledContent(tr("State")) {
+                LabeledContent(tr(G.updates)) {
                     Text(l.text).foregroundStyle(l.tone == "warn" ? Color.orange : l.tone == "now" ? Palette.live : .secondary)
                 }
             }
@@ -177,30 +234,11 @@ struct ServerView: View {
                 }
                 .disabled(busy || store.offline || u.pending == true || u.state == "updating")
             }
-            if u.admin == true, u.installed {
-                Toggle(tr("Update automatically"), isOn: Binding(get: { u.auto != false }, set: { on in
-                    Task { await ask(["auto": on], done: on ? tr("Automatic updates on") : tr("Automatic updates paused (Update now still works)")) }
-                }))
-                .tint(Palette.live)
-                .disabled(busy || store.offline)
-                Picker(tr("Channel"), selection: Binding(get: { ServerInfo.channelId(u.channel) }, set: { c in
-                    if c != ServerInfo.channelId(u.channel) {
-                        Task { await ask(["channel": c], done: tr("Channel: {channel}. The server follows it from the next check.", ["channel": ServerInfo.channelName(c)])) }
-                    }
-                })) {
-                    ForEach(ServerInfo.channels, id: \.id) { c in Text(c.label).tag(c.id) }
-                }
-                .disabled(busy || store.offline)
-            } else if u.installed {
-                LabeledContent(tr("Updates"), value: "\(u.auto == false ? tr("Paused") : tr("Automatic")) · \(ServerInfo.channelName(u.channel))")
-            }
-        } header: { Text(tr("Updates")) } footer: {
+        } footer: {
             if !u.installed {
                 Text(tr("Automatic updates are not set up on this server yet. Once as root on the server: sudo /opt/taskdesk-deploy/scripts/update-server.sh. After that every update goes through Taskdesk."))
-            } else if u.admin == true {
-                Text(tr("Checks every 5 minutes. A new version that restarts the service waits up to 10 minutes for a moment without a working task; tasks resume after it.") + " " + (ServerInfo.channels.first { $0.id == ServerInfo.channelId(u.channel) }?.tip ?? ""))
-            } else {
-                Text(tr("Everyone of the server can update it now.") + " " + (u.admins?.isEmpty == false ? tr("{admins} can change the channel and automatic updates.", ["admins": u.admins!.joined(separator: ", ")]) : tr("An admin of the server can change the channel and automatic updates.")))
+            } else if u.admin != true {
+                Text(tr("Everyone of the server can update it now."))
             }
         }
     }

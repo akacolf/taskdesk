@@ -5,11 +5,11 @@
 // - Back always returns to exactly the screen shown before, with the answers kept (they live in `answers`, not in a
 //   screen). Screens that do not apply to someone (`shown` false) are skipped forward and back alike: the history
 //   only ever holds screens that were shown.
-// - An edge with `commit` cannot be walked back: renting a server (S4 → S5) and connecting to a server (S5/J1 → P1).
+// - An edge with `commit` cannot be walked back: renting a server (S4 → S5) and connecting to a server (S5/J1 → P0).
 //   Behind it the history starts empty.
-// - An edge with `connect` leaves this page: the desktop app opens the server, and its own page goes on at P1 with the
+// - An edge with `connect` leaves this page: the desktop app opens the server, and its own page goes on at P0 with the
 //   server phase ticked (`onServer`).
-// The screen ids are readable names; the concept's codes (S1…S9, J1, P1…P7) are in `code`. (L1, "Install what Taskdesk
+// The screen ids are readable names; the concept's codes (S1…S9, J1, P0…P7) are in `code`. (L1, "Install what Taskdesk
 // needs", is gone: Claude Code installs on P2 when the person picks Claude, the GitHub CLI on P3.)
 
 export type ScreenId =
@@ -23,6 +23,7 @@ export type ScreenId =
   | 'command'
   | 'agent'
   | 'invite'
+  | 'practice'
   | 'hello'
   | 'model'
   | 'github'
@@ -49,6 +50,8 @@ export type Ctx = {
   mac: boolean;
   /** There is something to bring over from this computer (sessions found, or a server's import from it). */
   bring: boolean;
+  /** A keyboard: the practice of the app's keys (P0) shows. Not in the iPhone and Android apps (`PHONE`). */
+  keys: boolean;
 };
 
 /** The person's answers. Each screen's forward sets its own answer, so a stale one from a path given up never counts. */
@@ -98,7 +101,7 @@ type Edge = {
 
 export type ScreenDef = {
   id: ScreenId;
-  /** The concept's code (S1…S9, J1, P1…P7). */
+  /** The concept's code (S1…S9, J1, P0…P7). */
   code: string;
   phase: PhaseId;
   /** The title the screen shows (English; `{company}` is the hosting company's name). */
@@ -127,7 +130,7 @@ export const SCREENS: readonly ScreenDef[] = [
       { to: 'host', when: (_, a) => (a.where ?? 'rent') === 'rent', via: 'Set up a server for me (recommended)' },
       { to: 'command', when: (_, a) => a.where === 'own', via: 'I already have a server › Taskdesk is not on it yet' },
       { to: 'invite', when: (_, a) => a.where === 'invite', via: 'I already have a server › Taskdesk is already on it' },
-      { to: 'hello', when: (c, a) => a.where === 'local' && c.canLocal, via: 'Only on this computer', dialog: 'W1 Only on this computer? (Use this computer anyway)' },
+      { to: 'practice', when: (c, a) => a.where === 'local' && c.canLocal, via: 'Only on this computer', dialog: 'W1 Only on this computer? (Use this computer anyway)' },
     ],
     choices: (c) => [{ where: 'rent' }, { where: 'own' }, { where: 'invite' }, ...(c.canLocal ? [{ where: 'local' as const }] : [])],
   },
@@ -218,7 +221,7 @@ export const SCREENS: readonly ScreenDef[] = [
     title: 'Setting up your server', // i18n-ignore
     primary: 'Connect to my server',
     shown: (c) => c.app && !c.onServer,
-    next: [{ to: 'hello', via: 'Connect to my server', commit: true, connect: true, dialog: 'D1 the desktop app asks once: Connect to taskdesk-…?' }],
+    next: [{ to: 'practice', via: 'Connect to my server', commit: true, connect: true, dialog: 'D1 the desktop app asks once: Connect to taskdesk-…?' }],
   },
   {
     id: 'invite',
@@ -227,7 +230,18 @@ export const SCREENS: readonly ScreenDef[] = [
     title: 'Connect to your server', // i18n-ignore
     primary: 'Connect',
     shown: (c) => c.app && !c.onServer,
-    next: [{ to: 'hello', via: 'Connect', commit: true, connect: true, dialog: 'D1 the desktop app asks once: Connect to taskdesk-…?' }],
+    next: [{ to: 'practice', via: 'Connect', commit: true, connect: true, dialog: 'D1 the desktop app asks once: Connect to taskdesk-…?' }],
+  },
+  {
+    // The app's own layout with demo tasks (web/Practice.tsx): each key once, until Needs you is empty. No tour bar.
+    id: 'practice',
+    code: 'P0',
+    phase: 'you',
+    title: 'Practice the keys', // i18n-ignore
+    primary: 'Next',
+    optional: true,
+    shown: (c) => c.keys,
+    next: [{ to: 'hello', via: 'Needs you is empty (or Skip the practice)' }],
   },
   {
     id: 'hello',
@@ -292,9 +306,9 @@ export const SCREENS: readonly ScreenDef[] = [
     id: 'intro',
     code: 'P7',
     phase: 'start',
-    title: 'Three things to know', // i18n-ignore
-    primary: 'Start my first task',
-    next: [{ to: END, via: 'Start my first task' }],
+    title: 'Now let’s make Taskdesk yours', // i18n-ignore
+    primary: 'Start setup with my agent',
+    next: [{ to: END, via: 'Start setup with my agent' }],
   },
 ];
 
@@ -332,13 +346,13 @@ export function edgeOf(id: ScreenId, c: Ctx, a: Answers): Edge | null {
 
 /**
  * The wizard's start. `at`: a screen asked for (the desktop app's File › Set Up a New Server… opens 'host', a setup
- * that already runs 'progress'), used when it is shown here. Else in the desktop app S1, everywhere else P1 (a server,
+ * that already runs 'progress'), used when it is shown here. Else in the desktop app S1, everywhere else P0, the practice (a server,
  * or a browser on a computer's own service). `seed`: the screens behind it (S1 behind S2 when the wizard opens there and has no
  * other way back).
  */
 export function begin(c: Ctx, at?: string | null, answers: Answers = {}, seed: ScreenId[] = []): Flow {
   if (isScreen(at) && isShown(at, c, answers)) return { at, history: seed.filter((s) => isShown(s, c, answers)), answers };
-  const first: ScreenId = !c.onServer && c.app ? 'where' : 'hello';
+  const first: ScreenId = !c.onServer && c.app ? 'where' : 'practice';
   return { at: firstShown(first, c, answers), history: [], answers };
 }
 
@@ -440,12 +454,14 @@ export function allContexts(): Ctx[] {
   const out: Ctx[] = [];
   for (let n = 0; n < 64; n++) {
     const b = (i: number) => !!(n & (1 << i));
-    const c: Ctx = { app: b(0), onServer: b(1), canLocal: b(2), computer: b(3), mac: b(4), bring: b(5) };
+    const c: Ctx = { app: b(0), onServer: b(1), canLocal: b(2), computer: b(3), mac: b(4), bring: b(5), keys: true };
     // "Only on this computer" needs the desktop app; the permissions screen needs the computer question.
     if (c.canLocal && !c.app) continue;
     if (c.mac && !c.computer) continue;
     out.push(c);
   }
+  // The phone apps: the same wizard without the keys (PHONE), before and after they joined their server.
+  out.push(PHONE, { ...PHONE, onServer: true });
   return out;
 }
 
@@ -474,7 +490,7 @@ export function flowMarkdown(): string {
     'Made from `web/setupflow.ts` by `node scripts/setup-flow-doc.mjs`; do not edit by hand (`web/setupflow.test.ts` fails when it is stale).',
     'One wizard for the first start: the desktop app (Mac, Windows, Linux) and the browser. The concept with every text: `.mockups/onboarding-flow.html`.',
     '',
-    'Rules: Back always returns to exactly the screen shown before, with the answers kept. A screen that does not apply is skipped forward and back. ⛔ marks a step that cannot be undone: Back does not lead behind it. ↗ leaves the page: the desktop app opens the server, which goes on at P1 with the server phase ticked.',
+    'Rules: Back always returns to exactly the screen shown before, with the answers kept. A screen that does not apply is skipped forward and back. ⛔ marks a step that cannot be undone: Back does not lead behind it. ↗ leaves the page: the desktop app opens the server, which goes on at P0 with the server phase ticked.',
     '',
     '## Phases',
     '',
@@ -497,7 +513,7 @@ export function flowMarkdown(): string {
     }
     lines.push('');
   }
-  lines.push('## Where it starts', '', '- On a server (the desktop app after Connect, or a browser): P1. The browser has no server phase.', '- In the desktop app without a server: S1 (File › Set Up a New Server… opens S2 or, while a setup runs, S5; Back on the first screen then returns to the server the app was on).', '- In a browser on a computer’s own service: P1 (no server phase).', '- “Only on this computer” (W1’s “Use this computer anyway”) goes on at P1; Back there returns to S1. Nothing is installed before the AI account: P2 installs Claude Code when Claude is picked, P3 the GitHub CLI (and on a Mac, optionally, Apple’s Command Line Tools).', '');
+  lines.push('## Where it starts', '', '- On a server (the desktop app after Connect, or a browser): P0 (the practice). The browser has no server phase.', '- In the desktop app without a server: S1 (File › Set Up a New Server… opens S2 or, while a setup runs, S5; Back on the first screen then returns to the server the app was on).', '- In a browser on a computer’s own service: P0 (no server phase).', '- “Only on this computer” (W1’s “Use this computer anyway”) goes on at P0; Back there returns to S1. Nothing is installed before the AI account: P2 installs Claude Code when Claude is picked, P3 the GitHub CLI (and on a Mac, optionally, Apple’s Command Line Tools).', '');
   return lines.join('\n');
 }
 
@@ -529,8 +545,103 @@ const SHOWN_DOC: Partial<Record<ScreenId, string>> = {
   agent: 'in the desktop app before it has a server',
   progress: 'in the desktop app before it has a server',
   invite: 'in the desktop app before it has a server',
+  practice: 'where there is a keyboard (not in the iPhone and Android apps)',
   github: 'when the person also uses Taskdesk for code (P1)',
   bring: 'when there is something to bring: sessions of Claude Code, Codex or Antigravity, or on a server this computer’s setup',
   computer: 'in the desktop app (a Mac on its own service, or any desktop app on a server)',
   access: 'in the Mac app on its own service, after a yes on P5',
 };
+
+// ---- The phone apps (web/setupflow.cases.json): the iPhone and Android app run this same wizard, without what a phone
+// cannot have. Their own copies of the flow (ios/Taskdesk/SetupFlow.swift, android/…/setup/SetupFlow.kt) are tested
+// against the cases file, as web/setupflow.test.ts tests it against this file (.claude/rules/setup-parity.md).
+
+/** The phone apps before they have a server: the server phase as in the desktop app, nothing of this computer. */
+export const PHONE: Ctx = { app: true, onServer: false, canLocal: false, computer: false, mac: false, bring: false, keys: false };
+
+/** Why a phone leaves a screen or answer out, or has one the desktop app has not (each phone-only difference). */
+export const PHONE_WHY: Record<string, string> = {
+  practice: 'The practice teaches the keys of the desktop app; a phone has no keyboard.',
+  'where:local': 'Only on this computer: agents cannot run on a phone.',
+  bring: 'Claude Code, Codex or Antigravity sessions and a computer’s setup are on a computer, not on the phone; the setup chat brings them from there.',
+  computer: 'Computer use runs on a computer (Cua Driver); the setup checklist shows a join code for the desktop app.',
+  access: 'The macOS permissions belong to the Mac app.',
+  'model:signin': 'ChatGPT and Google Gemini sign in with a terminal on the server, which the phone has not: the phone says where to do it and goes on by itself once a model is connected.',
+  'model:openrouter': 'OpenRouter is named alone: “or a model on this computer” would mean the phone; a local model on the server is set up in Settings › AI models.',
+  'invite:scan': 'Phone only: the invite link can also be scanned as a QR code (the phone has a camera).',
+  'where:demo': 'Phone only: “Try the demo” below S1, a look at the app without a server (App Store and Play review, a first look).',
+};
+
+/** The screens and answers of PHONE_WHY (a screen not on the phones must be one of them). */
+export const PHONE_WHY_KEYS = Object.keys(PHONE_WHY).map((k) => k.split(':')[0]);
+
+/** The words each screen shows besides its title and main button: the phones use the same English (their German from
+ *  their own tables). The web test finds each in the web's wizard; the phone tests in theirs. */
+export const WORDS: Record<ScreenId | 'common', string[]> = {
+  common: ['Back', 'Continue'],
+  where: ['Set up a server for me', 'Recommended', 'I already have a server', 'Taskdesk is not on it yet', 'Taskdesk is already on it'],
+  host: ['Another hosting company'],
+  'host-key': ['API key', 'Create the server by hand instead'],
+  'host-plan': ['Location', 'Size'],
+  'host-other': ['Any other hosting company', 'Let my coding agent do it'],
+  manual: ['Copy setup text'],
+  command: ['Copy command'],
+  agent: ['The prompt'],
+  progress: ['Start over'],
+  invite: ['Invite link'],
+  practice: [],
+  hello: ['First name', 'What will you use Taskdesk for? Pick one or both.', 'Everyday work', 'Also for code'],
+  model: ['Claude', 'ChatGPT', 'Google Gemini', 'Sign in with ChatGPT', 'Sign in with Google'],
+  github: ['Skip for now'],
+  bring: [],
+  computer: [],
+  access: [],
+  intro: ['Look around first'],
+};
+
+type CaseStep = { answers: Answers; at: Target; back: Target | null; connect?: true; company?: string; phases: string };
+
+/** The phone apps' cases: every screen with its words, and every path from the start (before and after the join), each
+ *  step with the answers given, the screen it leads to, where Back goes from there, the company and the phase bar. */
+export function setupCases() {
+  const bar = (f: Flow, c: Ctx) => phaseStates(f, c).map((p) => `${p.id}:${p.state}`).join(' ');
+  const paths = (c: Ctx) => {
+    const out: { ctx: Ctx; start: Target; phases: string; steps: CaseStep[] }[] = [];
+    const f0 = begin(c);
+    const go = (g: Flow, ctx: Ctx, steps: CaseStep[]) => {
+      if (g.at === END || steps.length > 40) return void out.push({ ctx: c, start: f0.at, phases: bar(f0, c), steps });
+      for (const patch of screenDef(g.at).choices?.(ctx, g) ?? [{}]) {
+        const r = forward(g, ctx, patch);
+        const next = r.connect ? { ...ctx, onServer: true } : ctx;
+        const at = r.flow.at;
+        const step: CaseStep = { answers: patch, at, back: canBack(r.flow) ? back(r.flow).at : null, phases: bar(r.flow, next) };
+        if (r.connect) step.connect = true;
+        if (at === 'host-key' || at === 'host-plan' || at === 'manual') step.company = company(r.flow) ?? '';
+        go(r.flow, next, [...steps, step]);
+      }
+    };
+    go(f0, c, []);
+    return out;
+  };
+  return {
+    _: 'Made from web/setupflow.ts by node scripts/setup-flow-doc.mjs; do not edit by hand. The iPhone and Android tests read it.',
+    phone: PHONE,
+    why: PHONE_WHY,
+    phases: PHASES,
+    screens: SCREENS.map((s) => ({
+      id: s.id,
+      code: s.code,
+      phase: s.phase,
+      title: s.title,
+      primary: s.primary,
+      optional: !!s.optional,
+      phone: [PHONE, { ...PHONE, onServer: true }].some((c) => walk(c).some((w) => w.path.includes(s.id))),
+      words: WORDS[s.id],
+    })),
+    common: WORDS.common,
+    paths: [...paths(PHONE), ...paths({ ...PHONE, onServer: true })],
+  };
+}
+
+/** web/setupflow.cases.json as written (2 spaces, a newline at the end). */
+export const casesJson = () => `${JSON.stringify(setupCases(), null, 2)}\n`;

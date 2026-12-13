@@ -17,7 +17,7 @@
 .set-tile { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--radius-xs); color: var(--on-action); background: var(--action); }
 .set-tile svg { width: 13px; height: 13px; stroke-width: 2.2; }
 .set-tile[data-group] { color: var(--on-tile); }
-.set-tile[data-group="you"] { background: var(--tile-blue); }
+.set-tile[data-group="preferences"] { background: var(--tile-blue); }
 .set-tile[data-group="ai"] { background: var(--tile-purple); }
 .set-tile[data-group="access"] { background: var(--tile-green); }
 .set-tile[data-group="devices"] { background: var(--tile-orange); }

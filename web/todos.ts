@@ -108,14 +108,19 @@ const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct'
 
 export type Tone = 'overdue' | 'today' | 'soon' | 'later';
 
+/** Calendar days from today to `at`: 0 today, 1 tomorrow, -1 yesterday (rounded, so a day the clocks change counts as one). */
+function daysAway(at: number, now: number): number {
+  const startOf = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
+  return Math.round((startOf(at) - startOf(now)) / DAY);
+}
+
 /** "Today 15:00", "Tomorrow", "Fri", "24 Dec", "3 days overdue": a due date for a row, and how urgent it is. */
 export function dueLabel(due: string, now = Date.now(), tr: Tr = plain): { text: string; tone: Tone } {
   const at = dueAt(due);
   const d = new Date(at);
   const today = new Date(now);
   const time = hasTime(due) ? ` ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
-  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const days = Math.round((startOf(d) - startOf(today)) / DAY);
+  const days = daysAway(at, now);
   const overdue = hasTime(due) ? at < now : days < 0;
   if (overdue) {
     if (days < 0) return { text: days === -1 ? tr('Yesterday{time}', { time }) : tr('{n} days overdue', { n: -days }), tone: 'overdue' };
@@ -131,13 +136,13 @@ export function dueLabel(due: string, now = Date.now(), tr: Tr = plain): { text:
 export type Bucket = 'Overdue' | 'Today' | 'Next 7 days' | 'Later' | 'No date';
 export const BUCKETS: Bucket[] = ['Overdue', 'Today', 'Next 7 days', 'Later', 'No date'];
 
-/** Which heading a to-do sorts under in the list. */
+/** Which heading a to-do sorts under in the list: by calendar day, like its label, so a day is never split in two. */
 export function bucketOf(due: string | null | undefined, now = Date.now()): Bucket {
   if (!due) return 'No date';
   const { tone } = dueLabel(due, now);
   if (tone === 'overdue') return 'Overdue';
   if (tone === 'today') return 'Today';
-  return dueAt(due) - now < 7 * DAY ? 'Next 7 days' : 'Later';
+  return daysAway(dueAt(due), now) < 7 ? 'Next 7 days' : 'Later';
 }
 
 /** The list's order: by due time (earliest, so overdue, first), then the ones without a date, newest first. */

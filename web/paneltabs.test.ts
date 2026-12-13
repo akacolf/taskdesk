@@ -76,7 +76,7 @@ test('restore: the preview and the side pane as they were open, details from the
   assert.deepEqual(restore({}), CLOSED);
   assert.deepEqual(restore({ preview: true }), { tabs: ['preview'], active: 'preview', open: true });
   const pane = { tabs: [{ kind: 'changes' as const }, { kind: 'file' as const, path: 'src/a.ts' }, { kind: 'files' as const }], active: 1 };
-  assert.deepEqual(restore({ pane, details: true }), { tabs: ['changes', 'file:src/a.ts', 'files', 'details'], active: 'file:src/a.ts', open: true });
+  assert.deepEqual(restore({ pane, details: true }), { tabs: ['changes', 'files', 'details'], active: 'files', open: true });
   assert.deepEqual(restore({ preview: true, pane, details: true }).active, 'preview');
   assert.deepEqual(restore({ details: true }), { tabs: ['details'], active: 'details', open: true });
 });
@@ -86,7 +86,7 @@ test('storage: broken data is dropped, duplicates and unknown tabs go, the newes
   assert.deepEqual(readAll('not json'), {});
   assert.deepEqual(readAll('[1]'), {});
   const got = readAll(JSON.stringify({ a: { tabs: ['preview', 'preview', 'nope', 'file:', 'file:x'], active: 'nope' }, b: { tabs: [], open: true }, c: 5, d: { tabs: ['files'], active: 'files', open: false } }));
-  assert.deepEqual(got, { a: { tabs: ['preview', 'file:x'], active: 'file:x', open: true }, b: { tabs: [], active: null, open: true }, d: { tabs: ['files'], active: 'files', open: false } });
+  assert.deepEqual(got, { a: { tabs: ['preview', 'files'], active: 'files', open: true }, b: { tabs: [], active: null, open: true }, d: { tabs: ['files'], active: 'files', open: false } });
   let many: Record<string, PanelTabs> = {};
   for (let i = 0; i < 5; i++) many = setOne(many, `t${i}`, openTab(CLOSED, 'preview'));
   many = setOne(many, 't0', openTab(CLOSED, 'files'));

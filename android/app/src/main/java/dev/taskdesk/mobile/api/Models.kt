@@ -202,6 +202,31 @@ data class ChatEvent(
      *  slimEvents), so the app builds the same steps as the web (PlanRules.kt). */
     val args: String? = null,
     val result: String? = null,
+    /** A decision stack (kind "stack", server/stack.ts; Stack.kt): its title and cards. `closed` says why it closed. */
+    val title: String? = null,
+    val cards: List<StackCard>? = null,
+)
+
+@Serializable data class StackItem(val label: String = "", val url: String? = null)
+@Serializable data class StackDecision(val option: Int = 0, val label: String = "", val reply: String? = null, val note: String? = null, val skip: List<Int>? = null, val by: String? = null, val at: Double? = null, val sent: Boolean? = null)
+@Serializable data class StackChanged(val at: Double? = null, val why: String? = null)
+/** One card of a decision stack; `state`: open, back, decided, running, done, failed, withdrawn. */
+@Serializable data class StackCard(
+    val id: String,
+    val question: String = "",
+    val context: String? = null,
+    val links: List<Link>? = null,
+    val options: List<Option> = emptyList(),
+    val explain: String? = null,
+    val risks: List<String>? = null,
+    val after: List<String>? = null,
+    val items: List<StackItem>? = null,
+    val rev: Int = 1,
+    val state: String = "open",
+    val decision: StackDecision? = null,
+    val note: String? = null,
+    val link: Link? = null,
+    val changed: StackChanged? = null,
 )
 
 /** A folder for a new task (GET /api/folders). */
@@ -214,7 +239,7 @@ data class ChatEvent(
     val id: String = "",
     val name: String = "",
     val default: Boolean = false,
-    /** Unarchived tasks that run there (Settings › Places); null for Auto. */
+    /** Unarchived tasks that run there (Settings › Environments); null for Auto. */
     val tasks: Int? = null,
     val status: Status? = null,
     /** An SSH place's host (alias or user@host); null for this server, the person's computer and Auto. */
@@ -235,7 +260,8 @@ data class ChatEvent(
 
 /** GET /api/mesh: is the Taskdesk network on, and the person's devices on it (server/mesh.ts). */
 @Serializable data class MeshPage(val on: Boolean = false, val devices: List<MeshDevice> = emptyList())
-@Serializable data class MeshDevice(val id: String = "", val name: String = "", val ip: String? = null, val online: Boolean = false, val lastSeen: String? = null)
+/** `place`: the place id when the server found this device to be the person's computer running tasks (shown once, as that place; DeviceGroups.kt). */
+@Serializable data class MeshDevice(val id: String = "", val name: String = "", val ip: String? = null, val online: Boolean = false, val lastSeen: String? = null, val place: String? = null)
 /** POST /api/mesh/join: a one-time code (valid once, until `expires`). */
 @Serializable data class MeshJoin(val code: String = "", val expires: String = "")
 
@@ -256,6 +282,8 @@ data class ChatEvent(
     val caps: Caps? = null,
     /** This server has the incognito box (server/incognito.ts): New task offers the Incognito switch. */
     val incognito: Boolean? = null,
+    /** New tasks are named in the app's language (web Settings › Profile); null: an older server that does not say it. */
+    val namesInAppLanguage: Boolean? = null,
 ) {
     /** `dictation`: speech to text works on the server (whisper.cpp or a cloud key); false: no mic anywhere. */
     @Serializable data class Caps(val bots: Boolean? = null, val dictation: Boolean? = null)
@@ -310,7 +338,7 @@ data class ChatEvent(
     val limitedUntil: Double? = null,
     val state: String? = null,
     val problem: String? = null,
-    /** Settings › Usage (UsageView.swift): whether this person's tasks may use it, its place in their order, when it was
+    /** Settings › AI models (UsageView.swift): whether this person's tasks may use it, its place in their order, when it was
      *  checked and the tasks running on it now. */
     val mayUse: Boolean? = null,
     val rank: Int? = null,
@@ -423,6 +451,7 @@ data class ChatEvent(
 @Serializable data class ArchivePage(val tasks: List<TaskItem> = emptyList(), val next: String? = null)
 @Serializable data class VoiceUpload(val id: String = "", val seconds: Double = 0.0)
 @Serializable data class Switch(val on: Boolean = false)
+@Serializable data class NameReply(val name: String = "")
 
 /** Bug reports to the Taskdesk team (GET /api/bug-reports, routes/reports.ts): the person's sent ones and their switches. */
 @Serializable data class BugReportsPage(
@@ -453,7 +482,7 @@ data class ChatEvent(
     @Serializable data class Summary(val summary: String? = null)
 }
 
-/** Settings › Usage of the web (GET /api/usage?days=N, server/usagelog.ts `UsageSummary` + routes/usage.ts): list price,
+/** Settings › Usage and costs of the web (GET /api/usage?days=N, server/usagelog.ts `UsageSummary` + routes/usage.ts): list price,
  *  actually paid, the subscriptions per vendor and the breakdowns. Read only; admins see everyone, others their own tasks. */
 @Serializable data class UsageSummary(
     val days: Int = 7,
@@ -533,7 +562,7 @@ data class ChatEvent(
     @Serializable data class Behind(val commits: Int = 0, val days: Double? = null, val latest: String? = null, val stale: Boolean? = null)
 }
 
-/** GET /api/care (server/routes/care.ts `careStatus`): Settings › Care's one status; the web's `CareStatus`
+/** GET /api/care (server/routes/care.ts `careStatus`): Settings › Maintenance's one status; the web's `CareStatus`
  *  (web/care.ts) and the iPhone's CareStatus. */
 @Serializable data class CareStatus(
     val settings: Settings = Settings(),

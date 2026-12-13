@@ -85,7 +85,7 @@ test('a retro from single-user days, owned by a person now, moves into their hom
   assert.equal(retroHome({ cwd: '/home/taskdesk' }, undefined), null, 'single-user: the service home is right');
 });
 
-test('nightly care: Settings › Care pauses and resumes only the own nightly job; an old "Nightly retro" gets the new name', async () => {
+test('nightly care: Settings › Maintenance pauses and resumes only the own nightly job; an old "Nightly retro" gets the new name', async () => {
   const { setNightly, nightlyStatus } = await import('./retro.ts');
   fs.rmSync(path.join(dir, 'data', 'retro.json'));
   // Only this one has a retro job now, so it is the one taken over.

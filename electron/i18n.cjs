@@ -132,7 +132,7 @@ const DE = {
   'Automatic (built-in, not AirPods)': 'Automatisch (eingebautes, nicht AirPods)',
   'System Default': 'Systemstandard',
   '(not connected)': '(nicht verbunden)',
-  'Voice input is off (Settings › Behavior)': 'Spracheingabe ist aus (Einstellungen › Verhalten)',
+  'Voice input is off (Settings › Tasks and replies)': 'Spracheingabe ist aus (Einstellungen › Aufgaben und Antworten)',
   'Hold fn to dictate: allow Input Monitoring…': 'fn halten zum Diktieren: Eingabeüberwachung erlauben …',
   'Start / Stop Dictation': 'Diktieren starten / stoppen',
 
@@ -151,6 +151,33 @@ const DE = {
   'Could not start the update.': 'Das Update konnte nicht starten.',
   'Taskdesk asks': 'Taskdesk fragt',
   'Run on this computer?': 'Auf diesem Computer ausführen?',
+  // A server this app created (main.cjs: cloudItems, askCreated, createdNotice) and the setup watch's notification (onJoin)
+  'Your Taskdesk server is ready': 'Dein Taskdesk-Server ist bereit',
+  'Taskdesk asks once, then connects to it.': 'Taskdesk fragt einmal nach und verbindet sich dann mit ihm.',
+  'Open Taskdesk to connect to it.': 'Öffne Taskdesk, um dich mit ihm zu verbinden.',
+  'This setup link does not work': 'Dieser Einrichtungslink funktioniert nicht',
+  'You created this server at {provider}, and it reported {reported}.': 'Du hast diesen Server bei {provider} erstellt, und er hat {reported} gemeldet.',
+  'Your setup reported this server: {reported}.': 'Deine Einrichtung hat diesen Server gemeldet: {reported}.',
+  'Server at {provider} Not Joined ({server})…': 'Server bei {provider} nicht verbunden ({server}) …',
+  'Unfinished Server Creation at {provider}…': 'Unfertige Servererstellung bei {provider} …',
+  'Delete This Server at {provider}…': 'Diesen Server bei {provider} löschen …',
+  'Open {provider}': '{provider} öffnen',
+  'Delete this server at {provider}?': 'Diesen Server bei {provider} löschen?',
+  'Taskdesk does not delete it for you. This opens the server “{server}” in {provider}’s console, where you delete it. Everything on it (tasks, files, sign-ins) goes with it, and {provider} stops billing it.':
+    'Taskdesk löscht ihn nicht für dich. Das öffnet den Server „{server}“ in der Konsole von {provider}, wo du ihn löschst. Alles darauf (Aufgaben, Dateien, Anmeldungen) geht mit, und {provider} berechnet ihn nicht mehr.',
+  'I deleted it': 'Ich habe ihn gelöscht',
+  'A server Taskdesk created at {provider} is not connected yet: {server}': 'Ein Server, den Taskdesk bei {provider} erstellt hat, ist noch nicht verbunden: {server}',
+  'Created {time}, id {id}. {provider} bills it until you delete it. Connect to it from File › Set Up a New Server…, or delete it in {provider}’s console.':
+    'Erstellt {time}, ID {id}. {provider} berechnet ihn, bis du ihn löschst. Verbinde dich mit ihm über Datei › Neuen Server einrichten … oder lösche ihn in der Konsole von {provider}.',
+  'Its setup script “Taskdesk setup …” (it holds a setup token) may still be in your Hostinger account: delete it under VPS › Settings › Post-install scripts.':
+    'Sein Einrichtungsskript „Taskdesk setup …“ (es enthält ein Einrichtungs-Token) ist vielleicht noch in deinem Hostinger-Konto: Lösche es unter VPS › Settings › Post-install scripts.',
+  'Yes, it is deleted': 'Ja, er ist gelöscht',
+  'Forget the server {server} at {provider}?': 'Den Server {server} bei {provider} vergessen?',
+  'Only when you deleted it in the console: Taskdesk then stops reminding you of it.': 'Nur wenn du ihn in der Konsole gelöscht hast: Taskdesk erinnert dich dann nicht mehr daran.',
+  'Open Create my server': 'Servererstellung öffnen',
+  'A server creation at {provider} did not finish': 'Eine Servererstellung bei {provider} wurde nicht abgeschlossen',
+  'It may have made a server that {provider} bills. Create my server checks for it first with a {provider} token and never makes a second one; or check {provider}’s console.':
+    'Dabei ist vielleicht ein Server entstanden, den {provider} berechnet. Die Servererstellung sucht zuerst mit einem {provider}-Token danach und erstellt nie einen zweiten; oder sieh in der Konsole von {provider} nach.',
   // This computer's device key (devicekey.cjs): the same words as the Mac's Touch ID dialog and the phone.
   'Taskdesk: login for {sites}?': 'Taskdesk: Login für {sites}?',
   'Taskdesk: pay with a card on {sites}?': 'Taskdesk: mit Karte auf {sites} bezahlen?',
@@ -205,6 +232,9 @@ const DE = {
     'Taskdesk möchte hier in deinem Browser die Anmeldeseite von Google für deinen Server öffnen. Auf diesem Computer ändert sich nichts.',
   'Taskdesk wants to open OpenRouter’s sign-in page in your browser here, for your server. Nothing on this computer changes.':
     'Taskdesk möchte hier in deinem Browser die Anmeldeseite von OpenRouter für deinen Server öffnen. Auf diesem Computer ändert sich nichts.',
+  'Join your Taskdesk network?': 'Deinem Taskdesk-Netzwerk beitreten?',
+  'Server: {host}': 'Server: {host}',
+  'Join Taskdesk Network': 'Taskdesk-Netzwerk beitreten',
   'Connect to the Taskdesk server at {host}?': 'Mit dem Taskdesk-Server unter {host} verbinden?',
   "This computer connects to that server's Taskdesk network, and Taskdesk opens on it instead of {current}.":
     'Dieser Computer verbindet sich mit dem Taskdesk-Netzwerk dieses Servers, und Taskdesk öffnet sich dort statt auf {current}.',
@@ -240,8 +270,8 @@ const DE = {
   'Its automatic update did not run. Taskdesk › Update Now (⇧U) fetches the newest version.':
     'Sein automatisches Update ist nicht gelaufen. Taskdesk › Jetzt aktualisieren (⇧U) holt die neueste Version.',
   'This server runs an older Taskdesk than this app.': 'Dieser Server läuft mit einem älteren Taskdesk als diese App.',
-  'The app shows what the server runs, so new features and texts appear only after the server is updated. Admins: Settings › General › Server updates › Update now (⇧U). A server without that section updates once with this command as root (it also sets up automatic updates):':
-    'Die App zeigt, was auf dem Server läuft, also erscheinen neue Funktionen und Texte erst nach dem Update des Servers. Admins: Einstellungen › Allgemein › Server-Updates › Jetzt aktualisieren (⇧U). Ein Server ohne diesen Bereich aktualisiert sich einmal mit diesem Befehl als root (er richtet auch automatische Updates ein):',
+  'The app shows what the server runs, so new features and texts appear only after the server is updated. Admins: Settings › Updates and system › Server updates › Update now (⇧U). A server without that section updates once with this command as root (it also sets up automatic updates):':
+    'Die App zeigt, was auf dem Server läuft, also erscheinen neue Funktionen und Texte erst nach dem Update des Servers. Admins: Einstellungen › Updates und System › Server-Updates › Jetzt aktualisieren (⇧U). Ein Server ohne diesen Bereich aktualisiert sich einmal mit diesem Befehl als root (er richtet auch automatische Updates ein):',
 
   // The start page (connect.cjs)
   'Connecting to Taskdesk…': 'Verbinde mit Taskdesk …',

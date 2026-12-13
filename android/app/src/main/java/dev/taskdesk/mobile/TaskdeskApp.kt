@@ -34,6 +34,7 @@ class TaskdeskApp : Application() {
         dev.taskdesk.mobile.push.Push.load(this)
         LinkOpening.load(this)
         LiveText.load(this)
+        Haptics.load(this)
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
             override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
                 MeshNode.setForeground(true, Pairing.load(this@TaskdeskApp)?.mesh)

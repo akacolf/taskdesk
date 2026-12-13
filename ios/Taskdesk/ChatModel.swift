@@ -40,6 +40,8 @@ struct ChatDerived: Equatable {
     var dockProposal: ChatEvent?
     /// The open done card.
     var dockDone: ChatEvent?
+    /// The decision stack whose cards wait (Stack.swift): in the dock while no question card is open.
+    var dockStack: ChatEvent?
     var askAnswers: [String: PastAnswer] = [:]
     var doneAnswers: [String: PastAnswer] = [:]
     /// Messages that only picked an option of a card: the folded card shows them, not a bubble.
@@ -66,7 +68,7 @@ struct ChatDerived: Equatable {
     var sentAfterCard = 0
 
     /// The open card (the one the dock draws).
-    var openCardId: String? { focusedAsk?.id ?? dockProposal?.id ?? dockDone?.id }
+    var openCardId: String? { focusedAsk?.id ?? dockStack?.id ?? dockProposal?.id ?? dockDone?.id }
 }
 
 /// One open chat: its events, the poll, and what is worked out from them (`d`). Owned by the chat screen through
@@ -405,8 +407,11 @@ final class ChatModel: ObservableObject {
                 if !after { out.dockDone = d }
             }
         }
+        if dockAsks.isEmpty { out.dockStack = Stacks.openStack(events) }
         if !dockAsks.isEmpty {
             out.dockIds = Set(dockAsks.map(\.id) + [out.dockProposal?.id].compactMap { $0 })
+        } else if let st = out.dockStack {
+            out.dockIds = [st.id]
         } else {
             out.dockIds = Set([out.dockProposal?.id, out.dockDone?.id].compactMap { $0 })
         }

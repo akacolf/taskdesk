@@ -310,3 +310,35 @@ test('local mode: a Claude login only in the service env (CLAUDE_CODE_OAUTH_TOKE
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a local server without a model is not ready; it is once a model is there', () => {
+  const r = run({ BIN: '/nonexistent/claude' }, [], `
+    const http = await import('node:http');
+    const p = await import('./providers.ts');
+    const m = await import('./modelready.ts');
+    let names = [];
+    const srv = http.createServer((q, res) => res.end(JSON.stringify(q.url === '/api/tags' ? { models: names.map((name) => ({ name })) } : { data: names.map((id) => ({ id })) })));
+    await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+    const baseUrl = 'http://127.0.0.1:' + srv.address().port;
+    const out = {};
+    for (const kind of ['ollama', 'lmstudio']) {
+      // A favourite the server does not have runs no task either.
+      const add = p.addProvider({ kind, baseUrl, models: ['not-there'] });
+      const seen = async () => { const s = await p.providerStatus(p.getProvider(add.id), null); return [s.ready, s.status, (await m.modelsReady(null, process.env.BIN)).ready, (await p.providerModels(p.getProvider(add.id))).map((x) => x.id)]; };
+      names = [];
+      const none = await seen();
+      names = ['text-embedding-nomic'];
+      const embed = await seen();
+      names = ['qwen3:8b'];
+      out[kind] = { none, embed, one: await seen() };
+      p.removeProvider(add.id);
+    }
+    srv.close();
+    console.log(JSON.stringify(out));
+  `);
+  assert.deepEqual(r.ollama.none, [false, 'Running, but no model yet: add one in Ollama', false, ['not-there']]);
+  assert.deepEqual(r.lmstudio.none, [false, 'Running, but no model yet: add one in LM Studio', false, ['not-there']]);
+  assert.deepEqual(r.lmstudio.embed, r.lmstudio.none);
+  assert.deepEqual(r.ollama.one, [true, 'Running · 1 model', true, ['not-there', 'qwen3:8b']]);
+  assert.deepEqual(r.lmstudio.one, [true, 'Running · 1 model', true, ['not-there', 'qwen3:8b']]);
+});

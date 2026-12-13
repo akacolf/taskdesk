@@ -3,11 +3,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DE } from './i18n/de.ts';
-import { END, PHASES, SCREENS, allContexts, back, begin, canBack, company, decode, encode, flowMarkdown, forward, isShown, jump, phaseStates, recommendedHost, walk, type Ctx, type ScreenId } from './setupflow.ts';
+import { END, PHONE_WHY_KEYS, PHASES, PHONE, SCREENS, WORDS, allContexts, back, begin, canBack, casesJson, company, decode, encode, flowMarkdown, forward, isShown, jump, phaseStates, recommendedHost, walk, type Ctx, type ScreenId } from './setupflow.ts';
 
-const desktopMac: Ctx = { app: true, onServer: false, canLocal: true, computer: true, mac: true, bring: true };
-const windowsStart: Ctx = { app: true, onServer: false, canLocal: false, computer: false, mac: false, bring: false };
-const browserServer: Ctx = { app: false, onServer: true, canLocal: false, computer: false, mac: false, bring: true };
+const desktopMac: Ctx = { app: true, onServer: false, canLocal: true, computer: true, mac: true, bring: true, keys: true };
+const windowsStart: Ctx = { app: true, onServer: false, canLocal: false, computer: false, mac: false, bring: false, keys: true };
+const browserServer: Ctx = { app: false, onServer: true, canLocal: false, computer: false, mac: false, bring: true, keys: true };
 
 const all = allContexts().flatMap((c) => walk(c).map((w) => ({ c, ...w })));
 
@@ -43,8 +43,9 @@ test('Back returns to exactly the screen shown before, with the answers kept; ne
       const before = w.flows[i - 1];
       const b = back(f);
       if (!canBack(f)) {
-        // Only after renting or connecting (or at the very start) is there no way back.
-        assert.ok(['progress', 'hello'].includes(f.at), `no Back on ${f.at}: ${w.path.join(' → ')}`);
+        // Only after renting or connecting (or at the very start) is there no way back: the practice, or on a phone
+        // (no practice) the name.
+        assert.ok(['progress', 'practice'].includes(f.at) || (f.at === 'hello' && !w.ctxs[i].keys), `no Back on ${f.at}: ${w.path.join(' → ')}`);
         continue;
       }
       assert.equal(b.at, before.at, `Back from ${f.at} along ${w.path.join(' → ')}`);
@@ -61,8 +62,10 @@ test('skipped screens are skipped both ways: GitHub only for code, the permissio
   let f = begin(c);
   assert.equal(f.at, 'where');
   f = forward(f, c, { where: 'local' }).flow;
-  assert.equal(f.at, 'hello', '“Use this computer anyway” goes straight to P1: nothing is installed before the AI account');
-  assert.equal(back(f).at, 'where', 'Back on P1 returns to S1');
+  assert.equal(f.at, 'practice', '“Use this computer anyway” goes straight to the practice (P0): nothing is installed before the AI account');
+  assert.equal(back(f).at, 'where', 'Back on P0 returns to S1');
+  f = forward(f, c).flow;
+  assert.equal(f.at, 'hello');
   f = forward(f, c, { dev: false }).flow;
   assert.equal(f.at, 'model');
   f = forward(f, c).flow;
@@ -97,10 +100,10 @@ test('renting cannot be walked back; the company follows the path', () => {
   assert.equal(r.flow.at, 'progress');
   assert.ok(r.commit);
   assert.equal(canBack(r.flow), false);
-  // Connect leaves the page: the server goes on at P1.
+  // Connect leaves the page: the server goes on at P0, the practice.
   const done = forward(r.flow, c);
   assert.ok(done.connect);
-  assert.equal(done.flow.at, 'hello');
+  assert.equal(done.flow.at, 'practice');
 });
 
 test('another hosting company: its steps, Hostinger’s API key, the coding agent', () => {
@@ -122,19 +125,19 @@ test('another hosting company: its steps, Hostinger’s API key, the coding agen
   assert.equal(company(stale), 'hostinger');
 });
 
-test('where it starts: a server at P1, the desktop app at S1, a browser on a computer at P1, a screen asked for', () => {
-  assert.equal(begin(browserServer).at, 'hello');
-  assert.equal(begin({ ...desktopMac, onServer: true }).at, 'hello');
+test('where it starts: a server at P0, the desktop app at S1, a browser on a computer at P0, a screen asked for', () => {
+  assert.equal(begin(browserServer).at, 'practice');
+  assert.equal(begin({ ...desktopMac, onServer: true }).at, 'practice');
   assert.equal(begin(desktopMac).at, 'where');
   const browserHere = { ...browserServer, onServer: false };
-  assert.equal(begin(browserHere).at, 'hello');
-  assert.equal(canBack(begin(browserHere)), false, 'no Back on P1 in a browser');
+  assert.equal(begin(browserHere).at, 'practice');
+  assert.equal(canBack(begin(browserHere)), false, 'no Back on P0 in a browser');
   assert.equal(decode(JSON.stringify({ at: 'install', history: ['where'], answers: {} })), null, 'a saved flow on the gone install screen starts over');
   const host = begin(windowsStart, 'host', {}, ['where']);
   assert.equal(host.at, 'host');
   assert.equal(back(host).at, 'where');
   assert.equal(begin(windowsStart, 'progress').at, 'progress');
-  assert.equal(begin(browserServer, 'host').at, 'hello', 'a screen that does not apply is not opened');
+  assert.equal(begin(browserServer, 'host').at, 'practice', 'a screen that does not apply is not opened');
   assert.equal(begin(windowsStart, 'nope').at, 'where');
 });
 
@@ -174,6 +177,29 @@ test('every title, main button and phase has German', () => {
 test('docs/setup-flow.md is made from this data (node scripts/setup-flow-doc.mjs)', () => {
   const doc = fs.readFileSync(new URL('../docs/setup-flow.md', import.meta.url), 'utf8');
   assert.equal(doc, flowMarkdown(), 'stale: run node scripts/setup-flow-doc.mjs');
+});
+
+test('web/setupflow.cases.json (the phone apps\' cases) is made from this data (node scripts/setup-flow-doc.mjs)', () => {
+  const file = fs.readFileSync(new URL('./setupflow.cases.json', import.meta.url), 'utf8');
+  assert.equal(file, casesJson(), 'stale: run node scripts/setup-flow-doc.mjs');
+});
+
+test('the phones: same wizard without the keys; every screen they leave out says why', () => {
+  const after = { ...PHONE, onServer: true };
+  assert.equal(begin(PHONE).at, 'where');
+  assert.equal(begin(after).at, 'hello', 'no practice on a phone: the name first');
+  const shown = new Set([PHONE, after].flatMap((c) => walk(c).flatMap((w) => w.path)));
+  for (const s of SCREENS) if (!shown.has(s.id)) assert.ok(PHONE_WHY_KEYS.includes(s.id), `${s.id} is not on the phones and has no why`);
+  // The GitHub step only for code, as on the desktop.
+  for (const w of walk(after)) assert.equal(w.path.includes('github'), !!w.flows.at(-1)!.answers.dev);
+});
+
+test('every word of the wizard is the web\'s own (tr) and has German', () => {
+  const src = ['Onboarding.tsx', 'ServerWizard.tsx', 'TourModel.tsx', 'TourGithub.tsx', 'SetupShell.tsx', 'TourChoice.tsx'].map((f) => fs.readFileSync(new URL(`./${f}`, import.meta.url), 'utf8')).join('\n');
+  for (const w of Object.values(WORDS).flat()) {
+    assert.ok(src.includes(`tr('${w}'`) || src.includes(`'${w}'`), `"${w}" is not in the web's wizard`);
+    assert.ok(['Claude', 'ChatGPT', 'Google Gemini'].includes(w) || w in DE, `"${w}" has no German`);
+  }
 });
 
 // Unused import guard: every screen id is a ScreenId.

@@ -55,16 +55,27 @@ export function meshName(env = process.env): string | null {
   return isServer() && env.TASKDESK_MESH_CONTROL?.trim() && name && /^[a-z0-9.-]+$/.test(name) ? name : null;
 }
 /**
- * Pages served from this service: localhost, (server mode) the public names over https, and the server's name on its
- * Taskdesk network over plain http (no port): the desktop app's helper (mesh/meshclient) turns its own page's Origin
- * into that one, and the network itself is encrypted end to end. Without it the page's WebSocket is refused and the app
- * stays "offline · view only".
+ * The ports a loopback page of this service is on: the service's own (TASKDESK_PORT) and, outside server mode, the
+ * Vite dev server (`pnpm dev`, port 5271 in vite.config.ts), which proxies /ws and /api here with its page's Origin.
+ * Any other loopback port is another program's page (on a shared server: possibly another person's), never ours.
  */
-export function originAllowed(origin: string, hosts: string[], mesh: string | null): boolean {
-  if (/^http:\/\/(127\.0\.0\.1|localhost|taskdesk\.localhost)(:\d+)?$/.test(origin)) return true;
+export function loopbackPorts(env = process.env, server = isServer()): string[] {
+  const own = String(Number(env.TASKDESK_PORT ?? 5270));
+  return server ? [own] : [own, '5271'];
+}
+const LOOPBACK_PORTS = loopbackPorts();
+/**
+ * Pages served from this service, the whole origin compared: localhost on its own port (`loopbackPorts`), (server
+ * mode) the public names over https on the default port, and the server's name on its Taskdesk network over plain
+ * http (no port): the desktop app's helper (mesh/meshclient) turns its own page's Origin into that one, and the network
+ * itself is encrypted end to end. Without it the page's WebSocket is refused and the app stays "offline · view only".
+ */
+export function originAllowed(origin: string, hosts: string[], mesh: string | null, ports: string[] = LOOPBACK_PORTS): boolean {
+  const local = /^http:\/\/(127\.0\.0\.1|localhost|taskdesk\.localhost)(?::(\d+))?$/.exec(origin);
+  if (local) return ports.includes(local[2] ?? '80');
   const o = origin.toLowerCase();
   if (mesh && (o === `http://${mesh}` || o === `http://${mesh}:80`)) return true;
-  const m = /^https:\/\/([a-z0-9.-]+)(:\d+)?$/.exec(o);
+  const m = /^https:\/\/([a-z0-9.-]+)(?::443)?$/.exec(o);
   return !!m && hosts.includes(m[1]);
 }
 export const allowedOrigin = (origin: string) => originAllowed(origin, PUBLIC_HOSTS, MESH_NAME);

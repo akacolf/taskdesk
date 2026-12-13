@@ -70,6 +70,9 @@ test('labels and buckets', () => {
   assert.equal(rules.cleanGrouping(null), 'due');
   assert.equal(rules.bucketOf('2026-12-05', now), 'Next 7 days');
   assert.equal(rules.bucketOf('2026-12-20', now), 'Later');
+  // By calendar day, like the label: a day is under one heading, whatever its time and the time now.
+  assert.equal(rules.bucketOf('2026-12-07T23:00', now), 'Next 7 days');
+  for (const due of ['2026-12-08T08:00', '2026-12-08T14:00']) assert.equal(rules.bucketOf(due, now), 'Later', due);
   const list = [{ due: null, at: 2 }, { due: '2026-12-05', at: 1 }, { due: '2026-11-30', at: 1 }, { due: null, at: 3 }];
   assert.deepEqual([...list].sort(rules.byDue).map((x) => x.due ?? x.at), ['2026-11-30', '2026-12-05', 3, 2]);
 });
@@ -210,4 +213,22 @@ test('a to-do handed to an agent: marked with its task, the prompt says how to t
   const { openTodosOf } = await import('./now.ts');
   const ev = { id: 'e1', at: 1, kind: 'done', summary: '', links: [], todos: [{ text: 'x', agentTask: 'abcd1234' }, { text: 'y', done: true }] } as unknown as import('./store.ts').ChatEvent;
   assert.deepEqual(openTodosOf([ev]), [{ i: 0, text: 'x', agentTask: 'abcd1234' }]);
+});
+
+test('reminder titles have German for every step, also steps the editors do not offer', async () => {
+  const { serverTextIn } = await import('../web/i18n/server.ts');
+  const de = (before: number) => serverTextIn('de', todos.noteText('Pay rent', { key: 'k', at: 0, before }).title);
+  assert.equal(de(0), 'To-do jetzt fällig');
+  assert.equal(de(15), 'To-do in 15 Min. fällig');
+  assert.equal(de(60), 'To-do in 1 Stunde fällig');
+  assert.equal(de(180), 'To-do in 3 Stunden fällig');
+  assert.equal(de(1440), 'To-do in 1 Tag fällig');
+  assert.equal(de(2880), 'To-do in 2 Tagen fällig');
+  assert.equal(de(10080), 'To-do in 1 Woche fällig');
+  assert.equal(de(90), 'To-do in 90 Min. fällig');
+  assert.equal(de(300), 'To-do in 5 Stunden fällig');
+  assert.equal(de(4320), 'To-do in 3 Tagen fällig');
+  assert.equal(de(20160), 'To-do in 2 Wochen fällig');
+  for (const s of rules.REMIND_STEPS) assert.ok(!/due/.test(de(s.min)), `${s.label}: ${de(s.min)}`);
+  assert.equal(serverTextIn('en', todos.noteText('Pay rent', { key: 'k', at: 0, before: 2880 }).title), 'To-do due in 2 days');
 });

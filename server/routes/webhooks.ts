@@ -201,7 +201,7 @@ export async function handleIncomingWebhook(
       return startTask(ctx, {
         title: payload.title,
         prompt,
-        cwd: payload.cwd ?? rec.cwd,
+        cwd: rec.cwd ?? payload.cwd, // the person's folder wins: the request is outside input
         note: webhookTaskNote(rec.name, payload.source),
         webhookName: rec.name,
       });

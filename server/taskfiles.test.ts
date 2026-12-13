@@ -169,3 +169,16 @@ test('a FIFO is refused without blocking', async () => {
   await rejects(writePath(undefined, root, 'pipe', 'x'), 400);
   fs.rmSync(fifo);
 });
+
+test('parseAll: NUL paths to a sorted list without ./ and doubles', async () => {
+  const { parseAll } = await import('./taskfiles.ts');
+  assert.deepEqual(parseAll('b.ts\0./a/x.md\0b.ts\0\0'), { paths: ['a/x.md', 'b.ts'], more: false });
+});
+
+test('parseHits: git grep -z and grep -Z lines', async () => {
+  const { parseHits } = await import('./taskfiles.ts');
+  assert.deepEqual(parseHits('src/a.ts\x0012\x00const x = 1;\n./b.md\x003:has: colon\nbroken line\n'), {
+    hits: [{ path: 'src/a.ts', line: 12, text: 'const x = 1;' }, { path: 'b.md', line: 3, text: 'has: colon' }],
+    more: false,
+  });
+});

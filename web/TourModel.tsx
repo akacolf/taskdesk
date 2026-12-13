@@ -331,8 +331,8 @@ export function ConnectModel({ server, shared, admin = false, claudeInstalled, o
       </div>
 
       {pick === 'claude' && server && (
-        shared && admin ? (
-          teamClaude ? <AddAccount openBrowser onDone={(m) => { setNote(m); onConnected(); }} onCancel={() => setTeamClaude(false)} /> : (
+        shared ? (
+          teamClaude ? <AddAccount openBrowser own={!admin} onDone={(m) => { setNote(m); onConnected(); }} onCancel={() => setTeamClaude(false)} /> : (
             <Button variant="primary" onClick={() => setTeamClaude(true)}>{tr('Sign in with Claude')}</Button>
           )
         ) : <p className="tm-note">{tr('A Claude account on this server is added by an admin. Every other provider you can connect here.')}</p>
@@ -469,7 +469,7 @@ export function ConnectModel({ server, shared, admin = false, claudeInstalled, o
             <Button disabled={busy} onClick={() => void connectLocal('ollama')}>{tr('Connect Ollama')}</Button>
             <Button disabled={busy} onClick={() => void connectLocal('lmstudio')}>{tr('Connect LM Studio')}</Button>
           </div>
-          {local && <p className="tm-note" role="status">{local.status}</p>}
+          {local && <p className="tm-note" role="status">{serverText(local.status)}</p>}
         </>
       )}
 

@@ -45,7 +45,7 @@ enum PwCrypto {
             switch self {
             case .badToken: return tr("This vault's key is damaged.")
             case .otherVault: return tr("This key belongs to another vault.")
-            case .noKey: return tr("Set up website logins on this phone first (Settings › Protected).")
+            case .noKey: return tr("Set up website logins on this phone first (Settings › Passwords and keys).")
             case let .notOnPhone(name): return tr("“{name}” was made before this phone's key: it opens only on the phone it was made with.", ["name": name])
             }
         }

@@ -18,6 +18,8 @@ on:
       - 'server/pwstore.ts'
       - 'scripts/onepassword-sdk-*.sh'
       - 'web/view.cases.json'
+      - 'web/settings.cases.json'
+      - 'web/setupflow.cases.json'
       - 'web/connection.cases.json'
       - 'web/issues.cases.json'
       - 'web/plan.cases.json'

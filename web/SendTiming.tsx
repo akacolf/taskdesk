@@ -541,7 +541,7 @@ export function ScheduledView({ sources, threads, onOpen, flash, badge }: { sour
   );
 }
 
-// ---- Settings › Behavior: the undo window ----
+// ---- Settings › Tasks and replies: the undo window ----
 
 export function UndoSendRow() {
   const tr = useT();

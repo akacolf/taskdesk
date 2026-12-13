@@ -1,4 +1,4 @@
-// Settings › Voice (⌘K "Voice"): where your speech becomes text.  One
+// Settings › Dictation (⌘K "Voice"): where your speech becomes text.  One
 // "Transcribe with" choice (off, Apple's speech on a Mac, a model on this computer or server, a cloud service with your
 // key), silence filtering, filler words and your dictionary. Everything else picks itself: the model for your languages
 // (Recommended / Faster / More accurate from the catalog), the language, the hardware, and the clean-up on a cheap
@@ -26,7 +26,7 @@ const GrokMark = () => (
     <path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815" />
   </svg>
 );
-/** The cloud service Settings › Voice recommends: its free tier needs no card (Google AI Studio key). */
+/** The cloud service Settings › Dictation recommends: its free tier needs no card (Google AI Studio key). */
 const RECOMMENDED_CLOUD: SpeechCloudId = "gemini";
 
 const CLOUD_ICON: Record<SpeechCloudId, () => React.ReactNode> = {
@@ -119,7 +119,7 @@ export function VoicePage({ flash, server }: { flash: (text: string) => void; se
   if (!s)
     return (
       <>
-        <SetTitle title={tr("Voice##settings section")} />
+        <SetTitle title={tr("Dictation##settings section")} />
         <SetGroup>
           <SkeletonRows rows={4} label={tr("Loading")} className="set-skel" />
         </SetGroup>
@@ -273,8 +273,8 @@ export function VoicePage({ flash, server }: { flash: (text: string) => void; se
 
   const transcribe = (
     <>
-      <SetRow label={tr("Transcribe with")} {...(mac?.on || loading || failed || (s.route.slow && p.engine === "auto") || recommend ? { status: subShown } : { tip: sub })}>
-        <Select ariaLabel={tr("Transcribe with")} className="speech-engine" value={value} placeholder={tr("Not set")} options={options} onChange={pick} withIcon />
+      <SetRow label={tr("Speech service")} {...(mac?.on || loading || failed || (s.route.slow && p.engine === "auto") || recommend ? { status: subShown } : { tip: sub })}>
+        <Select ariaLabel={tr("Speech service")} className="speech-engine" value={value} placeholder={tr("Not set")} options={options} onChange={pick} withIcon />
       </SetRow>
       {cloud && !mac?.on && <CloudRows s={s} p={p} cloud={cloud} save={save} reload={load} flash={flash} />}
       {askFor && (
@@ -304,8 +304,8 @@ export function VoicePage({ flash, server }: { flash: (text: string) => void; se
   // Rarely changed: what happens to a transcript after the speech is turned into text.
   const advanced = (
     <>
-      <SetRow label={tr("Silence filtering")}>
-        <Toggle on={p.filterSilence} label={tr("Silence filtering")} onChange={(on) => void save({ filterSilence: on })} />
+      <SetRow label={tr("Skip silence")}>
+        <Toggle on={p.filterSilence} label={tr("Skip silence")} onChange={(on) => void save({ filterSilence: on })} />
       </SetRow>
       <SetRow label={tr("Remove filler words")}>
         <Toggle on={p.removeFillers} label={tr("Remove filler words")} onChange={(on) => void save({ removeFillers: on })} />
@@ -319,7 +319,7 @@ export function VoicePage({ flash, server }: { flash: (text: string) => void; se
   // One order on every device: where speech is turned into text and how, then the microphone of this device last.
   return (
     <div className="speech-page">
-      <SetTitle title={tr("Voice##settings section")} />
+      <SetTitle title={tr("Dictation##settings section")} />
       <SetGroup>
         {transcribe}
         {everywhere}
@@ -332,7 +332,7 @@ export function VoicePage({ flash, server }: { flash: (text: string) => void; se
   );
 }
 
-/** Settings › Voice › Microphone: this device's microphones in your order; voice input uses the first
+/** Settings › Dictation › Microphone: this device's microphones in your order; voice input uses the first
  *  one that is connected (web/mics.ts; the desktop app's dictation gets the same order). */
 const modelName = (m: string) => (/^(sonnet|haiku|opus)$/.test(m) ? m[0].toUpperCase() + m.slice(1) : m);
 
@@ -700,7 +700,7 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
   return (
     <div className="speech-test">
       <SetRow
-        label={tr("Test it")}
+        label={tr("Test dictation")}
         status={
           state === "recording"
             ? tr("Speak now, then press Stop.")

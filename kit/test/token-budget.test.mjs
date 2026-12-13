@@ -323,7 +323,7 @@ test('doctor budget: CLAUDE.md with imports, MEMORY.md, sessions that did not co
   const mdir = path.join(home, '.claude', 'projects', '-w-proj', 'memory')
   fs.mkdirSync(mdir, { recursive: true })
   fs.writeFileSync(path.join(mdir, 'MEMORY.md'), '- a\n- b\n')
-  assert.equal(memoryFile('/w/proj', home).lines, 3)
+  assert.equal(memoryFile('/w/proj', home).lines, 2)
   assert.equal(memoryFile('/w/other', home), null)
   const ok = path.join(home, 'ok.jsonl')
   const bad = path.join(home, 'bad.jsonl')

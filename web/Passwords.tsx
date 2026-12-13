@@ -1,4 +1,4 @@
-// Settings › Passwords (server): Taskdesk's own password manager first (server/pwstore.ts, docs/passwords.md: vaults
+// Settings › Passwords and keys (server): Taskdesk's own password manager first (server/pwstore.ts, docs/passwords.md: vaults
 // with a level each, items, import from every common password manager, copying a connected vault in), then the
 // connected password managers (docs/logins.md): 1Password, Bitwarden / Vaultwarden or a KeePass file
 // (server/pwmanagers.ts), the quickest of which is a free vault from a read-only credential typed into hidden fields
@@ -76,7 +76,7 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
   if (!page)
     return (
       <>
-        <SetTitle title={tr("Passwords")} />
+        <SetTitle title={tr("Website logins")} />
         <SetGroup title={tr("Your vaults")}>
           <SkeletonRows rows={2} label={tr("Loading…")} className="set-skel" />
         </SetGroup>
@@ -88,7 +88,7 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
   if (!page.available)
     return (
       <>
-        <SetTitle title={tr("Passwords")} />
+        <SetTitle title={tr("Website logins")} />
         <SetGroup note={tr("Website logins from your password manager work when agents run on a server.")}>{null}</SetGroup>
       </>
     );
@@ -147,7 +147,7 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
   const connected = page.vaults.filter((v) => v.manager !== "taskdesk");
   return (
     <>
-      <SetTitle title={tr("Passwords")} />
+      <SetTitle title={tr("Website logins")} />
       <OwnVaults flash={flash} />
       <SetGroup
         title={tr("Connected password managers")}
@@ -176,7 +176,7 @@ export function PasswordsPage({ flash }: { flash: (text: string) => void }) {
 
       {connecting && (
       <SetGroup
-        title={tr("Connect a vault that fills at once")}
+        title={tr("Connect a password manager")}
         actions={
           <Button variant="ghost" size="sm" onClick={() => (setConnecting(false), setError(""))}>
             {tr("Cancel")}

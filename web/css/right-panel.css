@@ -15,10 +15,11 @@
 /* The tabs take only their width, so + sits right after the last tab (like a browser); they shrink and scroll when full. */
 .rp-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .rp-tabs::-webkit-scrollbar { display: none; }
-.rp-tab { display: inline-flex; align-items: center; flex: none; height: 30px; border-radius: var(--radius-sm); color: var(--ink-muted); -webkit-app-region: no-drag; }
+/* Tabs like a browser's: the one on screen is a white card with a thin border and a soft shadow; the others are plain. */
+.rp-tab { display: inline-flex; align-items: center; flex: none; height: 30px; border: 1px solid transparent; border-radius: var(--radius-md); color: var(--ink-muted); -webkit-app-region: no-drag; }
 .rp-tab:hover { background: var(--surface-hover); }
-.rp-tab.on { background: var(--sidebar-sel); color: var(--ink); }
-.rp-tab-name { display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: 180px; padding: 0 4px 0 9px; border: 0; background: none; color: inherit; font: inherit; font-size: var(--fs-sm); font-weight: 400; }
+.rp-tab.on { background: var(--bg); border-color: var(--line); box-shadow: var(--shadow-xs); color: var(--ink); }
+.rp-tab-name { display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 180px; padding: 0 4px 0 9px; border: 0; background: none; color: inherit; font: inherit; font-size: var(--fs-sm); font-weight: 400; }
 .rp-tab-name:hover { background: none; }
 .rp-tab-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-tab-name svg { flex: none; width: 14px; height: 14px; }
@@ -27,8 +28,10 @@
 /* The details width: tabs not on screen show only their icon (the name is their tooltip), so more fit. */
 .rpanel.narrow .rp-tab:not(.on) .rp-tab-name span, .rpanel.narrow .rp-tab:not(.on) .rp-tab-x { display: none; }
 .rpanel.narrow .rp-tab:not(.on) .rp-tab-name { padding: 0 8px; }
-.rp-add, .rp-hide { flex: none; -webkit-app-region: no-drag; }
-.rp-hide { margin-left: auto; }
+.rp-add, .rp-full, .rp-hide { flex: none; -webkit-app-region: no-drag; }
+.rp-full { margin-left: auto; }
+/* Full screen (⇧V): the panel with its tabs over the whole window. */
+.rpanel.full { position: fixed; inset: 0; z-index: var(--z-overlay); border-left: 0; }
 .rp-menu { min-width: 250px; }
 .rp-extra { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 

@@ -98,6 +98,19 @@ export function openTerminal(opts: {
   return term.id;
 }
 
+export const MAX_COLS = 500;
+export const MAX_ROWS = 200;
+
+/** Validate and clamp terminal resize dimensions to finite positive integers within safe PTY bounds. */
+export function clampResize(cols: unknown, rows: unknown): { cols: number; rows: number } | null {
+  if (typeof cols !== 'number' || typeof rows !== 'number') return null;
+  if (!Number.isFinite(cols) || !Number.isFinite(rows)) return null;
+  const c = Math.floor(cols);
+  const r = Math.floor(rows);
+  if (c < 1 || r < 1) return null;
+  return { cols: Math.min(c, MAX_COLS), rows: Math.min(r, MAX_ROWS) };
+}
+
 export function attachTerminal(id: string, ws: WebSocket) {
   const term = terms.get(id);
   if (!term) {
@@ -115,7 +128,10 @@ export function attachTerminal(id: string, ws: WebSocket) {
       if (term.exitCode !== null) return;
       if (msg.type === 'stop') killTerminal(id);
       else if (msg.type === 'input') term.proc.write(msg.data);
-      else if (msg.type === 'resize' && msg.cols > 0 && msg.rows > 0) term.proc.resize(msg.cols, msg.rows);
+      else if (msg.type === 'resize') {
+        const size = clampResize(msg.cols, msg.rows);
+        if (size) term.proc.resize(size.cols, size.rows);
+      }
     } catch {
       // ignore bad frames
     }

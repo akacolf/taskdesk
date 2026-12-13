@@ -63,7 +63,7 @@ struct TaskListView: View {
     @State private var showVault = false
     @State private var showMac = false
     @State private var showBrowser = false
-    /// The quick link (Settings › Behavior › Quick link, e.g. the team intranet): opens in an in-app Safari view, not the server browser.
+    /// The quick link (Settings › Tasks and replies › Quick link, e.g. the team intranet): opens in an in-app Safari view, not the server browser.
     @AppStorage(QuickLink.key) private var quickLink = QuickLink.fallback
     @State private var showQuickLink = false
     /// "Add server…" in the server switcher: the pairing screen as a sheet (Servers.swift).
@@ -74,7 +74,7 @@ struct TaskListView: View {
     @State private var selected: String?
     /// Two columns: list and chat, or the chat alone over the full width (the button in the chat's top bar).
     @State private var columns: NavigationSplitViewVisibility = .all
-    /// Settings › Behavior: a task opens with the chat full width (the list hidden), e.g. for the Duo turned.
+    /// Settings › Tasks and replies: a task opens with the chat full width (the list hidden), e.g. for the Duo turned.
     @AppStorage(Store.chatFullscreenKey) private var chatFullscreen = false
     /// Two columns: the server browser in the detail column; the open task's chat then moves to the list column.
     @State private var beside: Beside?
@@ -283,7 +283,7 @@ struct TaskListView: View {
         .onChange(of: push.openTask, initial: true) { _, id in
             guard let id else { return }
             push.openTask = nil
-            showNew = false; showSettings = false
+            showNew = false; showSettings = false; showLogins = false
             tab = .tasks
             section = chipOf(store.task(id)?.view ?? .input)
             open(id)
@@ -987,7 +987,7 @@ struct TaskListView: View {
     private var whoseFilter: some View { WhoFilter() }
 
     #if DEBUG
-    /// Simulator walkthroughs: `-demoSection working`, `-demoOpen <taskId>`, `-demoNew 1`, `-demoSettings 1`, `-demoMine 1`,
+    /// Simulator walkthroughs: `-demoSection working`, `-demoOpen <taskId>`, `-demoNew 1`, `-demoSettings 1`, `-demoLogins 1`, `-demoMine 1`,
     /// `-demoInApp 1 -demoTab issues` (the Issues tab on the in-app demo, `-demoIssue <key>` opens one),
     /// `-demoBrowser <url>` (the server browser's live view on that page), `-demoInAppLink <url>` (a link in the in-app
     /// browser, InAppBrowser.swift) (debug builds only).
@@ -1052,6 +1052,10 @@ struct TaskListView: View {
         // `-demoInApp 1`: the in-app demo (Demo.swift) instead of the shots' server; `-demoTab issues`: the Issues tab
         // once the list is there (it shows only while the server has the tracker).
         if d.bool(forKey: "demoInApp"), store.pairing?.isDemo != true { store.startDemo() }
+        // `-demoLogins 1`: Settings › Connectors (with Connect a service), e.g. with `-demoApp 1` (the built-in demo).
+        if d.bool(forKey: "demoLogins") {
+            Task { try? await Task.sleep(for: .seconds(2)); showLogins = true }
+        }
         if d.string(forKey: "demoTab") == "issues" {
             Task {
                 for _ in 0..<40 where store.issueList == nil { try? await Task.sleep(for: .milliseconds(250)) }
@@ -1544,7 +1548,7 @@ struct FlashBar: View {
     }
 }
 
-/// One web page a tap away in the list's toolbar (Settings › Behavior › Quick link). It opens in Safari's in-app view, which keeps
+/// One web page a tap away in the list's toolbar (Settings › Tasks and replies › Quick link). It opens in Safari's in-app view, which keeps
 /// its sign-ins (Cloudflare Access, Google) between openings, unlike a login in the server browser.
 enum QuickLink {
     static let key = "quickLink"

@@ -4,7 +4,7 @@
 // care steps (updates, the failure log, upstream reports; `careNightlyNote`, added by startRun in runner.ts). Report +
 // PR mode: nothing merges by itself. On servers and computers alike (not a computer's private side while it is linked
 // to a server: the server runs it). A person who ends its workflow (removes the job) is off for good (retro.json);
-// Settings › Care pauses and resumes it (`setNightly`); TASKDESK_RETRO=off turns it off for everyone.
+// Settings › Maintenance pauses and resumes it (`setNightly`); TASKDESK_RETRO=off turns it off for everyone.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -188,7 +188,7 @@ function ownJobs(t: Task | undefined, owner: string | null) {
 
 export type NightlyStatus = { available: boolean; on: boolean; taskId: string | null; cron?: string; nextRunAt?: number; lastRunAt?: number; last?: string; why?: string };
 
-/** The person's nightly care for Settings › Care. */
+/** The person's nightly care for Settings › Maintenance. */
 export function nightlyStatus(person: string | null): NightlyStatus {
   if (process.env.TASKDESK_RETRO === 'off') return { available: false, on: false, taskId: null, why: 'Turned off for this whole install (TASKDESK_RETRO=off).' };
   if (!isServer() && privateMode()) return { available: false, on: false, taskId: null, why: 'Your server runs it; this computer is the private side.' };
@@ -201,7 +201,7 @@ export function nightlyStatus(person: string | null): NightlyStatus {
 }
 
 /**
- * Settings › Care's switch: off pauses the person's own nightly job(s) (their task and its other jobs stay as they
+ * Settings › Maintenance's switch: off pauses the person's own nightly job(s) (their task and its other jobs stay as they
  * are), on resumes them, or makes the task again when it was ended (retro.json `off`).
  */
 export function setNightly(person: string | null, on: boolean): NightlyStatus {

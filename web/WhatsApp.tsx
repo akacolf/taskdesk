@@ -1,4 +1,4 @@
-// ⇧H · Settings › Personal assistant › WhatsApp: talk to your Taskdesk agent from WhatsApp (server/whatsapp.ts). A number of your own is
+// ⇧H · Settings › Chat apps › WhatsApp: talk to your Taskdesk agent from WhatsApp (server/whatsapp.ts). A number of your own is
 // linked to Taskdesk as a WhatsApp linked device (QR code, or a pairing code for the number); only numbers you allow
 // reach your agent. Shows what it is, the link step, who may write, the state, and Unlink. docs/whatsapp.md.
 import { useCallback, useEffect, useRef, useState } from "react";

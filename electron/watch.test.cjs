@@ -90,3 +90,150 @@ test('createWatcher: reads with the headers, sends the ETag, reports counts and 
   assert.equal(calls.filter((c) => c[0].endsWith('/api/me')).length, 1);
   assert.equal(calls.at(-1)[1]['if-none-match'], 'v2');
 });
+
+test('createWatcher: poke() during an in-flight read does not spawn duplicate poll loops', async () => {
+  let nextTimerId = 1;
+  const activeTimers = new Map();
+  const setTimer = (fn, ms) => {
+    const id = nextTimerId++;
+    activeTimers.set(id, { fn, ms });
+    return id;
+  };
+  const clearTimer = (id) => {
+    activeTimers.delete(id);
+  };
+
+  let inFlightFetches = 0;
+  let maxConcurrentFetches = 0;
+  let taskFetches = 0;
+  let resolveFirstTasks;
+  let firstTasksEntered;
+  const firstTasksReady = new Promise((r) => { firstTasksEntered = r; });
+
+  const fetchImpl = async (u) => {
+    inFlightFetches += 1;
+    maxConcurrentFetches = Math.max(maxConcurrentFetches, inFlightFetches);
+    try {
+      if (u.endsWith('/api/me')) {
+        return { ok: true, status: 200, json: async () => ({ person: null, multiplayer: false }) };
+      }
+      taskFetches += 1;
+      if (taskFetches === 1) {
+        firstTasksEntered();
+        await new Promise((r) => { resolveFirstTasks = r; });
+      }
+      return { ok: true, status: 200, json: async () => [], headers: new Headers() };
+    } finally {
+      inFlightFetches -= 1;
+    }
+  };
+
+  const reads = [];
+  const w = W.createWatcher({ base: 'https://a.example.com', fetchImpl, onRead: (r) => reads.push(r), setTimer, clearTimer });
+  w.start();
+  assert.equal(activeTimers.size, 1);
+
+  const [[firstId, firstTimer]] = [...activeTimers.entries()];
+  activeTimers.delete(firstId);
+  const tick1 = firstTimer.fn();
+
+  await firstTasksReady;
+  assert.equal(taskFetches, 1);
+  assert.equal(inFlightFetches, 1);
+
+  w.poke();
+  w.poke();
+  assert.equal(activeTimers.size, 0);
+  assert.equal(taskFetches, 1);
+
+  resolveFirstTasks();
+  await tick1;
+
+  assert.equal(reads.length, 1);
+  assert.equal(activeTimers.size, 1);
+  const [[secondId, secondTimer]] = [...activeTimers.entries()];
+  assert.equal(secondTimer.ms, 1000);
+
+  activeTimers.delete(secondId);
+  await secondTimer.fn();
+
+  assert.equal(reads.length, 2);
+  assert.equal(maxConcurrentFetches, 1);
+  assert.equal(activeTimers.size, 1);
+  const [[, thirdTimer]] = [...activeTimers.entries()];
+  assert.equal(thirdTimer.ms, 60_000);
+
+  w.stop();
+  assert.equal(activeTimers.size, 0);
+});
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((r, j) => { resolve = r; reject = j; });
+  return { promise, resolve, reject };
+}
+
+function watcherFixture(fetchImpl, publish = () => {}) {
+  const timers = new Map();
+  const reads = [];
+  const logs = [];
+  let next = 0;
+  const w = W.createWatcher({
+    base: 'https://a.example.com', fetchImpl,
+    onRead: (r) => { reads.push(r); publish(r); },
+    log: (line) => logs.push(line),
+    setTimer: (fn, ms) => { const id = ++next; timers.set(id, { fn, ms }); return id; },
+    clearTimer: (id) => timers.delete(id),
+  });
+  const tick = () => {
+    assert.equal(timers.size, 1);
+    const [[id, timer]] = timers;
+    timers.delete(id);
+    return timer.fn();
+  };
+  return { w, timers, reads, logs, tick };
+}
+
+const identity = { multiplayer: false };
+const attention = { id: 'a', title: 'A', status: 'input', pending: 'ask', asking: true };
+const response = (body) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body });
+
+for (const stage of ['identity fetch', 'identity body', 'tasks fetch', 'tasks body', 'tasks 304']) {
+  test(`createWatcher: stop during ${stage} does not publish or start another read`, async () => {
+    const entered = deferred();
+    const pending = deferred();
+    const firstRead = stage.startsWith('identity');
+    let taskFetches = 0;
+    let lateBodyReads = 0;
+    const lateResponse = (body) => ({ ...response(body), json: async () => { lateBodyReads++; return body; } });
+    const f = watcherFixture(async (u) => {
+      if (u.endsWith('/api/me')) {
+        if (stage === 'identity fetch') { entered.resolve(); return pending.promise; }
+        if (stage === 'identity body') return { ...response(identity), json: () => { entered.resolve(); return pending.promise; } };
+        return response(identity);
+      }
+      taskFetches++;
+      if (firstRead) return response([attention]);
+      if (taskFetches === 1) return response(stage === 'tasks 304' ? [attention] : []);
+      if (stage === 'tasks body') return { ...response([]), json: () => { entered.resolve(); return pending.promise; } };
+      entered.resolve();
+      return pending.promise;
+    });
+    f.w.start();
+    if (!firstRead) await f.tick();
+    const read = f.tick();
+    await entered.promise;
+    f.w.stop();
+    f.w.poke();
+    if (stage === 'identity fetch') pending.resolve(lateResponse(identity));
+    else if (stage === 'identity body') pending.resolve(identity);
+    else if (stage === 'tasks fetch') pending.resolve(lateResponse([attention]));
+    else if (stage === 'tasks 304') pending.resolve({ ...lateResponse(null), ok: false, status: 304 });
+    else pending.resolve([attention]);
+    await read;
+    assert.equal(f.timers.size, 0);
+    assert.equal(lateBodyReads, 0, 'a response arriving after stop must not have its body consumed');
+    assert.equal(taskFetches, firstRead ? 0 : 2);
+    assert.deepEqual(f.reads, firstRead ? [] : [{ count: stage === 'tasks 304' ? 1 : 0, fresh: [] }]);
+  });
+}

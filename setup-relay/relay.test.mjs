@@ -205,3 +205,25 @@ test('end to end: the server reports through the relay, the desktop app opens ea
   assert.equal(await read(), null);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('expired setup returns 410 on PUT instead of resurrecting, and DELETE is rate-limited', async () => {
+  const db = fakeD1();
+  const e = env(db);
+  const put1 = await req(e, 'PUT', ID, { write: KEYS.write, body: { seq: 1, sealed: SEALED }, ip: '198.51.100.10' });
+  assert.equal(put1.status, 200);
+  // Age the row past TTL_MS before the cron runs.
+  await db.prepare('UPDATE setups SET created = ? WHERE id = ?').bind(Date.now() - TTL_MS - 1000, ID).run();
+  const putExpired = await req(e, 'PUT', ID, { write: KEYS.write, body: { seq: 2, sealed: SEALED }, ip: '198.51.100.10' });
+  assert.equal(putExpired.status, 410);
+  const getAfter = await req(e, 'GET', ID, { ip: '198.51.100.10' });
+  assert.equal(getAfter.status, 404);
+
+  // DELETE is rate-limited per IP.
+  const e2 = env(fakeD1());
+  let lastStatus = 200;
+  for (let i = 0; i <= LIMITS.putPerHour; i++) {
+    const r = await req(e2, 'DELETE', ID, { write: KEYS.write, ip: '198.51.100.11' });
+    lastStatus = r.status;
+  }
+  assert.equal(lastStatus, 429);
+});

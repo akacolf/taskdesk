@@ -218,7 +218,7 @@ async function readWindows(person: string | null, mac: string, parts: PartId[], 
   }
 }
 
-/** The export file the scan found, into the vault the person picked (the import of Settings › Passwords). */
+/** The export file the scan found, into the vault the person picked (the import of Settings › Passwords and keys). */
 async function importPasswords(person: string | null, s: Scanned, pick: unknown): Promise<PartResult> {
   const fail = (detail: string): PartResult => ({ id: 'passwords', state: 'failed', detail });
   const p = (pick && typeof pick === 'object' ? pick : {}) as { path?: unknown; vault?: unknown };

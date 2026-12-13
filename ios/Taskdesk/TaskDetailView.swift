@@ -222,7 +222,7 @@ struct TaskChat: View {
     }
 
     /// A tapped link in the chat or on a card: a server path opens the task's preview of it, or says it is on the
-    /// server (#1413); anything else as before (Settings › Behavior › Open links).
+    /// server (#1413); anything else as before (Settings › Tasks and replies › Open links in).
     /// A share link, a task's files elsewhere or (on the Taskdesk network) a page of the server open in the app's
     /// preview (NetLinks, `LinkOpening.handle` → `NetOpen`), never in a browser.
     private func openLink(_ url: URL) -> OpenURLAction.Result {
@@ -847,6 +847,7 @@ struct TaskChat: View {
     /// What the line back to the card says.
     private var dockLineText: String {
         if let a = focusedAsk { return a.question ?? tr("Needs you") }
+        if let st = d.dockStack { return tr("Decisions") + " · " + (st.title ?? "") + " · " + tr("{n} wait", ["n": Stacks.counts(st.cards ?? []).waiting]) }
         if let p = dockProposal { return tr("Taskdesk suggests") + " · " + (p.question ?? "") }
         if let d = dockDone { return tr("Done") + " · " + (d.summary ?? "").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "") }
         return tr("Needs you")
@@ -861,6 +862,10 @@ struct TaskChat: View {
                         run: { i in try await runCommand(a, i) },
                         answer: { text in if send(text, askId: a.id, note: nil) { decided(tr("Sent")) } })
                 .id(a.id)
+        } else if let st = d.dockStack {
+            StackDockCard(event: st, pick: { c, k, note, skip in try await stackPick(st, c, k, note: note, skip: skip) },
+                          undo: { c in try await stackUndo(st, c) })
+                .id(st.id)
         } else if let p = dockProposal {
             SuggestBar(event: p) { i in pickProposal(p, i) }
         } else if let d = dockDone {
@@ -899,6 +904,27 @@ struct TaskChat: View {
         guard let o = a.options?[safe: i] else { return }
         let note = noteText
         if send(o.reply ?? o.label, askId: a.id, note: note) { decided(tr("Sent")) }
+    }
+
+    /// A card of the decision stack (Stack.swift): the server checks the card's version and who decided first; a refusal
+    /// comes back to the card. Undo in the note takes the pick back (silently before it reached the agent).
+    private func stackPick(_ st: ChatEvent, _ c: StackCard, _ k: Int, note: String?, skip: [Int]) async throws {
+        guard let api = store.api else { return }
+        if store.offline { throw APIError.viewOnly }
+        var body: [String: Any] = ["stack": st.id, "card": c.id, "option": k, "rev": c.rev]
+        if let note { body["note"] = note }
+        if !skip.isEmpty { body["skip"] = skip }
+        try await api.action(taskId, "stack-pick", body: body)
+        let label = c.options[safe: k]?.label ?? ""
+        store.show(tr("Decided {card}: {label}", ["card": c.id, "label": label]), undo: { Task { try? await stackUndo(st, c); await load() } }, reopen: nil, icon: "checkmark")
+        await load()
+    }
+
+    private func stackUndo(_ st: ChatEvent, _ c: StackCard) async throws {
+        guard let api = store.api else { return }
+        if store.offline { throw APIError.viewOnly }
+        try await api.action(taskId, "stack-undo", body: ["stack": st.id, "card": c.id])
+        await load()
     }
 
     /// Several options of a `multi` card, as one answer.
@@ -1142,7 +1168,7 @@ struct TaskChat: View {
                 // As in WhatsApp: the mic while no text is typed (attached files stay and go with the voice reply);
                 // the send button when there is something to send. Files alone: both, so they can go without a word.
                 let noText = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                // Voice input off (Settings › Behavior, the person's own): no mic, only the send button.
+                // Voice input off (Settings › Tasks and replies, the person's own): no mic, only the send button.
                 // While a dictated text is still being written down, the send button shows: it sends it once ready.
                 // While recording, the pill's ✓ takes the mic's place.
                 let mic = store.me?.micShown != false && voice.phase == .idle && noText && !sending && !dictation.busy && !dictationJobs.working(taskId)
@@ -1828,6 +1854,8 @@ struct EventView: View {
             AskCard(event: event, owner: owner, answeredBy: answeredBy)
         case "done":
             DoneCard(event: event)
+        case "stack":
+            StackRow(event: event)
         case "activity":
             ActivityRow(event: event).frame(maxWidth: .infinity)
         case "compact":

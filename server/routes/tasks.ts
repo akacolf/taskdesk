@@ -1,4 +1,5 @@
 // Tasks: the list, a new task, and everything done to one task (reply, cards, model, place, archive, terminals, …).
+import { pickCard, undoCard } from '../stackflow.ts';
 import path from 'node:path';
 import { claudeOptions, parseTraits, triggerDetail, type OptionDescriptor, type Traits } from '../../web/modeloptions.ts';
 import { projectChats } from '../projectcontext.ts';
@@ -18,8 +19,8 @@ import { archivePage, archiveQuery, listOf, slimTask } from '../tasklist.ts';
 import { modelFor } from './accounts.ts';
 import { listAccounts } from '../accounts.ts';
 import { folders, gitInfoAs } from './system.ts';
-import { FileError, changesOf, readPath, writePath } from '../taskfiles.ts';
-import { jobZone, timeLabel, zoneOrNull } from '../cronzone.ts';
+import { FileError, allFiles, changesOf, grepFiles, readPath, writePath } from '../taskfiles.ts';
+import { jobZone, personZone, timeLabel, zoneOrNull } from '../cronzone.ts';
 import { askSmall, nextCron, stateFileOf, cancelQueued, runJobNow, sendNow, forkAt, handoverNote, laterTitle, renameForLater, rewind, rewindPreview, retryVoiceMessage, cancelVoiceMessage, send, startHeld, stop, isRunning, summarize } from '../runner.ts';
 import { ownerName } from '../tools.ts';
 import { elsewhereProblem, engineOf, getProvider, runsElsewhere, inferProvider, listProviders, providerModels, providerStatus, label as modelLabel } from '../providers.ts';
@@ -42,7 +43,7 @@ import { purgeBox, purgeTaskTmp, runAs, stopRunAs, tmpKeyForTask, unitForTask, w
 import { boxFor, incognitoAvailable, incognitoEngineProblem, INCOGNITO_ONLY_HERE } from '../incognito.ts';
 import { keepSeparate, keepTogether, mergeMessage, proposeMacMove } from '../streams.ts';
 import { MAC_PLACE } from '../macplace.ts';
-import { AUTO_FOLDER, aboutFolder, facts, makeRepo, projectsRoot, readChoice, rules, within, type Candidate, type FolderChoice } from '../folderpick.ts';
+import { AUTO_FOLDER, aboutFolder, defaultFolderOf, facts, makeRepo, projectsRoot, readChoice, rules, within, type Candidate, type FolderChoice } from '../folderpick.ts';
 import os from 'node:os';
 import { CHAT_WINDOW, FULL_WINDOW, compactWindow } from '../env.ts';
 import { SLASH_OUT, slashOutput, type SlashData, type SlashOutName } from '../slashout.ts';
@@ -92,12 +93,16 @@ export function resolveRemind(task: Task, body: Record<string, unknown>, now = D
     askId = ask.id;
   }
   // Words ("tomorrow 9:00", "mon 9am") are a wall-clock time of the person who clicks: the app reads them in its own
-  // time zone and sends that `until`, so keep it; the server's zone is only the fallback for a click without one.
+  // time zone and sends that `until`, so keep it; else they are read in the click's zone or the person's saved zone.
   // Relative and ISO times mean the same everywhere and count from the click, so the server reads those itself.
   // The iPhone sends `until: 0` for words it cannot read itself (RemindTime.of): that is a click without one too.
   const clicked = Number(body.until);
-  const words = typeof at === 'string' && !/^\d+$/.test(at.trim()) && !/^\+|^\d{4}-\d{2}-\d{2}T/.test(at.trim());
-  const until = words && Number.isFinite(clicked) && clicked > 0 ? clicked : typeof at === 'string' && !/^\d+$/.test(at.trim()) ? remindAtOf(at, now) : Number(at);
+  const until = typeof at === 'string' && !/^\d+$/.test(at.trim())
+    ? remindAtOf(at, now, {
+        timeZone: zoneOrNull(body.tz) ?? personZone(task.owner),
+        clickedAt: body.until !== undefined && Number.isFinite(clicked) && clicked > 0 ? clicked : undefined,
+      })
+    : Number(at);
   if (until === null || !Number.isFinite(until) || until <= now) return { error: 'Pick a time in the future.' };
   return { until, then: reply ? { reply, ...(askId ? { askId } : {}) } : null, ...(title ? { title: title.slice(0, 90) } : {}) };
 }
@@ -108,6 +113,7 @@ export function resolveRemind(task: Task, body: Record<string, unknown>, now = D
  * A workflow task stays clean: a reminder with follow-up work goes into a task of its own (splitReminder).
  */
 async function remindTask(ctx: Ctx, task: Task, until: number, then: Task['remindThen'], title?: string, tz?: unknown): Promise<{ newTaskId?: string; error?: string }> {
+  tz = zoneOrNull(tz) ?? personZone(task.owner);
   if (task.workflow?.jobs?.length && then?.reply) return splitReminder(ctx, task, until, then, title, tz);
   updateTask(task.id, { remindAt: until, remindThen: then ?? null, status: task.status === 'archived' ? 'input' : task.status });
   activity(task.id, 'remind', `Reminder set for ${remindLabel(until, tz)}${then ? ', then the agent goes on' : ''}`, { by: byOf(ctx, task.id) });
@@ -163,10 +169,10 @@ export function archiveSideChats(main: Task, on: boolean) {
 }
 
 /** The first message of a task split off for a reminder: the follow-up, where it comes from, and its due time. */
-export function reminderPrompt(from: Pick<Task, 'id' | 'title' | 'brief'>, reply: string, until: number): string {
+export function reminderPrompt(from: Pick<Task, 'id' | 'title' | 'brief'>, reply: string, until: number, tz?: unknown): string {
   return `${reply}
 
-(A reminder for ${remindLabel(until)}, split off from the Taskdesk workflow task “${from.title}” (${from.id}) so that the workflow keeps only its recurring runs.${from.brief ? ` That task's goal: ${from.brief}` : ''} Its chat has the background: read it with the Taskdesk API (api GET /api/tasks/${from.id}/events) when this message is not enough.)`;
+(A reminder for ${remindLabel(until, tz)}, split off from the Taskdesk workflow task “${from.title}” (${from.id}) so that the workflow keeps only its recurring runs.${from.brief ? ` That task's goal: ${from.brief}` : ''} Its chat has the background: read it with the Taskdesk API (api GET /api/tasks/${from.id}/events) when this message is not enough.)`;
 }
 
 /**
@@ -179,7 +185,7 @@ async function splitReminder(ctx: Ctx, task: Task, until: number, then: NonNulla
   const m = await sameModel(task);
   if ('error' in m) return m;
   const { want, routed, model } = m;
-  const prompt = reminderPrompt(task, then.reply, until);
+  const prompt = reminderPrompt(task, then.reply, until, tz);
   // The same reminder (same follow-up, same time) that still waits is the one the person asked for: no second task.
   const twin = listTasks().find((t) => t.parentTaskId === task.id && t.status === 'input' && t.remindAt === until && t.remindThen?.reply === prompt);
   if (twin) {
@@ -310,6 +316,9 @@ function actionOf(method: string, action: string | undefined, body: Record<strin
     case 'send-now':
     case 'explain':
       return 'reply';
+    case 'stack-pick': // a decision on a card of a decision stack (stackflow.ts): like answering a card
+    case 'stack-undo':
+      return 'answer';
     case 'unschedule':
     case 'resume-job':
     case 'pause-job':
@@ -420,24 +429,23 @@ const CHOOSE_MS = 60_000;
 async function chooseFolder(ctx: Ctx, task: Task, me: Person | undefined): Promise<FolderChoice> {
   const home = me ? personHome(me) : os.homedir();
   const root = projectsRoot(home);
-  const mine = ctx.person === null ? listTasks() : listTasks().filter((t) => t.owner === ctx.person);
+  // The person's default folder (Settings): where a task that names no project goes; else the projects root.
+  const fallback = defaultFolderOf(getSettings(task.owner ?? null).defaultFolder, home) ?? root;
+  // Only what each folder is about, no titles of earlier tasks there: a folder is picked when the prompt names it,
+  // never because earlier tasks there were on a similar topic.
   const candidates: Candidate[] = folders(ctx)
     .filter((f) => f.path !== home)
     .slice(0, 40)
-    .map((f) => ({
-      ...f,
-      about: aboutFolder(f.path),
-      titles: mine.filter((t) => t.cwd === f.path && t.id !== task.id).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3).map((t) => t.title),
-    }));
+    .map((f) => ({ path: f.path, recent: f.recent, about: aboutFolder(f.path) }));
   const name = userName(task.owner ?? currentPerson());
   let choice: FolderChoice | null = null;
   try {
-    const out = await askSmall(rules(name, root), `${facts(candidates, root)}\n\nThe task as ${name} wrote it:\n${task.prompt.slice(0, 4000)}`, task);
-    choice = readChoice(out, candidates, root);
+    const out = await askSmall(rules(name, root, fallback), `${facts(candidates, root, fallback)}\n\nThe task as ${name} wrote it:\n${task.prompt.slice(0, 4000)}`, task);
+    choice = readChoice(out, candidates, root, undefined, fallback);
   } catch {
-    // no answer: the root folder below
+    // no answer: the default folder below
   }
-  if (!choice) return { cwd: root, reason: 'no folder clearly fits' };
+  if (!choice) return { cwd: fallback, reason: fallback === root ? 'no folder clearly fits' : 'your default folder' };
   if (choice.create) {
     const asPerson = me
       ? (argv: string[]) =>
@@ -1004,6 +1012,8 @@ export function register(router: Router) {
         // Several people: always as the owner, never with the service's own rights (a task without an owner has none).
         if (isMultiplayer() && !owner) return json(res, 403, { error: 'This task has no owner on this server.' });
         try {
+          if (method === 'GET' && action === 'files' && url.searchParams.has('grep')) return json(res, 200, await grepFiles(owner, task.cwd, url.searchParams.get('grep')));
+          if (method === 'GET' && action === 'files' && url.searchParams.get('all') === '1') return json(res, 200, await allFiles(owner, task.cwd));
           if (method === 'GET' && action === 'files') return json(res, 200, await readPath(owner, task.cwd, url.searchParams.get('path') ?? ''));
           if (method === 'GET' && action === 'changes') return json(res, 200, await changesOf(owner, task.cwd));
           if (method === 'POST' && action === 'file') return json(res, 200, await writePath(owner, task.cwd, body.path, body.text, body.since));
@@ -1091,6 +1101,22 @@ export function register(router: Router) {
           }
           void sendAs(ctx, task.id, text, mode, typeof body.askId === 'string' && !found?.proposal ? body.askId : undefined);
           return json(res, 200, draftAnswer ?? { ok: true });
+        }
+        if (action === 'stack-pick' || action === 'stack-undo') {
+          // A decision stack's card (docs/cards.md "Decision stack"): the person's own decision, never an agent's.
+          if (ctx.actor.kind === 'agent') return json(res, 403, { error: 'Only a person decides the cards of a decision stack.' });
+          const stackId = String(body.stack ?? '');
+          const cardId = String(body.card ?? '');
+          const person = actorPerson(ctx) ?? task.owner ?? undefined;
+          const who = userName(person ?? currentPerson());
+          if (action === 'stack-undo') {
+            const r = await undoCard(task.id, stackId, cardId, who);
+            return r.ok ? json(res, 200, r) : json(res, r.status, r);
+          }
+          const skip = Array.isArray(body.skip) ? (body.skip as unknown[]).map(Number) : undefined;
+          const r = pickCard(task.id, stackId, { card: cardId, option: Number(body.option), rev: Number(body.rev), note: typeof body.note === 'string' ? body.note : undefined, skip, ...(person ? { by: person } : {}) });
+          if (r.ok && (task.status === 'archived' || task.remindAt)) updateTask(task.id, { status: task.status === 'archived' ? 'input' : task.status, remindAt: null });
+          return r.ok ? json(res, 200, r) : json(res, r.status, r);
         }
         if (action === 'explain') {
           // "Explain" under an option or a next step: the agent explains it in the chat; nothing is picked and
@@ -1295,7 +1321,7 @@ export function register(router: Router) {
         }
         if (action === 'context') {
           // `full`: the model's whole 1M window for this task; `default` (or anything else): back to 400k.
-          // The person's own default (Settings › Behavior › Compact at, fullContext) holds when the task has none.
+          // The person's own default (Settings › Tasks and replies › Compact at, fullContext) holds when the task has none.
           const full = body.window === 'full' || body.window === FULL_WINDOW;
           const personFull = task.channel !== 'whatsapp' && getSettings(task.owner ?? currentPerson()).fullContext;
           const isFull = task.contextWindow ? task.contextWindow >= FULL_WINDOW : personFull;
@@ -1450,7 +1476,7 @@ export function register(router: Router) {
             return json(res, 200, { ok: true, bot: null });
           }
           if (task.incognito || task.channel) return json(res, 400, { error: 'This task cannot be a Bot.' });
-          if (!task.bot && !botsShown(ctx.person)) return json(res, 403, { error: 'Bots are turned off for you (Settings › Behavior › Show Bots, or TASKDESK_BOTS on the server).' });
+          if (!task.bot && !botsShown(ctx.person)) return json(res, 403, { error: 'Bots are turned off for you (Settings › Tasks and replies › Show Bots, or TASKDESK_BOTS on the server).' });
           // Hand the Bot over (`owner`): an offer to someone on its team; it changes hands only when they take it
           // (take-bot). Only the owner's own click: never an agent (a text an agent reads must not give a Bot away).
           const wantOwner = typeof body.owner === 'string' && body.owner ? body.owner : null;
@@ -1570,17 +1596,20 @@ export function register(router: Router) {
             if (gate.length > 2000 || /[\0\n]/.test(gate)) return json(res, 400, { error: 'The gate is one shell command line.' });
             patch.gate = gate || undefined;
           }
-          if (body.cron !== undefined) {
-            // A new time for the job: the same checks as the schedule tool (valid, recurring, a gate when more than hourly).
-            // A new time is read on the wall clock of the app that sets it (`tz`), else the job's own or the person's zone.
-            const tz = zoneOrNull(body.tz) ?? jobZone(task, job);
-            const c = checkCron(typeof body.cron === 'string' ? body.cron : '', patch.gate ?? job.gate, tz);
+          if (body.cron !== undefined || body.gate !== undefined) {
+            // Check the resulting schedule. Clearing a gate sets patch.gate to undefined, unlike omitting the field.
+            const cron = body.cron === undefined ? job.cron : body.cron;
+            const gate = body.gate === undefined ? job.gate : patch.gate;
+            const tz = (body.cron !== undefined ? zoneOrNull(body.tz) : null) ?? jobZone(task, job);
+            const c = checkCron(typeof cron === 'string' ? cron : '', gate, tz);
             if (!c.ok && c.why === 'often') return json(res, 400, { error: 'This cron runs more than once an hour: give the job a gate first.' });
             if (!c.ok) return json(res, 400, { error: c.why === 'one-date' ? 'This cron fires on one date only: a job repeats.' : 'Invalid cron. Use 5 fields: minute hour day-of-month month day-of-week.' });
-            if (jobs.some((j) => j.id !== job.id && normalizeCron(j.cron) === c.cron)) return json(res, 409, { error: `This task already has a job at ${c.cron}.` });
-            patch.cron = c.cron;
-            patch.nextRunAt = c.next;
-            if (tz) patch.tz = tz;
+            if (body.cron !== undefined) {
+              if (jobs.some((j) => j.id !== job.id && normalizeCron(j.cron) === c.cron)) return json(res, 409, { error: `This task already has a job at ${c.cron}.` });
+              patch.cron = c.cron;
+              patch.nextRunAt = c.next;
+              if (tz) patch.tz = tz;
+            }
           }
           updateTask(task.id, { workflow: { jobs: jobs.map((j) => (j.id === job.id ? { ...j, ...patch } : j)) } });
           if (patch.cron) activity(task.id, 'schedule', `New time for ${job.title ?? job.cron}: ${patch.cron}`, { by: byOf(ctx, task.id) });

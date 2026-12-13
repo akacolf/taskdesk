@@ -8,6 +8,8 @@
   .settings.phone-list .settings-search { position: static; width: auto; height: 38px; margin: 0 0 16px; box-shadow: none; }
   .settings.phone-list .settings-search kbd { display: none; }
   .settings.phone-list .settings-who { display: flex; margin: 0 0 22px; padding: 12px 14px; background: var(--box); }
+  /* Small labels must keep enough contrast against the phone navigation background. */
+  .settings.phone-list .settings-group-name, .settings.phone-list .settings-hit-where { color: var(--ink-muted); }
   .settings.phone-list .settings-group { display: block; }
   .settings.phone-list .settings-group + .settings-group { margin-top: 22px; }
   .settings.phone-list .settings-group-name { display: block; padding: 0 14px 6px; font-size: var(--fs-xs); }

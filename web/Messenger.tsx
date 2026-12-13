@@ -1,4 +1,4 @@
-// Settings › Personal assistant › Telegram (and the other messengers besides WhatsApp): talk to your Taskdesk agent from a messenger
+// Settings › Chat apps › Telegram (and the other messengers besides WhatsApp): talk to your Taskdesk agent from a messenger
 // (server/channels.ts, one adapter per messenger). Three steps on one page: connect the bot (its key), link your own
 // account (a one-time code you send to the bot once), and who may write. docs/channels.md.
 import { useCallback, useEffect, useRef, useState } from "react";

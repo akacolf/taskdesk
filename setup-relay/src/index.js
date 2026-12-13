@@ -129,6 +129,7 @@ async function put(req, env, id, cors) {
   const now = Date.now();
   const r = await row(env, id);
   if (!r) {
+    if (await isGone(env, id)) return json(410, { ok: false, error: 'gone' });
     // A new setup: the first writer sets the write secret's hash.
     if (await over(env.DB, `new:${ip}`, LIMITS.createPerHour, 3600)) return json(429, { ok: false, error: 'rate_limited' }, { 'retry-after': '3600' });
     const ins = await env.DB.prepare('INSERT INTO setups (id, write_hash, seq, sealed, created, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING')
@@ -156,6 +157,7 @@ async function del(req, env, id, cors) {
   const write = bearer(req);
   if (!write) return json(401, { ok: false, error: 'unauthorized' });
   if ((await idOf(write)) !== id) return json(403, { ok: false, error: 'forbidden' });
+  if (await over(env.DB, `put:${await ipKey(req, env)}`, LIMITS.putPerHour, 3600)) return json(429, { ok: false, error: 'rate_limited' }, { 'retry-after': '600' });
   const r = await row(env, id);
   if (r && !sameHex(r.write_hash, await sha256(write))) return json(403, { ok: false, error: 'forbidden' });
   // The report goes, the id stays taken for 30 days (a later PUT under it gets 410).

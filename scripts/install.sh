@@ -252,9 +252,9 @@ elif [ -f "$UPPLIST" ]; then
   ok "Updates: job off (this checkout is yours to update; scripts/update-mac.sh goes back to the copy)"
 fi
 
-# Dictation: Apple Speech on this Mac by default (the desktop app, Settings › Voice), no download. WITH_DICTATION=1
+# Dictation: Apple Speech on this Mac by default (the desktop app, Settings › Dictation), no download. WITH_DICTATION=1
 # installs the older local path as before: whisper.cpp with large-v3-turbo, the Silero voice detector and the Qwen3-4B
-# clean-up (about 3.5 GB). Settings › Voice also offers smaller local models that fit this Mac.
+# clean-up (about 3.5 GB). Settings › Dictation also offers smaller local models that fit this Mac.
 if [ "${WITH_DICTATION:-0}" = 1 ]; then
   command -v whisper-server >/dev/null || brew install whisper-cpp >/dev/null || echo "Dictation: install whisper-cpp with brew"
   M="$HOME/.taskdesk/models"; mkdir -p "$M"

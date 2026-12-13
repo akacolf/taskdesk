@@ -121,7 +121,7 @@ struct KeepSMSCodeIntent: AppIntent {
     }
 }
 
-// MARK: - Requests on the Protected page
+// MARK: - Requests on the Passwords page
 
 struct SMSRequest: Codable, Identifiable {
     var id: String

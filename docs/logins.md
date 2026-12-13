@@ -215,7 +215,7 @@ below "Windows and Linux"). A person can set up any number of computers, Mac, Wi
 alone, and linking gives each the other's vaults, so there is one set of vaults however many devices hold them
 (`server/computerkey.ts`, the server's half).
 
-- **A computer alone:** Settings › Passwords › Your devices lists each connected computer that is not set up yet with
+- **A computer alone:** Settings › Passwords and keys › Your devices lists each connected computer that is not set up yet with
   its own Set up (C for the first; ⌘K; the person's own click, `POST /api/site-logins/computer` with that computer's
   channel id `mac`, never an agent): its helper or desktop app makes its logins key (`logins-key` over the computer
   channel to that computer, `registerComputerKey` in `sitelogins.ts`, kept in `computers` with its `node`). From then
@@ -274,7 +274,7 @@ shows a server (caps `logins-key`, `logins-share`, `logins-ask`, `guard-pair2`, 
     a Secret Service first, then KWallet 6, then 5. On KDE Electron's own choice stays (a key it kept in KWallet stays
     readable). The person's own `--password-store` or `TASKDESK_PASSWORD_STORE` wins.
   - Linux where no keyring answers (`basic_text`): `safeStorage` would only obfuscate with a fixed password there, so
-    the key is kept plainly in that 0600 file (`store: file`), and Settings › Passwords › Your devices says so.
+    the key is kept plainly in that 0600 file (`store: file`), and Settings › Passwords and keys › Your devices says so.
   - The app checks that the private half it reads fits the public half it gave the server; a keyring that is locked or
     gone gives an error, not a new key.
 - **The person's yes:** each release and each "give your phone these vaults" asks in the app's own dialog, with the
@@ -342,7 +342,7 @@ it, also not one that runs as the same person (an agent with a shell there):
   it, `setMacKey`). `server/loginsonmac.ts` asks the computer and takes its approval when the Computer guard is on
   or the key is bound (`macTrusted`). Item vaults (one item per approval) still need the guard: there the computer
   acts with its own 1Password token, not with the bound key.
-- A key made before (v 1): Settings › Passwords › This computer › Bind key (C; the hello says `logins-bind` once the
+- A key made before (v 1): Settings › Passwords and keys › This computer › Bind key (C; the hello says `logins-bind` once the
   helper there can bind) makes a new bound key (`key --rebind`, `setUpComputer(replace)`). The new key cannot open the
   old key's copies, so Bind waits until no vault lives only on this computer (give them to the phone first), and the
   phone links again with a new pairing (it seals its vaults to the key the pairing covers).
@@ -435,7 +435,7 @@ tokens are sealed for the purpose `keep` and open only as that, never as an on-r
   sealed to the iPhone's Secure Enclave key goes to the server (`POST /api/site-logins/phone-token`, `setPhoneToken`,
   the vault's `sealed`, purpose `keep`, "Sealed tokens" below). Only the phone opens it, after Face ID, to use it
   itself; it never comes back, and it never opens as an on-request token to hand out. `--phone` hands a token this Mac has already to the phone (vaults set up before).
-  Removing a 1Password vault (item or free) in Settings › Passwords marks it removed on the server (`removed` in the
+  Removing a 1Password vault (item or free) in Settings › Passwords and keys marks it removed on the server (`removed` in the
   person's config): the computer gets `items-forget` (at once, or when it connects next) and deletes its token from
   the Keychain (`forgetVault`, the helper's `token-del`, which asks nothing), and its lists and its shares for the phone
   do not add the vault back. A setup run on the computer after the removal (its vault's `addedAt` is newer) brings it
@@ -600,7 +600,7 @@ which the extension in the person's own Chrome does not reach as targets of thei
 - Anti-phishing: only into a tab whose host fits the item's host or its registrable domain (Public Suffix List, private suffixes included), checked on the server and again inside the page (the server passes the registrable domains along). A takeover of any subdomain of a site (a dangling DNS record) could receive that site's login. Accepted risk: on services that give each customer a subdomain of their own domain without a Public Suffix List entry (Okta, Auth0, Atlassian, Slack, Zendesk, SharePoint, Salesforce, WordPress, …), a login for `mycorp.okta.com` also fills on another customer's `attacker.okta.com`, and an approval for the site covers it. An agent led there by a page could hand the login to that tenant.
 - Free vault: anyone who is root on the server, or the `taskdesk` service user, can read the free vault's token and
   so the whole free vault. Put only what agents may use freely there.
-  Setting one up in the browser (Settings › Passwords) is the same as `logins-setup.ts --free`: only the person
+  Setting one up in the browser (Settings › Passwords and keys) is the same as `logins-setup.ts --free`: only the person
   (never an agent: the `api` tool and requests from the server itself are refused) can add it, and the token is
   never sent back or logged.
 - On-request vaults at rest: the server has only ciphertext. Root on the server cannot open it without the iPhone.
@@ -689,7 +689,7 @@ a vault is read differs:
   `keepassxc-cli export -f xml`, the password on stdin; the recycle bin and entry history are never used.
 - Item vaults (one item per approval) and changes (`login_change`) stay 1Password only. Cards: Bitwarden yes,
   KeePassXC no.
-- Setup in the browser: Settings › Passwords picks the manager (1Password, Bitwarden, KeePassXC) and takes a free vault's
+- Setup in the browser: Settings › Passwords and keys picks the manager (1Password, Bitwarden, KeePassXC) and takes a free vault's
   credential in hidden fields; the server makes the token from them (`fields` on `POST /api/site-logins/vault`) and never
   sends it back.
 - Setup on the Mac: `scripts/logins-setup.ts` with `--manager bitwarden` or `--manager keepassxc` before the vaults it applies to
@@ -706,7 +706,7 @@ through keepassxc-cli, the logins flow on a Bitwarden vault).
 
 The quickest start, in the browser (no Mac, no Terminal): a free vault. In 1Password, make a read-only service account
 for one vault (Developer → Service accounts → New, the vault with "Read items"; developer.1password.com/docs/service-accounts/get-started),
-then in Taskdesk open Settings › Passwords, type the vault's name and paste the token into the hidden field. Taskdesk
+then in Taskdesk open Settings › Passwords and keys, type the vault's name and paste the token into the hidden field. Taskdesk
 checks that the token reads that vault (its list is the index), stores it like the setup script does (service-only
 file), and never shows it again. The same rule as step 4 below: the token goes to the server in the clear over the
 Tailscale HTTPS connection. On-request and item vaults (and payment cards) still need the phone or the Mac, below:

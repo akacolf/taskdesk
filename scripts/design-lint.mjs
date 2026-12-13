@@ -152,9 +152,13 @@ export function lintText(file, text, defined = null) {
       if (sel && sel.split(',').some((x) => /(?:\.chip-btn|\[aria-pressed\])[^\s,>+~]*:hover/.test(x) && !/:not\((?:\.on|\[aria-pressed=["']?true["']?\]|\[data-state=["']?on["']?\])\)/.test(x) && !/(?:\.on|\[aria-pressed=["']?true["']?\]|\[data-state=["']?on["']?\])(?![\w-])/.test(x.replace(/:not\([^)]*\)/g, '')))) hit('toggle-hover', i)
     } else if (kind === 'tsx') {
       // Inside an open <label …> (up to its </label>), a <Select is a dropdown the whole row opens.
-      if (/<label[\s>]/.test(l) && !/<\/label>/.test(l.slice(l.search(/<label[\s>]/)))) labelOpen = true
-      if (labelOpen && /<Select[\s>/]/.test(l)) hit('select-in-label', i)
-      if (/<\/label>/.test(l)) labelOpen = /<label[\s>]/.test(l.slice(l.lastIndexOf('</label>')))
+      let selectInLabel = false
+      for (const m of l.matchAll(/<label(?=[\s>]|$)|<\/label>|<Select(?=[\s>/]|$)/g)) {
+        if (m[0].startsWith('</')) labelOpen = false
+        else if (m[0].startsWith('<label')) labelOpen = true
+        else if (labelOpen) selectInLabel = true
+      }
+      if (selectInLabel) hit('select-in-label', i)
       if (HEX.test(l.replace(/href=["'][^"']*["']|#\/[\w/-]+|url\(#[^)]*\)/g, '')) || CSS_FN_COLOR.test(l)) hit('color-raw', i)
       if (/style=\{\{/.test(l) && INLINE_STYLE.test(l.slice(l.indexOf('style={{')))) hit('inline-style', i)
       if (/<svg[\s>]/.test(l)) hit('svg-inline', i)

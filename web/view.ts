@@ -52,7 +52,7 @@ export const botAway = (t: ViewTask & { bot?: unknown }, view: View, botsOn: boo
 
 /**
  * The nightly care task (`quiet`, server retro.ts) is not listed in Needs you or Working while it has nothing for the
- * person: its report and its run stay in its chat, Scheduled and Settings › Care. An open card, an error, a usage
+ * person: its report and its run stay in its chat, Scheduled and Settings › Maintenance. An open card, an error, a usage
  * limit or a stop shows like any task's. The web lists it again while a search runs.
  */
 export const quietAway = (t: ViewTask & { quiet?: boolean }, view: View) =>

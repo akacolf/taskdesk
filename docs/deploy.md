@@ -72,10 +72,10 @@ App by default; for production, register your own app first and set it in Settin
 ([github-app.md](github-app.md)).
 
 A code is good for one device for 30 minutes. Every SSH login shows a fresh one until your first device is connected, and
-`sudo taskdesk-join` makes one any time. Your next devices: Settings › Places › Taskdesk network in the app (C a computer, P a
+`sudo taskdesk-join` makes one any time. Your next devices: Settings › Environments › Taskdesk network in the app (C a computer, P a
 phone). Someone else connects as their own person:
 `sudo /srv/taskdesk/app/scripts/add-person.sh <id> --login <id>@taskdesk.invalid`, then `sudo taskdesk-join <id>`
-([SETUP.md](../SETUP.md), "Several people"). An admin can also do this in the app: Settings › People (name, and on a
+([SETUP.md](../SETUP.md), "Several people"). An admin can also do this in the app: Settings › Team (name, and on a
 Tailscale server their login) shows the invite link at the end.
 
 Watching the install: the same SSH, `tail -f /var/log/taskdesk-bootstrap.log`.
@@ -295,7 +295,7 @@ Afterwards:
 - **Updates come by themselves.** A timer checks every 5 minutes and installs the newest version of your channel
   (stable: releases, beta: tested builds a few days before a release, edge: every merge). A new version that restarts the service is bundled: while tasks work, at most one
   restart every 45 minutes (also for a deploy run by hand; Update now goes at once); working tasks resume after the restart. An admin changes it in the app, no root shell:
-  Settings › Care › Server updates (Update now, ⇧U; the channel; pause). Agents can do the same through
+  Settings › Maintenance › Server updates (Update now, ⇧U; the channel; pause). Agents can do the same through
   `POST /api/server-update`. By hand: `sudo /opt/taskdesk-deploy/scripts/update-server.sh`.
 - **Check:** `sudo /srv/taskdesk/app/scripts/doctor-server.sh`.
 - **Backups, memory limits, quiet reboots:** [SETUP.md](../SETUP.md), "Optional server scripts".

@@ -9,6 +9,7 @@ import { Button, Dialog, Select, Skeleton, Switch } from './ui.tsx';
 import { I } from './icons.tsx';
 import { Input } from './components/ui/input.tsx';
 import { Label } from './components/ui/label.tsx';
+import { DataFlow } from './DataFlow.tsx';
 import { TourChoice, TourMore } from './TourChoice.tsx';
 import { WizardScreen, footKey, type Foot } from './SetupShell.tsx';
 import { serverText, useT, useTN } from './i18n.ts';
@@ -142,6 +143,15 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
     if (!needsSetup || model?.active || !app?.serverSetupStart) return;
     void app.serverSetupStart().then(setModel).catch((e: unknown) => setStartErr(String((e as Error)?.message || e)));
   }, [needsSetup, model?.active, app]);
+  // Once the new server reports its first step, the install has started: on to its progress by itself, no "I created
+  // the server" click needed (the button stays for a server that cannot report yet).
+  const reported = !!model?.view && model.view.phase !== 'waiting';
+  const autoOn = useRef(false);
+  useEffect(() => {
+    if (!needsSetup || at === 'host-other' || !reported || autoOn.current) return;
+    autoOn.current = true;
+    go(at === 'manual' ? { useKey: false } : undefined);
+  }, [needsSetup, at, reported, go]);
 
   // S3: once the desktop app read the account with the key (its plan step), on to S4.
   useEffect(() => {
@@ -320,6 +330,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
               <li>{tr('Taskdesk creates the server and sets it up. You only watch.')}</li>
             </ol>
           </div>
+          <DataFlow />
           <TourMore summary={tr('I already have a server')} open={ownOpen} onOpenChange={setOwnOpen} className="wz-own">
             <div className="tour-uses stack">
               {own.map((o, i) => (
@@ -568,7 +579,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
     if (p) {
       steps.push(
         <>
-          {p.url ? tr('Open {company} and start a new server.', { company: companyName }) : tr('Start a new server at {company}.', { company: companyName })}{' '}
+          {p.url ? tr('Open {company}, sign up or sign in, and start a new server.', { company: companyName }) : tr('Start a new server at {company}.', { company: companyName })}{' '}
           {p.url && (
             <Button variant="ghost" size="sm" className="wz-inline" onClick={openCompany} tip={tr('Copy the setup text and open {company} (O)', { company: companyName })}>
               {tr('Open {company}', { company: companyName })}
@@ -617,6 +628,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
           <TourMore summary={tr('Show the setup text')} open={showText} onOpenChange={setShowText}>
             <pre className="ti-log wz-code">{p.userData}</pre>
           </TourMore>
+          <p className="tour-note">{tr('This screen moves on by itself once your server starts the install.')}</p>
           {viaKey && (
             <p className="tour-note">
               {tr('Bought a VPS there already?')}{' '}
@@ -667,6 +679,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
             <Skeleton shape="block" />
           )}
           <p className="tour-note">{tr('Your server needs Ubuntu 24.04, 4 CPUs and 8 GB memory, and should be used only for Taskdesk. The command works once, for this setup.')}</p>
+          <p className="tour-note">{tr('This screen moves on by itself once your server starts the install.')}</p>
         </>
       ),
       keys: (e) => (plain(e) && !isTyping(e) && e.key.toLowerCase() === 'c' ? (e.preventDefault(), copyLine(), true) : false),
@@ -846,7 +859,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
             />
           </div>
           {joinErr && <p className="tm-note err">{joinErr}</p>}
-          <p className="tour-note">{tn('Where to find it: on a computer that already uses this server, open Settings › Devices › Taskdesk network › Add a computer. Or ask the person who set it up. On the server itself, {cmd} makes a new one.', { cmd: <code>sudo taskdesk-join</code> })}</p>
+          <p className="tour-note">{tn('Where to find it: on a computer that already uses this server, open Settings › Environments › Taskdesk network › Add a computer. Or ask the person who set it up. On the server itself, {cmd} makes a new one.', { cmd: <code>sudo taskdesk-join</code> })}</p>
         </form>
       ),
     };

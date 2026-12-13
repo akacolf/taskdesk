@@ -208,7 +208,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         guard !model.busy else { return }
         guard let page = PwShared.page(), let blob = PwShared.keyBlob(),
               let v = page.vaults.first(where: { $0.slug == slug }), let it = v.items.first(where: { $0.id == id }) else {
-            model.error = tr("This login is not on this phone yet. Open Taskdesk › Settings › Protected › Passwords once.")
+            model.error = tr("This login is not on this phone yet. Open Taskdesk › Settings › Passwords and keys › Your vaults once.")
             return
         }
         model.busy = true
@@ -312,11 +312,11 @@ struct PickView: View {
         List {
             if let e = model.error { Section { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.red) } }
             if mode == .configure {
-                Section { Text(tr("Taskdesk fills your passwords and verification codes. Open Taskdesk › Settings › Protected › Passwords once with Face ID so iOS knows your logins.")) }
+                Section { Text(tr("Taskdesk fills your passwords and verification codes. Open Taskdesk › Settings › Passwords and keys › Your vaults once with Face ID so iOS knows your logins.")) }
             } else if page == nil {
-                Section { Text(tr("Open Taskdesk › Settings › Protected › Passwords once, then try again.")).foregroundStyle(.secondary) }
+                Section { Text(tr("Open Taskdesk › Settings › Passwords and keys › Your vaults once, then try again.")).foregroundStyle(.secondary) }
             } else if rows.isEmpty {
-                Section { Text(mode == .code ? tr("No login in your vaults has a one-time code yet. Add one in Taskdesk › Settings › Protected › Passwords.") : tr("No logins on this phone yet. Open Taskdesk › Settings › Protected › Passwords once.")).foregroundStyle(.secondary) }
+                Section { Text(mode == .code ? tr("No login in your vaults has a one-time code yet. Add one in Taskdesk › Settings › Passwords and keys › Your vaults.") : tr("No logins on this phone yet. Open Taskdesk › Settings › Passwords and keys › Your vaults once.")).foregroundStyle(.secondary) }
             } else {
                 let fit = rows.filter { r in sites.contains { PwShared.fits(r.item.hosts, $0) } }
                 if !fit.isEmpty, query.isEmpty {
@@ -326,7 +326,7 @@ struct PickView: View {
                 Section {
                     ForEach(all.sorted(by: inOrder)) { row($0) }
                 } header: { Text(query.isEmpty ? tr("All logins") : tr("Found")) } footer: {
-                    if rows.contains(where: { $0.user == nil }) { Text(tr("Open Taskdesk › Settings › Protected › Passwords once with Face ID to show every username here.")) }
+                    if rows.contains(where: { $0.user == nil }) { Text(tr("Open Taskdesk › Settings › Passwords and keys › Your vaults once with Face ID to show every username here.")) }
                 }
             }
         }
@@ -419,7 +419,7 @@ struct SaveView: View {
                     }
                     if let error { Section { Text(error).foregroundStyle(.red) } }
                 } else {
-                    Section { Text(tr("Open Taskdesk › Settings › Protected › Passwords once, then save again.")).foregroundStyle(.secondary) }
+                    Section { Text(tr("Open Taskdesk › Settings › Passwords and keys › Your vaults once, then save again.")).foregroundStyle(.secondary) }
                 }
             }
             .navigationTitle(tr("Save to Taskdesk"))
@@ -473,7 +473,7 @@ struct RegisterView: View {
                     } footer: { Text(tr("The passkey is made and sealed on this phone to the vault's key. Signing in with it asks for Face ID each time. Agents never use it.")) }
                     if let error { Section { Text(error).foregroundStyle(.red) } }
                 } else {
-                    Section { Text(tr("Open Taskdesk › Settings › Protected › Passwords once with Face ID, then try again.")).foregroundStyle(.secondary) }
+                    Section { Text(tr("Open Taskdesk › Settings › Passwords and keys › Your vaults once with Face ID, then try again.")).foregroundStyle(.secondary) }
                 }
             }
             .navigationTitle(tr("Save passkey"))

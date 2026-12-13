@@ -1,4 +1,4 @@
-// Settings › Usage (⇧U): where the Claude capacity went, from the service's usage ledger (GET /api/usage).
+// Settings › Usage and costs (⇧U): where the Claude capacity went, from the service's usage ledger (GET /api/usage).
 // Shares per person (admins only), per kind (task turns, workflow runs, subagents, orchestrator, …), per category
 // (coding, ops, …: a small model on OpenRouter sorts each task) and per model, the reasons the limits fill fast, and
 // the tasks that cost most. Cost is the list price of the tokens (a price list the service fetches every 12 hours,
@@ -273,7 +273,7 @@ export function UsagePage({ onOpenTask }: { onOpenTask?: (id: string) => void })
   }, [month, thisMonth]);
   return (
     <>
-      <SetTitle title={tr("Usage")}>
+      <SetTitle title={tr("Usage and costs")}>
         <Segmented
           as="span"
           label={tr("Period")}
@@ -347,11 +347,11 @@ export function UsagePage({ onOpenTask }: { onOpenTask?: (id: string) => void })
           )}
           {s.fees.length > 0 && <Subscriptions s={s} onChange={() => setReload((n) => n + 1)} />}
           {s.paid.length > 0 && (
-            <SetGroup title={tr("Paid per use")} tip={`${tr("What the calls paid per use cost, per model.")} ${priceNote(s)}`}>
+            <SetGroup title={tr("Pay-per-use costs")} tip={`${tr("What the calls paid per use cost, per model.")} ${priceNote(s)}`}>
               <Bars rows={s.paid} />
             </SetGroup>
           )}
-          <SetGroup title={tr("Top tasks")}>
+          <SetGroup title={tr("Most expensive tasks")}>
             {s.top.map((t) => (
               <div key={t.id} className={`mrow utop ${onOpenTask && !t.id.includes(":") ? "link" : ""}`} onClick={() => onOpenTask && !t.id.includes(":") && onOpenTask(t.id)}>
                 <div className="mrow-main">

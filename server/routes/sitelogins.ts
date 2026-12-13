@@ -96,16 +96,16 @@ export function register(router: Router) {
       return json(res, 200, { asked, mac: asked.length > 0 });
     }
     // The rest is the person's own setup and decisions. Their agents may only ask the computer or the phone again.
-    if ((ctx.actor.kind === 'agent' || ctx.via) && what !== 'ask-mac' && what !== 'ask-phone') return json(res, 403, { error: 'Only the person changes their website-login setup (Settings › Passwords).' });
+    if ((ctx.actor.kind === 'agent' || ctx.via) && what !== 'ask-mac' && what !== 'ask-phone') return json(res, 403, { error: 'Only the person changes their website-login setup (Settings › Passwords and keys).' });
     // Not from this server itself: there every local user (any person's agents) would count as the node's owner.
     if (isMultiplayer() && fromThisMachine(req)) return json(res, 403, { error: 'The setup runs on your Mac, not on the server.' });
     try {
       const body = await readBody(req, 4 * 1024 * 1024);
       if (what === 'vault') {
         // The person's own setup (the browser, the Mac's script), never an agent through the `api` tool.
-        if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only the person sets up a vault (Settings › Passwords, or the setup on their Mac).' });
+        if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only the person sets up a vault (Settings › Passwords and keys, or the setup on their Mac).' });
         let index = Array.isArray(body.index) ? body.index : undefined;
-        // Settings › Passwords sends a Bitwarden or KeePassXC credential as its fields; it becomes the manager's token here.
+        // Settings › Passwords and keys sends a Bitwarden or KeePassXC credential as its fields; it becomes the manager's token here.
         if (body.tier === 'free' && isManagerId(body.manager) && body.manager !== 'onepassword' && body.manager !== 'taskdesk' && body.fields && typeof body.fields === 'object') {
           const f = Object.fromEntries(Object.entries(body.fields as Record<string, unknown>).filter(([, v]) => typeof v === 'string' && v.trim()).map(([k, v]) => [k, String(v).trim()]));
           body.token = encodeToken(body.manager, f);

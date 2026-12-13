@@ -41,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -55,11 +54,11 @@ import dev.taskdesk.mobile.tr
 private enum class Cam { Asking, Granted, Denied, None }
 
 /**
- * "Yes, I have a code" on the welcome screen (setup/WelcomeScreen.kt): any Taskdesk code works here, a server's setup
+ * Add server (Settings › Updates and system, the list's switcher; the first pairing is the setup wizard's J1, setup/ServerWizard.kt): any Taskdesk code works here, a server's setup
  * code or a computer's join code (the phone joins and asks for its own token, Store.join), a phone code from Settings ›
  * Places › Taskdesk network (a ⇧I code of a Tailscale server still pairs until that code goes, TAS-298). This screen asks for the camera and scans right
  * away; typing the details (or pasting the link) is the fallback below, opened by itself when the camera is denied or
- * missing. The phone's own camera app still opens such a link here too. `adding`: "Add server" (Settings › Server,
+ * missing. The phone's own camera app still opens such a link here too. `adding`: "Add server" (Settings › Updates and system,
  * the list's switcher): a pairing adds the server and switches to it.
  */
 @Composable
@@ -107,7 +106,7 @@ fun PairScreen(onPair: (String) -> Boolean, onBack: (() -> Unit)? = null, joinin
         }
         Text(if (adding) tr("Add server") else tr("Connect to Taskdesk"), style = MaterialTheme.typography.headlineSmall, color = p.ink)
         Text(
-            tr("Scan any Taskdesk code: your server's setup code, a computer code or a phone code from Settings › Places › Taskdesk network."),
+            tr("Scan any Taskdesk code: your server's setup code, a computer code or a phone code from Settings › Environments › Taskdesk network."),
             color = p.inkMuted,
         )
         if (joinError != null) Text(joinError, color = MaterialTheme.colorScheme.error)
@@ -126,7 +125,7 @@ fun PairScreen(onPair: (String) -> Boolean, onBack: (() -> Unit)? = null, joinin
                         if (joining) return@QrScanner
                         if (onPair(code)) {
                             notPairing = false
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            dev.taskdesk.mobile.Haptics.longPress(haptic)
                         } else {
                             notPairing = true
                         }

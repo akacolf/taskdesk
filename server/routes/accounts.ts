@@ -16,7 +16,7 @@ import {
   accountOf,
   accountLoginCommand,
   addAccountCancel,
-  addAccountCode,
+  addAccountCodeAny,
   addAccountStatus,
   checkAccountAgain,
   setAccountCap,
@@ -101,7 +101,7 @@ async function multiplayer(ctx: Ctx, req: http.IncomingMessage, res: http.Server
     if (parts[2] === 'order' && parts.length === 3) return json(res, 200, { ok: true, order: setAccountOrder(ctx, body.order) });
     if (parts[2] === 'add' && parts.length === 3) return json(res, 200, await startAddAccount(ctx, body));
     if (parts[2] === 'add' && parts[3] && parts.length === 4) return json(res, 200, addAccountStatus(ctx, parts[3]));
-    if (parts[2] === 'add' && parts[3] && parts[4] === 'code') return json(res, 200, addAccountCode(ctx, parts[3], String(body.code ?? '')));
+    if (parts[2] === 'add' && parts[3] && parts[4] === 'code') return json(res, 200, await addAccountCodeAny(ctx, parts[3], String(body.code ?? '')));
     if (parts[2] === 'add' && parts[3] && parts[4] === 'cancel') return json(res, 200, addAccountCancel(ctx, parts[3]) ?? { ok: true });
     if (parts[2] && parts[3] === 'sharing') return json(res, 200, { ok: true, sharedWith: setAccountSharing(ctx, parts[2], body) });
     if (parts[2] && parts[3] === 'env-removed') {

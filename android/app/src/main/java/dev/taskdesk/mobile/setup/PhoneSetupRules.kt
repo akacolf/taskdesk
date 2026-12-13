@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 
-/** The pure rules of the phone's server setup (PhoneSetupEngine, CreateServerScreen), tested in PhoneSetupTest. */
+/** The pure rules of the phone's server setup (PhoneSetupEngine, ServerWizard), tested in PhoneSetupTest. */
 object PhoneSetupRules {
     /** The web view's network calls go out only to https addresses with a host (electron/phonesetup.cjs asks the same). */
     fun httpsOnly(url: String): Boolean {

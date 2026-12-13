@@ -19,7 +19,7 @@ Incoming webhooks are **off by default**: no tokens exist until you create one i
 
 ## Call a webhook
 
-Start a new task with JSON (`text` is required; `title`, `cwd`, and `source` are optional):
+Start a new task with JSON (`text` is required; `title`, `cwd`, and `source` are optional; `cwd` is ignored when the webhook has a default folder):
 
 ```bash
 curl -X POST 'https://your-host.example/webhook/tdwh_...' \

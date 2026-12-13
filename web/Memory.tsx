@@ -197,7 +197,7 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
           </Button>
         </SetRow>
         {issues.length > 0 && (
-          <SetRow label={tr("To tidy")} tip={tr("The nightly run merges duplicates, removes what is stale and keeps the index small")}>
+          <SetRow label={tr("Notes to clean up")} tip={tr("The nightly run merges duplicates, removes what is stale and keeps the index small")}>
             <span className="muted">{issues.join(" · ")}</span>
           </SetRow>
         )}

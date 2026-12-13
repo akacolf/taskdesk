@@ -53,7 +53,7 @@ final class UsageReportTests: XCTestCase {
         let s = summary()
         XCTAssertEqual(UsageReport.paidNote(s), "actually paid · some plans unknown")
         let notes = UsageReport.subscriptionNotes(s)
-        XCTAssertTrue(notes.contains("Pick it in Settings › Usage on the web"))
+        XCTAssertTrue(notes.contains("Pick it in Settings › Usage and costs on the web"))
         XCTAssertFalse(notes.contains("one.google.com"), "a vendor no row uses is not named")
         XCTAssertFalse(notes.contains("a month in total"))
     }

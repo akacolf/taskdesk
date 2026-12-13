@@ -16,9 +16,11 @@ data class Dock(
     val proposal: ChatEvent? = null,
     /** The open done card, only when nothing else is open. */
     val done: ChatEvent? = null,
+    /** The decision stack whose cards wait (Stack.kt), only when no question is open. */
+    val stack: ChatEvent? = null,
 ) {
     /** The one card the dock draws. */
-    val card: ChatEvent? get() = ask ?: proposal ?: done
+    val card: ChatEvent? get() = ask ?: stack ?: proposal ?: done
 }
 
 object Cards {
@@ -68,6 +70,7 @@ object Cards {
         val byVoice = voiceAnswered(events)
         val open = events.filter { askIsOpen(it) && it.id !in byVoice }
         open.lastOrNull { it.proposal == null }?.let { return Dock(ask = it) }
+        Stacks.openStack(events)?.let { return Dock(stack = it) }
         open.lastOrNull { it.proposal != null && proposalShown(it.proposal, me) }?.let { return Dock(proposal = it) }
         return Dock(done = openDoneOf(events))
     }

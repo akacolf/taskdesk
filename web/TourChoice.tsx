@@ -13,6 +13,8 @@ export function TourChoice({ on, k, title, children, onPick, className = '', ico
     // design-lint: allow the tour's one choice card (a radio with a title and a text), shared by every tour choice
     <button type="button" role={multi ? "checkbox" : "radio"} aria-checked={on} aria-disabled={disabled || undefined} className={`tour-use ${on ? 'on' : ''} ${disabled ? 'off' : ''} ${className}`} onClick={onPick} title={k ? `${title} (${k})` : title} aria-keyshortcuts={ariaKeys(k)}>
       {icon && <span className="tour-use-icon">{icon}</span>}
+      {/* A checkbox card shows its box, so it is plain that several may be picked (not one of them). */}
+      {multi && <span className="tour-box" aria-hidden="true">{on && <I.check />}</span>}
       {k && <Kbd hint>{k}</Kbd>}
       <b>
         {title}

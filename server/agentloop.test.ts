@@ -7,7 +7,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { chatUrl, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, type LoopUsage, type Msg } from './agentloop.ts';
-import { loopEndpoint, loopFunctionName, loopInstructions, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
+import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
 import { loopGuard, matches, preToolHooks } from './loophooks.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loop-'));
@@ -359,6 +359,17 @@ test('Ollama: the window it runs the model with, not the trained length', () => 
   assert.equal(ollamaWindow({ model_info: { 'llama.context_length': 131072 }, parameters: 'stop "<|eot|>"\nnum_ctx                        32768' }), 32768);
   assert.equal(ollamaWindow({ model_info: { 'qwen.context_length': 4096 }, parameters: 'num_ctx 32768' }), 4096);
   assert.equal(ollamaWindow({}), OLLAMA_DEFAULT_WINDOW);
+});
+
+test('the loop prompt names today where the person is, not the UTC date', () => {
+  const evening = Date.parse('2026-12-13T04:14:00Z'); // 20:14 on 12 Dec in Los Angeles
+  assert.match(loopIntro('/w', 'Alex', 'America/Los_Angeles', evening), /Today is 2026-12-12\.\n$/);
+  const morning = Date.parse('2026-12-12T13:00:00Z'); // 03:00 on 13 Dec in Kiribati (UTC+14)
+  assert.match(loopIntro('/w', 'Alex', 'Pacific/Kiritimati', morning), /Today is 2026-12-13\./);
+  // No zone of the person: this computer's own date, as in Claude Code's prompt.
+  const d = new Date(evening);
+  const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  assert.match(loopIntro('/w', 'Alex', null, evening), new RegExp(`Today is ${local}\\.`));
 });
 
 test('instructions: the person\'s CLAUDE.md with imports, then the project\'s CLAUDE.md and AGENTS.md, capped', () => {

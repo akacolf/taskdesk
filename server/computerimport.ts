@@ -20,7 +20,7 @@
 //   claudeMd    ~/.claude/CLAUDE.md: merged, never replaced (kit `mergeClaudeMd`); the file before is kept.
 //   git         git's user.name and user.email, only where the server has none.
 //   passwords   a password manager's export file found in Downloads, Desktop or Documents, into a vault the person
-//               picks (the same import as Settings › Passwords). Mac and Linux (as there). On a Mac these three folders
+//               picks (the same import as Settings › Passwords and keys). Mac and Linux (as there). On a Mac these three folders
 //               are protected: a look into each makes macOS ask ("Taskdesk would like to access files in your Downloads
 //               folder"), so the scan leaves them out until the person presses "Look for an export file", whose line
 //               says first which prompts come and what to click (PW_SH). A folder macOS did not allow is told apart from
@@ -335,7 +335,7 @@ export type HereState = {
   model: { ready: boolean; which: string[] };
   /** The person's GitHub login on this server (the setup check). */
   github: string | null;
-  /** The person's Taskdesk vaults here (Settings › Passwords), when passwords are on. */
+  /** The person's Taskdesk vaults here (Settings › Passwords and keys), when passwords are on. */
   vaults: { slug: string; name: string }[] | null;
   /** Memory is on (Taskdesk's store) for this person. */
   memory: boolean;

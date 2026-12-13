@@ -30,8 +30,11 @@ final class PhoneSetupEngine: NSObject, ObservableObject, WKScriptMessageHandler
     @Published private(set) var failure: String?
     /// A setup is kept (Keychain `setup`): the welcome screen offers to watch it.
     @Published private(set) var hasSetup: Bool
-    /// Counts up each time the flow says the person left it (Back on the provider list, Cancel): the screen closes.
+    /// Counts up each time the flow says the person left it (Back on the provider list, Cancel).
     @Published private(set) var left = 0
+    /// The texts of a server Taskdesk does not rent (the wizard's S6–S9, `setupStart`): each hosting company's steps and
+    /// setup text, the one command and the coding agent's prompt, for the setup token being watched.
+    @Published private(set) var texts: SetupTexts?
 
     struct JoinOffer: Identifiable, Equatable {
         var code: String
@@ -45,6 +48,9 @@ final class PhoneSetupEngine: NSObject, ObservableObject, WKScriptMessageHandler
     private var ready = false
     /// `start` was sent to this page.
     private var started = false
+    /// Asked for before the page was ready: the create flow at this provider's key step, the setup watch (`setupStart`).
+    private var pendingProvider: String?
+    private var pendingSetup = false
     /// The page's last `state`: a create under way, a setup watched.
     private var creating = false
     private var watching = false
@@ -67,6 +73,31 @@ final class PhoneSetupEngine: NSObject, ObservableObject, WKScriptMessageHandler
         if !started || (!creating && !watching) { sendStart() }
     }
 
+    /// The create flow straight at a provider's key step (the wizard's S3; `start` with `raw.provider`). A Create under
+    /// way keeps its state.
+    func open(provider: String) {
+        failure = nil
+        guard web != nil, ready else {
+            pendingProvider = provider
+            if web == nil { load() }
+            return
+        }
+        if creating { return }
+        sendStart(raw: ["provider": provider])
+    }
+
+    /// The wizard's S6–S9: one setup token watched from now on (the kept one, if any), and its texts (`texts`).
+    func startSetup() {
+        failure = nil
+        guard web != nil, ready else {
+            pendingSetup = true
+            if web == nil { load() }
+            return
+        }
+        if !started { sendStart() }
+        send(["type": "setupStart"])
+    }
+
     /// One action of the screen (createflow.cjs `act`). `token`: only with `token`, the pasted provider token.
     func act(_ action: String, _ params: [String: String] = [:], token: String? = nil) {
         failure = nil
@@ -80,6 +111,7 @@ final class PhoneSetupEngine: NSObject, ObservableObject, WKScriptMessageHandler
         send(["type": "forget", "joined": joined])
         watch = nil
         ended = nil
+        texts = nil
     }
 
     /// The end screen's Back: the next open starts a fresh list.
@@ -135,7 +167,7 @@ final class PhoneSetupEngine: NSObject, ObservableObject, WKScriptMessageHandler
         if wasStarted { load() }
     }
 
-    private func sendStart() {
+    private func sendStart(raw: [String: Any] = [:]) {
         started = true
         ended = nil
         let saved: [String: Any] = [
@@ -144,7 +176,7 @@ final class PhoneSetupEngine: NSObject, ObservableObject, WKScriptMessageHandler
             "created": PhoneSetupRecords.read("created") ?? [Any](),
         ]
         // `channel`: the app follows no update channel of its own; the server installs the default (stable).
-        send(["type": "start", "saved": saved, "tz": TimeZone.current.identifier, "channel": "", "raw": [String: Any]()])
+        send(["type": "start", "saved": saved, "tz": TimeZone.current.identifier, "channel": "", "raw": raw])
     }
 
     /// A message to the page as JSON text (an argument, so nothing needs escaping).
@@ -159,7 +191,14 @@ final class PhoneSetupEngine: NSObject, ObservableObject, WKScriptMessageHandler
         switch type {
         case "ready":
             ready = true
-            sendStart()
+            let provider = pendingProvider
+            pendingProvider = nil
+            let raw: [String: Any] = provider.map { ["provider": $0] } ?? [:]
+            sendStart(raw: raw)
+            if pendingSetup {
+                pendingSetup = false
+                send(["type": "setupStart"])
+            }
         case "request":
             perform(o)
         case "model":
@@ -171,6 +210,11 @@ final class PhoneSetupEngine: NSObject, ObservableObject, WKScriptMessageHandler
             if let raw = o["view"] as? [String: Any] {
                 let next = WatchState(raw)
                 if watch != next { watch = next }
+            }
+        case "texts":
+            if let raw = o["texts"] as? [String: Any] {
+                let next = SetupTexts(raw)
+                if texts != next { texts = next }
             }
         case "join":
             let code = o["code"] as? String ?? ""
@@ -377,6 +421,38 @@ struct CreateModel: Equatable {
         price = looseString(o["price"])
         vps = list("vps").map { Vps(id: looseString($0["id"]), hostname: looseString($0["hostname"]), plan: looseString($0["plan"]), spec: looseString($0["spec"]), ip: looseString($0["ip"]), specKey: looseString($0["specKey"]), specVars: looseVars($0["specVars"])) }
         vpsId = looseString(o["vpsId"])
+    }
+}
+
+/// phonesetup.cjs `texts`: the setup wizard's texts for a server Taskdesk does not rent (S6–S9). English; the app
+/// translates the steps.
+struct SetupTexts: Equatable {
+    struct Provider: Equatable, Identifiable {
+        var id, name, place, url, kind, field, plan, fw: String
+        /// Listed after the main ones (the desktop's "more").
+        var more: Bool
+        /// The company's 3 or 4 short steps (English, filled in).
+        var steps: [String]
+        /// What to paste: the cloud-config, the script or the script's one line.
+        var userData: String
+        var prompt: String
+    }
+
+    var providers: [Provider]
+    /// The one command for a server the person has (S8).
+    var line: String
+    /// The prompt for a coding agent (S9).
+    var prompt: String
+
+    init(_ o: [String: Any]) {
+        providers = ((o["providers"] as? [[String: Any]]) ?? []).map {
+            Provider(id: looseString($0["id"]), name: looseString($0["name"]), place: looseString($0["where"]), url: looseString($0["url"]),
+                     kind: looseString($0["kind"]), field: looseString($0["field"]), plan: looseString($0["plan"]), fw: looseString($0["fw"]),
+                     more: $0["more"] as? Bool ?? false, steps: (($0["steps"] as? [Any]) ?? []).map { looseString($0) },
+                     userData: looseString($0["userData"]), prompt: looseString($0["prompt"]))
+        }
+        line = looseString(o["line"])
+        prompt = looseString(o["prompt"])
     }
 }
 

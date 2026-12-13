@@ -137,7 +137,7 @@ td -d '{"step":"model","action":"done"}'      # only when a model is ready (GET 
 td -d '{"step":"computer","action":"done","value":"on"}'   # Mac only: computer use on, the recommended answer ("off" also skips "access")
 td -d '{"step":"access","action":"done"}'     # Mac only: after the two macOS permissions for Cua Driver
 td -d '{"step":"github","action":"done"}'     # server only: after the person signed in to GitHub, else 409
-td -d '{"step":"intro","action":"done"}'      # server only: the three short cards (tasks, cards and Needs you, the phone)
+td -d '{"step":"intro","action":"done"}'      # the launch screen before the setup chat
 td -d '{"action":"finish","then":"agent"}'    # ends the tour; with a ready model it starts the setup task
 ```
 
@@ -146,10 +146,9 @@ posts `{"step":"install",…}` gets `200` with the tour unchanged and a `note` s
 lists it reads without it.
 
 The tour is the AI setup only. On a computer: model, GitHub (skippable), and on a Mac computer use. On a server (after the
-desktop app connected to it): model, GitHub (skippable), computer use on the person's Mac, and `intro`, three short cards.
+desktop app connected to it): model, GitHub (skippable), computer use on the person's Mac, and `intro`, the launch screen. Before them the app shows a keyboard practice (no step here: only the person can do it).
 The name, how the person uses Taskdesk, connectors and the phone are the setup agent's, after the tour. The older steps
-(`hello`, `use`) still take a do or skip from older apps, but no new tour shows them. There is no shortcut practice
-any more.
+(`hello`, `use`) still take a do or skip from older apps, but no new tour shows them.
 
 Skip any step with `"action":"skip"` (model then stays on the setup checklist as Later; computer is the tour's "Not now": computer use off, no permissions asked), for example:
 

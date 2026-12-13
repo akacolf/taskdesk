@@ -188,6 +188,11 @@ export const DE_SERVER: Record<string, string> = {
   '{text} Switch the account or provider (⇧A) to go on.': '{text} Wechsle Konto oder Anbieter (⇧A), um weiterzumachen.',
   '{why} Trying again in {s} s ({tries}/{max}).': '{why} Neuer Versuch in {s} s ({tries}/{max}).',
   'The folder {dir} does not exist any more, so the agent cannot start there. Start a new task in another folder, or make the folder again and reply.': 'Den Ordner {dir} gibt es nicht mehr, deshalb kann der Agent dort nicht starten. Starte eine neue Aufgabe in einem anderen Ordner, oder leg den Ordner wieder an und antworte.',
+  // A model Claude Code cannot run (server/providers.ts cannotRunText, #1600)
+  'Claude Code cannot run the model {model} on Claude: it runs Claude models only. Pick a Claude model, or the same model on {provider}: ⌘⇧M (⌘K → Model…).': 'Claude Code kann das Modell {model} nicht mit Claude ausführen: Claude führt nur Claude-Modelle aus. Wähle ein Claude-Modell oder dasselbe Modell bei {provider}: ⌘⇧M (⌘K → Modell…).',
+  'Claude Code cannot run the model {model} on Claude: it runs Claude models only. Pick a Claude model: ⌘⇧M (⌘K → Model…). A local model needs Ollama or LM Studio first (⇧A).': 'Claude Code kann das Modell {model} nicht mit Claude ausführen: Claude führt nur Claude-Modelle aus. Wähle ein Claude-Modell: ⌘⇧M (⌘K → Modell…). Für ein lokales Modell richte zuerst Ollama oder LM Studio ein (⇧A).',
+  'Claude Code cannot run the model {model}: {provider} does not have it. Download it (ollama pull {model}) or pick another model: ⌘⇧M (⌘K → Model…).': 'Claude Code kann das Modell {model} nicht ausführen: {provider} hat es nicht. Lade es herunter (ollama pull {model}) oder wähle ein anderes Modell: ⌘⇧M (⌘K → Modell…).',
+  'Claude Code cannot run the model {model}: {provider} does not know it. Pick another model: ⌘⇧M (⌘K → Model…).': 'Claude Code kann das Modell {model} nicht ausführen: {provider} kennt es nicht. Wähle ein anderes Modell: ⌘⇧M (⌘K → Modell…).',
   'The {engine} session of this task is gone; Taskdesk starts a new one with the conversation so far.': 'Die {engine}-Sitzung dieser Aufgabe ist weg; Taskdesk startet eine neue mit der bisherigen Unterhaltung.',
   'Rewound the Codex conversation.': 'Codex-Unterhaltung zurückgespult.',
   'Taskdesk restarted before this voice message reached the agent. Send it again.': 'Taskdesk wurde neu gestartet, bevor diese Sprachnachricht beim Agenten ankam. Schick sie noch einmal.',
@@ -230,7 +235,7 @@ export const DE_SERVER: Record<string, string> = {
 
   // Default task titles the server gives (shown only while the title is still exactly that)
   'Set up Taskdesk': 'Taskdesk einrichten',
-  'Nightly care': 'Nächtliche Pflege',
+  "Nightly check-up": "Nächtlicher Check",
   'Nightly retro': 'Nächtliche Retro',
   'Claude account re-login': 'Claude-Konto neu anmelden',
   'Voice message': 'Sprachnachricht',
@@ -258,6 +263,7 @@ export const DE_SERVER: Record<string, string> = {
   'Key missing: {key}': 'Schlüssel fehlt: {key}',
   'Key does not work ({error})': 'Schlüssel funktioniert nicht ({error})',
   'Running · {models}': 'Läuft · {models}',
+  'Running, but no model yet: add one in {name}': 'Läuft, aber noch ohne Modell: füge eins in {name} hinzu',
   'Not running at {url}': 'Läuft nicht unter {url}',
   'Signed in · {models}': 'Angemeldet · {models}',
   // ACP agents (server/providers.ts acpStatus, server/acpprobe.ts)
@@ -333,6 +339,16 @@ export const DE_SERVER: Record<string, string> = {
   'Error: {text}': 'Fehler: {text}',
   '{label} waits for your passkey': '{label} wartet auf deinen Passkey',
   'Recommended: {label}': 'Empfohlen: {label}',
+  // To-do reminders (server/todos.ts noteText): whole titles, so the German keeps the dative ("in 2 Tagen"); the
+  // singular steps need their own key, the templates are plural
+  'To-do due now': 'To-do jetzt fällig',
+  'To-do due in 1 hour': 'To-do in 1 Stunde fällig',
+  'To-do due in 1 day': 'To-do in 1 Tag fällig',
+  'To-do due in 1 week': 'To-do in 1 Woche fällig',
+  'To-do due in {n} min': 'To-do in {n} Min. fällig',
+  'To-do due in {n} hours': 'To-do in {n} Stunden fällig',
+  'To-do due in {n} days': 'To-do in {n} Tagen fällig',
+  'To-do due in {n} weeks': 'To-do in {n} Wochen fällig',
   'Use your Mac?': 'Deinen Mac nutzen?',
   'Access to {connector}?': 'Zugriff auf {connector}?',
   'Write access to {connector}?': 'Schreibzugriff auf {connector}?',

@@ -30,7 +30,7 @@ import path from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { DATA_DIR } from './store.ts';
 import { readableConnectorError } from './vaulterrors.ts';
-import { setAside } from './setaside.ts';
+import { isPlainObject, setAside } from './setaside.ts';
 import { googleClient } from '../kit/lib/googleclient.mjs';
 import { microsoftClient } from '../kit/lib/msclient.mjs';
 
@@ -107,7 +107,7 @@ function savedClient(provider: ProviderId): string {
 /**
  * The phone-held kind (a Google or Microsoft account whose sign-in an older Taskdesk kept on the phone) goes after
  * this day (CLAUDE.md "Renames keep the old name working"; tested in vaultmove.test.ts): nothing adds one any more,
- * Google and Microsoft sign in on the server (Taskdesk › Connectors) with all three levels. Until then an existing
+ * Google and Microsoft sign in on the server (Settings › Connectors) with all three levels. Until then an existing
  * one still works (approve mints its access on the phone with `providers`, TASKDESK_VAULT_GOOGLE_CLIENT_ID /
  * TASKDESK_VAULT_MICROSOFT_CLIENT_ID or the saved client), and its row says "Sign in again on the server", which moves
  * it to the server's own connector at "Asks you" (`movedToServer`). Then remove: `providers`, SCOPES' phone use,
@@ -184,7 +184,7 @@ export type Account = {
   connector?: string;
   /** Writing was allowed at the sign-in on the phone. */
   write?: boolean;
-  /** Level "Never for agents" (Taskdesk › Connectors): no task gets the connector; else it is "Asks you". */
+  /** Level "Never for agents" (Settings › Connectors): no task gets the connector; else it is "Asks you". */
   off?: boolean;
 };
 export type Call = { at: number; tool: string; status: 'ok' | 'error' | 'refused'; detail?: string };
@@ -252,7 +252,15 @@ function load(): Saved {
     const v = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
     const clients = v.clients && typeof v.clients === 'object' ? v.clients : undefined;
     const asks = v.asks && typeof v.asks === 'object' ? v.asks : undefined;
-    saved = { accounts: v.accounts ?? {}, grants: Array.isArray(v.grants) ? v.grants : [], ...(clients ? { clients } : {}), ...(asks ? { asks } : {}) };
+    // Entries of the wrong kind (a hand edit, another tool) are left out: one null grant would throw on every read.
+    const grants = (Array.isArray(v.grants) ? v.grants : []).filter(isPlainObject) as unknown as Grant[];
+    for (const g of grants) if (Array.isArray(g.calls)) g.calls = g.calls.filter(isPlainObject) as unknown as Call[];
+    // fromEntries: a key from the file never sets a prototype.
+    const accounts: Record<string, Account[]> = Object.fromEntries(
+      Object.entries(isPlainObject(v.accounts) ? v.accounts : {}).flatMap(([p, list]) => (Array.isArray(list) ? [[p, list.filter(isPlainObject) as unknown as Account[]]] : [])),
+    );
+    if ((Array.isArray(v.grants) && grants.length < v.grants.length) || (v.accounts !== undefined && !isPlainObject(v.accounts))) console.error('[taskdesk] vault.json: left out entries of the wrong form');
+    saved = { accounts, grants, ...(clients ? { clients } : {}), ...(asks ? { asks } : {}) };
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(FILE, e);
     saved = { accounts: {}, grants: [] };

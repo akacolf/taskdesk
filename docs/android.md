@@ -44,7 +44,7 @@ push: set the four `taskdesk.fcm.*` values (android/gradle.properties says where
 
 ## The Taskdesk network (no Tailscale on the phone)
 
-A server that runs its own network (docs/mesh.md) pairs the phone with the code of Settings › Places › Taskdesk network › Add a
+A server that runs its own network (docs/mesh.md) pairs the phone with the code of Settings › Environments › Taskdesk network › Add a
 phone: `taskdesk://join?control=…&target=<name>:5272&key=…&token=…`, scanned or pasted on the pairing screen (or opened
 as a link). The app then needs neither the Tailscale app nor a VPN.
 

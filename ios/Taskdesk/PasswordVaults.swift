@@ -2,7 +2,7 @@ import CryptoKit
 import LocalAuthentication
 import SwiftUI
 
-/// Taskdesk's own vaults on the phone (server/pwstore.ts, docs/passwords.md): Settings › Protected › Passwords. One Face ID
+/// Taskdesk's own vaults on the phone (server/pwstore.ts, docs/passwords.md): Settings › Passwords and keys › Your vaults. One Face ID
 /// opens this phone's keep copy of every vault's key; then the vaults read and change here, and the secrets never pass
 /// the server in the clear (the phone seals every changed field itself). A lower level needs the vault's key, so only
 /// this phone can make a vault less protected. Opening also hands the logins to iOS AutoFill (TaskdeskAutoFill).
@@ -182,11 +182,11 @@ enum PwLevel {
     }
 }
 
-/// The row in Settings › Protected.
+/// The row in Settings › Passwords and keys.
 struct PasswordVaultsLink: View {
     var body: some View {
         Section {
-            NavigationLink { PasswordVaultsView() } label: { Label(tr("Passwords"), systemImage: "key.horizontal") }
+            NavigationLink { PasswordVaultsView() } label: { Label(tr("Your vaults"), systemImage: "key.horizontal") }
         } footer: {
             Text(tr("Your vaults in Taskdesk: open, change, and set how much agents may use them."))
         }
@@ -203,7 +203,7 @@ struct PasswordVaultsView: View {
             if let e = s.error { Section { Text(e).foregroundStyle(.red).font(.subheadline) } }
             if let page = s.page {
                 Section {
-                    if page.vaults.isEmpty { Text(tr("No vaults yet. Make one in Taskdesk: Settings › Passwords.")).foregroundStyle(.secondary) }
+                    if page.vaults.isEmpty { Text(tr("No vaults yet. Make one in Taskdesk: Settings › Passwords and keys.")).foregroundStyle(.secondary) }
                     ForEach(page.vaults) { v in
                         NavigationLink { PwVaultView(s: s, slug: v.slug) } label: {
                             HStack {
@@ -226,12 +226,12 @@ struct PasswordVaultsView: View {
                     }
                 }
                 // Secrets (docs/secrets.md): keys for programs live on the web page; their approvals come here.
-                Section { } footer: { Text(tr("Keys and tokens for agents, connectors and models are on Settings › Secrets in Taskdesk on your computer or the web. Keys that ask you are approved here.")) }
+                Section { } footer: { Text(tr("Keys and tokens for agents, connectors and models are on Settings › Keys in Taskdesk on your computer or the web. Keys that ask you are approved here.")) }
             } else if s.error == nil {
                 ProgressView()
             }
         }
-        .navigationTitle(tr("Passwords"))
+        .navigationTitle(tr("Your vaults"))
         .task { await s.load(store.api) }
         .refreshable { await s.load(store.api) }
         .onAppear { s.appeared() }
