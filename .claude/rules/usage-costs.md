@@ -3,6 +3,8 @@ paths:
   - "server/usagelog.ts"
   - "server/routes/usage.ts"
   - "web/Usage.tsx"
+  - "web/usageexport.ts"
+  - "web/usageexport.test.ts"
   - "server/prices.ts"
   - "server/fees.ts"
   - "kit/lib/plans.mjs"
@@ -18,5 +20,7 @@ paths:
 For a completed Codex task or workflow turn, `completedCodexTurn` gets its turn id and rollout path from the Codex app server. `codexUsageRows` reads the turn's per-response `token_usage_record` entries. On a shared server the owner's kit does the reading. The ledger uses each response's timestamp, actual model and distinct fresh input, cache read, cache write and output counts. Codex's exec summary includes earlier turns on resume. A missing rollout or older CLI without receipts adds no rows. The list price uses the same price table as other providers. A key supplied by Taskdesk marks a row as paid per use.
 
 Antigravity's ACP prompt result can report `usage.totalTokens` for the whole turn. The runner records that total once on the normal, reattached, or one-shot response, with the task owner's scope. Settings › Usage and costs shows those tokens in a separate card. The turn records stay out of model-call counts, context statistics and list-price estimates because ACP does not break the total down by model call. Older agents that omit usage leave no record.
+
+Exporting usage (`web/usageexport.ts`, tested in `web/usageexport.test.ts`): Settings › Usage and costs offers Export as CSV (`E`, ⌘K "Export usage as CSV") and Export as JSON (⌘K "Export usage as JSON") for the currently selected span or calendar month. CSV output includes a UTF-8 BOM, RFC 4180 quoting, and formula-prefix neutralization for spreadsheets.
 
 See also (notes that name the same files; read them before you change shared rules): `http-server-routes`.

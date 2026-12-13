@@ -10,6 +10,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, type Account, type UsagePlanList, type UsageShare, type UsageSummary, type UsageVendor } from "./api.ts";
 import { SetAdvanced, SetGroup, SetTitle } from "./Settings.tsx";
 import { Progress, Select, Segmented, Badge, Button, Card, IconButton, SkeletonRows, Notice } from "./ui.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu.tsx";
+import { USAGE_EXPORT_EVENT, usageExportFileName, usageToCsv, usageToJson } from "./usageexport.ts";
 import { UsageBars } from "./dialogs.tsx";
 import { personColor, personName } from "./team.ts";
 import { isTyping } from "./typing.ts";
@@ -251,7 +253,28 @@ export function UsagePage({ onOpenTask, top }: { onOpenTask?: (id: string) => vo
       clearTimeout(timer);
     };
   }, [days, month, reload]);
-  // Keys on this page: D steps through 7 / 14 / 30 days, M the month view, ← / → the month before / after, T this month.
+  const exportUsage = (ext: "csv" | "json") => {
+    if (!s) return;
+    const text = ext === "csv" ? usageToCsv(s, { month }) : usageToJson(s, { month });
+    const mime = ext === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8";
+    const url = URL.createObjectURL(new Blob([text], { type: mime }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = usageExportFileName(s, month, ext);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  useEffect(() => {
+    const onExport = (e: Event) => {
+      const fmt = (e as CustomEvent<"csv" | "json">).detail === "json" ? "json" : "csv";
+      exportUsage(fmt);
+    };
+    window.addEventListener(USAGE_EXPORT_EVENT, onExport);
+    return () => window.removeEventListener(USAGE_EXPORT_EVENT, onExport);
+  });
+  // Keys on this page: D steps through 7 / 14 / 30 days, M the month view, ← / → the month before / after, T this month, E exports CSV.
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (keyAway()) return;
@@ -264,6 +287,7 @@ export function UsagePage({ onOpenTask, top }: { onOpenTask?: (id: string) => vo
       }
       else if (k === "m") setMonth((m) => m ?? thisMonth);
       else if (k === "t" && month) setMonth(thisMonth);
+      else if (k === "e" && s) exportUsage("csv");
       else if (e.key === "ArrowLeft" && month) setMonth(shiftMonth(month, -1));
       else if (e.key === "ArrowRight" && month && month < thisMonth) setMonth(shiftMonth(month, 1));
       else return;
@@ -271,7 +295,7 @@ export function UsagePage({ onOpenTask, top }: { onOpenTask?: (id: string) => vo
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [month, thisMonth]);
+  }, [month, thisMonth, s]);
   return (
     <>
       <SetTitle title={tr("Usage and costs")}>
@@ -282,6 +306,21 @@ export function UsagePage({ onOpenTask, top }: { onOpenTask?: (id: string) => vo
           onChange={(v) => (v === "month" ? setMonth(month ?? thisMonth) : (setMonth(null), setDays(Number(v) as typeof days)))}
           options={[...DAYS.map((d) => ({ value: String(d), label: tr("{n} days", { n: d }), tip: tr("The last {n} days · D", { n: d }) })), { value: "month", label: tr("Month"), tip: tr("One calendar month · M") }]}
         />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="sm" disabled={!s} tip={tr("Export usage report · E")}>
+              {tr("Export")}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => exportUsage("csv")}>
+              {tr("Export as CSV")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => exportUsage("json")}>
+              {tr("Export as JSON")}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </SetTitle>
       {top}
       {month && (

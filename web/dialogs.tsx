@@ -258,6 +258,7 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['M  (Usage)', 'One calendar month'],
     ['← / →  (Usage, month)', 'Month before / after'],
     ['T  (Usage, month)', 'Back to this month'],
+    ['E  (Usage)', 'Export usage as CSV'],
     ...(server ? ([['I  (Behavior, on a server)', 'Install local speech to text (admins)']] as [string, string][]) : []),
     ['A  (AI models)', 'Add a provider or coding agent: step by step, then sign in'],
     ['/  (Add a provider)', 'Search providers and agents'],

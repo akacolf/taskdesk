@@ -21,6 +21,7 @@ import { chatLoadError, openChatToLoad, reloadOnReconnect } from "./chatload.ts"
 import { CHAT_TAIL } from "./chattail.ts";
 import { reportError } from "./errors.ts";
 import { OPEN_FIND, fold, hasFolded } from "./find.ts";
+import { USAGE_EXPORT_EVENT } from "./usageexport.ts";
 import { hasPr, prQuery } from "./prs.ts";
 import { askArchive, foundInArchive, type ArchiveFound } from "./tasksearch.ts";
 import {
@@ -4424,6 +4425,23 @@ export function App() {
         keys: "⇧ Y",
         hint: undefined,
         run: () => setSettings("usage"),
+      },
+      {
+        id: "usage-export-csv",
+        label: tr("Export usage as CSV"),
+        group: "Taskdesk",
+        keys: "E",
+        hint: tr("Download the current usage period as CSV"),
+        when: settings === "usage",
+        run: () => window.dispatchEvent(new CustomEvent(USAGE_EXPORT_EVENT, { detail: "csv" })),
+      },
+      {
+        id: "usage-export-json",
+        label: tr("Export usage as JSON"),
+        group: "Taskdesk",
+        hint: tr("Download the current usage period as JSON"),
+        when: settings === "usage",
+        run: () => window.dispatchEvent(new CustomEvent(USAGE_EXPORT_EVENT, { detail: "json" })),
       },
       {
         id: "care",
