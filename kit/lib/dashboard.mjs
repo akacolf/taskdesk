@@ -103,28 +103,49 @@ function send(res, code, body, type) {
   res.end(body)
 }
 
-export function serve() {
-  const p = port()
+export function serve({ port: listenPort = port(), index = INDEX, log = console.log, onError = err => console.error(`dashboard: ${err.message}`) } = {}) {
   const server = http.createServer((req, res) => {
     // Loopback host names only (DNS rebinding guard).
     const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase()
     if (!['localhost', '127.0.0.1', '[::1]'].includes(host) && !host.endsWith('.localhost')) return send(res, 403, 'forbidden host\n', 'text/plain')
     if (req.method !== 'GET') return send(res, 405, 'GET only\n', 'text/plain')
-    const url = new URL(req.url, 'http://x')
+    let url
+    try {
+      url = new URL(req.url ?? '', 'http://x')
+    } catch {
+      return send(res, 400, 'bad request\n', 'text/plain')
+    }
     if (url.pathname === '/' || url.pathname === '/index.html') {
       try {
-        return send(res, 200, fs.readFileSync(INDEX), 'text/html; charset=utf-8')
+        return send(res, 200, fs.readFileSync(index), 'text/html; charset=utf-8')
       } catch (err) {
         return send(res, 500, `index.html: ${err.message}\n`, 'text/plain')
       }
     }
     if (url.pathname === '/api/status') return send(res, 200, JSON.stringify(status()), 'application/json')
     if (url.pathname === '/handoff') {
-      const f = handoffPath(readJson(statusFile(), {}))
-      return f ? send(res, 200, fs.readFileSync(f), 'text/plain; charset=utf-8') : send(res, 404, 'No handoff file\n', 'text/plain')
+      try {
+        const f = handoffPath(readJson(statusFile(), {}))
+        if (!f) return send(res, 404, 'No handoff file\n', 'text/plain')
+        return send(res, 200, fs.readFileSync(f), 'text/plain; charset=utf-8')
+      } catch (err) {
+        if (err.code === 'ENOENT') return send(res, 404, 'No handoff file\n', 'text/plain')
+        return send(res, 500, `handoff: ${err.message}\n`, 'text/plain')
+      }
     }
     if (url.pathname === '/healthz') return send(res, 200, '{"ok":true}', 'application/json')
     return send(res, 404, 'not found\n', 'text/plain')
   })
-  server.listen(p, '127.0.0.1', () => console.log(`Status page on http://status.localhost:${p} (state ${stateDir()})`))
+  return new Promise((resolve, reject) => {
+    const onStartupError = err => reject(err)
+    server.once('error', onStartupError)
+    server.listen(listenPort, '127.0.0.1', () => {
+      server.off('error', onStartupError)
+      server.on('error', onError)
+      const addr = server.address()
+      const boundPort = typeof addr === 'object' && addr ? addr.port : listenPort
+      log(`Status page on http://status.localhost:${boundPort} (state ${stateDir()})`)
+      resolve(server)
+    })
+  })
 }
