@@ -1,4 +1,4 @@
-/* The desktop app's first screens (web/TourWhere.tsx): where agents live, setting up the server, the provider picker,
+/* The setup wizard's screens (web/ServerWizard.tsx, web/Onboarding.tsx): where agents live, setting up the server, the provider picker,
    the install live; the three short cards after a server's setup (web/Onboarding.tsx). */
 .tour-card.tw-wide { width: min(820px, 100%); }
 
@@ -31,17 +31,12 @@
 .tw-flash { color: var(--live); }
 .tw-agent { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-card); font-size: var(--fs-sm); color: var(--ink-muted); }
 .tw-agent b { color: var(--ink); }
-/* The first choice on the provider screen: one prompt for any coding agent, any provider or a server the person has. */
-.tw-agent.tw-agent-top { flex-direction: row; align-items: center; gap: 14px; padding: 14px 16px; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--action) 45%, transparent); }
-.tw-agent-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--action) 14%, transparent); color: var(--action); }
-.tw-agent-icon svg { width: 18px; height: 18px; }
-.tw-agent-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; line-height: 1.45; }
-.tw-agent-text b { font-size: var(--fs-md); }
-.tw-agent-top > .btn { flex: none; }
-@media (max-width: 640px) { .tw-agent.tw-agent-top { flex-wrap: wrap; } .tw-agent-top > .btn { width: 100%; } }
-/* "or do it yourself": a quiet divider between the agent's way and the provider picker. */
-.tw-or { display: flex; align-items: center; gap: 12px; margin: 2px 0; color: var(--ink-faint); font-size: var(--fs-sm); }
-.tw-or::before, .tw-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+/* The provider list's two groups: the ones Taskdesk creates with an API key ("Automatic"), then the ones with steps. */
+.tw-prov-group { margin: 6px 0 0; font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-faint); }
+.tw-prov-group:first-child { margin-top: 0; }
+/* One quiet line under the providers: the prompt for a coding agent (a server the person has, or any provider). */
+.tw-agent-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tw-agent-line svg { width: 14px; height: 14px; color: var(--ink-faint); }
 /* Provider logos (web/providerlogos.tsx): white marks on the brand's color, in the list and the chosen one's head. */
 .pv-logo { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-sm); color: #fff; } /* design-lint: allow white on the brand's color */
 .pv-logo svg { width: 16px; height: 16px; }
@@ -81,34 +76,3 @@
 .tw-warn-list { margin: 0; padding: 0 0 0 18px; display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); color: var(--ink); line-height: 1.45; }
 
 /* The three short cards. */
-.tw-intro { display: flex; flex-direction: column; gap: 12px; animation: tour-step 220ms ease-out; }
-.tw-intro-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--radius-md); background: var(--surface-strong); color: var(--ink); }
-.tw-intro-icon svg { width: 22px; height: 22px; }
-@media (prefers-reduced-motion: reduce) { .tw-intro { animation: none; } }
-
-/* Interactive onboarding demo flow (web/TourDemoFlow.tsx, #1233) */
-.tdf { display: flex; flex-direction: column; gap: 14px; }
-.tdf-frame { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
-.tdf-list, .tdf-detail { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.tdf-head { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: 2px 6px; }
-.tdf-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid transparent; font-size: var(--fs-sm); color: var(--ink); background: var(--bg); }
-.tdf-row.on { border-color: var(--ink); background: var(--surface-strong); }
-.tdf-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tdf-badge { font-size: var(--fs-xs); color: var(--muted); flex-shrink: 0; }
-.tdf-empty { padding: 16px 10px; font-size: var(--fs-sm); color: var(--muted); }
-.tdf-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--bg); }
-.tdf-card-eyebrow { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-.tdf-card-title { font-size: var(--fs-sm); font-weight: 500; color: var(--ink); }
-.tdf-opt { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--ink); background: var(--surface-strong); color: var(--ink); font-size: var(--fs-sm); cursor: pointer; text-align: left; }
-.tdf-opt-inline { border: 0; background: transparent; padding: 0; cursor: pointer; }
-.tdf-palette { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--bg); }
-.tdf-palette.open { border-color: var(--ink); }
-.tdf-palette-bar { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); }
-.tdf-palette-items { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
-.tdf-palette-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-radius: var(--radius-sm); font-size: var(--fs-sm); }
-.tdf-palette-row.on { background: var(--surface-strong); }
-.tdf-feedback { margin: 0; font-size: var(--fs-sm); }
-.tdf-feedback.ok { color: var(--live); }
-.tdf-feedback.warn { color: var(--warn, var(--muted)); }
-.tdf-actions { display: flex; align-items: center; gap: 8px; }
-@media (max-width: 640px) { .tdf-frame { grid-template-columns: 1fr; } }
