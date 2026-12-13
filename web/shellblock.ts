@@ -9,8 +9,33 @@ export const langOf = (cls: string | null | undefined) => /(?:^|\s)language-([\w
 
 /** Whether a command line goes on in the next one: it ends in an unescaped `\`. */
 const continues = (line: string) => (/\\+$/.exec(line)?.[0].length ?? 0) % 2 === 1;
-/** The end word of a heredoc a command line starts (`cat <<'EOF'`, `<<-END`), if any; not a `<<<` string or `1<<2`. */
-const heredocEnd = (line: string) => /(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_][\w.-]*)\1/.exec(line.replace(/#.*$/, ""))?.[2];
+/** The end word of a heredoc a command line starts (`cat <<'EOF'`, `<<-END`), if any; not a `<<<` string, `1<<2`,
+ *  quoted text, or a `#` comment. */
+function heredocEnd(line: string): string | undefined {
+  let q = "";
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) {
+      if (ch === "\\" && q === '"') i++;
+      else if (ch === q) q = "";
+      continue;
+    }
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      q = ch;
+      continue;
+    }
+    if (ch === "#" && (i === 0 || /[\s;|&()]/.test(line[i - 1]))) break;
+    if (ch === "<" && line[i + 1] === "<" && line[i - 1] !== "<" && line[i + 2] !== "<") {
+      const m = /^-?\s*(['"]?)([A-Za-z_][\w.-]*)\1/.exec(line.slice(i + 2));
+      if (m) return m[2];
+    }
+  }
+  return undefined;
+}
 
 /** The command to run from a block's text: `$ ` prompts dropped; when some lines have a prompt, only those count (the
  *  rest is output), together with the lines that belong to a prompted command: those after a line ending in `\` and
@@ -23,7 +48,7 @@ export function commandOf(text: string, lang: string): string {
   let more = false;
   let until: string | undefined;
   for (const l of lines) {
-    if (until !== undefined) {
+    if (!more && until !== undefined) {
       kept.push(l);
       if (l.trim() === until) until = undefined;
       continue;
@@ -32,7 +57,7 @@ export function commandOf(text: string, lang: string): string {
       const line = more ? l : l.replace(/^\s*\$ /, "");
       kept.push(line);
       more = continues(line);
-      until = heredocEnd(line);
+      until ??= heredocEnd(line);
     }
   }
   return kept.join("\n").trim();

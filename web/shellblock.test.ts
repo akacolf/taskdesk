@@ -24,6 +24,45 @@ test("commandOf keeps a prompted command's continuation lines and heredoc", () =
   assert.equal(commandOf("$ cat <<< hi\nhi\n$ echo $((1<<2))\n4", "console"), "cat <<< hi\necho $((1<<2))");
 });
 
+test("commandOf does not leak continuation past a heredoc", () => {
+  assert.equal(
+    commandOf("$ cat <<'EOF' \\\n  > out.txt\nhello\nEOF\nstdout line\n$ ls\nout.txt", "console"),
+    "cat <<'EOF' \\\n  > out.txt\nhello\nEOF\nls",
+  );
+  assert.equal(
+    commandOf("$ cat <<'EOF' \\\n  | grep hello \\\n  > out.txt\nhello\nEOF\nstdout line", "console"),
+    "cat <<'EOF' \\\n  | grep hello \\\n  > out.txt\nhello\nEOF",
+  );
+});
+
+test("commandOf handles quotes and # on heredoc lines", () => {
+  assert.equal(
+    commandOf('$ echo "#1" && cat <<\'EOF\'\nbody\n$ not a prompt\nEOF\nstdout', "console"),
+    'echo "#1" && cat <<\'EOF\'\nbody\n$ not a prompt\nEOF',
+  );
+  assert.equal(
+    commandOf("$ echo '#1' && cat <<EOF\nbody\nEOF\nstdout", "console"),
+    "echo '#1' && cat <<EOF\nbody\nEOF",
+  );
+  assert.equal(
+    commandOf('$ echo "a\\"#b" && cat <<EOF\nbody\nEOF\nstdout', "console"),
+    'echo "a\\"#b" && cat <<EOF\nbody\nEOF',
+  );
+  assert.equal(
+    commandOf("$ echo $# && cat <<EOF\nbody\nEOF\nstdout", "console"),
+    "echo $# && cat <<EOF\nbody\nEOF",
+  );
+  // Real comments and quoted <<EOF must not start a heredoc.
+  assert.equal(
+    commandOf('$ echo "#1" # <<EOF\nstdout\n$ pwd\n/home', "console"),
+    'echo "#1" # <<EOF\npwd',
+  );
+  assert.equal(
+    commandOf('$ echo "<<EOF"\n<<EOF\n$ pwd\n/home', "console"),
+    'echo "<<EOF"\npwd',
+  );
+});
+
 test("shellTokens colors program, sudo, flags, strings, operators and comments", () => {
   const k = (l: string) => shellTokens(l).filter((t) => t.k).map((t) => `${t.k}:${t.t}`);
   assert.deepEqual(k("sudo xcode-select -s /Applications/Xcode.app"), ["sudo:sudo", "cmd:xcode-select", "flag:-s"]);
