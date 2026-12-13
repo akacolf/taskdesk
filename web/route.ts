@@ -13,6 +13,7 @@
 //   #/bots/new[/<template>]  Hire a Bot (⇧N)
 //   #/bots/<task id>         a Bot's settings (⇧G)
 //   #/design                 the design system: tokens and shared parts (G D, docs/design-system.md)
+//   #/radar[/<task id>]      Agent Radar: live file collisions, causal topology and Task X-Ray (G X)
 //
 // Old links (#settings=iphone) still open their section; renamed sections (iphone → phone, github → connector-github)
 // keep their old address.
@@ -30,7 +31,8 @@ export type Route =
   | { page: "hire"; template?: string }
   | { page: "bot"; id: string }
   | { page: "project"; id: string }
-  | { page: "design" };
+  | { page: "design" }
+  | { page: "radar"; task?: string };
 
 const HOME: Route = { page: "home" };
 /** Settings sections that got a new id: the old one still opens them (links in docs, chats and older servers). */
@@ -64,6 +66,7 @@ export function parseRoute(hash: string): Route {
   if (a === "later" && !b) return { page: "later" };
   if (a === "projects" && b && parts.length === 2) return { page: "project", id: b };
   if (a === "design" && !b) return { page: "design" };
+  if (a === "radar" && !c) return b ? { page: "radar", task: b } : { page: "radar" };
   // The page was "Workflows" until 2026-12: its old address still opens it (links in chats and docs).
   if ((a === "scheduled" || a === "workflows") && !b) return { page: "workflows" };
   if (a === "bots") {
@@ -92,6 +95,8 @@ export function routeHash(r: Route): string {
       return "#/later";
     case "design":
       return "#/design";
+    case "radar":
+      return r.task ? `#/radar/${encodeURIComponent(r.task)}` : "#/radar";
     case "project":
       return `#/projects/${r.id}`;
     case "workflows":
@@ -124,6 +129,8 @@ export function routeTitle(r: Route): string | null {
       return "Later";
     case "design":
       return "Design system";
+    case "radar":
+      return "Agent Radar";
     case "project":
       return "Project";
     case "workflows":

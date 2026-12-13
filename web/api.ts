@@ -15,6 +15,9 @@ import type { Priority } from './priority.ts';
 import type { JobLast, WorkItem, WorkStatus } from './worklist.ts';
 import type { AutoDraft, InboxSource, InboxThread } from './inbox-rules.ts';
 import type { CareReports, CareStatus } from './care.ts';
+import type { RadarSnapshot, TaskXRay } from '../server/radar.ts';
+
+export type { RadarSnapshot, TaskXRay };
 
 /** A published page (server/publish.ts): one public link, its versions each with their own. */
 /** `mode`: what shows; `sso`: a picture of the sign-in account is known; `url`: the picture's address, if any. */
@@ -633,6 +636,15 @@ const rawApi = {
   task: (id: string) => call<Task>('GET', `/api/tasks/${id}`),
   usagePlan: (account: string, plan: string | null) => call<{ ok: true }>('POST', '/api/usage/plan', { account, plan }),
   usage: (range: number | string) => call<UsageSummary>('GET', typeof range === 'number' ? `/api/usage?days=${range}` : `/api/usage?month=${range}`),
+  /** Agent Radar: live cross-task file collision radar, causal lineage graph and fleet forensics (server/radar.ts). */
+  radar: (opts?: { archived?: boolean; limit?: number }) => {
+    const p = new URLSearchParams();
+    if (opts?.archived) p.set('archived', '1');
+    if (opts?.limit) p.set('limit', String(opts.limit));
+    return call<RadarSnapshot>('GET', `/api/radar${p.size ? `?${p}` : ''}`);
+  },
+  /** Deep per-task X-Ray forensics (server/radar.ts). */
+  radarTask: (id: string) => call<TaskXRay>('GET', `/api/radar/task/${encodeURIComponent(id)}`),
   /** How this server updates itself (server mode; server/serverupdate.ts). */
   serverUpdate: () => call<ServerUpdate>('GET', '/api/server-update'),
   /** An admin: update now, switch the channel or automatic updates (the server's timer does it within seconds). */

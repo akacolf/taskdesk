@@ -66,6 +66,7 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['G R   or   ⌘4', 'Later'],
     ['G F   or   ⌘5', 'Scheduled: tasks that repeat'],
     ['G D', 'Design system: tokens and shared parts'],
+    ['G X', 'Agent Radar: collisions, topology and X-Ray'],
     ['G L', 'Load: is this machine big enough?'],
     ['G P', 'Passwords: website logins of your vaults'],
     ['G K', 'Keys (secrets): API keys and tokens for agents, connectors and models'],

@@ -208,6 +208,7 @@ import { lazyPage } from "./lazypage.tsx";
 
 // Opened on demand (web/lazypage.tsx): not part of the start bundle.
 const DesignGallery = lazyPage(() => import("./DesignGallery.tsx").then((m) => m.DesignGallery));
+const AgentRadar = lazyPage(() => import("./AgentRadar.tsx").then((m) => m.AgentRadar));
 const VoicePage = lazyPage(() => import("./VoiceSettings.tsx").then((m) => m.VoicePage));
 const Onboarding = lazyPage(() => import("./Onboarding.tsx").then((m) => m.Onboarding));
 const EnvironmentsPage = lazyPage(() => import("./EnvironmentsMap.tsx").then((m) => m.EnvironmentsPage));
@@ -607,6 +608,9 @@ export function App() {
   const flowsPage = route.page === "workflows";
   // The design system's gallery (#/design, G D; web/DesignGallery.tsx).
   const designPage = route.page === "design";
+  // Agent Radar & Task X-Ray (#/radar, #/radar/<taskId>, G X; web/AgentRadar.tsx).
+  const radarPage = route.page === "radar";
+  const radarTaskId = route.page === "radar" ? route.task : undefined;
   // The Inbox's snippets (#/inbox/snippets, web/Snippets.tsx).
   const snippetsPage = route.page === "snippets";
   // The Inbox (#/inbox, G M; web/InboxPage.tsx): the list in the main column; a conversation opens next to the Inbox
@@ -5155,6 +5159,20 @@ export function App() {
         run: () => go({ page: "design" }),
       },
       {
+        id: "radar",
+        label: tr("Agent Radar: collisions, topology and X-Ray"),
+        group: "Taskdesk",
+        keys: "G X",
+        run: () => go({ page: "radar" }),
+      },
+      {
+        id: "task-xray",
+        label: tr("Task X-Ray: inspect this task"),
+        group: "This task",
+        when: !!task,
+        run: () => task && go({ page: "radar", task: task.id }),
+      },
+      {
         id: "import-sessions",
         label: tr("Bring in sessions"),
         group: "Taskdesk",
@@ -5546,6 +5564,11 @@ export function App() {
         if (k === "d") {
           e.preventDefault();
           go({ page: "design" });
+          return;
+        }
+        if (k === "x") {
+          e.preventDefault();
+          go({ page: "radar" });
           return;
         }
         if (k === "l") {
@@ -6621,6 +6644,18 @@ export function App() {
     <SnippetsPage onBack={() => closePage("snippets")} flash={flash} />
   ) : designPage ? (
     <DesignGallery onBack={() => closePage("design")} />
+  ) : radarPage ? (
+    <AgentRadar
+      initialTaskId={radarTaskId}
+      onBack={() => closePage("radar")}
+      onOpenTask={(id) => {
+        const found = tasks.find((x) => x.id === id);
+        closePage("radar");
+        if (found) todoProps.onOpen(found);
+        else setSelected(id);
+      }}
+      onSelectXRay={(id) => go(id ? { page: "radar", task: id } : { page: "radar" }, true)}
+    />
   ) : null;
   const sideHere = todosShown && !pageView;
   const sideSplit = sideHere;
