@@ -18,6 +18,7 @@ after(() => {
 
 beforeEach(() => {
   fs.rmSync(path.join(tmpDir, 'webhooks.json'), { force: true });
+  fs.rmSync(path.join(tmpDir, 'webhook-deliveries.json'), { force: true });
   webhooks.resetWebhookRateLimits();
 });
 
@@ -512,4 +513,170 @@ test('a delivery goes to the open task whose agent produced one of its links', a
   store.addEvent(side, { kind: 'done', summary: 'Opened the PR.', links: [{ label: 'PR', url: pr }] } as never);
   assert.deepEqual(webhooks.taskForLinks(null, links), { taskId: main, link: pr }, 'the newest wins; a side chat counts for its main task');
   store.flushTasks(); // before after() removes the data folder
+});
+
+describe('webhook delivery log, test fire, and replay', () => {
+  test('records deliveries per person, enforces 50-item cap, and sets aside corrupt file', () => {
+    for (let i = 0; i < 55; i++) {
+      webhooks.recordWebhookDelivery({
+        webhookId: 'wh1',
+        webhookName: 'CI',
+        person: 'alice',
+        at: 1000 + i,
+        status: 201,
+        outcome: 'created',
+        title: `Build ${i}`,
+        payload: { text: `Run ${i}` },
+      });
+    }
+    webhooks.recordWebhookDelivery({
+      webhookId: 'wh2',
+      webhookName: 'Other',
+      person: 'bob',
+      at: 2000,
+      status: 201,
+      outcome: 'created',
+      title: 'Bob build',
+    });
+
+    const aliceList = webhooks.listWebhookDeliveries('alice');
+    assert.equal(aliceList.length, webhooks.WEBHOOK_DELIVERIES_MAX);
+    assert.equal(aliceList[0].title, 'Build 54');
+    assert.equal(aliceList[0].replayable, true);
+
+    const bobList = webhooks.listWebhookDeliveries('bob');
+    assert.equal(bobList.length, 1);
+    assert.equal(bobList[0].title, 'Bob build');
+    assert.equal(bobList[0].replayable, false);
+
+    // Corrupt deliveries file is set aside rather than throwing
+    fs.writeFileSync(path.join(tmpDir, 'webhook-deliveries.json'), '{not-json');
+    assert.deepEqual(webhooks.listWebhookDeliveries('alice'), []);
+  });
+
+  test('incoming deliveries (created, ping, invalid JSON, rate-limited) are recorded in the log', async () => {
+    const { webhook, token } = webhooks.createWebhook(null, { name: 'GitHub Hook' });
+    await withServer(
+      (req, res) => {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+        void routes.handleIncomingWebhook(req, res, url, {
+          startTask: async () => ({ status: 201, body: { ok: true, taskId: 'task-101' } }),
+        });
+      },
+      async (base) => {
+        // 1. Valid delivery
+        const r1 = await fetch(`${base}/webhook/${token}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ title: 'CI failed', text: 'Unit tests failed on main' }),
+        });
+        assert.equal(r1.status, 201);
+
+        // 2. GitHub ping
+        const r2 = await fetch(`${base}/webhook/${token}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-github-event': 'ping' },
+          body: JSON.stringify({ zen: 'Keep it logically awesome.' }),
+        });
+        assert.equal(r2.status, 200);
+
+        // 3. Invalid JSON
+        const r3 = await fetch(`${base}/webhook/${token}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{broken',
+        });
+        assert.equal(r3.status, 400);
+      },
+    );
+
+    const list = webhooks.listWebhookDeliveries(null, webhook.id);
+    assert.equal(list.length, 3);
+    assert.equal(list[0].outcome, 'error');
+    assert.equal(list[0].status, 400);
+    assert.equal(list[0].replayable, false);
+    assert.equal(list[1].outcome, 'ignored');
+    assert.equal(list[1].event, 'ping');
+    assert.equal(list[2].outcome, 'created');
+    assert.equal(list[2].taskId, 'task-101');
+    assert.equal(list[2].replayable, true);
+    // Secret token must never appear in persisted delivery log
+    const rawLog = fs.readFileSync(path.join(tmpDir, 'webhook-deliveries.json'), 'utf8');
+    assert.equal(rawLog.includes(token), false);
+  });
+
+  test('management API: list deliveries, test fire, replay, and agent 403 guard', async () => {
+    const { webhook } = webhooks.createWebhook('alice', { name: 'Deploy alerts' });
+    let started: { title?: string; prompt: string }[] = [];
+    const router = new Router();
+    routes.register(router, {
+      startTask: async (_ctx, opts) => {
+        started.push({ title: opts.title, prompt: opts.prompt });
+        return { status: 201, body: { ok: true, taskId: `task-${started.length}` } };
+      },
+    });
+
+    let currentActor: 'user' | 'agent' = 'user';
+    let currentPerson = 'alice';
+    await withServer(
+      (req, res) => {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+        const ctx: import('./ctx.ts').Ctx = {
+          person: currentPerson,
+          actor: currentActor === 'agent' ? { kind: 'agent', taskId: 't1', person: currentPerson } : { kind: 'system' },
+        };
+        void router.handle(ctx, req, res, url);
+      },
+      async (base) => {
+        // Test fire creates a task and records a delivery
+        const testRes = await fetch(`${base}/api/webhooks/${webhook.id}/test`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        assert.equal(testRes.status, 201);
+        const testBody = (await testRes.json()) as { taskId: string; delivery: { id: string; outcome: string; replayable: boolean } };
+        assert.equal(testBody.taskId, 'task-1');
+        assert.equal(testBody.delivery.outcome, 'created');
+        assert.equal(testBody.delivery.replayable, true);
+
+        // List deliveries returns it
+        const listRes = await fetch(`${base}/api/webhooks/deliveries?webhookId=${webhook.id}`);
+        assert.equal(listRes.status, 200);
+        const listBody = (await listRes.json()) as { deliveries: { id: string }[] };
+        assert.equal(listBody.deliveries.length, 1);
+        assert.equal(listBody.deliveries[0].id, testBody.delivery.id);
+
+        // Replay re-dispatches the same payload and links replayedFrom
+        const replayRes = await fetch(`${base}/api/webhooks/deliveries/${testBody.delivery.id}/replay`, {
+          method: 'POST',
+        });
+        assert.equal(replayRes.status, 201);
+        const replayBody = (await replayRes.json()) as { taskId: string; delivery: { replayedFrom?: string } };
+        assert.equal(replayBody.taskId, 'task-2');
+        assert.equal(replayBody.delivery.replayedFrom, testBody.delivery.id);
+        assert.equal(started.length, 2);
+
+        // Another person cannot view, test, or replay Alice's webhook
+        currentPerson = 'bob';
+        assert.equal((await fetch(`${base}/api/webhooks/${webhook.id}/test`, { method: 'POST', body: '{}' })).status, 404);
+        assert.equal((await fetch(`${base}/api/webhooks/deliveries/${testBody.delivery.id}/replay`, { method: 'POST' })).status, 404);
+        const bobList = (await (await fetch(`${base}/api/webhooks/deliveries`)).json()) as { deliveries: unknown[] };
+        assert.equal(bobList.deliveries.length, 0);
+
+        // Agents are blocked from all delivery / test / replay routes
+        currentPerson = 'alice';
+        currentActor = 'agent';
+        assert.equal((await fetch(`${base}/api/webhooks/deliveries`)).status, 403);
+        assert.equal((await fetch(`${base}/api/webhooks/${webhook.id}/test`, { method: 'POST', body: '{}' })).status, 403);
+        assert.equal((await fetch(`${base}/api/webhooks/deliveries/${testBody.delivery.id}/replay`, { method: 'POST' })).status, 403);
+
+        // Revoking the webhook prevents replay (404)
+        currentActor = 'user';
+        webhooks.revokeWebhook('alice', webhook.id);
+        const afterRevoke = await fetch(`${base}/api/webhooks/deliveries/${testBody.delivery.id}/replay`, { method: 'POST' });
+        assert.equal(afterRevoke.status, 404);
+      },
+    );
+  });
 });

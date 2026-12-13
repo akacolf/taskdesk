@@ -319,8 +319,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "webhooks", label: "Default folder", group: "Create webhook", words: "cwd directory path repo", find: "Active webhooks" }, // i18n-ignore
   { section: "webhooks", label: "May reply to existing tasks", group: "Create webhook", words: "reply taskId existing task allowReply link pull request deploy route same task", find: "Active webhooks" }, // i18n-ignore
   { section: "webhooks", label: "Secret token", group: "Create webhook", words: "generate create token key", find: "Active webhooks" }, // i18n-ignore
-  { section: "webhooks", label: "Active webhooks", group: "Webhooks", words: "list revoke active tokens" }, // i18n-ignore
+  { section: "webhooks", label: "Active webhooks", group: "Webhooks", words: "list revoke active tokens test" }, // i18n-ignore
   { section: "webhooks", label: "No incoming webhooks yet", group: "Active webhooks", words: "empty off" }, // i18n-ignore
+  { section: "webhooks", label: "Recent deliveries", group: "Webhooks", words: "delivery log history replay failed status github sentry linear" }, // i18n-ignore
+  { section: "webhooks", label: "No deliveries yet", group: "Recent deliveries", words: "empty log history" }, // i18n-ignore
 ];
 
 /** The connectors one click adds (Connectors page): "slack" finds Slack. */

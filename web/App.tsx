@@ -6329,7 +6329,18 @@ export function App() {
       case "email":
         return <MessengerPage id="email" onChanged={loadChat} flash={flash} />;
       case "webhooks":
-        return <WebhooksPane onFlash={flash} />;
+        return (
+          <WebhooksPane
+            onFlash={flash}
+            onOpenTask={(id) => {
+              closeSettings();
+              setCreating(false);
+              leaveListPage();
+              setSelected(id);
+              setPhoneChat(true);
+            }}
+          />
+        );
       case "browser":
         return server ? <AgentBrowserPage flash={flash} onOpenLive={() => (closeSettings(), setBrowserOpen({}))} onSites={() => setSettings("browser-sites")} /> : <MacBrowserDialog onClose={closeSettings} onDone={flash} />;
       case "browser-sites":

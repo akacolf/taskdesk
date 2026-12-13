@@ -1174,6 +1174,12 @@ const rawApi = {
   createWebhook: (body: { name: string; cwd?: string; allowReply?: boolean }) => call<{ webhook: WebhookItem; token: string; url: string; public?: boolean }>('POST', '/api/webhooks', body),
   updateWebhook: (id: string, body: { allowReply: boolean }) => call<{ webhook: WebhookItem }>('PATCH', `/api/webhooks/${encodeURIComponent(id)}`, body),
   revokeWebhook: (id: string) => call<{ ok: boolean }>('DELETE', `/api/webhooks/${encodeURIComponent(id)}`),
+  webhookDeliveries: (webhookId?: string) =>
+    call<{ deliveries: WebhookDeliveryItem[] }>('GET', webhookId ? `/api/webhooks/deliveries?webhookId=${encodeURIComponent(webhookId)}` : '/api/webhooks/deliveries'),
+  testWebhook: (id: string) =>
+    call<{ ok?: boolean; taskId?: string; delivery: WebhookDeliveryItem }>('POST', `/api/webhooks/${encodeURIComponent(id)}/test`, {}),
+  replayWebhookDelivery: (deliveryId: string) =>
+    call<{ ok?: boolean; taskId?: string; delivery: WebhookDeliveryItem }>('POST', `/api/webhooks/deliveries/${encodeURIComponent(deliveryId)}/replay`, {}),
 };
 
 /** The api with an undo step for each change that has none at the place of the click (undoapi.ts). */
@@ -1486,3 +1492,19 @@ export type ChatSummary = { taskId: string | null; via: ChannelId | null; channe
 export type ChannelStatus = { available: boolean; state: 'off' | 'connecting' | 'connected' | 'error'; bot: string | null; /** Slack: the workspace. */ team?: string | null; /** Slack: the link that creates the app from Taskdesk's manifest. */ manifest?: string; /** Discord: the page that adds the bot to a server. */ invite?: string; allow: string[]; /** How each allowed account calls itself, when known. */ names?: Record<string, string>; linked: boolean; error?: string; code?: string; link?: string; until?: number };
 export type WhatsAppSummary = { available: boolean; linked: boolean; state: WhatsAppStatus['state']; number: string | null; allowed: number };
 export type WebhookItem = { id: string; person: string | null; name: string; prefix: string; cwd?: string; allowReply: boolean; createdAt: number; lastUsedAt?: number; useCount: number };
+export type WebhookDeliveryItem = {
+  id: string;
+  webhookId: string;
+  webhookName: string;
+  at: number;
+  status: number;
+  outcome: 'created' | 'replied' | 'ignored' | 'error';
+  source?: string;
+  event?: string;
+  title?: string;
+  summary?: string;
+  taskId?: string;
+  error?: string;
+  replayedFrom?: string;
+  replayable: boolean;
+};

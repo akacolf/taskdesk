@@ -1,20 +1,29 @@
 // Settings › Webhooks: create, configure, and revoke per-person incoming webhook URLs (server/routes/webhooks.ts).
 // Tokens are shown once on creation and never retrievable afterwards.
 import { useEffect, useState } from "react";
-import { api, type WebhookItem } from "./api.ts";
+import { api, type WebhookDeliveryItem, type WebhookItem } from "./api.ts";
 import { useT } from "./i18n.ts";
+import { ago } from "./md.tsx";
 import { SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
 import { Input } from "./components/ui/input.tsx";
-import { Badge, Button, Notice } from "./ui.tsx";
+import { Badge, Button, Notice, type BadgeTone } from "./ui.tsx";
 
 function curlExample(url: string): string {
   return `curl -X POST '${url}' -H 'Content-Type: application/json' -d '{"title":"CI failed","text":"Build #42 failed on main"}'`;
 }
 
-export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
+function deliveryTone(outcome: WebhookDeliveryItem["outcome"]): BadgeTone {
+  if (outcome === "created" || outcome === "replied") return "ok";
+  if (outcome === "error") return "bad";
+  return "neutral";
+}
+
+export function WebhooksPane({ onFlash, onOpenTask }: { onFlash: (msg: string) => void; onOpenTask?: (taskId: string) => void }) {
   const tr = useT();
   const [items, setItems] = useState<WebhookItem[]>([]);
+  const [deliveries, setDeliveries] = useState<WebhookDeliveryItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingDeliveries, setLoadingDeliveries] = useState(true);
   const [name, setName] = useState("");
   const [cwd, setCwd] = useState("");
   const [allowReply, setAllowReply] = useState(false);
@@ -29,6 +38,17 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
   const [privateBase, setPrivateBase] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [updating, setUpdating] = useState<string | null>(null);
+  const [testing, setTesting] = useState<string | null>(null);
+  const [replaying, setReplaying] = useState<string | null>(null);
+
+  const loadDeliveries = () => {
+    setLoadingDeliveries(true);
+    api
+      .webhookDeliveries()
+      .then((res) => setDeliveries(res.deliveries))
+      .catch(() => {})
+      .finally(() => setLoadingDeliveries(false));
+  };
 
   const load = () => {
     setLoading(true);
@@ -41,6 +61,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
       })
       .catch((e) => setLoadError((e as Error).message))
       .finally(() => setLoading(false));
+    loadDeliveries();
   };
 
   useEffect(() => {
@@ -93,6 +114,37 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
       onFlash((e as Error).message);
     } finally {
       setRevoking(null);
+    }
+  };
+
+  const testHook = async (item: WebhookItem) => {
+    if (testing) return;
+    setTesting(item.id);
+    try {
+      const res = await api.testWebhook(item.id);
+      setDeliveries((prev) => [res.delivery, ...prev.filter((d) => d.id !== res.delivery.id)]);
+      setItems((prev) => prev.map((w) => (w.id === item.id ? { ...w, useCount: w.useCount + 1, lastUsedAt: res.delivery.at } : w)));
+      onFlash(tr("Test delivery sent for “{name}”", { name: item.name }));
+    } catch (e) {
+      onFlash((e as Error).message);
+      loadDeliveries();
+    } finally {
+      setTesting(null);
+    }
+  };
+
+  const replay = async (d: WebhookDeliveryItem) => {
+    if (replaying) return;
+    setReplaying(d.id);
+    try {
+      const res = await api.replayWebhookDelivery(d.id);
+      setDeliveries((prev) => [res.delivery, ...prev.filter((x) => x.id !== res.delivery.id)]);
+      onFlash(tr("Delivery replayed for “{name}”", { name: d.webhookName }));
+    } catch (e) {
+      onFlash((e as Error).message);
+      loadDeliveries();
+    } finally {
+      setReplaying(null);
     }
   };
 
@@ -175,6 +227,15 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
               <Button
                 variant="outline"
                 size="sm"
+                disabled={testing === item.id}
+                tip={tr("Send a test delivery through this webhook to verify it works")}
+                onClick={() => void testHook(item)}
+              >
+                {testing === item.id ? tr("Testing…") : tr("Test")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
                 disabled={updating === item.id}
                 tip={tr("Toggle whether this webhook may reply to existing tasks via taskId")}
                 onClick={() => void toggleReply(item)}
@@ -186,6 +247,63 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
               </Button>
             </SetRow>
           ))
+        )}
+      </SetGroup>
+      <SetGroup
+        title={tr("Recent deliveries")}
+        foot={tr("The last 50 incoming deliveries for your webhooks. Secret tokens are never stored here.")}
+        actions={
+          <Button variant="ghost" size="sm" disabled={loadingDeliveries} onClick={loadDeliveries}>
+            {tr("Refresh")}
+          </Button>
+        }
+      >
+        {loadingDeliveries && deliveries.length === 0 ? (
+          <SetRow label={tr("Loading…")}>{null}</SetRow>
+        ) : deliveries.length === 0 ? (
+          <SetRow label={tr("No deliveries yet")}>{null}</SetRow>
+        ) : (
+          deliveries.map((d) => {
+            const label = d.title || (d.source && d.event ? `${d.source} ${d.event}` : d.webhookName);
+            const meta = [
+              d.webhookName,
+              d.source && d.event ? `${d.source} · ${d.event}` : d.source || d.event,
+              d.replayedFrom ? tr("replayed") : null,
+              ago(d.at),
+              d.error || d.summary,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            const outcomeLabel =
+              d.outcome === "created"
+                ? tr("Created")
+                : d.outcome === "replied"
+                  ? tr("Replied")
+                  : d.outcome === "ignored"
+                    ? tr("Ignored")
+                    : `${d.status}`;
+            return (
+              <SetRow key={d.id} label={label} status={meta}>
+                <Badge tone={deliveryTone(d.outcome)}>{outcomeLabel}</Badge>
+                {d.taskId && onOpenTask && (
+                  <Button variant="outline" size="sm" onClick={() => onOpenTask(d.taskId!)}>
+                    {tr("Open task")}
+                  </Button>
+                )}
+                {d.replayable && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={replaying === d.id}
+                    tip={tr("Replay this delivery with its saved payload")}
+                    onClick={() => void replay(d)}
+                  >
+                    {replaying === d.id ? tr("Replaying…") : tr("Replay")}
+                  </Button>
+                )}
+              </SetRow>
+            );
+          })
         )}
       </SetGroup>
       {adding && (

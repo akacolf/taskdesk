@@ -14,11 +14,16 @@ import {
   checkWebhookRateLimit,
   createWebhook,
   deliveryLinks,
+  deliverySummary,
   extractWebhookToken,
   formatWebhookPrompt,
+  getWebhookById,
+  getWebhookDelivery,
   hasAnyWebhooks,
+  listWebhookDeliveries,
   listWebhooks,
   parseWebhookPayload,
+  recordWebhookDelivery,
   recordWebhookUse,
   revokeWebhook,
   taskForLinks,
@@ -26,6 +31,9 @@ import {
   verifyWebhookToken,
   webhookEvent,
   webhookTaskNote,
+  type PublicWebhookDelivery,
+  type WebhookPayload,
+  type WebhookRecord,
 } from '../webhooks.ts';
 import { idempotent } from '../idempotency.ts';
 import { allowedHost, expandHome, json, readBody, requestHost, route, type Router } from './router.ts';
@@ -104,6 +112,75 @@ export type WebhookDispatchDeps = {
   replyTask?: typeof replyTaskFromWebhook;
 };
 
+type DispatchMeta = {
+  source?: string;
+  event?: string;
+  replayedFrom?: string;
+  now?: number;
+};
+
+/** Dispatches a validated payload for a webhook (live delivery, test fire, or replay) and records the delivery log entry. */
+async function dispatchWebhookPayload(
+  rec: WebhookRecord,
+  payload: WebhookPayload,
+  deps: WebhookDispatchDeps,
+  meta: DispatchMeta = {},
+): Promise<{ status: number; body: Record<string, unknown>; delivery: PublicWebhookDelivery }> {
+  const prompt = formatWebhookPrompt(rec.name, payload);
+  const ctx: Ctx = { person: rec.person, actor: { kind: 'system' } };
+  const startTask = deps.startTask ?? startTaskFromWebhook;
+  const replyTask = deps.replyTask ?? replyTaskFromWebhook;
+  let replied = false;
+
+  const result = await asPerson(rec.person, async () => {
+    // With replies allowed, a delivery that names a link one of the person's open tasks produced (its PR, issue,
+    // deploy) goes into that task instead of starting one.
+    const hit = !payload.taskId && rec.allowReply ? taskForLinks(rec.person, deliveryLinks(payload.text)) : null;
+    if (hit) {
+      replied = true;
+      return replyTask(ctx, hit.taskId, { prompt: formatWebhookPrompt(rec.name, payload, hit.link), webhookName: rec.name });
+    }
+    if (payload.taskId) {
+      if (!rec.allowReply) {
+        return { status: 403, body: { error: 'This webhook is not allowed to reply to existing tasks.' } };
+      }
+      replied = true;
+      return replyTask(ctx, payload.taskId, { prompt, webhookName: rec.name });
+    }
+    return startTask(ctx, {
+      title: payload.title,
+      prompt,
+      cwd: rec.cwd ?? payload.cwd, // the person's folder wins: the request is outside input
+      note: webhookTaskNote(rec.name, payload.source),
+      webhookName: rec.name,
+    });
+  });
+
+  const at = meta.now ?? Date.now();
+  if (result.status < 400) recordWebhookUse(rec.id, at);
+  const taskId = typeof result.body.taskId === 'string' ? result.body.taskId : undefined;
+  const errMsg = typeof result.body.error === 'string' ? result.body.error : undefined;
+  const outcome = result.status >= 400 ? 'error' : replied ? 'replied' : 'created';
+  const delivery = recordWebhookDelivery({
+    webhookId: rec.id,
+    webhookName: rec.name,
+    person: rec.person,
+    at,
+    status: result.status,
+    outcome,
+    ...(meta.source ?? payload.source ? { source: meta.source ?? payload.source } : {}),
+    ...(meta.event ? { event: meta.event } : {}),
+    ...(payload.title ? { title: payload.title } : {}),
+    ...(deliverySummary(payload.text) ? { summary: deliverySummary(payload.text) } : {}),
+    ...(taskId ? { taskId } : {}),
+    ...(errMsg ? { error: errMsg } : {}),
+    ...(meta.replayedFrom ? { replayedFrom: meta.replayedFrom } : {}),
+    payload,
+  });
+
+  return { status: result.status, body: result.body, delivery };
+}
+
 /** Handles `POST /webhook/<token>` (and `POST /webhook` with `Authorization: Bearer <token>`). */
 export async function handleIncomingWebhook(
   req: http.IncomingMessage,
@@ -140,6 +217,17 @@ export async function handleIncomingWebhook(
   // GitHub checks a new hook with a ping; answering it with an error marks the hook as failing there.
   if (ev?.sender === 'GitHub' && ev.event === 'ping') {
     req.resume();
+    recordWebhookDelivery({
+      webhookId: rec.id,
+      webhookName: rec.name,
+      person: rec.person,
+      at: Date.now(),
+      status: 200,
+      outcome: 'ignored',
+      source: ev.sender,
+      event: ev.event,
+      title: 'GitHub ping',
+    });
     json(res, 200, { ok: true });
     return;
   }
@@ -150,6 +238,17 @@ export async function handleIncomingWebhook(
   await idempotent(`webhook:${rec.id}`, req, res, async () => {
     const rl = checkWebhookRateLimit(rec.id);
     if (!rl.ok) {
+      recordWebhookDelivery({
+        webhookId: rec.id,
+        webhookName: rec.name,
+        person: rec.person,
+        at: Date.now(),
+        status: 429,
+        outcome: 'error',
+        ...(ev?.sender ? { source: ev.sender } : {}),
+        ...(ev?.event ? { event: ev.event } : {}),
+        error: 'Rate limit exceeded. Try again later.',
+      });
       res.writeHead(429, {
         'content-type': 'application/json',
         'retry-after': String(rl.retryAfterSeconds),
@@ -161,52 +260,95 @@ export async function handleIncomingWebhook(
 
     const bodyRes = await readRawBody(req, WEBHOOK_BODY_LIMIT);
     if (!bodyRes.ok) {
+      recordWebhookDelivery({
+        webhookId: rec.id,
+        webhookName: rec.name,
+        person: rec.person,
+        at: Date.now(),
+        status: bodyRes.status,
+        outcome: 'error',
+        ...(ev?.sender ? { source: ev.sender } : {}),
+        ...(ev?.event ? { event: ev.event } : {}),
+        error: bodyRes.error,
+      });
       json(res, bodyRes.status, { error: bodyRes.error });
       return;
     }
 
     const parsed = parseWebhookPayload(bodyRes.raw, String(req.headers['content-type'] ?? 'application/json'), ev);
     if (!parsed.ok) {
+      recordWebhookDelivery({
+        webhookId: rec.id,
+        webhookName: rec.name,
+        person: rec.person,
+        at: Date.now(),
+        status: 400,
+        outcome: 'error',
+        ...(ev?.sender ? { source: ev.sender } : {}),
+        ...(ev?.event ? { event: ev.event } : {}),
+        error: parsed.error,
+      });
       json(res, 400, { error: parsed.error });
       return;
     }
 
-    const payload = parsed.payload;
-    const prompt = formatWebhookPrompt(rec.name, payload);
-    const ctx: Ctx = { person: rec.person, actor: { kind: 'system' } };
-    const startTask = deps.startTask ?? startTaskFromWebhook;
-    const replyTask = deps.replyTask ?? replyTaskFromWebhook;
-
-    const result = await asPerson(rec.person, async () => {
-      // With replies allowed, a delivery that names a link one of the person's open tasks produced (its PR, issue,
-      // deploy) goes into that task instead of starting one.
-      const hit = !payload.taskId && rec.allowReply ? taskForLinks(rec.person, deliveryLinks(payload.text)) : null;
-      if (hit) return replyTask(ctx, hit.taskId, { prompt: formatWebhookPrompt(rec.name, payload, hit.link), webhookName: rec.name });
-      if (payload.taskId) {
-        if (!rec.allowReply) {
-          return { status: 403, body: { error: 'This webhook is not allowed to reply to existing tasks.' } };
-        }
-        return replyTask(ctx, payload.taskId, { prompt, webhookName: rec.name });
-      }
-      return startTask(ctx, {
-        title: payload.title,
-        prompt,
-        cwd: rec.cwd ?? payload.cwd, // the person's folder wins: the request is outside input
-        note: webhookTaskNote(rec.name, payload.source),
-        webhookName: rec.name,
-      });
+    const result = await dispatchWebhookPayload(rec, parsed.payload, deps, {
+      source: ev?.sender,
+      event: ev?.event,
     });
-
-    if (result.status < 400) recordWebhookUse(rec.id);
     json(res, result.status, result.body);
   }, Date.now(), ev?.delivery);
 }
 
-/** Registers authenticated management routes `/api/webhooks` and `/api/webhooks/:id`. */
-export function register(router: Router) {
+/** Registers authenticated management routes `/api/webhooks`, `/api/webhooks/deliveries`, and `/api/webhooks/:id`. */
+export function register(router: Router, deps: WebhookDispatchDeps = {}) {
   router.add(async (ctx, req, res, url) => {
     const { parts, method } = route(req, url);
     if (parts[0] !== 'api' || parts[1] !== 'webhooks') return false;
+
+    if (parts.length === 3 && parts[2] === 'deliveries' && method === 'GET') {
+      if (byAgent(ctx)) return json(res, 403, { error: 'Only the person can view webhook deliveries (Settings › Webhooks).' });
+      const webhookId = url.searchParams.get('webhookId')?.trim() || undefined;
+      return json(res, 200, { deliveries: listWebhookDeliveries(ctx.person, webhookId) });
+    }
+
+    if (parts.length === 5 && parts[2] === 'deliveries' && parts[4] === 'replay' && method === 'POST') {
+      if (byAgent(ctx)) return json(res, 403, { error: 'Only the person can replay a webhook delivery (Settings › Webhooks).' });
+      const deliveryId = decodeId(parts[3]);
+      if (deliveryId === null) return json(res, 400, { error: 'Invalid delivery id.' });
+      const orig = getWebhookDelivery(ctx.person, deliveryId);
+      if (!orig) return json(res, 404, { error: 'Delivery not found.' });
+      if (!orig.payload) return json(res, 400, { error: 'This delivery has no payload to replay.' });
+      const rec = getWebhookById(ctx.person, orig.webhookId);
+      if (!rec) return json(res, 404, { error: 'Webhook was revoked.' });
+      const result = await dispatchWebhookPayload(rec, orig.payload, deps, {
+        source: orig.source,
+        event: orig.event,
+        replayedFrom: orig.id,
+      });
+      return json(res, result.status, { ...result.body, delivery: result.delivery });
+    }
+
+    if (parts.length === 4 && parts[3] === 'test' && method === 'POST') {
+      if (byAgent(ctx)) return json(res, 403, { error: 'Only the person can test an incoming webhook (Settings › Webhooks).' });
+      const id = decodeId(parts[2]);
+      if (id === null) return json(res, 400, { error: 'Invalid webhook id.' });
+      const rec = getWebhookById(ctx.person, id);
+      if (!rec) return json(res, 404, { error: 'Webhook not found.' });
+      const body = await readBody(req);
+      const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : `Test: ${rec.name}`;
+      const text =
+        typeof body.text === 'string' && body.text.trim()
+          ? body.text.trim()
+          : `Test delivery sent from Settings › Webhooks for “${rec.name}”. Confirm you received this and then finish.`;
+      const result = await dispatchWebhookPayload(
+        rec,
+        { title, text, source: 'Test' },
+        deps,
+        { source: 'Test', event: 'test' },
+      );
+      return json(res, result.status, { ...result.body, delivery: result.delivery });
+    }
 
     if (parts.length === 2 && method === 'GET') {
       if (byAgent(ctx)) return json(res, 403, { error: 'Only the person can view incoming webhooks (Settings › Webhooks).' });
