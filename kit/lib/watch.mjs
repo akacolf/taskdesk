@@ -257,19 +257,50 @@ export function recordLimit(where, text, now = Date.now()) {
 }
 
 function check(file) {
-  const st = fs.statSync(file, { throwIfNoEntry: false })
-  if (!st?.isFile()) return
-  const from = offsets.get(file) ?? 0
-  if (st.size <= from) {
-    if (st.size < from) offsets.set(file, st.size)
+  let st
+  try {
+    st = fs.statSync(file, { throwIfNoEntry: false })
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      offsets.delete(file)
+      partial.delete(file)
+      return
+    }
+    throw err
+  }
+  if (!st?.isFile()) {
+    offsets.delete(file)
+    partial.delete(file)
     return
   }
-  const fd = fs.openSync(file, 'r')
+  let from = offsets.get(file) ?? 0
+  if (st.size < from) {
+    from = 0
+    partial.delete(file)
+  }
+  if (st.size === from) {
+    offsets.set(file, from)
+    return
+  }
   const buf = Buffer.alloc(st.size - from)
-  fs.readSync(fd, buf, 0, buf.length, from)
-  fs.closeSync(fd)
-  offsets.set(file, st.size)
-  const lines = ((partial.get(file) ?? '') + buf.toString('utf8')).split('\n')
+  let fd
+  let n
+  try {
+    fd = fs.openSync(file, 'r')
+    n = fs.readSync(fd, buf, 0, buf.length, from)
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      offsets.delete(file)
+      partial.delete(file)
+      return
+    }
+    throw err
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd)
+  }
+  offsets.set(file, from + n)
+  if (n === 0) return
+  const lines = ((partial.get(file) ?? '') + buf.subarray(0, n).toString('utf8')).split('\n')
   partial.set(file, lines.pop())
   for (const line of lines) {
     if (!line.includes('"rate_limit"') && !line.includes('"usageLimitNote"')) continue
@@ -304,10 +335,18 @@ function check(file) {
 
 export function watch() {
   fs.mkdirSync(PROJECTS, { recursive: true })
-  for (const f of walk(PROJECTS)) offsets.set(f, fs.statSync(f).size) // only what happens from now on
+  for (const f of walk(PROJECTS)) {
+    const st = fs.statSync(f, { throwIfNoEntry: false })
+    if (st?.isFile()) offsets.set(f, st.size) // only what happens from now on
+  }
   log(`watching ${PROJECTS}`)
   fs.watch(PROJECTS, { recursive: true }, (_, name) => {
-    if (name?.endsWith('.jsonl')) check(path.join(PROJECTS, name))
+    if (!name?.endsWith('.jsonl')) return
+    try {
+      check(path.join(PROJECTS, name))
+    } catch (err) {
+      log(`watch (${name}): ${err.message}`)
+    }
   })
   // usage.json is small and written at most once a minute per session; polling is enough.
   log(`usage warning from ${USAGE_FILE}`)
