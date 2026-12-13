@@ -864,3 +864,21 @@ test('archived, deleted or handed over: the task\'s open requests close and its 
   await assert.rejects(sl.approveLogin('alice', open.id, {}, open.rev, fakeOp), /expired already/);
   assert.equal(sl.getLoginGrant(other.id)!.state, 'pending', 'another task keeps its request');
 });
+
+test('free-vault fill history survives a service restart and subsequent saves', async () => {
+  await setup();
+  sl.logFreeFill('alice', 't9', 'Sign in to GitHub', 'work', { item: 'GitHub', site: 'github.com', kind: 'login', status: 'ok' });
+  sl.logFreeFill('alice', 't9', 'Sign in to GitHub', 'work', { item: 'GitHub', site: 'github.com', kind: 'otp', status: 'ok' });
+  assert.equal(sl.freeFillsOf('alice').length, 2);
+  sl._restart();
+  const afterRestart = sl.freeFillsOf('alice');
+  assert.equal(afterRestart.length, 2);
+  assert.equal(afterRestart[0].kind, 'otp');
+  assert.equal(afterRestart[1].kind, 'login');
+  assert.equal(afterRestart[1].item, 'GitHub');
+  assert.equal(afterRestart[1].vault, 'work');
+  // A later save (e.g. updating a person setting) must not drop the reloaded fills.
+  sl.setPhoneKey('alice', phone.pub, undefined);
+  sl._restart();
+  assert.equal(sl.freeFillsOf('alice').length, 2);
+});
