@@ -38,11 +38,46 @@ export const EXCEPTIONS = [
 
 /** True when an SPDX expression ("MIT", "(MPL-2.0 OR Apache-2.0)", "MIT AND Zlib") is allowed. */
 export function allowedExpr(expr) {
-  const s = String(expr || '').trim().replace(/^\((.*)\)$/, '$1').trim()
-  if (!s) return false
-  if (/\bOR\b/.test(s)) return s.split(/\s+OR\s+/).some(allowedExpr)
-  if (/\bAND\b/.test(s)) return s.split(/\s+AND\s+/).every(allowedExpr)
-  return ALLOWED.has(s.replace(/^\((.*)\)$/, '$1'))
+  const tokens = String(expr || '').trim().match(/[()]|[^\s()]+/g)
+  if (!tokens) return false
+  let i = 0
+  const parseExpr = () => {
+    let val = parseTerm()
+    if (val === null) return null
+    while (tokens[i] === 'OR') {
+      i++
+      const rhs = parseTerm()
+      if (rhs === null) return null
+      val = val || rhs
+    }
+    return val
+  }
+  const parseTerm = () => {
+    let val = parseFactor()
+    if (val === null) return null
+    while (tokens[i] === 'AND') {
+      i++
+      const rhs = parseFactor()
+      if (rhs === null) return null
+      val = val && rhs
+    }
+    return val
+  }
+  const parseFactor = () => {
+    const tok = tokens[i]
+    if (!tok || tok === ')' || tok === 'AND' || tok === 'OR') return null
+    if (tok === '(') {
+      i++
+      const val = parseExpr()
+      if (val === null || tokens[i] !== ')') return null
+      i++
+      return val
+    }
+    i++
+    return ALLOWED.has(tok)
+  }
+  const result = parseExpr()
+  return result === true && i === tokens.length
 }
 
 const matches = (pattern, name) => (pattern.endsWith('*') ? name.startsWith(pattern.slice(0, -1)) : name === pattern)
