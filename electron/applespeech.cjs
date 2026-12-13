@@ -223,10 +223,13 @@ function create(o = {}) {
     let fallbackInFlight = null;
     let stopPromise = null;
 
-    const child = spawn(bin, ['stream', ...readyList], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(bin, ['stream', ...readyList], { stdio: ['pipe', 'pipe', 'ignore'] });
     child.stdin.on('error', () => {});
     let outBuf = '';
-    const exited = new Promise((resolve) => child.once('close', (code) => resolve(code)));
+    const exited = new Promise((resolve) => {
+      child.once('close', (code) => resolve(code));
+      child.once('error', () => resolve(-1));
+    });
 
     const runFallback = () => {
       if (stopped || fallbackBusy || pcmBytes <= lastFallbackBytes || pcmBytes < 16000) return;

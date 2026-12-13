@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { keyLabel } = require('./dictation.cjs');
+const { keyLabel, createLiveApple } = require('./dictation.cjs');
 
 test('keyLabel: built-in keys, function keys, HID specs, and unknown specs', () => {
   assert.equal(keyLabel('fn'), 'None');
@@ -13,4 +13,24 @@ test('keyLabel: built-in keys, function keys, HID specs, and unknown specs', () 
   assert.equal(keyLabel('hid:42'), 'Special key (42)');
   assert.equal(keyLabel('key:999'), 'key:999');
   assert.equal(keyLabel('custom-spec'), 'custom-spec');
+});
+
+test('createLiveApple: stop while startLive is pending cancels the session instead of leaking it', async () => {
+  let resolveStart;
+  let stoppedCount = 0;
+  const live = createLiveApple({
+    apple: {
+      startLive: () => new Promise((r) => { resolveStart = r; }),
+    },
+    readVoice: async () => {},
+    getLanguages: () => ['en'],
+    getSystemLanguages: () => ['en-US'],
+  });
+  const starting = live.start(() => {});
+  await new Promise((r) => setTimeout(r, 10));
+  await live.stop();
+  resolveStart({ push() {}, stop: async () => { stoppedCount++; } });
+  const res = await starting;
+  assert.equal(res, null);
+  assert.equal(stoppedCount, 1);
 });

@@ -125,3 +125,17 @@ esac`),
   await live.stop();
   assert.equal(pcmToWav(Buffer.alloc(8)).slice(0, 4).toString(), 'RIFF');
 });
+
+test('startLive: handles helper spawn ENOENT without crashing and stop resolves cleanly', async () => {
+  const o = {
+    ...fake(`case "$1" in
+  available) echo '{"value":"en-US"}' ;;
+  prepare) echo "{\\"value\\":\\"$2\\"}"; rm -f "$0" ;;
+esac`),
+    liveFallbackMs: 60_000,
+  };
+  const b = create(o);
+  const live = await b.startLive(['en'], [], () => {});
+  assert.ok(live);
+  await live.stop();
+});
