@@ -39,6 +39,7 @@ import { extraLinks, fieldsReply, replyWithFields } from "./cardparts.ts";
 import { canDo, onlyText, personName, type OwnerAction } from "./team.ts";
 import { remindAtOf } from "./when.ts";
 import { useT, useTN, whenAt } from "./i18n.ts";
+import { FIRST_EVENT } from "./keyhints.ts";
 
 /** A number key (1–9) for the focused open card (App.tsx sends it). */
 export const DOCK_KEY = "taskdesk:dock-key";
@@ -75,6 +76,11 @@ export type DockProps = {
 export function OpenCards(p: DockProps) {
   const tr = useT();
   const { dock } = p;
+  // The first real question with options and the first done card name their key once (web/keyhints.ts).
+  const firstKind = dock.asks.some((a) => a.options.some((o) => o.kind !== "remind")) ? "option" : !dock.asks.length && !dock.proposal && dock.done ? "archive" : null;
+  useEffect(() => {
+    if (firstKind) window.dispatchEvent(new CustomEvent(FIRST_EVENT, { detail: firstKind }));
+  }, [firstKind, p.task.id]);
   if (dock.asks.length) {
     const ask = dock.asks[0];
     return (
@@ -758,7 +764,7 @@ function DockDone({ p, done }: { p: DockProps; done: DoneEv }) {
                   type="button"
                   className={`dock-opt${k === 0 ? " first" : ""}`}
                   onClick={() => p.onNext(i, note)}
-                  data-tip={steps[i].kind === "new" ? `${tr("Archives this task and starts a new task in the same folder")} · ${k + 1}` : `${tr("The agent goes on with this here")} · ${k + 1}`}
+                  data-tip={steps[i].kind === "new" ? `${tr("Starts a new task in the same folder; this one stays open")} · ${k + 1}` : `${tr("The agent goes on with this here")} · ${k + 1}`}
                   aria-keyshortcuts={ariaKeys(k < 9 && k + 1)}
                 >
                   {k < 9 && <Kbd hint>{k + 1}</Kbd>}

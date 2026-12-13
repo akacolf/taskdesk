@@ -10,7 +10,7 @@ import { DATA_DIR } from './store.ts';
 export type StepId = 'hello' | 'use' | 'model' | 'github' | 'computer' | 'access' | 'intro';
 /** Every step the tour knows, in the setup wizard's order (web/setupflow.ts, docs/setup-flow.md): the person's name and
  *  how they use Taskdesk (one screen in the app: hello + use; the setup session picks its items by that), then the AI
- *  setup. (The shortcut practice is gone; a tour file that still names it reads without it, `loadTour`.) */
+ *  setup. (The app's keyboard practice comes before them and is no step here: an agent cannot do it for the person. An old tour file that still names a `practice` step reads without it, `loadTour`.) */
 export const ALL_STEPS: StepId[] = ['hello', 'use', 'model', 'github', 'computer', 'access', 'intro'];
 /** Steps the tour had once and no longer has. 'install' ("Install what Taskdesk needs") is gone: Claude Code installs on
  *  the AI account step when the person picks Claude, the GitHub CLI on the GitHub step. An agent that still posts one
@@ -21,7 +21,7 @@ export const isRetiredStep = (s: unknown): s is (typeof RETIRED_STEPS)[number] =
 export const retiredNote = (s: string) =>
   `The step "${s}" is no longer part of the tour: nothing to do. Claude Code installs on the "model" step when Claude is picked (POST /api/install {only: ["claude"]}), the GitHub CLI on the "github" step (POST /api/install {only: ["gh"]}).`;
 /** The first start on a computer (agents run on it): the same order as on a server (SERVER_STEPS): name and use, the
- *  model, GitHub, computer use (Mac), the three things to know. Only the computer's import (the app's screen on a
+ *  model, GitHub, computer use (Mac), the launch screen. Only the computer's import (the app's screen on a
  *  server) differs. */
 export const TOUR_STEPS: StepId[] = ['hello', 'use', 'model', 'github', 'computer', 'access', 'intro'];
 /** The first start on a server (after the desktop app joined it): name and use, the model (required), GitHub (skippable), computer
@@ -67,7 +67,7 @@ export const TITLES: Record<StepId, string> = {
   github: 'GitHub (optional)',
   computer: 'Computer use on this computer (optional)',
   access: 'Computer use permissions (macOS)',
-  intro: 'Three things to know (how Taskdesk works)',
+  intro: 'The launch screen (starts the setup chat)',
 };
 
 /** For agents: which calls do a step (besides `POST /api/onboarding`). */
@@ -79,7 +79,7 @@ export const HOW: Record<StepId, string> = {
   github: 'The sign-in hands its token to the GitHub CLI: on a computer without it, POST /api/install {only: ["gh"]} first (a pinned, checksum-checked release, no admin rights; on a Mac {only: ["clt"]} optionally adds Apple\'s Command Line Tools, git for agents, through Apple\'s own dialog). The person signs in (POST /api/github/login is the person\'s own; an agent puts `taskdesk github login` on a card). {step: "github", action: "done"} is refused until `gh` is signed in. Skip marks the setup item "github" as Later.',
   computer: 'Recommended: "on". value "on" or "off": Settings › Features › Computer use (POST /api/settings {features: {computerUse}}) and the setup item "cua" (on: back on the list, off: declined). Off or skip also skips "access". Where "access" follows (a Mac), "on" only answers the question: computer use is turned on (and Cua Driver installed) by "access" done.',
   access: 'The two macOS permissions for Cua Driver: GET /api/mac-permissions, POST /api/mac-permissions/cua opens the guide. Done turns computer use on (the desktop app installs Cua Driver if it is missing). Skip means not now: nothing is installed or asked, computer use stays off and the setup item "cua" is Later; only the person\'s explicit yes turns it on later.',
-  intro: 'Three short cards for the person (tasks; cards and Needs you; the phone app); an agent marks it done or skips it.',
+  intro: 'The launch screen: the setup chat starts from it; an agent marks it done or skips it.',
 };
 
 export function stepState(t: Tour, id: StepId): StepState {

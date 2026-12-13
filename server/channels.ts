@@ -636,7 +636,6 @@ const startingFor = new Set<string>();
 
 /** The person's message into the chat task (starting it when there is none). */
 export async function deliver(person: string | null, text: string, voice?: string, ref?: number, ch?: ChannelId) {
-  const { callApi } = await import('./tools.ts');
   const ctx: Ctx = person ? { person, actor: { kind: 'person', person } } : { person: null, actor: { kind: 'system' } };
   const st = chatState(person);
   const live = (t: Task | undefined): t is Task => !!t && (person === null || t.owner === person);
@@ -648,6 +647,8 @@ export async function deliver(person: string | null, text: string, voice?: strin
     newChat(person);
     return say(person, 'OK, the next message starts a fresh chat.');
   }
+  // After help and new, which do not call the API: the first load of tools.ts is slow (a test that sends /new should not wait for it).
+  const { callApi } = await import('./tools.ts');
   if (cmd === 'stop') {
     if (live(task)) await callApi(ctx, 'POST', `/api/tasks/${task.id}/stop`);
     return say(person, 'Stopped.');

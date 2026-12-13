@@ -36,7 +36,7 @@ function waitForIdle(signal: AbortSignal): Promise<void> {
 }
 
 /** One burst of confetti from the card; a canvas of its own that goes when done. */
-function celebrate(from: DOMRect | undefined) {
+export function celebrate(from: DOMRect | undefined) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const c = document.createElement('canvas');
   c.className = 'star-confetti';
