@@ -492,15 +492,17 @@ function idOf(body) {
 // ---------- Local (stdio) connectors: one shared process ----------
 
 class Local {
-  constructor(name, command, env) {
+  constructor(name, command, env, idleMs = IDLE_MS) {
     this.name = name
     this.command = command
     this.env = env
+    this.idleMs = idleMs
     this.proc = null
     this.ready = null
     this.pending = new Map()
     this.seq = 0
     this.timer = null
+    this.busy = 0
   }
   start() {
     if (this.ready) return this.ready
@@ -534,6 +536,8 @@ class Local {
     return this.ready
   }
   stop() {
+    clearTimeout(this.timer)
+    this.timer = null
     this.proc?.kill('SIGTERM')
     this.proc = null
     this.ready = null
@@ -544,7 +548,9 @@ class Local {
   }
   touch() {
     clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.stop(), IDLE_MS)
+    this.timer = null
+    if (this.busy > 0) return
+    this.timer = setTimeout(() => this.stop(), this.idleMs)
     this.timer.unref?.()
   }
   write(m) {
@@ -581,7 +587,9 @@ class Local {
   /** One JSON-RPC message from a client; the answer (or null for a notification). */
   async handle(msg) {
     if (msg.id === undefined) return null
-    this.touch()
+    this.busy++
+    clearTimeout(this.timer)
+    this.timer = null
     try {
       const init = await this.start()
       if (msg.method === 'initialize') {
@@ -595,6 +603,9 @@ class Local {
       return { jsonrpc: '2.0', id: msg.id, ...r }
     } catch (e) {
       return rpcError(msg.id, e.message)
+    } finally {
+      this.busy--
+      if (this.proc) this.touch()
     }
   }
 }
@@ -656,7 +667,7 @@ async function protectedCall(store, name, c, req, res, body, { locals, runComman
     if (!slot) {
       const dir = grant ? grantDir(store.name, grant.id) : null
       const extra = grant ? grantEnv(c, grant.token, { dir, expiresAt: grant.expiresAt, scopes: grant.scopes }) : { env: {} }
-      const l = new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir, TASKDESK_KIT_GRANT_ENV: JSON.stringify(extra.env) })
+      const l = new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir, TASKDESK_KIT_GRANT_ENV: JSON.stringify(extra.env) }, grant ? GRANT_IDLE_MS : 60_000)
       l.onStop = () => {
         dropGrantFiles(extra.dir)
         locals.delete(id)
@@ -667,10 +678,6 @@ async function protectedCall(store, name, c, req, res, body, { locals, runComman
       if (grant?.expiresAt) setTimeout(() => slot.l.stop(), Math.max(1000, grant.expiresAt - Date.now())).unref?.()
     }
     const r = await slot.l.handle(m)
-    // Idle approvals and list-only servers go soon.
-    clearTimeout(slot.l.timer)
-    slot.l.timer = setTimeout(() => slot.l.stop(), grant ? GRANT_IDLE_MS : 60_000)
-    slot.l.timer.unref?.()
     if (m.method === 'initialize' && r?.result) writeCache(store, name, { ...(readCache(store, name) ?? {}), init: r.result })
     if (m.method === 'tools/list' && r?.result?.tools && !m.params?.cursor) writeCache(store, name, { ...(readCache(store, name) ?? {}), tools: r.result.tools, at: Date.now() })
     return r
@@ -744,7 +751,7 @@ async function sealedCall(store, name, c, req, res, body, grant, e, { locals, ru
   if (!slot) {
     const dir = grantDir(store.name, grant.id)
     const mat = materialize(c, e.cred, dir)
-    const l = new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir, TASKDESK_KIT_GRANT_ENV: JSON.stringify(mat.env), TASKDESK_KIT_GRANT_KEYS: JSON.stringify(e.cred.keys ?? {}) })
+    const l = new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir, TASKDESK_KIT_GRANT_ENV: JSON.stringify(mat.env), TASKDESK_KIT_GRANT_KEYS: JSON.stringify(e.cred.keys ?? {}) }, GRANT_IDLE_MS)
     const check = () => {
       const now = collect(e.cred, mat.files)
       if (now) reseal(store, name, grant, e, now, log)
@@ -758,9 +765,6 @@ async function sealedCall(store, name, c, req, res, body, grant, e, { locals, ru
     locals.set(id, slot)
     setTimeout(() => slot.l.stop(), Math.max(1000, e.until - Date.now())).unref?.()
   }
-  clearTimeout(slot.l.timer)
-  slot.l.timer = setTimeout(() => slot.l.stop(), GRANT_IDLE_MS)
-  slot.l.timer.unref?.()
   try {
     return await local(slot.l, req, res, body)
   } finally {
@@ -834,7 +838,7 @@ export function asksRefusal(name, body) {
  * single: { name, dir }: the one person it serves, from that folder (this user's own, one Linux user per person).
  * Options for tests: hosts, port, runCommand, fetch.
  */
-export function serve({ hosts, port = gatewayPort(), single, runCommand = () => [NODE, BIN, 'run'], f = fetch, log = console.error } = {}) {
+export function serve({ hosts, port = gatewayPort(), single, runCommand = () => [NODE, BIN, 'run'], f = fetch, log = console.error, idleMs = IDLE_MS } = {}) {
   if (!validPerson(single?.name) || !single.dir) throw new Error('gateway: no person to serve (gateway.json)')
   const locals = new Map()
   const handler = async (req, res) => {
@@ -913,7 +917,7 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
       if (locals.get(id)?.key !== key) {
         locals.get(id)?.l.stop()
         // `taskdesk run` with this person's folder: their connectors.json and keys, nobody else's.
-        locals.set(id, { key, l: new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir }) })
+        locals.set(id, { key, l: new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir }, idleMs) })
       }
       if (keep) {
         let one = null

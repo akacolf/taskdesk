@@ -1159,3 +1159,45 @@ test("a connector's sign-in goes with it: gone after remove, never handed to ano
     await s.close()
   }
 })
+
+test('a local connector stays alive while a call exceeds idleMs and stops once idle afterwards', async () => {
+  const slowServer = path.join(root, 'slow-mcp.mjs')
+  fs.writeFileSync(
+    slowServer,
+    `import readline from 'node:readline'
+const out = m => process.stdout.write(JSON.stringify(m) + '\\n')
+readline.createInterface({ input: process.stdin }).on('line', l => {
+  const m = JSON.parse(l)
+  if (m.method === 'initialize') return out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'slow', version: '1' } } })
+  if (m.method === 'tools/call') {
+    const ms = Number(m.params?.arguments?.delayMs ?? 0)
+    const reply = () => out({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: String(process.pid) }] } })
+    if (ms > 0) setTimeout(reply, ms)
+    else reply()
+  }
+})
+`,
+  )
+  const { g, u } = await start(
+    { slow: { type: 'stdio', command: 'x' } },
+    { runCommand: () => [process.execPath, slowServer], idleMs: 120 },
+  )
+  try {
+    const call = (id, delayMs) =>
+      post(`${u}/mcp/slow`, { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'wait', arguments: { delayMs } } }).then(r => r.json())
+    // Call lasts 260ms (> 120ms idleMs): the busy counter keeps the idle timer from stopping the process mid-call.
+    const first = await call(1, 260)
+    const pid1 = Number(first.result?.content?.[0]?.text)
+    assert.ok(pid1 > 0, `expected slow call to succeed, got: ${JSON.stringify(first)}`)
+    // A follow-up call immediately after still hits the same process.
+    const second = await call(2, 0)
+    assert.equal(Number(second.result?.content?.[0]?.text), pid1)
+    // Once idle past idleMs, the process is stopped and the next call starts a fresh one.
+    await new Promise(r => setTimeout(r, 220)) // allow: wait past idleMs (120ms) so the idle timer stops the connector
+    const third = await call(3, 0)
+    const pid3 = Number(third.result?.content?.[0]?.text)
+    assert.ok(pid3 > 0 && pid3 !== pid1, `expected a new process after idle stop, got pid=${pid3} (was ${pid1})`)
+  } finally {
+    await g.close()
+  }
+})
