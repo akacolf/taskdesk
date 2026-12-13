@@ -68,7 +68,7 @@ export function closeAtStart(): number {
   } catch (e) {
     console.log(`[approvals] Mac requests: ${(e as Error).message}`);
   }
-  const ids = new Set([...openLoginTaskIds(), ...openGrantTaskIds(), ...openSmsTaskIds(), ...openMacTaskIds()]);
+  const ids = openApprovalTaskIds();
   for (const id of ids) {
     const t = getTask(id);
     const workflow = t?.workflow?.jobs?.some((j) => !j.paused);

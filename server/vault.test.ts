@@ -362,3 +362,33 @@ test('"Asks you" for a kit connector: a restart ends its accesses, open requests
   again.approve('alice', open.id, undefined, undefined);
   assert.equal(again.getGrant(open.id)?.state, 'active');
 });
+
+test('malformed vault.json entries (null grants, null calls, array accounts) do not crash load or lose new accounts', async () => {
+  const dir = process.env.TASKDESK_DATA!;
+  const vaultFile = path.join(dir, 'vault.json');
+
+  // 1. null/string grant, null call, array accounts
+  fs.writeFileSync(
+    vaultFile,
+    JSON.stringify({
+      accounts: [],
+      grants: [null, 'bad', { id: 'g1', person: 'alice', taskId: 't1', state: 'pending', calls: [null] }],
+      asks: { alice: ['notion', 123] },
+    }),
+  );
+  const v1 = await import(`./vault.ts?malformed1=${Date.now()}`);
+  assert.deepEqual(v1.openGrantTaskIds(), ['t1']);
+  assert.deepEqual(v1.kitAccountsOf('alice').map((a: { connector: string }) => a.connector), ['notion']);
+  const added = v1._addAccount('alice', 'google', 'me@acme.example');
+  assert.equal(added.connector, 'google-acme');
+
+  // Persisted as an object (not lost inside accounts: [])
+  const v2 = await import(`./vault.ts?malformed2=${Date.now()}`);
+  assert.equal(v2.accountsOf('alice').length, 1);
+
+  // 2. Non-object account entry inside accounts[person]
+  fs.writeFileSync(vaultFile, JSON.stringify({ accounts: { alice: [null, 'bad'] }, grants: [] }));
+  const v3 = await import(`./vault.ts?malformed3=${Date.now()}`);
+  assert.deepEqual(v3.accountsOf('alice'), []);
+  assert.equal(v3._addAccount('alice', 'google', 'me@acme.example').connector, 'google-acme');
+});

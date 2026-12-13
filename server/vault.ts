@@ -246,23 +246,36 @@ export function onGrantChange(fn: (g: Grant) => void) {
   listeners.add(fn);
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
 function load(): Saved {
   if (saved) return saved;
+  let next: Saved;
   try {
-    const v = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
-    const clients = v.clients && typeof v.clients === 'object' ? v.clients : undefined;
-    const asks = v.asks && typeof v.asks === 'object' ? v.asks : undefined;
-    saved = { accounts: v.accounts ?? {}, grants: Array.isArray(v.grants) ? v.grants : [], ...(clients ? { clients } : {}), ...(asks ? { asks } : {}) };
+    const raw = JSON.parse(fs.readFileSync(FILE, 'utf8')) as unknown;
+    const v = isRecord(raw) ? raw : {};
+    const accounts: Record<string, Account[]> = {};
+    if (isRecord(v.accounts)) {
+      for (const [person, list] of Object.entries(v.accounts)) {
+        if (Array.isArray(list)) accounts[person] = list.filter((a): a is Account => isRecord(a));
+      }
+    }
+    const grants = Array.isArray(v.grants) ? v.grants.filter((g): g is Grant => isRecord(g)) : [];
+    const clients = isRecord(v.clients) ? (v.clients as Saved['clients']) : undefined;
+    const asks = isRecord(v.asks)
+      ? (Object.fromEntries(Object.entries(v.asks).filter(([, list]) => Array.isArray(list))) as Saved['asks'])
+      : undefined;
+    next = { accounts, grants, ...(clients ? { clients } : {}), ...(asks ? { asks } : {}) };
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(FILE, e);
-    saved = { accounts: {}, grants: [] };
+    next = { accounts: {}, grants: [] };
   }
-  for (const g of saved.grants) {
+  for (const g of next.grants) {
     // Grants from before connectors: read only.
     if (!g.mode) g.mode = 'read';
     if (!Array.isArray(g.calls)) g.calls = [];
     // Calls from before connectors: a path and an HTTP status number; the phone reads tool + 'ok' | 'error'.
-    g.calls = g.calls.map((c) => {
+    g.calls = g.calls.filter(isRecord).map((c) => {
       const old = c as unknown as { path?: string; status?: unknown };
       const status = typeof old.status === 'number' ? (old.status >= 200 && old.status < 300 ? 'ok' : 'error') : (c.status ?? 'ok');
       return { at: c.at, tool: c.tool ?? old.path ?? '?', status, ...(c.detail ? { detail: c.detail } : {}) } as Call;
@@ -273,6 +286,7 @@ function load(): Saved {
       if (g.linked) restarted.push({ id: g.id, person: g.person, account: g.account });
     }
   }
+  saved = next;
   return saved;
 }
 
@@ -303,7 +317,7 @@ const kitAccount = (connector: string): Account => ({ id: kitAccountId(connector
 
 /** The person's kit connectors at "Asks you", as accounts (`kind: 'connector'`). */
 export function kitAccountsOf(person: string): Account[] {
-  return (load().asks?.[person] ?? []).filter((n) => CONNECTOR.test(n)).map(kitAccount);
+  return (load().asks?.[person] ?? []).filter((n) => typeof n === 'string' && CONNECTOR.test(n)).map(kitAccount);
 }
 
 /** Every connector of the person that asks first: the protected accounts, then the kit connectors at "Asks you". */

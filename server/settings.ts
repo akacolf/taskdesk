@@ -173,11 +173,12 @@ export function getSettings(person: string | null = currentPerson()): Settings {
   const file = fileOf(person);
   let saved: Partial<Settings> = {};
   try {
-    saved = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Settings>;
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) saved = parsed as Partial<Settings>;
   } catch {
     // first start
   }
-  const name = (person && getPerson(person)?.name) || saved.name?.trim() || guessName();
+  const name = (person && getPerson(person)?.name) || (typeof saved.name === 'string' ? saved.name.trim() : '') || guessName();
   // The welcome tour's "How will you use Taskdesk?" is the Developer switch. Its step saves the switch here too
   // (routes/setup.ts); a person whose answer is only in onboarding.json (an older server, a move from the computer)
   // gets it from there, and the next save keeps it in this file.
@@ -205,7 +206,8 @@ export function saveSettings(patch: Partial<Settings>, person: string | null = c
   // Keep what other modules keep in the same file (serveraccounts.ts: a person's accountOrder).
   let raw: Record<string, unknown> = {};
   try {
-    raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) raw = parsed as Record<string, unknown>;
   } catch (e) {
     // Only a missing file is a first save; a file that does not read is kept aside, not saved over.
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(file, e);

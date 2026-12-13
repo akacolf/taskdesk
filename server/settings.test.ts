@@ -115,3 +115,22 @@ test('the time zone report updates only the caller’s time zone', async () => {
   assert.equal((await callApi(caller, 'POST', '/api/settings', { timeZone: 'Asia/Tokyo' })).status, 200);
   assert.equal(settings.getSettings('ana').timeZone, 'Asia/Tokyo');
 });
+
+test('malformed settings.json (null, array, primitive, non-string name) does not throw in getSettings or saveSettings', async () => {
+  const settingsFile = path.join(data, 'settings.json');
+  for (const [i, payload] of ['null', '[]', '"abc"', JSON.stringify({ name: 123 }), JSON.stringify({ name: true })].entries()) {
+    fs.writeFileSync(settingsFile, payload);
+    const mod = await import(`./settings.ts?malformed=${i}-${Date.now()}`);
+    const s = mod.getSettings(null);
+    assert.equal(typeof s.name, 'string');
+    assert.ok(s.name.length > 0);
+  }
+  fs.writeFileSync(settingsFile, '"abc"');
+  const mod = await import(`./settings.ts?malformed-save=${Date.now()}`);
+  const saved = mod.saveSettings({ onlyMine: true }, null);
+  assert.equal(saved.onlyMine, true);
+  const onDisk = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+  assert.equal(typeof onDisk, 'object');
+  assert.equal(Array.isArray(onDisk), false);
+  assert.equal('0' in onDisk, false);
+});
