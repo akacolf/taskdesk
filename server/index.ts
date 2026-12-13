@@ -54,7 +54,7 @@ import { asPerson } from './settings.ts';
 import { MCP_TOKEN_HEADER, can, canAttachTerminal, isAdmin, mcpAllowed, visibleTo } from './authz.ts';
 import { PREVIEW_PREFIX, servePreview } from './preview.ts';
 import { SHARE_PREFIX, canAccessShare, getShare, parseShareHost, parseSharePath, proxyShare, proxyShareUpgrade, shareOriginUrl, shareTailnetRedirect } from './meshshare.ts';
-import { DEMO, DIST, Router, allowedHost, allowedOrigin, failed, json, markSocketConn, meshName, readBody, requestHost, requestUrl, viaSocket } from './routes/router.ts';
+import { DEMO, DIST, Router, allowedHost, allowedOrigin, failed, json, markSocketConn, meshName, readBody, requestHost, requestUrl, resolveStaticFile, viaSocket } from './routes/router.ts';
 import { serveMedia, sendMedia } from './routes/media.ts';
 import { MAIL_IMG, serveMailImage } from './mailimg.ts';
 import * as tasks from './routes/tasks.ts';
@@ -219,16 +219,15 @@ const BUILDING_PAGE = `<!doctype html><meta charset="utf-8"><meta http-equiv="re
 <body style="font:14px -apple-system,sans-serif;display:grid;place-items:center;height:100vh;margin:0">Loading the new version…</body>`;
 
 function serveStatic(res: http.ServerResponse, pathname: string) {
-  let file = path.join(DIST, pathname);
-  const exists = file.startsWith(DIST) && fs.existsSync(file) && !fs.statSync(file).isDirectory();
+  let file = resolveStaticFile(DIST, pathname);
   // A missing file with an extension (an old build's /assets/index-<hash>.js) is a 404. Sending index.html in its
   // place makes the browser refuse the module script (wrong MIME type) and the window stays white.
-  if (!exists && path.extname(pathname)) {
+  if (!file && path.extname(pathname)) {
     res.writeHead(404, { 'cache-control': 'no-store' });
     res.end();
     return;
   }
-  if (!exists) file = path.join(DIST, 'index.html');
+  if (!file) file = path.join(DIST, 'index.html');
   if (!fs.existsSync(file)) {
     res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     res.end(BUILDING_PAGE);

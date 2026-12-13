@@ -1,5 +1,6 @@
 // The API router and what the route modules share: the Host and Origin checks, JSON in and out, the demo data.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import type http from 'node:http';
 import type net from 'node:net';
 import os from 'node:os';
@@ -10,6 +11,7 @@ import zlib from 'node:zlib';
 import type { Ctx } from '../ctx.ts';
 import { isServer, publicHosts } from '../mode.ts';
 import { toWire } from '../publictask.ts';
+import { isInside } from '../safefile.ts';
 
 /** One route module's handler: true when it answered the request, false to let the next module try. */
 export type Route = (ctx: Ctx, req: http.IncomingMessage, res: http.ServerResponse, url: URL) => Promise<boolean> | boolean;
@@ -71,6 +73,19 @@ export const allowedOrigin = (origin: string) => originAllowed(origin, PUBLIC_HO
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const DIST = path.join(ROOT, 'dist');
+
+/** Resolves a static asset `pathname` inside `distDir`, returning the file path or null when missing, a directory,
+ *  or outside `distDir` (including sibling paths sharing the `distDir` prefix). */
+export function resolveStaticFile(distDir: string, pathname: string): string | null {
+  const root = path.resolve(distDir);
+  const file = path.join(root, pathname);
+  if (!isInside(root, file) || file === root) return null;
+  try {
+    return fs.statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Always true, so a route can `return json(...)` to say it answered. */
 export function json(res: http.ServerResponse, status: number, body: unknown): true {
