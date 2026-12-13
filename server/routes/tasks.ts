@@ -3,6 +3,7 @@ import { pickCard, undoCard } from '../stackflow.ts';
 import path from 'node:path';
 import { claudeOptions, parseTraits, triggerDetail, type OptionDescriptor, type Traits } from '../../web/modeloptions.ts';
 import { projectChats } from '../projectcontext.ts';
+import { archivableDoneChats, computeProjectStats } from '../projectstats.ts';
 import { pinsAfter } from '../../web/pins.ts';
 import { chatTail, tailParam } from '../../web/chattail.ts';
 import { promptTitle } from '../firsttitle.ts';
@@ -793,6 +794,27 @@ export function register(router: Router) {
   setMacNotify((taskId, text, mode, askId) => void send(taskId, text, mode, 'system', askId));
   router.add(async (ctx, req, res, url) => {
     const { parts, method } = route(req, url);
+    if (parts[1] === 'projects' && parts.length === 4 && (parts[3] === 'stats' || parts[3] === 'archive-done')) {
+      const projectId = parts[2];
+      const sidebar = getSettings(ctx.person).sidebar;
+      if (!sidebar.projects.some((p) => p.id === projectId)) return json(res, 404, { error: 'This project no longer exists.' });
+      const chats = projectChats(sidebar, projectId, ctx.person, listFor(ctx));
+      if (parts[3] === 'stats' && method === 'GET') {
+        return json(res, 200, computeProjectStats(chats));
+      }
+      if (parts[3] === 'archive-done' && method === 'POST') {
+        const done = archivableDoneChats(chats).filter((t) => can(ctx, t, 'archive'));
+        const archived: { id: string; title: string; status: Task['status']; pending: Task['pending'] }[] = [];
+        for (const t of done) {
+          archived.push({ id: t.id, title: t.title, status: t.status, pending: t.pending });
+          stop(t.id);
+          updateTask(t.id, { status: 'archived', pending: null, remindAt: null });
+          archiveSideChats(t, true);
+          activity(t.id, 'archive', 'Archived (project cleanup)', { by: byOf(ctx, t.id) });
+        }
+        return json(res, 200, { archived });
+      }
+    }
     if (parts[1] === 'tasks' && parts.length === 2) {
       // The list (tasklist.ts): slim, gzipped, with an ETag; `?archived=none` without the archive, which the apps
       // load in pages (below).

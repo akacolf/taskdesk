@@ -622,6 +622,9 @@ const rawApi = {
   changeProjectFiles: (id: string, change: { name: string; text: string } | { remove: string }) =>
     call<ProjectFile[]>('POST', `/api/projects/${encodeURIComponent(id)}/files`, change),
   projectTasks: (id: string) => call<Task[]>('GET', `/api/tasks?project=${encodeURIComponent(id)}`),
+  projectStats: (id: string) => call<ProjectStats>('GET', `/api/projects/${encodeURIComponent(id)}/stats`),
+  archiveProjectDone: (id: string) =>
+    call<{ archived: { id: string; title: string; status: Status; pending: Pending }[] }>('POST', `/api/projects/${encodeURIComponent(id)}/archive-done`),
   /** One page of the archive, newest first: `before` is the last page's `next`, `q` a search. */
   archive: (before?: string | null, q?: string) => {
     const p = new URLSearchParams();
@@ -1386,6 +1389,16 @@ export type Settings = { /** where new tasks with the Automatic folder start whe
 /** A model the person starred in the model picker (server/settings.ts Favorite). */
 export type Favorite = { provider: string; model: string };
 export type ProjectFile = { id: string; name: string };
+export type ProjectStats = {
+  total: number;
+  active: number;
+  working: number;
+  needsYou: number;
+  done: number;
+  archived: number;
+  costUsd: number;
+  lastActivityAt: number | null;
+};
 export type ProjectAppearance = { icon?: 'star' | 'code'; color?: 'green' | 'amber' };
 export type SidebarProject = { id: string; name: string; cwd?: string; instructions?: string } & ProjectAppearance;
 /** A person's sidebar layout, projects, and chat membership by project ID. */

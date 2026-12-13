@@ -40,7 +40,7 @@ import { chime, SOUND_OFF_KEY } from "./sound.ts";
 import { SoundPick } from "./SoundPick.tsx";
 import { agentCommandAllowed, agentTarget, openOnRaise } from "./stayput.ts";
 import { clearShown, ensureWebPush, onWebPushOpen } from "./webpush.ts";
-import { PROJECT_SETTINGS, ProjectPage } from "./ProjectPage.tsx";
+import { PROJECT_ARCHIVE_DONE, PROJECT_EXPORT, PROJECT_SETTINGS, ProjectPage } from "./ProjectPage.tsx";
 import { type Draft, readWaiting, saveWaiting } from "./newdraft.ts";
 import { NEW_TASK_FOCUS, NewSession, newTaskId, openRepeat, type NewTask } from "./NewSession.tsx";
 import { cancelableVoice, retryableVoice, type Recording } from "./voice.ts";
@@ -3755,7 +3755,11 @@ export function App() {
         { id: `project-new-${p.id}`, label: tr("New task in {project}", { project: p.name }), group: "Projects", keys: route.page === "project" && route.id === p.id ? "C" : undefined, run: () => newProjectTask(p.name) },
       ]),
       ...(route.page === "project"
-        ? [{ id: "project-settings", label: tr("Project settings"), group: "Projects", keys: "S", run: () => window.dispatchEvent(new Event(PROJECT_SETTINGS)) }]
+        ? [
+            { id: "project-settings", label: tr("Project settings"), group: "Projects", keys: "S", run: () => window.dispatchEvent(new Event(PROJECT_SETTINGS)) },
+            { id: "project-archive-done", label: tr("Project: archive finished chats"), group: "Projects", keys: "A", run: () => window.dispatchEvent(new Event(PROJECT_ARCHIVE_DONE)) },
+            { id: "project-export", label: tr("Project: export summary"), group: "Projects", keys: "E", run: () => window.dispatchEvent(new Event(PROJECT_EXPORT)) },
+          ]
         : []),
       ...(sidebarSort.sort === "folders" && sidebarSort.projects.length
         ? [
@@ -6525,6 +6529,7 @@ export function App() {
       project={activeProject}
       membership={sidebarSort.taskProjects}
       liveTasks={serverTasks}
+      flash={(t) => flash(t)}
       onBack={() => closePage("project")}
       onSave={(cwd, instructions, appearance) => saveSidebar(updateProject(sidebarRef.current, projectId, cwd, instructions, appearance))}
       onNew={() => {

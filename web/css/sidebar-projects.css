@@ -19,3 +19,12 @@
 .icon-btn[data-project-color="green"] { color: var(--add); }
 .icon-btn[data-project-color="amber"] { color: var(--warn); }
 .project-page section > h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.project-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+.project-stat { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.project-stat-label { font-size: var(--fs-2xs); color: var(--ink-muted); }
+.project-stat-value { font-size: var(--fs-md); font-weight: 600; color: var(--ink); }
+.project-stat-value.is-now { color: var(--action); }
+.project-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.project-search-input { width: 200px; flex: 0 1 220px; }
+.project-filter-seg { margin: 0; }
+.project-sort { min-width: 120px; margin-inline-start: auto; }
