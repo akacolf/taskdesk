@@ -748,4 +748,8 @@ export const DE_APP: Record<string, string> = {
   'Title, folder, messages, cards and done summaries': 'Titel, Ordner, Nachrichten, Karten und Zusammenfassungen',
   'Exported as Markdown.': 'Als Markdown exportiert.',
   'Could not export: {error}': 'Konnte nicht exportiert werden: {error}',
+  'Memory: export notes backup': 'Gedächtnis: Notizen-Backup exportieren',
+  'Download all memory notes as a portable JSON backup': 'Alle Gedächtnisnotizen als portables JSON-Backup herunterladen',
+  'Memory: import notes backup…': 'Gedächtnis: Notizen-Backup importieren…',
+  'Preview and import notes from a JSON backup': 'Notizen aus einem JSON-Backup prüfen und importieren',
 };
