@@ -1,5 +1,5 @@
 /* Global search across all task chats (⇧⌘F, ChatSearch.tsx). */
-.csearch-dialog { width: min(640px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 80px)); display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.csearch-dialog { position: fixed; inset: 0; margin: auto; width: min(640px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 80px)); display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .csearch-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .csearch-icon { display: inline-grid; color: var(--ink-faint); flex: none; }
 .csearch-head input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: var(--fs-sm); }
