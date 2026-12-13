@@ -314,7 +314,7 @@ export class Store {
       // A hashed name says little: the index line keeps the words it came from.
       const line = indexLine({ ...meta, file: f, title: input.title || (name === slugOf(from) ? undefined : oneLine(from).slice(0, 80)) })
       const idx = this.indexText()
-      const next = lines.has(f) ? idx.replace(lines.get(f), line) : `${idx.replace(/\n*$/, idx ? '\n' : '')}${line}\n`
+      const next = lines.has(f) ? idx.replace(lines.get(f), () => line) : `${idx.replace(/\n*$/, idx ? '\n' : '')}${line}\n`
       writeAtomic(path.join(this.dir, INDEX), next)
     }
     const stones = this.tombstones()

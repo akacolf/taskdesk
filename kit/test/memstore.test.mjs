@@ -370,3 +370,15 @@ test('lint skips the paths of a note whose project folder is on another machine'
   fs.mkdirSync(path.join(home, 'elsewhere'))
   assert.deepEqual(store.lint({ home }).gonePaths, [{ name: 'p', path: '~/.ssh/other-key' }])
 })
+
+test('save: updating a note with $ replacement patterns in title or description keeps MEMORY.md intact', () => {
+  const { store } = fresh()
+  store.save({ name: 'shell', title: 'Old', description: 'Old desc', type: 'reference', body: 'Body' })
+  store.save({ name: 'other', title: 'Other', description: 'Second note', type: 'reference', body: 'Other body' })
+  store.save({ name: 'shell', title: 'Shell $$ PID', description: "Use $& and $' carefully", type: 'reference', body: 'Body' })
+  const idx = store.indexText()
+  assert.equal(
+    idx,
+    `- [Shell $$ PID](shell.md) — Use $& and $' carefully\n- [Other](other.md) — Second note\n`,
+  )
+})
