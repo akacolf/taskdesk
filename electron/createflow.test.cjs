@@ -623,6 +623,62 @@ test('Hostinger: the script with the setup token goes at the first report or aft
   assert.equal(list.read()[0].scriptDropped, true);
 });
 
+test('Hostinger: retry after a dropped setup answer and cooldown replaces the stale script with the new setup token', async () => {
+  const calls = [];
+  const scripts = [];
+  let nextScriptId = 10;
+  let dropNextSetup = true;
+  let state = 'initial';
+  const http = async (method, p, body) => {
+    calls.push({ method, path: p, body });
+    if (p === '/api/vps/v1/virtual-machines' && method === 'GET') return [{ id: 1, hostname: 'srv1', state, plan: 'KVM 2', cpus: 2, memory: 8192, disk: 102400, data_center_id: 9, ipv4: [{ address: '192.0.2.9' }] }];
+    if (p === '/api/vps/v1/virtual-machines/1' && method === 'GET') return { id: 1, state, ipv4: [{ address: '192.0.2.9' }] };
+    if (p === '/api/vps/v1/templates') return [{ id: 7, name: 'Ubuntu 24.04 LTS' }];
+    if (p === '/api/vps/v1/post-install-scripts' && method === 'GET') return { data: [...scripts] };
+    if (p === '/api/vps/v1/post-install-scripts' && method === 'POST') {
+      const s = { id: nextScriptId++, ...body };
+      scripts.push(s);
+      return s;
+    }
+    if (method === 'DELETE' && p.startsWith('/api/vps/v1/post-install-scripts/')) {
+      const sid = Number(p.split('/').pop());
+      const idx = scripts.findIndex((s) => s.id === sid);
+      if (idx >= 0) scripts.splice(idx, 1);
+      return {};
+    }
+    if (p === '/api/vps/v1/virtual-machines/1/setup' && method === 'POST') {
+      if (dropNextSetup) {
+        dropNextSetup = false;
+        throw new cc.ProviderError('network', 'Hostinger cannot be reached from this computer right now.');
+      }
+      state = 'installing';
+      return { id: 1 };
+    }
+    throw new Error(`no route ${method} ${p}`);
+  };
+  const store = memoryStore();
+  let clock = 1_000_000;
+  const { flow, created } = flowWith({ http }, { store, now: () => clock });
+  flow.start({ provider: 'hostinger' });
+  await flow.act('token', q(''), async () => 'hostinger-token-123456');
+  await flow.act('create');
+  assert.equal(created.length, 0);
+  assert.equal(scripts.length, 1);
+  assert.equal(scripts[0].id, 10);
+  assert.equal(scripts[0].content, 'bash:tdc1_CLAIM1');
+  // After the cooldown, retry misses (still "initial"), regenerates the claim, replaces script 10 with script 11.
+  clock += createFlowMod.COOLDOWN_MS + 1;
+  await flow.act('create');
+  assert.equal(created.length, 1);
+  assert.equal(created[0].claim, 'tdc1_CLAIM2');
+  assert.equal(created[0].server.scriptId, '11');
+  assert.deepEqual(scripts.map((s) => ({ id: s.id, content: s.content })), [{ id: 11, content: 'bash:tdc1_CLAIM2' }]);
+  const setupPosts = calls.filter((c) => c.method === 'POST' && c.path === '/api/vps/v1/virtual-machines/1/setup');
+  assert.equal(setupPosts.at(-1).body.post_install_script_id, 11);
+  await created[0].dropScript();
+  assert.deepEqual(scripts, []);
+});
+
 // The tour drives the flow over IPC (main.cjs create:*): Create is not awaited there, so `creating` must be true in the
 // view right after the call; the soon list and an unknown action change nothing (moved here when the separate create page was removed).
 test('IPC caller: creating is true at once after Create, Taskdesk Cloud stays coming soon, no token in a view', async () => {
