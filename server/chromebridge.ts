@@ -631,9 +631,12 @@ export function handleChromeBridgeUpgrade(req: http.IncomingMessage, socket: Dup
       return;
     }
     extWss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on('error', () => {});
       const nonce = crypto.randomBytes(32).toString('hex');
       const want = Buffer.from(bridgeProof(token, nonce, `127.0.0.1:${port}`));
       const timer = setTimeout(() => ws.close(4001, 'no answer'), AUTH_MS);
+      timer.unref?.();
+      ws.once('close', () => clearTimeout(timer));
       ws.once('message', (raw) => {
         clearTimeout(timer);
         let got = Buffer.alloc(0);
