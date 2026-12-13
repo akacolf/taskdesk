@@ -44,6 +44,7 @@
     b.toString = (enc) => {
       if (enc === 'hex') return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
       if (enc === 'base64') return toB64(b);
+      if (enc === 'base64url') return toB64(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
       return new TextDecoder().decode(b);
     };
     return b;
@@ -52,6 +53,7 @@
     from(v, enc) {
       if (typeof v !== 'string') return wrap(new Uint8Array(v));
       if (enc === 'base64') return wrap(fromB64(v));
+      if (enc === 'base64url') return wrap(fromB64(v.replace(/-/g, '+').replace(/_/g, '/')));
       if (enc === 'hex') return wrap(new Uint8Array((v.match(/../g) || []).map((h) => parseInt(h, 16))));
       return wrap(utf8(v));
     },
