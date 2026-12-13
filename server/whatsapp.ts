@@ -200,6 +200,9 @@ function dropQrFile(c: Conn) {
 const sent = new Map<string, unknown>(); // message id → content, for WhatsApp's retry requests
 let lib: Baileys | null = null;
 const load = async () => (lib ??= await import('baileys'));
+export function setBaileysForTest(mock: Baileys | null): void {
+  lib = mock;
+}
 
 const quiet = {
   level: 'silent',
@@ -338,12 +341,14 @@ async function connect(person: string | null, opts: { pair?: string | null } = {
   conns.set(key, conn);
   fs.mkdirSync(authDir(person), { recursive: true, mode: 0o700 });
   const { state, saveCreds } = await B.useMultiFileAuthState(authDir(person));
+  if (conn.stopped) return;
   let version: [number, number, number] | undefined;
   try {
     version = (await B.fetchLatestWaWebVersion({})).version as [number, number, number];
   } catch {
     // the library's own version
   }
+  if (conn.stopped) return;
   const sock = B.makeWASocket({
     auth: { creds: state.creds, keys: B.makeCacheableSignalKeyStore(state.keys, quiet as never) },
     logger: quiet as never,
@@ -356,7 +361,9 @@ async function connect(person: string | null, opts: { pair?: string | null } = {
     getMessage: async (k) => sent.get(k.id ?? '') as never,
   });
   conn.sock = sock;
-  sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('creds.update', () => {
+    if (!conn.stopped) void saveCreds();
+  });
   let asked = false;
   sock.ev.on('connection.update', (u) => {
     if (conn.stopped) return;
@@ -406,7 +413,7 @@ async function connect(person: string | null, opts: { pair?: string | null } = {
     }
   });
   sock.ev.on('messages.upsert', ({ messages, type }) => {
-    if (type !== 'notify') return;
+    if (conn.stopped || type !== 'notify') return;
     for (const m of messages) void inOrder(key, () => incoming(person, sock, m)).catch((e) => console.error(`[whatsapp] ${key}: ${(e as Error).message}`));
   });
 }

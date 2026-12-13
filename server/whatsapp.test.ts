@@ -181,3 +181,31 @@ test('incoming messages of one line go one after the other: a voice note is not 
   await ch.inOrder('line-d', async () => void got.push('after hung'), 20);
   assert.deepEqual(got.slice(-2), ['after failure', 'after hung']);
 });
+
+test('unlink while connect() is awaiting version check aborts without creating a socket', async () => {
+  let resolveVersion!: (v: { version: [number, number, number] }) => void;
+  const versionPromise = new Promise<{ version: [number, number, number] }>((r) => (resolveVersion = r));
+  let socketsMade = 0;
+  wa.setBaileysForTest({
+    useMultiFileAuthState: async () => ({ state: { creds: {}, keys: {} }, saveCreds: async () => {} }),
+    fetchLatestWaWebVersion: () => versionPromise,
+    makeWASocket: () => {
+      socketsMade++;
+      return { ev: { on() {} }, end() {}, logout: async () => {} };
+    },
+    makeCacheableSignalKeyStore: (k: unknown) => k,
+    Browsers: { ubuntu: () => ['Ubuntu', 'Chrome', '1'] },
+    DisconnectReason: { loggedOut: 401, restartRequired: 515 },
+  } as never);
+  try {
+    const linking = wa.link('race-user');
+    await new Promise((r) => setTimeout(r, 20));
+    await wa.unlink('race-user');
+    resolveVersion({ version: [2, 3000, 1] });
+    const st = await linking;
+    assert.equal(socketsMade, 0);
+    assert.equal(st.state, 'off');
+  } finally {
+    wa.setBaileysForTest(null);
+  }
+});
