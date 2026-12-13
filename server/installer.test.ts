@@ -186,3 +186,14 @@ test('the Mac app installs Cua Driver for the tour: request file, then its resul
   // No app picks it up: a clear error once the wait for its answer is over.
   await assert.rejects(inst.installCuaViaApp({ dir: d, now, sleep: async () => { t += 5000; }, ackMs: 30_000 }), /Open the Taskdesk app/);
 });
+
+test('execArgv settles to null promptly on spawn error instead of hanging', async () => {
+  const missing = path.join(dir, 'does-not-exist-bin');
+  let logged = '';
+  const start = Date.now();
+  const code = await inst.execArgv([missing], { timeoutMs: 5000, log: (s) => { logged += s; } });
+  const elapsed = Date.now() - start;
+  assert.equal(code, null);
+  assert.ok(elapsed < 1000, `expected prompt settlement, took ${elapsed}ms`);
+  assert.match(logged, /ENOENT/);
+});
