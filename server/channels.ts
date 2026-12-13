@@ -316,17 +316,23 @@ export function chunks(text: string, max = 3500): string[] {
   const out: string[] = [];
   let rest = text;
   while (rest.length > max) {
+    const prevLen = rest.length;
     let cut = rest.lastIndexOf('\n\n', max);
     if (cut < max / 2) cut = rest.lastIndexOf('\n', max);
     if (cut < max / 2) cut = rest.lastIndexOf(' ', max);
     if (cut < max / 2) cut = pairSafe(rest, max);
+    if (cut < 1) cut = rest.length;
     let part = rest.slice(0, cut).trim();
     rest = rest.slice(cut).trim();
     // A cut inside a code block: close it here and open it again in the next part, so both render as code.
     const fence = openFence(part);
-    if (fence !== null) {
-      part += '\n```';
-      rest = '```' + fence + '\n' + rest;
+    if (fence !== null && rest) {
+      const tag = fence.length <= 32 ? fence : '';
+      const reopened = '```' + tag + '\n' + rest;
+      if (reopened.length < prevLen) {
+        part += '\n```';
+        rest = reopened;
+      }
     }
     out.push(part);
   }
