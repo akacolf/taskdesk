@@ -131,6 +131,9 @@ test('STUN: a binding request, and the mapped address of the answer', () => {
   other[0] = 9;
   assert.equal(c.stunParse(ans, other), null);
   assert.equal(c.stunParse(ans.slice(0, 10), tx), null);
+  // Truncated XOR-MAPPED-ADDRESS (header + family present, port or IP bytes cut off) must return null, not throw RangeError.
+  assert.equal(c.stunParse(ans.slice(0, 26), tx), null);
+  assert.equal(c.stunParse(ans.slice(0, 30), tx), null);
 });
 
 test('the id comes from the key: a token with another id is refused', async () => {

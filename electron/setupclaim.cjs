@@ -523,10 +523,12 @@
     if (v.getUint16(0) !== 0x0101 || v.getUint32(4) !== MAGIC) return null;
     for (let i = 0; i < 12; i++) if (b[8 + i] !== txid[i]) return null;
     const len = v.getUint16(2);
+    const end = Math.min(b.length, 20 + len);
     let o = 20;
-    while (o + 4 <= Math.min(b.length, 20 + len)) {
+    while (o + 4 <= end) {
       const type = v.getUint16(o);
       const l = v.getUint16(o + 2);
+      if (o + 4 + l > end) return null;
       if ((type === 0x0020 || type === 0x0001) && l >= 8 && b[o + 5] === 0x01) {
         const xor = type === 0x0020;
         const port = v.getUint16(o + 6) ^ (xor ? MAGIC >>> 16 : 0);
