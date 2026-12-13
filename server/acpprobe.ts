@@ -139,6 +139,8 @@ export type ProbeResult = { ok: boolean; signedOut?: boolean; error?: string; mo
 const probes = new Map<string, { at: number; r: ProbeResult }>();
 /** Probes on their way, by the same key: a check that comes in meanwhile waits for it instead of starting the agent again. */
 const probing = new Map<string, Promise<ProbeResult>>();
+/** Incremented by forgetProbe() so in-flight probes started earlier cannot populate the cache after finishing. */
+const probeEpochs = new Map<string, number>();
 /** The sign-in methods each agent named in its last `initialize` (loginmethods.ts), for the wizard's Sign in step. */
 const auths = new Map<string, AcpAuthMethod[]>();
 /** Per agent and person: one person's probe never decides the commands another person's wizard offers. */
@@ -160,20 +162,22 @@ export async function probe(spec: AcpAgentSpec, person: string | null | undefine
   // The web asks for the providers and the setup at once (and another device may too): one agent for all of them.
   const running = probing.get(key);
   if (running) return running;
-  const run = probeNow(spec, person, key, timeout, env).finally(() => {
+  const epoch = probeEpochs.get(key) ?? 0;
+  const run = probeNow(spec, person, key, timeout, env, epoch).finally(() => {
     if (probing.get(key) === run) probing.delete(key);
   });
   probing.set(key, run);
   return run;
 }
 
-async function probeNow(spec: AcpAgentSpec, person: string | null | undefined, key: string, timeout: number, env?: Record<string, string>): Promise<ProbeResult> {
+async function probeNow(spec: AcpAgentSpec, person: string | null | undefined, key: string, timeout: number, env: Record<string, string> | undefined, epoch: number): Promise<ProbeResult> {
+  const isFresh = () => (probeEpochs.get(key) ?? 0) === epoch;
   // An agent with a sign-in check of its own: no session without a sign-in (Kiro would open a browser login).
   if (spec.status && !env) {
     const st = await acpRun(spec, person, spec.status);
     if (!st.ok) {
       const r = { ok: false, signedOut: true, error: st.out.split('\n')[0]?.slice(0, 200), models: learnedModels(spec.id, person) };
-      probes.set(key, { at: Date.now(), r });
+      if (isFresh()) probes.set(key, { at: Date.now(), r });
       return r;
     }
   }
@@ -188,10 +192,10 @@ async function probeNow(spec: AcpAgentSpec, person: string | null | undefined, k
   let r: ProbeResult;
   try {
     const init = await acp.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
-    auths.set(`${spec.id}\0${person ?? ''}`, acpAuthMethods(init));
+    if (isFresh()) auths.set(`${spec.id}\0${person ?? ''}`, acpAuthMethods(init));
     const cwd = perPerson() && person ? homeOf(getPerson(person)?.linuxUser ?? '') : os.homedir();
     const s = await acp.request<AcpSession>('session/new', { cwd, mcpServers: [] });
-    remember(spec, s, '', person, true);
+    if (isFresh()) remember(spec, s, '', person, true);
     if (s.sessionId) await Promise.race([acp.request('session/close', { sessionId: s.sessionId }).catch(() => null), new Promise((res) => setTimeout(res, 2000))]);
     // The plan and its usage (Grok: `_x.ai/billing`); an API key has none, and a missing answer only leaves it out.
     const plan = spec.plan && !env ? readPlan(spec.plan.format, await Promise.race([acp.request(spec.plan.method, {}).catch(() => null), new Promise((res) => setTimeout(() => res(null), 8000))])) : null;
@@ -204,7 +208,7 @@ async function probeNow(spec: AcpAgentSpec, person: string | null | undefined, k
     child.stdin?.end();
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
   }
-  probes.set(key, { at: Date.now(), r });
+  if (isFresh()) probes.set(key, { at: Date.now(), r });
   return r;
 }
 /** Agents a person opened (signed in, added, asked to check) since the start: kept apart from `learned`, which also
@@ -228,5 +232,10 @@ export function mayProbe(spec: AcpAgentSpec, person: string | null | undefined):
 export const forgetProbe = (agent: string, person?: string | null) => {
   for (const k of [...probes.keys()]) if (probeKeyOf(k, agent, person)) probes.delete(k);
   // A probe still on its way started before the sign-in: the next check starts a fresh one.
-  for (const k of [...probing.keys()]) if (probeKeyOf(k, agent, person)) probing.delete(k);
+  for (const k of [...probing.keys()]) {
+    if (probeKeyOf(k, agent, person)) {
+      probeEpochs.set(k, (probeEpochs.get(k) ?? 0) + 1);
+      probing.delete(k);
+    }
+  }
 };
