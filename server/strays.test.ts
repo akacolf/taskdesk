@@ -70,7 +70,9 @@ test('runOp ends the daemon op leaves behind, also one forked as op exits, and s
 test('startup: strays of runs that are over end, a live run of another instance stays', { skip: !linux }, async () => {
   const shm = fs.existsSync('/dev/shm') ? '/dev/shm' : os.tmpdir();
   const live = fs.mkdtempSync(path.join(shm, 'td-op-'));
-  const gone = `${live}-gone`; // never made: its run is over
+  // Keep `gone` on disk until both daemons are visible in /proc, so a concurrent sweep (e.g. runOp's 3 s timer)
+  // cannot end `a` before we verify it started.
+  const gone = fs.mkdtempSync(path.join(shm, 'td-op-'));
   const start = (cfg: string) => {
     const p = spawn('/bin/sh', ['-c', 'setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $!'], { env: { PATH: process.env.PATH, OP_CONFIG_DIR: cfg }, stdio: ['ignore', 'pipe', 'ignore'] });
     return new Promise<number>((r) => p.stdout.on('data', (d: Buffer) => r(Number(d.toString().trim()))));
@@ -78,7 +80,8 @@ test('startup: strays of runs that are over end, a live run of another instance 
   const [a, b] = [await start(gone), await start(live)];
   try {
     // Until setsid has exec'd sleep, /proc/<pid>/environ can read empty: wait for both before the sweep runs.
-    await until('daemons visible in /proc', () => pidsWithEnv((e) => e === `OP_CONFIG_DIR=${gone}`).includes(a) && pidsWithEnv((e) => e === `OP_CONFIG_DIR=${live}`).includes(b), 3000);
+    await until('daemons visible in /proc', () => pidsWithEnv((e) => e === `OP_CONFIG_DIR=${gone}`).includes(a) && pidsWithEnv((e) => e === `OP_CONFIG_DIR=${live}`).includes(b), 15_000);
+    fs.rmSync(gone, { recursive: true, force: true }); // that run is over
     // The runOp test's delayed second look (3 s) may end this stray first, so count nothing here: check it is gone.
     endOpStrays();
     await until('stray of a finished run ended', () => !alive(a), 3000);
@@ -89,6 +92,7 @@ test('startup: strays of runs that are over end, a live run of another instance 
     await until('b ended', () => !alive(b), 3000);
   } finally {
     for (const pid of [a, b]) try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
+    fs.rmSync(gone, { recursive: true, force: true });
     fs.rmSync(live, { recursive: true, force: true });
   }
 });
