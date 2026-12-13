@@ -23,6 +23,7 @@ import { isServerMode } from './mode.ts';
 import { getCaps } from './caps.ts';
 import { REPEAT_OFF, repeatWords, toCron, type Repeat } from './repeat.ts';
 import { PickPopover, RepeatPicker } from './Repeat.tsx';
+import { TaskTemplatesPicker } from './TaskTemplates.tsx';
 import { useT } from './i18n.ts';
 import { Notice, Empty, Chip, Button, IconButton, Kbd } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -51,6 +52,14 @@ let repeatNext = false;
 export function openRepeat() {
   repeatNext = true;
   window.dispatchEvent(new Event(NEW_TASK_REPEAT));
+}
+/** Event: open the Task templates picker on the New task screen (⇧⌘L, ⌘K). */
+export const NEW_TASK_TEMPLATES = "taskdesk:new-task-templates";
+let templatesNext = false;
+/** Open New task with the Templates picker up: the event when it is open, else on its first render. */
+export function openTemplates() {
+  templatesNext = true;
+  window.dispatchEvent(new Event(NEW_TASK_TEMPLATES));
 }
 
 export const AUTO_FOLDER = 'auto';
@@ -184,7 +193,17 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
   const [traits, setTraits] = useState<Traits | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [info, setInfo] = useState<(GitInfo & { exists: boolean; instructions?: boolean }) | null>(null);
-  const [picker, setPicker] = useState<'folder' | 'model' | 'place' | 'repeat' | null>(() => (repeatNext ? ((repeatNext = false), 'repeat') : null));
+  const [picker, setPicker] = useState<'folder' | 'model' | 'place' | 'repeat' | 'templates' | null>(() => {
+    if (repeatNext) {
+      repeatNext = false;
+      return 'repeat';
+    }
+    if (templatesNext) {
+      templatesNext = false;
+      return 'templates';
+    }
+    return null;
+  });
   // Repeat (web/repeat.ts): the task starts now and runs again on this schedule (a job the service adds, server/addjob.ts).
   const [repeat, setRepeat] = useState<Repeat>(REPEAT_OFF);
   const tr = useT();
@@ -207,11 +226,17 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
       repeatNext = false;
       setPicker('repeat');
     };
+    const onTemplates = () => {
+      templatesNext = false;
+      setPicker('templates');
+    };
     window.addEventListener(NEW_TASK_FOCUS, on);
     window.addEventListener(NEW_TASK_REPEAT, onRepeat);
+    window.addEventListener(NEW_TASK_TEMPLATES, onTemplates);
     return () => {
       window.removeEventListener(NEW_TASK_FOCUS, on);
       window.removeEventListener(NEW_TASK_REPEAT, onRepeat);
+      window.removeEventListener(NEW_TASK_TEMPLATES, onTemplates);
     };
   }, []);
 
@@ -426,6 +451,35 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
   const shownDetail = shownModel ? triggerDetail(optionsOf(models, providers, shownModel), shownTraits) : '';
   const modelLabel = shownModel ? `${modelLabelOf(shownModel)}${shownDetail ? ` · ${tr(shownDetail)}` : ''}` : tr('Model');
 
+  // Task templates (web/TaskTemplates.tsx): reusable prompts with optional {{variables}}.
+  const templatesChip = (
+                <PickPopover
+                  open={picker === 'templates'}
+                  onOpenChange={(o) => (o ? setPicker('templates') : closePicker())}
+                  label={tr('Task templates')}
+                  align="center"
+                  returnFocus={false}
+                  trigger={
+                    <Chip on={picker === 'templates'} data-tip={tr('Task templates: insert or save reusable prompts · ⇧⌘L')}>
+                      <I.artifact />
+                      <span>{tr('Templates')}</span>
+                      <span className="caret" />
+                    </Chip>
+                  }
+                >
+                  <TaskTemplatesPicker
+                    currentPrompt={prompt}
+                    currentCwd={cwd !== AUTO_FOLDER ? cwd : undefined}
+                    onClose={closePicker}
+                    onApply={(nextPrompt, nextCwd) => {
+                      setPrompt(nextPrompt);
+                      if (nextCwd && developer && !incognito && !privateOn) setCwd(nextCwd);
+                      closePicker();
+                    }}
+                  />
+                </PickPopover>
+  );
+
   // Repeat (web/repeat.ts): a chip in both rows, folders (Developer) and projects.
   const repeatChip = !privateOn && (
                 <PickPopover
@@ -486,6 +540,10 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
           e.preventDefault();
           e.stopPropagation();
           setPicker(picker === 'repeat' ? null : 'repeat');
+        } else if (modKey(e) && e.shiftKey && e.key.toLowerCase() === 'l') {
+          e.preventDefault();
+          e.stopPropagation();
+          setPicker(picker === 'templates' ? null : 'templates');
         } else if (modKey(e) && e.shiftKey && e.key.toLowerCase() === 'p') {
           e.preventDefault();
           e.stopPropagation();
@@ -541,6 +599,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
                 />
               )}
               </>)}
+              {templatesChip}
               {!incognito && repeatChip}
               {starters.map((st) => (
                 <Chip on={st.on} key={st.id} onClick={st.run} data-tip={st.sub}>

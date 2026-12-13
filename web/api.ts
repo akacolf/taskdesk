@@ -15,6 +15,7 @@ import type { Priority } from './priority.ts';
 import type { JobLast, WorkItem, WorkStatus } from './worklist.ts';
 import type { AutoDraft, InboxSource, InboxThread } from './inbox-rules.ts';
 import type { CareReports, CareStatus } from './care.ts';
+import type { TaskTemplate } from './tasktemplates.ts';
 
 /** A published page (server/publish.ts): one public link, its versions each with their own. */
 /** `mode`: what shows; `sso`: a picture of the sign-in account is known; `url`: the picture's address, if any. */
@@ -1169,6 +1170,12 @@ const rawApi = {
   addAccountStatus: (id: string) => call<AddFlow>('POST', `/api/accounts/add/${encodeURIComponent(id)}`, {}),
   addAccountCode: (id: string, code: string) => call<AddFlow>('POST', `/api/accounts/add/${encodeURIComponent(id)}/code`, { code }),
   addAccountCancel: (id: string) => call<unknown>('POST', `/api/accounts/add/${encodeURIComponent(id)}/cancel`, {}),
+  // Task templates (server/routes/tasktemplates.ts): reusable prompts with optional {{variables}}.
+  taskTemplates: () => call<{ templates: TaskTemplate[] }>('GET', '/api/task-templates'),
+  saveTaskTemplate: (body: { id?: string; name: string; prompt: string; description?: string; cwd?: string; tags?: string[] }) =>
+    call<{ template: TaskTemplate; before: TaskTemplate | null }>('POST', '/api/task-templates', body),
+  deleteTaskTemplate: (id: string) => call<{ template: TaskTemplate }>('DELETE', `/api/task-templates/${encodeURIComponent(id)}`),
+  useTaskTemplate: (id: string) => call<{ template: TaskTemplate }>('POST', `/api/task-templates/${encodeURIComponent(id)}/use`, {}),
   // Incoming webhooks (server/routes/webhooks.ts): per-person secret URLs that start or reply to tasks.
   webhooks: () => call<{ webhooks: WebhookItem[]; baseUrl: string; basePublic?: boolean }>('GET', '/api/webhooks'),
   createWebhook: (body: { name: string; cwd?: string; allowReply?: boolean }) => call<{ webhook: WebhookItem; token: string; url: string; public?: boolean }>('POST', '/api/webhooks', body),
@@ -1486,3 +1493,4 @@ export type ChatSummary = { taskId: string | null; via: ChannelId | null; channe
 export type ChannelStatus = { available: boolean; state: 'off' | 'connecting' | 'connected' | 'error'; bot: string | null; /** Slack: the workspace. */ team?: string | null; /** Slack: the link that creates the app from Taskdesk's manifest. */ manifest?: string; /** Discord: the page that adds the bot to a server. */ invite?: string; allow: string[]; /** How each allowed account calls itself, when known. */ names?: Record<string, string>; linked: boolean; error?: string; code?: string; link?: string; until?: number };
 export type WhatsAppSummary = { available: boolean; linked: boolean; state: WhatsAppStatus['state']; number: string | null; allowed: number };
 export type WebhookItem = { id: string; person: string | null; name: string; prefix: string; cwd?: string; allowReply: boolean; createdAt: number; lastUsedAt?: number; useCount: number };
+export type { TaskTemplate } from './tasktemplates.ts';

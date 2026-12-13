@@ -42,7 +42,7 @@ import { agentCommandAllowed, agentTarget, openOnRaise } from "./stayput.ts";
 import { clearShown, ensureWebPush, onWebPushOpen } from "./webpush.ts";
 import { PROJECT_SETTINGS, ProjectPage } from "./ProjectPage.tsx";
 import { type Draft, readWaiting, saveWaiting } from "./newdraft.ts";
-import { NEW_TASK_FOCUS, NewSession, newTaskId, openRepeat, type NewTask } from "./NewSession.tsx";
+import { NEW_TASK_FOCUS, NewSession, newTaskId, openRepeat, openTemplates, type NewTask } from "./NewSession.tsx";
 import { cancelableVoice, retryableVoice, type Recording } from "./voice.ts";
 import { joinSaid, type Dictated } from "./voicetext.ts";
 import { I, RowMark } from "./icons.tsx";
@@ -627,6 +627,11 @@ export function App() {
   // New scheduled task (⇧⌘E, ⌘K, the Scheduled page's button): New task with its Repeat picker open (web/Repeat.tsx).
   const newScheduled = useCallback(() => {
     openRepeat();
+    setCreating(true);
+  }, []);
+  // Task templates (⇧⌘L, ⌘K): New task with its Templates picker open (web/TaskTemplates.tsx).
+  const newFromTemplate = useCallback(() => {
+    openTemplates();
     setCreating(true);
   }, []);
   const setTour = useCallback((v: boolean) => (v ? go({ page: "welcome" }) : closePage("welcome")), [go, closePage]);
@@ -3734,6 +3739,14 @@ export function App() {
         hint: tr("A task that runs again every day, weekday, week or month"),
         run: newScheduled,
       },
+      {
+        id: "task-templates",
+        label: tr("Task templates"),
+        group: "Tasks",
+        keys: "⇧ ⌘ L",
+        hint: tr("Start from or save a reusable task prompt template"),
+        run: newFromTemplate,
+      },
       ...(flowsPage
         ? ([
             ["run", "Scheduled: run now", "R"],
@@ -5406,6 +5419,12 @@ export function App() {
       if (!e.defaultPrevented && modKey(e) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "e" && !creating && !selectedRef.current) {
         e.preventDefault();
         newScheduled();
+        return;
+      }
+      // ⇧⌘L: task templates (New task itself handles it while open).
+      if (!e.defaultPrevented && modKey(e) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "l" && !creating) {
+        e.preventDefault();
+        newFromTemplate();
         return;
       }
       if (e.key === "Escape") {
