@@ -73,7 +73,7 @@ export function usedBytes(): number {
   }
 }
 
-async function fetchInto(m: ModelFile, part: string, r: Running): Promise<void> {
+export async function fetchInto(m: ModelFile, part: string, r: Pick<Running, 'downloaded' | 'abort'>): Promise<void> {
   const start = Math.max(0, sizeOf(part));
   if (start >= m.size) return;
   const res = await fetch(modelUrl(m), { headers: start ? { range: `bytes=${start}-` } : {}, signal: r.abort.signal, redirect: 'follow' });
@@ -84,15 +84,45 @@ async function fetchInto(m: ModelFile, part: string, r: Running): Promise<void> 
   } else if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
   if (!res.body) throw new Error('Download failed (no body)');
   const out = fs.createWriteStream(part, { flags: res.status === 206 ? 'a' : 'w', mode: 0o644 });
+  let streamErr: Error | null = null;
+  out.on('error', (err) => {
+    streamErr ??= err;
+  });
+  const waitStream = (event: 'drain' | 'finish') =>
+    new Promise<void>((ok, rej) => {
+      if (streamErr) return rej(streamErr);
+      const done = (err?: Error) => {
+        out.off(event, onEvent);
+        out.off('error', onErr);
+        out.off('close', onClose);
+        if (err) rej(err);
+        else ok();
+      };
+      const onEvent = () => done();
+      const onErr = (err: Error) => done(err);
+      const onClose = () => done(streamErr ?? new Error('Download failed (output stream closed)'));
+      out.once(event, onEvent);
+      out.once('error', onErr);
+      out.once('close', onClose);
+    });
   r.downloaded = res.status === 206 ? start : 0;
+  let failed = false;
   try {
     for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      if (streamErr) throw streamErr;
       r.downloaded += chunk.byteLength;
       if (r.downloaded > m.size) throw new Error('Download failed (bigger than expected)');
-      if (!out.write(chunk)) await new Promise((ok) => out.once('drain', ok));
+      if (!out.write(chunk)) await waitStream('drain');
     }
+    if (streamErr) throw streamErr;
+    const finished = waitStream('finish');
+    out.end();
+    await finished;
+  } catch (err) {
+    failed = true;
+    throw err;
   } finally {
-    await new Promise((ok) => out.end(ok));
+    if (failed) out.destroy();
   }
 }
 
