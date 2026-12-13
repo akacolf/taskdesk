@@ -51,7 +51,12 @@ function listen({ connector, finish, done, waitMs = WAIT_MS, port: wanted = 0 })
     const text = (res, status, body) => res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end(body);
     const srv = http.createServer(async (req, res) => {
       if (req.headers.host !== `127.0.0.1:${port}`) return text(res, 421, 'Wrong host.');
-      const u = new URL(req.url || '/', `http://127.0.0.1:${port}`);
+      let u;
+      try {
+        u = new URL(req.url || '/', `http://127.0.0.1:${port}`);
+      } catch {
+        return text(res, 400, 'Bad request.');
+      }
       if (req.method !== 'GET' || u.pathname !== CALLBACK_PATH) return text(res, 404, 'Not found.');
       if (used) return text(res, 410, 'This sign-in is finished already. You can close this tab.');
       const q = u.searchParams;
@@ -91,11 +96,18 @@ function listen({ connector, finish, done, waitMs = WAIT_MS, port: wanted = 0 })
       resolve({ redirect: `http://127.0.0.1:${port}${CALLBACK_PATH}`, port, expect: (state) => (expected = state ? String(state) : null), close });
     };
     const tryPort = (p) => {
-      srv.once('error', (err) => (p ? tryPort(0) : reject(err)));
-      srv.listen(p, '127.0.0.1', () => {
-        srv.removeAllListeners('error');
+      const onError = (err) => {
+        srv.removeListener('listening', onListening);
+        if (p) tryPort(0);
+        else reject(err);
+      };
+      const onListening = () => {
+        srv.removeListener('error', onError);
         ready();
-      });
+      };
+      srv.once('error', onError);
+      srv.once('listening', onListening);
+      srv.listen(p, '127.0.0.1');
     };
     tryPort(Number.isInteger(wanted) && wanted >= 1024 && wanted <= 65535 ? wanted : 0);
   });

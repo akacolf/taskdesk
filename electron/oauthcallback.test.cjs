@@ -87,3 +87,50 @@ test('the state comes from the authorize address; the last port is tried first',
     b.close();
   }
 });
+
+test('a malformed request URL answers 400 and keeps the listener alive', async () => {
+  const handed = [];
+  const w = await listen({ connector: 'notion', finish: async (url) => (handed.push(url), { ok: true }) });
+  w.expect('s1');
+  try {
+    const bad = await get(w.port, '//[::1');
+    assert.equal(bad.status, 400);
+    assert.equal(handed.length, 0);
+    // Listener is still alive for the real callback.
+    const ok = await get(w.port, '/oauth/cb?code=abc&state=s1');
+    assert.equal(ok.status, 200);
+    assert.equal(handed.length, 1);
+  } finally {
+    w.close();
+  }
+});
+
+test('falling back from a busy port arms one expiry timer and clears it on close', async () => {
+  const blocker = await listen({ connector: 'notion', finish: async () => ({ ok: true }) });
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  const scheduled = [];
+  const cleared = new Set();
+  globalThis.setTimeout = (...args) => {
+    const t = origSetTimeout(...args);
+    scheduled.push(t);
+    return t;
+  };
+  globalThis.clearTimeout = (t) => {
+    cleared.add(t);
+    return origClearTimeout(t);
+  };
+  let fallback;
+  try {
+    fallback = await listen({ connector: 'notion', finish: async () => ({ ok: true }), port: blocker.port });
+    assert.notEqual(fallback.port, blocker.port);
+    assert.equal(scheduled.length, 1);
+    fallback.close();
+    assert.ok(cleared.has(scheduled[0]));
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    fallback?.close();
+    blocker.close();
+  }
+});
