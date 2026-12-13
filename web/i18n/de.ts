@@ -19,7 +19,7 @@ export const DE_CORE: Record<string, string> = {
   'admin': 'Admin',
   'offline': 'offline',
   'Service offline · ': 'Dienst offline · ',
-  'Settings, usage, shortcuts, language and help': 'Einstellungen, Nutzung, Tastenkürzel, Sprache und Hilfe',
+  'Settings, AI models, shortcuts, language and help': 'Einstellungen, KI-Modelle, Tastenkürzel, Sprache und Hilfe',
 
   // Sidebar
   'Needs you': 'Braucht dich',
@@ -133,6 +133,10 @@ export const DE_CORE: Record<string, string> = {
   'Copy a connected vault in': 'Verbundenen Tresor hineinkopieren',
   'Compact at': 'Komprimieren bei',
   'Follow-ups in the same task': 'Folgeaufgaben in derselben Aufgabe',
+  'Default folder': 'Standardordner',
+  'No default folder': 'Kein Standardordner',
+  'Could not save the default folder': 'Der Standardordner ließ sich nicht speichern',
+  'New tasks with the Automatic folder start here when your message names no project; a project you name still wins. None: your Source folder': 'Neue Aufgaben mit automatischem Ordner starten hier, wenn deine Nachricht kein Projekt nennt; ein genanntes Projekt hat Vorrang. Ohne: dein Source-Ordner',
   'How': 'Wie',
   'How agents remember': 'Wie Agenten sich erinnern',
   'How long a computer approval lasts': 'Wie lange eine Freigabe am Computer gilt',

@@ -204,7 +204,9 @@ test('where to create the server: US-first order, DigitalOcean first, every prov
   // The first four show at once; the rest behind "More providers".
   assert.deepEqual(c.CREATE.filter((p) => !p.more).map((p) => p.id), ['digitalocean', 'vultr', 'linode', 'lightsail']);
   assert.deepEqual(c.CREATE.filter((p) => p.more).map((p) => p.id), ['ec2', 'gcp', 'hetzner', 'scaleway', 'ovh', 'ionos', 'upcloud', 'hostinger', 'contabo', 'other']);
-  assert.match(c.CREATE[0].url, /image=ubuntu-24-04-x64&size=s-4vcpu-8gb/);
+  // Each link is the provider's public VPS page, where a new person can sign up or buy (not a console that only signs in).
+  assert.equal(c.CREATE[0].url, 'https://www.digitalocean.com/products/droplets');
+  for (const p of c.CREATE) assert.ok(!/my\.contabo|hpanel\.|console\.|\/manager\/|dcd\.|hub\.upcloud|my\.vultr|cloud\.linode|droplets\/new/.test(p.url), `${p.id}: a page to sign up or buy`);
   for (const p of c.CREATE) {
     const steps = c.createSteps(p.id);
     assert.ok(p.name && p.where, p.id);

@@ -31,6 +31,7 @@ import { type StoredVault, createVault, deleteItem, hasDevice, putItem, storedVa
 import { isSealed } from './sealed.ts';
 import { type Cred, type Grant, approve, deny, end, fail, getGrant, grantsOf, kitAccountId, onGrantChange, renewCred, setKitAsk, setLinker, tokenOk } from './vault.ts';
 import { type LoginGrant, boxFor, computersOf, endLogin, getLoginGrant, loginGrantsOf, onLoginGrantChange, phoneKeyOf, requestSecret, takeSecretValues, vaultsOf } from './sitelogins.ts';
+import { setAside } from './setaside.ts';
 
 /** Why "Asks you" is not offered to a person without a device (the level form, the level route). */
 export const NO_DEVICE = '“Asks you” keeps the sign-in sealed to your devices: set up the phone app or this computer first (Settings › Passwords › Your devices).';
@@ -44,12 +45,18 @@ const UNSEAL = 'connector-level:';
 type Rec = { keys: string[]; cred?: boolean; def?: string; at: number };
 const FILE = () => path.join(DATA_DIR, 'connseal.json');
 function load(): Record<string, Record<string, Rec>> {
+  // Only a missing file is a first start. One that does not read, or is not an object, is kept as
+  // `connseal.json.broken-<time>` (setaside.ts): the next seal would otherwise write over every person's records.
+  let j: unknown;
   try {
-    const j = JSON.parse(fs.readFileSync(FILE(), 'utf8'));
-    return j && typeof j === 'object' ? j : {};
-  } catch {
+    j = JSON.parse(fs.readFileSync(FILE(), 'utf8'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(FILE(), e);
     return {};
   }
+  if (j && typeof j === 'object' && !Array.isArray(j)) return j as Record<string, Record<string, Rec>>;
+  setAside(FILE(), new Error('not an object'));
+  return {};
 }
 function save(all: Record<string, Record<string, Rec>>) {
   fs.mkdirSync(DATA_DIR, { recursive: true });

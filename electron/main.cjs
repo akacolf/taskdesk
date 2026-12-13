@@ -42,6 +42,7 @@ const oauthListen = require('./oauthcallback.cjs');
 const joinhandover = require('./joinhandover.cjs');
 const setupClaim = require('./setupclaim.cjs');
 const appPage = require('./apppage.cjs');
+const soundGate = require('./soundgate.cjs');
 // The app's own page (apppage.cjs): the scheme must be known before the app is ready.
 appPage.registerScheme(protocol);
 const setupWatch = require('./setupwatch.cjs');
@@ -783,6 +784,13 @@ ipcMain.handle('speech:mics', (e, order) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
   dict?.setMics(order);
   return true;
+});
+
+// The Needs you sound (web/sound.ts asks first): none on a Mac whose output device is also an input while the
+// microphone is not granted, since playing it there makes macOS ask for the microphone (soundgate.cjs, #1374).
+ipcMain.handle('sound:allowed', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return soundGate.allowed({ micStatus: () => (MAC ? systemPreferences.getMediaAccessStatus('microphone') : 'granted') });
 });
 
 app.on('web-contents-created', (_e, contents) => {
@@ -1851,6 +1859,9 @@ function startComputer() {
   cua.start();
   computer = computerAgent.createAgent({
     cua: () => cua?.path() ?? null,
+    // The app's own command line (Linux; Windows carries none): the import and the kit's steps find it. Only its bin
+    // folder: the wrapper there starts the app's Node by its path, and the person's own node/npm stay first.
+    kitPath: BUNDLE ? [BUNDLE.bin] : [],
     server: URL,
     version: app.getVersion(),
     confirm: confirmOnComputer,
@@ -2136,9 +2147,10 @@ async function confirmJoin(code, { expect = '' } = {}) {
   const current = MESH ? new globalThis.URL(MESH.control || 'https://x').host : server.read(SERVER_FILE) ? new globalThis.URL(URL).host : '';
   const { response } = await dialog.showMessageBox(win, {
     type: 'question',
-    message: L('Connect to the Taskdesk server at {host}?', { host }),
-    detail: `${expect ? `${expect}\n\n` : ''}${current && current !== host ? L("This computer connects to that server's Taskdesk network, and Taskdesk opens on it instead of {current}.", { current }) : L("This computer connects to that server's Taskdesk network, and Taskdesk opens on it.")} ${L('Only connect to a server you set up yourself, with an invite link you made in Settings › Taskdesk network or a setup you started.')}`,
-    buttons: [L('Connect to {host}', { host }), L('Cancel')],
+    // A short question and button; the server's address stays in the detail, so a strange invite link still shows.
+    message: L('Join your Taskdesk network?'),
+    detail: `${L('Server: {host}', { host })}\n\n${expect ? `${expect}\n\n` : ''}${current && current !== host ? L("This computer connects to that server's Taskdesk network, and Taskdesk opens on it instead of {current}.", { current }) : L("This computer connects to that server's Taskdesk network, and Taskdesk opens on it.")} ${L('Only connect to a server you set up yourself, with an invite link you made in Settings › Taskdesk network or a setup you started.')}`,
+    buttons: [L('Join Taskdesk Network'), L('Cancel')],
     defaultId: 0,
     cancelId: 1,
     noLink: true,
@@ -3029,10 +3041,14 @@ app.whenReady().then(async () => {
   // show "Login Item Added" / "App Background Activity" at once, and the tour explains it on the screen before. An app
   // that already has the item keeps it; nothing to do here.
   // Windows: the installed app starts at sign-in, like the Mac app from /Applications. Through Update.exe, whose path
-  // stays when an update moves the app to a new app-<version> folder; a portable copy (the zip) starts itself.
+  // stays when an update moves the app to a new app-<version> folder; a portable copy (the zip) starts itself. Written
+  // only when it is missing or out of date, and an entry the person turned off in Task Manager stays off (startupItem).
   if (WIN && app.isPackaged && process.env.TASKDESK_SMOKE !== '1') {
     const viaSquirrel = fs.existsSync(updater.updateExe());
-    app.setLoginItemSettings(viaSquirrel ? updater.loginItem(true) : { openAtLogin: true });
+    const item = viaSquirrel ? updater.loginItem(true) : { openAtLogin: true };
+    const now = app.getLoginItemSettings(viaSquirrel ? { path: item.path, args: item.args } : {});
+    const set = updater.startupItem(item, now, WIN_ID.appId);
+    if (set) app.setLoginItemSettings(set);
   }
   if ((WIN || (MAC && BUNDLE)) && process.env.TASKDESK_SMOKE !== '1') {
     upd = updater.setup({

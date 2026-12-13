@@ -53,7 +53,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 /** Markdown as Telegram HTML: bold, italic, strike, code, code blocks, links; everything else escaped. */
 export function toTelegram(md: string): string {
   const blocks: string[] = [];
-  let s = md.replace(/\r/g, '').replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, (_m, code: string) => `\u0000${blocks.push(`<pre>${esc(code.replace(/\n$/, ''))}</pre>`) - 1}\u0000`);
+  let s = md.replace(/\r/g, '').replace(/```(?:[^\s`]*[ \t]*\n)?([\s\S]*?)```/g, (_m, code: string) => `\u0000${blocks.push(`<pre>${esc(code.replace(/\n$/, ''))}</pre>`) - 1}\u0000`);
   s = s.replace(/`([^`\n]+)`/g, (_m, code: string) => `\u0000${blocks.push(`<code>${esc(code)}</code>`) - 1}\u0000`);
   s = esc(s)
     .replace(/^#{1,6}\s+(.+)$/gm, '<b>$1</b>')

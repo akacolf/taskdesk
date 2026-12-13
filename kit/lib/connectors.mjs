@@ -70,7 +70,11 @@ function claudeConfig(name, c) {
 
 // `claude mcp remove` also deletes the server's OAuth login, so a connector that is already registered
 // the same way is left alone, and one that changes keeps its login when its URL stays the same.
-const same = (a, b) => JSON.stringify(a, Object.keys(a ?? {}).sort()) === JSON.stringify(b, Object.keys(b ?? {}).sort())
+// A JSON.stringify key allowlist is not enough here: it applies at every level, so `env`'s keys (not
+// top-level names) would serialize as {} and a changed TASKDESK_KIT_HOME would read as "same". Objects
+// are canonicalized by sorting keys recursively instead.
+const canonical = v => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x))
+export const same = (a, b) => canonical(a) === canonical(b)
 
 /** keepLogins: keep the OAuth login in Claude Code's credentials even though the URL changes (switching to or from a gateway). */
 export function register(name, c, { keepLogins = false } = {}) {
@@ -147,6 +151,8 @@ export async function addConnector(input, { name: wanted, account, email, client
   // A second (third, …) login to the same service: its own instance "<service>-<account>",
   // with its own keys (NAME_ACCOUNT) and, for OAuth, its own login in Claude Code.
   const label = account ? slug(account) : null
+  // A name with no Latin letter or digit gives no label: it would be saved as the plain service, over that connector.
+  if (account != null && !label) throw new Error(`--account ${account}: use a name with a Latin letter or digit (it becomes part of the connector's name, e.g. --account work)`)
   const named = base => wanted ?? (label ? `${base}-${label}` : base)
   let name
   let c

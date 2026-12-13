@@ -78,7 +78,25 @@ for everyone.
 
 When the cause of a failure is in Taskdesk itself (its code, prompts, kit or an update; not the person's own job or
 script, not a service outside), the nightly run reports it to the Taskdesk project, **on by default**, without a click.
-This is the one exception to "nothing leaves without a click" (docs/bug-reports.md); the manual flows stay as they are.
+This is the one exception to "nothing leaves without a click" ([bug-reports.md](bug-reports.md)); the manual flows stay as they are.
+
+**In short** (the summaries in [bug-reports.md](bug-reports.md) and [security-model.md](security-model.md) point here):
+
+- **Default:** on (`issue`) for every person, on servers and computers alike.
+- **What goes without a click:** only the nightly care run's reports of failures whose cause is in Taskdesk itself. The
+  immediate repair turns report nothing (they only mark the cause for the nightly run). Report a bug (⇧Q), the offer
+  cards and an agent's draft card still wait for the person's click.
+- **Public or private:** with the person's own GitHub login, a **public** issue in `taskdeskdev/taskdesk` (or a comment
+  on the same one) under that login; Issue and fix (`issue+pr`) adds a public pull request. Without a GitHub login,
+  **privately** to the Taskdesk team's report endpoint (`TASKDESK_REPORT_URL`); with `TASKDESK_REPORT_URL=off` nothing
+  goes that way and the failure stays unreported.
+- **Who changes it:** the person, or their own sessions (their agents, through `POST /api/care/settings`, like
+  `/api/settings` and `/api/memory`); never another person of a shared server (403).
+- **Switch it off:** Settings › Care › Report problems in Taskdesk › Off (web, desktop app, phone app). Then nothing
+  leaves by itself, neither the issue nor the private report (`POST /api/care/failures/<id>/send` answers 403).
+  Settings › Care › Nightly care off pauses the whole nightly run, its reports too. For a whole install:
+  `TASKDESK_RETRO=off` (no nightly care for anyone, so no reports); `TASKDESK_REPORT_URL=off` stops only the private
+  way (manual reports too), not issues posted with a person's own GitHub login.
 
 Setting **Report problems in Taskdesk** (`careReports`, each person's own):
 

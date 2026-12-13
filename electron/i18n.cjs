@@ -205,6 +205,9 @@ const DE = {
     'Taskdesk möchte hier in deinem Browser die Anmeldeseite von Google für deinen Server öffnen. Auf diesem Computer ändert sich nichts.',
   'Taskdesk wants to open OpenRouter’s sign-in page in your browser here, for your server. Nothing on this computer changes.':
     'Taskdesk möchte hier in deinem Browser die Anmeldeseite von OpenRouter für deinen Server öffnen. Auf diesem Computer ändert sich nichts.',
+  'Join your Taskdesk network?': 'Deinem Taskdesk-Netzwerk beitreten?',
+  'Server: {host}': 'Server: {host}',
+  'Join Taskdesk Network': 'Taskdesk-Netzwerk beitreten',
   'Connect to the Taskdesk server at {host}?': 'Mit dem Taskdesk-Server unter {host} verbinden?',
   "This computer connects to that server's Taskdesk network, and Taskdesk opens on it instead of {current}.":
     'Dieser Computer verbindet sich mit dem Taskdesk-Netzwerk dieses Servers, und Taskdesk öffnet sich dort statt auf {current}.',

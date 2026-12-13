@@ -29,6 +29,7 @@ import { DATA_DIR, getEvents, getTask, listTasks, onChange, type ChatEvent, type
 import { joinVoice, saveVoice, voiceResult } from './voice.ts';
 import { agentEntry, appendChat } from './chatlog.ts';
 import { uploadsDir } from './routes/media.ts';
+import { safeFileName } from './filenames.ts';
 import { DEFAULT_SERVICE, findSecret, oldStoresRead, pw, putSecret, removeSecret, serverSecret } from './secrets.ts';
 import { archivedSecretOf } from './pwstore.ts';
 import { getSettings, type Language } from './settings.ts';
@@ -316,17 +317,23 @@ export function chunks(text: string, max = 3500): string[] {
   const out: string[] = [];
   let rest = text;
   while (rest.length > max) {
+    const prevLen = rest.length;
     let cut = rest.lastIndexOf('\n\n', max);
     if (cut < max / 2) cut = rest.lastIndexOf('\n', max);
     if (cut < max / 2) cut = rest.lastIndexOf(' ', max);
     if (cut < max / 2) cut = pairSafe(rest, max);
+    if (cut < 1) cut = rest.length;
     let part = rest.slice(0, cut).trim();
     rest = rest.slice(cut).trim();
     // A cut inside a code block: close it here and open it again in the next part, so both render as code.
     const fence = openFence(part);
-    if (fence !== null) {
-      part += '\n```';
-      rest = '```' + fence + '\n' + rest;
+    if (fence !== null && rest) {
+      const tag = fence.length <= 32 ? fence : '';
+      const reopened = '```' + tag + '\n' + rest;
+      if (reopened.length < prevLen) {
+        part += '\n```';
+        rest = reopened;
+      }
     }
     out.push(part);
   }
@@ -375,7 +382,7 @@ export function cardAsk(ev: AskEv, buttons = false, lang: Language = 'en', repea
     const hint = ev.input ? `${how} or answer in your own words.` : ev.multi ? (buttons ? 'Tap one, or write several numbers (e.g. 1, 3).' : 'Answer with one or more numbers (e.g. 1, 3), or write.') : `${how}, or write.`;
     lines.push('', `_${tr(hint)}_`);
   }
-  for (const c of ev.commands ?? []) lines.push('', `▶ ${c.label}:`, '```' + c.command + '```');
+  for (const c of ev.commands ?? []) lines.push('', `▶ ${c.label}:`, '```\n' + c.command + '\n```');
   if (ev.commands?.length) lines.push(`_${tr('Commands run from the Taskdesk app.')}_`);
   if (ev.approval) lines.push('', `🔑 ${ev.approval.label ? tr(`${ev.approval.label} waits in the Taskdesk app.`) : tr('A passkey approval waits in the Taskdesk app.')}`);
   if (ev.browser) lines.push('', `🔐 ${tr('A sign-in waits in the Taskdesk live view:')} ${ev.browser}`);
@@ -580,7 +587,7 @@ export function wavOf(audio: Buffer): Promise<Buffer> {
 
 /** A file the person sent, under their uploads folder (the agent reads it by path; /media knows whose it is). */
 export function saveFile(buf: Buffer, name: string, tag: string, person: string | null): string {
-  const safe = path.basename(name).replace(/[^\w.\- ]+/g, '_').slice(-120) || 'file';
+  const safe = safeFileName(name, 'file');
   const dir = path.join(uploadsDir(person), new Date().toISOString().slice(0, 10));
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${Date.now().toString(36)}-${tag}-${safe}`);
@@ -636,7 +643,6 @@ const startingFor = new Set<string>();
 
 /** The person's message into the chat task (starting it when there is none). */
 export async function deliver(person: string | null, text: string, voice?: string, ref?: number, ch?: ChannelId) {
-  const { callApi } = await import('./tools.ts');
   const ctx: Ctx = person ? { person, actor: { kind: 'person', person } } : { person: null, actor: { kind: 'system' } };
   const st = chatState(person);
   const live = (t: Task | undefined): t is Task => !!t && (person === null || t.owner === person);
@@ -648,6 +654,8 @@ export async function deliver(person: string | null, text: string, voice?: strin
     newChat(person);
     return say(person, 'OK, the next message starts a fresh chat.');
   }
+  // After help and new, which do not call the API: the first load of tools.ts is slow (a test that sends /new should not wait for it).
+  const { callApi } = await import('./tools.ts');
   if (cmd === 'stop') {
     if (live(task)) await callApi(ctx, 'POST', `/api/tasks/${task.id}/stop`);
     return say(person, 'Stopped.');

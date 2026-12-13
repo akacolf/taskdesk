@@ -5,11 +5,11 @@
 // - Back always returns to exactly the screen shown before, with the answers kept (they live in `answers`, not in a
 //   screen). Screens that do not apply to someone (`shown` false) are skipped forward and back alike: the history
 //   only ever holds screens that were shown.
-// - An edge with `commit` cannot be walked back: renting a server (S4 → S5) and connecting to a server (S5/J1 → P1).
+// - An edge with `commit` cannot be walked back: renting a server (S4 → S5) and connecting to a server (S5/J1 → P0).
 //   Behind it the history starts empty.
-// - An edge with `connect` leaves this page: the desktop app opens the server, and its own page goes on at P1 with the
+// - An edge with `connect` leaves this page: the desktop app opens the server, and its own page goes on at P0 with the
 //   server phase ticked (`onServer`).
-// The screen ids are readable names; the concept's codes (S1…S9, J1, P1…P7) are in `code`. (L1, "Install what Taskdesk
+// The screen ids are readable names; the concept's codes (S1…S9, J1, P0…P7) are in `code`. (L1, "Install what Taskdesk
 // needs", is gone: Claude Code installs on P2 when the person picks Claude, the GitHub CLI on P3.)
 
 export type ScreenId =
@@ -23,6 +23,7 @@ export type ScreenId =
   | 'command'
   | 'agent'
   | 'invite'
+  | 'practice'
   | 'hello'
   | 'model'
   | 'github'
@@ -98,7 +99,7 @@ type Edge = {
 
 export type ScreenDef = {
   id: ScreenId;
-  /** The concept's code (S1…S9, J1, P1…P7). */
+  /** The concept's code (S1…S9, J1, P0…P7). */
   code: string;
   phase: PhaseId;
   /** The title the screen shows (English; `{company}` is the hosting company's name). */
@@ -127,7 +128,7 @@ export const SCREENS: readonly ScreenDef[] = [
       { to: 'host', when: (_, a) => (a.where ?? 'rent') === 'rent', via: 'Set up a server for me (recommended)' },
       { to: 'command', when: (_, a) => a.where === 'own', via: 'I already have a server › Taskdesk is not on it yet' },
       { to: 'invite', when: (_, a) => a.where === 'invite', via: 'I already have a server › Taskdesk is already on it' },
-      { to: 'hello', when: (c, a) => a.where === 'local' && c.canLocal, via: 'Only on this computer', dialog: 'W1 Only on this computer? (Use this computer anyway)' },
+      { to: 'practice', when: (c, a) => a.where === 'local' && c.canLocal, via: 'Only on this computer', dialog: 'W1 Only on this computer? (Use this computer anyway)' },
     ],
     choices: (c) => [{ where: 'rent' }, { where: 'own' }, { where: 'invite' }, ...(c.canLocal ? [{ where: 'local' as const }] : [])],
   },
@@ -218,7 +219,7 @@ export const SCREENS: readonly ScreenDef[] = [
     title: 'Setting up your server', // i18n-ignore
     primary: 'Connect to my server',
     shown: (c) => c.app && !c.onServer,
-    next: [{ to: 'hello', via: 'Connect to my server', commit: true, connect: true, dialog: 'D1 the desktop app asks once: Connect to taskdesk-…?' }],
+    next: [{ to: 'practice', via: 'Connect to my server', commit: true, connect: true, dialog: 'D1 the desktop app asks once: Connect to taskdesk-…?' }],
   },
   {
     id: 'invite',
@@ -227,7 +228,17 @@ export const SCREENS: readonly ScreenDef[] = [
     title: 'Connect to your server', // i18n-ignore
     primary: 'Connect',
     shown: (c) => c.app && !c.onServer,
-    next: [{ to: 'hello', via: 'Connect', commit: true, connect: true, dialog: 'D1 the desktop app asks once: Connect to taskdesk-…?' }],
+    next: [{ to: 'practice', via: 'Connect', commit: true, connect: true, dialog: 'D1 the desktop app asks once: Connect to taskdesk-…?' }],
+  },
+  {
+    // The app's own layout with demo tasks (web/Practice.tsx): each key once, until Needs you is empty. No tour bar.
+    id: 'practice',
+    code: 'P0',
+    phase: 'you',
+    title: 'Practice the keys', // i18n-ignore
+    primary: 'Next',
+    optional: true,
+    next: [{ to: 'hello', via: 'Needs you is empty (or Skip the practice)' }],
   },
   {
     id: 'hello',
@@ -292,9 +303,9 @@ export const SCREENS: readonly ScreenDef[] = [
     id: 'intro',
     code: 'P7',
     phase: 'start',
-    title: 'Three things to know', // i18n-ignore
-    primary: 'Start my first task',
-    next: [{ to: END, via: 'Start my first task' }],
+    title: 'Now let’s make Taskdesk yours', // i18n-ignore
+    primary: 'Start setup with my agent',
+    next: [{ to: END, via: 'Start setup with my agent' }],
   },
 ];
 
@@ -332,13 +343,13 @@ export function edgeOf(id: ScreenId, c: Ctx, a: Answers): Edge | null {
 
 /**
  * The wizard's start. `at`: a screen asked for (the desktop app's File › Set Up a New Server… opens 'host', a setup
- * that already runs 'progress'), used when it is shown here. Else in the desktop app S1, everywhere else P1 (a server,
+ * that already runs 'progress'), used when it is shown here. Else in the desktop app S1, everywhere else P0, the practice (a server,
  * or a browser on a computer's own service). `seed`: the screens behind it (S1 behind S2 when the wizard opens there and has no
  * other way back).
  */
 export function begin(c: Ctx, at?: string | null, answers: Answers = {}, seed: ScreenId[] = []): Flow {
   if (isScreen(at) && isShown(at, c, answers)) return { at, history: seed.filter((s) => isShown(s, c, answers)), answers };
-  const first: ScreenId = !c.onServer && c.app ? 'where' : 'hello';
+  const first: ScreenId = !c.onServer && c.app ? 'where' : 'practice';
   return { at: firstShown(first, c, answers), history: [], answers };
 }
 
@@ -474,7 +485,7 @@ export function flowMarkdown(): string {
     'Made from `web/setupflow.ts` by `node scripts/setup-flow-doc.mjs`; do not edit by hand (`web/setupflow.test.ts` fails when it is stale).',
     'One wizard for the first start: the desktop app (Mac, Windows, Linux) and the browser. The concept with every text: `.mockups/onboarding-flow.html`.',
     '',
-    'Rules: Back always returns to exactly the screen shown before, with the answers kept. A screen that does not apply is skipped forward and back. ⛔ marks a step that cannot be undone: Back does not lead behind it. ↗ leaves the page: the desktop app opens the server, which goes on at P1 with the server phase ticked.',
+    'Rules: Back always returns to exactly the screen shown before, with the answers kept. A screen that does not apply is skipped forward and back. ⛔ marks a step that cannot be undone: Back does not lead behind it. ↗ leaves the page: the desktop app opens the server, which goes on at P0 with the server phase ticked.',
     '',
     '## Phases',
     '',
@@ -497,7 +508,7 @@ export function flowMarkdown(): string {
     }
     lines.push('');
   }
-  lines.push('## Where it starts', '', '- On a server (the desktop app after Connect, or a browser): P1. The browser has no server phase.', '- In the desktop app without a server: S1 (File › Set Up a New Server… opens S2 or, while a setup runs, S5; Back on the first screen then returns to the server the app was on).', '- In a browser on a computer’s own service: P1 (no server phase).', '- “Only on this computer” (W1’s “Use this computer anyway”) goes on at P1; Back there returns to S1. Nothing is installed before the AI account: P2 installs Claude Code when Claude is picked, P3 the GitHub CLI (and on a Mac, optionally, Apple’s Command Line Tools).', '');
+  lines.push('## Where it starts', '', '- On a server (the desktop app after Connect, or a browser): P0 (the practice). The browser has no server phase.', '- In the desktop app without a server: S1 (File › Set Up a New Server… opens S2 or, while a setup runs, S5; Back on the first screen then returns to the server the app was on).', '- In a browser on a computer’s own service: P0 (no server phase).', '- “Only on this computer” (W1’s “Use this computer anyway”) goes on at P0; Back there returns to S1. Nothing is installed before the AI account: P2 installs Claude Code when Claude is picked, P3 the GitHub CLI (and on a Mac, optionally, Apple’s Command Line Tools).', '');
   return lines.join('\n');
 }
 

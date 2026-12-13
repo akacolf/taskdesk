@@ -56,7 +56,7 @@ import { PlacesDialog } from "./Places.tsx";
 import { MacBrowserDialog, ServerBrowser } from "./Browser.tsx";
 import { LINK_EVENT, PREVIEW_LINK, linkChoice, linksInServerBrowser, localhostIsMac, openLinkAs, previewable, serverBrowserUrl, forgetLinkChoice } from "./links.ts";
 import { LinkChoicePopup } from "./LinkChoice.tsx";
-import { ArtifactPane, DEV_RESTART, ELEMENT_PICK, PREVIEW_FULL, isArtifact, viewArtifact } from "./Artifact.tsx";
+import { ArtifactPane, DEV_RESTART, ELEMENT_PICK, PREVIEW_FULL, PREVIEW_SHOT, isArtifact, viewArtifact } from "./Artifact.tsx";
 import { isFilePreview } from "./framehost.ts";
 import { routeLink, shareLink } from "./netlinks.ts";
 import { Dividers, resetWidths } from "./Dividers.tsx";
@@ -64,7 +64,7 @@ import { SLASH_RUN, type SlashRunDetail } from "./SlashMenu.tsx";
 import type { BotStats, ChatSummary, Link, MacPage, Place, RemindFrom, SecretsNeeds, Sidebar, SystemStatus, WhatsAppSummary } from "./api.ts";
 import { nowLine, setViewOnly } from "./api.ts";
 import { remindAtOf } from "./when.ts";
-import { archiveKey, botAway, needsYou, quietAway, viewOf, type View } from "./view.ts";
+import { archiveKey, botAway, needsYou, needsYouShown, quietAway, viewOf, type View } from "./view.ts";
 import { LinkPicker, taskLinks } from "./LinkPicker.tsx";
 import { TerminalPane, type TermSpec } from "./Terminal.tsx";
 import { ChangesView, FileView, FilesView, setDir } from "./SidePane.tsx";
@@ -127,6 +127,7 @@ import { DEFAULT_SIDEBAR, NO_FOLDER, addFolder, moveToFolder, sectionize, sideba
 import { IssuesPage, TODOS_DISPLAY, TODOS_GROUP, TODOS_ORDER, TODOS_WHO } from "./Issues.tsx";
 import { Badge as InboxBadge, INBOX_EVENT, InboxList, InboxNoSession, InboxThreadPane, inboxOpensChannels, useInbox } from "./InboxPage.tsx";
 import { SendingToast, UndoSendRow } from "./SendTiming.tsx";
+import { DefaultFolderRow } from "./DefaultFolder.tsx";
 import { needsCount as inboxNeeds } from "./inbox-rules.ts";
 import { INBOX_ACT, inboxCommands, inboxSel, keptInboxSource } from "./inboxcommands.ts";
 import { MailCompose } from "./MailCompose.tsx";
@@ -783,6 +784,7 @@ export function App() {
   // "Only my tasks" (⇧O, the person's own setting): no Mine / Everyone switch, always only their tasks.
   const [onlyMine, setOnlyMine] = useState(false);
   const [sameTask, setSameTask] = useState(false);
+  const [defaultFolder, setDefaultFolder] = useState<string | null>(null);
   // Scheduled runs (workflows, Bots) decide themselves whether a report needs the person (quietFyi, on by default).
   const [quietFyi, setQuietFyi] = useState(true);
   const [smartOrder, setSmartOrder] = useState(false);
@@ -896,6 +898,7 @@ export function App() {
         setOnlyMine(!!s.onlyMine);
         setSidebarSort(sidebarOf(s.sidebar));
         setSameTask(!!s.sameTask);
+        setDefaultFolder(s.defaultFolder ?? null);
         setQuietFyi(s.quietFyi !== false);
         setSmartOrder(!!s.smartOrder);
         setNamesInAppLang(!!s.namesInAppLanguage);
@@ -2051,7 +2054,8 @@ export function App() {
     // No model connected at all (#1361): no usage limit to wait for, the same words as the chat's banner.
     if (server && limited.every((t) => t.limitNoModel)) flash(tr("No AI model is connected yet · ⇧A connect a model"));
     else if (server) flash(ids.size === 1 ? tr("A task waits for a usage limit; Taskdesk moves them to an account with room · ⇧A accounts") : tr("{n} tasks wait for a usage limit; Taskdesk moves them to an account with room · ⇧A accounts", { n: ids.size }));
-    else setAccounts(true);
+    // Never over the welcome tour: it would replace the tour's page; the footer and Needs you still show the limit.
+    else if (!tourRef.current && !firstStart.current) setAccounts(true);
   }, [loaded, limited.map((t) => t.id).join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A new UI build: never reload under the person's hands. It loads when the window is in the background, after
@@ -2291,7 +2295,7 @@ export function App() {
           window.dispatchEvent(new Event(TODOS_EVENT));
         } else if (msg.type === "todo-due") {
           // A to-do reminder is due (server/todos.ts); the phones get a push.
-          flashRef.current(`${msg.title}: ${msg.body}`);
+          flashRef.current(`${serverText(msg.title)}: ${msg.body}`);
           window.dispatchEvent(new Event(TODOS_EVENT));
         } else if (msg.type === "me") {
           // A name changed (the welcome tour, Settings › General, the move from the computer): the corner follows at once.
@@ -2626,6 +2630,9 @@ export function App() {
   // it starts it again. ⇧S and ⌘K do the same.
   const openSetupTask = () => {
     const show = (id: string) => {
+      setCreating(false);
+      setBotsBoard(false);
+      leaveListPage();
       const p = tasks.find((x) => x.id === id);
       if (p) setTab(viewOf(p, Date.now()));
       else setTab("working");
@@ -2826,7 +2833,7 @@ export function App() {
 
   // Needs the person: Needs you plus the workflows with a badge.
   const needing = useMemo(
-    () => [...byTab.input, ...byTab.workflows.filter(needsYou)],
+    () => [...byTab.input, ...byTab.workflows.filter((r) => needsYouShown(r))],
     [byTab],
   );
   useEffect(() => {
@@ -3273,7 +3280,7 @@ export function App() {
     },
     [task, tab, flash, remember, mutate, denied, decided],
   );
-  // A next-step button of the done card: go on here, or archive and start a new task for it.
+  // A next-step button of the done card: go on here, or start a new task for it (this task stays open).
   const pickNext = useCallback(
     async (index: number, note?: string) => {
       if (!task) return;
@@ -3295,7 +3302,7 @@ export function App() {
       decided(task, step.kind === "new" ? tr("New task started") : tr("Sent"), false);
       // A step for this task shows as my message at once (the service sends its reply or label, routes/tasks.ts).
       const call = () => api.next(task.id, index, note);
-      await mutate(task.id, step.kind === "new" ? patches.archive() : patches.reply("continue"), () =>
+      await mutate(task.id, step.kind === "new" ? {} : patches.reply("continue"), () =>
         step.kind === "new" ? call() : sendNow(task.id, withNote(step.reply?.trim() || step.label, note), "continue", undefined, call),
       ).catch((e) => {
         if (e instanceof KeptUnsent) return;
@@ -3316,7 +3323,7 @@ export function App() {
       const allNew = steps.every((x) => x.kind === "new");
       const nNew = steps.filter((x) => x.kind === "new").length;
       decided(task, allNew ? tr("{n} new tasks started", { n: nNew }) : tr("Sent"), false);
-      await mutate(task.id, allNew ? patches.archive() : patches.reply("continue"), () => api.nextMany(task.id, indices, note)).catch((e) => {
+      await mutate(task.id, allNew ? {} : patches.reply("continue"), () => api.nextMany(task.id, indices, note)).catch((e) => {
         keepDraft(task.id, note);
         flash((e as Error).message);
       });
@@ -4091,6 +4098,14 @@ export function App() {
         keys: "P",
         when: !!task && showPreview && (inElectron || !!(preview && (isFilePreview(preview.url) || routeLink(preview.url, { mesh: false, hosts: [location.hostname] }).kind === "share"))),
         run: () => window.dispatchEvent(new Event(ELEMENT_PICK)),
+      },
+      {
+        id: "preview-shot",
+        label: tr("Screenshot of the preview"),
+        group: "This task",
+        keys: "⇧⌘S",
+        when: !!task && showPreview && (inElectron || !!(window as Window & { taskdeskApp?: { capture?: unknown } }).taskdeskApp?.capture),
+        run: () => window.dispatchEvent(new Event(PREVIEW_SHOT)),
       },
       {
         id: "dev-restart",
@@ -5289,6 +5304,12 @@ export function App() {
         toggleSettingsBeside();
         return;
       }
+      // ⇧⌘S: a screenshot of the preview (the server browser takes its own while the focus is in it).
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === "KeyS" && showPreviewRef.current && !(e.target as HTMLElement | null)?.closest?.(".browser-dock, .browser-page")) {
+        e.preventDefault();
+        window.dispatchEvent(new Event(PREVIEW_SHOT));
+        return;
+      }
       // ⌘, (the Mac's own key for settings): Settings opens, or closes when it is open.
       if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
@@ -5300,8 +5321,8 @@ export function App() {
         setCreating(true);
         return;
       }
-      // ⇧⌘E: a new task that repeats (New task itself handles it while open: the Repeat picker).
-      if (modKey(e) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "e" && !creating) {
+      // ⇧⌘E: a new task that repeats (New task itself handles it while open; a selected task opens its effort picker).
+      if (!e.defaultPrevented && modKey(e) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "e" && !creating && !selectedRef.current) {
         e.preventDefault();
         newScheduled();
         return;
@@ -5678,7 +5699,8 @@ export function App() {
     ...(pwEntry ? [{ id: "passwords" as const, label: tr("Passwords"), group: "Access", keys: "G P", ...pwEntry }] : []),
     { id: "secrets" as const, label: tr("Secrets"), group: "Access", keys: "G K", state: accessNeeds.secrets ? tr("{n} need you", { n: accessNeeds.secrets }) : undefined, warn: accessNeeds.secrets > 0 },
     { id: "webhooks" as const, label: tr("Webhooks"), group: "Access" },
-    ...(has("browser", caps) ? [{ id: "browser" as const, label: server ? tr("Server browser") : tr("Taskdesk Chrome"), group: "Access", keys: "⇧B" }] : []),
+    // The server browser has no settings: its live view opens from the side panel and ⇧B. Taskdesk Chrome on a computer does.
+    ...(has("browser", caps) && !server ? [{ id: "browser" as const, label: tr("Taskdesk Chrome"), group: "Access", keys: "⇧B" }] : []),
     ...(server ? [{ id: "mac" as const, label: tr("Your computer"), group: "Devices", keys: "⇧D", state: macPage?.side === "server" && macPage.pending ? "Wants to connect" : macState, warn: macPage?.side === "server" && !!macPage.pending }] : []),
     ...(server ? [{ id: "import" as const, label: tr("Import from your computer"), group: "Devices", parent: "mac" as const, keys: "⇧D, I" }] : []),
     // The phone app is a tab of Places (where Taskdesk runs and where you reach it from), or its own page without Places.
@@ -5942,6 +5964,7 @@ export function App() {
               {mp && <SetSwitch label={tr("Only my tasks")} keys="⇧O" tip={tr("Hides the Mine / Everyone switch; your own setting")} on={onlyMine} onChange={toggleOnlyMine} />}
             </SetGroup>
             <SetGroup title={tr("Agents")}>
+              <DefaultFolderRow value={defaultFolder} onSaved={setDefaultFolder} flash={flash} />
               <SetSwitch label={tr("Follow-ups in the same task")} tip={tr("Agents start no new task for a follow-up and propose no splits")} on={sameTask} onChange={toggleSameTask} />
             </SetGroup>
             <SetGroup title={tr("Input")}>
@@ -6225,19 +6248,7 @@ export function App() {
       case "webhooks":
         return <WebhooksPane onFlash={flash} />;
       case "browser":
-        return server ? (
-          <>
-            <SetTitle title={tr("Server browser")} />
-            <SetGroup>
-              <SetRow label={tr("Live view")} tip={tr("The server's Chrome, where agents sign in and work: watch it, sign in yourself, paste keys")}>
-                <Button variant="primary" size="sm" onClick={() => (closeSettings(), setBrowserOpen({}))} tip={tr("Open the live view · ⇧B")} kbd="⇧B">
-                  {tr("Open")}</Button>
-              </SetRow>
-            </SetGroup>
-          </>
-        ) : (
-          <MacBrowserDialog onClose={closeSettings} onDone={flash} />
-        );
+        return <MacBrowserDialog onClose={closeSettings} onDone={flash} />;
     }
   })();
   // A page with an address (#/bots/new, #/bots/<id>) takes the main column's place (web/Page.tsx).
@@ -6709,9 +6720,9 @@ export function App() {
                 {rows.length > 0 && (
                   <span className="count">{rows.length}</span>
                 )}
-                {t.id === "workflows" && rows.some(needsYou) && (
+                {t.id === "workflows" && rows.some((r) => needsYouShown(r)) && (
                   <span className="count strong" title={tr("Workflows that need you")}>
-                    {rows.filter(needsYou).length}
+                    {rows.filter((r) => needsYouShown(r)).length}
                   </span>
                 )}
               </button>
@@ -6771,9 +6782,9 @@ export function App() {
                     {byTab[t.id].length}
                   </span>
                 )}
-                {t.id === "workflows" && byTab.workflows.some(needsYou) && (
+                {t.id === "workflows" && byTab.workflows.some((r) => needsYouShown(r)) && (
                   <span className="count strong" title={tr("Workflows that need you")}>
-                    {byTab.workflows.filter(needsYou).length}
+                    {byTab.workflows.filter((r) => needsYouShown(r)).length}
                   </span>
                 )}
               </>
@@ -7110,7 +7121,7 @@ export function App() {
             lang={lang}
             onLanguage={changeLanguage}
             onSettings={() => setSettings("general")}
-            onUsage={() => setAccounts(true)}
+            onModels={() => setAccounts(true)}
             onShortcuts={() => setHelp(true)}
             onTour={() => setTour(true)}
             onReport={() => void openReport({ task: task?.id ?? null })}
@@ -7381,15 +7392,9 @@ export function App() {
               setSelected(task);
               return;
             }
-            // The first start ends in the setup task: the agent sets up the rest, its checklist on the right.
-            api
-              .setupAgent()
-              .then((t) => {
-                window.dispatchEvent(new Event(SETUP_ITEMS_EVENT));
-                setTab("working");
-                setSelected(t.id);
-              })
-              .catch((e: Error) => flash(tr("Could not start the setup session: {error}", { error: e.message })));
+            // The tour ends in the setup task: the agent sets up the rest, its checklist on the right (an open one is
+            // reused, e.g. after the tour again from ⌘K).
+            openSetupTask();
           }}
         />
       )}

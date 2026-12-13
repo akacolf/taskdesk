@@ -12,6 +12,7 @@
 // relay, end to end encrypted with a key only the phone and this server know (pushrelay.ts, push-relay/README.md).
 // The same for the public Android app (Google Play) without the Firebase key of its project (fcm.ts).
 // Browsers get the same notifications through Web Push (webpush.ts), for people who use only the web UI.
+import { openCards, stackWaits } from './stack.ts';
 import { viewOf, type View, needsPerson, quietAway, type PeopleTask } from '../web/view.ts';
 import { isPriority } from '../web/priority.ts';
 import { serverTextIn } from '../web/i18n/server.ts';
@@ -311,6 +312,13 @@ export function message(task: Task, events = getEvents(task.id)): { title: strin
     // A card while the agent goes on working (a split proposal, a Mac command): its question.
     const open = [...events].reverse().find((e) => e.kind === 'ask' && !e.answered && !e.closed && !isTakeover(e));
     if (open?.kind === 'ask') body = open.question;
+  }
+  // A decision stack that waits (stack.ts), with no question card in front of it: how many decisions wait.
+  const openAsk = events.some((e) => e.kind === 'ask' && !e.answered && !e.closed && !e.hidden && !isTakeover(e));
+  const stack = !openAsk ? events.findLast((e) => e.kind === 'stack' && !e.hidden && stackWaits(e)) : undefined;
+  if (stack?.kind === 'stack') {
+    const n = openCards(stack).length;
+    body = `${n} decision${n === 1 ? '' : 's'} wait${n === 1 ? 's' : ''}: ${stack.title}`;
   }
   body = body.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
   return { title: task.title || 'Taskdesk', body: body.length > 240 ? `${body.slice(0, 239)}…` : body };
@@ -641,10 +649,12 @@ export async function notifyVault(person: string | null, title: string, body: st
 /** A to-do reminder (todos.ts): to the person's phones (single-user: every phone); a tap opens the to-do list. The one at
  *  the due time is time-sensitive, so a Focus mode lets it through when allowed. */
 export async function notifyTodo(n: { person: string | null; key: string; title: string; body: string; ref: { todo?: string; taskId?: string; i?: number }; fire: { before: number } }): Promise<number> {
-  const web = notifyBrowsers((s) => n.person === null || s.person === null || s.person === n.person, { title: n.title, body: n.body, tag: `todo-${n.key}`, url: '/#/todos', urgent: n.fire.before === 0 });
+  // The title is the server's ("To-do due in 1 day"), the body the person's own to-do: only the title is translated.
+  const title = inLang(n.person, n.title);
+  const web = notifyBrowsers((s) => n.person === null || s.person === null || s.person === n.person, { title, body: n.body, tag: `todo-${n.key}`, url: '/#/todos', urgent: n.fire.before === 0 });
   if (!pushConfigured()) return web;
   let sent = await web;
-  const aps: Record<string, unknown> = { alert: { title: n.title, body: n.body }, sound: 'default', 'thread-id': 'todos' };
+  const aps: Record<string, unknown> = { alert: { title, body: n.body }, sound: 'default', 'thread-id': 'todos' };
   if (n.fire.before === 0) aps['interruption-level'] = 'time-sensitive';
   for (const d of liveDevices().filter((x) => (n.person === null || x.person === null || x.person === n.person) && wants(x, 'todo'))) {
     if (await sendTo(d, { aps, open: 'todos', ...(n.ref.todo ? { todo: n.ref.todo } : {}), ...(n.ref.taskId ? { todoTask: n.ref.taskId, todoIndex: n.ref.i ?? null } : {}) }, `todo-${n.key}`.slice(0, 64))) sent++;

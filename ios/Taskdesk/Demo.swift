@@ -241,8 +241,10 @@ enum Demo {
 
         func index(_ id: String?) -> Int? { tasks.firstIndex { $0["id"] as? String == id } }
 
-        /// The card payment of "Renew the domain", asked once when its chat is first read (as login_fill/card_fill
-        /// would), the same demo moment as Android's Demo.kt askToPay.
+        /// The card payment of "Renew the domain", asked once when its chat is first opened (as login_fill/card_fill
+        /// would), the same demo moment as Android's Demo.kt askToPay. The open is the chat's "seen" (TaskDetailView
+        /// marks an unread task read), not a read of its events: ChatCache.prefetch reads the newest chats right after
+        /// launch, and the popup then lay over the list and every other chat (ScrollPerfTests.testChatOpen).
         func askToPay(_ now: Double) {
             guard grants.isEmpty else { return }
             let shown: Obj = ["v": 2, "kind": "logins-release", "id": "demo-pay", "rev": 1, "person": "demo", "task": "Renew the domain",
@@ -308,11 +310,14 @@ enum Demo {
             case "/api/places": return encode([["id": "auto", "name": "Auto", "default": true], ["id": "server", "name": "This server", "default": false, "tasks": 3, "status": ["ok": true, "memAvailableMb": 41_000, "memTotalMb": 64_000]]])
             case "/api/mesh": return encode(["on": true, "devices": [["id": "1", "name": "work-laptop", "ip": "100.64.0.2", "online": true], ["id": "2", "name": "phone", "ip": "100.64.0.3", "online": false, "lastSeen": "2026-12-01T09:00:00Z"]]])
             case "/api/vault": return encode(["logins": ["person": "demo", "minutes": 120, "vaults": [Any](), "grants": s.grants] as [String: Any]])
+            // Connectors with Connect a service (server/routes/logins.ts `catalogFor`), and the brief a Connect starts.
+            case "/api/logins": return encode(Self.logins(now))
+            case "/api/logins/summary": return encode(["broken": 0])
+            case "/api/connectors/prompt":
+                let title = (Self.catalog.first { $0["id"] as? String == q("id") }?["title"] as? String) ?? "it"
+                return encode(["prompt": "Connect \(title) as a connector for all my agents."])
             default:
-                if p.count == 4, p[1] == "tasks", p[3] == "events" {
-                    if p[2] == "t12" { s.askToPay(now) }
-                    return encode(s.events[p[2]] ?? [])
-                }
+                if p.count == 4, p[1] == "tasks", p[3] == "events" { return encode(s.events[p[2]] ?? []) }
                 throw Failure(code: 404, message: tr("Not in the demo"))
             }
         }
@@ -343,14 +348,14 @@ enum Demo {
         case "/api/voice", "/api/dictate", "/api/dictate/cleanup": throw Failure(code: 400, message: tr("Voice is off in the demo."))
         case "/api/tasks":
             if let todo = b["todo"] as? Obj, let id = todo["id"] as? String, let i = s.issues.firstIndex(where: { $0["id"] as? String == id }) {
-                let t = newTask(s, now, s.issues[i]["text"] as? String ?? "New task", b["cwd"])
+                let t = newTask(s, now, s.issues[i]["text"] as? String ?? "New task", b["cwd"]) // i18n-ignore: demo data, English like the demo's other tasks
                 s.issues[i].merge(["assignee": "agent", "status": "progress", "agentTask": t["id"] ?? NSNull()]) { _, x in x }
                 return encode(t)
             }
             if let todo = b["todo"] as? Obj, let id = todo["id"] as? String, let i = s.todos.firstIndex(where: { $0["id"] as? String == id }) {
-                return encode(newTask(s, now, s.todos[i]["text"] as? String ?? "New task", b["cwd"]))
+                return encode(newTask(s, now, s.todos[i]["text"] as? String ?? "New task", b["cwd"])) // i18n-ignore: demo data
             }
-            let t = newTask(s, now, (b["prompt"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "New task", b["cwd"])
+            let t = newTask(s, now, (b["prompt"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "New task", b["cwd"]) // i18n-ignore: demo data
             // New task in a project: it goes into it.
             if let pid = b["projectId"] as? String, var info = s.projects, var member = info["taskProjects"] as? [String: String], let id = t["id"] as? String {
                 member[id] = pid
@@ -392,7 +397,7 @@ enum Demo {
         if p.count >= 2, p[1] == "todos" {
             let id = p.count > 2 ? p[2] : nil
             if method == "DELETE" { s.todos.removeAll { $0["id"] as? String == id } }
-            else if id == "groups" { return encode(["id": "g\(s.n + 1)", "name": b["name"] ?? "Group", "color": "#6b46c1"]) }
+            else if id == "groups" { return encode(["id": "g\(s.n + 1)", "name": b["name"] ?? "Group", "color": "#6b46c1"]) } // i18n-ignore: demo data
             else if id == nil { s.n += 1; var t: Obj = ["id": "o\(s.n)", "at": now]; t.merge(b) { _, x in x }; s.todos.append(t) }
             else if let i = s.todos.firstIndex(where: { $0["id"] as? String == id }) { s.todos[i].merge(b) { _, x in x } }
             return ok
@@ -477,6 +482,7 @@ enum Demo {
             s.tasks[ti].merge(["busy": false, "status": "input", "pending": "stopped", "now": NSNull()]) { _, x in x }
             s.workUntil[id] = nil
         case "resume": work()
+        case "seen" where id == "t12" && b["unread"] as? Bool != true: s.askToPay(now)
         default: break
         }
         s.events[id] = list
@@ -487,7 +493,7 @@ enum Demo {
     private static func newTask(_ s: State, _ now: Double, _ prompt: String, _ cwd: Any?) -> Obj {
         s.n += 1
         let id = "t\(s.n)"
-        let t: Obj = ["id": id, "title": String((prompt.split(separator: "\n").first ?? "New task").prefix(48)), "cwd": cwd as? String ?? dir + "api",
+        let t: Obj = ["id": id, "title": String((prompt.split(separator: "\n").first ?? "New task").prefix(48)), "cwd": cwd as? String ?? dir + "api", // i18n-ignore: demo data
                       "status": "working", "busy": true, "updatedAt": now, "now": ["text": "Reading the code"]]
         s.tasks.insert(t, at: 0)
         s.events[id] = [["id": "u\(s.n)", "at": now, "kind": "user", "text": prompt, "by": "person", "mode": "continue"]]
@@ -552,6 +558,15 @@ enum Demo {
     }
 
     private static let ok = Data(#"{"ok":true}"#.utf8)
+    private static let catalog: [Obj] = [["id": "google", "title": "Google Workspace", "about": "Gmail, Calendar, Drive, Docs, Sheets", "connected": "google-work"], ["id": "ms365", "title": "Microsoft 365", "about": "Outlook mail and calendar, OneDrive, To Do", "connected": NSNull()], ["id": "slack", "title": "Slack", "about": "Read, search and post messages as you", "connected": NSNull()], ["id": "notion", "title": "Notion", "about": "Search, read and edit pages and databases", "connected": NSNull()], ["id": "github", "title": "GitHub", "about": "Repos, issues, pull requests and Actions", "connected": "github"], ["id": "linear", "title": "Linear", "about": "Issues, projects and cycles", "connected": "linear"], ["id": "hubspot", "title": "HubSpot", "about": "Contacts, deals and companies", "connected": NSNull()]]
+    private static func logins(_ now: Double) -> Obj {
+        func iso(_ ago: Double) -> String { ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: (now - ago) / 1000)) }
+        return ["available": true,
+                "connectors": [["name": "github", "kind": "oauth", "state": "ok", "canLogin": true, "group": "login", "refreshedAt": iso(2 * 3_600_000)],
+                               ["name": "linear", "kind": "oauth", "state": "ok", "canLogin": true, "group": "login", "refreshedAt": iso(26 * 3_600_000)],
+                               ["name": "google-work", "kind": "google", "state": "ok", "canLogin": true, "group": "account", "email": "alice@example.com"]],
+                "secrets": [Any](), "broken": [Any](), "catalog": catalog]
+    }
     private static func encode(_ v: Any) -> Data { (try? JSONSerialization.data(withJSONObject: v)) ?? Data("null".utf8) }
 }
 

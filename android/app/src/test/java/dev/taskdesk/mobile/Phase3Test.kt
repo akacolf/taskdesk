@@ -67,6 +67,10 @@ class Phase3Test {
         assertEquals("Today", TodoRules.bucket("2026-12-06T18:00", now))
         assertEquals("Next 7 days", TodoRules.bucket("2026-12-10", now))
         assertEquals("Later", TodoRules.bucket("2026-12-30", now))
+        // By calendar day, like the label: a day is under one heading, whatever its time and the time now.
+        assertEquals("Next 7 days", TodoRules.bucket("2026-12-12T23:00", now))
+        assertEquals("Later", TodoRules.bucket("2026-12-13T08:00", now))
+        assertEquals("Later", TodoRules.bucket("2026-12-13T18:00", now))
         assertEquals("No date", TodoRules.bucket(null, now))
         assertEquals(null, TodoRules.date("2026-02-30"))
     }

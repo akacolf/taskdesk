@@ -237,25 +237,25 @@
    * Where to create the server, for the desktop app's tour (web/ServerWizard.tsx), from the website's get-started page
    * (taskdeskdev/website get-started.html: create links, sizes and where the user data goes), so the two can share this
    * list later. In this order; the first is preselected; `more`: behind "More providers". Each: where it runs (in world
-   * terms), its create page, `field` where the user data goes, `plan` (only where the website names one), `kind` what to
+   * terms), its public VPS page where a new person signs up or buys (not a console that only signs in), `field` where the user data goes, `plan` (only where the website names one), `kind` what to
    * paste: cloud-config, the script (fields that take only a script) or the script's one line in the server's browser
    * terminal (no user-data field), and `fw` the key of its firewall fix in PROVIDERS when a provider firewall is in front.
    */
   const SIZE = '4 vCPU and 8 GB memory';
   const CREATE = [
-    { id: 'digitalocean', name: 'DigitalOcean', where: 'North America, Europe, Asia and Australia', url: 'https://cloud.digitalocean.com/droplets/new?image=ubuntu-24-04-x64&size=s-4vcpu-8gb', kind: 'cloud', field: 'Additional Options › Startup scripts', plan: 's-4vcpu-8gb (4 vCPU, 8 GB)', prefilled: true },
-    { id: 'vultr', name: 'Vultr', where: 'Data centers worldwide', url: 'https://my.vultr.com/deploy/', kind: 'cloud', field: 'Cloud-init user data', plan: '' },
-    { id: 'linode', name: 'Akamai (Linode)', where: 'Data centers worldwide', url: 'https://cloud.linode.com/linodes/create', kind: 'cloud', field: 'Add user data', plan: 'Linode 8 GB' },
-    { id: 'lightsail', name: 'AWS Lightsail', where: 'AWS regions worldwide', url: 'https://lightsail.aws.amazon.com/', kind: 'bash', field: 'Add launch script', plan: '', fw: 'aws' },
-    { id: 'ec2', name: 'AWS EC2', where: 'AWS regions worldwide', url: 'https://console.aws.amazon.com/ec2/home#LaunchInstances:', kind: 'cloud', field: 'Advanced details › User data', plan: 't3.large', fw: 'aws', more: true },
-    { id: 'gcp', name: 'Google Cloud', where: 'Google Cloud regions worldwide', url: 'https://console.cloud.google.com/compute/instancesAdd', kind: 'cloud', field: 'Advanced › Management › Metadata, key user-data', plan: 'e2-standard-4', fw: 'gcp', more: true },
-    { id: 'hetzner', name: 'Hetzner', where: 'US, Europe and Singapore', url: 'https://console.hetzner.com/', kind: 'cloud', field: 'Add server › Cloud config', plan: 'CX33', more: true },
-    { id: 'scaleway', name: 'Scaleway', where: 'Paris, Amsterdam and Warsaw', url: 'https://console.scaleway.com/instance/servers', kind: 'cloud', field: 'Create instance › Cloud-init', plan: '', more: true },
-    { id: 'ovh', name: 'OVHcloud', where: 'North America, Europe and Asia-Pacific', url: 'https://www.ovh.com/manager/', kind: 'cloud', field: 'Public Cloud › Create an instance › Post-installation script', plan: '', more: true },
-    { id: 'ionos', name: 'IONOS Cloud', where: 'US and Europe', url: 'https://dcd.ionos.com/', kind: 'cloud', field: 'the server’s volume › Cloud-Init user data', plan: '', more: true },
-    { id: 'upcloud', name: 'UpCloud', where: 'US, Europe, Asia and Australia', url: 'https://hub.upcloud.com/', kind: 'bash', field: 'Initialization script', plan: '', more: true },
-    { id: 'hostinger', name: 'Hostinger', where: 'US, Europe, Asia and South America', url: 'https://hpanel.hostinger.com/', kind: 'line', field: '', plan: '', more: true },
-    { id: 'contabo', name: 'Contabo', where: 'US, Europe, Asia and Australia', url: 'https://my.contabo.com/', kind: 'line', field: '', plan: '', more: true },
+    { id: 'digitalocean', name: 'DigitalOcean', where: 'North America, Europe, Asia and Australia', url: 'https://www.digitalocean.com/products/droplets', kind: 'cloud', field: 'Additional Options › Startup scripts', plan: 's-4vcpu-8gb' },
+    { id: 'vultr', name: 'Vultr', where: 'Data centers worldwide', url: 'https://www.vultr.com/products/cloud-compute/', kind: 'cloud', field: 'Cloud-init user data', plan: '' },
+    { id: 'linode', name: 'Akamai (Linode)', where: 'Data centers worldwide', url: 'https://www.akamai.com/products/cpu', kind: 'cloud', field: 'Add user data', plan: 'Linode 8 GB' },
+    { id: 'lightsail', name: 'AWS Lightsail', where: 'AWS regions worldwide', url: 'https://aws.amazon.com/lightsail/', kind: 'bash', field: 'Add launch script', plan: '', fw: 'aws' },
+    { id: 'ec2', name: 'AWS EC2', where: 'AWS regions worldwide', url: 'https://aws.amazon.com/ec2/', kind: 'cloud', field: 'Advanced details › User data', plan: 't3.large', fw: 'aws', more: true },
+    { id: 'gcp', name: 'Google Cloud', where: 'Google Cloud regions worldwide', url: 'https://cloud.google.com/products/compute', kind: 'cloud', field: 'Advanced › Management › Metadata, key user-data', plan: 'e2-standard-4', fw: 'gcp', more: true },
+    { id: 'hetzner', name: 'Hetzner', where: 'US, Europe and Singapore', url: 'https://www.hetzner.com/cloud/', kind: 'cloud', field: 'Add server › Cloud config', plan: 'CX33', more: true },
+    { id: 'scaleway', name: 'Scaleway', where: 'Paris, Amsterdam and Warsaw', url: 'https://www.scaleway.com/en/virtual-instances/', kind: 'cloud', field: 'Create instance › Cloud-init', plan: '', more: true },
+    { id: 'ovh', name: 'OVHcloud', where: 'North America, Europe and Asia-Pacific', url: 'https://www.ovhcloud.com/en/public-cloud/', kind: 'cloud', field: 'Public Cloud › Create an instance › Post-installation script', plan: '', more: true },
+    { id: 'ionos', name: 'IONOS Cloud', where: 'US and Europe', url: 'https://www.ionos.com/cloud/cloud-servers', kind: 'cloud', field: 'the server’s volume › Cloud-Init user data', plan: '', more: true },
+    { id: 'upcloud', name: 'UpCloud', where: 'US, Europe, Asia and Australia', url: 'https://upcloud.com/products/cloud-servers/', kind: 'bash', field: 'Initialization script', plan: '', more: true },
+    { id: 'hostinger', name: 'Hostinger', where: 'US, Europe, Asia and South America', url: 'https://www.hostinger.com/vps-hosting', kind: 'line', field: '', plan: '', more: true },
+    { id: 'contabo', name: 'Contabo', where: 'US, Europe, Asia and Australia', url: 'https://contabo.com/en/vps/', kind: 'line', field: '', plan: '', more: true },
     { id: 'other', name: 'Other provider', where: 'Any Ubuntu 24.04 machine', url: '', kind: 'cloud', field: 'its “user data”, “cloud-init” or “startup script” field', plan: '', more: true },
   ];
   const createOf = (id) => CREATE.find((x) => x.id === id) || CREATE[CREATE.length - 1];

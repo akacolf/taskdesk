@@ -1,4 +1,6 @@
 // Tasks and their chat events, kept as plain files in ~/.taskdesk.
+import type { Stack } from './stack.ts';
+import { stackWaits } from './stack.ts';
 import type { Traits } from '../web/modeloptions.ts';
 import { unpublishTask } from './publish.ts';
 import { promptTitle } from './firsttitle.ts';
@@ -172,8 +174,10 @@ export type Task = {
   work?: WorkItem[];
   /** A fresh scheduled run in progress (its own session), see FreshRun. */
   freshRun?: FreshRun | null;
-  /** The last fresh run that ended with a card still open: an answer to that card goes on in its session. */
-  freshCards?: FreshRun | null;
+  /** Fresh runs that ended with a card still open, one per run (#1812: two overlapping fresh runs can each leave
+   *  a card; a single slot would let the second overwrite the first's): an answer to one of those cards goes on
+   *  in its own run's session. */
+  freshCards?: FreshRun[] | null;
   /** Fresh runs happened since the task's own session last ran: its next turn gets what they did (since this time). */
   freshSince?: number | null;
   /** A card waits for the person (a question, a Mac command): the task shows in Needs input, also while its agent still
@@ -182,6 +186,8 @@ export type Task = {
   asking?: boolean;
   /** The label of the open approval card (a passkey OK, approval.ts): the lists show "Passkey". Kept by syncAsking. */
   approval?: string | null;
+  /** When the decision stack's waiting picks go to the agent (stackflow.ts): kept across a restart. */
+  stackDue?: number | null;
   /** The open to-dos of the newest done card (`i`: its index on the card), kept by addEvent/patchEvent (syncTodos).
    *  They stay after Archive. They are issues of the person too (issues.ts `syncCardTodos`, the To-dos page); older
    *  phone apps read them from here. */
@@ -272,8 +278,8 @@ export type Command = { label: string; command: string; cwd?: string; secret?: b
  *  the task's new title while it waits in Later (why to look at it again; laterTitle in runner.ts writes one without). */
 /** `more`: a rare choice of a "Taskdesk suggests" card; the web shows it in the card's ⋯ menu (its key 1–9 still works). */
 export type Option = { label: string; reply?: string; description?: string; kind?: 'remind'; at?: string; title?: string; more?: boolean };
-/** A button on the done card: "here" sends `reply` to this session; "new" archives this task and starts a new one with
- *  `prompt`; "remind" hides the task until `at` and then brings it back (and sends `reply` to the agent, if set), with
+/** A button on the done card: "here" sends `reply` to this session; "new" starts a new task with `prompt` (this one
+ *  stays open); "remind" hides the task until `at` and then brings it back (and sends `reply` to the agent, if set), with
  *  `title` as the task's title while it waits (see Option). */
 export type NextStep = { label: string; description?: string; kind: 'here' | 'new' | 'remind'; reply?: string; prompt?: string; at?: string; title?: string };
 /** Something left that only the person can do. While any is open, the done card offers no Archive. */
@@ -310,6 +316,8 @@ export type ChatEvent = { id: string; at: number; hidden?: 'rewound' | 'cancelle
   | ({ kind: 'user'; text: string; codexPosition?: { threadId: string; parentId?: string; turnId?: string }; by: UserBy; mode: 'wait' | 'continue'; person?: string; fromTask?: string; fromOwner?: string; hop?: number; /** an "Explain this option" click (asks.ts explainText): answers no card */ explain?: boolean; /** the turn it started only answered a question (runner.ts: asked): the open done card stays, as after an Explain */ asks?: boolean; /** Taskdesk's note of a person's act that hands this task new work (a merge, streams.ts mergeMessage): it moves the work on like the person's own message, so an open done card closes (web/dock.ts movesOn) */ handover?: boolean; /** a voice message (voice.ts): text is the typed part plus the transcript once it is ready */ voice?: VoiceMeta } & SessionRef)
   | { kind: 'assistant'; text: string }
   | { kind: 'tool'; name: string; summary: string; input: string; result?: string; isError?: boolean; file?: string; added?: number; removed?: number; /** edits: the branch the file's checkout was on at the edit (null: detached or unknown; streams.ts) */ branch?: string | null }
+  /** A decision stack (stack.ts, docs/cards.md "Decision stack"): many prepared decisions the person goes through one after the other. */
+  | ({ kind: 'stack' } & Stack)
   | { kind: 'ask'; question: string; context?: string; options: Option[]; /** the person may tick several options and send them together (else one choice) */ multi?: boolean; /** more questions on the same card, one page each (web/multiask.ts) */ more?: { question: string; options: Option[]; multi?: boolean }[]; /** a small next-step box: one action and Not now (ask_user `offer`) */ offer?: boolean; /** the card asks for a written answer: a text field first, options below as suggestions */ input?: { placeholder?: string }; /** a small form in the card: values only the person has (ask_user `fields`) */ fields?: CardField[]; links: Link[]; commands: Command[]; media?: string[]; answered?: boolean; /** the orchestrator answered it, not the person (they never saw it): the card says "Answered by Taskdesk" */ byOrchestrator?: boolean; /** server mode: a sign-in page for the live view */ browser?: string; /** a passkey OK on a page of another site, opened in-app (approval.ts) */ approval?: Approval; /** Taskdesk checks by itself whether the step worked and then answers the card (cardwatch.ts) */ watch?: CardWatch; proposal?: Proposal; /** An agent's issue text for GitHub (bugreport.ts offerDraft): Taskdesk answers its Send (the person's approval) */ report?: string; /** ask_user: the orchestrator still decides whether it answers in the person's place; not shown as waiting yet */ deciding?: boolean; /** The agent closed it because it no longer applies (close_question, a done report): why */ closed?: string; /** Mac commands approved but not done: index → queued (waits for the Mac) or running */ mac?: Record<number, { state: 'queued' | 'running'; by: string }>; /** run_on_mac's "Waits for your computer" card: its one job's result answers it, whatever the exit code */ macJob?: boolean; /** Put up by a fresh scheduled run (WorkflowJob.fresh): its session; an answer goes on there (Task.freshCards) */ freshSession?: string; /** The sign-ins Taskdesk itself started after the move from the person's computer (movedsignin.ts): the card's text field takes Claude's code, GitHub finishes by itself */ signIn?: MovedSignIn }
   | { kind: 'done'; summary: string; links: Link[]; media?: string[]; nextSteps?: NextStep[]; todos?: Todo[]; chosen?: number; /** Remind steps (indices) already set from this card: they are not offered again and a second click makes no second reminder. */ reminded?: number[]; /** Several next steps picked at once (chosen is the first of them). */ chosenMany?: number[]; newTaskIds?: string[]; newTaskId?: string }
   | { kind: 'orchestrator'; action: 'continue' | 'answer' | 'escalate'; text: string; reason?: string }
@@ -426,7 +434,11 @@ function load(): Task[] {
       }
     }
   }
-  return fromDisk(list as (Task & { commandsRef?: string })[], commands);
+  const out = fromDisk(list as (Task & { commandsRef?: string })[], commands);
+  // freshCards was a single FreshRun before #1812; a tasks.json from before that still has one as an object. Read
+  // as a one-item list so its card still resolves instead of silently never matching again.
+  for (const t of out) if (t.freshCards && !Array.isArray(t.freshCards)) t.freshCards = [t.freshCards as unknown as FreshRun];
+  return out;
 }
 
 // A failed write (disk full, ENOSPC) must never stop the service: a crash ends every running session and the
@@ -714,7 +726,10 @@ export function updateTask(id: string, patch: Partial<Task>): Task | undefined {
   save(id);
   emit({ type: 'task', task });
   if (closing) {
-    for (const e of storedEvents(id)) if (e.kind === 'ask' && !e.answered && !e.closed) patchEvent(id, e.id, { answered: true, closed: 'Archived', mac: {} });
+    for (const e of storedEvents(id)) {
+      if (e.kind === 'ask' && !e.answered && !e.closed) patchEvent(id, e.id, { answered: true, closed: 'Archived', mac: {} });
+      if (e.kind === 'stack' && !e.closed && stackWaits(e)) patchEvent(id, e.id, { closed: 'Archived' });
+    }
   }
   return task;
 }
@@ -737,6 +752,14 @@ export function deleteTask(id: string) {
   tasks = tasks.filter((t) => t.id !== id);
   byId = new Map(tasks.map((t) => [t.id, t]));
   dropEvents(id);
+  // Its chat goes too, also an incognito one; lines still waiting for a write retry must not bring it back.
+  unwritten.delete(id);
+  broken.delete(id);
+  try {
+    fs.rmSync(eventsFile(id), { force: true });
+  } catch (e) {
+    console.error(`store: cannot remove the chat of deleted task ${id}: ${e instanceof Error ? e.message : e}`);
+  }
   for (const m of [askIndex, lastAt, revs]) m.delete(id);
   taskFile.forget(id);
   // Its published pages (publish.ts) go with it: their links stop working.
@@ -836,7 +859,7 @@ function storedEvents(taskId: string): ChatEvent[] {
     }
   }
   events.set(taskId, list);
-  askIndex.set(taskId, list.filter((e) => e.kind === 'ask'));
+  askIndex.set(taskId, list.filter((e) => e.kind === 'ask' || e.kind === 'stack'));
   lastAt.set(taskId, list.reduce((m, e) => Math.max(m, e.at), 0));
   eventsSize.set(taskId, size);
   loadedSize += size;
@@ -897,7 +920,7 @@ export function trimEventsTo(budget: number): number {
   trimEvents('', budget);
   return loadedSize;
 }
-/** Whether a task's event list is in memory now (tests). */
+/** Whether a task's event list is in memory. A failed read leaves it unloaded. */
 export const eventsLoaded = (taskId: string) => events.has(taskId);
 setInterval(() => sweepEvents(), 60_000).unref();
 
@@ -925,7 +948,7 @@ export function addEvent(taskId: string, input: EventInput): ChatEvent {
   noteEvent(taskId, ev);
   appendEventLine(taskId, `${JSON.stringify(ev)}\n`);
   emit({ type: 'event', taskId, event: ev });
-  if (ev.kind === 'ask') syncAsking(taskId);
+  if (ev.kind === 'ask' || ev.kind === 'stack') syncAsking(taskId);
   if (ev.kind === 'done') syncTodos(taskId);
   if (ev.kind === 'done' || ev.kind === 'user') plans.delete(taskId);
   if (ev.kind === 'tool') syncNow(taskId, ev);
@@ -936,8 +959,18 @@ export function addEvent(taskId: string, input: EventInput): ChatEvent {
 /** Keeps the indexes that outlive a dropped list (askIndex, lastAt) in step with a new event of a loaded list. */
 function noteEvent(taskId: string, ev: ChatEvent) {
   revs.set(taskId, eventsRev(taskId) + 1);
-  if (ev.kind === 'ask') askIndex.get(taskId)?.push(ev);
+  if (ev.kind === 'ask' || ev.kind === 'stack') askIndex.get(taskId)?.push(ev);
   lastAt.set(taskId, Math.max(lastAt.get(taskId) ?? 0, ev.at));
+}
+
+/** When a decision stack's picks go to the agent (stackflow.ts). Not updateTask: a pick must not move the task in the
+ *  lists. */
+export function setStackDue(taskId: string, at: number | null) {
+  const task = getTask(taskId);
+  if (!task || (task.stackDue ?? null) === at) return;
+  if (at === null) delete task.stackDue;
+  else task.stackDue = at;
+  save(taskId);
 }
 
 /** Keeps Task.prs in step with the PR links of the chat (web/prs.ts). Not updateTask: it must not move the task in the
@@ -1003,7 +1036,7 @@ export function patchEvent(taskId: string, eventId: string, fields: Record<strin
   syncPrs(taskId, JSON.stringify(fields));
   // `patch`: an update of an event already sent (a card answered or closed), not a new one (channels.ts sends only new ones).
   emit({ type: 'event', taskId, event: ev, patch: true });
-  if (ev.kind === 'ask') syncAsking(taskId);
+  if (ev.kind === 'ask' || ev.kind === 'stack') syncAsking(taskId);
   if (ev.kind === 'done' || 'hidden' in fields) syncTodos(taskId);
   if ((ev.kind === 'tool' && isPlanTool(ev.name)) || 'hidden' in fields) plans.delete(taskId);
 }
@@ -1050,7 +1083,7 @@ function syncNow(taskId: string, ev: Extract<ChatEvent, { kind: 'tool' }>) {
 }
 
 /** Whether a card of the task waits for the person: not answered, not closed, not still with the orchestrator. */
-export const hasOpenCard = (taskId: string) => askEvents(taskId).some((e) => e.kind === 'ask' && !e.answered && !e.closed && !e.deciding);
+export const hasOpenCard = (taskId: string) => askEvents(taskId).some((e) => e.kind === 'ask' && !e.hidden && !e.answered && !e.closed && !e.deciding);
 
 /** A card Taskdesk itself suggests (a merge, split or move, a bug report, a budget, a security or dictation step),
  *  not one that holds the agent: a Mac command card (`mac`) waits for the person like a question. */
@@ -1062,7 +1095,7 @@ export const isTakeover = (e: ChatEvent): boolean => e.kind === 'ask' && e.propo
 /** Whether the task waits on a card of the person (Task.asking): a question card always; a suggestion only once its
  *  agent stopped, so a task whose agent still works stays in Working with "Taskdesk suggests" below its chat. */
 export function waitsOnCard(taskId: string, working: boolean): boolean {
-  return askEvents(taskId).some((e) => e.kind === 'ask' && !e.answered && !e.closed && !e.deciding && !isTakeover(e) && (!working || !isSuggestion(e)));
+  return askEvents(taskId).some((e) => (e.kind === 'ask' && !e.hidden && !e.answered && !e.closed && !e.deciding && !isTakeover(e) && (!working || !isSuggestion(e))) || (e.kind === 'stack' && !e.hidden && stackWaits(e)));
 }
 const agentWorks = (t: Task) => t.busy || t.status === 'working';
 
@@ -1074,7 +1107,7 @@ export function openSignInCards(person: string | null, since = 4 * 60 * 60_000):
   const from = Date.now() - since;
   for (const t of tasks) {
     if ((t.updatedAt ?? 0) < from || (person !== null && t.owner !== person)) continue;
-    for (const e of askEvents(t.id)) if (e.kind === 'ask' && e.browser && e.at >= from) out.push({ url: e.browser, at: e.at, open: !e.answered && !e.closed && !e.deciding });
+    for (const e of askEvents(t.id)) if (e.kind === 'ask' && e.browser && e.at >= from) out.push({ url: e.browser, at: e.at, open: !e.hidden && !e.answered && !e.closed && !e.deciding });
   }
   return out;
 }

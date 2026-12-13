@@ -722,7 +722,7 @@ textarea.polishing, input.polishing { color: var(--ink-faint); transition: color
 .browser-dock { position: relative; background: var(--bg); container: dock / inline-size; }
 .browser-dock .bp-bar { height: var(--bar-h); flex: none; padding: 0 8px 0 10px; gap: 4px; -webkit-app-region: drag; }
 .browser-dock .bp-bar > * { -webkit-app-region: no-drag; }
-.browser-dock .bp-address { font-size: var(--fs-sm); height: 28px; }
+.browser-dock .bp-address .omnibox-input { font-size: var(--fs-sm); height: 28px; }
 .browser-dock .bp-bar .btn.sm { height: 28px; padding: 0 9px; }
 .browser-dock .bp-tabs { padding: 5px 10px; }
 .browser-dock .bp-stage img, .browser-dock .bp-stage .bp-video { margin: 0 auto auto; }
@@ -836,7 +836,7 @@ button.media-tile:focus-visible { outline: 2px solid var(--ink); outline-offset:
 .tour-use b { font-size: var(--fs-md); }
 .tour-use span { color: var(--ink-muted); font-size: var(--fs-sm); line-height: 1.45; }
 .tour-use kbd { position: absolute; bottom: 12px; right: 12px; }
-.tour-box { position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--ink-disabled); color: var(--on-action); }
+.tour-use .tour-box { position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--ink-disabled); color: var(--on-action); }
 .tour-use.on .tour-box { background: var(--action); border-color: var(--action); }
 .tour-box svg { width: 12px; height: 12px; }
 .tour-check-act { margin-left: auto; align-self: center; flex: none; }
@@ -1026,8 +1026,8 @@ div.out-row { cursor: default; }
 .browser-pane[hidden] { display: none; }
 .bp-bar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .bp-bar .icon-btn { min-width: 32px; height: var(--control-h-sm); font-size: var(--fs-base); }
-.bp-address { flex: 1; min-width: 0; height: var(--control-h-sm); border: 0; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line); background: var(--bg); color: var(--ink); padding: 0 10px; font: inherit; font-size: var(--fs-lg); outline: none; }
-.bp-address:focus { box-shadow: 0 0 0 1.5px var(--action); }
+.bp-address .omnibox-input { height: var(--control-h-sm); border: 0; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line); background: var(--bg); color: var(--ink); padding: 0 10px; font: inherit; font-size: var(--fs-lg); outline: none; }
+.bp-address .omnibox-input:focus { box-shadow: 0 0 0 1.5px var(--action); }
 .bp-tab.other { opacity: 0.55; }
 .bp-tab > button { border: 0; background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; }
 .bp-overlay { position: absolute; left: 0; right: 0; z-index: 3; display: flex; flex-direction: column; pointer-events: none; }
@@ -2808,16 +2808,11 @@ details[open] > summary:not(:has(svg))::before { transform: rotate(90deg); }
   padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-dialog);
   font-size: var(--fs-sm); font-weight: 400; line-height: 19px; letter-spacing: 0; text-transform: none; white-space: normal; text-align: left; cursor: auto;
 }
-.infotip.end .infotip-card { left: auto; right: -8px; }
-/* Keep row help inside the settings pane even when its icon sits near the right edge. */
-.set-info .infotip { position: static; }
-.set-info .infotip-card { left: 16px; max-width: min(340px, calc(100% - 32px)); margin-top: 0; }
-.set-info .infotip-card::before { top: -16px; height: 16px; }
-
-/* a bridge, so the pointer can move from the ⓘ into the card */
-.infotip-card::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }
-.infotip.open .infotip-card { display: block; }
-@media (hover: hover) { .infotip:hover .infotip-card { display: block; } }
+/* InfoTip (web/ui.tsx) puts the card in a portal with a fixed place over the page, so no clipped box cuts it off;
+   the script keeps it inside the window. */
+.infotip-card.floating { display: block; position: fixed; margin: 0; max-width: min(340px, calc(100vw - 16px)); }
+/* a bridge, so the pointer can move from the ⓘ into the card (below or above it) */
+.infotip-card.floating::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; bottom: -8px; z-index: -1; }
 .infotip-card a { color: inherit; text-decoration: underline; }
 /* A finger needs about 44 px: the ⓘ stays 24 px to look at, its tap area grows around it. */
 @media (pointer: coarse) { .infotip-btn { position: relative; } .infotip-btn::after { content: ""; position: absolute; inset: -10px; } }

@@ -353,3 +353,65 @@ test('a seal the kit no longer has (removed, renamed, level set in a terminal) i
   assert.equal(cs.credItem('ann', 'drive'), null);
   assert.equal(cs.sealOf('ann', 'gmail'), 'sealed', 'the others stay');
 });
+
+// A connseal.json that does not read is kept as connseal.json.broken-<time> (setaside.ts), never written over: it holds
+// every person's link from a connector to its sealed sign-in.
+const keptAside = () => fs.readdirSync(data).filter((f) => f.startsWith('connseal.json.broken-'));
+function quietErrors(): { lines: string[]; done: () => void } {
+  const lines: string[] = [];
+  const was = console.error;
+  console.error = (...a: unknown[]) => void lines.push(a.map(String).join(' '));
+  return { lines, done: () => (console.error = was) };
+}
+
+test('a connseal.json that does not read is kept; the next seal writes a new one beside it', async () => {
+  const file = path.join(data, 'connseal.json');
+  for (const f of keptAside()) fs.rmSync(path.join(data, f));
+  const cut = '{"zed":{"gmail":{"keys":[],"cred":true,"at":1}'; // cut short: the closing brace is missing
+  fs.writeFileSync(file, cut);
+  kits.cid = { ...kits.cid, outlook: { bundle: fresh(`${TOKEN}-outlook`), level: 'approval', keys: [] } };
+  sl.setPhoneKey('cid', phonePub, undefined);
+  v.setKitAsk('cid', 'outlook', true);
+  // A kit of its own: an earlier test left one that refuses everything.
+  cs._setIo({
+    kit: async (p, args) => {
+      const c = kits[p.id][args[2]];
+      if (args[1] === 'export') return JSON.stringify({ bundle: c.bundle, hash: 'h', keys: [], shared: [] });
+      if (args[1] === 'drop') return ((c.bundle = null), (c.sealed = true), JSON.stringify({ dropped: true, sealed: true }));
+      throw new Error(`kit ${args.join(' ')}`);
+    },
+  });
+  const err = quietErrors();
+  try {
+    assert.equal(await cs.sealConnector(kp('cid'), 'outlook'), 'sealed');
+  } finally {
+    err.done();
+  }
+  const aside = keptAside();
+  assert.equal(aside.length, 1, 'kept once');
+  assert.equal(fs.readFileSync(path.join(data, aside[0]), 'utf8'), cut, 'kept as it was');
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))), ['cid'], 'the new file holds the new seal');
+  assert.equal(cs.sealOf('cid', 'outlook'), 'sealed');
+  assert.ok(err.lines.some((l) => /connseal\.json does not read/.test(l) && l.includes(aside[0])), 'one log line names the copy');
+});
+
+test('a connseal.json that is not an object is kept too; a missing one is a first start', () => {
+  const file = path.join(data, 'connseal.json');
+  for (const f of keptAside()) fs.rmSync(path.join(data, f));
+  for (const text of ['[]', 'null', '42']) {
+    fs.writeFileSync(file, text);
+    const err = quietErrors();
+    try {
+      assert.equal(cs.sealOf('cid', 'outlook'), 'none');
+    } finally {
+      err.done();
+    }
+    const aside = keptAside();
+    assert.equal(aside.length, 1, `${text} kept`);
+    assert.equal(fs.readFileSync(path.join(data, aside[0]), 'utf8'), text);
+    fs.rmSync(path.join(data, aside[0]));
+  }
+  assert.ok(!fs.existsSync(file));
+  assert.equal(cs.sealOf('cid', 'outlook'), 'none');
+  assert.deepEqual(keptAside(), [], 'a missing file sets nothing aside');
+});

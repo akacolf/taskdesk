@@ -9,7 +9,9 @@ import { NAME_RULE, favoritesOf, getSettings, languageOf, memoryModeOf, saveSett
 import { broadcast } from '../store.ts';
 import { fallbackOf } from '../fallback.ts';
 import { awakeSettingChanged } from '../awake.ts';
-import { isAdmin } from '../authz.ts';
+import { ctxPerson, isAdmin, personHome } from '../authz.ts';
+import { defaultFolderOf, homeRelative } from '../folderpick.ts';
+import os from 'node:os';
 import { ROUTE_MODES, type RouteMode } from '../modelroute.ts';
 import { actingPerson } from '../authz.ts';
 import { isMultiplayer } from '../people.ts';
@@ -123,6 +125,17 @@ export function register(router: Router) {
         // The tour's end sends the name together with `onboarded`: the name is then ignored, so the end still counts.
         // "Only my tasks" is each person's own too.
         if (typeof body.onlyMine === 'boolean' && Object.keys(body).length === 1) return json(res, 200, saveSettings({ onlyMine: body.onlyMine }));
+        // The default folder of new tasks (folderpick.ts): each person's own; their agents may change it. Kept as `~/…`.
+        if (body.defaultFolder !== undefined && Object.keys(body).length === 1) {
+          const raw = body.defaultFolder;
+          if (raw === null || raw === '') return json(res, 200, saveSettings({ defaultFolder: null }));
+          if (typeof raw !== 'string') return json(res, 400, { error: 'defaultFolder must be a folder path or null' });
+          const p = ctxPerson(ctx);
+          const home = p ? personHome(p) : os.homedir();
+          const abs = defaultFolderOf(raw, home);
+          if (!abs) return json(res, 400, { error: 'defaultFolder must be an existing folder in your home folder' });
+          return json(res, 200, saveSettings({ defaultFolder: homeRelative(abs, home) }));
+        }
         // "Follow-ups in the same task" is each person's own too.
         if (typeof body.sameTask === 'boolean' && Object.keys(body).length === 1) return json(res, 200, saveSettings({ sameTask: body.sameTask }));
         // "Runs decide what needs you" (quietFyi) is each person's own too.

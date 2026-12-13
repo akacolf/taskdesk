@@ -17,12 +17,14 @@ import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from './store.ts';
 import { getSettings } from './settings.ts';
 import { cleanEnv } from './env.ts';
+import { STATUS_OUT_CAP, capOutput } from './capout.ts';
 import { caps, isServer } from './mode.ts';
 import { getPerson, isMultiplayer, listPeople } from './people.ts';
 import { ACCOUNT_ID, runAs, wrapperHasAccounts, wrapperHasAgentKeys, wrapperHasSharedFrom } from './runas.ts';
 import { providerShares, type ProviderAccountGrant } from './providersharing.ts';
 import { Acp, AGY_SYSTEM, NOT_SIGNED_IN, agyBin, agyLoginArgs, googleModels, googleUsage, isGoogleModel, parseModels, parseUsage, rejectPermission, type UsageWindow } from './antigravity.ts';
 import { deleteProviderKey } from './tokenstore.ts';
+import { setAside } from './setaside.ts';
 import { deleteSecret } from '../kit/lib/secrets.mjs';
 import { noteSecretCheck, putSecret, pw, removeSecret, secretKnown, serverSecret } from './secrets.ts';
 import { accountLoginCommand, activeAccount, accountOf as claudeAccountOf, claudeConfigured } from './accounts.ts';
@@ -150,8 +152,10 @@ const DEMO = process.env.TASKDESK_DEMO === '1';
 function loadSaved(): Provider[] {
   try {
     const list = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Provider[];
-    return Array.isArray(list) ? list.filter((p) => p.id !== 'claude' && p.kind in KINDS && (p.kind !== 'acp' || !!agentSpec(p.agent))) : [];
-  } catch {
+    if (!Array.isArray(list)) throw new Error('not a list');
+    return list.filter((p) => p.id !== 'claude' && p.kind in KINDS && (p.kind !== 'acp' || !!agentSpec(p.agent)));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(FILE, e);
     return [];
   }
 }
@@ -902,7 +906,6 @@ function cliRun(mode: 'agy' | 'codex' | 'pty', bin: string | null, args: string[
   const who = person ? getPerson(person) : undefined;
   if (!who) return Promise.resolve({ ok: false, out: 'No person to run as.' });
   return new Promise((resolve) => {
-    let out = '';
     let child: ReturnType<typeof runAs>;
     try {
       // `env`: an agent's own key (agentKeyEnv), a secret on stdin.
@@ -911,12 +914,11 @@ function cliRun(mode: 'agy' | 'codex' | 'pty', bin: string | null, args: string[
       return resolve({ ok: false, out: (e as Error).message });
     }
     child.stdin!.end();
-    child.stdout!.on('data', (d: Buffer) => (out += d.toString()));
-    child.stderr!.on('data', (d: Buffer) => (out += d.toString()));
+    const out = capOutput(child, [child.stdout, child.stderr], STATUS_OUT_CAP);
     const timer = setTimeout(() => child.kill('SIGTERM'), timeout);
     child.on('exit', (code) => {
       clearTimeout(timer);
-      resolve({ ok: code === 0, out: out.trim() });
+      resolve({ ok: code === 0 && !out.over, out: out.text.trim() });
     });
     child.on('error', (e) => {
       clearTimeout(timer);
@@ -941,6 +943,37 @@ export function claudeSettings(p: Provider, person?: string | null): { apiKeyHel
   }
   // Local servers take any token; a helper also stops Claude Code from using the Claude login.
   return { apiKeyHelper: `echo ${p.kind}` };
+}
+
+/** A model the Claude login cannot run (#1600): an Ollama or LM Studio "name:tag", an OpenRouter "vendor/model", or a
+ *  model another provider lists. Never the default (empty), an id with "claude" in it or one of Claude's own names.
+ *  Claude Code would only start to refuse it. */
+export function claudeCannotRun(model: string | undefined, providers: Provider[] = listProviders()): boolean {
+  const m = model?.trim();
+  if (!m || /claude/i.test(m) || KINDS.claude.models.includes(m)) return false;
+  return m.includes(':') || m.includes('/') || providers.some((p) => p.kind !== 'claude' && p.models.includes(m));
+}
+
+/** The model Claude Code refused, from its error: older versions exit with "[claude-code:unrecognized_model]
+ *  {"model":"gemma4:e4b",…}" on stderr, newer ones end the turn with "There's an issue with the selected model
+ *  (gemma4:e4b). It may not exist or you may not have access to it." '' when it names none; null for other errors. */
+export function refusedModel(error: string | null | undefined): string | null {
+  if (!error) return null;
+  if (error.includes('[claude-code:unrecognized_model]')) return error.match(/\[claude-code:unrecognized_model\][^\n]*?"model"\s*:\s*"([^"\\\n]+)"/)?.[1] ?? '';
+  return error.match(/issue with the selected model \(([^)\n]+)\)/i)?.[1] ?? null;
+}
+
+/** What to tell the person about a model Claude Code cannot run on `p`: which model, why, and where to pick another
+ *  (the task's model: ⌘⇧M, ⌘K → Model…). */
+export function cannotRunText(model: string, p: Provider, providers: Provider[] = listProviders()): string {
+  const change = '⌘⇧M (⌘K → Model…).';
+  if (p.kind === 'claude') {
+    const has = providers.find((x) => x.kind !== 'claude' && x.models.includes(model));
+    const why = `Claude Code cannot run the model ${model} on Claude: it runs Claude models only.`;
+    return has ? `${why} Pick a Claude model, or the same model on ${has.name}: ${change}` : `${why} Pick a Claude model: ${change} A local model needs Ollama or LM Studio first (⇧A).`;
+  }
+  if (p.kind === 'ollama') return `Claude Code cannot run the model ${model}: ${p.name} does not have it. Download it (ollama pull ${model}) or pick another model: ${change}`;
+  return `Claude Code cannot run the model ${model}: ${p.name} does not know it. Pick another model: ${change}`;
 }
 
 /** Extra environment for a Claude Code session on this provider (no key in it). Throws when the key is missing. */

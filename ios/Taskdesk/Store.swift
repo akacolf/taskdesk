@@ -692,19 +692,33 @@ final class Store: ObservableObject {
 
     /// The list without the archive replaces the one the app has; archived tasks it loaded in pages stay, unless the
     /// new list has them (unarchived, or archived lately). Same rule as the web (web/tasksync.ts mergeLoaded).
+    /// Deduplicates by id so UIKit-backed `List` / `ForEach` never sees duplicate row identities (#1006).
     nonisolated static func mergeLoaded(_ have: [TaskItem], _ loaded: [TaskItem]) -> [TaskItem] {
-        let ids = Set(loaded.map(\.id))
-        return loaded + have.filter { $0.status == "archived" && !ids.contains($0.id) }
+        var seen = Set<String>()
+        var out: [TaskItem] = []
+        out.reserveCapacity(loaded.count)
+        for t in loaded where seen.insert(t.id).inserted { out.append(t) }
+        for t in have where t.status == "archived" && seen.insert(t.id).inserted { out.append(t) }
+        return out
     }
 
     /// Tasks loaded on their own (a page of the archive): added, or in place of an older copy (web/tasksync.ts mergeSome).
+    /// Consumes each new id once so duplicate entries in a page never produce duplicate rows (#1006).
     nonisolated static func mergeSome(_ have: [TaskItem], _ got: [TaskItem]) -> [TaskItem] {
         var byId = Dictionary(got.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var out = have.map { t -> TaskItem in
-            guard let g = byId.removeValue(forKey: t.id) else { return t }
-            return g.updatedAt >= t.updatedAt ? g : t
+        var seen = Set<String>()
+        var out: [TaskItem] = []
+        out.reserveCapacity(have.count + got.count)
+        for t in have where seen.insert(t.id).inserted {
+            if let g = byId.removeValue(forKey: t.id) {
+                out.append(g.updatedAt >= t.updatedAt ? g : t)
+            } else {
+                out.append(t)
+            }
         }
-        out += got.filter { byId[$0.id] != nil }
+        for g in got where byId.removeValue(forKey: g.id) != nil && seen.insert(g.id).inserted {
+            out.append(g)
+        }
         return out
     }
 

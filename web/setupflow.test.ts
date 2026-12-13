@@ -44,7 +44,7 @@ test('Back returns to exactly the screen shown before, with the answers kept; ne
       const b = back(f);
       if (!canBack(f)) {
         // Only after renting or connecting (or at the very start) is there no way back.
-        assert.ok(['progress', 'hello'].includes(f.at), `no Back on ${f.at}: ${w.path.join(' → ')}`);
+        assert.ok(['progress', 'practice'].includes(f.at), `no Back on ${f.at}: ${w.path.join(' → ')}`);
         continue;
       }
       assert.equal(b.at, before.at, `Back from ${f.at} along ${w.path.join(' → ')}`);
@@ -61,8 +61,10 @@ test('skipped screens are skipped both ways: GitHub only for code, the permissio
   let f = begin(c);
   assert.equal(f.at, 'where');
   f = forward(f, c, { where: 'local' }).flow;
-  assert.equal(f.at, 'hello', '“Use this computer anyway” goes straight to P1: nothing is installed before the AI account');
-  assert.equal(back(f).at, 'where', 'Back on P1 returns to S1');
+  assert.equal(f.at, 'practice', '“Use this computer anyway” goes straight to the practice (P0): nothing is installed before the AI account');
+  assert.equal(back(f).at, 'where', 'Back on P0 returns to S1');
+  f = forward(f, c).flow;
+  assert.equal(f.at, 'hello');
   f = forward(f, c, { dev: false }).flow;
   assert.equal(f.at, 'model');
   f = forward(f, c).flow;
@@ -97,10 +99,10 @@ test('renting cannot be walked back; the company follows the path', () => {
   assert.equal(r.flow.at, 'progress');
   assert.ok(r.commit);
   assert.equal(canBack(r.flow), false);
-  // Connect leaves the page: the server goes on at P1.
+  // Connect leaves the page: the server goes on at P0, the practice.
   const done = forward(r.flow, c);
   assert.ok(done.connect);
-  assert.equal(done.flow.at, 'hello');
+  assert.equal(done.flow.at, 'practice');
 });
 
 test('another hosting company: its steps, Hostinger’s API key, the coding agent', () => {
@@ -122,19 +124,19 @@ test('another hosting company: its steps, Hostinger’s API key, the coding agen
   assert.equal(company(stale), 'hostinger');
 });
 
-test('where it starts: a server at P1, the desktop app at S1, a browser on a computer at P1, a screen asked for', () => {
-  assert.equal(begin(browserServer).at, 'hello');
-  assert.equal(begin({ ...desktopMac, onServer: true }).at, 'hello');
+test('where it starts: a server at P0, the desktop app at S1, a browser on a computer at P0, a screen asked for', () => {
+  assert.equal(begin(browserServer).at, 'practice');
+  assert.equal(begin({ ...desktopMac, onServer: true }).at, 'practice');
   assert.equal(begin(desktopMac).at, 'where');
   const browserHere = { ...browserServer, onServer: false };
-  assert.equal(begin(browserHere).at, 'hello');
-  assert.equal(canBack(begin(browserHere)), false, 'no Back on P1 in a browser');
+  assert.equal(begin(browserHere).at, 'practice');
+  assert.equal(canBack(begin(browserHere)), false, 'no Back on P0 in a browser');
   assert.equal(decode(JSON.stringify({ at: 'install', history: ['where'], answers: {} })), null, 'a saved flow on the gone install screen starts over');
   const host = begin(windowsStart, 'host', {}, ['where']);
   assert.equal(host.at, 'host');
   assert.equal(back(host).at, 'where');
   assert.equal(begin(windowsStart, 'progress').at, 'progress');
-  assert.equal(begin(browserServer, 'host').at, 'hello', 'a screen that does not apply is not opened');
+  assert.equal(begin(browserServer, 'host').at, 'practice', 'a screen that does not apply is not opened');
   assert.equal(begin(windowsStart, 'nope').at, 'where');
 });
 

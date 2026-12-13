@@ -246,6 +246,9 @@ export type RegAccount = {
   importedFromEnv?: boolean;
   /** The admin confirmed the env line is gone: never import or fall back to it again. */
   envRetired?: boolean;
+  /** A full Claude login of its owner (claudelogin.ts): their tasks get their claude.ai connectors. Never shared, since
+   *  its token reaches the owner's connectors. */
+  full?: boolean;
 };
 /** `removed`: accounts a person removed in the app whose token line is still in the service env: never imported again. */
 export type Registry = { accounts: RegAccount[]; removed?: string[] };

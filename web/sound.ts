@@ -171,8 +171,18 @@ function playTones(c: AudioContext, tones: Tone[]) {
   }
 }
 
-/** Play one sound now (a preview in Settings, or the Needs you sound). */
+/** Play one sound now (a preview in Settings, or the Needs you sound). The desktop app may say no first: on a Mac
+ *  whose output device is also an input, any sound makes macOS ask for the microphone until it is granted (#1374). */
 export function playSound(id: string) {
+  const ask = typeof window === "undefined" ? undefined : (window as Window & { taskdeskApp?: { soundAllowed?: () => Promise<boolean> } }).taskdeskApp?.soundAllowed;
+  if (!ask) return playNow(id);
+  void ask().then(
+    (ok) => ok && playNow(id),
+    () => playNow(id),
+  );
+}
+
+function playNow(id: string) {
   const c = context();
   if (!c) return;
   const b = BUILTIN.find((x) => x.id === id);

@@ -133,6 +133,22 @@ export function parseShareHost(rawHost: string, mesh: string | null = null): str
   return null;
 }
 
+/** The header the desktop app's network proxy names a share's own origin with (mesh/meshclient `ShareHeader`). */
+export const SHARE_HEADER = 'x-taskdesk-share';
+
+/**
+ * The share a request of a per-share origin is for: its Host (`<id>.share.localhost`, `<id>.share.<meshName>`), or
+ * SHARE_HEADER from the desktop app's network proxy. The server's network node answers only its own names
+ * (`tailscale serve` has no wildcard), so the proxy sends such a request to the server's own name with the header;
+ * it is routed exactly like the Host form, and the share's access check is the same.
+ */
+export function shareIdOf(rawHost: string, header: string | string[] | undefined, mesh: string | null = null): string | null {
+  const byHost = parseShareHost(rawHost, mesh);
+  if (byHost) return byHost;
+  const id = typeof header === 'string' ? header.trim().toLowerCase() : '';
+  return SHARE_ID_RE.test(id) ? id : null;
+}
+
 /**
  * Builds the isolated per-share origin URL (`http://<id>.share.localhost:<port>` or `http://<id>.share.<mesh>`)
  * for a request arriving on `rawHost`, or null when the host does not support share subdomains (e.g. `*.ts.net`).
@@ -382,17 +398,33 @@ export function proxyShare(
       }
       headers['cache-control'] = headers['cache-control'] ?? 'no-store';
       res.writeHead(upRes.statusCode ?? 502, headers);
+      upRes.on('error', () => {
+        if (!res.destroyed) res.destroy();
+      });
+      upRes.on('close', () => {
+        if (!upRes.complete && !res.writableEnded && !res.destroyed) res.destroy();
+      });
       upRes.pipe(res);
     },
   );
+  req.on('error', () => {
+    up.destroy();
+    if (!res.destroyed) res.destroy();
+  });
   req.on('close', () => {
     if (!req.complete) up.destroy();
   });
+  res.on('close', () => {
+    if (!res.writableEnded) up.destroy();
+  });
   up.on('timeout', () => up.destroy(new Error('Upstream timed out')));
   up.on('error', () => {
+    if (res.destroyed) return;
     if (!res.headersSent) {
       res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
       res.end(`Nothing is listening on port ${share.port}.`);
+    } else {
+      res.destroy();
     }
   });
   req.pipe(up);

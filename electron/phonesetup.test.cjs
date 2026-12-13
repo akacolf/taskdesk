@@ -90,6 +90,9 @@ test('the loader gives the files what they need of Node: base64 and hex Buffers,
     assert.equal(B.from(b64, 'base64').toString('utf8'), text);
   }
   assert.equal(B.from('00ff10', 'hex').toString('hex'), '00ff10');
+  assert.equal(B.from(Uint8Array.from([0xfb, 0xff, 0x00, 0xfe])).toString('base64url'), '-_8A_g');
+  assert.deepEqual(Array.from(B.from('-_8A_g', 'base64url')), [0xfb, 0xff, 0x00, 0xfe]);
+  assert.match(cc.randomPassword(), /^Td-[A-Za-z0-9_-]{32}-9a$/);
   assert.equal(p.ctx.TaskdeskPhone.node.crypto.randomBytes(8).length, 8);
 });
 

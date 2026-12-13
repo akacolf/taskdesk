@@ -24,7 +24,7 @@ import { AVATAR_PATH, serveAvatar } from './avatars.ts';
 import { isServer } from './mode.ts';
 import { meshConfig } from './mesh.ts';
 import { SHARE_PREFIX, servePhoneShare } from './meshshare.ts';
-import { jsonCached, jsonCachedBy, requestUrl } from './routes/router.ts';
+import { failed, jsonCached, jsonCachedBy, requestUrl } from './routes/router.ts';
 import { toWire } from './publictask.ts';
 import { closeStreamsFor, openStream, recheckStreams } from './mobilestream.ts';
 import { idempotent, IDEMPOTENT_SERVER_HEADER, tapBody } from './idempotency.ts';
@@ -308,7 +308,7 @@ export function slimEvents(list: ChatEvent[]) {
   });
 }
 
-const TASK_ACTIONS = new Set(['reply', 'react', 'send-now', 'cancel-queued', 'explain', 'next', 'todo', 'archive', 'unarchive', 'stop', 'resume', 'start-now', 'compact', 'clear', 'remind', 'unremind', 'place', 'card-command',
+const TASK_ACTIONS = new Set(['reply', 'react', 'send-now', 'cancel-queued', 'explain', 'next', 'todo', 'archive', 'unarchive', 'stop', 'resume', 'start-now', 'compact', 'clear', 'remind', 'unremind', 'place', 'card-command', 'stack-pick', 'stack-undo',
   // A Bot from the phone (docs/bots.md): its settings and End Bot, a rename, and its routines (pause, resume, run now).
   'bot', 'rename', 'pause-job', 'resume-job', 'run-job',
   // Take a Bot over that its owner offered to the person, or say no (handover.ts checks it is their own click; the
@@ -385,6 +385,8 @@ export function allowed(method: string, parts: string[]): boolean {
   // (pairing and unpairing stay on the web).
   // The phone is the person's own: it may also allow or refuse a computer that waits, and undo a refusal.
   if (parts[1] === 'mac') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (parts[2] === 'auto' || parts[2] === 'closing' || parts[2] === 'pairing') && method === 'POST') || (parts.length === 4 && parts[2] === 'refused' && parts[3] === 'forget' && method === 'POST');
+  // The brief of a task that connects one service of the catalog (Settings › Connectors › Connect a service).
+  if (parts[1] === 'connectors' && parts.length === 3 && parts[2] === 'prompt') return method === 'GET';
   // Logins: the person's connector logins and keys (names only), log in again, replace or check a key.
   if (parts[1] === 'logins') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (parts[2] === 'summary' ? method === 'GET' : ['login', 'check', 'secret'].includes(parts[2]) && method === 'POST'));
   // Attachments for a new task or a reply (photos, files): saved like the Mac's, the message names their paths.
@@ -726,7 +728,7 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
           return api(ctx, req, res, url);
         });
       })
-      .catch((err) => json(res, 500, { error: err instanceof Error ? err.message : String(err) }));
+      .catch((err) => failed(res, err));
   };
 }
 
@@ -766,9 +768,9 @@ export function mobileUpgrade(liveView: LiveViewUpgrade, whois: Whois = tailscal
 
 /** The Tailscale address the iPhone listener is bound to now (null: off, no Tailscale, or failed). */
 let bound: string | null = null;
-/** The Tailscale listener is up: the pairing QR code (`pairLink`) needs its address, so the UI shows Pair phone (⇧I) only
- *  then (caps.ts). A server only on the Taskdesk network pairs phones with the network's phone invite link instead
- *  (Settings › Places; the setup checklist's phone item points there, `phoneItemFor`). */
+/** The Tailscale listener is up: the pairing QR code (`pairLink`) needs its address. A server only on the Taskdesk
+ *  network pairs phones with the network's phone invite link instead (Settings › Phone app, ⇧I, and Settings › Places;
+ *  caps.ts `has('iphone')`, `phoneItemFor`). */
 export const mobileListening = () => bound !== null;
 
 export function startMobile(api: ApiHandler, media: Handler, liveView?: LiveViewUpgrade) {

@@ -31,6 +31,7 @@ import {
   configProblems,
   entryKey,
   existingOf,
+  fieldProblem,
   fieldShown,
   fieldsOf,
   initialValues,
@@ -316,7 +317,7 @@ export function ProviderWizard({ initialKind, existing, onClose, onAdded }: { in
                     onChange={(e) => setValues((x) => ({ ...x, [f.id]: f.type === 'keyName' ? e.target.value.toUpperCase() : e.target.value }))}
                     placeholder={f.placeholder}
                     spellCheck={false}
-                    aria-invalid={!!error && !!configProblems(entry.kind, values).length || undefined}
+                    aria-invalid={(!!error && !!fieldProblem(entry.kind, f, values)) || undefined}
                   />
                   {f.hint && <span className="wiz-hint">{tr(f.hint)}</span>}
                 </Label>
@@ -563,7 +564,8 @@ function SignInStep({
         </div>
 
         {/* Claude adds an account each time (several accounts take turns at their limits), also when one is ready. */}
-        {claude && ready && <p className="tm-note">{tr('Claude is ready. Add another Claude account here: tasks move to the next account when one reaches its limit.')}</p>}
+        {claude && ready && catalog.admin !== false && <p className="tm-note">{tr('Claude is ready. Add another Claude account here: tasks move to the next account when one reaches its limit.')}</p>}
+        {claude && ready && catalog.admin === false && <p className="tm-note">{tr('Claude is ready. Add your own Claude account here to bring your claude.ai connectors.')}</p>}
         {ready && !claude ? (
           <p className="tm-note">{tr('{name} is ready. New tasks can run on it: pick it in the model picker.', { name: status?.name ?? tr(entry.label) })}</p>
         ) : missing ? (
@@ -585,7 +587,7 @@ function SignInStep({
           catalog.admin ? (
             <AddAccount onCancel={onBack} onDone={(msg) => (setNote(msg), check(true))} />
           ) : (
-            <p className="tm-note">{tr('An admin adds the Claude accounts of this server (Settings › Models).')}</p>
+            <AddAccount own onCancel={onBack} onDone={(msg) => (setNote(msg), check(true))} />
           )
         ) : !methods.length ? (
           <p className="tm-note">{status && (status.kind === 'ollama' || status.kind === 'lmstudio') ? tr('Nothing to sign in to. Start the server on this computer; the status updates by itself.') : tr('Nothing to sign in to.')}</p>

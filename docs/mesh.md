@@ -156,7 +156,9 @@ it names, behind the same login as Taskdesk itself, never public.
   as before), and `/s/<id>/` on a `*.ts.net` host sends a Tailscale device there; without it a Tailscale device gets
   the page in a sandbox on Taskdesk's origin (pages that load files from `/` then miss them).
 - **The desktop app** opens it at the share's own origin on its proxy, `http://<id>.share.localhost:<port>` (the
-  preview's webview gets the secret for those origins only, `withShareSecret` in `electron/mesh.cjs`); a browser on
+  preview's webview gets the secret for those origins only, `withShareSecret` in `electron/mesh.cjs`). The proxy sends
+  such a request to the server's own name with `X-Taskdesk-Share: <id>` (the server's node answers only its own names,
+  `tailscale serve` has no wildcard), and the server routes it like the `<id>.share.<name>` Host (`shareIdOf`); a browser on
   Tailscale opens `/s/<id>/` on its own origin (`web/netlinks.ts` `shareUrlHere`).
 - **The phone apps** load it through their API like a task's files, on an origin of the app's own per share (iOS
   `taskdesk-share://<id>/…`, Android `https://<id>.share.taskdesk.invalid/…`): the phone listener serves

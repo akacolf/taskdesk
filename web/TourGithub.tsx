@@ -102,17 +102,19 @@ export function ConnectGithub({ onKeys, onLogin, here = false }: { onKeys: (on: 
     return () => clearInterval(t);
   }, [look, login]);
 
-  // R picks the repositories once signed in.
+  // R picks the repositories, before the sign-in too (GitHub's own page: all or only some repositories).
+  // Not while the sign-in terminal is open: its keys are the terminal's.
   useEffect(() => {
-    if (!login) return;
+    if (term && !login) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'r' || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement | null)?.tagName === 'INPUT') return;
+      const el = e.target as HTMLElement | null;
+      if (e.key.toLowerCase() !== 'r' || e.metaKey || e.ctrlKey || e.altKey || el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || el?.isContentEditable) return;
       e.preventDefault();
       openRepos();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [login, reposUrl]);
+  }, [login, reposUrl, term]);
 
   // G signs in, like the button (the tour's own keys still go to Back, Skip and Continue).
   useEffect(() => {
@@ -192,7 +194,15 @@ export function ConnectGithub({ onKeys, onLogin, here = false }: { onKeys: (on: 
       ) : (
         <TourSignIn provider="github" spec={term} tab={tab} terminal={showTerminal} cancel={cancel} onConnected={() => look(true)} onRetry={reset} />
       )}
-      {!term && <StarTick on={star} onChange={setStar} />}
+      {!term && (
+        <p className="tour-note gh-repos-note">
+          {tr('Agents reach only the repositories you pick, not your whole account.')}{' '}
+          <Button variant="ghost" size="sm" className="wz-inline" kbd="R" onClick={openRepos} tip={tr('Pick the repositories agents may code in (R)')}>
+            {tr('Pick repositories')}
+          </Button>
+        </p>
+      )}
+      {!term && <StarTick card on={star} onChange={setStar} />}
       <TourMore summary={tr('Other ways to sign in')}>
         <Button size="sm" disabled={showTerminal || !ghReady} onClick={() => (term ? setShowTerminal(true) : signIn(true))}>
           {tr('Use a terminal')}

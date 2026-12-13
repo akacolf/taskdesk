@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { compileFunction } = require('node:vm');
-const { uninstallCleanup, windowsHomeFiles, wantsUpdateNow, squirrelEvent, pickRelease, newer, downloadedBytes, updateExe, loginItem, windowsIdentity, SQUIRREL_ID } = require('./updater.cjs');
+const { uninstallCleanup, windowsHomeFiles, wantsUpdateNow, squirrelEvent, pickRelease, newer, downloadedBytes, updateExe, loginItem, startupItem, windowsIdentity, SQUIRREL_ID } = require('./updater.cjs');
 
 test('Windows installer hooks exit before loading normal desktop modules', () => {
   const main = compileFunction(fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8'), ['require', 'process']);
@@ -87,6 +87,102 @@ test('main.cjs takes the sign-in entry from loginItem and builds no Update.exe a
   const src = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
   assert.match(src, /updater\.loginItem\(true\)/);
   assert.doesNotMatch(src, /--processStart/);
+});
+
+// Electron 45's Windows login item calls (shell/browser/browser_win.cc) on a fake registry: the Run key and
+// Explorer\StartupApproved\Run, where Task Manager › Startup apps marks an entry on (02…) or off (03…).
+function fakeWindows(name) {
+  const run = new Map();
+  const approved = new Map();
+  const line = (s) => [s.path, ...(s.args || [])].join(' '); // stands in for FormatCommandLineString
+  const on = (mark) => mark === undefined || /^0[02]00/.test(mark); // no mark, 00… or 02…: on
+  const app = {
+    setLoginItemSettings(s) {
+      if (!s.openAtLogin) return void (approved.delete(name), run.delete(name));
+      run.set(name, { path: s.path, args: s.args || [], line: line(s) });
+      // `enabled` defaults to true, and true deletes the mark: the bug, Task Manager's off undone at every start.
+      if (s.enabled === false) approved.set(name, '030000000000000000000000');
+      else approved.delete(name);
+    },
+    getLoginItemSettings(o) {
+      const launchItems = [...run]
+        .filter(([, v]) => v.path.toLowerCase() === o.path.toLowerCase())
+        .map(([k, v]) => ({ name: k, path: v.path, args: v.args, scope: 'user', enabled: on(approved.get(k)) }));
+      const openAtLogin = run.get(name)?.line === line(o);
+      return { openAtLogin, executableWillLaunchAtLogin: launchItems.some((i) => i.enabled), launchItems };
+    },
+  };
+  return {
+    app,
+    approved,
+    run,
+    taskManager: {
+      disable: () => approved.set(name, '030000001B71D1FDE08ADD01'),
+      enable: () => approved.set(name, '020000000000000000000000'),
+    },
+  };
+}
+const exe = path.join('/x', 'taskdesk', 'app-0.5.192', 'Taskdesk.exe');
+// What main.cjs does at every start of the installed app.
+function start(w) {
+  const item = loginItem(true, exe);
+  const set = startupItem(item, w.app.getLoginItemSettings({ path: item.path, args: item.args }), SQUIRREL_ID);
+  if (set) w.app.setLoginItemSettings(set);
+}
+
+test('start at sign-in: Disable in Task Manager stays off at the next start', () => {
+  const w = fakeWindows(SQUIRREL_ID);
+  start(w);
+  assert.equal(w.run.get(SQUIRREL_ID).line, `${updateExe(exe)} --processStart Taskdesk.exe`);
+  assert.equal(w.approved.has(SQUIRREL_ID), false, 'a new install starts at sign-in');
+  w.taskManager.disable();
+  start(w);
+  assert.equal(w.approved.get(SQUIRREL_ID), '030000001B71D1FDE08ADD01', 'still off, untouched');
+  // Before: every start wrote the entry with Electron's default enabled: true, and the off was gone.
+  const before = fakeWindows(SQUIRREL_ID);
+  before.app.setLoginItemSettings(loginItem(true, exe));
+  before.taskManager.disable();
+  before.app.setLoginItemSettings(loginItem(true, exe));
+  assert.equal(before.approved.has(SQUIRREL_ID), false);
+  // Turned on again in Task Manager: stays on.
+  w.taskManager.enable();
+  start(w);
+  assert.equal(w.approved.get(SQUIRREL_ID), '020000000000000000000000');
+});
+
+test('start at sign-in: an old Run key is written anew, and an off stays off', () => {
+  // 0.5.186 and older wrote --processStart "\"Taskdesk.exe\"" (#1688); the next start puts the right command in.
+  const w = fakeWindows(SQUIRREL_ID);
+  w.app.setLoginItemSettings({ openAtLogin: true, path: updateExe(exe), args: ['--processStart', '"Taskdesk.exe"'] });
+  w.taskManager.disable();
+  start(w);
+  assert.equal(w.run.get(SQUIRREL_ID).line, `${updateExe(exe)} --processStart Taskdesk.exe`);
+  assert.match(w.approved.get(SQUIRREL_ID), /^03/, 'off');
+  const on = fakeWindows(SQUIRREL_ID);
+  on.app.setLoginItemSettings({ openAtLogin: true, path: updateExe(exe), args: ['--processStart', '"Taskdesk.exe"'] });
+  start(on);
+  assert.equal(on.run.get(SQUIRREL_ID).line, `${updateExe(exe)} --processStart Taskdesk.exe`);
+  assert.equal(on.approved.has(SQUIRREL_ID), false, 'on');
+});
+
+test('startupItem: only our own entry of this sign-in counts', () => {
+  const item = loginItem(true, exe);
+  const entry = { name: SQUIRREL_ID, path: item.path, args: item.args, scope: 'user', enabled: true };
+  const other = (o) => ({ openAtLogin: false, launchItems: [{ ...entry, ...o }] });
+  assert.equal(startupItem(item, { openAtLogin: true, launchItems: [] }, SQUIRREL_ID), null);
+  assert.deepEqual(startupItem(item, { openAtLogin: false, launchItems: [] }, SQUIRREL_ID), item);
+  assert.deepEqual(startupItem(item, undefined, SQUIRREL_ID), item);
+  const off = { ...item, enabled: false };
+  assert.deepEqual(startupItem(item, other({ enabled: false }), SQUIRREL_ID.toUpperCase()), off);
+  assert.deepEqual(startupItem(item, other({ enabled: false, name: 'Another app' }), SQUIRREL_ID), item);
+  assert.deepEqual(startupItem(item, other({ enabled: false, scope: 'machine' }), SQUIRREL_ID), item);
+});
+
+test('main.cjs writes the sign-in entry only through startupItem', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  assert.match(src, /updater\.startupItem\(item, now, WIN_ID\.appId\)/);
+  assert.match(src, /if \(set\) app\.setLoginItemSettings\(set\)/);
+  assert.doesNotMatch(src, /app\.setLoginItemSettings\(viaSquirrel/);
 });
 
 test('the installed app claims the id Squirrel writes into its shortcuts', () => {
@@ -551,9 +647,13 @@ test('uninstallCleanup: the install folder goes after Update.exe ended; settings
   assert.equal(c.root, path.dirname(updateExe(exe)));
   assert.equal(path.basename(c.root), 'taskdesk');
   assert.equal(c.file, 'powershell.exe');
-  // a launcher (encoded, so the command line cannot break it) starts the script file through Start-Process
-  const launcher = Buffer.from(c.args.at(-1), 'base64').toString('utf16le');
-  assert.equal(launcher, c.launcher);
+  // a launcher starts the script file through Start-Process. It goes in as plain text: McAfee stops an encoded
+  // PowerShell that starts another hidden encoded one (RealProtect.DecodedPowershell, Node: spawn UNKNOWN), so the
+  // uninstall neither asked nor cleaned up. Nothing in it needs quoting on the command line: no path, no double quote.
+  assert.deepEqual(c.args, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', c.launcher]);
+  const launcher = c.args.at(-1);
+  assert.doesNotMatch(launcher, /"/);
+  assert.ok(!launcher.includes(c.root) && !launcher.includes(c.scriptPath));
   assert.match(launcher, /Start-Process -FilePath powershell\.exe -WindowStyle Hidden/);
   // the launcher reads Update.exe's command line while it still runs; the script only reads the answer
   assert.match(launcher, /ProcessId=42/);
@@ -586,4 +686,100 @@ test('uninstallCleanup: the install folder goes after Update.exe ended; settings
   // a quote in a path cannot end the PowerShell string
   const odd = path.join('C:', "O'Neil", 'taskdesk', 'app-1.0.0', 'Taskdesk.exe');
   assert.ok(uninstallCleanup({ execPath: odd, exists: () => true }).script.includes("O''Neil"));
+  assert.doesNotMatch(uninstallCleanup({ execPath: odd, exists: () => true }).launcher, /Neil|"/);
+});
+
+// updater.cjs as Squirrel's uninstall hook runs it: Update.exe faked (it ends at once), the hook's log in a temp
+// folder.
+async function uninstallHook(app) {
+  const { EventEmitter } = require('node:events');
+  const os = require('node:os');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-uninstall-'));
+  const spawn = () => {
+    const child = new EventEmitter();
+    setImmediate(() => child.emit('close', 0));
+    return child;
+  };
+  const file = path.join(__dirname, 'updater.cjs');
+  const mod = { exports: {} };
+  const fakes = { 'node:child_process': { spawn }, 'node:os': { ...os, tmpdir: () => tmp } };
+  const own = (id) => fakes[id] || require(id);
+  const params = ['require', 'module', 'exports', '__dirname', '__filename'];
+  compileFunction(fs.readFileSync(file, 'utf8'), params)(own, mod, mod.exports, __dirname, file);
+  const quit = new Promise((resolve) => (app.quit = resolve));
+  app.getPath = () => path.join(tmp, 'userData');
+  assert.equal(mod.exports.handleSquirrelEvent(app, ['Taskdesk.exe', '--squirrel-uninstall']), true);
+  await quit;
+  const log = fs.readFileSync(path.join(tmp, 'taskdesk-uninstall-hook.log'), 'utf8');
+  fs.rmSync(tmp, { recursive: true, force: true });
+  return log;
+}
+
+test('the uninstall hook takes the taskdesk:// handler back, like the sign-in entry', async () => {
+  // Left behind, HKCU\Software\Classes\taskdesk named the deleted app-<version>\Taskdesk.exe: a taskdesk:// link
+  // then got "Application not found" from Windows.
+  const calls = [];
+  const app = {
+    setLoginItemSettings: (s) => calls.push(['sign-in', s.openAtLogin]),
+    removeAsDefaultProtocolClient: (scheme) => (calls.push(['link', scheme]), true),
+  };
+  const log = await uninstallHook(app);
+  assert.deepEqual(calls, [['sign-in', false], ['link', 'taskdesk']]);
+  assert.match(log, /taskdesk:\/\/ handler removed: true/);
+  // It fails: written down, and the uninstall goes on (the app still quits).
+  const failing = await uninstallHook({
+    setLoginItemSettings: () => {},
+    removeAsDefaultProtocolClient: () => {
+      throw new Error('registry busy');
+    },
+  });
+  assert.match(failing, /taskdesk:\/\/ handler not removed: registry busy/);
+});
+
+test('setup: a failed Update Now does not force-restart on a later background download', async () => {
+  const { EventEmitter } = require('node:events');
+  const { setup } = require('./updater.cjs');
+  const rel = {
+    tag_name: 'desktop-v0.4.2',
+    assets: ['RELEASES', 'RELEASES-darwin-arm64.json', 'Taskdesk-darwin-arm64.zip', 'RELEASES-darwin-x64.json', 'Taskdesk-darwin-x64.zip'].map((name) => ({ name, size: 10 })),
+  };
+  const make = () => {
+    let installs = 0;
+    const autoUpdater = Object.assign(new EventEmitter(), {
+      setFeedURL: () => {},
+      checkForUpdates: () => {},
+      quitAndInstall: () => { installs++; },
+    });
+    const app = { getVersion: () => '0.4.1', getPath: () => os.tmpdir() };
+    const net = {
+      fetch: async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => [rel] }),
+    };
+    const u = setup({ app, autoUpdater, net, repo: 'o/r', isInstalled: true, channel: async () => 'edge', firstAfter: null, every: null, log: () => {} });
+    return { u, autoUpdater, installs: () => installs };
+  };
+
+  // Download error after Update Now clears installWhenReady so a later background download stays ready without restarting.
+  const a = make();
+  assert.equal(await a.u.now(), 'downloading');
+  a.autoUpdater.emit('error', new Error('network down'));
+  assert.equal(a.u.state(), 'error');
+  a.autoUpdater.emit('update-downloaded');
+  assert.equal(a.u.state(), 'ready');
+  assert.equal(a.installs(), 0);
+
+  // update-not-available after Update Now also clears installWhenReady.
+  const b = make();
+  assert.equal(await b.u.now(), 'downloading');
+  b.autoUpdater.emit('update-not-available');
+  assert.equal(b.u.state(), 'latest');
+  b.autoUpdater.emit('update-downloaded');
+  assert.equal(b.installs(), 0);
+
+  // A successful Update Now still restarts once, then clears installWhenReady.
+  const c = make();
+  assert.equal(await c.u.now(), 'downloading');
+  c.autoUpdater.emit('update-downloaded');
+  assert.equal(c.installs(), 1);
+  c.autoUpdater.emit('update-downloaded');
+  assert.equal(c.installs(), 1);
 });

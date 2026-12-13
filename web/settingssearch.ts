@@ -121,6 +121,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "profile", label: "Task names in the app's language", words: "task title name language english german deutsch rename" }, // i18n-ignore
   { section: "behavior", label: "Compact at", group: "Advanced", words: "context window compaction 400k 1m tokens compact summary" }, // i18n-ignore
   { section: "behavior", label: "Working as its own tab", group: "Task list", words: "active needs you working tabs split list" }, // i18n-ignore
+  { section: "behavior", label: "Default folder", group: "Agents", words: "folder project start automatic source repository working directory cwd standard" }, // i18n-ignore
   { section: "behavior", label: "Follow-ups in the same task", group: "Agents", words: "split new task same thread" }, // i18n-ignore
   { section: "behavior", label: "Scheduled runs decide what needs you", group: "Advanced", words: "quiet fyi bot workflow wake-up needs input notify interrupt low impact back to workflows" }, // i18n-ignore
   { section: "behavior", label: "Smart order", group: "Task list", words: "priority sort needs you order important top rank agent" }, // i18n-ignore
@@ -296,7 +297,6 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "whatsapp", label: "Share this number", words: "invite share guest code another person team", only: ["mp"] }, // i18n-ignore
   { section: "whatsapp", label: "Invite", group: "Share this number", words: "invite code guest person share", only: ["mp"] }, // i18n-ignore
   // Browser
-  { section: "browser", label: "Live view", group: "Server browser", words: "watch browser sign in screen", only: ["server"] }, // i18n-ignore
   { section: "browser", label: "Taskdesk Chrome and the server", words: "chrome profile send login share", find: "Taskdesk Chrome", only: ["mac"] }, // i18n-ignore
   // Webhooks
   { section: "webhooks", label: "Webhooks", words: "incoming webhook url token ci sentry form funnel" }, // i18n-ignore
@@ -327,6 +327,7 @@ const wordsOf = (s: string) => fold(s).split(/[^a-z0-9.+]+/).filter(Boolean);
 /** Edit distance, stopped early above `max` (only 0, 1 or 2 matter here). */
 function near(a: string, b: string, max: number): boolean {
   if (Math.abs(a.length - b.length) > max) return false;
+  let prev2: number[] | null = null;
   let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
     const cur = [i];
@@ -334,10 +335,11 @@ function near(a: string, b: string, max: number): boolean {
     for (let j = 1; j <= b.length; j++) {
       cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
       // a swap of two letters counts as one ("notifcation", "seting")
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], (prev[j - 2] ?? 0) + 1);
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], prev2[j - 2] + 1);
       best = Math.min(best, cur[j]);
     }
     if (best > max) return false;
+    prev2 = prev;
     prev = cur;
   }
   return prev[b.length] <= max;

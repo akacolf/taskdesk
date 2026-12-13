@@ -65,6 +65,8 @@ function notifyText(server, fresh, L = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) 
 function createWatcher({ base, headers = {}, fetchImpl, onRead, log = () => {}, delay = nextDelay, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let timer = null;
   let stopped = false;
+  let inFlight = false;
+  let pendingPoke = false;
   let fails = 0;
   let etag = '';
   let tasks = [];
@@ -92,29 +94,43 @@ function createWatcher({ base, headers = {}, fetchImpl, onRead, log = () => {}, 
   }
   async function tick() {
     timer = null;
-    if (stopped) return;
+    if (stopped || inFlight) return;
+    inFlight = true;
+    pendingPoke = false;
     try {
       await read();
       fails = 0;
     } catch (err) {
       fails += 1;
       if (fails === 1 || fails % 5 === 0) log(`${base}: ${err?.message || err}`);
+    } finally {
+      inFlight = false;
     }
-    if (!stopped) timer = setTimer(tick, delay(fails));
+    if (!stopped) {
+      const next = pendingPoke ? 1000 : delay(fails);
+      pendingPoke = false;
+      if (timer) clearTimer(timer);
+      timer = setTimer(tick, next);
+    }
   }
   return {
     start(first = 0) {
-      if (timer || stopped) return;
+      if (timer || inFlight || stopped) return;
       timer = setTimer(tick, first);
     },
     stop() {
       stopped = true;
+      pendingPoke = false;
       if (timer) clearTimer(timer);
       timer = null;
     },
     /** Read again soon (back from sleep, the network back). */
     poke() {
       if (stopped) return;
+      if (inFlight) {
+        pendingPoke = true;
+        return;
+      }
       if (timer) clearTimer(timer);
       timer = setTimer(tick, 1000);
     },

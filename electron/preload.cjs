@@ -57,6 +57,9 @@ const calls = {
   },
   // Settings › Voice › Microphone: the order this computer's dictation uses (labels).
   setMics: (order) => ipcRenderer.invoke('speech:mics', Array.isArray(order) ? order.map(String) : []),
+  // The Needs you sound asks first (web/sound.ts): false on a Mac whose output device is also an input while the
+  // microphone is not granted (soundgate.cjs, #1374); true everywhere else.
+  soundAllowed: () => ipcRenderer.invoke('sound:allowed'),
   // The first-start permissions screen: Taskdesk's own macOS permissions, and ask for one (prompt or System Settings pane).
   permissions: () => ipcRenderer.invoke('permissions:status'),
   askPermission: (kind) => ipcRenderer.invoke('permissions:ask', String(kind)),

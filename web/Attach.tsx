@@ -3,7 +3,7 @@ import { api, type Upload } from './api.ts';
 import { I } from './icons.tsx';
 import { useT } from './i18n.ts';
 import { Lightbox, mediaSrc } from './Lightbox.tsx';
-import { dropSpot, fileLine, moveRef, plainRefs, refParts, snapSelection } from './imagerefs.ts';
+import { dropSpot, fileLine, moveRef, plainRefs, refNextTo, refParts, snapSelection } from './imagerefs.ts';
 import { pickBlock, pickName, type Picked } from './picker.ts';
 import { CloseX, IconButton } from "./ui.tsx";
 
@@ -376,7 +376,13 @@ export function RefChips({ target, text, images, picks = [], onMove }: { target:
       else if (!dragging) caret.current.focus = null;
     };
     let dragging = false;
-    const onKey = () => {
+    const onKey = (e: KeyboardEvent) => {
+      // Backspace or Delete next to a chip takes the whole label (also with ⌥/Ctrl, the word keys): select it and let the
+      // key's own deletion remove it, so undo and the composer's change handler work as for any other edit.
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !e.metaKey && !e.isComposing && ta.selectionStart === ta.selectionEnd) {
+        const r = refNextTo(ta.value, ta.selectionStart, e.key === 'Backspace');
+        if (r) ta.setSelectionRange(r[0], r[1]);
+      }
       if (!caret.current.key) caret.current.focus = ta.selectionDirection === 'backward' ? ta.selectionStart : ta.selectionEnd;
       caret.current.key = true;
     };

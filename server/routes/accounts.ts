@@ -16,7 +16,7 @@ import {
   accountOf,
   accountLoginCommand,
   addAccountCancel,
-  addAccountCode,
+  addAccountCodeAny,
   addAccountStatus,
   checkAccountAgain,
   setAccountCap,
@@ -39,7 +39,7 @@ import {
   connections,
   hasKit,
 } from '../accounts.ts';
-import type { Ctx } from '../ctx.ts';
+import { byAgent, type Ctx } from '../ctx.ts';
 import type http from 'node:http';
 /** Anthropic's installer for Claude Code (into ~/.local/bin), the command scripts/install.sh names. */
 export const CLAUDE_INSTALL = 'curl -fsSL https://claude.ai/install.sh | bash';
@@ -101,7 +101,7 @@ async function multiplayer(ctx: Ctx, req: http.IncomingMessage, res: http.Server
     if (parts[2] === 'order' && parts.length === 3) return json(res, 200, { ok: true, order: setAccountOrder(ctx, body.order) });
     if (parts[2] === 'add' && parts.length === 3) return json(res, 200, await startAddAccount(ctx, body));
     if (parts[2] === 'add' && parts[3] && parts.length === 4) return json(res, 200, addAccountStatus(ctx, parts[3]));
-    if (parts[2] === 'add' && parts[3] && parts[4] === 'code') return json(res, 200, addAccountCode(ctx, parts[3], String(body.code ?? '')));
+    if (parts[2] === 'add' && parts[3] && parts[4] === 'code') return json(res, 200, await addAccountCodeAny(ctx, parts[3], String(body.code ?? '')));
     if (parts[2] === 'add' && parts[3] && parts[4] === 'cancel') return json(res, 200, addAccountCancel(ctx, parts[3]) ?? { ok: true });
     if (parts[2] && parts[3] === 'sharing') return json(res, 200, { ok: true, sharedWith: setAccountSharing(ctx, parts[2], body) });
     if (parts[2] && parts[3] === 'env-removed') {
@@ -191,7 +191,7 @@ export async function finishOpenRouter(person: string | null, flow: { provider: 
 
 /** Register the requester before returning the id so their terminal socket can attach. */
 export function openAccountTerminal(ctx: Ctx, options: Parameters<typeof openTerminal>[0]): string {
-  const id = openTerminal(options);
+  const id = openTerminal({ ...options, person: !byAgent(ctx) });
   trackTerminal(id, ctx.person);
   return id;
 }

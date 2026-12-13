@@ -67,7 +67,10 @@ final class DemoTests: XCTestCase {
     /// #1813: the card payment of "Renew the domain" (t12) shows through /api/vault, like Android's demo, and
     /// approving or denying it answers the task like a real card_fill would.
     func testCardPaymentApproval() throws {
-        _ = try get("/api/tasks/t12/events") // opening the chat asks, as login_fill/card_fill would
+        // Reading the chat (ChatCache.prefetch does that for the newest chats at launch) asks nothing yet.
+        _ = try get("/api/tasks/t12/events")
+        XCTAssertEqual(try JSONDecoder().decode(LoginsEnvelope.self, from: get("/api/vault")).logins?.grants.isEmpty, true)
+        try post("/api/tasks/t12/seen", ["unread": false]) // opening the chat asks, as login_fill/card_fill would
         let logins = try JSONDecoder().decode(LoginsEnvelope.self, from: get("/api/vault")).logins
         let grant = logins?.grants.first { $0.id == "demo-pay" }
         XCTAssertEqual(grant?.taskId, "t12")
