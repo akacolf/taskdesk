@@ -938,7 +938,7 @@ export class LiveView {
   private manualPause = false;
   /** The task whose agent the person took the tab from (Take over); its agent hears when they hand it back. */
   private takenFrom: string | null = null;
-  private moving = 0;
+  private moving = false;
   /** The newest pointer move that came while one was being handled: it goes next (the finger's last position). */
   private nextMove: (() => void) | null = null;
   /** A scroll step still waiting in the queue: newer steps add to it instead of queueing behind it. */
@@ -1744,22 +1744,20 @@ export class LiveView {
           })
           .finally(() => {
             if (!isMove) return;
-            this.moving = Math.max(0, this.moving - 1);
-            if (this.moving === 0) {
-              const next = this.nextMove;
-              this.nextMove = null;
-              next?.();
-            }
+            this.moving = false;
+            const next = this.nextMove;
+            this.nextMove = null;
+            next?.();
           });
       if (move) {
-        if (this.moving > 0) {
+        if (this.moving) {
           this.nextMove = () => {
-            this.moving++;
+            this.moving = true;
             run(m, true);
           };
           return;
         }
-        this.moving++;
+        this.moving = true;
         return run(m, true);
       }
       // Anything else keeps its order: a waiting move goes first (a touchEnd never lands before the last move).
