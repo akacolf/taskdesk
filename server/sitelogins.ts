@@ -279,8 +279,7 @@ function load(): Saved {
   try {
     const v = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
-    const fills = Array.isArray(v.fills) ? v.fills.filter((f): f is NonNullable<Saved['fills']>[number] => !!f && typeof f === 'object' && !Array.isArray(f)) : undefined;
-    saved = { people: v.people ?? {}, grants: Array.isArray(v.grants) ? v.grants : [], ...(fills?.length ? { fills } : {}) };
+    saved = { people: v.people ?? {}, grants: Array.isArray(v.grants) ? v.grants : [], ...(Array.isArray(v.fills) ? { fills: v.fills } : {}) };
   } catch (e) {
     // Only a missing file is a first start; a file that does not read is kept aside, not saved over.
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(FILE, e);
