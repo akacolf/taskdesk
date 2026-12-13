@@ -214,3 +214,33 @@ test('markdown out, readable text in', () => {
   assert.ok(dc.isBotToken(TOKEN));
   assert.ok(!dc.isBotToken('xoxb-1'));
 });
+
+test('heartbeat interval starts after initial jitter so high jitter does not double-beat and drop', async () => {
+  const realRandom = Math.random;
+  Math.random = () => 0.95;
+  try {
+    await dc.setToken(null, TOKEN);
+    await until('gateway socket open', () => !!sock && sock.readyState === 1, 3000);
+    const beatTimes: number[] = [];
+    const origListeners = sock!.listeners('message');
+    sock!.removeAllListeners('message');
+    sock!.on('message', (m) => {
+      const f = JSON.parse(String(m)) as { op: number };
+      if (f.op === 1) {
+        beatTimes.push(Date.now());
+        setTimeout(() => {
+          if (sock && sock.readyState === 1) sock.send(JSON.stringify({ op: 11 }));
+        }, 25);
+        return;
+      }
+      for (const fn of origListeners) (fn as (d: unknown) => void)(m);
+    });
+    sock!.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 80 } }));
+    await until('two heartbeats sent', () => beatTimes.length >= 2, 1000);
+    assert.ok(beatTimes[1] - beatTimes[0] >= 55, `expected >= 55ms between beats, got ${beatTimes[1] - beatTimes[0]}ms`);
+    assert.equal(sock!.readyState, 1);
+  } finally {
+    Math.random = realRandom;
+    dc.discordUnlink(null);
+  }
+});
