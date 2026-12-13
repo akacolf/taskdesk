@@ -1,0 +1,13 @@
+/* Settings › Memory: type filter toolbar, search excerpts, and inline backup import preview (web/Memory.tsx). */
+.mem-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); padding-top: 8px; padding-bottom: 8px; }
+.mem-filter-seg { margin: 0; }
+.mem-filter-seg button { text-transform: capitalize; }
+.mem-sort { min-width: 112px; }
+.mem-searching { font-size: var(--fs-2xs); }
+.mem-excerpt { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: var(--fs-xs); color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem-import-preview { margin-bottom: 4px; }
+.mem-import-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.mem-import-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.mem-import-opt { font-size: var(--fs-sm); }
+.mem-import-invalid { font-size: var(--fs-xs); }
+.mem-import-actions { gap: 6px; }

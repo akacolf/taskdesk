@@ -1,16 +1,24 @@
 // Settings › Memory (⇧J, ⌘K "Memory"): the person's Taskdesk memory (server/memory.ts, docs/memory.md), one store every
-// model shares. The mode (Taskdesk memory, each model its own, off), the notes with search, each note inline to read,
-// edit or forget (to the trash, with Undo), the trash, and the import of Claude Code's own memory. No dialogs.
+// model shares. The mode (Taskdesk memory, each model its own, off), full-text search, type filters and sorting,
+// portable JSON/Markdown backup export & import with dry-run preview, each note inline to read, edit or forget (to the
+// trash, with Undo), the trash, and the import of Claude Code's own memory. No dialogs.
+// Keys: / search, N new note, E export JSON, I import JSON.
 import { keyAway } from "./surface.tsx";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type MemoryMode, type MemoryNote, type MemoryNoteMeta, type MemoryState, type MemoryType } from "./api.ts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, type MemoryHit, type MemoryImportResult, type MemoryMode, type MemoryNote, type MemoryNoteMeta, type MemoryState, type MemoryType } from "./api.ts";
 import { SetAdvanced, SetGroup, SetRow, SetTitle } from "./Settings.tsx";
 import { isTyping } from "./typing.ts";
 import { uiLocale, useT } from "./i18n.ts";
-import { Empty, Segmented, Select, Badge, Button, SkeletonRows } from "./ui.tsx";
+import { Empty, Segmented, Select, Badge, Button, SkeletonRows, Switch } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
+import { countNotesByType, filterAndSortNotes, type MemorySort, type MemoryTypeFilter } from "./memorylist.ts";
+import "./css/memory.css";
+
+/** ⌘K commands that trigger backup export/import on the Memory page. */
+export const MEMORY_EXPORT = "taskdesk:memory-export";
+export const MEMORY_IMPORT = "taskdesk:memory-import";
 
 const MODES: [MemoryMode, string, string][] = [
   ["taskdesk", "Taskdesk memory", "One memory for every model: Claude Code, Codex, Antigravity and local models read and write the same notes, also after a switch"],
@@ -33,41 +41,203 @@ export function filterNotes(notes: MemoryNoteMeta[], q: string): MemoryNoteMeta[
   return notes.filter(hit).sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
+function downloadText(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+type PendingImport = {
+  fileName: string;
+  bundle: unknown;
+  overwrite: boolean;
+  preview: MemoryImportResult;
+};
+
 export function MemoryPage({ flash }: { flash: (text: string) => void }) {
   const tr = useT();
   const [state, setState] = useState<MemoryState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
+  const [typeFilter, setTypeFilter] = useState<MemoryTypeFilter>("all");
+  const [sort, setSort] = useState<MemorySort>("newest");
+  const [bodyHits, setBodyHits] = useState<MemoryHit[]>([]);
+  const [searching, setSearching] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
   // The note just forgotten: a row with Undo above the list (the trash below keeps it too).
   const [gone, setGone] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const load = () =>
-    api
-      .memory()
-      .then((s) => {
-        setState(s);
-        setError(null);
-      })
-      .catch((e) => setError((e as Error).message));
+  const fileRef = useRef<HTMLInputElement>(null);
+  const load = useCallback(
+    () =>
+      api
+        .memory()
+        .then((s) => {
+          setState(s);
+          setError(null);
+        })
+        .catch((e) => setError((e as Error).message)),
+    [],
+  );
   useEffect(() => {
     void load();
-  }, []);
-  // "/" searches the notes while this page is open (the app's own "/" is the task search).
+  }, [load]);
+
+  // Debounced full-text body search against GET /api/memory/search?q=
+  useEffect(() => {
+    const trimmed = q.trim();
+    if (trimmed.length < 2) {
+      setBodyHits([]);
+      setSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      api
+        .memorySearch(trimmed)
+        .then((hits) => {
+          if (!cancelled) setBodyHits(hits);
+        })
+        .catch(() => {
+          if (!cancelled) setBodyHits([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [q]);
+
+  const exportNotes = useCallback(
+    (format: "json" | "md" = "json") => {
+      setExporting(true);
+      api
+        .exportMemory(format)
+        .then((r) => {
+          if (r.format === "md") {
+            downloadText(r.filename, r.markdown, "text/markdown;charset=utf-8");
+          } else {
+            downloadText(r.filename, `${JSON.stringify(r.bundle, null, 2)}\n`, "application/json;charset=utf-8");
+          }
+          flash(r.count === 1 ? tr("Exported 1 note to {file}.", { file: r.filename }) : tr("Exported {n} notes to {file}.", { n: r.count, file: r.filename }));
+        })
+        .catch((e) => flash((e as Error).message))
+        .finally(() => setExporting(false));
+    },
+    [flash, tr],
+  );
+
+  const previewImportFile = useCallback(
+    async (file: File) => {
+      setImporting(true);
+      try {
+        const text = await file.text();
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          throw new Error(tr("That file is not valid JSON."));
+        }
+        const preview = await api.importMemoryBundle(parsed, { overwrite: false, dryRun: true });
+        setPendingImport({ fileName: file.name, bundle: parsed, overwrite: false, preview });
+      } catch (e) {
+        flash((e as Error).message);
+      } finally {
+        setImporting(false);
+      }
+    },
+    [flash, tr],
+  );
+
+  const toggleImportOverwrite = useCallback(
+    async (overwrite: boolean) => {
+      if (!pendingImport) return;
+      setImporting(true);
+      try {
+        const preview = await api.importMemoryBundle(pendingImport.bundle, { overwrite, dryRun: true });
+        setPendingImport((cur) => (cur ? { ...cur, overwrite, preview } : null));
+      } catch (e) {
+        flash((e as Error).message);
+      } finally {
+        setImporting(false);
+      }
+    },
+    [pendingImport, flash],
+  );
+
+  const applyImport = useCallback(async () => {
+    if (!pendingImport) return;
+    setImporting(true);
+    try {
+      const res = await api.importMemoryBundle(pendingImport.bundle, { overwrite: pendingImport.overwrite, dryRun: false });
+      setPendingImport(null);
+      await load();
+      const changed = res.added.length + res.updated.length;
+      if (changed === 0) {
+        flash(tr("Nothing to import: all notes already match or were skipped."));
+      } else {
+        flash(tr("Imported {added} new, {updated} updated.", { added: res.added.length, updated: res.updated.length }));
+      }
+    } catch (e) {
+      flash((e as Error).message);
+    } finally {
+      setImporting(false);
+    }
+  }, [pendingImport, load, flash, tr]);
+
+  // Keyboard shortcuts while this page is open: "/" searches, "N" adds a note, "E" exports JSON, "I" imports JSON.
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (keyAway()) return;
-      if (e.key !== "/" || isTyping(e)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      searchRef.current?.focus();
+      if (keyAway() || e.metaKey || e.ctrlKey || e.altKey || isTyping(e)) return;
+      const k = e.key.toLowerCase();
+      if (e.key === "/") {
+        e.preventDefault();
+        e.stopPropagation();
+        searchRef.current?.focus();
+      } else if (k === "n") {
+        e.preventDefault();
+        e.stopPropagation();
+        setAdding(true);
+      } else if (k === "e") {
+        e.preventDefault();
+        e.stopPropagation();
+        exportNotes("json");
+      } else if (k === "i") {
+        e.preventDefault();
+        e.stopPropagation();
+        fileRef.current?.click();
+      }
     };
+    const onExport = (ev: Event) => exportNotes((ev as CustomEvent<"json" | "md">).detail === "md" ? "md" : "json");
+    const onImport = () => fileRef.current?.click();
     window.addEventListener("keydown", on, true);
-    return () => window.removeEventListener("keydown", on, true);
-  }, []);
-  const shown = useMemo(() => (state ? filterNotes(state.notes, q) : []), [state, q]);
+    window.addEventListener(MEMORY_EXPORT, onExport);
+    window.addEventListener(MEMORY_IMPORT, onImport);
+    return () => {
+      window.removeEventListener("keydown", on, true);
+      window.removeEventListener(MEMORY_EXPORT, onExport);
+      window.removeEventListener(MEMORY_IMPORT, onImport);
+    };
+  }, [exportNotes]);
+
+  const counts = useMemo(() => countNotesByType(state?.notes ?? []), [state]);
+  const shown = useMemo(
+    () => (state ? filterAndSortNotes(state.notes, { query: q, type: typeFilter, sort, bodyHits }) : []),
+    [state, q, typeFilter, sort, bodyHits],
+  );
 
   const setMode = (m: MemoryMode) =>
     void api
@@ -124,13 +294,85 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
     l.secrets?.length && tr("{n} with a secret", { n: l.secrets.length }),
     l.indexOver && tr("the index is over 4 KB"),
   ].filter(Boolean) as string[];
+  const filtered = Boolean(q.trim() || typeFilter !== "all");
   return (
     <>
+      <input /* design-lint: allow hidden file picker for JSON backup import */
+        ref={fileRef}
+        type="file"
+        hidden
+        accept="application/json,.json"
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = "";
+          if (file) void previewImportFile(file);
+        }}
+      />
       <SetTitle title={tr("Memory")}>
-        <Button variant="primary" size="sm" onClick={() => setAdding(true)} tip={tr("Write a note yourself")}>
+        <Button size="sm" onClick={() => fileRef.current?.click()} disabled={importing} tip={tr("Import notes from a JSON backup · I")}>
+          {tr("Import")}
+        </Button>
+        <Button size="sm" onClick={() => exportNotes("json")} disabled={exporting || !state.notes.length} tip={tr("Export all notes as JSON · E")}>
+          {tr("Export")}
+        </Button>
+        <Button variant="primary" size="sm" onClick={() => setAdding(true)} tip={tr("Write a note yourself · N")}>
           {tr("Add note")}
         </Button>
       </SetTitle>
+      {pendingImport && (
+        <div className="mgroup mem-import-preview" role="region" aria-label={tr("Import preview")}>
+          <div className="mrow mem-import-head">
+            <span className="mem-name">{pendingImport.fileName}</span>
+            <div className="mem-import-badges">
+              <Badge tone="ok" size="sm">{tr("+{n} new", { n: pendingImport.preview.added.length })}</Badge>
+              {pendingImport.preview.updated.length > 0 && (
+                <Badge tone="warn" size="sm">{tr("~{n} updated", { n: pendingImport.preview.updated.length })}</Badge>
+              )}
+              {pendingImport.preview.skipped.length > 0 && (
+                <Badge tone="neutral" size="sm">{tr("{n} existing", { n: pendingImport.preview.skipped.length })}</Badge>
+              )}
+              {pendingImport.preview.unchanged.length > 0 && (
+                <Badge tone="neutral" size="sm">{tr("{n} unchanged", { n: pendingImport.preview.unchanged.length })}</Badge>
+              )}
+              {pendingImport.preview.invalid.length > 0 && (
+                <Badge tone="bad" size="sm">{tr("{n} invalid", { n: pendingImport.preview.invalid.length })}</Badge>
+              )}
+            </div>
+          </div>
+          {(pendingImport.preview.skipped.length > 0 || pendingImport.preview.updated.length > 0) && (
+            <div className="mrow mem-import-opt">
+              <span>{tr("Overwrite existing notes that differ")}</span>
+              <span className="mrow-fill" />
+              <Switch
+                checked={pendingImport.overwrite}
+                onCheckedChange={(v) => void toggleImportOverwrite(v)}
+                aria-label={tr("Overwrite existing notes")}
+              />
+            </div>
+          )}
+          {pendingImport.preview.invalid.length > 0 && (
+            <div className="mrow mem-import-invalid muted">
+              {pendingImport.preview.invalid.slice(0, 4).map((x) => `${x.name}: ${x.reason}`).join(" · ")}
+              {pendingImport.preview.invalid.length > 4 ? ` · +${pendingImport.preview.invalid.length - 4}` : ""}
+            </div>
+          )}
+          <div className="mrow mem-import-actions">
+            <span className="mrow-fill" />
+            <Button variant="ghost" size="sm" onClick={() => setPendingImport(null)} disabled={importing}>
+              {tr("Cancel")}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              busy={importing}
+              disabled={importing || (pendingImport.preview.added.length === 0 && pendingImport.preview.updated.length === 0)}
+              onClick={() => void applyImport()}
+            >
+              {tr("Import {n}", { n: pendingImport.preview.added.length + pendingImport.preview.updated.length })}
+            </Button>
+          </div>
+        </div>
+      )}
       <SetGroup>
         <SetRow label={tr("How agents remember")} tip={tr("Taskdesk memory: one store in your home folder (~/.taskdesk/memory) that every model uses. Claude Code reads it as its own memory; the other models through Taskdesk's memory tools.")}>
           <Select
@@ -170,10 +412,38 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
         </SetGroup>
       )}
       <SetGroup
-        title={q ? tr("Notes · {n} of {total}", { n: shown.length, total: state.notes.length }) : tr("Notes")}
+        title={filtered ? tr("Notes · {n} of {total}", { n: shown.length, total: state.notes.length }) : tr("Notes")}
         tip={`${l.notes} · ${kb(l.bytes)} · ${tr("index {size}", { size: kb(l.indexBytes) })} · ${state.dir}`}
-        actions={<Input ref={searchRef} className="set-input mem-search-input" placeholder={tr("Search notes  /")} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (setQ(""), e.currentTarget.blur())} aria-label={tr("Search notes")} spellCheck={false} />}
+        actions={<Input ref={searchRef} className="set-input mem-search-input" placeholder={tr("Search notes & text  /")} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (setQ(""), e.currentTarget.blur())} aria-label={tr("Search notes")} spellCheck={false} />}
       >
+        {state.notes.length > 0 && (
+          <div className="mrow mem-toolbar">
+            <Segmented
+              tabs
+              className="mem-filter-seg"
+              label={tr("Filter by type")}
+              value={typeFilter}
+              onChange={(v) => setTypeFilter(v as MemoryTypeFilter)}
+              options={[
+                { value: "all", label: tr("All"), count: counts.all },
+                ...TYPES.map((t) => ({ value: t, label: tr(t), count: counts[t] })),
+              ]}
+            />
+            <span className="mrow-fill" />
+            {searching && <span className="muted mem-searching">{tr("Searching…")}</span>}
+            <Select
+              className="mem-sort"
+              ariaLabel={tr("Sort notes")}
+              value={sort}
+              onChange={(v) => setSort(v as MemorySort)}
+              options={[
+                { value: "newest", label: tr("Newest") },
+                { value: "name", label: tr("Name A–Z") },
+                { value: "size", label: tr("Largest") },
+              ]}
+            />
+          </div>
+        )}
         {gone && (
           <div className="mrow mem-gone">
             <span>
@@ -186,8 +456,8 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
           </div>
         )}
         {shown.length === 0 && <Empty>{state.notes.length ? tr("No note matches.") : tr("No notes yet. Agents save what you tell them to remember, and the nightly run adds what the day taught.")}</Empty>}
-        {shown.map((n) => (
-          <NoteRow key={n.name} note={n} open={open === n.name} onToggle={() => setOpen(open === n.name ? null : n.name)} onForget={() => forget(n.name)} onSaved={() => void load()} flash={flash} />
+        {shown.map(({ note: n, excerpt, bodyMatch }) => (
+          <NoteRow key={n.name} note={n} excerpt={excerpt} bodyMatch={bodyMatch} open={open === n.name} onToggle={() => setOpen(open === n.name ? null : n.name)} onForget={() => forget(n.name)} onSaved={() => void load()} flash={flash} />
         ))}
       </SetGroup>
       <SetAdvanced>
@@ -196,6 +466,13 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
             {busy ? tr("Importing…") : tr("Import")}
           </Button>
         </SetRow>
+        <div className="mrow mem-md-export">
+          <span className="set-label">{tr("Readable Markdown copy")}</span>
+          <span className="mrow-fill" />
+          <Button size="sm" onClick={() => exportNotes("md")} disabled={exporting || !state.notes.length} tip={tr("Download all notes as one Markdown file")}>
+            {tr("Export Markdown")}
+          </Button>
+        </div>
         {issues.length > 0 && (
           <SetRow label={tr("Notes to clean up")} tip={tr("The nightly run merges duplicates, removes what is stale and keeps the index small")}>
             <span className="muted">{issues.join(" · ")}</span>
@@ -224,7 +501,7 @@ function shortDay(d: Date): string {
   return d.toLocaleDateString(uiLocale(), thisYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
 }
 
-function NoteRow({ note, open, onToggle, onForget, onSaved, flash }: { note: MemoryNoteMeta; open: boolean; onToggle: () => void; onForget: () => void; onSaved: () => void; flash: (t: string) => void }) {
+function NoteRow({ note, excerpt, bodyMatch, open, onToggle, onForget, onSaved, flash }: { note: MemoryNoteMeta; excerpt?: string; bodyMatch?: boolean; open: boolean; onToggle: () => void; onForget: () => void; onSaved: () => void; flash: (t: string) => void }) {
   const tr = useT();
   const [full, setFull] = useState<MemoryNote | null>(null);
   const [editing, setEditing] = useState(false);
@@ -247,6 +524,12 @@ function NoteRow({ note, open, onToggle, onForget, onSaved, flash }: { note: Mem
         <span className="mem-text">
           <span className="mem-name">{note.name}</span>
           <span className="mem-desc">{note.description}</span>
+          {excerpt && !open && (
+            <span className="mem-excerpt">
+              {bodyMatch ? <Badge size="sm" tone="neutral">{tr("in text")}</Badge> : null}
+              <span>{excerpt}</span>
+            </span>
+          )}
         </span>
         <span className="muted mem-date" title={note.updated ?? new Date(note.mtimeMs).toISOString().slice(0, 10)}>{shortDay(note.updated ? new Date(note.updated) : new Date(note.mtimeMs))}</span>
       </CollapsibleTrigger>

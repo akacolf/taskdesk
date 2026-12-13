@@ -52,6 +52,18 @@ export function register(router: Router) {
         memoryChanged(who);
         return json(res, 200, r);
       }
+      // GET /api/memory/export?format=json|md: portable backup bundle or Markdown export.
+      if (parts[2] === 'export' && parts.length === 3 && method === 'GET') {
+        const format = url.searchParams.get('format') === 'md' ? 'md' : 'json';
+        return json(res, 200, await memoryOp(who, 'export', { format }));
+      }
+      // POST /api/memory/import-bundle: dry-run preview or apply a JSON backup bundle.
+      if (parts[2] === 'import-bundle' && parts.length === 3 && method === 'POST') {
+        const b = (await readBody(req)) as { bundle?: unknown; overwrite?: boolean; dryRun?: boolean };
+        const r = await memoryOp(who, 'import-bundle', { bundle: b.bundle, overwrite: !!b.overwrite, dryRun: !!b.dryRun });
+        if (!r.dryRun && (r.added.length || r.updated.length)) memoryChanged(who);
+        return json(res, 200, r);
+      }
       if (parts[2] === 'notes') {
         // POST /api/memory/notes: save (create or update) one note.
         if (parts.length === 3 && method === 'POST') {

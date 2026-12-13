@@ -450,6 +450,174 @@ export class Store {
       secrets: notes.filter((n) => secretIn(`${n.description}\n${n.body}`)).map((n) => n.name),
     }
   }
+
+  /** Portable backup bundle of every active note (newest first). */
+  exportBundle({ now = Date.now() } = {}) {
+    const notes = this.notes()
+      .sort((a, b) => b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name))
+      .map((n) => ({
+        name: n.name,
+        description: n.description,
+        type: n.type,
+        updated: n.updated,
+        source: n.source,
+        project: n.project,
+        body: n.body,
+      }))
+    return { version: 1, exportedAt: new Date(now).toISOString(), notes }
+  }
+
+  /** Human-readable Markdown export of every active note, grouped by type. */
+  exportMarkdown({ now = Date.now() } = {}) {
+    return formatMemoryMarkdown(this.exportBundle({ now }))
+  }
+
+  /**
+   * Import notes from a portable JSON backup bundle ({ version: 1, notes: [...] }).
+   * With `dryRun: true`, validates and classifies every note without writing to disk.
+   * With `overwrite: false` (default), existing notes with different content are reported in `skipped`.
+   * Always checks types, sizes, secrets, and LIMITS.notes; clears tombstones for written notes and reindexes once.
+   */
+  importBundle(bundle, { overwrite = false, dryRun = false, now = Date.now() } = {}) {
+    if (!bundle || typeof bundle !== 'object' || !Array.isArray(bundle.notes)) {
+      throw new Error('backup must be a JSON object with a notes array')
+    }
+    if (bundle.notes.length > 500) {
+      throw new Error('backup has more than 500 notes; split it into smaller files')
+    }
+    const existingMap = new Map(this.notes().map((n) => [n.name, n]))
+    let totalCount = existingMap.size
+    const seen = new Set()
+    const added = []
+    const updated = []
+    const unchanged = []
+    const skipped = []
+    const invalid = []
+    const toWrite = []
+
+    for (let i = 0; i < bundle.notes.length; i++) {
+      const raw = bundle.notes[i]
+      if (!raw || typeof raw !== 'object') {
+        invalid.push({ name: `#${i + 1}`, reason: 'entry is not an object' })
+        continue
+      }
+      const description = oneLine(raw.description ?? '')
+      const body = String(raw.body ?? '').trim()
+      const type = TYPES.includes(raw.type) ? raw.type : null
+      const from = raw.name || description
+      const name = noteName(from)
+      const label = name || String(raw.name || `#${i + 1}`)
+      if (!name) {
+        invalid.push({ name: label, reason: 'name or description is required' })
+        continue
+      }
+      if (seen.has(name)) {
+        invalid.push({ name, reason: 'duplicate note in backup' })
+        continue
+      }
+      seen.add(name)
+      if (!type) {
+        invalid.push({ name, reason: `type must be one of ${TYPES.join(', ')}` })
+        continue
+      }
+      if (!description) {
+        invalid.push({ name, reason: 'description is required' })
+        continue
+      }
+      if (description.length > LIMITS.description) {
+        invalid.push({ name, reason: `description is longer than ${LIMITS.description} characters` })
+        continue
+      }
+      if (!body) {
+        invalid.push({ name, reason: 'body is required' })
+        continue
+      }
+      if (Buffer.byteLength(body) > LIMITS.body) {
+        invalid.push({ name, reason: `body is longer than ${LIMITS.body} bytes` })
+        continue
+      }
+      const secret = secretIn(`${description}\n${body}`)
+      if (secret) {
+        invalid.push({ name, reason: `seems to hold ${secret}` })
+        continue
+      }
+      const project = typeof raw.project === 'string' && raw.project.trim() ? raw.project.trim() : null
+      const source = typeof raw.source === 'string' && raw.source.trim() ? raw.source.trim() : 'import'
+      const updatedDate = typeof raw.updated === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.updated) ? raw.updated : today(now)
+
+      const existing = existingMap.get(name)
+      if (existing) {
+        const same =
+          existing.description === description &&
+          existing.body.trim() === body &&
+          existing.type === type &&
+          (existing.project ?? null) === project
+        if (same) {
+          unchanged.push(name)
+          continue
+        }
+        if (!overwrite) {
+          skipped.push(name)
+          continue
+        }
+        updated.push(name)
+        toWrite.push({ meta: { name, description, type, updated: updatedDate, source, project }, body })
+      } else {
+        if (totalCount >= LIMITS.notes) {
+          invalid.push({ name, reason: `memory limit of ${LIMITS.notes} notes reached` })
+          continue
+        }
+        totalCount++
+        added.push(name)
+        toWrite.push({ meta: { name, description, type, updated: updatedDate, source, project }, body })
+      }
+    }
+
+    if (!dryRun && toWrite.length > 0) {
+      const stones = this.tombstones()
+      let stonesChanged = false
+      for (const item of toWrite) {
+        writeAtomic(this.file(item.meta.name), renderNote(item.meta, item.body))
+        const f = `${item.meta.name}.md`
+        if (stones[f]) {
+          delete stones[f]
+          stonesChanged = true
+        }
+      }
+      if (stonesChanged) writeAtomic(path.join(this.dir, '.tombstones.json'), JSON.stringify(stones, null, 2))
+      this.reindex()
+    }
+
+    return { dryRun: !!dryRun, added, updated, unchanged, skipped, invalid }
+  }
+}
+
+/** Format a memory bundle as a human-readable Markdown document, grouped by type. */
+export function formatMemoryMarkdown(bundle) {
+  const notes = Array.isArray(bundle?.notes) ? bundle.notes : []
+  const lines = ['# Taskdesk Memory', '']
+  const date = typeof bundle?.exportedAt === 'string' ? bundle.exportedAt.slice(0, 10) : today()
+  lines.push(`Exported ${date} · ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}`, '')
+  const order = [...TYPES, 'other']
+  const heading = { user: 'User', feedback: 'Feedback', project: 'Project', reference: 'Reference', other: 'Other' }
+  const groups = new Map(order.map((k) => [k, []]))
+  for (const n of notes) {
+    const k = TYPES.includes(n.type) ? n.type : 'other'
+    groups.get(k).push(n)
+  }
+  for (const k of order) {
+    const list = groups.get(k)
+    if (!list.length) continue
+    lines.push(`## ${heading[k]} (${list.length})`, '')
+    for (const n of list) {
+      lines.push(`### ${n.name}`, '')
+      if (n.description) lines.push(`> ${oneLine(n.description)}`, '')
+      const meta = [n.updated ? `Updated: ${n.updated}` : null, n.project ? `Project: \`${n.project}\`` : null, n.source ? `Source: ${n.source}` : null].filter(Boolean)
+      if (meta.length) lines.push(`_${meta.join(' · ')}_`, '')
+      lines.push(String(n.body ?? '').trim(), '')
+    }
+  }
+  return `${lines.join('\n').trimEnd()}\n`
 }
 
 /**
@@ -726,6 +894,17 @@ export function runOp(op, input = {}, { home = os.homedir(), dir = null } = {}) 
       return adoptClaude({ home, store: storeSetting() })
     case 'unadopt':
       return unadoptClaude({ home, store: storeSetting() })
+    case 'export': {
+      const fmt = input.format === 'md' ? 'md' : 'json'
+      const bundle = store.exportBundle()
+      const stamp = bundle.exportedAt.slice(0, 10)
+      if (fmt === 'md') {
+        return { format: 'md', filename: `taskdesk-memory-${stamp}.md`, markdown: formatMemoryMarkdown(bundle), count: bundle.notes.length }
+      }
+      return { format: 'json', filename: `taskdesk-memory-${stamp}.json`, bundle, count: bundle.notes.length }
+    }
+    case 'import-bundle':
+      return store.importBundle(input.bundle, { overwrite: !!input.overwrite, dryRun: !!input.dryRun })
     default:
       throw new Error(`unknown memory operation: ${op}`)
   }

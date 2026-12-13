@@ -400,3 +400,74 @@ test('save: a long non-Latin description keeps whole characters in the index tit
   assert.equal(title.endsWith('😀'), true, idx)
   assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(idx), false)
 })
+
+test('exportBundle and exportMarkdown produce portable JSON and grouped Markdown', () => {
+  const { store } = fresh()
+  store.save({ name: 'editor-pref', type: 'user', description: 'Prefers Neovim keybindings', body: 'Uses Neovim keybindings everywhere.' })
+  store.save({ name: 'api-docs', type: 'reference', description: 'Internal API docs link', body: 'Hosted at https://example.com/api-docs.' })
+  const bundle = store.exportBundle({ now: Date.UTC(2026, 11, 13, 12, 0, 0) })
+  assert.equal(bundle.version, 1)
+  assert.equal(bundle.exportedAt, '2026-12-13T12:00:00.000Z')
+  assert.equal(bundle.notes.length, 2)
+  assert.ok(bundle.notes.some((n) => n.name === 'editor-pref' && n.body.includes('Neovim')))
+  const md = store.exportMarkdown({ now: Date.UTC(2026, 11, 13, 12, 0, 0) })
+  assert.match(md, /^# Taskdesk Memory/m)
+  assert.match(md, /## User \(1\)/)
+  assert.match(md, /## Reference \(1\)/)
+  assert.match(md, /### editor-pref/)
+  assert.match(md, /> Prefers Neovim keybindings/)
+
+  const expJson = runOp('export', { format: 'json' }, { dir: store.dir })
+  assert.equal(expJson.format, 'json')
+  assert.equal(expJson.count, 2)
+  assert.match(expJson.filename, /^taskdesk-memory-\d{4}-\d{2}-\d{2}\.json$/)
+  const expMd = runOp('export', { format: 'md' }, { dir: store.dir })
+  assert.equal(expMd.format, 'md')
+  assert.equal(expMd.count, 2)
+  assert.match(expMd.markdown, /# Taskdesk Memory/)
+})
+
+test('importBundle dry-run preview, skip vs overwrite, secret rejection, and tombstone clearing', () => {
+  const { store: src } = fresh()
+  src.save({ name: 'lang', type: 'user', description: 'Prefers concise English', body: 'Keep answers short and direct.' })
+  src.save({ name: 'ci-rule', type: 'feedback', description: 'Run typecheck before push', body: 'Always run pnpm typecheck.\n\n**Why:** Catches build errors early.' })
+  const exported = src.exportBundle()
+
+  const { store: dst } = fresh()
+  dst.save({ name: 'lang', type: 'user', description: 'Prefers verbose English', body: 'Old body text.' })
+  dst.save({ name: 'ci-rule', type: 'feedback', description: 'Old CI rule', body: 'Old.\n\n**Why:** Old.' })
+  dst.forget('ci-rule')
+  assert.ok(dst.tombstones()['ci-rule.md'])
+
+  const payload = {
+    version: 1,
+    notes: [
+      ...exported.notes,
+      { name: 'bad-secret', type: 'reference', description: 'Leaked token', body: 'ghp_' + 'a'.repeat(36) },
+      { name: 'bad-type', type: 'bogus', description: 'Wrong type', body: 'Body text.' },
+    ],
+  }
+
+  const preview = dst.importBundle(payload, { overwrite: false, dryRun: true })
+  assert.equal(preview.dryRun, true)
+  assert.deepEqual(preview.added, ['ci-rule'])
+  assert.deepEqual(preview.skipped, ['lang'])
+  assert.deepEqual(preview.updated, [])
+  assert.equal(preview.invalid.length, 2)
+  assert.equal(dst.get('ci-rule'), null, 'dryRun must not write to disk')
+
+  const applied = dst.importBundle(payload, { overwrite: false, dryRun: false })
+  assert.equal(applied.dryRun, false)
+  assert.deepEqual(applied.added, ['ci-rule'])
+  assert.deepEqual(applied.skipped, ['lang'])
+  assert.ok(dst.get('ci-rule'))
+  assert.equal(dst.tombstones()['ci-rule.md'], undefined, 'tombstone cleared on import')
+  assert.match(dst.get('lang').body, /Old body text/)
+  assert.match(dst.indexText(), /ci-rule\.md/)
+
+  const applied2 = runOp('import-bundle', { bundle: exported, overwrite: true, dryRun: false }, { dir: dst.dir })
+  assert.deepEqual(applied2.added, [])
+  assert.deepEqual(applied2.updated, ['lang'])
+  assert.deepEqual(applied2.unchanged, ['ci-rule'])
+  assert.match(dst.get('lang').body, /Keep answers short and direct/)
+})

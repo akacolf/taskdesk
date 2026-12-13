@@ -1064,6 +1064,9 @@ const rawApi = {
   forgetMemoryNote: (name: string) => call<{ name: string }>('DELETE', `/api/memory/notes/${encodeURIComponent(name)}`),
   restoreMemoryNote: (name: string) => call<{ name: string }>('POST', `/api/memory/notes/${encodeURIComponent(name)}/restore`),
   importMemory: () => call<{ imported: string[]; updated: string[]; skipped: number; from: string[] }>('POST', '/api/memory/import'),
+  exportMemory: (format: 'json' | 'md' = 'json') => call<MemoryExportResult>('GET', `/api/memory/export?format=${format}`),
+  importMemoryBundle: (bundle: unknown, opts?: { overwrite?: boolean; dryRun?: boolean }) =>
+    call<MemoryImportResult>('POST', '/api/memory/import-bundle', { bundle, overwrite: !!opts?.overwrite, dryRun: !!opts?.dryRun }),
   reindexMemory: () => call<{ index: string }>('POST', '/api/memory/reindex'),
   /** The person's messages of the day across their tasks (the nightly curator reads them). */
   memoryDay: (since?: number) => call<{ since: number; messages: number; tasks: { id: string; title: string; folder: string; chat?: boolean; messages: { at: number; text: string; before?: string }[] }[] }>('GET', `/api/memory/day${since ? `?since=${since}` : ''}`),
@@ -1377,6 +1380,19 @@ export type MemoryType = 'user' | 'feedback' | 'project' | 'reference';
 export type MemoryNoteMeta = { name: string; file: string; description: string; type: string | null; updated: string | null; source: string | null; project: string | null; mtimeMs: number; bytes: number };
 export type MemoryNote = MemoryNoteMeta & { body: string; text: string };
 export type MemoryHit = { name: string; description: string; type: string | null; updated: string | null; score: number; excerpt: string };
+export type MemoryBundleNote = { name: string; description: string; type: string | null; updated: string | null; source: string | null; project: string | null; body: string };
+export type MemoryBundle = { version: 1; exportedAt: string; notes: MemoryBundleNote[] };
+export type MemoryExportResult =
+  | { format: 'json'; filename: string; bundle: MemoryBundle; count: number }
+  | { format: 'md'; filename: string; markdown: string; count: number };
+export type MemoryImportResult = {
+  dryRun: boolean;
+  added: string[];
+  updated: string[];
+  unchanged: string[];
+  skipped: string[];
+  invalid: { name: string; reason: string }[];
+};
 export type MemoryLint = { notes: number; bytes: number; indexBytes: number; indexOver: boolean; duplicates: { a: string; b: string; score: number }[]; noType: string[]; noDescription: string[]; tooLong: string[]; notInIndex: string[]; indexWithoutNote: string[]; gonePaths: { name: string; path: string }[]; secrets?: string[] };
 export type MemoryState = { mode: MemoryMode; setting: MemoryMode; dir: string; notes: MemoryNoteMeta[]; lint: MemoryLint; trash: { name: string; at: number }[] };
 export type Language = 'en' | 'de';

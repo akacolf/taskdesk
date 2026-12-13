@@ -4411,6 +4411,28 @@ export function App() {
         run: () => setSettings("memory"),
       },
       {
+        id: "memory-export",
+        label: tr("Memory: export notes backup"),
+        group: "Taskdesk",
+        keys: settings === "memory" ? "E" : undefined,
+        hint: tr("Download all memory notes as a portable JSON backup"),
+        run: () => {
+          setSettings("memory");
+          window.setTimeout(() => window.dispatchEvent(new CustomEvent("taskdesk:memory-export", { detail: "json" })), 150);
+        },
+      },
+      {
+        id: "memory-import",
+        label: tr("Memory: import notes backup…"),
+        group: "Taskdesk",
+        keys: settings === "memory" ? "I" : undefined,
+        hint: tr("Preview and import notes from a JSON backup"),
+        run: () => {
+          setSettings("memory");
+          window.setTimeout(() => window.dispatchEvent(new CustomEvent("taskdesk:memory-import")), 150);
+        },
+      },
+      {
         id: "voice-settings",
         label: tr("Voice: how your speech becomes text…"),
         group: "Taskdesk",

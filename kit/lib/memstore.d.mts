@@ -15,6 +15,20 @@ export type Lint = {
 };
 export type Hit = { name: string; description: string; type: string | null; updated: string | null; project: string | null; score: number; excerpt: string };
 export type Brief = { text: string; shown: number; more: number; total: number };
+export type MemoryBundleNote = { name: string; description: string; type: string | null; updated: string | null; source: string | null; project: string | null; body: string };
+export type MemoryBundle = { version: 1; exportedAt: string; notes: MemoryBundleNote[] };
+export type MemoryExportResult =
+  | { format: 'json'; filename: string; bundle: MemoryBundle; count: number }
+  | { format: 'md'; filename: string; markdown: string; count: number };
+export type MemoryImportResult = {
+  dryRun: boolean;
+  added: string[];
+  updated: string[];
+  unchanged: string[];
+  skipped: string[];
+  invalid: { name: string; reason: string }[];
+};
+export function formatMemoryMarkdown(bundle: MemoryBundle): string;
 export function expand(d: string, home?: string): string;
 export function storeDir(home?: string, env?: NodeJS.ProcessEnv): string;
 export function slugOf(s: string): string;
@@ -39,6 +53,9 @@ export class Store {
   search(query: string, opts?: { limit?: number; project?: string | null }): Hit[];
   brief(opts?: { project?: string | null; budget?: number }): Brief;
   lint(opts?: { home?: string }): Lint;
+  exportBundle(opts?: { now?: number }): MemoryBundle;
+  exportMarkdown(opts?: { now?: number }): string;
+  importBundle(bundle: unknown, opts?: { overwrite?: boolean; dryRun?: boolean; now?: number }): MemoryImportResult;
 }
 export function claudeFolders(home?: string, store?: string): string[];
 export function importClaude(opts?: { home?: string; store?: Store; folders?: string[]; now?: number }): { imported: string[]; updated: string[]; skipped: number; secrets: string[]; renamed: string[]; from: string[]; adopt?: unknown };

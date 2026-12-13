@@ -792,7 +792,7 @@ async function main() {
         return
       }
       // The store itself (lib/memstore.mjs), for Taskdesk's server (server/memory.ts) and by hand: JSON in, JSON out.
-      const OPS = ['list', 'get', 'search', 'brief', 'save', 'forget', 'restore', 'reindex', 'lint', 'import']
+      const OPS = ['list', 'get', 'search', 'brief', 'save', 'forget', 'restore', 'reindex', 'lint', 'import', 'export', 'import-bundle']
       if (OPS.includes(sub)) {
         let input = {}
         if (!process.stdin.isTTY) {

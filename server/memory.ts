@@ -8,7 +8,7 @@
 //     pointed at the store too (adoptClaude), so one store holds everything.
 // The person picks the mode in Settings › Memory (settings.memory): taskdesk (default), native, off.
 import os from 'node:os';
-import { runOp, STORE_SETTING, type Brief, type Hit, type Lint, type Note, type NoteMeta, type SaveInput } from '../kit/lib/memstore.mjs';
+import { runOp, STORE_SETTING, type Brief, type Hit, type Lint, type MemoryExportResult, type MemoryImportResult, type Note, type NoteMeta, type SaveInput } from '../kit/lib/memstore.mjs';
 import { kitJson } from './kit.ts';
 import { isMultiplayer } from './mode.ts';
 import { getPerson, listPeople } from './people.ts';
@@ -40,6 +40,8 @@ export async function memoryOp(who: MemoryWho, op: 'search', input: { query: str
 export async function memoryOp(who: MemoryWho, op: 'brief', input: { project?: string | null; budget?: number }): Promise<Brief>;
 export async function memoryOp(who: MemoryWho, op: 'save', input: SaveInput): Promise<{ name: string; created: boolean; updated: boolean }>;
 export async function memoryOp(who: MemoryWho, op: 'forget' | 'restore', input: { name: string }): Promise<{ name: string }>;
+export async function memoryOp(who: MemoryWho, op: 'export', input?: { format?: 'json' | 'md' }): Promise<MemoryExportResult>;
+export async function memoryOp(who: MemoryWho, op: 'import-bundle', input: { bundle: unknown; overwrite?: boolean; dryRun?: boolean }): Promise<MemoryImportResult>;
 export async function memoryOp(who: MemoryWho, op: 'lint' | 'reindex' | 'import' | 'adopt' | 'unadopt', input?: Record<string, unknown>): Promise<unknown>;
 export async function memoryOp(who: MemoryWho, op: string, input: Record<string, unknown> = {}): Promise<unknown> {
   if (isMultiplayer()) {
