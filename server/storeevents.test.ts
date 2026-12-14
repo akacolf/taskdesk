@@ -232,3 +232,25 @@ test('a retried append whose first try wrote part of it shows each event once (#
   store.sweepEvents(0);
   assert.deepEqual(store.getEvents(t.id), [first, second]);
 });
+
+test('deleteTask keeps the task when removing its chat file fails so a retry can clean it up', (ctx) => {
+  const t = store.createTask({ prompt: 'p', cwd: dir, model: 'm' });
+  store.addEvent(t.id, { kind: 'assistant', text: 'secret' });
+  const file = path.join(dir, 'data', 'events', `${t.id}.jsonl`);
+  assert.equal(fs.existsSync(file), true);
+
+  ctx.mock.method(fs, 'rmSync', () => {
+    throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+  }, { times: 1 });
+
+  const failed = store.deleteTask(t.id);
+  assert.equal(failed.ok, false);
+  assert.ok(store.getTask(t.id), 'task stays in store when chat file removal fails');
+  assert.equal(store.getEvents(t.id).length, 1);
+  assert.equal(fs.existsSync(file), true);
+
+  const retried = store.deleteTask(t.id);
+  assert.equal(retried.ok, true);
+  assert.equal(store.getTask(t.id), undefined);
+  assert.equal(fs.existsSync(file), false);
+});

@@ -1784,7 +1784,8 @@ export function register(router: Router) {
         }
         if (action === 'delete') {
           stop(task.id);
-          deleteTask(task.id);
+          const del = deleteTask(task.id);
+          if (!del.ok) return json(res, 500, { error: `Could not delete this task's chat (${del.error}).` });
           dropMcpToken(task.id);
           // Incognito: the box goes with the task (its files and its session), once its units have ended.
           if (task.incognito) {

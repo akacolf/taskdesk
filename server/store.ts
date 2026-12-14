@@ -719,7 +719,15 @@ export function migrateTasks(fn: (task: Task) => boolean): number {
   return changed;
 }
 
-export function deleteTask(id: string) {
+export function deleteTask(id: string): { ok: true } | { ok: false; error: string } {
+  // Remove the chat file before changing the task list: if removal fails, keep the task so the person can retry.
+  try {
+    fs.rmSync(eventsFile(id), { force: true });
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    console.error(`store: cannot remove the chat of task ${id}: ${error}`);
+    return { ok: false, error };
+  }
   tasks = tasks.filter((t) => t.id !== id);
   byId = new Map(tasks.map((t) => [t.id, t]));
   dropEvents(id);
@@ -727,11 +735,6 @@ export function deleteTask(id: string) {
   unwritten.delete(id);
   broken.delete(id);
   produced.delete(id);
-  try {
-    fs.rmSync(eventsFile(id), { force: true });
-  } catch (e) {
-    console.error(`store: cannot remove the chat of deleted task ${id}: ${e instanceof Error ? e.message : e}`);
-  }
   for (const m of [askIndex, lastAt, revs]) m.delete(id);
   taskFile.forget(id);
   // Its published pages (publish.ts) go with it: their links stop working.
@@ -740,6 +743,7 @@ export function deleteTask(id: string) {
   } catch {}
   save(id);
   emit({ type: 'task-deleted', id });
+  return { ok: true };
 }
 
 function eventsFile(taskId: string) {
