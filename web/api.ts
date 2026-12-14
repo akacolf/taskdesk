@@ -13,6 +13,8 @@ import type { SeenDevice } from './devices.ts';
 import { SEND_TIMEOUT_MS } from './unsent.ts';
 import type { Priority } from './priority.ts';
 import type { JobLast, WorkItem, WorkStatus } from './worklist.ts';
+import type { Bookmark, BookmarkRole } from './bookmarks.ts';
+export type { Bookmark, BookmarkRole } from './bookmarks.ts';
 import type { AutoDraft, InboxSource, InboxThread } from './inbox-rules.ts';
 import type { CareReports, CareStatus } from './care.ts';
 
@@ -137,6 +139,8 @@ export type Task = {
   bot?: Bot | null;
   /** A Bot's work list (web/worklist.ts). */
   work?: WorkItem[];
+  /** Bookmarked messages in this chat (web/bookmarks.ts). */
+  bookmarks?: Bookmark[];
   subagents?: Subagent[];
   /** Multiplayer: the person the task belongs to; absent in single-user mode. */
   owner?: string;
@@ -823,6 +827,11 @@ const rawApi = {
   work: (id: string) => call<{ work: WorkItem[]; routines: { id: string; title: string | null; about: string | null; cron: string; nextRunAt: number | null; lastRunAt: number | null; last: JobLast | null; paused: boolean }[] }>('GET', `/api/tasks/${id}/work`),
   /** Add (no id: title needed), change (id + the fields to change; "" clears note, from, url) or remove (id + remove: true) one work item. */
   setWork: (id: string, item: { id?: string; title?: string; status?: WorkStatus; note?: string; from?: string; url?: string; remove?: boolean }) => call<{ ok: boolean; item: WorkItem | null }>('POST', `/api/tasks/${id}/work`, item),
+  /** Bookmarked messages of a task (web/bookmarks.ts). */
+  bookmarks: (id: string) => call<{ bookmarks: Bookmark[] }>('GET', `/api/tasks/${id}/bookmarks`),
+  /** Add, edit note on, or remove a bookmarked message in a task. */
+  setBookmark: (id: string, body: { evId: string; excerpt?: string; role?: BookmarkRole; note?: string; remove?: boolean }) =>
+    call<{ ok: boolean; bookmark: Bookmark | null; bookmarks: Bookmark[]; removed?: boolean }>('POST', `/api/tasks/${id}/bookmarks`, body),
   /** One plain sentence on what a scheduled job checks or does. */
   aboutJob: (id: string, jobId: string, about: string) => call('POST', `/api/tasks/${id}/name-job`, { jobId, about }),
   next: (id: string, index: number, note?: string) => call<{ ok: boolean; newTaskId?: string }>('POST', `/api/tasks/${id}/next`, { index, ...(note?.trim() ? { note } : {}) }),

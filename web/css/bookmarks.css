@@ -1,0 +1,16 @@
+/* Bookmarked messages (web/Bookmarks.tsx, web/Chat.tsx) */
+.msg-agent-wrap.bookmarked { border-left: 2px solid var(--accent); padding-left: 10px; }
+.msg-row.user.bookmarked .msg-user { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.bm-list { display: flex; flex-direction: column; gap: 4px; }
+.bm-row { display: flex; align-items: flex-start; gap: 4px; border-radius: var(--radius-sm); padding: 4px 6px; transition: background var(--dur-fast); }
+.bm-row:hover { background: var(--surface-hover); }
+.bm-go { flex: 1; min-width: 0; height: auto; justify-content: flex-start; align-items: flex-start; text-align: left; padding: 0; flex-direction: column; gap: 2px; font-weight: 400; }
+.bm-go:hover { background: transparent; }
+.bm-meta { display: flex; align-items: center; gap: 6px; font-size: var(--fs-2xs); color: var(--ink-faint); }
+.bm-role { font-weight: 500; color: var(--ink-muted); }
+.bm-note { font-size: var(--fs-xs); font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.bm-excerpt { font-size: var(--fs-xs); color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; white-space: normal; }
+.bm-excerpt.sub { font-size: var(--fs-2xs); color: var(--ink-faint); -webkit-line-clamp: 1; }
+.bm-acts { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--dur-fast); }
+.bm-row:hover .bm-acts, .bm-row:focus-within .bm-acts { opacity: 1; }
+.bm-edit { flex: 1; min-width: 0; }

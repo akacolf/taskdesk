@@ -13,6 +13,7 @@ import { isServerMode } from './mode.ts';
 import { isMine } from './team.ts';
 import { JobButtons, pausedTip } from './jobs.tsx';
 import { ArtifactsPanel } from './Artifacts.tsx';
+import { BookmarksPanel } from './Bookmarks.tsx';
 import { WorkPanel } from './WorkList.tsx';
 import { planOf, showPlan } from './plan.ts';
 import { StepsPanel } from './Steps.tsx';
@@ -536,6 +537,7 @@ export function Panel({ task, events, info, onConnectors, onPreview, fullContext
   return (
     <aside className="panel">
       <ArtifactsPanel task={task} events={events} onPreview={onPreview} />
+      <BookmarksPanel task={task} events={events} />
       <TaskBrief task={task} />
       <RunningCard key={`r${task.id}`} list={task.subagents ?? []} />
       {showPlan(steps) && <StepsPanel plan={steps} live={!!task.busy} />}

@@ -43,6 +43,8 @@ import { widgetVersions } from "./widget.ts";
 import { appPage, linkChoice, openLink, openLinkAs, previewLink } from "./links.ts";
 import { LinkChoicePopup } from "./LinkChoice.tsx";
 import { Lightbox, isVideo, mediaSrc } from "./Lightbox.tsx";
+import { bookmarkExcerpt, bookmarkRole, isBookmarked, nextBookmarkId } from "./bookmarks.ts";
+import { BOOKMARK_JUMP_EVENT, BOOKMARK_STEP_EVENT } from "./Bookmarks.tsx";
 import { providerCan, providerCliName, useModels } from "./Models.tsx";
 import { creditBalance, creditFallbacks, freeFallbacks } from "./defaultModel.ts";
 import { Md, ago, duration, kTok, tildify } from "./md.tsx";
@@ -1526,6 +1528,7 @@ type RowActions = {
   cancelQueued: (eventId: string) => void;
   jumpToQuote: (q: Quote) => void;
   react: (eventId: string, emoji: string, on: boolean) => void;
+  toggleBookmark: (ev: Ev<"user"> | Ev<"assistant">) => void;
   scrollToEvent: (id: string, mark?: boolean) => boolean;
   sendNow: (eventId: string) => void;
   startQuote: (ev: Ev<"user"> | Ev<"assistant">) => void;
@@ -1726,6 +1729,7 @@ export function Chat(props: {
       cancelQueued: (id) => latest.current?.cancelQueued(id),
       jumpToQuote: (q) => latest.current?.jumpToQuote(q),
       react: (id, emoji, on) => latest.current?.react(id, emoji, on),
+      toggleBookmark: (ev) => latest.current?.toggleBookmark(ev),
       scrollToEvent: (id, mark) => latest.current?.scrollToEvent(id, mark) ?? false,
       sendNow: (id) => latest.current?.sendNow(id),
       startQuote: (ev) => latest.current?.startQuote(ev),
@@ -1878,6 +1882,28 @@ export function Chat(props: {
     const src = sourceOf(quotable, q);
     if (!src || !scrollToEvent(src.id)) flashNote(tr("That message is no longer in this chat"));
   };
+  const toggleBookmark = (ev: Ev<"user"> | Ev<"assistant">) => {
+    const existing = task.bookmarks?.find((b) => b.evId === ev.id);
+    if (existing) {
+      record(tr("Removed bookmark"), () =>
+        api.setBookmark(task.id, { evId: existing.evId, excerpt: existing.excerpt, role: existing.role, ...(existing.note ? { note: existing.note } : {}) }),
+      );
+      void api.setBookmark(task.id, { evId: ev.id, remove: true }).catch((e: Error) => flashNote(e.message));
+      return;
+    }
+    const excerpt = bookmarkExcerpt(ev);
+    const role = bookmarkRole(ev.kind);
+    void api
+      .setBookmark(task.id, { evId: ev.id, excerpt, role })
+      .then(() => flashNote(tr("Bookmarked message")))
+      .catch((e: Error) => flashNote(e.message));
+  };
+  const lastBookmarkRef = useRef<string | null>(null);
+  const pendingJumpRef = useRef<string | null>(null);
+  useEffect(() => {
+    lastBookmarkRef.current = null;
+    pendingJumpRef.current = null;
+  }, [task.id]);
   // A long chat paints its end first, so the task opens at once; the rest follows right after the first frame.
   const [full, setFull] = useState(false);
   const loaded = !!events;
@@ -1890,6 +1916,45 @@ export function Chat(props: {
       clearTimeout(t);
     };
   }, [loaded, full]);
+  useEffect(() => {
+    if (!full || !pendingJumpRef.current) return;
+    const id = pendingJumpRef.current;
+    pendingJumpRef.current = null;
+    if (!scrollToEvent(id, true)) flashNote(tr("That message is no longer in this chat"));
+  }, [full]);
+  useEffect(() => {
+    const jumpTo = (evId: string) => {
+      lastBookmarkRef.current = evId;
+      if (scrollToEvent(evId, true)) return;
+      if (!full) {
+        pendingJumpRef.current = evId;
+        setFull(true);
+        return;
+      }
+      flashNote(tr("That message is no longer in this chat"));
+    };
+    const onJump = (e: Event) => {
+      const evId = (e as CustomEvent<string>).detail;
+      if (typeof evId === "string" && evId) jumpTo(evId);
+    };
+    const onStep = (e: Event) => {
+      const dir = (e as CustomEvent<1 | -1>).detail === -1 ? -1 : 1;
+      const list = task.bookmarks ?? [];
+      const hit = nextBookmarkId(list, lastBookmarkRef.current, dir, events);
+      if (!hit) {
+        flashNote(tr("No bookmarks in this task"));
+        return;
+      }
+      jumpTo(hit.evId);
+      flashNote(tr("Bookmark {i} of {n}", { i: hit.index + 1, n: hit.total }));
+    };
+    window.addEventListener(BOOKMARK_JUMP_EVENT, onJump);
+    window.addEventListener(BOOKMARK_STEP_EVENT, onStep);
+    return () => {
+      window.removeEventListener(BOOKMARK_JUMP_EVENT, onJump);
+      window.removeEventListener(BOOKMARK_STEP_EVENT, onStep);
+    };
+  }, [task.bookmarks, events, full, tr]);
   const shown = full || items.length <= FIRST_PAINT ? items : items.slice(-FIRST_PAINT);
   const lastDone = useMemo(
     () => [...(events ?? [])].reverse().find((e) => e.kind === "done")?.id,
@@ -2426,7 +2491,7 @@ export function Chat(props: {
   // box, every streamed word or the Working line's clock: redrawing a long chat each time made typing and scrolling
   // stutter. A row drawn earlier keeps its handlers, so they call the newest version of each action through `latest`.
   latest.current = {
-    editQueued, cancelQueued, jumpToQuote, react, scrollToEvent, sendNow, startQuote, fork,
+    editQueued, cancelQueued, jumpToQuote, react, toggleBookmark, scrollToEvent, sendNow, startQuote, fork,
     onCommand: props.onCommand, onRetryUnsent: props.onRetryUnsent, onArchive: props.onArchive, onOpenTask: props.onOpenTask,
   };
   const withMark = (it: Item): ReactNode =>
@@ -2466,7 +2531,7 @@ export function Chat(props: {
       // A teammate's message sits on the left: a class on the row, not `:has()` over every row (styles.css).
       const other = !!author && author !== myId();
       return (
-        <div key={ev.id} className={`msg-row user${ev.queued ? " queued" : ""}${other ? " other" : ""}`} data-ev={ev.id}>
+        <div key={ev.id} className={`msg-row user${ev.queued ? " queued" : ""}${other ? " other" : ""}${isBookmarked(task.bookmarks, ev.id) ? " bookmarked" : ""}`} data-ev={ev.id}>
         <div className="msg-line">
         {ev.queued && !ev.sendingNow && !sendingNow.has(ev.id) && live && (isMine(task) || !isMultiplayer() || ev.person === myId()) && (
           <div className="queued-tools">
@@ -2474,6 +2539,17 @@ export function Chat(props: {
               <I.pencil />
             </IconButton>
             <CopyBtn text={splitQuote(bodyOf(ev.text)).body.trim()} />
+          {!ev.local && canReact && (
+            <IconButton
+              size="sm"
+              className={`msg-act${isBookmarked(task.bookmarks, ev.id) ? " on" : ""}`}
+              onClick={() => stable.toggleBookmark(ev)}
+              tip={isBookmarked(task.bookmarks, ev.id) ? tr("Remove bookmark") : tr("Bookmark this message")}
+              label={isBookmarked(task.bookmarks, ev.id) ? tr("Remove bookmark") : tr("Bookmark this message")}
+            >
+              {isBookmarked(task.bookmarks, ev.id) ? <I.bookmarkFill /> : <I.bookmark />}
+            </IconButton>
+          )}
             <IconButton size="sm" className="msg-act" onClick={() => stable.cancelQueued(ev.id)} tip={tr("Delete: take this message back before the agent reads it")} label={tr("Delete")}>
               <I.close />
             </IconButton>
@@ -2530,6 +2606,17 @@ export function Chat(props: {
             </IconButton>
           )}
           <CopyBtn text={splitQuote(bodyOf(ev.text)).body.trim()} />
+          {!ev.local && canReact && (
+            <IconButton
+              size="sm"
+              className={`msg-act${isBookmarked(task.bookmarks, ev.id) ? " on" : ""}`}
+              onClick={() => stable.toggleBookmark(ev)}
+              tip={isBookmarked(task.bookmarks, ev.id) ? tr("Remove bookmark") : tr("Bookmark this message")}
+              label={isBookmarked(task.bookmarks, ev.id) ? tr("Remove bookmark") : tr("Bookmark this message")}
+            >
+              {isBookmarked(task.bookmarks, ev.id) ? <I.bookmarkFill /> : <I.bookmark />}
+            </IconButton>
+          )}
           {live && canRewind(task, ev) && (
             <IconButton size="sm" className="msg-act" onClick={() => setRewindAt(ev.id)} tip={tr("Rewind to before this message (⇧R)")} label={tr("Rewind")}>
               <I.rewind />
@@ -2546,7 +2633,7 @@ export function Chat(props: {
       );
     case "assistant":
       return (
-        <div key={ev.id} className="msg-agent-wrap" data-ev={ev.id}>
+        <div key={ev.id} className={`msg-agent-wrap${isBookmarked(task.bookmarks, ev.id) ? " bookmarked" : ""}`} data-ev={ev.id}>
           <AgentCites ev={ev} events={events ?? []} onJump={(id) => stable.scrollToEvent(id) || flashNote(tr("That message is no longer in this chat"))} />
           <Md text={splitCite(ev.text).body} className="msg-agent" onRun={runBlock ? stable.runBlock : undefined} />
           <ArtifactCards items={artifactsIn([], ev.text)} />
@@ -2564,6 +2651,17 @@ export function Chat(props: {
               </IconButton>
             )}
             {canReact && <ReactPicker onPick={(e) => stable.react(ev.id, e, !reactionChips(ev.reactions, isMultiplayer() ? myId() ?? undefined : undefined).some((c) => c.emoji === e && c.mine))} />}
+            {canReact && (
+              <IconButton
+                size="sm"
+                className={`msg-act${isBookmarked(task.bookmarks, ev.id) ? " on" : ""}`}
+                onClick={() => stable.toggleBookmark(ev)}
+                tip={isBookmarked(task.bookmarks, ev.id) ? tr("Remove bookmark") : tr("Bookmark this message")}
+                label={isBookmarked(task.bookmarks, ev.id) ? tr("Remove bookmark") : tr("Bookmark this message")}
+              >
+                {isBookmarked(task.bookmarks, ev.id) ? <I.bookmarkFill /> : <I.bookmark />}
+              </IconButton>
+            )}
             <SpeakBtn text={ev.text} />
             <span className="msg-time" data-tip={new Date(ev.at).toLocaleString(uiLocale())}>{ago(ev.at)}</span>
           </div>
@@ -2619,14 +2717,15 @@ export function Chat(props: {
   const rowCache = useRef<RowCache>(newRowCache());
   const picksKey = [...picks].join(" ");
   const quoteKey = [...quoteIds].join(" ");
+  const bookmarkKey = (task.bookmarks ?? []).map((b) => b.evId).join(" ");
   const rowsEl = useMemo(
     () =>
       cachedRows(rowCache.current, shown, withMark, {
-        slow: [task.id, markKey, picksKey, quoteKey, props.setupSession, canReact, replyArchiveId, dock.done?.id, tr, !!runBlock, !!props.onOpenTask],
+        slow: [task.id, markKey, picksKey, quoteKey, bookmarkKey, props.setupSession, canReact, replyArchiveId, dock.done?.id, tr, !!runBlock, !!props.onOpenTask],
         keep: (it) => it.type === "tools" || (REUSABLE.has(it.ev.kind) && !(it.ev as { queued?: boolean }).queued && !(it.ev as { local?: boolean }).local && !replies[it.ev.id] && !byMsg.has(it.ev.id)),
       }),
     // biome-ignore lint/correctness/useExhaustiveDependencies: everything the rows read except the handlers (`stable`)
-    [shown, markKey, task, lastItem, picks, props.setupSession, sendingNow, live, quotable, quoteIds, canReact, replies, events, replyArchiveId, byMsg, answers, dock.done?.id, dones, tr, minute, !!runBlock, !!props.onOpenTask],
+    [shown, markKey, task, lastItem, picks, props.setupSession, sendingNow, live, quotable, quoteIds, bookmarkKey, canReact, replies, events, replyArchiveId, byMsg, answers, dock.done?.id, dones, tr, minute, !!runBlock, !!props.onOpenTask],
   );
 
   // Later and Archive as header buttons: in the quick actions while the header has room, else as `head-compact`.

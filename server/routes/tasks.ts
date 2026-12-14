@@ -42,6 +42,7 @@ import { byAgent, type Ctx } from '../ctx.ts';
 import { actorPerson, can, ctxPerson, deniedMessage, dropMcpToken, insideHome, isAdmin, personHome, trackTerminal, type Action } from '../authz.ts';
 import { getPerson, isMultiplayer, type Person } from '../people.ts';
 import { eventsToMarkdown, exportDisposition } from '../../web/exportmd.ts';
+import { applyBookmark, bookmarkExcerpt, bookmarkRole, sortBookmarks } from '../../web/bookmarks.ts';
 import type { ChatEvent as WebChatEvent } from '../../web/api.ts';
 import { purgeBox, purgeTaskTmp, runAs, stopRunAs, tmpKeyForTask, unitForTask, wrapperHasTaskTmp } from '../runas.ts';
 import { boxFor, incognitoAvailable, incognitoEngineProblem, INCOGNITO_ONLY_HERE } from '../incognito.ts';
@@ -268,7 +269,7 @@ function actionOf(method: string, action: string | undefined, body: Record<strin
   if (action === 'voice-cancel' && method === 'POST') return 'reply';
   // The folder's files and changes (side pane): they live in the owner's home, so the owner's alone, like the terminal.
   if (action === 'files' || action === 'changes' || action === 'file') return 'terminal';
-  if (method === 'GET') return action === 'events' || action === 'export.md' || action === 'info' || action === 'bot' || action === 'work' ? 'read' : action === 'linear' ? 'linear' : null;
+  if (method === 'GET') return action === 'events' || action === 'export.md' || action === 'info' || action === 'bot' || action === 'work' || action === 'bookmarks' ? 'read' : action === 'linear' ? 'linear' : null;
   switch (action) {
     case 'card-command':
       return 'command';
@@ -333,6 +334,7 @@ function actionOf(method: string, action: string | undefined, body: Record<strin
     case 'bot': // a Bot's settings: like its schedule
       return 'schedule';
     case 'work': // a Bot's work list: whoever may write in its thread (owner, team, its own agent)
+    case 'bookmarks': // bookmarked messages of a task: whoever may write in its thread
       return 'reply';
     case 'take-bot': // the person a Bot is offered to takes it over (or says no): checked in the handler
       return 'reply';
@@ -1044,6 +1046,7 @@ export function register(router: Router) {
       if (method === 'GET' && action === 'bot') return json(res, 200, { bot: task.bot ?? null });
       // A Bot's work list (worklist.ts): its one-off items in the order they show, and its routines.
       if (method === 'GET' && action === 'work') return json(res, 200, { work: sortWork(task.work ?? []), routines: (task.workflow?.jobs ?? []).map((j) => ({ id: j.id, title: j.title ?? null, about: j.about ?? null, cron: j.cron, nextRunAt: j.paused ? null : j.nextRunAt, lastRunAt: j.lastRunAt ?? null, last: j.last ?? null, paused: !!j.paused })) });
+      if (method === 'GET' && action === 'bookmarks') return json(res, 200, { bookmarks: sortBookmarks(task.bookmarks ?? [], getEvents(task.id)) });
       if (method === 'POST') {
         // A voice message whose transcription failed: transcribe the saved recording again (runner.ts). The person, or
         // this task's own agent; never another task's agent.
@@ -1564,6 +1567,22 @@ export function register(router: Router) {
           if ('error' in r) return json(res, 400, { error: r.error });
           updateTask(task.id, { work: r.list });
           return json(res, 200, { ok: true, item: r.item, ...(r.removed ? { removed: true } : {}) });
+        }
+        if (action === 'bookmarks') {
+          // Add, update note on, or remove a bookmarked message of this task (web/bookmarks.ts).
+          const payload: Record<string, unknown> = { ...body };
+          if (payload.remove !== true && typeof payload.evId === 'string' && (!payload.excerpt || !payload.role)) {
+            const ev = getEvents(task.id).find((e) => e.id === payload.evId);
+            if (ev) {
+              if (!payload.excerpt) payload.excerpt = bookmarkExcerpt(ev as Parameters<typeof bookmarkExcerpt>[0]);
+              if (!payload.role) payload.role = bookmarkRole(ev.kind);
+            }
+          }
+          const who = ctx.person ? (getPerson(ctx.person)?.name ?? ctx.person) : undefined;
+          const r = applyBookmark(task.bookmarks ?? [], payload, Date.now(), who);
+          if ('error' in r) return json(res, 400, { error: r.error });
+          updateTask(task.id, { bookmarks: r.list });
+          return json(res, 200, { ok: true, bookmark: r.bookmark, bookmarks: r.list, ...(r.removed ? { removed: true } : {}) });
         }
         if (action === 'pause-job') {
           // The person pauses one job by hand (a Bot's routine): it does not run until resumed (resume-job).

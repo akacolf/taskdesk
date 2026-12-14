@@ -311,6 +311,22 @@ export const DE_CORE: Record<string, string> = {
   'To-dos: everything': 'To-dos: alle',
   'To-dos: what agents do': 'To-dos: was Agenten erledigen',
   'From a task’s done card. Ticking it here ticks it there too.': 'Aus der Fertig-Karte einer Aufgabe. Hier abhaken hakt es auch dort ab.',
+  'Bookmarks': 'Lesezeichen',
+  'Bookmark this message': 'Nachricht merken',
+  'Bookmarked message': 'Nachricht gemerkt',
+  'Remove bookmark': 'Lesezeichen entfernen',
+  'Removed bookmark': 'Lesezeichen entfernt',
+  'Updated bookmark note': 'Lesezeichen-Notiz aktualisiert',
+  'Add a short note…': 'Kurze Notiz hinzufügen …',
+  'Edit note': 'Notiz bearbeiten',
+  'Add or edit note': 'Notiz hinzufügen oder bearbeiten',
+  'Jump to this message (⌥[ / ⌥])': 'Zu dieser Nachricht springen (⌥[ / ⌥])',
+  'Previous bookmarked message': 'Vorheriges Lesezeichen',
+  'Next bookmarked message': 'Nächstes Lesezeichen',
+  'Jump to the next bookmarked message in this chat': 'Zum nächsten Lesezeichen in diesem Chat springen',
+  'Jump to the previous bookmarked message in this chat': 'Zum vorherigen Lesezeichen in diesem Chat springen',
+  'No bookmarks in this task': 'Keine Lesezeichen in dieser Aufgabe',
+  'Bookmark {i} of {n}': 'Lesezeichen {i} von {n}',
 };
 
 // One dictionary: the core plus every area. The same key in two places must have the same German (web/i18n.test.ts).

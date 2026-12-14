@@ -16,6 +16,7 @@ import { openApproval, type Approval } from './approval.ts';
 import type { CardWatch } from './cardwatch.ts';
 import type { Bot } from './bots.ts';
 import type { JobLast, WorkItem } from './worklist.ts';
+import type { Bookmark } from '../web/bookmarks.ts';
 import { EDIT_TOOLS, gitOf } from './gitplace.ts';
 import { addPrs, prsIn } from '../web/prs.ts';
 import { doneTodosOf, isPlanTool, nowOf, openTodosOf, planOf, type PlanItem } from './now.ts';
@@ -174,6 +175,8 @@ export type Task = {
   bot?: Bot | null;
   /** A Bot's work list (worklist.ts): its one-off items with Backlog / In progress / Done. */
   work?: WorkItem[];
+  /** Bookmarked messages in this chat (web/bookmarks.ts). */
+  bookmarks?: Bookmark[];
   /** A fresh scheduled run in progress (its own session), see FreshRun. */
   freshRun?: FreshRun | null;
   /** Fresh runs that ended with a card still open, one per run (#1812: two overlapping fresh runs can each leave

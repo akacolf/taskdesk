@@ -17,6 +17,7 @@ import {
   type GitInfo,
   type Task,
 } from "./api.ts";
+import { BOOKMARK_STEP_EVENT } from "./Bookmarks.tsx";
 import { Chat, EXPLAIN, PICK_SEND, PICK_TOGGLE, type CardRef } from "./Chat.tsx";
 import { DROP_QUOTE, QUOTE_MSG, QUOTE_SELECTION } from "./quote.ts";
 import { chatLoadError, openChatToLoad, reloadOnReconnect } from "./chatload.ts";
@@ -4326,6 +4327,24 @@ export function App() {
         when: !!task,
         run: () => task && void exportMarkdown(task),
       },
+      {
+        id: "bookmark-next",
+        label: tr("Next bookmarked message"),
+        group: "This task",
+        keys: "⌥ ]",
+        hint: tr("Jump to the next bookmarked message in this chat"),
+        when: !!task && (task.bookmarks?.length ?? 0) > 0,
+        run: () => window.dispatchEvent(new CustomEvent(BOOKMARK_STEP_EVENT, { detail: 1 })),
+      },
+      {
+        id: "bookmark-prev",
+        label: tr("Previous bookmarked message"),
+        group: "This task",
+        keys: "⌥ [",
+        hint: tr("Jump to the previous bookmarked message in this chat"),
+        when: !!task && (task.bookmarks?.length ?? 0) > 0,
+        run: () => window.dispatchEvent(new CustomEvent(BOOKMARK_STEP_EVENT, { detail: -1 })),
+      },
       // The Mac app showing a server: private sessions run only on this Mac, never on or through the server.
       ...(inMacApp && server
         ? [
@@ -5556,6 +5575,24 @@ export function App() {
         // An inbox conversation opened as a task (task list, Next task): Esc goes back to the Inbox, like its Inbox button
         // says. InboxThreadPane leaves Esc to this chain then, so the reply box, a quote and dialogs close first.
         else if (taskThread && !inboxThread && !document.querySelector(".scrim")) go({ page: "inbox" }, true);
+        return;
+      }
+      // ⌥[ / ⌥]: jump between bookmarked messages in the open task.
+      if (
+        e.altKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        (e.code === "BracketLeft" || e.code === "BracketRight" || e.key === "[" || e.key === "]") &&
+        task &&
+        !creating &&
+        !e.defaultPrevented &&
+        !isTyping() &&
+        !document.querySelector(".scrim")
+      ) {
+        e.preventDefault();
+        const dir = e.code === "BracketLeft" || e.key === "[" ? -1 : 1;
+        window.dispatchEvent(new CustomEvent(BOOKMARK_STEP_EVENT, { detail: dir }));
         return;
       }
       // Z undoes in Settings too (a switch, a pick there), as long as no dialog is open over it.
