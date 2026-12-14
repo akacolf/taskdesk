@@ -51,13 +51,16 @@ export function toDisk<T extends WithCommands>(tasks: T[]): { tasks: T[]; comman
   return { tasks: out, commands };
 }
 
-/** Tasks as read from disk: each `commandsRef` back to its (shared) list; a list kept inline (an older file) is shared too. */
-export function fromDisk<T extends WithCommands>(tasks: T[], commands: Record<string, unknown[]>): T[] {
+/** Tasks as read from disk: each `commandsRef` back to its (shared) list; a list kept inline (an older file) is shared too.
+ *  When `commands` is null (task-commands.json was missing or unreadable), keep `commandsRef` so a later save does not drop it. */
+export function fromDisk<T extends WithCommands>(tasks: T[], commands: Record<string, unknown[]> | null): T[] {
   for (const t of tasks) {
     if (t.commandsRef) {
-      const list = commands[t.commandsRef];
-      if (Array.isArray(list)) t.commands = intern(list);
-      delete t.commandsRef;
+      if (commands) {
+        const list = commands[t.commandsRef];
+        if (Array.isArray(list)) t.commands = intern(list);
+        delete t.commandsRef;
+      }
     } else if (Array.isArray(t.commands) && t.commands.length) t.commands = intern(t.commands);
   }
   return tasks;

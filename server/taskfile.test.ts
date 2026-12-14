@@ -115,3 +115,17 @@ test('TaskFileCache: a change made past changed() is written within sweepWrites 
   const b = cache.build(tasks);
   assert.equal(b.stringified, 5);
 });
+
+test('fromDisk with null commands keeps commandsRef across saves until commands return', () => {
+  const disk = toDisk([{ id: 'a', commands: list() }]);
+  const ref = (disk.tasks[0] as { commandsRef?: string }).commandsRef;
+  assert.ok(ref);
+  const loaded = fromDisk(JSON.parse(JSON.stringify(disk.tasks)), null);
+  assert.equal(loaded[0].commands, undefined);
+  assert.equal((loaded[0] as { commandsRef?: string }).commandsRef, ref);
+  const resaved = toDisk(loaded);
+  assert.equal((resaved.tasks[0] as { commandsRef?: string }).commandsRef, ref);
+  const restored = fromDisk(JSON.parse(JSON.stringify(resaved.tasks)), disk.commands);
+  assert.deepEqual(restored[0].commands, list());
+  assert.equal('commandsRef' in restored[0], false);
+});

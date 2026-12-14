@@ -392,15 +392,15 @@ function load(): Task[] {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(TASKS_FILE, e);
     return [];
   }
-  let commands: Record<string, unknown[]> = {};
+  let commands: Record<string, unknown[]> | null = null;
   try {
-    commands = JSON.parse(fs.readFileSync(COMMANDS_FILE, 'utf8')) as Record<string, unknown[]>;
-    if (!commands || typeof commands !== 'object' || Array.isArray(commands)) throw new Error('not an object');
+    const raw = JSON.parse(fs.readFileSync(COMMANDS_FILE, 'utf8')) as Record<string, unknown[]>;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('not an object');
+    commands = raw;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(COMMANDS_FILE, e);
-    commands = {};
   }
-  commandsKey = listsKey(commands);
+  commandsKey = commands ? listsKey(commands) : '';
   const out = fromDisk(list as (Task & { commandsRef?: string })[], commands);
   // freshCards was a single FreshRun before #1812; a tasks.json from before that still has one as an object. Read
   // as a one-item list so its card still resolves instead of silently never matching again.

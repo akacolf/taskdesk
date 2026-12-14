@@ -124,3 +124,46 @@ test('random changes: the file always equals a full write', () => {
   }
   check('end');
 });
+
+test('a corrupt or missing task-commands.json keeps commandsRef in tasks.json across saves', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const sub = fs.mkdtempSync(path.join(os.tmpdir(), 'td-cmds-recover-'));
+  const subData = path.join(sub, 'data');
+  fs.mkdirSync(path.join(subData, 'events'), { recursive: true });
+  const env = { ...process.env, TASKDESK_DATA: subData, HOME: sub, TASKDESK_MOBILE: '0', TASKDESK_SAVE_MS: '60000' };
+  const run = (code: string) =>
+    execFileSync(process.execPath, ['--import', './server/testenv.ts', '--input-type=module', '-e', code], {
+      cwd: path.resolve(import.meta.dirname, '..'),
+      env,
+      encoding: 'utf8',
+    });
+  try {
+    run(`
+      import { createTask, updateTask, flushTasks } from './server/store.ts';
+      const t = createTask({ prompt: 'p', cwd: ${JSON.stringify(sub)}, model: 'm' });
+      updateTask(t.id, { commands: [{ name: 'review', description: 'Review a PR' }] });
+      flushTasks();
+    `);
+    const savedCommands = fs.readFileSync(path.join(subData, 'task-commands.json'), 'utf8');
+    fs.writeFileSync(path.join(subData, 'task-commands.json'), '{not-json');
+    run(`
+      import { listTasks, updateTask, flushTasks } from './server/store.ts';
+      const t = listTasks()[0];
+      updateTask(t.id, { title: 'renamed' });
+      flushTasks();
+    `);
+    assert.ok(fs.readdirSync(subData).some((f) => f.startsWith('task-commands.json.broken-')), 'broken file set aside');
+    const tasksDisk = JSON.parse(fs.readFileSync(path.join(subData, 'tasks.json'), 'utf8')) as { commandsRef?: string; title?: string }[];
+    assert.equal(tasksDisk[0].title, 'renamed');
+    assert.ok(tasksDisk[0].commandsRef, 'commandsRef preserved in tasks.json');
+
+    fs.writeFileSync(path.join(subData, 'task-commands.json'), savedCommands);
+    const out = run(`
+      import { listTasks } from './server/store.ts';
+      process.stdout.write(JSON.stringify(listTasks()[0].commands));
+    `);
+    assert.deepEqual(JSON.parse(out), [{ name: 'review', description: 'Review a PR' }]);
+  } finally {
+    fs.rmSync(sub, { recursive: true, force: true });
+  }
+});
