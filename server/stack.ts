@@ -175,8 +175,10 @@ export function applyChange(stack: Stack, ch: Change, now = Date.now()): ChangeR
     }
     Object.assign(c, next, { state, ...(decision ? { decision } : {}), ...(asked ? { changed: { at: now, ...(u.why ? { why: clean(u.why, 300) } : {}) } } : {}) });
     if (!decision) delete c.decision;
-    if (!next.media) delete c.media;
-    if (!next.captions) delete c.captions;
+    for (const k of ['context', 'explain', 'risks', 'media', 'captions', 'after', 'items'] as const) {
+      const v = next[k];
+      if (!v || (Array.isArray(v) && !v.length)) delete c[k];
+    }
     if (c.note && waiting(c) && c.state === 'open') delete c.note;
   }
   for (const w of ch.withdraw ?? []) {

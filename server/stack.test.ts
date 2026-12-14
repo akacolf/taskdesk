@@ -124,3 +124,39 @@ test('unfinished: waiting, running and unsent picks keep the task from done', ()
   assert.equal(unfinished(s).length, 0);
   assert.equal(unfinished({ ...made(['x']), closed: 'Archived' }).length, 0);
 });
+
+test('update with empty optional fields clears the old values', () => {
+  let s = applyChange(empty, {
+    add: [
+      card('a'),
+      card('b', {
+        after: ['a'],
+        risks: ['Breaks CI'],
+        explain: 'Detailed explanation',
+        context: 'Extra context',
+        items: [{ label: 'item 1' }, { label: 'item 2' }],
+        media: ['shot.png'],
+        captions: ['before'],
+      }),
+    ],
+  }).stack!;
+  assert.deepEqual(s.cards[1].after, ['a']);
+  assert.deepEqual(s.cards[1].risks, ['Breaks CI']);
+  assert.equal(s.cards[1].explain, 'Detailed explanation');
+  assert.equal(s.cards[1].context, 'Extra context');
+  assert.equal(s.cards[1].items?.length, 2);
+  assert.deepEqual(s.cards[1].media, ['shot.png']);
+  assert.deepEqual(s.cards[1].captions, ['before']);
+
+  s = applyChange(s, {
+    update: [{ id: 'b', after: [], risks: [], items: [], explain: '', context: '', media: [], captions: [] }],
+  }).stack!;
+  assert.equal(s.cards[1].after, undefined);
+  assert.equal(s.cards[1].risks, undefined);
+  assert.equal(s.cards[1].items, undefined);
+  assert.equal(s.cards[1].explain, undefined);
+  assert.equal(s.cards[1].context, undefined);
+  assert.equal(s.cards[1].media, undefined);
+  assert.equal(s.cards[1].captions, undefined);
+  assert.equal(s.cards[1].rev, 2);
+});
