@@ -12,6 +12,7 @@ import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { setAside } from './setaside.ts';
 
 /** Lines in a text; a final newline ends the last line and starts none ("a\nb\n" is 2, as git and `wc -l` count). */
 export const lineCount = (t: unknown) => (typeof t === 'string' && t ? t.replace(/\n$/, '').split('\n').length : 0);
@@ -99,8 +100,11 @@ export function loadSession(file: string, id: string): Session {
   try {
     const s = JSON.parse(fs.readFileSync(file, 'utf8')) as Session;
     if (s && Array.isArray(s.messages)) return { id: s.id || id, messages: repair(s.messages), updatedAt: s.updatedAt ?? 0 };
-  } catch {
-    /* a new session */
+    throw new Error('not a session');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+      try { setAside(file, e); } catch {}
+    }
   }
   return { id, messages: [], updatedAt: 0 };
 }

@@ -488,3 +488,25 @@ test('Glob: an absolute pattern lists the files where they are, not under the fo
   assert.equal((await runBuiltin('Glob', { pattern: path.join(base, 'src', '*.ts') }, { cwd: base })).text, want);
   assert.equal((await runBuiltin('Glob', { pattern: path.join(base, 'src', '*.ts'), path: os.tmpdir() }, { cwd: base })).text, want);
 });
+
+test('loadSession sets aside unreadable or invalid session files before saveSession can overwrite them', async () => {
+  const { loadSession, saveSession } = await import('./agentloop.ts');
+  const sub = fs.mkdtempSync(path.join(dir, 'sess-broken-'));
+  const file = path.join(sub, 'session.json');
+
+  // Missing file starts empty with no .broken backup.
+  assert.deepEqual(loadSession(file, 's0'), { id: 's0', messages: [], updatedAt: 0 });
+  assert.deepEqual(fs.readdirSync(sub), []);
+
+  // Truncated JSON is moved to session.json.broken-* and preserved across saveSession.
+  const broken = '{"id":"s1","messages":[{"role":"user","content":"important"}';
+  fs.writeFileSync(file, broken);
+  const loaded = loadSession(file, 's1');
+  assert.deepEqual(loaded, { id: 's1', messages: [], updatedAt: 0 });
+
+  saveSession(file, { id: 's1', messages: [{ role: 'user', content: 'next' }], updatedAt: 0 });
+  const backups = fs.readdirSync(sub).filter((f) => f.startsWith('session.json.broken-'));
+  assert.equal(backups.length, 1);
+  assert.equal(fs.readFileSync(path.join(sub, backups[0]), 'utf8'), broken);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).messages[0].content, 'next');
+});
