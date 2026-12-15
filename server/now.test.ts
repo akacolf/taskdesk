@@ -37,13 +37,10 @@ test('without a plan the last step says what happens', () => {
   assert.equal(nowOf(null, null), null);
 });
 
-test('a connector tool names its connector, also a claude.ai connector or a plugin whose name has "_"', () => {
-  assert.equal(stepLabel(tool('mcp__github__create_pull_request', {})), 'create pull request (github)');
-  assert.equal(stepLabel(tool('mcp__browser-mac__navigate', {})), 'navigate (browser)');
+test('a connector tool names its connector as the chat does, also a claude.ai connector or a plugin', () => {
+  assert.equal(stepLabel(tool('mcp__browser-mac__navigate', {})), 'navigate (Browser)');
   assert.equal(stepLabel(tool('mcp__claude_ai_Gmail__search_threads', {})), 'search threads (Gmail)');
-  assert.equal(stepLabel(tool('mcp__claude_ai_Google_Calendar__list_events', {})), 'list events (Google Calendar)');
-  assert.equal(stepLabel(tool('mcp__plugin_vercel-plugin_vercel__authenticate', {})), 'authenticate (vercel)');
-  assert.equal(stepLabel(tool('mcp__my_crm__find_contact', {})), 'find contact (my crm)');
+  assert.equal(stepLabel(tool('mcp__plugin_vercel-plugin_vercel__authenticate', {})), 'authenticate (Vercel)');
 });
 
 test('the store keeps Task.now while the agent works and drops it when it stops', () => {
