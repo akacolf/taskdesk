@@ -200,7 +200,7 @@ struct SecretsView: View {
                     }
                 }
             } else if error == nil {
-                ProgressView()
+                Section { SkeletonRows(count: 3) }
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
         }
@@ -343,7 +343,7 @@ private struct SecretDetailView: View {
                 let c = SecretWords.check(r)
                 LabeledContent(tr("Check")) { Text(c.text).foregroundStyle(c.bad ? Color.red : c.ok ? Palette.live : .secondary).multilineTextAlignment(.trailing) }
                 if r.checkable && r.missing != true {
-                    Button(busy == "check" ? tr("Checking…") : tr("Check")) { Task { await check() } }.disabled(busy != nil)
+                    Button(busy == "check" ? tr("Checking…") : tr("Check")) { Task { await check() } }.disabled(busy != nil).shimmer(busy == "check")
                 }
                 if r.missing != true {
                     LabeledContent(tr("Last use")) {

@@ -50,6 +50,9 @@ struct TaskListView: View {
     /// Where the person was is opened again once per launch (LastOpen), not each time this view comes back.
     private static var reopenTried = false
     @State private var section: Section4 = .input
+    /// Back from a tile page (Later, Scheduled, Archived) to Chats: Chats comes back scrolled to the tiles at its end,
+    /// where the person left it, instead of at its top (the tile pages share Chats' list, so its place is lost).
+    @State private var backToTiles = false
     @State private var showNew = false
     /// New task in a project (a project's header menu or its page): New task opens preset to it.
     @State private var newProject: ProjectsInfo.Project?
@@ -432,6 +435,11 @@ struct TaskListView: View {
                     .onChange(of: store.fetched, initial: true) { _, got in
                         guard got, UserDefaults.standard.bool(forKey: "demoScrollTiles") else { return }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { proxy.scrollTo(Self.tilesId, anchor: .bottom) }
+                    }
+                    .onChange(of: section) { _, s in
+                        guard s == .input, backToTiles else { return }
+                        backToTiles = false
+                        DispatchQueue.main.async { proxy.scrollTo(Self.tilesId, anchor: .bottom) }
                     }
             })
                 // The list's status (old copy, offline, an error, a slow update) stays out of the rows, so they never move.
@@ -836,7 +844,7 @@ struct TaskListView: View {
     /// The end of the Archive while more pages wait: it loads the next one when it scrolls into view.
     @ViewBuilder private var archiveMore: some View {
         if section == .archived && store.archiveMore {
-            HStack { Spacer(); ProgressView(); Spacer() }
+            VStack(alignment: .leading, spacing: 10) { SkeletonRows(count: 2) }
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 .onAppear { Task { await store.loadArchive() } }
         }
@@ -1113,6 +1121,7 @@ struct TaskListView: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
                             Haptics.selection()
+                            backToTiles = true
                             withAnimation(.snappy) { section = .input }
                         } label: { Label(tr("Chats"), systemImage: "chevron.backward") }
                     }

@@ -71,6 +71,7 @@
         { "label": "Languages" },
         { "label": "Live text", "on": ["ios", "android"], "why": "the phone's own quick preview while you speak" }
       ] },
+      { "title": "Shortcuts", "on": ["web"], "why": "keys on a keyboard: the desktop app and the browser", "rows": [{ "label": "Hold to talk" }, { "label": "Hands-free" }, { "label": "Voice message in a task" }] },
       { "title": "Microphone", "on": ["web"], "why": "the phone picks the connected headset or its own microphone by itself", "rows": [] },
       { "title": "Your dictionary", "rows": [] },
       { "title": "Your snippets", "rows": [] },

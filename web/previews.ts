@@ -116,3 +116,14 @@ export function previewDetail(url: string): string {
     return url;
   }
 }
+
+/** The widget page (the agent's `widget` tool) that should open beside the chat now: the task's newest page when it
+ *  is a widget this device has not shown yet (`seen`: the time of the newest one it opened for this task; `since`:
+ *  when this device started the rule, so widgets from before it stay in the chat). Null for anything else: a file
+ *  or a web page the agent opened is not shown again here (that is open_artifact's own message). Like the phone apps'
+ *  "unseen" page (ios/Taskdesk/Previews.swift `unseen`), so a widget opens wherever the person comes to its task. */
+export function widgetToOpen<P extends { url: string; at: number }>(previews: P[] | undefined, seen: number | undefined, since: number): P | null {
+  const p = previews?.[0];
+  if (!p || previewThumb(p.url) !== 'page') return null;
+  return p.at > Math.max(seen ?? 0, since) ? p : null;
+}

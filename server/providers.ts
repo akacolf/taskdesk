@@ -845,7 +845,15 @@ export async function tierModelsFor(p: Provider, person: string | null | undefin
       if (shared) cat = await agyCatalog(p, shared.source);
     }
     list = cat.models.map((m) => (m.id === cat.current ? { ...m, isDefault: true } : m));
-  } else list = p.models.filter(Boolean).map((id) => ({ id }));
+  } else if (p.kind === 'openrouter' && !p.models.some(Boolean)) {
+    // OpenRouter without a list of its own: the best and the cheap open coding model of the week (openmodels.ts).
+    return { strong: openModel('best'), fast: openModel('cheap') };
+  } else {
+    list = p.models.filter(Boolean).map((id) => ({ id }));
+    // An endpoint without a saved list (Ollama, LM Studio, a custom one): the models it serves, so Automatic and the
+    // orchestrator get a fast tier there too.
+    if (!list.length) list = await providerModels(p, person).then((ms) => ms.map((m) => ({ id: m.id })), () => []);
+  }
   const tiers = tierModels(p.kind, list);
   if (list.length) tierCache.set(key, { at: Date.now(), tiers });
   return tiers;

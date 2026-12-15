@@ -1418,8 +1418,8 @@ export type UsagePlanList = { list: { id: string; name: string; monthly: number 
 export type UsageProvider = { kind: string; label: string; paidAs: 'subscription' | 'perUse' | 'mixed' | 'local'; cost: number; perUse: number; subscriptions: number; share: number; calls: number; value: number };
 
 export type UsageBreakdown = {
-  perDay: { day: string; cost: number; byProvider: Record<string, number> }[];
-  perPerson: { id: string; label: string; cost: number; share: number }[];
+  perDay: { day: string; cost: number; byProvider: Record<string, number>; /** the same work per person (servers before 2026-12-14 send none) */ byPerson?: Record<string, number>; /** each person's tokens that day */ tokensByPerson?: Record<string, number> }[];
+  perPerson: { id: string; label: string; cost: number; share: number; /** all their tokens in the period */ tokens?: number }[];
   perTask: { id: string; label: string; person?: string; cost: number; share: number }[];
   work: number;
 };
@@ -1444,6 +1444,7 @@ export type UsageSummary = UsageBreakdown & {
   providers: UsageProvider[];
   actual?: UsageBreakdown;
   plansPending?: boolean;
+  /** ACP agents (Kiro, Cursor, …) tasks ran on in the period: they report no usage, so they are not counted. */
   otherAgents: string[];
 };
 export type UsageCap = { fiveHour?: number | null; sevenDay?: number | null };

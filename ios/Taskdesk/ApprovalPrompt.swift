@@ -421,12 +421,13 @@ struct ApprovalPrompt: View {
                     if canRetry(a) {
                         Button { Task { busy = true; await center.tryAgain(); busy = false } } label: {
                             HStack {
-                                if busy { ProgressView().tint(Palette.onInk) } else { Image(systemName: "arrow.clockwise") }
+                                Image(systemName: "arrow.clockwise")
                                 Text(tr("Try again"))
                             }
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 52)
                             .foregroundStyle(Palette.onInk)
                             .background(Palette.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .shimmer(busy)
                         }
                         .disabled(busy)
                     }
@@ -500,12 +501,13 @@ struct ApprovalPrompt: View {
             VStack(spacing: 10) {
                 Button { Task { await approve(a) } } label: {
                     HStack {
-                        if busy { ProgressView().tint(Palette.onInk) } else { Image(systemName: Biometry.name == "Touch ID" ? "touchid" : "faceid") }
+                        Image(systemName: Biometry.name == "Touch ID" ? "touchid" : "faceid")
                         Text(approveLabel(a))
                     }
                     .font(.headline).frame(maxWidth: .infinity, minHeight: 52)
                     .foregroundStyle(Palette.onInk)
                     .background(Palette.ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shimmer(busy)
                 }
                 .disabled(busy || f.cannot != nil || (a.isSMS && SMSCode.clean(code).count < 3))
                 .opacity(busy || f.cannot != nil || (a.isSMS && SMSCode.clean(code).count < 3) ? 0.5 : 1)

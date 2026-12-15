@@ -20,7 +20,7 @@ const ALLOWED_SHARED: { keys: string; ids: string[]; why: string }[] = [
   { keys: 'O', ids: ['taskdesk.mine', 'todos.ordering'], why: PAGE },
   { keys: 'R', ids: ['reply.open', 'inbox.reply', 'connectors.reload', 'scheduled.run', 'todos.reverse', 'settings.wizard-check', 'settings.vault-rename', 'settings.key-replace', 'new.focus'], why: `${PAGE}; App's R goes into New task's text field while New task is open, else opens the reply box` },
   { keys: 'F', ids: ['task.files', 'inbox.forward', 'connectors.folders', 'todos.who', 'settings.key-filter'], why: PAGE },
-  { keys: 'S', ids: ['task.start-now', 'inbox.star', 'scheduled.edit', 'project.settings', 'todos.status'], why: PAGE },
+  { keys: 'S', ids: ['task.start-now', 'inbox.star', 'scheduled.edit', 'project.settings', 'todos.status', 'cards.stack-done'], why: `${PAGE}; a decision stack on screen takes S first (capture)` },
   { keys: 'L', ids: ['task.links', 'inbox.labels', 'connectors.level'], why: PAGE },
   { keys: 'A', ids: ['reply.quote', 'inbox.ask', 'todos.agent', 'taskdesk.computer-auto', 'settings.provider-add'], why: PAGE },
   { keys: 'E', ids: ['task.archive', 'inbox.archive'], why: PAGE },

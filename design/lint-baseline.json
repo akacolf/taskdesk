@@ -136,9 +136,6 @@
   "web/Todos.tsx": {
     "button-raw": 4
   },
-  "web/Voice.tsx": {
-    "spinner": 1
-  },
   "web/VoiceSettings.tsx": {
     "control-raw": 1
   },

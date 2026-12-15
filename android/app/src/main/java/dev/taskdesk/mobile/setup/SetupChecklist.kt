@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +41,7 @@ import dev.taskdesk.mobile.ui.qrBitmap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import dev.taskdesk.mobile.ui.ShimmerMark
 
 /** The setup checklist's pure parts (GET /api/setup-items, server/setupitems.ts), tested in PhoneSetupTest. */
 object Checklist {
@@ -108,7 +108,7 @@ private fun Item(api: Api, item: JsonObject, busy: Boolean, act: (String, String
             Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
                 when (state) {
                     "done" -> Text("✓", color = p.live, fontWeight = FontWeight.Bold) // i18n-ignore: a tick
-                    "running" -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    "running" -> ShimmerMark(size = 16.dp)
                     "todo" -> Text("○", color = p.inkMuted) // i18n-ignore: a circle
                     else -> Text("–", color = p.inkFaint) // i18n-ignore: a dash
                 }
@@ -122,7 +122,7 @@ private fun Item(api: Api, item: JsonObject, busy: Boolean, act: (String, String
                 OutlinedButton(onClick = { act(id, "done") }, enabled = !busy) { Text(tr("I did it")) }
                 TextButton(onClick = { act(id, "skip") }, enabled = !busy) { Text(tr("Later")) }
                 TextButton(onClick = { act(id, "decline") }, enabled = !busy) { Text(tr("No")) }
-                if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                if (busy) ShimmerMark(size = 16.dp)
             }
         } else if (state == "skipped" || state == "declined") {
             TextButton(onClick = { act(id, "unskip") }, enabled = !busy) { Text(tr("Back to the list")) }

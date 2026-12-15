@@ -29,7 +29,9 @@ export function cronText(cron: string, brief = false) {
   const monthDay = (m: number, d: number) => new Intl.DateTimeFormat(uiLocale(), { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, m - 1, d)));
   const wd = dow === '*' ? null : list(dow);
   if (dow !== '*' && !wd) return cron;
-  const days = wd ? [...new Set(wd.map((d) => d % 7))].sort((x, y) => x - y) : null;
+  const seven = wd ? [...new Set(wd.map((d) => d % 7))].sort((x, y) => x - y) : null;
+  // All seven days ("0-6", "1-7", "0-7", as server/cronzone.ts reads 7 as Sunday) is every day.
+  const days = seven && seven.length < 7 ? seven : null;
   const key = days?.join(',');
   // Which days, as a lead ("Every weekday") and as a tail (", weekdays").
   const lead = !days ? t('Every day') : key === '1,2,3,4,5' ? t('Every weekday') : key === '0,6' ? t('Every weekend day') : days.length === 1 ? t('Every {day}', { day: dayName(days[0], 'long') }) : and(days.map((d) => dayName(d, 'short')));
@@ -48,7 +50,8 @@ export function cronText(cron: string, brief = false) {
     const every = step(mon, 12);
     if (every && !dom.includes(',')) return t('Every {n} months on the {day} at {times}', { n: every, day: ordinal(dd[0]), times: at });
     const mm = list(mon);
-    if (mm?.length === 1 && !mon.includes('-')) return t('Every year on {date} at {times}', { date: monthDay(mm[0], dd[0]), times: at });
+    // A day the month never has (31 April, 30 February) never runs: no date that Date would roll over into the next month.
+    if (mm?.length === 1 && !mon.includes('-') && mm[0] >= 1 && mm[0] <= 12 && dd[0] >= 1 && dd[0] <= new Date(Date.UTC(2024, mm[0], 0)).getUTCDate()) return t('Every year on {date} at {times}', { date: monthDay(mm[0], dd[0]), times: at });
     return cron;
   }
   if (h === '*') {

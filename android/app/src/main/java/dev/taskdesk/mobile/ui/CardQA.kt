@@ -1,10 +1,5 @@
 package dev.taskdesk.mobile.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
@@ -67,22 +61,11 @@ fun QuestionThread(qa: List<CardQuestion>?, option: Int?, modifier: Modifier = M
                     Markdown(a, card = true)
                     q.media?.takeIf { it.isNotEmpty() }?.let { MediaList(it) }
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PulsingDot()
-                        Text(tr("The agent answers…"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-                    }
+                    ShimmerText(tr("The agent answers…"), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
     }
-}
-
-@Composable
-private fun PulsingDot() {
-    val p = LocalPalette.current
-    val t = rememberInfiniteTransition(label = "card-qa-dot")
-    val a by t.animateFloat(0.25f, 1f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "card-qa-dot-alpha")
-    Box(Modifier.size(7.dp).alpha(a).background(p.inkMuted, CircleShape))
 }
 
 /** The field to ask a question on an option or a card. `emptyOk`: an empty Send asks for the default explanation. */

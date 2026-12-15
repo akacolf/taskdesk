@@ -12,7 +12,7 @@ import { SetRow } from "./Settings.tsx";
 export function DefaultFolderRow({ value, onSaved, flash }: { value: string | null; onSaved: (v: string | null) => void; flash: (text: string) => void }) {
   const tr = useT();
   const [open, setOpen] = useState(false);
-  const [folders, setFolders] = useState<{ path: string; recent: boolean }[]>([]);
+  const [folders, setFolders] = useState<{ path: string; recent: boolean }[] | null>(null);
   useEffect(() => {
     if (open) api.folders().then(setFolders, () => {});
   }, [open]);
@@ -34,7 +34,7 @@ export function DefaultFolderRow({ value, onSaved, flash }: { value: string | nu
           </Button>
         </PopoverTrigger>
         <PopoverContent className="pick-pop" aria-label={tr("Choose a folder")} onOpenAutoFocus={(e) => e.preventDefault()}>
-          <FolderPicker folders={folders} current={value ?? AUTO_FOLDER} onClose={() => setOpen(false)} onPick={pick} />
+          <FolderPicker folders={folders ?? []} loading={folders === null} current={value ?? AUTO_FOLDER} onClose={() => setOpen(false)} onPick={pick} />
         </PopoverContent>
       </Popover>
     </SetRow>

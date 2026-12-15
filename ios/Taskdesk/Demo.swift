@@ -568,6 +568,11 @@ enum Demo {
         // The work per day at API prices: it moves with what was done (the plan's fee would be flat).
         let claude = [31.0, 44.5, 27.2, 52.8, 38.1, 61.4, 22.9, 18.1]
         func share(_ id: String, _ label: String, _ cost: Double) -> Obj { ["id": id, "label": label, "cost": cost, "share": cost / 299.4] }
+        // Who worked when: each day's work split over the three people, their tokens about 45K per dollar at API prices.
+        let split: [String: [Double]] = ["alex": [0.6, 0.5, 0, 0.55, 0.6, 0.5, 0.7, 0.5], "sam": [0.4, 0.3, 0.6, 0.3, 0.25, 0.35, 0, 0.5], "robin": [0, 0.2, 0.4, 0.15, 0.15, 0.15, 0.3, 0]]
+        func work(_ id: String, _ i: Int) -> Double { (claude[i] + perUse[i]) * (split[id]?[i] ?? 0) }
+        func tokens(_ id: String) -> Double { (0 ..< days.count).reduce(0) { $0 + work(id, $1) * 45_000 } }
+        func person(_ id: String, _ label: String, _ cost: Double) -> Obj { var o = share(id, label, cost); o["tokens"] = tokens(id); return o }
         return encode([
             "from": now - 7 * 86_400_000, "to": now, "days": 7, "scope": "all",
             "total": ["cost": 278.0, "paid": 50.0, "perUse": 3.4, "subscriptions": 46.6, "calls": 3120, "tokens": 0],
@@ -579,8 +584,12 @@ enum Demo {
                 ["kind": "openrouter", "label": "OpenRouter", "paidAs": "perUse", "cost": 3.4, "perUse": 3.4, "subscriptions": 0.0, "share": 0.068, "calls": 180, "value": 3.4],
                 ["kind": "ollama", "label": "Ollama", "paidAs": "local", "cost": 0.0, "perUse": 0.0, "subscriptions": 0.0, "share": 0.0, "calls": 40, "value": 0.0],
             ],
-            "perDay": days.enumerated().map { i, d -> Obj in ["day": d, "cost": claude[i] + perUse[i], "byProvider": ["claude": claude[i], "openrouter": perUse[i]]] },
-            "perPerson": [share("alex", "Alex", 160.0), share("sam", "Sam", 95.4), share("robin", "Robin", 44.0)],
+            "perDay": days.enumerated().map { i, d -> Obj in
+                let ids = split.keys.filter { work($0, i) > 0 }
+                return ["day": d, "cost": claude[i] + perUse[i], "byProvider": ["claude": claude[i], "openrouter": perUse[i]],
+                        "byPerson": Dictionary(uniqueKeysWithValues: ids.map { ($0, work($0, i)) }), "tokensByPerson": Dictionary(uniqueKeysWithValues: ids.map { ($0, work($0, i) * 45_000) })]
+            },
+            "perPerson": [person("alex", "Alex", 160.0), person("sam", "Sam", 95.4), person("robin", "Robin", 44.0)],
             "perTask": [share("demo:1", "Fix the login redirect", 120.0), share("demo:2", "Nightly dependency check", 70.0), share("demo:3", "Weekly report for Alex", 50.0),
                         share("demo:4", "Release notes 0.4", 30.0), share("demo:5", "Translate the onboarding", 20.0), share("demo:6", "Research vector stores", 9.4)],
             "work": 299.4,

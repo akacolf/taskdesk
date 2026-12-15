@@ -137,6 +137,9 @@ class MainActivity : ComponentActivity() {
                 val waitingDrafts by store.waitingDrafts.collectAsState()
                 val places by store.places.collectAsState()
                 val models by store.models.collectAsState()
+                val todosLoaded by store.todosLoaded.collectAsState()
+                val modelsLoaded by store.modelsLoaded.collectAsState()
+                val newTaskLoading by store.newTaskLoading.collectAsState()
                 val offline by store.offline.collectAsState()
                 val me by store.me.collectAsState()
                 // The person's language from the server: the same setting the web uses.
@@ -188,6 +191,7 @@ class MainActivity : ComponentActivity() {
                 val providers by store.providers.collectAsState()
                 val favorites by store.favorites.collectAsState()
                 val usageRefreshing by store.usageRefreshing.collectAsState()
+                val usageLoaded by store.usageLoaded.collectAsState()
                 val shared by store.shared.collectAsState()
                 val sharePick by store.sharePick.collectAsState()
                 val sharedInto by store.sharedInto.collectAsState()
@@ -425,6 +429,7 @@ class MainActivity : ComponentActivity() {
                                 onBack = { usageReport = false },
                                 onOpenTask = { tid -> usageReport = false; store.setTab(Store.Tab.TASKS); store.open(tid) },
                                 onLimits = { usageReport = false; dev.taskdesk.mobile.ui.SettingsNav.page = "accounts" },
+                                people = people,
                             )
                         }
                         sub != null -> {
@@ -463,6 +468,8 @@ class MainActivity : ComponentActivity() {
                                 onOpenTask = { tid -> close(); store.refresh(); store.open(tid) },
                                 project = (newTaskProject ?: shared?.projectId)?.let { pid -> projectsInfo?.projects?.firstOrNull { it.id == pid } },
                                 moreWaiting = waitingDrafts.isNotEmpty(),
+                                loading = newTaskLoading,
+                                modelsLoaded = modelsLoaded,
                             )
                         }
                         open != null && (!frame || tab == Store.Tab.TASKS) -> {
@@ -524,6 +531,7 @@ class MainActivity : ComponentActivity() {
                                     offline = offline,
                                     voiceOn = voiceOn,
                                     models = models,
+                                    modelsLoaded = modelsLoaded,
                                     providers = providers,
                                     favorites = favorites,
                                     onToggleFavorite = store::toggleFavorite,
@@ -591,6 +599,7 @@ class MainActivity : ComponentActivity() {
                                         agentStatus = { id -> tasks.firstOrNull { it.id == id }?.status },
                                         handing = handingTodo,
                                         done = { f -> TodoRules.done(todos.todos, tasks, me?.person, f) },
+                                        loading = !todosLoaded,
                                     )
                                     Store.Tab.ISSUES -> issues?.let { list ->
                                         dev.taskdesk.mobile.ui.IssuesScreen(
@@ -679,6 +688,7 @@ class MainActivity : ComponentActivity() {
                                         bugReports = bugReports,
                                         pairing = pairing,
                                         computerOnline = macPage?.online,
+                                        usageLoaded = usageLoaded,
                                     )
                                 }
                             }

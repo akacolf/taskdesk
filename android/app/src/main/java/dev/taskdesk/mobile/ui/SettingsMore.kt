@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -444,7 +443,7 @@ internal fun ImportComputerPage(vm: VaultModel, onBack: () -> Unit) {
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
         val s = st
         when {
-            s == null -> if (error == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            s == null -> if (error == null) item { SkeletonRows(3) }
             s.computer == null -> item { Foot(tr("No computer is connected yet")) }
             else -> {
                 item {
@@ -752,7 +751,7 @@ internal fun LazyListScope.sharedLinksBlock(api: Api) {
         val list = shares
         Panel {
             when {
-                list == null -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                list == null -> SkeletonRows(2)
                 list.isEmpty() -> Text(tr("No shared links open."), color = p.inkFaint)
                 else -> list.forEachIndexed { i, s ->
                     if (i > 0) HorizontalDivider(color = p.line)
@@ -804,8 +803,7 @@ private fun ComputerActions(vm: VaultModel, c: PwWeb.Computer, reload: () -> Uni
                 }
             }) {
                 if (busy == "share") {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text("  " + tr("Waiting for {host}…", "host" to c.host)) // i18n-ignore: spacing; the text goes through tr()
+                    Text(tr("Waiting for {host}…", "host" to c.host), Modifier.busy(true))
                 } else Text(tr("Give phone {n} vaults", "n" to c.toShare))
             }
         }
@@ -862,7 +860,7 @@ private fun SetUpComputer(vm: VaultModel, t: PwWeb.ToSetUp, reload: () -> Unit) 
                 reload()
             }
         }) {
-            if (busy) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Text("  " + tr("Setting up…")) } // i18n-ignore: spacing; the text goes through tr()
+            if (busy) Text(tr("Setting up…"), Modifier.busy(true))
             else Text(tr("Set up"))
         }
     }

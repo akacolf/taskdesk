@@ -211,7 +211,7 @@ struct MemoryView: View {
                     Text(tr("Bring in what Claude Code, Codex and Antigravity kept in their own memories (also runs every 6 hours)") + (state.trash.isEmpty ? "" : ". " + tr("Forgotten notes: bring one back with Restore. The trash keeps the last 200 for 180 days.")))
                 }
             } else if error == nil {
-                ProgressView()
+                Section { SkeletonRows(count: 3) }
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
         }
@@ -323,7 +323,7 @@ private struct MemoryNoteView: View {
                     }
                 }
             } else if error == nil {
-                ProgressView()
+                Section { SkeletonRows(count: 3) }
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
         }

@@ -50,7 +50,7 @@ import { getPerson, isMultiplayer, listPeople } from '../people.ts';
 import { dropModels, setLocalKey, storeKeyFor } from '../providers.ts';
 import { openTerminal, terminalOutput, writeTerminal } from '../terminal.ts';
 import { PASTE_CODE, providerSignInOf } from '../providersignin.ts';
-import { autoStart, invalidateClaudeLogin, subscriptionsFor, subscriptionsShown } from '../modelready.ts';
+import { autoStart, defaultProvider, invalidateClaudeLogin, subscriptionsFor, subscriptionsShown } from '../modelready.ts';
 import { asPerson, getSettings, saveSettings } from '../settings.ts';
 import { caps, isServer } from '../mode.ts';
 import { MAC_PLACE, macAgentProblem } from '../macplace.ts';
@@ -579,7 +579,11 @@ export function register(router: Router) {
       // Automatic (modelroute.ts): the saved default is empty again; limited tasks go on on the first ready subscription.
       if (isAuto(body)) {
         saveSettings({ use: null }, ctx.person);
-        const start = autoStart(ctx.person) ?? { provider: 'claude', model: 'opus' };
+        // No ready subscription (only OpenRouter, a local model, an endpoint): the provider a new task starts on, not Claude.
+        const start = autoStart(ctx.person) ?? (await (async () => {
+          const d = getProvider(defaultProvider(ctx.person ?? null).provider);
+          return { provider: d.id, model: (await modelFor(d, undefined)) ?? '' };
+        })());
         return json(res, 200, { ok: true, use: shownUse(null), resumed: asPerson(ctx.person, () => resumeLimited(start, body.move !== false)) });
       }
       // The agent, not one of its accounts: each new task takes the account with room (runner.ts pickAccount).

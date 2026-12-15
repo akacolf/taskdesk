@@ -48,7 +48,7 @@ struct LoadView: View {
                 }
                 Section { chart(h) } header: { Text(tr("CPU and memory")) }
             } else if error == nil {
-                Section { ProgressView() }
+                Section { SkeletonRows(count: 3) }
             }
         }
         .navigationTitle(tr("Load"))

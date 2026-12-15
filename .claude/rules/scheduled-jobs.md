@@ -11,7 +11,7 @@ paths:
   - "web/css/new-session.css"
 ---
 
-The schedule pill, Details and work list use `cronText` in `web/cron.ts`. An hour range shows the first and last run, including the minutes in the final hour. Uneven intervals keep the cron expression, including steps that start over before a full interval has passed.
+The schedule pill, Details and work list use `cronText` in `web/cron.ts`. An hour range shows the first and last run, including the minutes in the final hour. Uneven intervals keep the cron expression, including steps that start over before a full interval has passed. All seven weekdays (`0-6`, `1-7`, `0-7`) read as every day, and a yearly date no month has (31 April) keeps the cron expression instead of a date rolled into the next month.
 
 The phone apps also report their system time zone through `POST /api/settings/time-zone` (#1200). The foreground task-list refresh sends it after connecting and when the zone changes. The dedicated phone route changes only the authenticated person's time zone and replans their jobs that have no zone of their own.
 

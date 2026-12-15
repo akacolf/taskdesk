@@ -53,6 +53,12 @@ test('German: exact texts, templates and translated parts', () => {
   assert.equal(serverTextIn('de', 'Free up disk and memory on this server'), 'Speicherplatz und Arbeitsspeicher auf diesem Server freigeben');
   assert.equal(serverTextIn('de', 'Budget stays $40/month'), 'Budget bleibt bei $40/Monat');
   assert.equal(serverTextIn('de', 'Error: Claude rejected the token of this account.'), 'Fehler: Claude hat das Token dieses Kontos abgelehnt.');
+  // Pushes that stayed English: a waiting decision stack, a key request, a connector request's body.
+  assert.equal(serverTextIn('de', '2 decisions wait: PR round 2'), '2 Entscheidungen warten: PR round 2');
+  assert.equal(serverTextIn('de', '1 decision waits: PR round 2'), '1 Entscheidung wartet: PR round 2');
+  assert.equal(serverTextIn('de', 'Use api.stripe.com?'), 'api.stripe.com nutzen?');
+  assert.equal(serverTextIn('de', 'Release: needs a fix · read only, 15 min'), 'Release: needs a fix · nur lesen, 15 Min.');
+  assert.equal(serverTextIn('de', 'Release: needs a fix · read and write, 15 min'), 'Release: needs a fix · lesen und schreiben, 15 Min.');
   // The push of a text an agent put into the clipboard (server/clipsend.ts).
   assert.equal(serverTextIn('de', 'Copy: Wifi password'), 'Kopieren: Wifi password');
   assert.equal(serverTextIn('de', 'Tap Copy to put the text into your clipboard. hunt… (24 characters)'), 'Tippe auf „Kopieren“, um den Text in deine Zwischenablage zu legen. hunt… (24 Zeichen)');

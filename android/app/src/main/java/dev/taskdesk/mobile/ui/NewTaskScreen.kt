@@ -89,6 +89,10 @@ fun NewTaskScreen(
     project: dev.taskdesk.mobile.Project? = null,
     /** More new tasks that did not start wait for the next New task (web NewSession's hint). */
     moreWaiting: Boolean = false,
+    /** Folders and places still load: Runs on shows its place shimmering instead of nothing. */
+    loading: Boolean = false,
+    /** False until the model list answered: the model picker shows loading rows until then. */
+    modelsLoaded: Boolean = true,
 ) {
     val p = LocalPalette.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -176,20 +180,21 @@ fun NewTaskScreen(
                     style = MaterialTheme.typography.bodySmall, color = p.inkFaint,
                 )
                 if (places.isNotEmpty()) Picker(tr("Runs on"), places.map { it.id to it.name }, place ?: "") { place = it }
+                else if (loading) Skeleton(height = 56.dp, radius = 4.dp)
                 ModelField(model, traits, models, providers) { picking = true }
             }
             if (offline) Text(tr("Offline · view only"), color = p.inkFaint, style = MaterialTheme.typography.bodySmall)
             (error ?: shared?.why)?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodySmall) }
             if (moreWaiting) Text(if (prompt.isBlank()) tr("Reopen New task to recover the saved draft.") else tr("Send or clear this draft, then reopen New task to recover the previous one."), color = p.inkMuted, style = MaterialTheme.typography.bodySmall)
             Button(onClick = { onStart(NewTask(prompt, sendCwd, place, sendModel, files, null, incognito && incognitoOn && project == null, sendTraits, project?.id)) }, enabled = (prompt.isNotBlank() || files.isNotEmpty()) && sendCwd.isNotBlank() && !sending && !offline, modifier = Modifier.fillMaxWidth()) {
-                Text(if (sending) tr("Starting…") else tr("Start##verb"))
+                Text(if (sending) tr("Starting…") else tr("Start##verb"), Modifier.busy(sending))
             }
         }
     }
     if (picking) {
         val n = NewTask("", "", null, model, emptyList(), null)
         ModelSheet(ModelRows.Pick(n.provider ?: "", n.modelId ?: ""), models, providers, favorites, onToggleFavorite, onDismiss = { picking = false },
-            traits = traits, onTraits = { traits = it }) { prov, m ->
+            traits = traits, onTraits = { traits = it }, loaded = modelsLoaded) { prov, m ->
             picking = false
             val next = if (prov == "auto") "auto" else prov + "\u0000" + m.orEmpty()
             if (next != model) traits = emptyMap()

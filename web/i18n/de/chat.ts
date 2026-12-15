@@ -609,4 +609,10 @@ export const DE_CHAT: Record<string, string> = {
   "Decision stack: previous card, wrapping to the last": "Entscheidungsstapel: vorherige Karte, vor der ersten zur letzten",
   "Decision stack: every card with its state": "Entscheidungsstapel: alle Karten mit ihrem Stand",
   "Decision stack: undo the last action": "Entscheidungsstapel: letzte Aktion rückgängig machen",
+  "Decision stack: skip the card (done without an option; Z opens it again)": "Entscheidungsstapel: Karte überspringen (erledigt ohne Auswahl; Z öffnet sie wieder)",
+  "Done without an option; Z opens it again": "Erledigt ohne Auswahl; Z öffnet sie wieder",
+  "Instructions only": "Nur Anweisungen",
+  "Skipped {card}": "{card} übersprungen",
+  "Next card": "Nächste Karte",
+  "Previous card": "Vorherige Karte",
 };

@@ -100,6 +100,9 @@ up as one **decision stack** instead (the `decisions` tool, `server/tools.ts`; r
 - **A pick** (`POST /api/tasks/:id/stack-pick {stack, card, option, rev, note?, skip?}`, the person only, never an
   agent; also on the phone listener) is checked against `rev`: a card the agent changed since the person saw it answers
   409 with the new card. A card someone else decided first answers 409 with who and what. The next card shows at once.
+- **Skip** (S, `option: -1`): the card is done for the person without an option ("Skipped"); Undo (Z) opens it again.
+  Instructions written on a waiting card are sent the same way, as the whole answer ("Instructions only", the note
+  says what to do), so a card handed to its own task never comes back. ← and → only move between the cards.
 - **To the agent:** picks go out 5 s after the newest one (`GRACE_MS`), at most 15 s after the oldest waiting one
   (`BUNDLE_MAX_MS`), several in one message (`decisionsText`), as Taskdesk's own message: live into a running turn
   (Claude Code), else it starts the next turn (Codex and Antigravity get it at the turn's end). The chat shows its first
@@ -123,7 +126,7 @@ the rules, `server/cardqaflow.ts` the effects; tests `server/cardqa.test.ts`).
   aAt?, media?, fromChat?}`. `option` is the index of the option or next step; none means the whole card. No `a` yet:
   the agent has not answered.
 - **Asking:** "?" next to an option or a next step opens a small field under it (⌥1–9 on the web); ↵ sends, an empty ↵
-  sends the default "Explain … before I decide." A stack card also has Comment (Q on the web; Ask on the phone apps) for the whole card, which either sends a standalone comment/question (↵) or attaches it as a note when picking an option. Calls:
+  sends the default "Explain … before I decide." A stack card also has Custom Instructions (⌘I on the web; Ask on the phone apps) for the whole card: ↵ on a waiting card sends them as its answer (a Skip with the note, see "Decision stack"), on a decided card as a question; with an option picked they go along as its note. Calls:
   `explain {cardId, index, text?}` (ask and done cards; an old client without `text` gets the default question) and
   `stack-ask {stack, card, text, index?}`; both are person-only, also on the phone listener.
 - **To the agent:** the person's text as a message with `explain` (it answers no card, the task stays where it is, a

@@ -15,7 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -201,7 +200,7 @@ fun AddAccountScreen(api: Api, shared: Boolean, adds: Boolean = shared, onChange
             }
             val cat = catalog
             if (cat == null) {
-                CircularProgressIndicator(Modifier.size(20.dp).align(Alignment.CenterHorizontally), strokeWidth = 2.dp)
+                SkeletonRows(3)
                 return@Column
             }
             when (step) {
@@ -544,10 +543,7 @@ internal fun AddClaude(
 
 @Composable
 private fun Busy(text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-        Text(text, style = MaterialTheme.typography.bodySmall, color = LocalPalette.current.inkMuted)
-    }
+    ShimmerText(text, style = MaterialTheme.typography.bodySmall)
 }
 
 /** A provider that takes a key: its state and a field for the person's own key. */

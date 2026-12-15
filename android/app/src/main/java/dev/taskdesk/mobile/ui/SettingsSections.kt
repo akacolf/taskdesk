@@ -1,10 +1,5 @@
 package dev.taskdesk.mobile.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +32,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -315,7 +309,7 @@ internal fun MemoryPage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
         if (state != null) TextButton(onClick = { adding = true }, enabled = !offline) { Text(tr("Add note")) }
     }) {
         NoteRow(note)
-        val s = state ?: run { if (note == null) Plain(tr("Loading…")); return@ColumnPage }
+        val s = state ?: run { if (note == null) SkeletonRows(3); return@ColumnPage }
         Block("")
         PickRow(tr(M.HOW), s.setting, MEMORY_MODES.map { it.first to tr(it.second) }, enabled = !offline) { m ->
             act {
@@ -645,7 +639,7 @@ internal fun MessengerPage(call: SettingsCall, id: String, offline: Boolean, ope
     fun saveAllow(list: List<String>, after: () -> Unit = {}) = run("/api/channels/$id/allow", mapOf("ids" to list), tr("Saved who may write to the assistant."), after)
     val kind = if (spec.email) "mailbox" else if (id == "slack") "app" else "bot"
     ColumnPage(name, onBack) {
-        val s = st ?: run { NoteRow(note); if (note == null) Plain(tr("Loading…")); return@ColumnPage }
+        val s = st ?: run { NoteRow(note); if (note == null) SkeletonRows(3); return@ColumnPage }
         InfoRow(name, channelStateText(s))
         SetFoot(spec.intro)
         AssistantNote(spec.email)
@@ -783,7 +777,7 @@ internal fun WhatsAppPage(call: SettingsCall, me: dev.taskdesk.mobile.api.Me?, o
         run("/api/whatsapp/link", mapOf("phone" to if (byCode) phone else null))
     }
     ColumnPage(SettingsTree.Chats.WHATSAPP, onBack) {
-        val s = st ?: run { NoteRow(note); if (note == null) Plain(tr("Loading…")); return@ColumnPage }
+        val s = st ?: run { NoteRow(note); if (note == null) SkeletonRows(3); return@ColumnPage }
         val linked = s.state == "connected" || s.number != null
         val (stateText, _) = waStateText(s.state, linked, s.number)
         InfoRow(SettingsTree.Chats.WHATSAPP, stateText)
@@ -849,7 +843,7 @@ internal fun WhatsAppPage(call: SettingsCall, me: dev.taskdesk.mobile.api.Me?, o
                                 Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
                                     androidx.compose.foundation.Image(img, tr("WhatsApp link QR code"), modifier = Modifier.padding(8.dp).fillMaxWidth(0.7f).background(androidx.compose.ui.graphics.Color.White))
                                 }
-                            } ?: Plain(tr("Loading…"))
+                            } ?: SkeletonRows(3)
                             Steps(listOf(Step(tr("Open the second WhatsApp (WhatsApp Business), not your own.")), Step(tr("Settings › Linked devices › Link a device.")), Step(tr("Scan this code. This page turns to “Linked” by itself."))), {})
                         }
                         TextButton(onClick = { run("/api/whatsapp/unlink") }, enabled = !busy, modifier = Modifier.padding(horizontal = 8.dp)) { Text(tr("Cancel")) }
@@ -983,7 +977,7 @@ internal fun SecretsPage(call: SettingsCall, offline: Boolean, onBack: () -> Uni
         Block("")
         SettingsRow(tr(S.NEW_KEY), enabled = !offline) { creating = true; open = null }
         if (creating) NewSecret(call, page?.devices == true, offline, onNote = { note = it }) { id -> creating = false; reload(); if (id != null) open = id }
-        val p = page ?: run { if (note == null) Plain(tr("Loading…")); return@ColumnPage }
+        val p = page ?: run { if (note == null) SkeletonRows(3); return@ColumnPage }
         val failedMoves = p.move?.failed.orEmpty()
         val moveError = p.move?.error
         if (moveError != null) NoteRow(Note(false, tr("Moving your keys into the vaults did not run yet: {why}. Taskdesk tries again at its next start.", "why" to moveError)))
@@ -1206,7 +1200,7 @@ internal fun WebhooksPage(call: SettingsCall, offline: Boolean, onBack: () -> Un
         Head(tr(W.ACTIVE))
         val list = items
         when {
-            list == null && loadError == null -> Plain(tr("Loading…"))
+            list == null && loadError == null -> SkeletonRows(3)
             loadError != null -> LabeledRow(loadError!!) { OutlinedButton(onClick = { scope.launch { load() } }) { Text(tr("Try again")) } }
             list!!.isEmpty() -> InfoRow(tr("No incoming webhooks yet"), tr("Off"))
             else -> list.forEach { item ->
@@ -1322,7 +1316,7 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
             NoteRow(note)
             error?.let { e -> LabeledRow(e) { OutlinedButton(onClick = { scope.launch { load() } }) { Text(tr("Try again")) } } }
             Block("")
-            InfoRow(tr(B.ALL_OTHER), if (r == null) tr("Loading…") else if (r.defaultExit.startsWith("direct")) tr("The server's own internet address") else tr("The server's default proxy"))
+            InfoRow(tr(B.ALL_OTHER), if (r == null) tr("Loading…") else if (r.defaultExit.startsWith("direct")) tr("The server's own internet address") else tr("The server's default proxy"), loading = r == null && error == null)
             val own = r?.exits.orEmpty().filter { it != "default" }.map { it to exitName(it) }
             if (admin && r != null && own.isNotEmpty() && newExit.isNotEmpty()) {
                 Text(tr(B.ADD_SITE), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
@@ -1365,7 +1359,7 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
             NoteRow(note)
             val sen = sensitive
             when {
-                sen == null -> Plain(tr("Loading…"))
+                sen == null -> SkeletonRows(3)
                 sen.sites.isEmpty() -> Plain(tr("No sites yet"))
                 else -> sen.sites.forEach { site ->
                     LabeledRow(site) { if (sen.canEditSites) TextButton(onClick = { saveSensitive(sen.sites - site) }, enabled = busy != "sensitive" && !offline) { Text(tr("Remove")) } }
@@ -1403,12 +1397,12 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
                 counts.isEmpty() -> tr("Every site uses the default exit")
                 else -> counts.entries.sortedBy { it.key }.joinToString(" · ") { tr("{n} sites through {exit}", "n" to it.value, "exit" to exitName(it.key, true)) }
             }
-            SettingsRow(tr(B.EXITS), value = summary) { sitesOpen = true }
+            SettingsRow(tr(B.EXITS), value = summary, loading = r == null && error == null) { sitesOpen = true }
             NoteRow(note)
             error?.let { e -> LabeledRow(e) { OutlinedButton(onClick = { scope.launch { load() } }) { Text(tr("Try again")) } } }
 
             val senCount = sensitive?.sites?.size
-            SettingsRow(tr(B.SIGN_OUT), value = when (senCount) { null -> tr("Loading…"); 0 -> tr("No sites yet"); 1 -> tr("{n} site", "n" to 1); else -> tr("{n} sites", "n" to senCount) }) { signOutOpen = true }
+            SettingsRow(tr(B.SIGN_OUT), loading = senCount == null && error == null, value = when (senCount) { null -> tr("Loading…"); 0 -> tr("No sites yet"); 1 -> tr("{n} site", "n" to 1); else -> tr("{n} sites", "n" to senCount) }) { signOutOpen = true }
             SetFoot(tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a task's turn ends, so no agent stays signed in."))
         }
         // Taskdesk Chrome: a Chrome profile of its own on the person's computer (a single computer: the only part here).
@@ -1428,14 +1422,6 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
 /** What root is at while it sets a person up (the web's STEP_LABEL). */
 private val SETUP_STEPS = mapOf("account" to "Creating account…", "gateway" to "Setting up connectors…", "invite" to "Making invite link…") // i18n-ignore (English keys; tr translates)
 
-/** A text that softly pulses while Taskdesk waits (the web's Shimmer). */
-@Composable
-private fun Pulsing(text: String) {
-    val pal = LocalPalette.current
-    val a by rememberInfiniteTransition(label = "pulse").animateFloat(0.45f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha")
-    Text(text, color = pal.inkMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.alpha(a))
-}
-
 /** One person on Settings › Team: the step root is at, the invite (Invited, time left, Copy invite link or New link) or
  *  the role on the right; a tap on another person's row opens New invite link (while invited), Make admin / Make member
  *  and Remove from server…, which asks once more inside the list (no dialog). Never your own row, never the last admin
@@ -1452,7 +1438,7 @@ private fun PersonRow(
     if (step != null) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, color = pal.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Pulsing(tr(SETUP_STEPS[step] ?: "Creating account…")) // i18n-ignore
+            ShimmerText(tr(SETUP_STEPS[step] ?: "Creating account…")) // i18n-ignore
         }
         return
     }
@@ -1591,7 +1577,7 @@ internal fun PeoplePage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
                 Button(onClick = { add() }, enabled = canAdd) { Text(tr("Add")) }
             }
         }
-        if (d == null) Plain(tr("Loading…"))
+        if (d == null) SkeletonRows(3)
         d?.let { dd ->
             val admins = dd.people.count { it.admin && it.setup == null }
             dd.people.forEach { p: AdminPerson ->

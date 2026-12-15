@@ -24,7 +24,7 @@ import { computerChannel, serverUpdate } from './serverupdate.ts';
 import { versionInfo } from './serverversion.ts';
 import { fileURLToPath } from 'node:url';
 import { defaultProvider, looksReady } from './modelready.ts';
-import { getProvider } from './providers.ts';
+import { getProvider, tierModelsFor, type Provider } from './providers.ts';
 import { tierModels } from './fallback.ts';
 import { extract } from '../kit/retro/extract.mjs';
 
@@ -102,6 +102,7 @@ export function ensureRetro(): string[] {
     const next = nextCron(RETRO_CRON, Date.now(), personZone(owner)) ?? Date.now() + 864e5;
     updateTask(task.id, { status: 'input', pending: 'done', workflow: { jobs: [{ id: randomUUID().slice(0, 8), cron: RETRO_CRON, prompt: retroRunPrompt(owner ?? null, retroKit()), nextRunAt: next }] } });
     addEvent(task.id, { kind: 'done', summary: task.prompt, links: [] });
+    fastLater(task.id, p, owner ?? null);
     state[id] = { taskId: task.id, sonnet: true };
     made.push(task.id);
   }
@@ -126,7 +127,20 @@ export function modelFix(task: Task | undefined, owner: string | null): boolean 
   if (p.id === now.id || !looksReady(p, owner)) return false;
   const model = use.model ?? nightlyModel(p);
   updateTask(task.id, { provider: p.id, model });
+  fastLater(task.id, p, owner);
   return true;
+}
+
+/** A subscription without a saved model list (Codex, Antigravity) left nightly care on '' (its default, often the
+ *  strong model): once its catalog answers, the task moves to the fast model, unless someone picked one meanwhile. */
+function fastLater(taskId: string, p: Provider, owner: string | null) {
+  if (p.kind === 'claude' || getTask(taskId)?.model) return;
+  void tierModelsFor(p, owner)
+    .then((t) => {
+      const now = getTask(taskId);
+      if (t.fast && now && now.provider === p.id && !now.model) updateTask(taskId, { model: t.fast });
+    })
+    .catch(() => {});
 }
 
 /**

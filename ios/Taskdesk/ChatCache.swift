@@ -148,28 +148,6 @@ struct ChatSkeleton: View {
     }
 }
 
-private struct Shimmer: ViewModifier {
-    @State private var x: CGFloat = -1
-
-    func body(content: Content) -> some View {
-        content
-            .overlay {
-                GeometryReader { g in
-                    LinearGradient(colors: [.clear, Palette.bg.opacity(0.75), .clear], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: g.size.width * 0.5)
-                        .offset(x: x * g.size.width)
-                }
-                .mask(content)
-                .allowsHitTesting(false)
-            }
-            .onAppear { withAnimation(.linear(duration: 1.3).repeatForever(autoreverses: false)) { x = 1.5 } }
-    }
-}
-
-extension View {
-    func shimmer() -> some View { modifier(Shimmer()) }
-}
-
 /// A chat that did not load (#1322): what goes into the error log of a bug report.
 enum ChatLoad {
     static func logLine(taskId: String, loaded: Bool, error: Error) -> String {

@@ -127,6 +127,7 @@ targets:
       - Taskdesk/Sealing.swift
       - Taskdesk/PasswordShared.swift
       - Taskdesk/Passkeys.swift
+      - Taskdesk/Loading.swift  # the one loading look (shimmer), system colours and tr() only
       - Taskdesk/I18n.swift  # tr(): the app's language, without the App Group: the phone's own language (L10n)
       - path: Taskdesk/i18n  # the German (i18n-de-*.json), copied flat into the extension's bundle like the app's
         buildPhase: resources

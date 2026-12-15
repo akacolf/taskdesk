@@ -8,6 +8,7 @@ import { api, type SpeechCloudId, type SpeechPrefs, type SpeechStatus, type Spee
 import { micErrorHere, Recorder } from "./voice.ts";
 import { langLocale, useLang, useT } from "./i18n.ts";
 import { SetAdvanced, SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
+import { VoiceShortcuts } from "./VoiceShortcuts.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
 import { Badge, Button, Dialog, IconButton, InfoTip, Notice, Select, SkeletonRows, Switch, type SelectOption } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -344,6 +345,7 @@ export function VoicePage({ flash, server, top }: { flash: (text: string) => voi
         {transcribe}
         {everywhere}
       </SetGroup>
+      <VoiceShortcuts flash={flash} />
       <Microphones />
       <Dictionary p={p} save={save} />
       <Snippets p={p} save={save} />

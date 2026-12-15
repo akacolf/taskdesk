@@ -63,8 +63,8 @@ struct LoginsView: View {
                 signInsSection
                 if let catalog = page.catalog, !catalog.isEmpty { connectSection(catalog) }
                 searchSection(page)
-            } else {
-                Section { ProgressView() }
+            } else if error == nil {
+                Section { SkeletonRows(count: 4) }
             }
             if let vault { ConnectorGrantSections(page: vault, reload: { await load() }) { asksSection(vault) } }
         }
@@ -140,7 +140,7 @@ struct LoginsView: View {
                 }
                 Spacer()
                 if busy == "github" {
-                    ProgressView()
+                    ShimmerMark()
                 } else if github == false {
                     Button(tr("Sign in to GitHub")) { Task { await githubSignIn() } }
                         .buttonStyle(InkButtonStyle(small: true)).disabled(busy != nil || githubCode != nil)
@@ -166,9 +166,9 @@ struct LoginsView: View {
                 if let u = URL(string: s.url.isEmpty ? "https://github.com/login/device" : s.url), u.scheme == "https" {
                     Button(tr("Open github.com/login/device")) { UIApplication.shared.open(u) }.buttonStyle(InkButtonStyle(small: true))
                 }
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Waiting for GitHub…")).font(.footnote).foregroundStyle(.secondary) }
+                ShimmerText(tr("Waiting for GitHub…"), font: .footnote)
             } else {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Starting…")).font(.footnote).foregroundStyle(.secondary) }
+                ShimmerText(tr("Starting…"), font: .footnote)
             }
         } header: { Text(verbatim: "GitHub") }
     }
@@ -284,9 +284,9 @@ struct LoginsView: View {
                 if let u = URL(string: s.url), u.scheme == "https" {
                     Button(tr("Open Microsoft")) { UIApplication.shared.open(u) }.buttonStyle(InkButtonStyle(small: true))
                 }
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Waiting for Microsoft…")).font(.footnote).foregroundStyle(.secondary) }
+                ShimmerText(tr("Waiting for Microsoft…"), font: .footnote)
             } else {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Getting a code from Microsoft…")).font(.footnote).foregroundStyle(.secondary) }
+                ShimmerText(tr("Getting a code from Microsoft…"), font: .footnote)
             }
         } header: { Text(name) }
     }
@@ -320,7 +320,7 @@ struct LoginsView: View {
                     if e.connected != nil {
                         Text(tr("Connected")).font(.caption).foregroundStyle(.green)
                     } else if busy == "connect:\(e.id)" {
-                        ProgressView()
+                        ShimmerMark()
                     } else {
                         Button(tr("Connect")) { Task { await connect(e) } }
                             .buttonStyle(InkButtonStyle(small: true))
@@ -342,7 +342,7 @@ struct LoginsView: View {
                     .onSubmit { Task { await searchAll() } }
                     .onChange(of: query) { _, q in if q.trimmingCharacters(in: .whitespaces).isEmpty { hits = nil } }
                 if busy == "search" || (busy?.hasPrefix("add:http") ?? false) {
-                    ProgressView()
+                    ShimmerMark()
                 } else {
                     Button(isURL(query) ? tr("Add this URL") : tr("Search")) { Task { await searchAll() } }
                         .buttonStyle(InkButtonStyle(small: true))
@@ -361,7 +361,7 @@ struct LoginsView: View {
                         if page.connectors.contains(where: { $0.name == h.id }) {
                             Text(tr("Added")).font(.caption).foregroundStyle(.green)
                         } else if busy == "add:\(h.id)" {
-                            ProgressView()
+                            ShimmerMark()
                         } else {
                             Button(tr("Add")) { Task { await add(h.id) } }.buttonStyle(InkButtonStyle(small: true)).disabled(busy != nil)
                         }
@@ -415,7 +415,7 @@ struct LoginsView: View {
     /// The one button that fixes a broken item, right in "Needs you".
     @ViewBuilder private func fixButton(_ b: LoginBroken, _ page: LoginsPage) -> some View {
         if busy == b.id || busy == b.name {
-            ProgressView()
+            ShimmerMark()
         } else if b.kind == "secret", let s = page.secrets.first(where: { "secret:\($0.id)" == b.id }) {
             Button(tr("Replace")) { value = ""; replacing = s }.buttonStyle(InkButtonStyle(small: true))
         } else if let c = page.connectors.first(where: { "connector:\($0.name)" == b.id }) {
@@ -441,7 +441,7 @@ struct LoginsView: View {
             }
             Spacer()
             if busy == c.name || busy == "check:\(c.name)" || busy == "level:\(c.name)" {
-                ProgressView()
+                ShimmerMark()
             } else {
                 let keys = c.how == "key" ? keysOf(c, page) : []
                 // The one clear action as the button itself ("Sign in again" on a broken connector signs in on the
@@ -501,7 +501,7 @@ struct LoginsView: View {
             }
             Spacer()
             if busy == s.id {
-                ProgressView()
+                ShimmerMark()
             } else if !gateway {
                 // One action: the button itself, not a menu with one row.
                 Button(tr("Replace key")) { value = ""; replacing = s }

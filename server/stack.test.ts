@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyChange, decisionsText, flushAt, GRACE_MS, BUNDLE_MAX_MS, openCards, pick, stackSummary, undo, unfinished, type Stack } from './stack.ts';
+import { applyChange, decisionsText, flushAt, GRACE_MS, BUNDLE_MAX_MS, openCards, pick, SKIP, stackSummary, undo, unfinished, type Stack } from './stack.ts';
 
 const card = (id: string, extra: Record<string, unknown> = {}) => ({ id, question: `Merge ${id}?`, options: [{ label: 'Merge' }, { label: 'Later' }, { label: 'Decline', reply: 'Decline it with a thank-you' }], ...extra });
 const empty: Stack = { title: 'PR round 2', cards: [] };
@@ -144,4 +144,22 @@ test('a card text cut at its limit never ends in half an emoji (the iPhone canno
   const c = r.stack.cards[0];
   assert.equal(c.options[0].label, 'a'.repeat(59));
   assert.equal(c.question, 'q'.repeat(399));
+});
+
+test('skip decides a card without an option; instructions alone are the answer; undo opens it again', () => {
+  let s = made(['a', 'b']);
+  const r = pick(s, { card: 'a', option: SKIP, rev: 1 }, 1000);
+  assert.ok('stack' in r);
+  assert.equal(r.card.state, 'decided');
+  assert.equal(r.card.decision?.label, 'Skipped');
+  assert.match(decisionsText(r.stack, [r.card], 'Tim'), /Skipped: the person wants nothing done/);
+  s = r.stack;
+  const n = pick(s, { card: 'b', option: SKIP, rev: 1, note: 'Open a new task for this' }, 1000);
+  assert.ok('stack' in n);
+  assert.equal(n.card.decision?.label, 'Instructions only');
+  assert.match(decisionsText(n.stack, [n.card], 'Tim'), /follow the note[\s\S]*Open a new task for this/);
+  const u = undo(n.stack, 'a');
+  assert.ok('stack' in u);
+  assert.equal(u.stack.cards[0].state, 'open');
+  assert.ok('error' in pick(s, { card: 'b', option: -2, rev: 1 }));
 });

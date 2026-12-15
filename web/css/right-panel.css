@@ -41,7 +41,9 @@
 .rpanel.narrow .rp-tab:not(.on) .rp-tab-name span, .rpanel.narrow .rp-tab:not(.on) .rp-tab-x { display: none; }
 .rpanel.narrow .rp-tab:not(.on) .rp-tab-name { padding: 0 8px; }
 .rp-add, .rp-full, .rp-hide { flex: none; -webkit-app-region: no-drag; }
-.rp-full { margin-left: auto; }
+.rp-full, .rp-hide { margin-left: auto; }
+/* Full screen and Close sit together at the far right; without the full-screen button (the Preview) Close takes the push alone. */
+.rp-full + .rp-hide { margin-left: 0; }
 /* Full screen (⇧V): the panel with its tabs over the whole window. */
 .rpanel.full { position: fixed; inset: 0; z-index: var(--z-overlay); border-left: 0; }
 .rp-menu { min-width: 250px; }

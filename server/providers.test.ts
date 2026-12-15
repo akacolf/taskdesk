@@ -209,3 +209,11 @@ test('catalogExisting returns only lightweight provider summaries without endpoi
     { id: 'kiro', kind: 'acp', name: 'Kiro', agent: 'kiro' },
   ]);
 });
+
+test('tierModelsFor: OpenRouter without a list of its own gets the open models of the week, never a Claude name', async () => {
+  const { tierModelsFor } = await import('./providers.ts');
+  const { openModel } = await import('./openmodels.ts');
+  const t = await tierModelsFor({ id: 'or-empty', kind: 'openrouter', name: 'OpenRouter', models: [] }, null);
+  assert.deepEqual(t, { strong: openModel('best'), fast: openModel('cheap') });
+  assert.ok(t.fast && !/sonnet|haiku|opus/.test(t.fast));
+});

@@ -535,8 +535,7 @@ export function DictationState({ box }: { box: string }) {
       <IconButton size="sm" onMouseDown={(e) => e.preventDefault()} onClick={() => dropWorking(box)} label={tr("Drop the dictated text")}>
         <I.close />
       </IconButton>
-      <span className="spin" aria-hidden="true" />
-      <span className="voice-pill-text">{tr("Transcribing…")}</span>
+      <span className="voice-pill-text td-shimmer-text">{tr("Transcribing…")}</span>
     </div>
   );
 }
