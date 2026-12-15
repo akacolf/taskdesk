@@ -16,11 +16,13 @@ const setConsent = (v) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const checks = {};
 
-app.whenReady().then(async () => {
+app.whenReady().then(async () => { try {
   session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(true));
   session.defaultSession.setPermissionCheckHandler(() => true);
   const win = new BrowserWindow({ show: true, webPreferences: { contextIsolation: true } });
-  await win.loadURL('data:text/html,<title>probe</title>');
+  const srv = require('node:http').createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end('<title>probe</title>'); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  await win.loadURL(`http://127.0.0.1:${srv.address().port}/`);
   const gum = () => win.webContents.executeJavaScript(`(async () => {
     const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput').map((d) => d.label || d.deviceId);
     try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); const label = s.getAudioTracks()[0]?.label; s.getTracks().forEach((t) => t.stop()); return { ok: true, label, devs }; }
@@ -69,5 +71,6 @@ app.whenReady().then(async () => {
   log('CHECKS', checks);
   require('node:fs').writeFileSync(process.env.PROBE_OUT || 'probe.json', JSON.stringify({ checks, log: out }, null, 2));
   app.exit(checks.audioServiceFound && checks.resetKilled && checks.oldPidGone && checks.respawned && checks.rendererAlive ? 0 : 1);
+  } catch (e) { log('PROBE ERROR', String(e && e.stack || e)); require('node:fs').writeFileSync(process.env.PROBE_OUT || 'probe.json', JSON.stringify({ checks, log: out }, null, 2)); app.exit(3); }
 });
 setTimeout(() => { log('TIMEOUT', checks); app.exit(2); }, 90_000);
