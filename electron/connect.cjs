@@ -12,12 +12,16 @@ const LOCAL_URL = 'taskdesk-local://open';
 const CHANGE_URL = 'taskdesk-change://open';
 /** The address the start page navigates to for "Set up a new server" (the tour's setup wizard, web/ServerWizard.tsx; docs/deploy.md "Without SSH"). */
 const SETUP_URL = 'taskdesk-setup://open';
+/** The start page's "Try the demo" (D) and the demo page's "Leave the demo" (web/demolink.ts keeps the same two):
+ *  main.cjs opens the demo (web/demo.html: the app with sample tasks, answered in the page) and goes back from it. */
+const DEMO_URL = 'taskdesk-demo://open';
+const DEMO_LEAVE_URL = 'taskdesk-demo://leave';
 /** The start page's "Taskdesk Cloud (hosted)" (edge channel only; main.cjs sets `cloud`): the cloud sign-in page. */
 const { OPEN_URL: CLOUD_URL } = require('./cloudpage.cjs');
 
 /**
  * What a navigation of the main window to one of the start page's own addresses does: 'retry', 'setup', 'server',
- * 'change', 'local', 'ignore', or null for any other address. Only the app's own page (`own`: the start page, the
+ * 'change', 'local', 'demo', 'leave-demo', 'ignore', or null for any other address. Only the app's own page (`own`: the start page, the
  * tour's Where page, the server wizard) may set or change the server, open the local window or start a setup: a
  * server's page that navigates there gets 'ignore', so it cannot switch the app to another server or network.
  * Retry is harmless from any page.
@@ -25,8 +29,8 @@ const { OPEN_URL: CLOUD_URL } = require('./cloudpage.cjs');
 function pageAction(url, own) {
   const u = String(url || '');
   if (u.startsWith(RETRY_URL)) return 'retry';
-  const actions = [[SETUP_URL, 'setup'], [SERVER_URL, 'server'], [CHANGE_URL, 'change'], [LOCAL_URL, 'local']];
-  if (!['taskdesk-setup:', 'taskdesk-server:', 'taskdesk-change:', 'taskdesk-local:'].some((s) => u.startsWith(s))) return null;
+  const actions = [[SETUP_URL, 'setup'], [SERVER_URL, 'server'], [CHANGE_URL, 'change'], [LOCAL_URL, 'local'], [DEMO_URL, 'demo'], [DEMO_LEAVE_URL, 'leave-demo']];
+  if (!['taskdesk-setup:', 'taskdesk-server:', 'taskdesk-change:', 'taskdesk-local:', 'taskdesk-demo:'].some((s) => u.startsWith(s))) return null;
   if (!own) return 'ignore';
   return actions.find(([prefix]) => u.startsWith(prefix))?.[1] || 'ignore';
 }
@@ -229,6 +233,7 @@ function offlinePage(state) {
   <form id="f" hidden><input id="u" type="text" placeholder="taskdesk://join?…" spellcheck="false" autocomplete="off" aria-label="${h('Invite link of your Taskdesk server')}" title="${h('The invite link from your server’s setup.')}"><button type="submit">${h('Connect')}</button></form>
   <div id="su" hidden><p class="alt">${h('No server yet? One with any cloud provider sets itself up, no SSH needed.')}</p><button id="sub" type="button" class="alt-btn">${h('Set up a new server')}<kbd>N</kbd></button></div>
   <div id="cl" hidden><p class="alt">${h('Or let Taskdesk run the server for you, with a Taskdesk Cloud plan.')}</p><button id="clb" type="button" class="alt-btn" title="${h('Sign in to Taskdesk Cloud, the hosted version, and connect to the server it runs for you (C)')}">${h('Taskdesk Cloud (hosted)')}<kbd>C</kbd></button></div>
+  <div id="dm" hidden><p class="alt">${h('Just looking? Try Taskdesk with sample tasks first, no server needed.')}</p><button id="dmb" type="button" class="alt-btn" title="${h('Try Taskdesk with sample tasks. Nothing leaves this computer (D)')}">${h('Try the demo')}<kbd>D</kbd></button></div>
   <button id="c" type="button" class="alt-btn" hidden>${h('Cancel')}<kbd>Esc</kbd></button>
   <div id="cs" hidden><button id="csb" type="button" class="alt-btn" title="${h('Connect to another server with its invite link or address')}">${h('Change server')}<kbd>S</kbd></button></div>
   <div id="s2" hidden><p class="alt">${h('Taskdesk runs on a server already? Connect to it with its address or an invite link.')}</p><button id="s2b" type="button" class="alt-btn">${h('Connect to a server instead')}<kbd>S</kbd></button></div>
@@ -248,6 +253,7 @@ function offlinePage(state) {
     $('f').hidden = !s.ask;
     $('su').hidden = !s.ask;
     $('cl').hidden = !(s.ask && s.cloud);
+    $('dm').hidden = !(s.ask && s.demo);
     if (s.setupLabel) $('sub').firstChild.textContent = s.setupLabel;
     $('c').hidden = !s.cancel;
     $('m').hidden = !s.useMac;
@@ -275,9 +281,11 @@ function offlinePage(state) {
   $('sub').onclick = setup;
   const cloud = () => { location.href = ${JSON.stringify(CLOUD_URL)}; };
   $('clb').onclick = cloud;
+  const demo = () => { location.href = ${JSON.stringify(DEMO_URL)}; };
+  $('dmb').onclick = demo;
   $('c').onclick = retry;
   $('f').onsubmit = (e) => { e.preventDefault(); const v = $('u').value.trim(); if (v) location.href = ${JSON.stringify(SERVER_URL)} + '?url=' + encodeURIComponent(v); };
-  addEventListener('keydown', (e) => { if (s.cancel && e.key === 'Escape') return retry(); if (e.target === $('u')) return; if (e.key === 'Enter' || e.key === 'r') retry(); if (s.useMac && e.key === 'm') useMac(); if ((s.change || s.server2) && e.key === 's') change(); if (s.ask && e.key === 'n') setup(); if (s.ask && s.cloud && e.key === 'c') cloud(); });
+  addEventListener('keydown', (e) => { if (s.cancel && e.key === 'Escape') return retry(); if (e.target === $('u')) return; if (e.key === 'Enter' || e.key === 'r') retry(); if (s.useMac && e.key === 'm') useMac(); if ((s.change || s.server2) && e.key === 's') change(); if (s.ask && e.key === 'n') setup(); if (s.ask && s.cloud && e.key === 'c') cloud(); if (s.ask && s.demo && e.key === 'd') demo(); });
   addEventListener('online', retry);
   setInterval(render, 250);
   render();
@@ -329,4 +337,4 @@ function wantsNetCheck(reason, mesh = false) {
   return Boolean(mesh && reason.kind === 'error' && [502, 503, 504].includes(reason.status));
 }
 
-module.exports = { START_WATCH_MS, watchesStart, MESH_WAIT_MS, DRAW_MS, LIVE_MS, WATCH_MS, loadTimeout, afterLoad, wantsNetCheck, mayRetry, RETRY_URL, SERVER_URL, LOCAL_URL, CHANGE_URL, SETUP_URL, pageAction, backoff, isLocal, reasonOf, pageState, offlinePage };
+module.exports = { START_WATCH_MS, watchesStart, MESH_WAIT_MS, DRAW_MS, LIVE_MS, WATCH_MS, loadTimeout, afterLoad, wantsNetCheck, mayRetry, RETRY_URL, SERVER_URL, LOCAL_URL, CHANGE_URL, SETUP_URL, DEMO_URL, DEMO_LEAVE_URL, pageAction, backoff, isLocal, reasonOf, pageState, offlinePage };

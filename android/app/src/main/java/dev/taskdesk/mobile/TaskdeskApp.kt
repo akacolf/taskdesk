@@ -14,6 +14,8 @@ class TaskdeskApp : Application() {
         PreviewSeen.initialize(this)
         // The app's language also for what runs without a screen (a push, its actions): notification texts, channels.
         I18n.init(this)
+        // The demo's sample tasks, shared by every app (web/demo.json, copied into the assets by the build).
+        Demo.init(this)
         // Push only in a build with the Firebase values of a project (gradle.properties, taskdesk.fcm.*); without them
         // the app runs without push, like an iPhone build without the push entitlement.
         if (BuildConfig.FCM_APP_ID.isNotEmpty() && FirebaseApp.getApps(this).isEmpty()) {

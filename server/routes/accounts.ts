@@ -6,7 +6,7 @@ import os from 'node:os';
 import type { Router } from './router.ts';
 import { serverAccountsHere } from '../privatelogin.ts';
 import { DEMO, DEMO_CONNECTIONS, DEMO_LOGIN, allowedOrigin, json, readBody, route } from './router.ts';
-import { noteProviderStatus, providerLimitedUntil, resumeLimited, resumeOnServerAccount } from '../runner.ts';
+import { noteProviderStatus, providerLimitedUntil, resumeAfterSignIn, resumeLimited, resumeOnServerAccount } from '../runner.ts';
 import { agentSpec } from '../acpagents.ts';
 import { type Provider, type ProviderStatus, KINDS, accountsOf, orderedAccountsOf, shownProviders, baseIdOf, accountOf as providerAccount, addProvider, allModels, catalogExisting, demoPending, demoSignIn, getProvider, providerCatalog, providerModels, keyCommand, listProviders, providerEmail, providerStatus, refreshSignInModels, removeProvider, updateProvider } from '../providers.ts';
 import { forgetProbe, openAgent } from '../acpprobe.ts';
@@ -76,6 +76,21 @@ const addsDefault = (body: Record<string, unknown>) => {
   if (kind === 'acp') return !!agentSpec(typeof body.agent === 'string' ? body.agent : undefined) && body.name === undefined && body.models === undefined && !listProviders().some((x) => x.kind === 'acp' && x.agent === body.agent);
   return url === (info.baseUrl ?? '') && key === (info.key ?? '') && body.name === undefined && body.models === undefined && !listProviders().some((x) => x.kind === kind);
 };
+
+function saveAccountEmail(id: string, person: string | null | undefined, email: string) {
+  const providerEmails = { ...getSettings(person).providerEmails };
+  if (email) providerEmails[id] = email;
+  else delete providerEmails[id];
+  saveSettings({ providerEmails }, person);
+}
+
+function completedLogin(p: Provider, person?: string | null) {
+  refreshSignInModels(p, person);
+  if (p.kind === 'acp' && p.agent) forgetProbe(p.agent);
+  void providerStatus(p, person).then((st) => {
+    if (st.ready && !st.sharedFrom) asPerson(person, () => resumeAfterSignIn(p, person ?? null, st.usage));
+  }).catch((e) => console.warn('Provider sign-in status check failed', p.id, (e as Error).message));
+}
 
 const withLimit = (st: ProviderStatus, person: string | null | undefined): ProviderStatus => {
   noteProviderStatus(person, st);
@@ -219,6 +234,7 @@ export async function finishOpenRouter(person: string | null, flow: { provider: 
       forgetGrantsForKey(provider.key, person);
       storeKeyFor(person, provider.key, key);
     } else setLocalKey(provider.key, key);
+    completedLogin(provider, person);
     return [200, 'OpenRouter is connected. You can close this tab and return to Taskdesk.'];
   } catch {
     return [400, 'Taskdesk could not connect OpenRouter. Return to Taskdesk to try again or use an API key.'];
@@ -313,7 +329,7 @@ export function register(router: Router) {
         return json(res, 200, { terminalId: openAccountTerminal(ctx, {
           cwd: os.homedir(),
           command: accountLoginCommand(String(body.email ?? ''), body.method),
-          onExit: (code) => { if (code === 0) invalidateClaudeLogin(); },
+          onExit: (code) => { if (code === 0) { invalidateClaudeLogin(); completedLogin(getProvider('claude'), ctx.person); } },
         }) });
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });
@@ -359,15 +375,18 @@ export function register(router: Router) {
         const body = await readBody(req);
         if (!editsProviders(ctx) && !addsDefault(body)) return json(res, 403, { error: PROVIDERS_ADMIN });
         try {
+          const email = body.email === undefined ? '' : providerEmail(body.email);
+          if (email === undefined) return json(res, 400, { error: 'Enter a valid email address.' });
+          if (email && mp() && ctx.actor.kind !== 'person') return json(res, 403, { error: 'Only a signed-in person can set an account email.' });
           const p = addProvider({
             kind: String(body.kind ?? ''),
-            name: typeof body.name === 'string' ? body.name : undefined,
             baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
             key: typeof body.key === 'string' ? body.key : undefined,
             keyless: body.keyless === true,
             models: Array.isArray(body.models) ? body.models.map(String) : undefined,
             agent: typeof body.agent === 'string' ? body.agent : undefined,
           }, ctx.person);
+          if (email || getSettings(ctx.person).providerEmails?.[p.id]) saveAccountEmail(p.id, ctx.person, email);
           if (p.kind === 'acp' && p.agent) openAgent(p.agent, ctx.person);
           return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
         } catch (e) {
@@ -472,10 +491,7 @@ export function register(router: Router) {
         const body = await readBody(req);
         const email = typeof body.email === 'string' ? body.email.trim() : null;
         if (email !== '' && !providerEmail(email)) return json(res, 400, { error: 'Enter a valid email address.' });
-        const providerEmails = { ...getSettings(ctx.person).providerEmails };
-        if (email) providerEmails[p.id] = email;
-        else delete providerEmails[p.id];
-        saveSettings({ providerEmails }, ctx.person);
+        saveAccountEmail(p.id, ctx.person, email ?? '');
         return json(res, 200, { ok: true });
       }
       if (parts[3] === 'authorize' && parts.length === 4 && p.kind === 'openrouter') {
@@ -493,7 +509,8 @@ export function register(router: Router) {
           forgetGrantsForKey(p.key, ctx.person);
           storeKeyFor(ctx.person, p.key, value);
           if (p.kind === 'acp' && p.agent) forgetProbe(p.agent);
-          if (p.kind === 'antigravity' || p.kind === 'codex') refreshSignInModels(p, ctx.person);
+          if (value) completedLogin(p, ctx.person);
+          else refreshSignInModels(p, ctx.person);
         } catch (e) {
           return json(res, 400, { error: (e as Error).message });
         }
@@ -525,6 +542,7 @@ export function register(router: Router) {
           const body = await readBody(req);
           if (typeof body.value === 'string' && !isServer()) {
             setLocalKey(p.key, body.value);
+            if (body.value) completedLogin(p, ctx.person);
             if (p.kind === 'acp' && p.agent) forgetProbe(p.agent);
             return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
           }
@@ -549,7 +567,7 @@ export function register(router: Router) {
             cwd: who ? personHome(who) : os.homedir(),
             command,
             ...(account ? { account } : {}),
-            onExit: (code) => { if (code === 0) refreshSignInModels(p, ctx.person); },
+            onExit: (code) => { if (code === 0) completedLogin(p, ctx.person); },
           });
           // The phone apps follow it on GET …/login/<terminalId>; long past any sign-in, it is forgotten.
           providerLogins.set(terminalId, { person: ctx.person ?? null, provider: p.id, kind: p.kind });
@@ -559,14 +577,16 @@ export function register(router: Router) {
         if (parts[3] !== undefined) return json(res, 404, { error: 'Not found' });
         if (!editsProviders(ctx)) return json(res, 403, { error: PROVIDERS_ADMIN });
         const body = await readBody(req);
+        if (body.email !== undefined && mp() && ctx.actor.kind !== 'person') return json(res, 403, { error: 'Only a signed-in person can set an account email.' });
+        if (body.email !== undefined && !providerEmail(body.email)) return json(res, 400, { error: 'Enter a valid email address.' });
         const next = updateProvider(p.id, {
-          ...(typeof body.name === 'string' ? { name: body.name } : {}),
           ...(typeof body.baseUrl === 'string' ? { baseUrl: body.baseUrl } : {}),
           ...(typeof body.key === 'string' ? { key: body.key } : {}),
           ...(typeof body.keyless === 'boolean' ? { keyless: body.keyless } : {}),
           ...(Array.isArray(body.models) ? { models: body.models.map(String) } : {}),
           ...(typeof body.loop === 'boolean' ? { loop: body.loop } : {}),
         }, ctx.person);
+        if (typeof body.email === 'string') saveAccountEmail(p.id, ctx.person, body.email);
         return json(res, 200, withLimit(await providerStatus(next, ctx.person), ctx.person));
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });

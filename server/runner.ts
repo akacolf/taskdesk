@@ -100,7 +100,7 @@ import { MAC_PLACE, macAgentProblem, macCwd, macPlace, macSpawner, prepareMacFol
 import { highMemoryPressure, MEMORY_WAIT, busyReason, decide, macRoom, placementDeps, serverNeed, startLoadSampler, waitText, type Decision as PlaceDecision } from './placement.ts';
 import { Codex, type ThreadEvent, type ThreadOptions } from '@openai/codex-sdk';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { Acp, Updates, agyBin, allowPermission, guardedPermission, googleModels, bridgeServer, BRIDGE, rejectPermission, type AcpChild, type AcpPromptResult } from './antigravity.ts';
+import { Acp, Updates, GOOGLE_VERIFICATION, agyBin, allowPermission, guardedPermission, googleModels, bridgeServer, BRIDGE, rejectPermission, type AcpChild, type AcpPromptResult } from './antigravity.ts';
 import { agentSpec, wrapperMode, antigravityModel, fullAccessCalls, lowReasoningCalls, modelCall, readOnlyCalls, resumeWay, sessionModels, traitCalls, withConfig, withInstructions, type AcpAgentSpec, type AcpCall, type AcpSession } from './acpagents.ts';
 import { acpSpawn, remember } from './acpprobe.ts';
 import { type Provider, KINDS, accountOf, baseIdOf, orderedAccountsOf, agentKeyEnv, cannotRunText, claudeCannotRun, refusedModel, codexAccountEnv, agyRun, needsKey, providerStatus, providerModels, loginCommandsOf, signedInQuiet, tierModelsFor, claudeEnv, claudeSettings, codexBin, codexCli, elsewhereProblem, engineOf, getProvider, runsElsewhere, listProviders, ownerSession, portableSession, readKey, readKeyFor, readSharedKeyFor, sharedSourceUser } from './providers.ts';
@@ -189,6 +189,8 @@ const TRANSIENT_RETRIES = 6;
 const transientTries = new Map<string, number>();
 /** Providers other than Claude that hit their quota, per person: a limited task skips them (fallback.ts). */
 const providerLimits = new LimitBook();
+/** Only a sign-in stop may be lifted before its runtime limit expires. */
+const signedOutLimits = new LimitBook();
 /** Short-lived cooldown for providers whose live status reported 0 % room left, so exhausted accounts ahead in the
  *  fallback order are not re-probed on every task or tick. Kept separate from `providerLimits` so UI reset times stay untouched. */
 const probeExhausted = new LimitBook();
@@ -3779,7 +3781,7 @@ async function acpTurnEnd(task: Task, run: Run, provider: Provider, flavor: AcpF
     const acp = t.acp();
     const text = `${(e as Error).message}${acp.stderr ? ` ${acp.stderr.slice(-300)}` : ''}`;
     const place = placeOf(task);
-    const signedOut = ACP_TURN_SIGNED_OUT.test(text);
+    const signedOut = ACP_TURN_SIGNED_OUT.test(text) || (flavor === AGY && GOOGLE_VERIFICATION.test(text));
     const missing = /\bexit 127\b|\bspawn .+ ENOENT\b/.test(text);
     if (isMacPlace(place) && (signedOut || missing)) {
       run.outcome.placeSetup = true;
@@ -4698,7 +4700,11 @@ async function settleTurn(taskId: string, run: Run) {
     let triedFallback = false;
     if (!claudeHit || !claudeReadyFor(owner)) {
       triedFallback = true;
-      if (from.kind !== 'claude') providerLimits.mark(owner, from.id, until);
+      if (from.kind !== 'claude') {
+        providerLimits.mark(owner, from.id, until);
+        if (outcome.limit.signedOut) signedOutLimits.mark(owner, from.id, until);
+        else signedOutLimits.clear(owner, from.id);
+      }
       const to = transientFallback ?? await pickSubscription(task, from.id);
       if (newerStarted(taskId, run)) return;
       const cur = getTask(taskId) ?? task;
@@ -4733,6 +4739,8 @@ async function settleTurn(taskId: string, run: Run) {
     updateTask(taskId, { status: 'input', pending: 'limit', limitResetsAt: outcome.limit.resetsAt, limitLogin: loginFailed && !noModel, limitNoModel: noModel, limitSignedOut: !!outcome.limit.signedOut && !noModel });
     run.keepFresh = true;
     goOn();
+    // Capture a pending verification now, even if it finishes before the next timer tick.
+    if (outcome.limit.signedOut && !task.incognito) void checkWaitingSignIns().catch(logSignInCheckError);
     if (onServerClaude && !outcome.limit.partial) {
       resumeOnServerAccount();
       // If claudeReadyFor(owner) flipped false between the check above and resumeOnServerAccount(), move to a fallback
@@ -6513,6 +6521,21 @@ export function whileWorked(t: Pick<Task, 'workflow' | 'owner'>, queued: string[
   return (own.length ? `\n\n${n} wrote while you worked:\n${own.join('\n\n')}` : '') + (runs.length ? `\n\nA scheduled run of this workflow came due while you worked:\n${runs[0]}` : '');
 }
 
+/** A completed sign-in and fresh status check for this exact account. A quota stop or a person's card stays put. */
+export function resumeAfterSignIn(p: Provider, person: string | null, usage?: { pct: number; resetsAt?: number | null }[]) {
+  if (exhaustedUntil(usage) !== null) return;
+  if (signedOutLimits.limited(person, p.id)) {
+    signedOutLimits.clear(person, p.id);
+    providerLimits.clear(person, p.id);
+  }
+  for (const t of listTasks()) {
+    if ((t.owner ?? null) !== person || (t.provider || 'claude') !== p.id || t.status !== 'input' || t.pending !== 'limit') continue;
+    if (!(t.limitSignedOut || t.limitLogin) || running.has(t.id) || !fitsTask(p, t) || t.incognito) continue;
+    updateTask(t.id, { limitSignedOut: null, limitLogin: null, limitResetsAt: null });
+    void send(t.id, 'The account is signed in again. Continue where you stopped.', 'continue', 'system');
+  }
+}
+
 /**
  * After a switch: tasks stopped by a usage limit go on. A Claude account switch only resumes the tasks on Claude;
  * a provider the person picks in ⇧A (move: true) also takes over the limited tasks of other providers.
@@ -6626,7 +6649,7 @@ export async function resumeOnFallback(): Promise<number> {
         continue;
       }
       const model = await modelOn(to, cur);
-      if (blocksReloginProvider(cur, to)) continue;
+      if (getTask(cur.id)?.pending !== 'limit' || running.has(cur.id) || blocksReloginProvider(cur, to)) continue;
       const back = backOf(cur, from, to);
       updateTask(cur.id, { provider: to.id === 'claude' ? undefined : to.id, model, limitResetsAt: null, limitFrom: back ?? null });
       if (!cur.brief) void summarize(cur.id);
@@ -6667,9 +6690,33 @@ export function fireReminders(now = Date.now(), deliver: typeof send = send) {
   }
 }
 
+// An external verification can finish after the dialog closed. Observe a failed check followed by a
+// successful one before retrying: some CLIs still report ready while a model call rejects their login.
+const failedSignInChecks = new Set<string>();
+const logSignInCheckError = (e: unknown) => console.warn('Sign-in check failed', (e as Error).message);
+export async function checkWaitingSignIns(probe: (p: Provider, person: string | null) => Promise<Pick<Awaited<ReturnType<typeof providerStatus>>, 'ready' | 'sharedFrom' | 'usage'>> = providerStatus) {
+  const waiting = new Map<string, { provider: Provider; person: string | null }>();
+  for (const t of listTasks()) {
+    if (!t.limitSignedOut || t.status !== 'input' || t.pending !== 'limit' || t.incognito || running.has(t.id)) continue;
+    const provider = getProvider(t.provider);
+    if (provider.id !== t.provider || !fitsTask(provider, t)) continue;
+    const person = t.owner ?? null;
+    waiting.set(JSON.stringify([person, provider.id]), { person, provider });
+  }
+  for (const key of failedSignInChecks) if (!waiting.has(key)) failedSignInChecks.delete(key);
+  await Promise.all([...waiting].map(async ([key, { person, provider }]) => {
+    const st = await probe(provider, person);
+    if (!st.ready || st.sharedFrom) failedSignInChecks.add(key);
+    else if (exhaustedUntil(st.usage) === null && failedSignInChecks.delete(key)) {
+      asPerson(person, () => resumeAfterSignIn(provider, person, st.usage));
+    }
+  }));
+}
+
 export function tick() {
   const now = Date.now();
   checkCappedAccounts();
+  void checkWaitingSignIns().catch(logSignInCheckError);
   resumeOnServerAccount();
   returnFromLimit();
   void resumeOnFallback();

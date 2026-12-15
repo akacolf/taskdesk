@@ -10,19 +10,19 @@ test('the steps clear the inbox to zero: E, 1, H + time, ↵ + text', () => {
   assert.equal(left(p), 4);
   assert.deepEqual(keysFor(p), ['E']);
   p = press(p, k('e'));
-  assert.equal(current(p)?.id, 'signup');
+  assert.equal(current(p)?.id, 't1');
   p = press(p, k('1'));
-  assert.equal(p.tasks.find((t) => t.id === 'signup')?.answer, 'Yes, full width (Recommended)');
+  assert.equal(p.tasks.find((t) => t.id === 't1')?.answer, 'US · Virginia (Recommended)');
   assert.deepEqual(keysFor(p), ['H']);
   p = press(p, k('h'));
   assert.equal(p.mode, 'remind');
   p = press(typed(p, 'tom'), k('Enter'));
-  assert.equal(p.tasks.find((t) => t.id === 'offsite')?.where, 'later');
+  assert.equal(p.tasks.find((t) => t.id === 't12')?.where, 'later');
   p = press(p, k('Enter'));
   assert.equal(p.mode, 'reply');
   p = press(typed(p, '$29'), k('Enter'));
   assert.ok(atZero(p));
-  assert.equal(p.tasks.find((t) => t.id === 'pricing')?.answer, '$29');
+  assert.equal(p.tasks.find((t) => t.id === 't3')?.answer, '$29');
 });
 
 test('a wrong key counts a miss and changes nothing', () => {
@@ -30,7 +30,7 @@ test('a wrong key counts a miss and changes nothing', () => {
   p = press(p, k('j'));
   p = press(p, k('1'));
   assert.equal(p.miss, 2);
-  assert.equal(current(p)?.id, 'report');
+  assert.equal(current(p)?.id, 't2');
   p = press(p, k('e', { meta: true }));
   assert.equal(p.miss, 3);
   p = press(p, k('E'));
@@ -40,10 +40,10 @@ test('a wrong key counts a miss and changes nothing', () => {
 test('Z puts the last step back on top of Needs you, with its old answer', () => {
   let p = press(press(start(), k('e')), k('1'));
   p = press(p, k('z'));
-  assert.equal(current(p)?.id, 'signup');
+  assert.equal(current(p)?.id, 't1');
   assert.equal(current(p)?.answer, undefined);
   p = undo(p);
-  assert.equal(current(p)?.id, 'report');
+  assert.equal(current(p)?.id, 't2');
   assert.equal(undo(p).said, 'Nothing to undo.');
 });
 
@@ -86,7 +86,7 @@ test('in German the remind rows are found by the words shown, and English still 
     // The step itself: H, "morgen", ↵ puts the task away until tomorrow morning.
     const p = press(typed(press(press(press(start(), k('e')), k('1')), k('h')), 'morgen'), k('Enter'));
     assert.equal(p.mode, 'list');
-    assert.equal(p.tasks.find((x) => x.id === 'offsite')?.where, 'later');
+    assert.equal(p.tasks.find((x) => x.id === 't12')?.where, 'later');
     assert.equal(p.said, 'Later: tomorrow morning.');
     // Every example the German hints name is a time the practice accepts.
     const { why } = sayFor(press(press(press(start(), k('e')), k('1')), k('h')));
@@ -105,6 +105,6 @@ test('at zero Z brings the last task back', () => {
   p = press(typed(press(p, k('Enter')), '$29'), k('Enter'));
   assert.ok(atZero(p));
   p = press(p, k('z'));
-  assert.equal(current(p)?.id, 'pricing');
+  assert.equal(current(p)?.id, 't3');
   assert.equal(press(start(), k('x')).miss, 1);
 });

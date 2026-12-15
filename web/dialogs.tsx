@@ -400,7 +400,7 @@ export function AccountSwitch({
   };
 
   const googleLogin = useAntigravitySignIn((provider) => {
-    setCheckingIds((ids) => (ids.includes(provider.id) ? ids : [...ids, provider.id]));
+    onSwitched(tr('{name} connected.', { name: provider.email ?? provider.name }));
     load();
   });
   const terminal = (p: ProviderStatus, what: 'key' | 'login') => {
@@ -553,6 +553,7 @@ export function AccountSwitch({
           setAdding(false);
           if (result?.provider) {
             const updated = result.provider;
+            if (result.connected) onSwitched(result.message ?? tr('{name} connected.', { name: updated.email ?? updated.name }));
             setProviders((l) => mergeProvider(l, updated));
             if (result.checking && !updated.ready) {
               setCheckingIds((ids) => (ids.includes(updated.id) ? ids : [...ids, updated.id]));

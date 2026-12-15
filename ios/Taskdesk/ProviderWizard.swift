@@ -53,7 +53,7 @@ enum ProviderWizard {
         var label: String {
             switch self {
             case .provider: return tr("Provider")
-            case .identity: return tr("Name")
+            case .identity: return tr("Account email")
             case .config: return tr("Settings")
             case .signin: return tr("Sign in")
             }
@@ -196,7 +196,7 @@ enum ProviderWizard {
 
     static func stepsOf(_ entry: CatalogEntry) -> [Step] {
         if entry.kind == "claude" { return [.provider, .signin] }
-        return [.provider, .identity] + (fieldsOf(entry.kind).isEmpty ? [] : [.config]) + [.signin]
+        return [.provider, fieldsOf(entry.kind).isEmpty ? .identity : .config, .signin]
     }
 
     static func nextStep(_ entry: CatalogEntry, from at: Step) -> Step? {
@@ -221,22 +221,17 @@ enum ProviderWizard {
         !entry.multi && entry.kind != "claude" && !existingOf(entry, in: existing).isEmpty
     }
 
-    static func suggestedName(_ entry: CatalogEntry, in existing: [ProviderStub]) -> String {
-        let n = existingOf(entry, in: existing).count
-        return n > 0 ? "\(entry.label) \(n + 1)" : entry.label
-    }
-
     static func parseModels(_ raw: String) -> [String] {
         raw.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init).filter { !$0.isEmpty }
     }
 
-    static func addBody(_ entry: CatalogEntry, name: String, values: [String: String]) -> [String: Any] {
+    static func addBody(_ entry: CatalogEntry, email: String, values: [String: String]) -> [String: Any] {
         let fields = fieldsOf(entry.kind)
         func has(_ id: String) -> Bool { fields.contains { $0.id == id && fieldShown($0, values: values) } }
         var body: [String: Any] = ["kind": entry.kind]
         if let agent = entry.agent, !agent.isEmpty { body["agent"] = agent }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty && trimmed != entry.label { body["name"] = trimmed }
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { body["email"] = trimmed }
         if has("baseUrl") { body["baseUrl"] = (values["baseUrl"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         if entry.kind == "anthropic" {
             if values["auth"] == "none" {
@@ -402,12 +397,10 @@ enum ProviderMenu {
         }
     }
 
-    static func editBody(name: String, baseUrl: String, key: String, keyless: Bool, models: String, provider p: ProviderUsage) -> [String: Any] {
+    static func editBody(baseUrl: String, key: String, keyless: Bool, models: String, provider p: ProviderUsage) -> [String: Any] {
         var body: [String: Any] = [
             "models": ProviderWizard.parseModels(models),
         ]
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedName.isEmpty { body["name"] = trimmedName }
         if p.editableUrl == true {
             body["baseUrl"] = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -435,7 +428,7 @@ struct ProviderWizardView: View {
     @State private var entry: CatalogEntry?
     @State private var query = ""
     @State private var more = false
-    @State private var name = ""
+    @State private var email = ""
     @State private var values: [String: String] = [:]
     @State private var created: ProviderUsage?
     @State private var prov: ProviderUsage?
@@ -548,9 +541,9 @@ struct ProviderWizardView: View {
         if let entry {
             Text(tr(entry.label)).font(.headline).foregroundStyle(Palette.ink)
             VStack(alignment: .leading, spacing: 6) {
-                Text(tr("Name")).font(.caption.weight(.semibold)).foregroundStyle(Palette.inkMuted)
-                TextField(tr(entry.label), text: $name)
-                    .textInputAutocapitalization(.words).autocorrectionDisabled()
+                Text(tr("Account email")).font(.caption.weight(.semibold)).foregroundStyle(Palette.inkMuted)
+                TextField(tr("Account email"), text: $email)
+                    .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .padding(10).background(Palette.surface, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
             }
@@ -559,7 +552,7 @@ struct ProviderWizardView: View {
                  ? (entry.account == true
                     ? tr("You have {n} of these already; this one is another account. Sign in with a different login next: when one account hits its limit, tasks go on with the other.", ["n": count])
                     : tr("You have {n} of these already; this one is added next to it.", ["n": count]))
-                 : tr("The name shows in the model picker and on every task that runs on it."))
+                 : "")
                 .font(.caption).foregroundStyle(Palette.inkFaint)
             Button { goForward() } label: {
                 wizardPill(busy ? tr("Adding…") : tr("Next##step"), primary: true)
@@ -613,13 +606,16 @@ struct ProviderWizardView: View {
                     note = done.connectors
                         ? tr("{email} added. Your tasks now get your claude.ai connectors.", ["email": email])
                         : (store.multiplayer ? tr("{email} added. Everyone's tasks can use it.", ["email": email]) : tr("{email} added. New tasks use it now.", ["email": email]))
+                    store.show(note ?? email, undo: nil, reopen: nil)
                     onChange()
+                    dismiss()
                 }
             } else if let p = prov {
                 if ProviderWizard.followsSignIn(p.kind) && p.signIn != nil {
                     ProviderSignInCard(provider: p) { updated in
                         prov = updated
-                        note = tr("{name} is ready.", ["name": updated.name])
+                        store.show(tr("{name} connected.", ["name": updated.email ?? updated.name]), undo: nil, reopen: nil)
+                        dismiss()
                         onChange()
                     }
                 } else if p.key != nil && p.keyless != true {
@@ -703,7 +699,7 @@ struct ProviderWizardView: View {
         error = nil
         note = nil
         values = ProviderWizard.initialValues(e.kind)
-        name = ProviderWizard.suggestedName(e, in: existing)
+        email = ""
         created = nil
         prov = nil
         keyInput = ""
@@ -725,6 +721,7 @@ struct ProviderWizardView: View {
 
     private func goForward() {
         guard !busy, let entry else { return }
+        if step == .identity, ["codex", "antigravity"].contains(entry.kind), email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { error = tr("Fill this in."); return }
         if step == .config {
             let problems = ProviderWizard.configProblems(kind: entry.kind, values: values)
             if let first = problems.first { error = first; return }
@@ -742,7 +739,7 @@ struct ProviderWizardView: View {
         guard let api = store.api else { return }
         busy = true
         error = nil
-        let body = ProviderWizard.addBody(entry, name: name, values: values)
+        let body = ProviderWizard.addBody(entry, email: email, values: values)
         Task {
             do {
                 let p = try await api.addProvider(body)
@@ -795,7 +792,7 @@ struct ProviderWizardView: View {
                 let st = try await api.setProviderKey(p.id, value: val)
                 prov = st
                 keyInput = ""
-                if st.ready { note = tr("{name}: key saved.", ["name": st.name]) }
+                if st.ready { store.show(tr("{name}: key saved.", ["name": st.name]), undo: nil, reopen: nil); dismiss() }
                 else { error = "\(st.name): \(st.status)" }
                 onChange()
             } catch {
@@ -834,7 +831,7 @@ struct ProviderSignInCard: View {
             } else if let s = state {
                 if s.done {
                     if s.ok {
-                        Label(tr("Signed in."), systemImage: "checkmark.circle").font(.footnote).foregroundStyle(Palette.inkMuted)
+                        ShimmerText(tr("Checking…"), font: .footnote)
                     } else {
                         Text(s.error?.isEmpty == false ? s.error! : tr("The sign-in did not finish.")).font(.footnote).foregroundStyle(Palette.danger)
                         Button(action: start) { signInPill(tr("Try again"), primary: false) }.buttonStyle(PressableStyle())
@@ -919,13 +916,19 @@ struct ProviderSignInCard: View {
                     let s = try await api.providerLoginStatus(provider.id, terminalId: tid)
                     await MainActor.run { state = s }
                     if s.done {
-                        if s.ok, let updated = try? await api.providerStatus(provider.id) {
+                        if s.ok {
+                            let updated = try await api.providerStatus(provider.id)
+                            guard !Task.isCancelled else { return }
+                            guard updated.ready, updated.sharedFrom == nil else {
+                                await MainActor.run { terminalId = nil; error = updated.sharedFrom == nil ? updated.status : tr("The sign-in did not finish.") }
+                                return
+                            }
                             await MainActor.run { onDone(updated) }
                         }
                         return
                     }
                 } catch {
-                    await MainActor.run { self.error = error.localizedDescription }
+                    await MainActor.run { terminalId = nil; self.error = error.localizedDescription }
                     return
                 }
             }

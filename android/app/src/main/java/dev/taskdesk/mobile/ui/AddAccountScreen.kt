@@ -67,16 +67,22 @@ private val EMAIL = Regex("""^[^\s@]+@[^\s@]+\.[^\s@]{2,}$""")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddAccountScreen(api: Api, shared: Boolean, adds: Boolean = shared, onChanged: () -> Unit, onBack: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
     val clip = LocalClipboardManager.current
     var catalog by remember { mutableStateOf<ProviderCatalog?>(null) }
     var existing by remember { mutableStateOf<List<ProviderStub>>(emptyList()) }
+    fun finish(message: String) {
+        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        onChanged()
+        onBack()
+    }
     var step by remember { mutableStateOf(ProviderWizard.Step.PROVIDER) }
     var entry by remember { mutableStateOf<CatalogEntry?>(null) }
     var query by remember { mutableStateOf("") }
     var more by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
     var values by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var created by remember { mutableStateOf<ProviderUsage?>(null) }
     var prov by remember { mutableStateOf<ProviderUsage?>(null) }
@@ -102,7 +108,7 @@ fun AddAccountScreen(api: Api, shared: Boolean, adds: Boolean = shared, onChange
         error = null
         note = null
         values = ProviderWizard.initialValues(e.kind)
-        name = ProviderWizard.suggestedName(e, existing)
+        email = ""
         created = null
         prov = null
         keyInput = ""
@@ -123,6 +129,7 @@ fun AddAccountScreen(api: Api, shared: Boolean, adds: Boolean = shared, onChange
     fun goForward() {
         val e = entry ?: return
         if (busy) return
+        if (step == ProviderWizard.Step.IDENTITY && e.kind in listOf("antigravity", "codex") && email.isBlank()) { error = tr("Fill this in."); return }
         if (step == ProviderWizard.Step.CONFIG) {
             val problems = ProviderWizard.configProblems(e.kind, values)
             if (problems.isNotEmpty()) { error = problems.first(); return }
@@ -139,7 +146,7 @@ fun AddAccountScreen(api: Api, shared: Boolean, adds: Boolean = shared, onChange
         }
         busy = true
         error = null
-        val body = ProviderWizard.addBody(e, name, values)
+        val body = ProviderWizard.addBody(e, email, values)
         scope.launch {
             runCatching { api.addProvider(body) }.onSuccess { added ->
                 created = added
@@ -229,13 +236,13 @@ fun AddAccountScreen(api: Api, shared: Boolean, adds: Boolean = shared, onChange
                 ProviderWizard.Step.IDENTITY -> {
                     val e = entry ?: return@Column
                     Text(tr(e.label), style = MaterialTheme.typography.titleMedium, color = p.ink, fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(tr("Name")) })
+                    OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), label = { Text(tr("Account email")) })
                     val count = ProviderWizard.existingOf(e, existing).size
                     Text(
                         if (e.multi && count > 0) {
                             if (e.account == true) tr("You have {n} of these already; this one is another account. Sign in with a different login next: when one account hits its limit, tasks go on with the other.", "n" to count.toString())
                             else tr("You have {n} of these already; this one is added next to it.", "n" to count.toString())
-                        } else tr("The name shows in the model picker and on every task that runs on it."),
+                        } else "",
                         style = MaterialTheme.typography.bodySmall, color = p.inkFaint,
                     )
                     Button(onClick = { goForward() }, enabled = !busy) { Text(if (busy) tr("Adding…") else tr("Next##step")) }
@@ -277,13 +284,12 @@ fun AddAccountScreen(api: Api, shared: Boolean, adds: Boolean = shared, onChange
                         e.kind == "claude" -> AddClaude(api, shared = shared) { email, full ->
                             note = if (full) tr("{email} added. Your tasks now get your claude.ai connectors.", "email" to email)
                                 else if (shared) tr("{email} added. Everyone's tasks can use it.", "email" to email) else tr("{email} added. New tasks use it now.", "email" to email)
-                            error = null; onChanged()
+                            error = null; finish(note.orEmpty())
                         }
                         pr == null -> Busy(tr("Checking…"))
                         ProviderWizard.followsSignIn(pr.kind) && pr.signIn != null -> ProviderSignInBox(api, pr) { updated ->
                             prov = updated
-                            note = tr("{name} is ready.", "name" to updated.name)
-                            onChanged()
+                            finish(tr("{name} connected.", "name" to (updated.email ?: updated.name)))
                         }
                         pr.key != null && pr.keyless != true -> {
                             Text(pr.name, color = p.ink, fontWeight = FontWeight.SemiBold)
@@ -299,8 +305,7 @@ fun AddAccountScreen(api: Api, shared: Boolean, adds: Boolean = shared, onChange
                                 scope.launch {
                                     runCatching { api.setProviderKey(pr.id, keyInput.trim()) }.onSuccess { st ->
                                         prov = st; keyInput = ""
-                                        if (st.ready) note = tr("{name}: key saved.", "name" to st.name) else error = "${st.name}: ${st.status}"
-                                        onChanged()
+                                        if (st.ready) finish(tr("{name}: key saved.", "name" to st.name)) else error = "${st.name}: ${st.status}"
                                     }.onFailure { error = it.message }
                                     busy = false
                                 }
@@ -364,7 +369,14 @@ internal fun ProviderSignInBox(api: Api, provider: ProviderUsage, onCancel: (() 
             state = s
             if (s.done) {
                 if (s.ok) {
-                    runCatching { api.providerStatus(provider.id) }.onSuccess { onDone(it) }
+                    val updated = try { api.providerStatus(provider.id) } catch (e: Exception) { error = e.message; state = null; terminalId = null; break }
+                    if (!updated.ready || updated.sharedFrom != null) {
+                        error = if (updated.sharedFrom == null) updated.status else tr("The sign-in did not finish.")
+                        state = null
+                        terminalId = null
+                        break
+                    }
+                    onDone(updated)
                 }
                 break
             }
@@ -379,7 +391,7 @@ internal fun ProviderSignInBox(api: Api, provider: ProviderUsage, onCancel: (() 
         val s = state
         when {
             busy || (terminalId != null && (s == null || (s.url == null && !s.done))) -> Busy(tr("Getting the sign-in link…"))
-            s != null && s.done && s.ok -> Text(tr("Signed in."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+            s != null && s.done && s.ok -> Busy(tr("Checking…"))
             s != null && s.done -> {
                 Text(s.error?.takeIf { it.isNotBlank() } ?: tr("The sign-in did not finish."), style = MaterialTheme.typography.bodySmall, color = p.danger)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

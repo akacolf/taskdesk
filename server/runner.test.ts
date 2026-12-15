@@ -1893,3 +1893,48 @@ test('Codex leaves out the connectors the person\'s own Codex loads, listed once
   assert.equal(cachedServerNames(cache, 't1', 's1'), own);
   assert.equal(cachedServerNames(cache, 't1', 's2'), undefined);
 });
+
+test('a verified account resumes its owner’s signed-out chat once and leaves other waits alone', async () => {
+  const { resumeAfterSignIn } = await import('./runner.ts');
+  const { getProvider } = await import('./providers.ts');
+  const p = getProvider('claude');
+  const stopped = (owner: string, signedOut: boolean, provider = p.id) => {
+    const t = ownTask(owner);
+    store.updateTask(t.id, { provider, pending: 'limit', status: 'input', limitSignedOut: signedOut });
+    return t.id;
+  };
+  const id = stopped('sam', true);
+  const others = [stopped('bob', true), stopped('sam', false), stopped('sam', true, 'codex')];
+  resumeAfterSignIn(p, 'sam', [{ pct: 100 }]);
+  assert.equal(store.getTask(id)?.limitSignedOut, true);
+  resumeAfterSignIn(p, 'sam');
+  resumeAfterSignIn(p, 'sam');
+  const continuations = () => store.getEvents(id).filter(e => e.kind === 'user' && e.text.startsWith('The account is signed in again.'));
+  await until('the chat resumes', () => continuations().length > 0);
+  assert.equal(continuations().length, 1);
+  for (const other of others) assert.equal(store.getTask(other)?.pending, 'limit');
+  await until('the test turn ends', () => !store.getTask(id)?.busy);
+});
+
+test('external verification resumes after the exact subscription becomes ready, even with no dialog open', async () => {
+  const { checkWaitingSignIns } = await import('./runner.ts');
+  const { addProvider, removeProvider } = await import('./providers.ts');
+  const p = addProvider({ kind: 'antigravity' });
+  const t = ownTask('sam');
+  store.updateTask(t.id, { provider: p.id, pending: 'limit', status: 'input', limitSignedOut: true });
+  const check = (ready: boolean, sharedFrom?: string) => checkWaitingSignIns(async (provider, person) => {
+    const own = provider.id === p.id && person === 'sam';
+    return { ...provider, ready: own && ready, sharedFrom, status: 'test' };
+  });
+  try {
+    await check(true);
+    await check(false);
+    await check(true, 'kim');
+    assert.equal(store.getTask(t.id)?.limitSignedOut, true);
+    await check(true);
+    assert.ok(!store.getTask(t.id)?.limitSignedOut);
+    await until('the test turn ends', () => !store.getTask(t.id)?.busy);
+  } finally {
+    removeProvider(p.id);
+  }
+});

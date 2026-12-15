@@ -9,8 +9,9 @@ export default defineConfig({
   build: {
     outDir: '../dist',
     emptyOutDir: true,
-    // where.html: the desktop app's own first screen where it has no service (Windows, web/where.tsx).
-    rollupOptions: { input: { main: fileURLToPath(new URL('web/index.html', import.meta.url)), where: fileURLToPath(new URL('web/where.html', import.meta.url)) } },
+    // where.html: the desktop app's own first screen where it has no service (Windows, web/where.tsx); demo.html: the
+    // demo with sample tasks, answered in the page (web/demo.tsx).
+    rollupOptions: { input: { main: fileURLToPath(new URL('web/index.html', import.meta.url)), where: fileURLToPath(new URL('web/where.html', import.meta.url)), demo: fileURLToPath(new URL('web/demo.html', import.meta.url)) } },
   },
   server: {
     port: 5271,

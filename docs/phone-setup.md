@@ -17,7 +17,7 @@ it leads to, where Back goes, the hosting company and the phase bar). The rule: 
 
 What a phone leaves out, and why (`PHONE_WHY` in `web/setupflow.ts`):
 
-- **P0, the practice**: it teaches the desktop app's keys; a phone has no keyboard. After the join the phone starts at
+- **P0, the keyboard demo**: it teaches the desktop app's keys; a phone has no keyboard. After the join the phone starts at
   P1, the name.
 - **Only on this computer** on S1: agents cannot run on a phone.
 - **P4 Bring your work, P5 computer use, P6 the macOS permissions**: they are about a computer. The setup checklist

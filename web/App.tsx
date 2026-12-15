@@ -220,6 +220,7 @@ import { clientOs, computerName } from "./device.ts";
 import { isTyping, inOverlay } from "./typing.ts";
 import { badgeClass } from "./ui/classes.ts";
 import { lazyPage } from "./lazypage.tsx";
+import { inDemo, LEAVE_DEMO_EVENT } from "./demolink.ts";
 
 // Opened on demand (web/lazypage.tsx): not part of the start bundle.
 const DesignGallery = lazyPage(() => import("./DesignGallery.tsx").then((m) => m.DesignGallery));
@@ -6130,6 +6131,14 @@ export function App() {
         hint: undefined,
         run: () => setTour(true),
       },
+      // The demo (web/demo.html): the app with sample tasks, answered in the page. Its own page leaves it (⇧⌘L). In a
+      // browser it opens in a new tab, so someone can try Taskdesk next to the real tasks; the desktop app has it on its
+      // start page and the welcome tour's first screen (its own copy of the page, electron/main.cjs openDemo).
+      ...(inDemo()
+        ? [{ id: "leave-demo", label: tr("Leave the demo"), group: "Taskdesk", hint: "⇧⌘L", run: () => window.dispatchEvent(new Event(LEAVE_DEMO_EVENT)) }]
+        : inElectron
+          ? []
+          : [{ id: "try-demo", label: tr("Try the demo"), group: "Taskdesk", hint: undefined, run: () => void window.open("/demo.html", "_blank", "noopener") }]),
       // End now for each live access (protected accounts, website logins, the computer): ending only takes rights away.
       ...liveNow.map((a) => ({
         id: `live-end-${a.id}`,
@@ -6413,6 +6422,8 @@ export function App() {
           return isServerMode();
         case "incognito":
           return has("incognito", caps);
+        case "demo":
+          return inDemo();
         default:
           return true;
       }

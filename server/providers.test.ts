@@ -251,6 +251,9 @@ test('probeAntigravity runs models before /usage sequentially and skips /usage o
     return { ok: false, out: 'timeout' };
   });
   assert.deepEqual(usageFail, { ok: true, usage: [] });
+  const challenge = 'VALIDATION_REQUIRED: verify your Google account';
+  const verify = await probeAntigravity(async (args) => ({ ok: true, out: args[0] === 'models' ? 'gemini-4-neon-high\tGemini 4 Neon' : challenge }));
+  assert.deepEqual(verify, { ok: false, out: challenge });
 });
 
 test('antigravityErrorStatus only says Not signed in for auth errors or empty output', () => {
