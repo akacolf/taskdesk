@@ -7,6 +7,7 @@
 // in:inbox, in:done (in:archive), in:later (in:snoozed), in:anywhere. A value may be quoted: from:"Jane Weber".
 // Gmail's other operators (after:, label:, …) are left to Gmail's own search of the whole mailbox.
 import type { InboxMessage, InboxThread } from "./inbox-rules.ts";
+import { spellLetters } from "../kit/lib/letters.mjs";
 
 export type InboxSearch = {
   /** Plain words and phrases, normalized (norm). */
@@ -31,11 +32,10 @@ export type InboxSearch = {
 
 type Token = { raw: string; neg: boolean; key: string | null; value: string };
 
-/** Lower case, no accents (é → e, ü → u), ß → ss. */
+/** Lower case, no accents (é → e, ü → u), and the Latin letters that have none to drop spelled in ASCII (ß → ss,
+ *  ø → o, ł → l, ı → i, æ → ae: kit/lib/letters.mjs), so "sorensen" finds Sørensen and "lodz" Łódź. */
 export const norm = (s: string) =>
-  s
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
+  spellLetters(s.normalize("NFKD").replace(/\p{M}/gu, ""))
     .toLowerCase()
     .replace(/ß/g, "ss");
 

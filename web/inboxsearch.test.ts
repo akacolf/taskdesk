@@ -53,6 +53,18 @@ test("matchThread: all words in any order, case and accents do not count", () =>
   assert.ok(!matchThread(t, parseSearch(""), now), "an empty query matches nothing");
 });
 
+test("matchThread: letters without an accent to drop (ø, ł, ı, æ) are found in plain letters too", () => {
+  const t = th("a", { messages: [{ id: "m", from: "Søren Łukasz", at: now, text: "Kırmızı Æble aus Łódź" }], people: ["Søren Łukasz"] });
+  assert.ok(matchThread(t, parseSearch("soren lukasz"), now));
+  assert.ok(matchThread(t, parseSearch("kirmizi"), now));
+  assert.ok(matchThread(t, parseSearch("aeble lodz"), now));
+  assert.ok(matchThread(t, parseSearch("from:soren"), now));
+  // Typed with the letter itself it still finds it.
+  assert.ok(matchThread(t, parseSearch("Søren Łódź"), now));
+  assert.deepEqual(highlight("Hej Søren!", ["soren"]), [{ text: "Hej ", hit: false }, { text: "Søren", hit: true }, { text: "!", hit: false }]);
+  assert.deepEqual(highlight("Æble", ["aeble"]), [{ text: "Æble", hit: true }]);
+});
+
 test("matchThread: from:, to:, subject:, is:unread, has:attachment, in:", () => {
   const mine = th("m", { messages: [{ id: "1", from: "Jane Weber", at: now, text: "hi", to: "tim@example.com" }, { id: "2", from: "Tim", fromMe: true, at: now + 1, text: "ok", to: "jane@example.com", files: ["offer.pdf"] }], unread: true });
   assert.ok(matchThread(mine, parseSearch("from:jane"), now));
