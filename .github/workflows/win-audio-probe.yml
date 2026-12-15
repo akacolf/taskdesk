@@ -18,12 +18,14 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Electron
-        shell: bash
+        shell: pwsh
         run: |
-          v=$(node -p "require('./package.json').devDependencies?.electron || require('./package.json').dependencies?.electron" | tr -d '^~')
-          echo "electron $v"
-          curl -fsSL -o "$RUNNER_TEMP/el.zip" "https://github.com/electron/electron/releases/download/v$v/electron-v$v-win32-x64.zip"
-          mkdir -p "$RUNNER_TEMP/el" && tar -xf "$RUNNER_TEMP/el.zip" -C "$RUNNER_TEMP/el" && ls "$RUNNER_TEMP/el/electron.exe"
+          $v = (Get-Content package.json | ConvertFrom-Json).devDependencies.electron -replace '[\^~]',''
+          if (-not $v) { $v = (Get-Content package.json | ConvertFrom-Json).dependencies.electron -replace '[\^~]','' }
+          Write-Host "electron $v"
+          Invoke-WebRequest -Uri "https://github.com/electron/electron/releases/download/v$v/electron-v$v-win32-x64.zip" -OutFile "$env:RUNNER_TEMP\el.zip"
+          Expand-Archive "$env:RUNNER_TEMP\el.zip" -DestinationPath "$env:RUNNER_TEMP\el"
+          Get-Item "$env:RUNNER_TEMP\el\electron.exe"
       - name: Windows audio service and a virtual microphone
         if: matrix.mode == 'virtual-cable'
         continue-on-error: true
