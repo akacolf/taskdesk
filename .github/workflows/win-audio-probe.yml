@@ -1,0 +1,48 @@
+name: Windows audio service probe (#1348)
+on:
+  push:
+    branches: ['probe/1348-windows-audio']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [fake-device, virtual-cable]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Electron
+        shell: bash
+        run: |
+          v=$(node -p "require('./package.json').devDependencies?.electron || require('./package.json').dependencies?.electron" | tr -d '^~')
+          mkdir -p "$RUNNER_TEMP/el" && cd "$RUNNER_TEMP/el" && npm init -y >/dev/null && npm i "electron@$v" >/dev/null
+      - name: Windows audio service and a virtual microphone
+        if: matrix.mode == 'virtual-cable'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Set-Service audiosrv -StartupType Automatic; Start-Service audiosrv; Start-Service AudioEndpointBuilder -ErrorAction SilentlyContinue
+          choco install vb-cable -y --no-progress
+          Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Format-Table -AutoSize
+      - name: Probe
+        shell: bash
+        env:
+          PROBE_OUT: probe-${{ matrix.mode }}.json
+        run: |
+          el="$RUNNER_TEMP/el/node_modules/electron/dist/electron.exe"
+          if [ "${{ matrix.mode }}" = fake-device ]; then
+            "$el" scripts/win-audio-probe/main.cjs --use-fake-device-for-media-stream
+          else
+            "$el" scripts/win-audio-probe/main.cjs
+          fi
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: probe-${{ matrix.mode }}
+          path: probe-*.json
