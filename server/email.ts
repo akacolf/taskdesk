@@ -11,13 +11,14 @@
 import path from 'node:path';
 import dns from 'node:dns/promises';
 import { internalAddress } from './netaddr.ts';
+import { quoteHeadAt } from '../kit/lib/quotehead.mjs';
 import { ImapFlow } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
 import nodemailer from 'nodemailer';
 import { readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
-import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
+import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
 
 type Server = { host: string; port: number; secure: boolean };
 /**
@@ -106,23 +107,28 @@ export function toEmail(md: string): string {
 // agent sent in the same thread is left out: the agent wrote it and has it already. Commands and link codes read the
 // own words alone.
 
-/** "On Mon, 7 Dec 2026 at 22:01, Taskdesk <…> wrote:" (may wrap onto the next line), German "Am … schrieb …:": how many lines. */
+/**
+ * "On Mon, 7 Dec 2026 at 22:01, Taskdesk <…> wrote:" (may wrap onto the next line), German "Am … schrieb …:": how many lines.
+ * Other languages by the header's shape, right above the quote: "El lun, 7 dic 2026 a las 22:01, Taskdesk (<…>) escribió:",
+ * "Le lun. 7 déc. 2026 à 22:01, Taskdesk <…> a écrit :", "În lun., 7 dec. 2026 la 22:01, Taskdesk <…> a" / "scris:".
+ */
 function attribAt(lines: string[], i: number): number {
   const l = lines[i] ?? '';
   const n = lines[i + 1] ?? '';
   if (/^On .{4,200} wrote:\s*$/.test(l) || /^Am .{4,200} schrieb .{0,200}:\s*$/.test(l)) return 1;
   if (/^On .{4,200}$/.test(l) && /^[^>].{0,200}wrote:\s*$/.test(n)) return 2;
   if (/^Am .{4,200}$/.test(l) && /^[^>].{0,200}schrieb.{0,200}:\s*$/.test(n)) return 2;
-  return 0;
+  return quoteHeadAt(lines, i);
 }
 /** A line below which the mail is no longer the person's message: a signature ("-- "), an earlier or forwarded mail. */
 const SIG = /^-- ?$/;
-const SEPARATOR = /^(-{2,}\s*(Original Message|Ursprüngliche Nachricht|Forwarded message|Weitergeleitete Nachricht)\s*-{2,}|_{10,}|Begin forwarded message:|Anfang der weitergeleiteten Nachricht:)\s*$/i;
+/** In any language a phrase between dashes is one too: "-----Mensaje original-----", "---------- Mesaj redirecționat ---------". */
+const SEPARATOR = /^(-{2,}\s*(Original Message|Ursprüngliche Nachricht|Forwarded message|Weitergeleitete Nachricht)\s*-{2,}|-{4,}\s*\p{L}[^-]{0,60}?\s*-{4,}|_{10,}|Begin forwarded message:|Anfang der weitergeleiteten Nachricht:)\s*$/iu;
 const isQuote = (l: string) => /^>/.test(l);
 /** "Sent from my iPhone" and the like, that mail apps add at the end. */
 const SENT_FROM = /^(sent from (my )?|von meinem |gesendet von |get outlook for )/i;
-/** Outlook's header fields of a quoted or forwarded mail. */
-const FIELD = /^(from|sent|to|cc|subject|date|von|gesendet|an|betreff|datum):\s/i;
+/** Outlook's header fields of a quoted or forwarded mail, in any language by their shape: a short label and ":" ("From:", "Asunto:", "De :"). */
+const FIELD = /^\p{L}[\p{L} ]{0,20}\s?:\s/u;
 /** Whitespace and line wrapping do not count, nor the <…> a mail app puts around links. */
 const norm = (s: string) => s.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
 const tidy = (lines: string[]) => lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -263,7 +269,15 @@ export function senderVerified(headers: string[], from: string, trusted: string[
     const authserv = id.split(' ')[0];
     if (!trusted.some((t) => under(authserv, t))) continue;
     for (const c of clauses) {
-      const prop = (k: string) => new RegExp(`(?:^|\\s)${k.replace('.', '\\.')}=@?(?:[^@\\s]*@)?([a-z0-9.-]+)`).exec(c)?.[1];
+      // The whole value up to the next space (a quoted one without its quotes), its domain after the last "@": a value
+      // with anything else in it (header.d=example.com_x.evil.test) is no domain, never its first part, and an empty
+      // one (''), so a header.d that is no domain does not fall back to header.i.
+      const prop = (k: string) => {
+        const v = new RegExp(`(?:^|\\s)${k.replace('.', '\\.')}=("[^"]*"|\\S+)`).exec(c)?.[1];
+        if (v === undefined) return undefined;
+        const dom = v.replace(/^"(.*)"$/, '$1').replace(/^.*@/, '');
+        return /^[a-z0-9.-]+$/.test(dom) ? dom : '';
+      };
       if (/^dmarc=pass\b/.test(c) && sameOrSub(prop('header.from') ?? '')) return true;
       if (/^dkim=pass\b/.test(c) && sameOrSub(prop('header.d') ?? prop('header.i') ?? '')) return true;
       if (/^spf=pass\b/.test(c) && sameOrSub(prop('smtp.mailfrom') ?? '')) return true;
@@ -346,6 +360,7 @@ export async function setMailbox(person: string | null, body: Record<string, unk
   let c: ImapFlow | null = null;
   try {
     c = await imapClient(sec);
+    c.on('error', () => {});
     await c.connect();
   } catch (e) {
     throw why(e, 'IMAP');
@@ -537,7 +552,7 @@ async function onMail(person: string | null, mail: ParsedMail) {
   const id = mail.messageId ?? '';
   const refs = [...([] as string[]).concat(mail.references ?? []), ...(id ? [id] : [])].slice(-20);
   files.write(person, { to: from, thread: id ? { id, refs, subject: subject.replace(/^((re|aw|fwd?|wg)\s*:\s*)+/i, '') || 'Taskdesk' } : files.read(person).thread });
-  if (who === 'joined') return say(person, 'Linked. This mail thread is your Taskdesk agent now: write or reply to start. "help" lists the commands.', [], { via: emailChannel });
+  if (who === 'joined') return say(person, ownWords(person, 'Linked. This mail thread is your Taskdesk agent now: write or reply to start. "help" lists the commands.'), [], { via: emailChannel });
   // A new thread's subject is part of what the person says; a reply's "Re: …" is not.
   const fresh = !mail.inReplyTo && subject && !/^TD-[0-9A-F]{8}$/i.test(subject);
   const command = commandOf(parts.own) ?? (fresh && !parts.own ? commandOf(subject) : null);

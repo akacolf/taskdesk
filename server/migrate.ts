@@ -6,20 +6,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isMultiplayer, listPeople } from './people.ts';
 import { DATA_DIR, migrateTasks } from './store.ts';
+import { setAside } from './setaside.ts';
 
 const STATE_FILE = () => path.join(DATA_DIR, 'migrations.json');
 type State = { multiplayer?: { backup: string; at: number } };
 
-/** The migrations done so far. Only a missing file starts empty: a file that does not read (cut off, a hand edit)
- *  throws, so it is not replaced and the backup is not made a second time; the start logs it and the migration waits. */
 function readState(): State {
   try {
     const v = JSON.parse(fs.readFileSync(STATE_FILE(), 'utf8')) as unknown;
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
     return v as State;
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    throw new Error(`migrations.json does not read (${(e as Error).message}). Repair or remove ${STATE_FILE()}; the migration runs on the next start.`);
+    // Only a missing file starts empty; a file that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(STATE_FILE(), e);
+    return {};
   }
 }
 

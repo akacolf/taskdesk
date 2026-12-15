@@ -277,6 +277,12 @@ export const I = {
       <path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v5M3 3l18 18" />
     </Svg>
   ),
+  // A plain plug (Settings › Connectors): the same shape as `unplugged`, without the strike.
+  plug: () => (
+    <Svg>
+      <path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v5" />
+    </Svg>
+  ),
   // Ask the agent to do it (the preview's empty state).
   sparkle: () => (
     <Svg size={14}>
@@ -299,7 +305,6 @@ export const I = {
       <path d="M14 4v16" />
     </Svg>
   ),
-  // Compact the session (Chat.tsx): arrows pointing inward, the way back from an expanded context.
   shrink: () => (
     <Svg size={15}>
       <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
@@ -470,6 +475,13 @@ export const I = {
       <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" />
     </Svg>
   ),
+  bot: () => (
+    <Svg size={15}>
+      <path d="M12 8V4H8" />
+      <rect width="16" height="12" x="4" y="8" rx="2" />
+      <path d="M2 14h2M20 14h2M15 13v2M9 13v2" />
+    </Svg>
+  ),
   user: () => (
     <Svg size={14}>
       <circle cx="12" cy="8" r="4" />
@@ -555,6 +567,45 @@ export const I = {
       <path d="M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7M12 12v5" />
     </Svg>
   ),
+  // Settings › Environments (web/Environments.tsx): the map's tools, its network area, an SSH environment's tile.
+  minus: () => (
+    <Svg>
+      <path d="M5 12h14" />
+    </Svg>
+  ),
+  fit: () => (
+    <Svg size={15}>
+      <path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" />
+      <rect x="8" y="8" width="8" height="8" rx="1.5" />
+    </Svg>
+  ),
+  arrowRight: () => (
+    <Svg>
+      <path d="M5 12h14M13 6l6 6-6 6" />
+    </Svg>
+  ),
+  swap: () => (
+    <Svg>
+      <path d="M4 8h14l-3-3M20 16H6l3 3" />
+    </Svg>
+  ),
+  link: () => (
+    <Svg>
+      <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
+      <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+    </Svg>
+  ),
+  shield: () => (
+    <Svg size={14}>
+      <path d="M12 22c4-2 8-5.5 8-11V6c-3 0-6-2-8-4-2 2-5 4-8 4v5c0 5.5 4 9 8 11Z" />
+    </Svg>
+  ),
+  console: () => (
+    <Svg>
+      <rect x="2.5" y="4" width="19" height="16" rx="2.5" />
+      <path d="m7 9 3 3-3 3M13 15h4" />
+    </Svg>
+  ),
   laptop: () => (
     <Svg size={12}>
       <rect x="4" y="5" width="16" height="11" rx="1.5" />
@@ -619,6 +670,12 @@ export const I = {
     <Svg size={15}>
       <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
       <circle cx="12" cy="12" r="3" />
+    </Svg>
+  ),
+  warn: () => (
+    <Svg size={14}>
+      <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+      <path d="M12 9v4M12 17h.01" />
     </Svg>
   ),
   info: () => (

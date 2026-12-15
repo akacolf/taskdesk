@@ -1,25 +1,28 @@
-// ⇧L (multiplayer): Connectors, my logins on the server, from any device, listed by state (Direction 1 of
+// ⇧M (multiplayer): Connectors, my logins on the server, from any device, listed by state (Direction 1 of
 // Settings › Passwords and keys and Secrets): what needs me on top, then every connector that works, by name; each row names its
-// access (a sign-in, or the key it uses as a link to Settings › Keys with that key's level) and its level, the same
+// access (a sign-in, or the key it uses as a link to Settings › Passwords and keys › Keys with that key's level) and its level, the same
 // three as passwords and secrets (Fills at once, Asks you, Never for agents; server/logins.ts `levelOf` says which it can
 // have). A Google or Microsoft account whose sign-in stays on the phone is a connector like the others at "Asks you"
 // (code name protected, server/vault.ts). A login that broke shows the service's reason; "Sign in again" opens
 // the provider's sign-in, which comes back to /oauth/cb/… and then to /?connectorLogin=…; a missing key is added right in
-// the row (Add key). Keys themselves live on Settings › Keys (docs/secrets.md). Also search and add a connector (/),
+// the row (Add key). Keys themselves live on Settings › Passwords and keys › Keys (docs/secrets.md). Also search and add a connector (/),
 // remove one (× twice).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ConnectorLevel, type KitSearchHit, type LoginConnector, type LoginGroup, type LoginSecret, type LoginsPage } from './api.ts';
 import { ago } from './md.tsx';
+import { parseDay } from './calendar.ts';
 import { I } from './icons.tsx';
 import { CloseButton, Surface, keyAway } from './surface.tsx';
 import { RowMenu, rowMenuOpen, type Item } from './RowMenu.tsx';
+import { LiveAccesses } from './LiveAccess.tsx';
 import { ConnectorCatalog, ConnectorLogo, type KeyAsk, type RowNote } from './ConnectorCatalog.tsx';
 import { CATALOG, byAgent, connectedAs, entryOf, newName as addedName, type CatalogEntry } from './connectorCatalog.ts';
 import { isTyping, inOverlay } from './typing.ts';
-import { Notice, Dot, Badge, Button, IconButton, Kbd, Segmented, SkeletonRows } from "./ui.tsx";
+import { Notice, Dot, Badge, Button, IconButton, Kbd, Segmented, Shimmer, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { t, uiLocale, useT } from './i18n.ts';
 import { SecretLink, openPasswords } from './secretlink.tsx';
+import { CopySignInLink } from './CopySignInLink.tsx';
 
 const STATE_TEXT: Record<LoginConnector['state'], string> = { ok: 'OK', error: 'Sign-in broken', expired: 'Sign-in expired', 'needs-login': 'Not signed in' };
 const label = (s: Pick<LoginSecret, 'service' | 'name'>) => (s.service === 'taskdesk' ? s.name : `${s.service} / ${s.name}`);
@@ -37,7 +40,7 @@ const GROUPS: { id: LoginGroup; title: string; about: string }[] = [
 /** How a connector gets in, in the row (Settings › Connectors lists by state; the access names the way in). */
 const ACCESS: Record<LoginGroup, string> = { login: 'Sign-in', key: 'Key', account: 'Account sign-in', protected: 'Sign-in on your phone', server: 'No sign-in' }; // i18n-ignore: translated at render
 const LEVEL_TEXT: Record<string, string> = { free: 'Fills at once', approval: 'Asks you', never: 'Never for agents' }; // i18n-ignore: translated at render
-/** A connector's levels, named and explained as on Settings › Keys. */
+/** A connector's levels, named and explained as on Settings › Passwords and keys › Keys. */
 const LEVELS: { value: ConnectorLevel; label: string; tip: string }[] = [
   { value: 'free', label: 'Fills at once', tip: 'Your agents use it without asking you' }, // i18n-ignore
   { value: 'approval', label: 'Asks you', tip: 'Each task asks you first, on your phone (face or fingerprint)' }, // i18n-ignore
@@ -78,7 +81,8 @@ function subOf(c: LoginConnector, secrets: LoginSecret[]): string {
   // A phone-held account (until the date in its error, server/vault.ts PHONE_ACCOUNTS_UNTIL): it still works.
   if (groupOf(c) === 'protected') {
     const until = c.error?.match(/\d{4}-\d{2}-\d{2}/)?.[0];
-    const works = until ? t('works on your phone until {date}', { date: new Date(until).toLocaleDateString(uiLocale(), { day: 'numeric', month: 'short', year: 'numeric' }) }) : '';
+    // The day as that calendar day here (parseDay), not midnight UTC, which reads as the day before west of UTC.
+    const works = until ? t('works on your phone until {date}', { date: (parseDay(until) ?? new Date(until)).toLocaleDateString(uiLocale(), { day: 'numeric', month: 'short', year: 'numeric' }) }) : '';
     return [c.email, works].filter(Boolean).join(' · ') || t('sign-in on your phone');
   }
   // Sealed to devices of which none is linked now (server/connseal.ts): only a new sign-in helps.
@@ -174,7 +178,6 @@ export function Logins({
   notice,
   onFolders,
   onAgent,
-  onStartTerm,
   openLevel,
   onGithub,
   onGithubSignIn,
@@ -184,8 +187,6 @@ export function Logins({
   onFolders?: () => void;
   /** Hands a service to a new Taskdesk task that connects it (a key, an own OAuth app, an account, or a failed try). */
   onAgent?: (e: CatalogEntry, failed?: string) => Promise<void>;
-  /** A sign-in in an app terminal (a Microsoft account's device code): the label and the call that opens it. */
-  onStartTerm?: (label: string, open: () => Promise<{ terminalId: string }>) => void;
   /** ⌘K "Connector level": open the first row's level form once the list is there. */
   openLevel?: boolean;
   /** The GitHub row's detail: its sign-in, the GitHub App it goes through and the repositories (web/GithubSettings.tsx). */
@@ -237,18 +238,23 @@ export function Logins({
     }
   };
   // The catalog's search box: Enter searches every connector, or adds a pasted URL.
+  // Only the newest search shows: an older one that answers later (a slow registry) never replaces it, and results
+  // closed (or a connector added) do not come back.
+  const searchSeq = useRef(0);
+  const closeHits = () => (searchSeq.current++, setHits(null));
   const searchAll = (text: string) => {
     setQ(text);
     if (/^https?:\/\//i.test(text)) return void add(text);
-    void run('search', () => api.kitSearch(text).then((r) => setHits(r.results)));
+    const n = ++searchSeq.current;
+    void run('search', () => api.kitSearch(text).then((r) => void (n === searchSeq.current && setHits(r.results))));
   };
   const add = (input: string) =>
     run(`add:${input}`, async () => {
       await api.kitAdd(input);
-      setHits(null);
+      closeHits();
       setQ('');
       setData(await api.logins());
-      setNote({ ok: true, text: tr('Added. Your sessions get it from their next turn; a key or sign-in it needs shows in its row.') });
+      setNote({ ok: true, text: tr('Added. Your chats get it from their next turn; a key or sign-in it needs shows in its row.') });
     });
   // One click on a service of the list: the kit adds it, then what it still needs follows at once: the key field
   // (one key after the other) or the browser sign-in (it comes back here).
@@ -265,7 +271,7 @@ export function Logins({
     }
     if (kc?.kind === 'login' && !kc.signedIn) return signIn(name, popup, e.id);
     popup?.close();
-    setRowNote({ entry: e.id, ok: true, text: tr('{name} is connected. Your sessions get it from their next turn.', { name: e.title }) });
+    setRowNote({ entry: e.id, ok: true, text: tr('{name} is connected. Your chats get it from their next turn.', { name: e.title }) });
   };
   // A Connect that needs more than a click (a key, an own OAuth app, an account), or one that failed here: a task does it.
   const agentFor = (e: CatalogEntry, failed?: string) =>
@@ -380,13 +386,42 @@ export function Logins({
     }
     window.location.assign(r.url);
   };
-  // A Microsoft account on the server: a device code in an app terminal (the server moves a phone-held one first).
+  // A Microsoft account on the server: the server gets a code (it moves a phone-held one first), the row shows the code
+  // and Microsoft's page until the sign-in ends (GET /api/logins/device/<id>, the same on the phones).
+  const [codeSignIn, setCodeSignIn] = useState<{ name: string; id: string; code: string | null; url: string } | null>(null);
   const deviceSignIn = (name: string) =>
-    onStartTerm?.(tr('Microsoft: sign in'), async () => {
+    run(`login:${name}`, async () => {
+      setRowError(null);
       const r = await api.loginDevice(name);
+      setCodeSignIn({ name, id: r.terminalId, code: null, url: '' });
       setData(await api.logins());
-      return r;
     });
+  useEffect(() => {
+    if (!codeSignIn) return;
+    const { name, id } = codeSignIn;
+    let stop = false;
+    // A failed read is tried again (a moment offline); five in a row (the sign-in is gone) end it.
+    let misses = 0;
+    const tick = async () => {
+      const s = await api.loginDeviceState(id).catch(() => null);
+      if (stop) return;
+      misses = s ? 0 : misses + 1;
+      if (s && !s.done) setCodeSignIn((c) => (c?.id === id ? { ...c, code: s.code, url: s.url } : c));
+      if (s?.done || misses >= 5) {
+        setCodeSignIn((c) => (c?.id === id ? null : c));
+        if (s?.ok) setNote({ ok: true, text: tr('{name}: signed in again. Your chats use it from their next turn.', { name }) });
+        else setRowError({ name, text: s?.error || tr('the sign-in did not finish') });
+        load();
+        return;
+      }
+      timer = setTimeout(tick, 2000);
+    };
+    let timer = setTimeout(tick, 500);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [codeSignIn?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const loginAgain = (name: string) => {
     const popup = openSignInWindow();
     return run(`login:${name}`, () =>
@@ -407,10 +442,10 @@ export function Logins({
       const { name, ok, error: err } = data ?? {};
       if (!name) return;
       const entry = CATALOG.find((x) => x.id === name) ?? CATALOG.find((x) => connectedAs(x, [name]) === name);
-      const text = ok ? tr('{name} is connected. Your sessions get it from their next turn.', { name: entry?.title ?? name }) : tr('The sign-in did not finish: {why}.', { why: err || tr('no answer') });
+      const text = ok ? tr('{name} is connected. Your chats get it from their next turn.', { name: entry?.title ?? name }) : tr('The sign-in did not finish: {why}.', { why: err || tr('no answer') });
       if (entry) setRowNote({ entry: entry.id, ok: !!ok, text, ...(ok ? {} : { agent: agentFor(entry, text) }) });
       if (!ok) setRowError({ name, text: err || tr('The sign-in did not finish.') });
-      setNote({ ok: !!ok, text: ok ? tr('{name}: signed in. Your sessions use it from their next turn.', { name }) : `${name}: ${err || tr('the sign-in did not finish.')}` });
+      setNote({ ok: !!ok, text: ok ? tr('{name}: signed in. Your chats use it from their next turn.', { name }) : `${name}: ${err || tr('the sign-in did not finish.')}` });
       load();
     };
     const ch = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(SIGNIN_CHANNEL) : null;
@@ -512,7 +547,7 @@ export function Logins({
   const brokenNames = new Set((data?.broken ?? []).filter((b) => b.kind === 'connector').map((b) => b.name));
   const needsRows = (data?.connectors ?? []).filter((c) => brokenNames.has(c.name) || (c.keys ?? []).some((k) => brokenSecrets.has(k)));
   const needsYou = new Set(needsRows.map((c) => c.name));
-  // A failed key no connector uses needs you on Settings › Keys, not here (docs/secrets.md).
+  // A failed key no connector uses needs you on Settings › Passwords and keys › Keys, not here (docs/secrets.md).
   const keyForm = (s: LoginSecret) => (
     <div className="mrow-form team-keyform">
       <Input
@@ -549,9 +584,9 @@ export function Logins({
     // GitHub's row: its own sign-in (a device code), and its detail page (the GitHub App, the repositories).
     const gh = isGithub(c) && !!onGithubSignIn;
     // A phone-held account (until 2027-06-30): "Sign in again on the server" moves it there, at "Asks you". Google
-    // signs in in the browser (the server moves it first); Microsoft with a code in an app terminal.
+    // signs in in the browser (the server moves it first); Microsoft with a code the server gets (`codeLogin`).
     const phone = g.id === 'protected';
-    const device = phone && c.provider === 'microsoft' && !!onStartTerm;
+    const device = c.codeLogin === true;
     const loginFix = bad && (c.canLogin || gh || device);
     const login = () => (gh ? onGithubSignIn!() : device ? deviceSignIn(c.name) : void loginAgain(c.name));
     const items: Item[] = [
@@ -559,10 +594,10 @@ export function Logins({
       ...(g.id === 'key' ? keys.map((k) => ({ label: keyLabel(k), run: () => (setReplacing(k), setValue('')) })) : []),
       ...(isGithub(c) && onGithub ? [{ label: tr('GitHub App and repositories'), run: onGithub }] : []),
       ...((c.canLogin || gh) && !loginFix ? [{ label: gh ? tr('Sign in to GitHub') : signInLabel, run: login }] : []),
-      { label: tr('Remove'), danger: true, confirm: tr('Click again to remove'), run: () => remove(c.name) },
+      { label: tr('Remove'), danger: true, confirm: true, run: () => remove(c.name) },
     ];
     const fix = bad && (loginFix ? (
-      <Button variant="primary" size="sm" icon={gh ? <I.github /> : undefined} busy={busy === `login:${c.name}`} disabled={!!busy} onClick={login} tip={gh ? tr('A one-time code in a terminal here, typed on github.com') : device ? tr('A one-time code in a terminal here, typed at Microsoft; it keeps its name and stays at “Asks you”') : phone ? tr('Signs it in on the server; it keeps its name and stays at “Asks you”') : tr("Opens the provider's sign-in; it comes back here")}>
+      <Button variant="primary" size="sm" icon={gh ? <I.github /> : undefined} busy={busy === `login:${c.name}`} disabled={!!busy || (device && !!codeSignIn)} onClick={login} tip={gh ? tr('A one-time code in a terminal here, typed on github.com') : device ? tr('A one-time code from the server, typed at Microsoft; it keeps its name and stays at “Asks you”') : phone ? tr('Signs it in on the server; it keeps its name and stays at “Asks you”') : tr("Opens the provider's sign-in; it comes back here")}>
         {busy === `login:${c.name}` ? tr('Opening…') : gh ? tr('Sign in to GitHub') : phone ? tr('Sign in again on the server') : signInLabel}
       </Button>
     ) : g.id === 'key' && keys[0] ? (
@@ -631,6 +666,22 @@ export function Logins({
             </span>
           </div>
         )}
+        {codeSignIn?.name === c.name && (
+          <div className="mrow-form logins-code td-enter" role="status">
+            {codeSignIn.code ? (
+              <>
+                <span>{tr('Enter this code at Microsoft:')}</span>
+                <CopySignInLink code={codeSignIn.code} />
+                <Button size="sm" variant="primary" onClick={() => window.open(codeSignIn.url, '_blank', 'noopener')} tip={codeSignIn.url}>
+                  {tr('Open Microsoft')}
+                </Button>
+                <span className="muted small td-shimmer-text">{tr('Waiting for Microsoft…')}</span>
+              </>
+            ) : (
+              <span className="muted small td-shimmer-text">{tr('Getting a code from Microsoft…')}</span>
+            )}
+          </div>
+        )}
         {rowError?.name === c.name && <Notice tone="danger" inline>{rowError.text.charAt(0).toUpperCase() + rowError.text.slice(1)}</Notice>}
         {formFor && keyForm(page.secrets.find((x) => keyOf(x) === formFor) ?? missingSecret(formFor))}
       </div>
@@ -646,7 +697,7 @@ export function Logins({
           <I.refresh /> {tr('Refresh')}
         </Button>
         {onFolders && (
-          <Button variant="ghost" size="sm" onClick={onFolders} tip={tr('Which connectors the sessions in a folder get · F')}>
+          <Button variant="ghost" size="sm" onClick={onFolders} tip={tr('Which connectors the chats in a folder get · F')}>
             {tr('Per folder')}
           </Button>
         )}
@@ -655,7 +706,7 @@ export function Logins({
         <div className="mgroup">
           <div className="mgroup-head logins-found">
             <span>{tr('Found for “{q}”', { q: q.trim() })}</span>
-            <IconButton size="sm" tip={tr('Close · esc')} label={tr('Close the results')} onClick={() => setHits(null)}>
+            <IconButton size="sm" tip={tr('Close · esc')} label={tr('Close the results')} onClick={closeHits}>
               <I.close />
             </IconButton>
           </div>
@@ -686,7 +737,7 @@ export function Logins({
           {tr('Sign-ins come back to {url}, and nothing outside the server has reached it yet. If a sign-in ends on a page that does not load, open its port in the firewall in front of the server.', { url: data.signinAddress.url })}
         </Notice>
       )}
-      {busy === 'search' && <div className="mrow muted">{tr('Searching all connectors…')}</div>}
+      {busy === 'search' && <div className="mrow muted"><Shimmer>{tr('Searching all connectors…')}</Shimmer></div>}
       {data?.available && needsRows.length > 0 && (
         <div className="mgroup logins-needs" aria-label={tr('Needs you')}>
           <div className="mgroup-head" data-tip={tr("What does not work now: the sidebar's “A connector needs you” means these")}>
@@ -730,7 +781,7 @@ export function Logins({
             <div className="mrow">
               <div className="mrow-main">
                 <span className="mrow-name">{tr('Keys and tokens')}</span>
-                <span className="mrow-usage logins-desc" title={tr('Every key, also the ones agents use in scripts, is on Settings › Keys: its level, what uses it, its check.')}>{tr('Every key, with its level and what uses it')}</span>
+                <span className="mrow-usage logins-desc" title={tr('Every key, also the ones agents use in scripts, is on Settings › Passwords and keys › Keys: its level, what uses it, its check.')}>{tr('Every key, with its level and what uses it')}</span>
                 <span className="mrow-fill" />
                 <SecretLink label={tr('Open Keys')} />
               </div>
@@ -752,6 +803,8 @@ export function Logins({
           rowNote={rowNote}
         />
       )}
+      {/* Protected connectors' accesses that still run, with End now (the phone approved them). */}
+      <LiveAccesses kind="account" />
       <div className="dialog-bar">
         <span className="composer-hint">
           <span className="hint-item"><Kbd>/</Kbd> {tr('search')}</span>

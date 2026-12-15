@@ -9,13 +9,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'td-memory-')));
-process.env.TASKDESK_DATA = path.join(dir, 'data');
+process.env.TASKDESK_DATA = path.join(dir, '.taskdesk'); // where an installed Taskdesk keeps it: not a test instance
 process.env.HOME = dir;
 process.env.TASKDESK_MODE = 'server';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 delete process.env.TASKDESK_MEMORY;
 delete process.env.TASKDESK_MEMORY_DIR;
-fs.mkdirSync(path.join(dir, 'data', 'events'), { recursive: true });
+fs.mkdirSync(path.join(dir, '.taskdesk', 'events'), { recursive: true });
 
 const store = await import('./store.ts');
 const settings = await import('./settings.ts');
@@ -62,6 +62,16 @@ test('a save shows in the next index for other engines, and their prompt explain
   settings.saveSettings({ memory: 'taskdesk' });
 });
 
+test('a save writes the day where the person is (Settings time zone), not the server\'s UTC day', async () => {
+  // A zone whose day is not the UTC day right now: 11 hours behind before 10:00 UTC, 14 hours ahead from then on.
+  const tz = new Date().getUTCHours() < 10 ? 'Pacific/Pago_Pago' : 'Pacific/Kiritimati';
+  settings.saveSettings({ timeZone: tz });
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
+  const r = await mem.memoryOp(who, 'save', { type: 'user', description: 'Tim reads mail in the morning', body: 'Mornings.' });
+  assert.equal((await mem.memoryOp(who, 'get', { name: r.name }))?.updated, day);
+  settings.saveSettings({ timeZone: null });
+});
+
 test('import brings Claude Code memory in and points Claude Code at the store', async () => {
   const legacy = path.join(dir, '.claude', 'memory');
   fs.mkdirSync(legacy, { recursive: true });
@@ -70,6 +80,25 @@ test('import brings Claude Code memory in and points Claude Code at the store', 
   await mem.importAll();
   assert.ok((await mem.memoryOp(who, 'get', { name: 'tado' }))?.body);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).autoMemoryDirectory, '~/.taskdesk/memory');
+});
+
+test('a test instance imports but never rewrites the developer\'s ~/.claude/settings.json (#2964)', async () => {
+  const { testInstance } = await import('./mode.ts');
+  assert.equal(testInstance({}, '/home/a'), false, 'Mac service: no TASKDESK_DATA');
+  assert.equal(testInstance({ TASKDESK_DATA: '/home/a/.taskdesk' }, '/home/a'), false, 'desktop app');
+  assert.equal(testInstance({ TASKDESK_DATA: '/srv/taskdesk/data', TASKDESK_MODE: 'server' }, '/home/taskdesk'), false, 'server');
+  assert.equal(testInstance({ TASKDESK_DATA: '/tmp/td-dev' }, '/home/a'), true, 'CONTRIBUTING.md');
+  assert.equal(testInstance({ TASKDESK_DATA: '/tmp/td-test', TASKDESK_MODE: 'server' }, '/home/a'), true);
+  const real = process.env.TASKDESK_DATA;
+  const file = path.join(dir, '.claude', 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({ autoMemoryDirectory: '~/.claude/memory' }));
+  process.env.TASKDESK_DATA = path.join(dir, 'td-dev');
+  try {
+    await mem.importAll();
+  } finally {
+    process.env.TASKDESK_DATA = real;
+  }
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).autoMemoryDirectory, '~/.claude/memory');
 });
 
 test('the day: the person\'s messages with the agent text before them, newest kept over the limit', () => {
@@ -89,6 +118,16 @@ test('the day: the person\'s messages with the agent text before them, newest ke
   const cut = dayMessages(store.listTasks(), store.getEvents, null, since, { max: 1 });
   assert.equal(cut.messages, 1);
   assert.equal(cut.tasks.flatMap((x) => x.messages)[0].text, 'second');
+});
+
+test("the day leaves out a teammate's message in the person's task", () => {
+  const task = store.createTask({ prompt: 'go', cwd: dir, model: 'opus', title: 'Shared' });
+  const tasks = [{ ...task, id: 'a', owner: 'alice' }];
+  const user = (at: number, person: string): ChatEvent => ({ id: String(at), kind: 'user', by: 'person', mode: 'continue', at, text: `from ${person}`, person });
+  const events = () => [user(1, 'alice'), user(2, 'bob')];
+  const day = dayMessages(tasks, events, 'alice', 0);
+  assert.deepEqual(day.tasks.flatMap((t) => t.messages.map((m) => m.text)), ['from alice']);
+  assert.equal(day.messages, 1);
 });
 
 test('the day keeps the newest messages across tasks with their own context', () => {

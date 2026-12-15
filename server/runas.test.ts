@@ -8,7 +8,7 @@ import path from 'node:path';
 import { type ChildProcess, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
-import { attachCommand, claudeSpawnerFor, freeUnit, runAs, runAsCommand, stopRunAs, tmpKeyForTask, tmpKeyOfUnit, unitForTask, withRefusal, wrapperHasAccounts, wrapperHasAgentKeys, wrapperHasEngineRelay, wrapperHasRelay, wrapperHasTaskTmp, wrapperRefusal } from './runas.ts';
+import { attachCommand, claudeSpawnerFor, freeUnit, runAs, runAsCommand, stopRunAs, tmpKeyForTask, tmpKeyOfUnit, unitForTask, withRefusal, wrapperHasAccounts, wrapperHasAgentKeys, wrapperHasEngineRelay, wrapperHasRelay, wrapperHasHeavyEnv, wrapperHasTaskTmp, wrapperHasTz, wrapperRefusal } from './runas.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-runas-'));
 const log = path.join(dir, 'log');
@@ -166,13 +166,14 @@ test('claudeSpawnerFor: fits the SDK, only allowed env goes along, tokens move t
   const child = spawner({
     command: '/usr/local/bin/claude',
     args: ['sleep'],
-    env: { CLAUDE_CODE_OAUTH_TOKEN: 'tok', CLAUDE_CODE_ENTRYPOINT: 'sdk-ts', TASKDESK_SECRET_X: 'no', TASKDESK_DATA: '/srv', HOME: '/home/taskdesk', MAX_THINKING_TOKENS: '9', NOPE: undefined },
+    env: { CLAUDE_CODE_OAUTH_TOKEN: 'tok', CLAUDE_CODE_ENTRYPOINT: 'sdk-ts', TASKDESK_SECRET_X: 'no', TASKDESK_DATA: '/srv', HOME: '/home/taskdesk', MAX_THINKING_TOKENS: '9', NOPE: undefined, TASKDESK_TASK_KEY: 'task-key' },
     signal: ac.signal,
   });
   const exit = done(child);
   await waitFor('td-task-abc.pid');
   assert.deepEqual(read('td-task-abc.args').trim().split('\n'), ['td-alice', 'claude', 'td-task-abc', '--cwd', '/home/td-alice/w', '--env', 'CLAUDE_CODE_ENTRYPOINT=sdk-ts']);
-  assert.equal(read('td-task-abc.secrets'), 'CLAUDE_CODE_OAUTH_TOKEN=tok\nGH_TOKEN=gh\n');
+  // The task's own key (an "Asks you" secret needs it, secrets.ts) is a secret too: on stdin, under the name the wrapper knows.
+  assert.equal(read('td-task-abc.secrets'), 'CLAUDE_CODE_OAUTH_TOKEN=tok\nTASKDESK_MCP_TOKEN=task-key\nGH_TOKEN=gh\n');
   assert.equal(read('td-task-abc.argv'), 'sleep\n');
   ac.abort();
   await exit;
@@ -196,7 +197,7 @@ test('incognito: the box goes to the wrapper; a box only with the incognito mode
   assert.throws(() => runAs(person, 'incognito', [], { cwd: '/home/user', box: '../x' }), /bad box/);
   assert.throws(() => runAs(person, 'incognito', [], { cwd: '/home/user', box: 'Box' }), /bad box/);
   const spawner = claudeSpawnerFor(person, { cwd: '/home/user', unit: 'td-task-box2', secrets: { CLAUDE_CODE_OAUTH_TOKEN: 'tok', GH_TOKEN: 'gh' }, box: 'task-box2' });
-  const e = spawner({ command: 'claude', args: ['echo', 'hi'], env: { TASKDESK_SESSION: '1', CLAUDE_CODE_ENTRYPOINT: 'sdk-ts', GH_TOKEN: 'gh2' }, signal: new AbortController().signal });
+  const e = spawner({ command: 'claude', args: ['echo', 'hi'], env: { TASKDESK_SESSION: '1', CLAUDE_CODE_ENTRYPOINT: 'sdk-ts', GH_TOKEN: 'gh2', TASKDESK_TASK_KEY: 'task-key' }, signal: new AbortController().signal });
   e.stdout!.resume();
   await new Promise((r) => e.on('close', r));
   assert.deepEqual(read('td-task-box2.args').trim().split('\n'), ['td-alice', 'incognito', 'td-task-box2', '--cwd', '/home/user', '--box', 'task-box2', '--env', 'CLAUDE_CODE_ENTRYPOINT=sdk-ts']);
@@ -379,6 +380,9 @@ test('task /tmp: runAsCommand passes --tmp only to a wrapper that knows it, neve
 test('accounts: another Codex or Antigravity sign-in goes to the wrapper as --account, only for codex, agy and pty', () => {
   const cmd = runAsCommand(person, 'codex', ['exec'], { cwd: '/', account: 'codex-2', unit: 'td-x' });
   assert.deepEqual(cmd.args.slice(-4), ['--account', 'codex-2', '--', 'exec']);
+  const sharedHome = `shared-td-${'a'.repeat(31)}-codex-2`;
+  assert.deepEqual(runAsCommand(person, 'codex', ['app-server'], { cwd: '/', account: sharedHome }).args.slice(-4), ['--account', sharedHome, '--', 'app-server']);
+  assert.throws(() => runAsCommand(person, 'agy', [], { cwd: '/', account: sharedHome }), /bad account/);
   assert.ok(runAsCommand(person, 'agy', [], { cwd: '/', account: 'antigravity-2', unit: 'td-x' }).args.includes('--account'));
   assert.ok(runAsCommand(person, 'pty', [], { cwd: '/', account: 'codex-2', unit: 'td-x' }).args.includes('--account'));
   assert.throws(() => runAsCommand(person, 'claude', [], { cwd: '/', account: 'codex-2', unit: 'td-x' }), /bad account/);
@@ -386,4 +390,59 @@ test('accounts: another Codex or Antigravity sign-in goes to the wrapper as --ac
   assert.ok(!runAsCommand(person, 'codex', [], { cwd: '/', unit: 'td-x' }).args.includes('--account'));
   assert.equal(wrapperHasAccounts(fileURLToPath(new URL('../deploy/taskdesk-as', import.meta.url))), true);
   assert.equal(wrapperHasAccounts('/nonexistent/taskdesk-as'), false);
+});
+
+test("TZ (#2864): the wrapper's valid_tz takes zone names only, never a path or '..'", () => {
+  const src = fs.readFileSync(new URL('../deploy/taskdesk-as', import.meta.url), 'utf8');
+  const fn = /^valid_tz\(\) \{.*\}$/m.exec(src)?.[0];
+  assert.ok(fn, 'valid_tz not found');
+  const ok = (v: string) => spawnSync('/bin/bash', ['-c', `${fn}\nvalid_tz "$1"`, 'x', v]).status === 0;
+  for (const v of ['America/Los_Angeles', 'Europe/Berlin', 'UTC', 'Etc/GMT+5', 'America/Argentina/Buenos_Aires']) assert.equal(ok(v), true, v);
+  for (const v of ['', ':/etc/shadow', '/etc/shadow', '../../etc/shadow', 'Europe/../x', 'Europe/Berlin ', 'a//b', 'x'.repeat(65), '$(id)']) assert.equal(ok(v), false, v);
+  assert.match(src, /TZ\) valid_tz "\$v" \|\| die/);
+});
+
+test('TZ (#2864): runAsCommand passes a zone name to a wrapper that knows it; bad values, boxes and older wrappers drop it', () => {
+  const old = process.env.TASKDESK_RUNAS_WRAPPER;
+  const w = path.join(dir, 'taskdesk-as-tz');
+  fs.writeFileSync(w, '#!/bin/bash\nvalid_tz() { :; }\n', { mode: 0o755 });
+  const tz = (mode: Parameters<typeof runAsCommand>[1], opts: Parameters<typeof runAsCommand>[3]) => {
+    const a = runAsCommand(person, mode, ['x'], opts).args;
+    return a.filter((x, j) => j > 0 && a[j - 1] === "--env" && x.startsWith("TZ=")).map((x) => x.slice(3))[0] ?? null;
+  };
+  try {
+    // The fake wrapper of the other tests is an older one: TZ is dropped, not refused.
+    assert.equal(tz('claude', { cwd: '/', env: { TZ: 'America/Los_Angeles' } }), null);
+    process.env.TASKDESK_RUNAS_WRAPPER = w;
+    assert.equal(wrapperHasTz(), true);
+    for (const mode of ['claude', 'codex', 'agy'] as const) assert.equal(tz(mode, { cwd: '/', env: { TZ: 'America/Los_Angeles' } }), 'America/Los_Angeles', mode);
+    for (const bad of [':/etc/shadow', '/etc/localtime', '../x', 'a b', 'x'.repeat(65)]) assert.equal(tz('claude', { cwd: '/', env: { TZ: bad } }), null, bad);
+    assert.equal(tz('incognito', { cwd: '/home/user', box: 'task-a1b2c3d4', env: { TZ: 'America/Los_Angeles' } }), null);
+  } finally {
+    process.env.TASKDESK_RUNAS_WRAPPER = old;
+  }
+  assert.equal(wrapperHasTz(fileURLToPath(new URL('../deploy/taskdesk-as', import.meta.url))), true, 'the wrapper of this checkout has it');
+});
+
+test('BASH_ENV (heavy-job slots): only the kit\'s heavy-env, only to a wrapper that knows it, never into a box', () => {
+  const old = process.env.TASKDESK_RUNAS_WRAPPER;
+  const w = path.join(dir, 'taskdesk-as-heavy');
+  fs.writeFileSync(w, '#!/bin/bash\n# /opt/taskdesk/kit/bin/heavy-env\n', { mode: 0o755 });
+  const be = (mode: Parameters<typeof runAsCommand>[1], opts: Parameters<typeof runAsCommand>[3]) => {
+    const a = runAsCommand(person, mode, ['x'], opts).args;
+    return a.filter((x, j) => j > 0 && a[j - 1] === '--env' && x.startsWith('BASH_ENV=')).map((x) => x.slice(9))[0] ?? null;
+  };
+  const kit = '/opt/taskdesk/kit/bin/heavy-env';
+  try {
+    assert.equal(be('agy', { cwd: '/', env: { BASH_ENV: kit } }), null, 'an older wrapper: dropped');
+    process.env.TASKDESK_RUNAS_WRAPPER = w;
+    assert.equal(wrapperHasHeavyEnv(), true);
+    for (const mode of ['agy', 'codex', 'acp-kiro'] as const) assert.equal(be(mode, { cwd: '/', env: { BASH_ENV: kit } }), kit, mode);
+    assert.equal(be('agy', { cwd: '/', env: { BASH_ENV: '/tmp/evil' } }), null);
+    assert.equal(be('incognito', { cwd: '/home/user', box: 'task-a1b2c3d4', env: { BASH_ENV: kit } }), null);
+  } finally {
+    process.env.TASKDESK_RUNAS_WRAPPER = old;
+  }
+  const src = fs.readFileSync(fileURLToPath(new URL('../deploy/taskdesk-as', import.meta.url)), 'utf8');
+  assert.match(src, /BASH_ENV\) \[ "\$v" = \/opt\/taskdesk\/kit\/bin\/heavy-env \] \|\| die/);
 });

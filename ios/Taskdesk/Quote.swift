@@ -37,13 +37,14 @@ enum Quotes {
         re.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: (s as NSString).length), withTemplate: t)
     }
 
-    // Elements picked in the preview (web picker.ts PICKED_HEAD): never part of a quote.
-    private static let picked = "\nElements picked in the preview ("
+    // Elements picked in the local browser (web picker.ts PICKED_HEAD): never part of a quote. The old wording ("in the
+    // preview") stays readable: messages sent before the rename carry it.
+    private static let picked = ["\nElements picked in the local browser (", "\nElements picked in the preview ("]
 
     /// The person's text without the quote it starts with and without the attached files' list.
     private static func ownText(_ text: String) -> String {
         var body = withoutFiles(text)
-        if let p = body.range(of: picked) { body = String(body[..<p.lowerBound]) }
+        if let p = picked.compactMap({ body.range(of: $0)?.lowerBound }).min() { body = String(body[..<p]) }
         return split(body).body.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -108,9 +109,13 @@ enum Quotes {
         return "\(nameOf(person))'s message"
     }
 
-    /// The newest of `events` whose excerpt is this quote's: where a tap on a quote goes.
-    static func source(_ events: [ChatEvent], _ quote: Quote) -> ChatEvent? {
-        events.last { excerpt($0.text ?? "") == quote.excerpt }
+    /// The newest of `events` whose excerpt is this quote's: where a tap on a quote goes. `reply`: the id of the message
+    /// that carries the quote. A reply quotes only what came before it, so the search stops at the reply: a later message
+    /// with the same words, or the reply itself, is never its source. A reply not in `events` (not sent yet) comes after
+    /// all of them (web sourceOf).
+    static func source(_ events: [ChatEvent], _ quote: Quote, reply: String? = nil) -> ChatEvent? {
+        let end = reply.flatMap { r in events.firstIndex { $0.id == r } } ?? events.count
+        return events[..<end].last { excerpt($0.text ?? "") == quote.excerpt }
     }
 }
 

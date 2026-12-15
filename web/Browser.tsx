@@ -4,9 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { I } from './icons.tsx';
 import { agoText } from './ago.ts';
 import { api, wsUrl, type MacBrowserStatus, type SiteInfo } from './api.ts';
-import { ShotToast, shotFile } from './ShotToast.tsx';
+import { attachShot, flashNote, shotFile } from './shot.ts';
+import { AreaSelect, type Rect } from './AreaSelect.tsx';
+import { PICK_NOTE_EVENT, PICKED_EVENT, type PickedDetail, type PickNoteDetail } from './Artifact.tsx';
+import type { Picked as PagePick } from './picker.ts';
 import { CloseButton, Surface } from './surface.tsx';
 import { tabForUrl } from './tabpick.ts';
+import { altGrText } from './keys.ts';
 import { isTyping } from './typing.ts';
 import { recordCant } from './undo.ts';
 import { Button, CloseX, Dot, IconButton, Notice, Skeleton } from "./ui.tsx";
@@ -93,7 +97,7 @@ export function ServerBrowser({
   const [picked, setPicked] = useState<Picked | null>(null);
   const [notes, setNotes] = useState<PickNote[]>([]);
   // The screenshot button (⇧⌘S): the page in view as a PNG from the server; a note in the corner offers what to do with it.
-  const [shot, setShot] = useState<File | null>(null);
+  const [marking, setMarking] = useState(false);
   const [shooting, setShooting] = useState(false);
   const [flashKey, setFlashKey] = useState(0);
   const pickAt = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -409,11 +413,19 @@ export function ServerBrowser({
             setShooting(false);
             if (typeof m.data === 'string' && m.data) {
               setFlashKey((k) => k + 1);
-              setShot(shotFile(m.data));
+              attachShot(taskRef.current, shotFile(m.data), flashNote, tr);
             } else setError(tr('No screenshot: no page is open.'));
           } else if (m.t === 'picked') {
-            if (m.info) setPicked({ info: m.info as PickInfo, shot: (m.shot as string | null) ?? null, at: pickAt.current });
-            else setError(tr('Nothing to pick there.'));
+            if (!m.info) setError(tr('Nothing to pick there.'));
+            else {
+              // Into the reply box at once (with its picture); the note box after it is optional.
+              const info = m.info as PickInfo;
+              const shot = (m.shot as string | null) ?? null;
+              const task = taskRef.current;
+              const sent = task ? pagePick(info) : undefined;
+              if (task && sent) window.dispatchEvent(new CustomEvent<PickedDetail>(PICKED_EVENT, { detail: { taskId: task, pick: sent, file: shot ? shotFile(shot) : null } }));
+              setPicked({ info, shot, at: pickAt.current, sent });
+            }
           } else if (m.t === 'notice') {
             setError(m.text);
             setTimeout(() => setError((cur) => (cur === m.text ? null : cur)), 8000);
@@ -569,7 +581,7 @@ export function ServerBrowser({
       if (t?.closest?.('.bp-pickbox, .bp-overlay')) return; // the note box and the banners handle their own keys
       if (!inStage) {
         const typing = isTyping(e);
-        if (e.key === 'V' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !typing && onDock) {
+        if (e.key === 'V' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !typing && onDock && !docked) {
           e.preventDefault();
           onDock(!docked);
           return;
@@ -588,7 +600,7 @@ export function ServerBrowser({
       } else if (SPECIAL.includes(e.key)) {
         e.preventDefault();
         send({ t: 'key', key: e.key, shift: e.shiftKey, alt: e.altKey });
-      } else if (t === stage.current && e.key.length === 1 && !e.metaKey && !e.ctrlKey) {
+      } else if (t === stage.current && e.key.length === 1 && !e.metaKey && (!e.ctrlKey || altGrText(e))) {
         e.preventDefault();
         send({ t: 'text', text: e.key });
       }
@@ -673,10 +685,19 @@ export function ServerBrowser({
     } else send({ t: 'mouse', type: 'mouseReleased', ...pos(e), button: e.button === 2 ? 'right' : 'left', clickCount: e.detail || 1 });
   };
 
+  // The screenshot button (⇧⌘S): drag over an area of the page (a click: the whole view); its picture goes into the
+  // reply box (attachShot), the server takes it sharp from Chrome.
   const takeShot = () => {
-    setShot(null);
+    if (shooting || !state?.active) return;
+    if (pickingRef.current) togglePickRef.current(false);
+    setMarking((v) => !v);
+  };
+  const shootArea = (r: Rect) => {
+    setMarking(false);
+    const a = pos({ clientX: r.x, clientY: r.y });
+    const b = pos({ clientX: r.x + r.width, clientY: r.y + r.height });
     setShooting(true);
-    send({ t: 'shot' });
+    send({ t: 'shot', x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y });
     setTimeout(() => setShooting(false), 10_000);
   };
   const takeShotRef = useRef(takeShot);
@@ -829,7 +850,7 @@ export function ServerBrowser({
       ref={pane}
       className={docked ? 'preview browser-dock' : 'browser-pane'}
       hidden={parked}
-      role={docked ? 'complementary' : 'dialog'}
+      role={parked ? undefined : docked ? 'complementary' : 'dialog'}
       aria-label={tr('Server browser')}
     >
       <div className="bp-bar">
@@ -890,9 +911,11 @@ export function ServerBrowser({
           <I.pick />
         </IconButton>
         <IconButton
+          on={marking}
+          className={marking ? 'on' : undefined}
           disabled={shooting || !state?.active}
           onClick={takeShot}
-          tip={tr('Screenshot of what the page shows · ⇧⌘S')}
+          tip={marking ? tr('Cancel the screenshot · esc') : tr('Screenshot of an area, into the chat · ⇧⌘S')}
           label={tr('Screenshot')}
         >
           <I.camera />
@@ -908,7 +931,7 @@ export function ServerBrowser({
           {tr(coarse ? (fit ? 'Desktop site' : 'Mobile site') : 'Fit')}
         </Button>
         </div>
-        {onDock && (
+        {onDock && !docked && (
           <IconButton onClick={() => onDock(!docked)} tip={tr(docked ? 'Full screen · ⇧V' : 'Dock right of the chat · ⇧V')} label={tr(docked ? 'Full screen' : 'Dock')}>
             {docked ? <I.expand /> : <I.dock />}
           </IconButton>
@@ -1090,6 +1113,14 @@ export function ServerBrowser({
             canSend={!!taskId}
             onCancel={() => setPicked(null)}
             onAdd={(note, now) => {
+              if (picked.sent && taskId) {
+                // Already in the reply box: the comment goes next to it there.
+                if (note.trim()) window.dispatchEvent(new CustomEvent<PickNoteDetail>(PICK_NOTE_EVENT, { detail: { taskId, pick: picked.sent, note } }));
+                if (note.trim()) send({ t: 'pin', task: taskId, url: picked.info.url, selector: picked.info.selector, rect: picked.info.rect, note });
+                setPicked(null);
+                stage.current?.focus({ preventScroll: true });
+                return;
+              }
               const all = [...notes, { ...picked, note }];
               setPicked(null);
               if (taskId) send({ t: 'pin', task: taskId, url: picked.info.url, selector: picked.info.selector, rect: picked.info.rect, note });
@@ -1224,7 +1255,7 @@ export function ServerBrowser({
         {error && framed ? <Notice tone="danger" inline as="span">{error}</Notice> : <span>{error ? tr('Not connected') : state && !state.running ? tr('The server browser is not running.') : state?.title || tr(status)}</span>}
         <span className="hint">{tr(docked ? 'Click into the page to type.' : 'Click into the page first. Sign-ins stay in the server’s profile; never in Taskdesk.')}</span>
       </div>
-      {shot && <ShotToast file={shot} taskId={taskId} onClose={() => setShot(null)} />}
+      {marking && <AreaSelect target={stage.current} onDone={shootArea} onCancel={() => setMarking(false)} />}
     </aside>
   );
 }
@@ -1272,7 +1303,29 @@ type Step = { id: number; task: string; tool: string; at: number; url: string; t
 type AgentCursor = { kind: string; x?: number; y?: number; text?: string; task?: string | null };
 
 type PickInfo = { url: string; title: string; name: string; selector: string; text: string; html: string; rect: { x: number; y: number; w: number; h: number }; viewport: { w: number; h: number } };
-type Picked = { info: PickInfo; shot: string | null; at: { x: number; y: number } };
+type Picked = { info: PickInfo; shot: string | null; at: { x: number; y: number }; sent?: PagePick };
+
+/** A server browser pick as the reply box's element (picker.ts's shape), for its "Elements picked" block. */
+export function pagePick(info: PickInfo): PagePick {
+  const m = /^([a-z0-9-]+)(?:#([^.\s]+))?((?:\.[^.\s]+)*)/i.exec(info.name) ?? [];
+  const rect = { x: info.rect.x, y: info.rect.y, width: info.rect.w, height: info.rect.h };
+  return {
+    url: info.url,
+    title: info.title,
+    tag: (m[1] ?? 'element').toLowerCase(),
+    ...(m[2] ? { id: m[2] } : {}),
+    classes: (m[3] ?? '').split('.').filter(Boolean),
+    selector: info.selector,
+    path: info.selector,
+    text: info.text,
+    html: info.html,
+    rect,
+    visible: null,
+    viewport: { width: info.viewport.w, height: info.viewport.h },
+    dpr: 1,
+    styles: {},
+  };
+}
 type PickNote = Picked & { note: string };
 
 /** The message for the agent: per element where it is, what it shows, and what the person wants changed. */
@@ -1319,7 +1372,7 @@ function PickBox({ picked, stage, canSend, onCancel, onAdd }: { picked: Picked; 
         rows={3}
         aria-label={tr('What should change here?')}
         value={note}
-        placeholder={tr('What should change here?')}
+        placeholder={picked.sent ? tr('In the chat. What should change here? (optional)') : tr('What should change here?')}
         onChange={(e) => setNote(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
@@ -1329,10 +1382,21 @@ function PickBox({ picked, stage, canSend, onCancel, onAdd }: { picked: Picked; 
           } else if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             e.stopPropagation();
-            onAdd(note, (e.metaKey || e.ctrlKey) && canSend);
+            onAdd(note, !picked.sent && (e.metaKey || e.ctrlKey) && canSend);
           }
         }}
       />
+      {picked.sent ? (
+        <div className="bp-pickrow">
+          <Button size="sm" onClick={onCancel} tip={tr('Close; the element stays in the chat · esc')}>
+            {tr('Close')}
+          </Button>
+          <span className="spacer" />
+          <Button variant="primary" size="sm" disabled={!note.trim()} onClick={() => onAdd(note, false)} tip={tr('Add the comment · ↵')}>
+            {tr('Add the comment')}
+          </Button>
+        </div>
+      ) : (
       <div className="bp-pickrow">
         <Button size="sm" onClick={onCancel}>
           {tr('Cancel')}
@@ -1345,6 +1409,7 @@ function PickBox({ picked, stage, canSend, onCancel, onAdd }: { picked: Picked; 
           {tr('Send')}
         </Button>
       </div>
+      )}
     </div>
   );
 }

@@ -19,6 +19,21 @@
     { "order": "manual", "dir": "asc", "expect": "dcabe" },
     { "order": "manual", "dir": "desc", "expect": "dcabe", "why": "Manual has no direction" }
   ],
+  "dueOrdering": {
+    "why": "A day without a time is due at 09:00 (web/todos.ts DAY_TIME), so it sorts at 09:00 that day, not before every time that day (#1440). A and E tie at 09:00: newest first.",
+    "rows": [
+      { "n": "A", "priority": 2, "order": 0, "at": 1, "updatedAt": 1, "due": "2026-12-20", "text": "a", "status": "todo", "labels": [], "assignee": "me" },
+      { "n": "B", "priority": 2, "order": 0, "at": 1, "updatedAt": 1, "due": "2026-12-20T06:00", "text": "b", "status": "todo", "labels": [], "assignee": "me" },
+      { "n": "C", "priority": 2, "order": 0, "at": 1, "updatedAt": 1, "due": "2026-12-20T12:00", "text": "c", "status": "todo", "labels": [], "assignee": "me" },
+      { "n": "D", "priority": 2, "order": 0, "at": 1, "updatedAt": 1, "due": "2026-12-19T23:00", "text": "d", "status": "todo", "labels": [], "assignee": "me" },
+      { "n": "E", "priority": 2, "order": 0, "at": 2, "updatedAt": 1, "due": "2026-12-20T09:00", "text": "e", "status": "todo", "labels": [], "assignee": "me" }
+    ],
+    "ordering": [
+      { "order": "due", "dir": "asc", "expect": "DBEAC" },
+      { "order": "due", "dir": "desc", "expect": "CEABD" },
+      { "order": "priority", "dir": "asc", "expect": "DBEAC", "why": "due date as a tie-breaker" }
+    ]
+  },
   "ctx": { "me": "me", "people": ["me", "bob"], "groups": ["g1", "g2"], "labels": ["bug", "design", "ios", "backend"] },
   "grouping": [
     { "by": "label", "expect": ["bug:ba", "design:d", "ios:a", "-:ec"], "why": "one group per label, Bug and bug are one, No label last" },
@@ -30,6 +45,13 @@
     { "by": "none", "expect": ["all:dbaec"] }
   ],
   "groupingOrder": "priority",
+  "names": {
+    "about": "A to Z for titles (Ordering: Title) and label groups: case and accents do not matter, a number counts as a number (Step 2 before Step 10).",
+    "titles": ["Step 10", "step 2", "Step 1", "Écrire la note", "Zoom fix", "edit docs"],
+    "titleOrder": ["Écrire la note", "edit docs", "Step 1", "step 2", "Step 10", "Zoom fix"],
+    "labels": ["zeta", "v10", "v2", "école", "alpha"],
+    "labelOrder": ["alpha", "école", "v2", "v10", "zeta", "-"]
+  },
   "defaults": { "list": "status", "board": "who", "boardHasNone": false },
   "recent": { "now": 8640000000, "days": 14, "cases": [
     { "status": "done", "doneAgoDays": 3, "shown": true },

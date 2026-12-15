@@ -5,7 +5,7 @@
 //   POST   /api/issues/groups                 { name, color?, shared?, key? } → the group
 //   POST   /api/issues/groups/:id             { name?, color?, shared?, key? }
 //   DELETE /api/issues/groups/:id             its issues stay, without a group
-//   POST   /api/issues/labels                 { name, color?, was? } adds, recolours or renames (was) a label
+//   POST   /api/issues/labels                 { name, color?, was? } adds, recolours or renames (was) a label, only on the issues the caller sees
 //   DELETE /api/issues/labels/:name
 //   POST   /api/issues/import/linear          { teams?: ["LIN"] } the open Linear issues, once (again: only new ones)
 //   GET    /api/issues/:idOrKey
@@ -58,9 +58,9 @@ export function register(router: Router) {
         return json(res, 404, { error: 'Not found' });
       }
       if (parts[2] === 'labels') {
-        if (parts.length === 3 && method === 'POST') return json(res, 200, setLabel(await readBody(req)));
+        if (parts.length === 3 && method === 'POST') return json(res, 200, setLabel(person, await readBody(req)));
         if (parts.length === 4 && method === 'DELETE') {
-          removeLabel(decodeURIComponent(parts[3]));
+          removeLabel(person, decodeURIComponent(parts[3]));
           return json(res, 200, { ok: true });
         }
         return json(res, 404, { error: 'Not found' });

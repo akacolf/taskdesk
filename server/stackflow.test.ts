@@ -11,9 +11,11 @@ const store = await import('./store.ts');
 const flow = await import('./stackflow.ts');
 const { viewOf, message } = await import('./push.ts');
 const { until } = await import('./testuntil.ts');
+const { GRACE_MS } = await import('./stack.ts');
 
 const sent: { taskId: string; text: string }[] = [];
-flow.setStackSender((taskId, text) => void sent.push({ taskId, text }));
+const toSent = (taskId: string, text: string) => void sent.push({ taskId, text });
+flow.setStackSender(toSent);
 flow.setStackNames((p) => (p === 'tim' ? 'Tim' : 'Janik'));
 
 const cards = [
@@ -64,6 +66,53 @@ test('picks reach the agent bundled after the grace time; undo before that sends
   assert.equal(flow.currentStack(t.id)!.cards[0].state, 'open');
 });
 
+test('picks by two people in one bundle name each person with their own pick and note', async () => {
+  sent.length = 0;
+  const t = store.createTask({ prompt: 'p', cwd: '/tmp', model: 'm' });
+  flow.changeStack(t.id, { title: 'Round', add: cards });
+  const ev = flow.currentStack(t.id)!;
+  const now = Date.now();
+  assert.ok(flow.pickCard(t.id, ev.id, { card: 'pr-1', option: 0, rev: 1, by: 'tim', note: 'ship it' }, now).ok);
+  assert.ok(flow.pickCard(t.id, ev.id, { card: 'pr-2', option: 1, rev: 1, by: 'janik', note: 'later' }, now).ok);
+  await flow.flushStacks(t.id, now + 20_000);
+  assert.equal(sent.length, 1);
+  const [, ...sections] = sent[0].text.split('\n[Decision stack ');
+  const tim = sections.find((x) => x.includes('Tim decided'))!;
+  const janik = sections.find((x) => x.includes('Janik decided'))!;
+  assert.match(tim, /\[pr-1\][\s\S]*Tim's note: ship it/);
+  assert.doesNotMatch(tim, /pr-2|later/);
+  assert.match(janik, /\[pr-2\][\s\S]*Janik's note: later/);
+  assert.doesNotMatch(janik, /pr-1|ship it/);
+});
+
+test('a pick made while the agent works on the last bundle goes out after the grace time, not a turn later (#2817)', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  t.after(() => flow.setStackSender(toSent));
+  sent.length = 0;
+  let endTurn = () => {};
+  // The first bundle starts the agent's turn: runner.ts `send` returns when that turn ends.
+  flow.setStackSender((taskId, text) => {
+    toSent(taskId, text);
+    if (sent.length === 1) return new Promise<void>((done) => (endTurn = done));
+  });
+  const t1 = store.createTask({ prompt: 'p', cwd: '/tmp', model: 'm' });
+  flow.changeStack(t1.id, { title: 'Round', add: cards });
+  const ev = flow.currentStack(t1.id)!;
+  flow.pickCard(t1.id, ev.id, { card: 'pr-1', option: 0, rev: 1 }, Date.now() - 10_000);
+  const turn = flow.flushStacks(t1.id);
+  assert.equal(sent.length, 1);
+  t.mock.timers.tick(60_000); // the agent works on pr-1 for a minute
+  assert.ok(flow.pickCard(t1.id, ev.id, { card: 'pr-2', option: 0, rev: 1 }).ok);
+  t.mock.timers.tick(1_000);
+  endTurn();
+  await turn;
+  t.mock.timers.tick(GRACE_MS - 1_000);
+  assert.equal(sent.length, 2, 'pr-2 went out 5 s after its pick');
+  assert.match(sent[1].text, /^Decisions: pr-2 Merge/);
+  assert.equal(store.getTask(t1.id)!.stackDue, undefined);
+  t.mock.timers.runAll(); // the store's save timer runs here, not frozen by the mock for the tests after this one
+});
+
 test('a second person gets a 409 with who decided first; a stale card a 409 too', () => {
   const t = store.createTask({ prompt: 'p', cwd: '/tmp', model: 'm' });
   flow.changeStack(t.id, { title: 'Round', add: cards });
@@ -105,4 +154,43 @@ test('archiving a workflow task closes its waiting stack', () => {
   store.updateTask(t.id, { status: 'archived', pending: null });
   assert.equal(flow.currentStack(t.id), undefined);
   assert.equal(store.getTask(t.id)!.asking, false);
+});
+
+test('status for a card of an older open stack reaches that stack after a fresh one', () => {
+  const t = store.createTask({ prompt: 'p', cwd: '/tmp', model: 'm' });
+  flow.changeStack(t.id, { title: 'Round 1', add: cards });
+  const first = flow.currentStack(t.id)!;
+  flow.changeStack(t.id, { title: 'Round 2', fresh: true, add: [{ id: 'pr-9', question: 'Merge #9?', options: [{ label: 'Merge' }] }] });
+  assert.ok(flow.pickCard(t.id, first.id, { card: 'pr-1', option: 0, rev: 1 }).ok);
+  const r = flow.changeStack(t.id, { status: [{ id: 'pr-1', state: 'running' }] });
+  assert.ok(!r.error, r.text);
+  assert.equal(flow.stacksOf(t.id)[0].cards.find((c) => c.id === 'pr-1')!.state, 'running');
+});
+
+test('closeStack closes a stack without deciding the rest, clears asking, and can reopen on Undo', () => {
+  const t = store.createTask({ prompt: 'p', cwd: '/tmp', model: 'm' });
+  flow.changeStack(t.id, { title: 'Round', add: cards });
+  const st = flow.currentStack(t.id)!;
+  assert.equal(store.getTask(t.id)!.asking, true);
+  assert.equal(flow.stackWaitsIn(t.id), true);
+
+  const closed = flow.closeStack(t.id, st.id, 'Tim');
+  assert.deepEqual(closed, { ok: true });
+  assert.equal(flow.stackWaitsIn(t.id), false);
+  assert.deepEqual(flow.stackUnfinished(t.id), []);
+  assert.equal(store.getTask(t.id)!.asking, false);
+  assert.equal(flow.stacksOf(t.id)[0].closed, 'Closed by Tim');
+
+  // Idempotent close
+  assert.deepEqual(flow.closeStack(t.id, st.id, 'Tim'), { ok: true, already: true });
+
+  // Undo reopens it
+  const reopened = flow.closeStack(t.id, st.id, 'Tim', true);
+  assert.deepEqual(reopened, { ok: true, reopened: true });
+  assert.equal(flow.stackWaitsIn(t.id), true);
+  assert.equal(store.getTask(t.id)!.asking, true);
+  assert.equal(flow.stacksOf(t.id)[0].closed, undefined);
+
+  // Unknown stack returns 404
+  assert.equal(flow.closeStack(t.id, 'missing', 'Tim').ok, false);
 });

@@ -27,7 +27,7 @@ test('Windows: PowerShell 7 when it is on the PATH, else Windows PowerShell; no 
   const with7 = a.shellFor('windows', 'Get-Date', env, (f) => f === pwsh);
   assert.equal(with7.bin, pwsh);
   assert.deepEqual(with7.args.slice(0, 5), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command']);
-  assert.match(with7.args[5], /OutputEncoding = \[System\.Text\.Encoding\]::UTF8; .*Get-Date$/);
+  assert.match(with7.args[5], /OutputEncoding = \[System\.Text\.Encoding\]::UTF8; .*Get-Date\n/);
   assert.equal(a.shellFor('windows', 'Get-Date', env, () => false).bin, 'powershell.exe');
 });
 
@@ -96,7 +96,7 @@ test('the local question names the task and the exact command', () => {
   assert.match(t.message, /run a command on this computer/);
   assert.match(t.detail, /Task: Fix the printer/);
   assert.match(t.detail, /Get-Printer/);
-  assert.match(a.confirmText({ task: { id: 't1' }, command: 'claude -p', kind: 'spawn' }).message, /agent session/);
+  assert.match(a.confirmText({ task: { id: 't1' }, command: 'claude -p', kind: 'spawn' }).message, /agent chat/);
   assert.match(a.confirmText({ task: { id: 'mcp' }, command: 'cua-driver mcp', kind: 'spawn' }).message, /use the apps on this computer in the background \(Cua Driver\)/);});
 
 test('the local question stays short: the start of a long command, the rest behind Show the command', () => {
@@ -238,6 +238,22 @@ test('Windows: the command runs in PowerShell, non-ASCII output intact', { skip:
   assert.match(r.output, /Grüße aus PowerShell/);
   const c = await agent._execute({ t: 'run', command: 'Get-Location', cwd: '~' });
   assert.match(c.output, new RegExp(os.homedir().replace(/\\/g, '\\\\'), 'i'));
+});
+
+test('Windows: text piped into a program starts without a byte-order mark', { skip: !WIN }, async () => {
+  const agent = a.createAgent({ server: 'http://127.0.0.1:1', home: os.homedir() });
+  const r = await agent._execute({ t: 'run', command: `'abc' | node -e "process.stdin.on('data',d=>console.log(d.toString('hex')))"` });
+  assert.match(r.output, /^616263/);
+});
+
+test("Windows: a program's own exit code comes back", { skip: !WIN }, async () => {
+  const agent = a.createAgent({ server: 'http://127.0.0.1:1', home: os.homedir() });
+  const code = async (command) => (await agent._execute({ t: 'run', command })).exitCode;
+  assert.equal(await code('node -e "process.exit(3)"'), 3);
+  assert.equal(await code('node -e "process.exit(3)" # a note'), 3);
+  assert.equal(await code('Get-Item C:\\nothing-here'), 1);
+  assert.equal(await code('node -e "process.exit(3)"; Write-Output done'), 0, 'as before: the last command decides');
+  assert.equal(await code('exit 5'), 5);
 });
 
 test('a command past its time limit is stopped, with why', async () => {

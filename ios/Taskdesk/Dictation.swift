@@ -10,7 +10,7 @@ private let log = Logger(subsystem: "dev.taskdesk.mobile", category: "dictation"
 /// - While recording: the iPhone's own speech recognizer shows the text live (SpeechAnalyzer on iOS 26 when the app is
 ///   built with the iOS 26 SDK, else SFSpeechRecognizer, on the device when it can).
 /// - On stop: Taskdesk makes the final text (POST /api/dictate: OpenAI on a server, whisper.cpp on a Mac), or, with
-///   Settings › Dictation › Speech service › This device (iOS 26), Apple's speech to text on the phone (AppleSpeech.swift).
+///   Settings › Voice › Speech service › This device (iOS 26), Apple's speech to text on the phone (AppleSpeech.swift).
 ///   When that fails, the live text is the result. Then Taskdesk's AI clean-up polishes it (POST /api/dictate/cleanup); the raw
 ///   text wins when the clean-up fails.
 @MainActor
@@ -70,6 +70,10 @@ final class Dictation: ObservableObject {
     var prefix = ""
     /// The live text of the last recording finishRecording took (Apple's speech to text reads its language from it).
     private(set) var lastHeard = ""
+    /// The last dictation's text before the clean-up and how long each part took (Settings › Voice › Test dictation).
+    private(set) var lastRaw = ""
+    private(set) var lastToTextMs: Double = 0
+    private(set) var lastCleanupMs: Double = 0
     private var finishing: Task<String?, Never>?
 
     /// The box text after dictation: the text from before plus what you said.
@@ -198,6 +202,10 @@ final class Dictation: ObservableObject {
         stopCapture()
         MediaAudio.shared.end(.dictation) // deactivates unless a video or voice note still plays
         state = .transcribing
+        let started = Date()
+        lastRaw = ""
+        lastToTextMs = 0
+        lastCleanupMs = 0
         var lt = liveTranscriber
         liveTranscriber = nil
         let liveFinal = Task { [lt] in await lt?.finish() ?? "" } // runs while Taskdesk transcribes
@@ -246,8 +254,12 @@ final class Dictation: ObservableObject {
             return nil
         }
         live = raw
+        lastRaw = raw
+        lastToTextMs = Date().timeIntervalSince(started) * 1000
         state = .polishing
+        let polishing = Date()
         let text = (try? await api?.cleanup(raw, finish: engine == .apple)) ?? raw
+        lastCleanupMs = Date().timeIntervalSince(polishing) * 1000
         state = .idle
         live = ""
         return text.isEmpty ? raw : text
@@ -735,7 +747,7 @@ struct DictateButton: View {
                     Circle().fill(Color.red.opacity(0.18)).frame(width: 30 + CGFloat(dictation.level) * 14, height: 30 + CGFloat(dictation.level) * 14)
                     Image(systemName: "stop.circle.fill").font(.system(size: 30)).foregroundStyle(.red)
                 } else if dictation.busy {
-                    ProgressView().frame(width: 30, height: 30)
+                    ShimmerMark(size: 24).frame(width: 30, height: 30)
                 } else {
                     Image(systemName: "mic.circle").font(.system(size: 30))
                 }
@@ -764,13 +776,13 @@ struct DictationStatus: View {
                 .font(.caption).foregroundStyle(.red).lineLimit(2)
         case .transcribing where dictation.engine == .apple:
             Label(dictation.downloadingModel ? tr("Downloading Apple's speech model…") : tr("Transcribing on this {device}…", ["device": Device.name]), systemImage: dictation.downloadingModel ? "arrow.down.circle" : "waveform")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2).shimmer()
         case .transcribing:
             Label(Host.isServer ? tr("Transcribing on the server…") : tr("Transcribing in Taskdesk…"), systemImage: "waveform")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2).shimmer()
         case .polishing:
             Label(dictation.engine == .live ? (SpeechToText.onDevice ? tr("Apple's speech to text failed · cleaning up the live text…") : tr("Taskdesk not reached · cleaning up…")) : tr("Cleaning up…"), systemImage: "sparkles")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary).shimmer()
         case let .failed(msg): Label(msg, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red).onTapGesture { dictation.state = .idle }
         case .idle: EmptyView()
         }

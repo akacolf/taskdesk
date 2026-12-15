@@ -121,6 +121,9 @@ func (c *client) pump() {
 	}
 }
 
+// stderrWait bounds how long the exit waits for the rest of stderr: a process the child left behind may keep it open.
+const stderrWait = time.Second
+
 var attachLine = regexp.MustCompile(`^\x00a (\d+)$`)
 
 func serve(sockPath string, argv []string) {
@@ -239,7 +242,9 @@ func serve(sockPath string, argv []string) {
 			finish()
 			mu.Unlock()
 		}()
+		stderrDone := make(chan struct{})
 		go func() {
+			defer close(stderrDone)
 			buf := make([]byte, 64*1024)
 			for {
 				n, err := stderr.Read(buf)
@@ -268,6 +273,11 @@ func serve(sockPath string, argv []string) {
 				} else {
 					code = st.ExitCode()
 				}
+			}
+			// Nothing goes to the client after the exit code, so the last words on stderr (often the reason) go first.
+			select {
+			case <-stderrDone:
+			case <-time.After(stderrWait):
 			}
 			mu.Lock()
 			exitCode = code

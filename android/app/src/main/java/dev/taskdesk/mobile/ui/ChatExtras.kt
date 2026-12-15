@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,9 +52,9 @@ object ChatMenu {
      *  busy=false; #1357). The iPhone's `t.busy || t.status == "working"`. */
     fun stops(t: TaskItem): Boolean = t.busy || t.status == "working"
 
-    /** "Compact session": a Claude session (Codex and Antigravity cannot), not incognito, while the agent is idle. */
+    /** "Compact session": every engine can (server/engines.ts), not incognito, while the agent is idle. */
     fun compacts(t: TaskItem): Boolean =
-        (t.provider == null || t.provider == "claude") && t.incognito != true && !t.busy && t.status != "working" && t.status != "archived"
+        t.incognito != true && !t.busy && t.status != "working" && t.status != "archived"
 
     /** "Runs on": the places but Auto, when there is a choice, never for an incognito task. */
     fun placesFor(t: TaskItem, places: List<Place>): List<Place> {
@@ -157,7 +156,7 @@ fun QueuedBar(sendingNow: Boolean, enabled: Boolean, onSendNow: () -> Unit, onCa
             tr("Queued"), style = MaterialTheme.typography.labelSmall, color = p.inkMuted,
             modifier = Modifier.background(p.surfaceStrong, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
         )
-        if (sendingNow) Text(tr("Sending now…"), style = MaterialTheme.typography.labelSmall, color = p.inkFaint, modifier = Modifier.padding(start = 6.dp))
+        if (sendingNow) ShimmerText(tr("Sending now…"), Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelSmall)
         else {
             TextButton(onClick = onSendNow, enabled = enabled) { Text(tr("Send now"), style = MaterialTheme.typography.labelMedium) }
             TextButton(onClick = onCancel, enabled = enabled) { Text(tr("Cancel"), style = MaterialTheme.typography.labelMedium) }
@@ -182,10 +181,8 @@ fun OutboxBubble(item: VoiceOutbox.Item, onRetry: () -> Unit, onDelete: () -> Un
         Column(Modifier.widthIn(max = 320.dp).background(p.bubble, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
             Text(tr("Voice message · {time}", "time" to "${secs / 60}:${"%02d".format(secs % 60)}"), color = p.ink)
             if (item.typed.isNotBlank()) Text(item.typed, color = p.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
-            if (item.failed == null) Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(10.dp), color = p.inkFaint, strokeWidth = 1.5.dp)
-                Text("  " + tr("Sending…"), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
-            } else Text(tr("Not sent: {error}", "error" to item.failed), style = MaterialTheme.typography.labelSmall, color = p.danger)
+            if (item.failed == null) ShimmerText(tr("Sending…"), style = MaterialTheme.typography.labelSmall)
+            else Text(tr("Not sent: {error}", "error" to item.failed), style = MaterialTheme.typography.labelSmall, color = p.danger)
         }
         if (item.failed != null) Row {
             TextButton(onClick = onRetry) { Text(tr("Retry")) }

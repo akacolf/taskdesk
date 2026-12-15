@@ -1,5 +1,4 @@
 // Taskdesk's own password manager (pwstore.ts): vault levels, sealed fields, the website-login wiring, agent changes.
-import './testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -261,4 +260,14 @@ test('a vault key with a leading zero byte still opens (node drops it in getPriv
   const padded = pw._tokenOf(P, v.slug, e.getPrivateKey());
   assert.equal(Buffer.from(JSON.parse(Buffer.from(padded.slice(4), 'base64url').toString()).k, 'base64url').length, 32);
   assert.equal(pw._keyOfToken(padded).vault.slug, v.slug);
+});
+
+test('overviewOf: a keep vault sealed to the old phone key is not on the new phone', () => {
+  const Q = 'dana';
+  const gen = () => { const e = createECDH('prime256v1'); e.generateKeys(); return e.getPublicKey().toString('base64'); };
+  sl.setPhoneKey(Q, gen(), undefined);
+  const bank = pw.createVault(Q, { name: 'Bank', level: 'approval' });
+  sl.setPhoneKey(Q, gen(), undefined, true);
+  pw.resealForPhone(Q);
+  assert.equal(pw.overviewOf(Q).find((v) => v.slug === bank.slug)!.onPhone, false);
 });

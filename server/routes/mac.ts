@@ -1,12 +1,14 @@
 // The Mac channel in the app: the person's Mac (online, a Mac that waits for an OK) and the
-// log (server mode, macchannel.ts); on the Mac the state of its end (macagent.ts).
+// log (server mode, macchannel.ts); on the Mac the state of its end (macagent.ts). POST /api/mac/update-channel
+// {channel, mac?}: a paired computer's own update channel (the person only).
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
 import { isServer } from '../mode.ts';
-import { answerPairing, forgetRefused, macAuto, macGuardShown, macLog, macStatus, setMacAuto, resolveMac, setPrimaryMac, unpair } from '../macchannel.ts';
+import { answerPairing, forgetRefused, macAuto, macGuardShown, macLog, macStatus, setMacAuto, resolveMac, setPrimaryMac, renameMac, setChannelOn, unpair } from '../macchannel.ts';
+import { channelOf } from '../serverupdate.ts';
 import { macAgentStatus } from '../macagent.ts';
 import { ACTIONS } from '../macactions.ts';
-import { forgetMacPhone, setMacGuard, unpairQueued } from '../macguard.ts';
+import { forgetMacPhone, setMacGuard, setMacWindow, unpairQueued } from '../macguard.ts';
 import { removeMacKey } from '../sitelogins.ts';
 import { dismissAllOnMac } from '../loginsonmac.ts';
 import { closeComputer } from '../runner.ts';
@@ -22,7 +24,7 @@ function guardView(person: string | null) {
   const g = macGuardShown(person);
   if (!g) return null;
   const queued = unpairQueued(person);
-  return { on: g.on, paired: g.paired && !(queued && !g.live), live: g.live, setOnMac: !!info?.caps.includes('guard-set'), unpairQueued: queued };
+  return { on: g.on, paired: g.paired && !(queued && !g.live), live: g.live, setOnMac: !!info?.caps.includes('guard-set'), unpairQueued: queued, window: g.window ?? 120, setWindow: !!info?.caps.includes('guard-window') };
 }
 
 export function register(router: Router) {
@@ -40,6 +42,9 @@ export function register(router: Router) {
       // (an agent could otherwise pair a machine it controls as "your computer").
       const agent = ctx.actor.kind === 'agent' || !!ctx.via;
       if (agent && ((parts[2] === 'pairing' && body.allow === true) || (parts[2] === 'auto' && body.on === true))) return json(res, 403, { error: 'Only the person can do this, in Settings › Your computer.' });
+      // Turning the guard off and forgetting the phone weaken it: an agent never even asks the computer for them (the
+      // computer's Touch ID would still decide, but a dialog an agent raised must not be what the person confirms).
+      if (agent && parts[2] === 'guard' && (body.on === false || parts[3] === 'forget')) return json(res, 403, { error: 'Only the person can do this, in Settings › Your computer.' });
       if (parts[2] === 'pairing') {
         answerPairing(ctx.person, body.allow === true, typeof body.mac === 'string' ? body.mac : undefined);
         return json(res, 200, macStatus(ctx.person));
@@ -54,6 +59,13 @@ export function register(router: Router) {
       if (parts[2] === 'guard' && parts.length === 3) {
         if (typeof body.on !== 'boolean') return json(res, 400, { error: 'on must be true or false' });
         const r = await setMacGuard(ctx.person, body.on);
+        return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, guard: guardView(ctx.person) } : { error: r.error ?? 'Not changed.' });
+      }
+      // How long one approval on the computer lasts: the person's own pick (a longer time weakens the guard).
+      if (parts[2] === 'guard' && parts[3] === 'window') {
+        if (agent) return json(res, 403, { error: 'Only the person can do this, in Settings › Your computer.' });
+        if (typeof body.minutes !== 'number') return json(res, 400, { error: 'minutes must be a number' });
+        const r = await setMacWindow(ctx.person, body.minutes);
         return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, guard: guardView(ctx.person) } : { error: r.error ?? 'Not changed.' });
       }
       // Forget the paired iPhone on the Mac (Touch ID there): the server's copy of that pairing goes too.
@@ -85,10 +97,24 @@ export function register(router: Router) {
         void closeComputer(person).catch((e) => console.error(`[closing] ${String(e)}`));
         return json(res, 200, { moving: moving.length, working });
       }
+      // Settings › Maintenance › Update settings: the update channel of a paired computer's own install (its service on
+      // a Mac, the desktop app on Windows and Linux), the person's own pick on the web or the phone; never an agent's.
+      if (parts[2] === 'update-channel' && parts.length === 3) {
+        if (agent) return json(res, 403, { error: 'Only the person picks the update channel of their computer, in Settings › Maintenance.' });
+        const channel = channelOf(body.channel);
+        if (!channel) return json(res, 400, { error: 'channel must be stable, beta or edge' });
+        const r = await setChannelOn(ctx.person, typeof body.mac === 'string' ? body.mac : undefined, channel);
+        return r.ok ? json(res, 200, { ok: true, channel: r.channel, ...macStatus(ctx.person) }) : json(res, r.status, { error: r.error });
+      }
       // A refused computer may ask again (the person's or their agent's click: it pairs nothing).
       if (parts[2] === 'refused' && parts[3] === 'forget') {
         if (typeof body.mac !== 'string') return json(res, 400, { error: 'mac must be a computer id' });
         forgetRefused(ctx.person, body.mac);
+        return json(res, 200, macStatus(ctx.person));
+      }
+      if (parts[2] === 'rename') {
+        if (typeof body.mac !== 'string' || typeof body.name !== 'string') return json(res, 400, { error: 'mac and name are needed' });
+        renameMac(ctx.person, body.mac, body.name);
         return json(res, 200, macStatus(ctx.person));
       }
       if (parts[2] === 'unpair') {

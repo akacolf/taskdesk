@@ -122,10 +122,26 @@ test('fields: status keeps done in step, bad values are refused, a backlog issue
 test('labels: made when used, renamed and removed everywhere', () => {
   const i = issues.addIssue(ann, { title: 'Label me', labels: ['bug'] });
   assert.ok(issues.listIssues('ann').labels.some((l) => l.name === 'bug'));
-  issues.setLabel({ was: 'bug', name: 'Bug' });
+  issues.setLabel('ann', { was: 'bug', name: 'Bug' });
   assert.deepEqual(issues.findIssue('ann', i.id)!.labels, ['Bug']);
-  issues.removeLabel('bug');
+  issues.removeLabel('ann', 'bug');
   assert.deepEqual(issues.findIssue('ann', i.id)!.labels, []);
+});
+
+test('labels: Bob cannot rename, recolour or remove a label on Ann\'s private issue', () => {
+  const a = issues.addIssue(ann, { title: 'Ann alone', labels: ['secret'] });
+  const b = issues.addIssue(bob, { title: 'Bob alone', labels: ['secret'] });
+  const colour = issues.listIssues('ann').labels.find((l) => l.name === 'secret')!.color;
+  issues.setLabel('bob', { was: 'secret', name: 'open' });
+  assert.deepEqual(issues.findIssue('ann', a.id)!.labels, ['secret'], 'rename stays on his issues');
+  assert.deepEqual(issues.findIssue('bob', b.id)!.labels, ['open']);
+  assert.throws(() => issues.setLabel('bob', { name: 'secret', color: '#123456' }), /colour stays/);
+  assert.equal(issues.listIssues('ann').labels.find((l) => l.name === 'secret')!.color, colour);
+  issues.removeLabel('bob', 'secret');
+  assert.deepEqual(issues.findIssue('ann', a.id)!.labels, ['secret'], 'removal too');
+  issues.removeLabel('ann', 'secret');
+  assert.deepEqual(issues.findIssue('ann', a.id)!.labels, []);
+  assert.ok(!issues.listIssues('ann').labels.some((l) => l.name === 'secret'), 'gone once nobody uses it');
 });
 
 test('the board: lanes and what a drop changes', () => {

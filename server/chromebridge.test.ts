@@ -13,6 +13,7 @@ process.env.TASKDESK_DATA = TMP;
 const cb = await import('./chromebridge.ts');
 const { installChromeExtension } = await import('./macagent.ts');
 const { until } = await import('./testuntil.ts');
+const { CHROME_BETA_ID, CHROME_STORE_ID, LEGACY_STORE_ID } = await import('./chromestore.ts');
 
 test.after(() => {
   cb._resetChromeBridges();
@@ -152,7 +153,7 @@ test('bridge: agents see only their own and shared tabs; two clients of one task
 
   // Nothing is shared: no agent sees or reaches the person's tabs, also when the extension offers them.
   assert.deepEqual(await targets(a, 1), []);
-  const noAttach = await b.call(2, 'Target.attachToTarget', { targetId: 'T1' });
+  const noAttach = await b.call(2, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
   assert.match((noAttach.error as { message: string }).message, /No such target/);
   assert.ok((await b.call(3, 'Target.closeTarget', { targetId: 'T1' })).error);
   assert.ok((await b.call(4, 'Runtime.evaluate', { expression: '1' }, 's-3-T1')).error, 'an unknown session is refused');
@@ -163,15 +164,15 @@ test('bridge: agents see only their own and shared tabs; two clients of one task
   await new Promise((r) => setTimeout(r, 30));
   assert.ok(a.events.some((e) => e.method === 'Target.attachedToTarget'));
   assert.ok((await a.call(7, 'Runtime.evaluate', { expression: '1' }, 'new-1')).result, 'its own session works');
-  assert.ok((await b.call(8, 'Target.attachToTarget', { targetId: 'N1' })).error, "another agent cannot take it");
+  assert.ok((await b.call(8, 'Target.attachToTarget', { targetId: 'N1', flatten: true })).error, "another agent cannot take it");
 
   // T1 shared with task Alpha: both its clients see it, task Beta does not; the claim keeps them from driving it at once.
   await cb.shareChromeTab('alice', 'tA', 1);
   assert.deepEqual(await targets(a, 9), ['T1']);
   assert.deepEqual(await targets(b, 10), []);
-  const attA = await a.call(11, 'Target.attachToTarget', { targetId: 'T1' });
+  const attA = await a.call(11, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
   assert.equal((attA.result as { sessionId: string }).sessionId, 's-1-T1');
-  const attA2 = await a2.call(12, 'Target.attachToTarget', { targetId: 'T1' });
+  const attA2 = await a2.call(12, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
   assert.match((attA2.error as { message: string }).message, /Task Alpha/);
   const focus = await a.call(13, 'Target.activateTarget', { targetId: 'T1' });
   assert.deepEqual(focus.result, {}, 'focus stealing is still a no-op');
@@ -179,7 +180,7 @@ test('bridge: agents see only their own and shared tabs; two clients of one task
   // A disconnects: the claim ends and its teammate client gets the tab.
   a.ws.close();
   await new Promise((r) => setTimeout(r, 40));
-  const attA2b = await a2.call(14, 'Target.attachToTarget', { targetId: 'T1' });
+  const attA2b = await a2.call(14, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
   assert.equal((attA2b.result as { sessionId: string }).sessionId, 's-2-T1');
 
   // Popups: one of the shared tab (an OAuth window) and one of the agent's own tab.
@@ -202,9 +203,9 @@ test('bridge: agents see only their own and shared tabs; two clients of one task
   // Unshared: the session is gone and attaching again is refused, for the tab and for its popup.
   await cb.unshareChromeTab('alice', 'tA', 1);
   assert.ok((await a2.call(21, 'Runtime.evaluate', { expression: '1' }, 'p-shared')).error, "the popup's session ends with the share");
-  assert.ok((await a2.call(22, 'Target.attachToTarget', { targetId: 'P1' })).error, 'and the popup cannot be attached again');
+  assert.ok((await a2.call(22, 'Target.attachToTarget', { targetId: 'P1', flatten: true })).error, 'and the popup cannot be attached again');
   assert.ok((await a2.call(15, 'Runtime.evaluate', { expression: '1' }, 's-2-T1')).error);
-  assert.match(((await a2.call(16, 'Target.attachToTarget', { targetId: 'T1' })).error as { message: string }).message, /No such target/);
+  assert.match(((await a2.call(16, 'Target.attachToTarget', { targetId: 'T1', flatten: true })).error as { message: string }).message, /No such target/);
 
   // Cleanup
   a2.ws.close();
@@ -293,6 +294,21 @@ test('pairOffer: paste code holds server and code; connect link only with a stor
   else process.env.TASKDESK_CHROME_EXTENSION_ID = before;
 });
 
+test('pairOffer on a beta server: the beta item (the stable one while there is none), unless the person paired the stable one', () => {
+  cb._resetPairCodes();
+  const before = process.env.TASKDESK_CHROME_EXTENSION_ID;
+  delete process.env.TASKDESK_CHROME_EXTENSION_ID;
+  const beta = CHROME_BETA_ID || CHROME_STORE_ID;
+  const o = cb.pairOffer('gina', 'wss://td.example.com/chromebridge', Date.now(), 'beta');
+  assert.ok(o.connectUrl.startsWith(`chrome-extension://${beta}/connect.html#`));
+  assert.equal(o.storeUrl, `https://chromewebstore.google.com/detail/${beta}`);
+  assert.equal(cb.pairedStoreId('gina'), '');
+  process.env.TASKDESK_CHROME_EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
+  assert.equal(cb.chromeStoreId('beta'), 'abcdefghijklmnopabcdefghijklmnop', 'a fork with its own listing has no beta item');
+  if (before === undefined) delete process.env.TASKDESK_CHROME_EXTENSION_ID;
+  else process.env.TASKDESK_CHROME_EXTENSION_ID = before;
+});
+
 test('/chromebridge/pair: only a Chrome extension origin, CORS for it, code traded once', async () => {
   cb._resetPairCodes();
   const ctx = { person: 'frank' } as unknown as Parameters<typeof cb.handleChromeBridgePair>[2];
@@ -362,6 +378,18 @@ test('over the Taskdesk network the extension connects through the desktop app\'
   assert.equal(cb.bridgeUrlFor('127.0.0.1:5270', undefined, null), 'ws://127.0.0.1:5270/chromebridge');
 });
 
+test('from the phone app the extension gets the address the computer reaches, never the phone listener\'s', () => {
+  const mesh = 'taskdesk.mesh.internal';
+  assert.equal(cb.phoneBridgeUrl(['myserver.tailxxxx.ts.net', mesh], mesh, 41000), 'wss://myserver.tailxxxx.ts.net/chromebridge', 'Tailscale name first');
+  assert.equal(cb.phoneBridgeUrl([mesh, 'td.example.com'], mesh, null), 'wss://td.example.com/chromebridge', 'any name but the network one');
+  assert.equal(cb.phoneBridgeUrl(['td.example.com'], null, null), 'wss://td.example.com/chromebridge');
+  assert.equal(cb.phoneBridgeUrl([mesh], mesh, 41000), 'ws://127.0.0.1:41000/chromebridge/v2', 'network only: the computer\'s relay');
+  assert.ok(cb.isRelayUrl(cb.phoneBridgeUrl([mesh], mesh, 41000)));
+  assert.equal(cb.phoneBridgeUrl([mesh], mesh, null), '', 'the computer said no relay (offline, an older app)');
+  assert.equal(cb.phoneBridgeUrl([mesh], mesh, 80), '', 'a low port is no relay');
+  assert.equal(cb.phoneBridgeUrl([], null, 41000), '', 'no name and no network: nothing');
+});
+
 test('v2 proof: the extension and the server compute the same, bound to token, nonce and relay port', async () => {
   const ext = await import(new URL('../chrome-extension/extension/shared.js', import.meta.url).href);
   const n = 'ab'.repeat(32);
@@ -404,6 +432,8 @@ test('v2 over the relay: the token never goes on the wire; only a proof for the 
   assert.equal(await talk(good, (n) => cb.bridgeProof(token, n, '127.0.0.1:41000')), 'authed');
   good.send(JSON.stringify({ hello: { version: 'Chrome/145.0', userAgent: 'Chrome', extensionVersion: '1.2.0', tabCount: 3 } }));
   await until('the v2 extension online', () => cb.chromeBridgeOnline('vera').online);
+  assert.equal(cb.chromeBridgeStatus('vera').extensionId, 'abcdefghijklmnopabcdefghijklmnop', 'the id from the Origin');
+  assert.equal(cb.chromeBridgeStatus('vera').legacyExtension, false);
   good.close();
 
   // A squatter on the relay's old port passes the challenge to the real relay (another port): the proof does not fit.
@@ -460,4 +490,15 @@ test('a pair code made for the relay counts only through that relay\'s port', ()
   assert.equal(cb.redeemPairCode('wim', offer.code, Date.now(), 41000), cb.getBridgeToken('wim'));
   const plain = cb.issuePairCode('wim');
   assert.equal(cb.redeemPairCode('wim', plain.code, Date.now(), 41000), null, 'a Tailscale code never through a relay');
+});
+
+test('the first store item, gone from the store, is reported so the app can ask for the new one', () => {
+  cb._resetChromeBridges();
+  const ws = { readyState: WebSocket.OPEN, send() {}, on() {}, once() {}, close() {}, ping() {} } as unknown as WebSocket;
+  cb.attachBridgeExtension('lena', ws, `chrome-extension://${LEGACY_STORE_ID}`);
+  assert.equal(cb.chromeBridgeStatus('lena').legacyExtension, true);
+  cb.attachBridgeExtension('lena', ws, `chrome-extension://${CHROME_STORE_ID}`);
+  assert.equal(cb.chromeBridgeStatus('lena').legacyExtension, false);
+  assert.equal(cb.chromeBridgeStatus('lena').extensionId, CHROME_STORE_ID);
+  cb._resetChromeBridges();
 });

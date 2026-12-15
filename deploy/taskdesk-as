@@ -35,8 +35,8 @@
 # unit    ^td-[a-z0-9-]{1,60}$, the unit becomes <unit>.service
 # --cwd   working directory, the person's home or below it (default: home); incognito: /home/user or below it
 # --env   extra environment, keys ANTHROPIC_MODEL, CLAUDE_CODE_*, TASKDESK_*, MAX_THINKING_TOKENS,
-#         CLAUDE_AGENT_SDK_VERSION, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, FORCE_COLOR, NO_COLOR, and TERM, COLUMNS, LINES for
-#         terminals. HOME USER LOGNAME SHELL PATH TMPDIR LANG TERM XDG_RUNTIME_DIR DOCKER_HOST are set here.
+#         CLAUDE_AGENT_SDK_VERSION, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, FORCE_COLOR, NO_COLOR, TZ (a time zone name,
+#         valid_tz), and TERM, COLUMNS, LINES for terminals. HOME USER LOGNAME SHELL PATH TMPDIR LANG TERM XDG_RUNTIME_DIR DOCKER_HOST are set here.
 # --tmp   the task's own /tmp and /var/tmp (^task-[a-z0-9-]{1,55}$, the task's unit name without td-): sandboxed units
 #         get /var/lib/taskdesk-tmp/<person>/<key>/{tmp,var-tmp} bound there instead of PrivateTmp, so files in /tmp
 #         stay from one turn (unit) of the task to the next (issue #1141), and no other person or task sees them. Without
@@ -90,6 +90,9 @@ valid_unit() { [[ $1 =~ ^td-[a-z0-9-]{1,60}$ ]]; }
 valid_dev_unit() { [[ $1 =~ ^td-dev-[a-z0-9-]{1,53}$ ]]; }
 valid_box() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,59}$ ]]; }
 valid_tmp() { [[ $1 =~ ^task-[a-z0-9-]{1,55}$ ]]; }
+# TZ: a zone name only ("America/Los_Angeles", "UTC"; #2864). No '.', so no '..'; no leading ':' or '/', so TZ never
+# names a file (glibc reads ":path" and "/path" as a zone file, and this runs as root).
+valid_tz() { [[ ${#1} -le 64 && $1 =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]]; }
 valid_person() { [[ $1 =~ ^td-[a-z][a-z0-9-]{0,30}$ ]]; }
 # Task /tmp folders (--tmp). Root-owned down to the key, so a person can neither list them nor put a link in the place
 # of their own folders (systemd binds the source as root: a link there could bind another person's files). Only the
@@ -229,7 +232,8 @@ IFS=: read -r _ _ uid gid _ home _ <<<"$pw"
 # agent, agent_dir and real (the checked file).
 mode_exe() {
   case "$1" in
-    claude) exe=$home/.local/bin/claude ;;
+    # The person's own Claude Code (people added before it was shared), else the server's one (scripts/install-claude.sh).
+    claude) if [ -e "$home/.local/bin/claude" ] || [ -L "$home/.local/bin/claude" ]; then exe=$home/.local/bin/claude; else exe=/usr/local/bin/claude; fi ;;
     agy)    exe=/usr/local/bin/agy ;;
     codex)  exe=/usr/local/bin/codex ;;
     kit)    exe=/opt/taskdesk/kit/bin/taskdesk ;;
@@ -261,6 +265,16 @@ mode_exe() {
     acp-pi-acp)    agent_env=(-E PI_SKIP_VERSION_CHECK=1); agent_path=$AGENTS/pi-acp/path: ;;
     acp-grok-build) agent_env=(-E GROK_DISABLE_AUTOUPDATER=1) ;;
   esac
+  if [ "$1" = claude ] && [ "$exe" = /usr/local/bin/claude ]; then
+    # The shared one: root-owned in its install folder (no person may put another program there), and its updater off
+    # (a deploy moves it, with the lockfile).
+    real=$(readlink -f -- "$exe") || die "claude: cannot resolve $exe"
+    cdir=${real%/*}
+    [[ $cdir == /usr/local/lib/taskdesk-claude/* && $cdir != /usr/local/lib/taskdesk-claude/*/* ]] || die "claude: $real is not a Claude Code install"
+    bad=$(find /usr/local/lib/taskdesk-claude "$cdir" "$real" -maxdepth 0 \( -perm /022 -o ! -user 0 \) -print -quit) || die "claude: cannot check $cdir"
+    [ -z "$bad" ] || die "claude: $bad must be root-owned and not writable by group or others"
+    agent_env=(-E DISABLE_AUTOUPDATER=1)
+  fi
   if [[ $1 == acp-* ]]; then
     # The file (after links) and its agent folder belong to root and nobody else may write them: a person must not be
     # able to put another program in the place of an agent that other people's tasks start.
@@ -290,7 +304,7 @@ case "$mode" in incognito|incognito-put) incognito=1 ;; esac
 
 valid_unit "$unit" || die "invalid unit: $unit"
 
-cwd=$home secrets=0 term=xterm-256color box= relay=0 tmpkey= account='' shared_from='' engine=claude
+cwd=$home secrets=0 term=xterm-256color box='' relay=0 tmpkey='' account='' shared_from='' engine=claude
 [ "$incognito" = 1 ] && cwd=/home/user
 envs=()
 seen_dashdash=0
@@ -325,6 +339,9 @@ while [ $# -gt 0 ]; do
         CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|GH_TOKEN|CODEX_API_KEY|TASKDESK_MCP_TOKEN) die "--env $k: secrets go through --secrets (stdin), never argv" ;;
         TERM) [[ $v =~ ^[A-Za-z0-9.+_-]{1,40}$ ]] || die "--env TERM: invalid value"; term=$v ;;
         COLUMNS|LINES) [[ $v =~ ^[0-9]{1,4}$ ]] || die "--env $k: invalid value"; envs+=(-E "$k=$v") ;;
+        TZ) valid_tz "$v" || die "--env TZ: not a time zone name"; envs+=(-E "TZ=$v") ;;
+        # The heavy-job slots of a Codex or ACP agent turn (server/heavy.ts): only the kit's own root-owned file.
+        BASH_ENV) [ "$v" = /opt/taskdesk/kit/bin/heavy-env ] || die "--env BASH_ENV: only /opt/taskdesk/kit/bin/heavy-env"; envs+=(-E "BASH_ENV=$v") ;;
         *)
           [[ $k =~ ^(ANTHROPIC_MODEL|CLAUDE_CODE_[A-Z_]+|TASKDESK_[A-Z_]+|MAX_THINKING_TOKENS|CLAUDE_AGENT_SDK_VERSION|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|FORCE_COLOR|NO_COLOR)$ ]] || die "--env key not allowed: $k"
           envs+=(-E "$k=$v") ;;
@@ -340,7 +357,9 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || usage
       account=$2; shift 2
       case "$mode" in codex|agy|pty|incognito) ;; *) die "--account is for the modes codex, agy, pty and incognito (with --engine agy)" ;; esac
-      [[ ${#account} -le 40 && $account =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "invalid account: $account"
+      if [ "$mode" != codex ] || [[ ! $account =~ ^shared-td-[a-z][a-z0-9-]{0,30}(-codex-[0-9]{1,34})?$ ]]; then
+        [[ ${#account} -le 40 && $account =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "invalid account: $account"
+      fi
       ;;
     --shared-from)
       [ $# -ge 2 ] || usage
@@ -435,10 +454,15 @@ if [ "$incognito" = 1 ]; then
   buid=$(cat "$b/uid")
   [[ $buid =~ ^[0-9]+$ ]] && [ "$buid" -ge "$BOX_UID_MIN" ] && [ "$buid" -le "$BOX_UID_MAX" ] || die "box $box has a bad uid"
   if [ "$mode" = incognito ] && [ "$engine" = claude ]; then
-  # The person's Claude Code version, as a copy root owns. Older copies go once two newer ones are there.
-  [ -x "$home/.local/bin/claude" ] || die "incognito: $home/.local/bin/claude is not installed for $person"
-  real=$(readlink -f "$home/.local/bin/claude")
+  # The person's Claude Code version (their own, else the server's), as a copy root owns. Older copies go once two
+  # newer ones are there.
+  own=$home/.local/bin/claude
+  { [ -e "$own" ] || [ -L "$own" ]; } || own=/usr/local/bin/claude
+  [ -x "$own" ] || die "incognito: Claude Code is not installed for $person"
+  real=$(readlink -f "$own")
   ver=$(basename "$real")
+  # The server's one is <hash>/claude: the folder names the version.
+  [ "$ver" = claude ] && ver=$(basename "$(dirname "$real")")
   [[ $ver =~ ^[A-Za-z0-9._-]{1,40}$ ]] || ver=current
   bin=$BOXES/bin/claude-$ver
   if [ ! -x "$bin" ] || [ "$(stat -c %s "$bin")" != "$(stat -c %s "$real")" ]; then

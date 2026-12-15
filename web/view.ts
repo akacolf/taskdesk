@@ -13,6 +13,8 @@ export type ViewTask = {
   asking?: boolean | null;
   remindAt?: number | null;
   workflow?: { jobs: unknown[] } | null;
+  bot?: unknown;
+  channel?: unknown;
 };
 
 /**
@@ -51,6 +53,14 @@ export const botAway = (t: ViewTask & { bot?: unknown }, view: View, botsOn: boo
   botsOn && !!t.bot && view === 'workflows' && !needsYou(t);
 
 /**
+ * Taskdesk's fixed Bots (the Personal Assistant's chat and the Inbox manager) have no row in the lists between their
+ * turns; they live in Bots. Like every Bot they show in Working while they work and in Needs you when they need the
+ * person (a card, a stop). A reply to read is not enough: the assistant answers in its messenger and the manager in the
+ * Inbox, where the person reads it. One rule for the web and the phones' list (server/fixedbots.ts).
+ */
+export const fixedBotListed = (t: ViewTask, now = Date.now()) => viewOf(t, now) === 'working' || needsYou(t);
+
+/**
  * The nightly care task (`quiet`, server retro.ts) is not listed in Needs you or Working while it has nothing for the
  * person: its report and its run stay in its chat, Scheduled and Settings › Maintenance. An open card, an error, a usage
  * limit or a stop shows like any task's. The web lists it again while a search runs.
@@ -84,4 +94,5 @@ export function needsPerson(t: PeopleTask, person: string): boolean {
 /** Archive on a task with a schedule sends it back to Scheduled (its runs go on): the buttons say so. */
 export const archiveLabel = (t: ViewTask) => (t.workflow?.jobs.length ? 'Back to Scheduled' : 'Archive');
 /** The same as a translation key for the web (web/i18n.ts): "Archive##verb" reads "Archive" in English, the verb in German. */
-export const archiveKey = (t: ViewTask) => (t.workflow?.jobs.length ? 'Back to Scheduled' : 'Archive##verb');
+// A Bot's chat goes back to the Bots list (its wake-ups go on); "End Bot" is what stops it.
+export const archiveKey = (t: ViewTask) => (t.bot && !t.channel ? 'Back to Bots' : t.workflow?.jobs.length ? 'Back to Scheduled' : 'Archive##verb');

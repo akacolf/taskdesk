@@ -103,14 +103,22 @@ function packageDirs(nm) {
 export const NODE_PIN = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts', 'desktop-node.json'), 'utf8'));
 
 /**
+ * The few files of the desktop shell (electron/) that the service loads itself, so they go into the service too
+ * (server/agentready.ts requires electron/agentsready.cjs; without it the app's own service ends at its start).
+ * desktop-service.test.mjs fails when server/ or kit/ requires another one that is not listed here.
+ */
+export const SHARED_SHELL = ['electron/agentsready.cjs'];
+
+/**
  * Whether a tracked file of the repository goes into the app's service (path relative to the repository, `/`).
  * The service needs server/, the web modules it imports (web/*.ts and their .json, the dictionaries in web/i18n/), the kit, its scripts (restart,
  * helpers), deploy/ and docs/ (agents read them), the Chrome extension, the skills and the icon WhatsApp shows. Never
- * tests, the phone apps, the desktop shell (electron/ is the app itself) or the relays.
+ * tests, the phone apps, the desktop shell (electron/ is the app itself, except SHARED_SHELL) or the relays.
  */
 export function includeFile(rel) {
   if (/(^|\/)node_modules\//.test(rel) || /(^|\/)\.DS_Store$/.test(rel)) return false;
   if (/\.test\.(ts|mjs|cjs)$/.test(rel)) return false;
+  if (SHARED_SHELL.includes(rel)) return true;
   if (['package.json', 'pnpm-lock.yaml', 'LICENSE'].includes(rel)) return true;
   if (rel === 'ios/Taskdesk/Assets.xcassets/AppIcon.appiconset/icon.png') return true;
   if (/^web\/[^/]+\.(ts|json)$/.test(rel)) return true;

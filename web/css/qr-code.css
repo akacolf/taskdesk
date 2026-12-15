@@ -1,0 +1,17 @@
+/* qr-code: the one QR code of the app (web/QrCode.tsx). Loaded after styles.css (main.tsx imports every file in web/css).
+   The code itself is an SVG, black on white with its quiet zone, so no theme color reaches it. It is a button: a click
+   opens it full screen (.qr-full: over the app on the app's own background, as large as the window allows). The expand
+   chip hangs on its bottom-right corner, over the quiet zone only, and always shows, so the click is found. */
+.qr-open { position: relative; display: block; width: auto; height: auto; padding: 0; border-radius: var(--radius-sm); cursor: zoom-in; line-height: 0; }
+.qr-open:hover { background: transparent; }
+.qr-open img { display: block; border-radius: var(--radius-sm); transition: transform var(--dur) var(--ease); }
+.qr-open:hover img { transform: scale(1.015); }
+.qr-expand { position: absolute; right: -10px; bottom: -10px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--radius-sm); color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line); transition: transform var(--dur) var(--ease); pointer-events: none; }
+.qr-open:hover .qr-expand, .qr-open:focus-visible .qr-expand { transform: scale(1.1); }
+@media (prefers-reduced-motion: reduce) { .qr-open img, .qr-expand { transition: none; } .qr-open:hover img { transform: none; } }
+
+.qr-full { position: fixed; inset: 0; z-index: var(--z-top); display: block; width: auto; max-width: none; padding: 0; gap: 0; border-radius: 0; box-shadow: none; background: var(--bg); cursor: zoom-out; }
+.qr-full-bar { position: absolute; top: 0; left: 0; right: 0; height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 20px; }
+.qr-full-name { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qr-full-stage { position: absolute; inset: 52px 12px 12px; display: grid; place-items: center; container-type: size; }
+.qr-full-stage img { width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); border-radius: var(--radius-sm); user-select: none; }

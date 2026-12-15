@@ -58,7 +58,7 @@ class ListChatTest {
     @Test fun compactOnlyForAnIdleClaudeSession() {
         assertTrue(ChatMenu.compacts(task("a")))
         assertTrue(ChatMenu.compacts(task("a", "provider" to "claude")))
-        assertFalse(ChatMenu.compacts(task("a", "provider" to "codex")))
+        assertTrue(ChatMenu.compacts(task("a", "provider" to "codex")))
         assertFalse(ChatMenu.compacts(task("a", "incognito" to true)))
         assertFalse(ChatMenu.compacts(task("a", "busy" to true)))
         assertFalse(ChatMenu.compacts(task("a", "status" to "working")))

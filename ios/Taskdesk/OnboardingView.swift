@@ -1,7 +1,8 @@
 import SwiftUI
 
-// The welcome tour on the phone (docs/phone-setup.md "The tour and the checklist"): the server's own tour
-// (`GET`/`POST /api/onboarding`, server/onboarding.ts) with the phone's screens: name, use, model, GitHub, the cards.
+// The setup wizard after the join (docs/phone-setup.md "After the join (P1…P7)"): the desktop app's screens P1, P2, P3
+// and P7 (web/Onboarding.tsx, web/TourModel.tsx), driven by SetupFlow.swift on the server (`onServer`), over the server's
+// own tour (`GET`/`POST /api/onboarding`, server/onboarding.ts) with the steps hello, use, model, github, intro.
 // Finishing starts the setup session, whose chat has the checklist (OnboardingChecklist.swift).
 
 /// `GET /api/onboarding`: the steps and the one to show.
@@ -82,17 +83,50 @@ struct OnboardingGate: ViewModifier {
 @MainActor
 struct OnboardingView: View {
     @EnvironmentObject var store: Store
+    /// Opened again by the person (Settings › App › Welcome tour): a finished tour starts over at its first screen
+    /// instead of closing at once, with the name and the developer view as they are now.
+    var replay = false
     let close: () -> Void
+    /// The server's tour steps this app draws (P1 answers hello and use).
     static let screens = ["hello", "use", "model", "github", "intro"]
+    /// The phone on its server: the server phase is done, nothing of a computer.
+    static let ctx = SetupFlow.phoneOnServer
 
+    /// P2's four ways (web/TourModel.tsx CHOICES). ChatGPT and Google Gemini sign in with a terminal on the server, which
+    /// the phone has not (PHONE_WHY "model:signin"): the phone says where to do it and goes on once a model is connected.
+    private struct ModelChoice: Identifiable {
+        var id: String
+        var label: String
+        var note: String
+        var go: String
+    }
+
+    /// In the app's language (made on each use; the names stay as they are).
+    private static var choices: [ModelChoice] {
+        [
+            ModelChoice(id: "claude", label: "Claude", note: tr("Pro or Max plan."), go: tr("Sign in with Claude")),
+            ModelChoice(id: "codex", label: "ChatGPT", note: tr("Plus or Pro plan."), go: tr("Sign in with ChatGPT")), // i18n-ignore: a name
+            ModelChoice(id: "antigravity", label: "Google Gemini", note: tr("A Google account."), go: tr("Sign in with Google")), // i18n-ignore: a name
+            ModelChoice(id: "openrouter", label: "OpenRouter", note: tr("Pay per use, or free with Ollama or LM Studio."), go: tr("Continue")),
+        ]
+    }
+
+    @State private var flow = SetupFlow.begin(SetupFlow.phoneOnServer)
     @State private var tour: TourState?
     @State private var busy = false
     @State private var error: String?
+    // P1
     @State private var name = ""
-    @State private var everyday = true
-    @State private var dev = true
-    @State private var showAccounts = false
-    @State private var accountAdded = false
+    @State private var everyday = false
+    @State private var dev = false
+    // P2
+    @State private var pick = "claude"
+    @State private var opened: String?
+    @State private var showKeys = false
+    @State private var modelReady = false
+    @State private var sawNotReady = false
+    @State private var readyPoll: Task<Void, Never>?
+    // P3
     @State private var gh: GithubDeviceLogin?
     @State private var ghPoll: Task<Void, Never>?
     @State private var ghSignedIn = false
@@ -103,176 +137,242 @@ struct OnboardingView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if let tour, let current = tour.current {
-                        let n = (tour.steps.firstIndex { $0.id == current } ?? 0) + 1
-                        Text(tr("Step {n} of {total}", ["n": n, "total": tour.steps.count]))
-                            .font(.footnote.weight(.semibold)).foregroundStyle(Palette.inkMuted)
-                        screen(current)
+                    SetupPhaseBar(flow: flow, ctx: Self.ctx)
+                    if tour == nil {
+                        if error == nil { VStack(alignment: .leading, spacing: 12) { SkeletonRows(count: 3) }.padding(.top, 24) }
                     } else {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                        screen
                     }
                     if let error { Text(error).font(.footnote).foregroundStyle(Palette.danger).textSelection(.enabled) }
                 }
                 .padding(20)
             }
+            .id(flow.atId)
             .background(Palette.bg)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if let current = tour?.current {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(tr("Skip")) { Task { await skip(current) } }.disabled(busy)
+                if SetupFlow.canBack(flow) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { goBack() } label: { Label(tr("Back"), systemImage: "chevron.left") }.disabled(busy)
                     }
+                }
+                if replay {
+                    ToolbarItem(placement: .topBarTrailing) { Button(tr("Close")) { close() } }
                 }
             }
         }
         .task { await begin() }
-        .onDisappear { ghPoll?.cancel() }
-        .sheet(isPresented: $showAccounts, onDismiss: {
-            if accountAdded { Task { await done("model") } }
-        }) {
-            AddAccountsView(onChange: { accountAdded = true }).environmentObject(store)
+        .onChange(of: flow.at) { _, at in arrived(at) }
+        .onDisappear {
+            ghPoll?.cancel()
+            readyPoll?.cancel()
+        }
+        .sheet(isPresented: $showKeys, onDismiss: { Task { await checkReady() } }) {
+            AddAccountsView(onChange: { Task { await checkReady() } }).environmentObject(store)
         }
     }
 
     // MARK: Screens
 
-    @ViewBuilder private func screen(_ id: String) -> some View {
-        switch id {
-        case "hello": hello
-        case "use": use
-        case "model": model
-        case "github": github
-        default: intro
+    @ViewBuilder private var screen: some View {
+        switch flow.at {
+        case .hello?: hello
+        case .model?: model
+        case .github?: github
+        case .intro?: intro
+        default: VStack(alignment: .leading, spacing: 12) { SkeletonRows(count: 3) }
         }
     }
 
+    /// P1: the first name and what Taskdesk is for (neither ticked at first).
     private var hello: some View {
         VStack(alignment: .leading, spacing: 14) {
-            heading(tr("What should Taskdesk call you?"))
-            TextField(tr("Your first name"), text: $name)
+            heading(tr("What should your agents call you?"), nil)
+            Text(tr("First name")).font(.footnote.weight(.semibold)).foregroundStyle(Palette.inkMuted)
+            TextField(tr("First name"), text: $name)
                 .textContentType(.givenName).submitLabel(.continue)
-                .onSubmit { Task { await sendName() } }
                 .padding(12).overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.line))
-            primary(tr("Continue")) { await sendName() }
+            Text(tr("What will you use Taskdesk for? Pick one or both.")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+            SetupChoiceRow(selected: everyday, title: tr("Everyday work"), subtitle: tr("Email, documents, research, websites."), multi: true) { everyday.toggle() }
+            SetupChoiceRow(selected: dev, title: tr("Also for code"), subtitle: tr("Agents work in your GitHub repositories. Turns on the developer view; Settings › App can change it."), multi: true) { dev.toggle() }
+            SetupPrimaryButton(title: tr("Continue"), busy: busy) { Task { await sendHello() } }
         }
     }
 
-    private var use: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            heading(tr("How will you use Taskdesk?"))
-            VStack(spacing: 0) {
-                Toggle(tr("Everyday work"), isOn: $everyday).padding(14)
-                Divider()
-                Toggle(tr("Coding"), isOn: $dev).padding(14)
-            }
-            .raisedCard()
-            primary(tr("Continue"), disabled: !everyday && !dev) { await done("use", ["everyday": everyday, "dev": dev]) }
-        }
-    }
-
+    /// P2: an AI account, required on a server (no Skip).
     private var model: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            heading(tr("Which model should your agents use?"))
-            Button { accountAdded = false; showAccounts = true } label: {
-                row(title: "Claude", subtitle: tr("Pro or Max, sign in in the browser"), icon: "chevron.right")
+        let choice = Self.choices.first { $0.id == pick } ?? Self.choices[0]
+        return VStack(alignment: .leading, spacing: 14) {
+            heading(modelReady ? tr("Your AI account is connected") : tr("Connect your AI account"),
+                    modelReady ? tr("That is the one thing Taskdesk needs. Then an agent sets up the rest with you: your apps and the phone.")
+                        : tr("Your agents think with an AI subscription you already have. Sign in once; Taskdesk uses it for every task."))
+            if modelReady {
+                Label(tr("Ready"), systemImage: "checkmark.circle.fill").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.live)
+                SetupPrimaryButton(title: tr("Continue"), busy: busy) { Task { await modelDone() } }
+            } else {
+                ForEach(Self.choices) { c in
+                    SetupChoiceRow(selected: pick == c.id, title: c.label, subtitle: c.note) {
+                        pick = c.id
+                        opened = nil
+                    }
+                }
+                if opened == "claude" {
+                    AddClaudeCard { _ in Task { await checkReady() } }
+                } else if let o = opened, o == "codex" || o == "antigravity" {
+                    Notice(tone: .info) {
+                        Text(tr("{name} signs in with a terminal on the server, which the phone does not have. Sign in from the desktop app or a browser in Settings › AI providers: this screen goes on by itself once it is connected.", ["name": choice.label]))
+                    }
+                }
+                SetupPrimaryButton(title: choice.go, disabled: opened == pick && pick != "openrouter") { openModel(choice) }
             }
-            .buttonStyle(PressableStyle())
-            row(title: tr("Other providers"), subtitle: tr("Settings › AI models on any device"), icon: nil)
-            primary(tr("Continue")) { await done("model") }
         }
     }
 
+    /// P3: GitHub by device code, only when Also for code was ticked; Skip for now.
     private var github: some View {
         VStack(alignment: .leading, spacing: 14) {
-            heading(tr("Sign in to GitHub"))
-            Text(tr("Taskdesk sends bug reports through GitHub, and your agents code in the repositories you pick."))
-                .font(.callout).foregroundStyle(Palette.inkMuted)
+            heading(ghSignedIn ? tr("GitHub is connected") : tr("Connect GitHub"),
+                    tr("Agents report bugs as issues for you, and code only in the repositories you pick. You can do it later too: it stays on the setup checklist."))
             if ghSignedIn {
                 Label(tr("Signed in to GitHub."), systemImage: "checkmark.circle.fill").foregroundStyle(Palette.live)
                 if let s = installUrl, let u = URL(string: s), u.scheme == "https" {
                     Button(tr("Pick repositories")) { UIApplication.shared.open(u) }.font(.subheadline.weight(.semibold))
                 }
-                primary(tr("Continue")) { await done("github") }
-            } else if let g = gh, let code = g.code {
-                Text(tr("Type this code on GitHub:")).font(.footnote).foregroundStyle(Palette.inkMuted)
-                Text(code).font(.system(.largeTitle, design: .monospaced).weight(.bold)).foregroundStyle(Palette.ink).textSelection(.enabled)
-                HStack(spacing: 16) {
-                    Button {
-                        UIPasteboard.general.string = code
-                        copied = true
-                    } label: { Label(copied ? tr("Copied") : tr("Copy"), systemImage: copied ? "checkmark" : "doc.on.doc") }
-                    if let u = URL(string: g.url), u.host == "github.com" {
-                        Button(tr("Open github.com/login/device")) { UIApplication.shared.open(u) }
-                    }
-                }
-                .font(.subheadline.weight(.semibold))
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Waiting for GitHub…")).font(.footnote).foregroundStyle(Palette.inkMuted) }
-            } else if gh != nil || busy {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Starting…")).font(.footnote).foregroundStyle(Palette.inkMuted) }
+                SetupPrimaryButton(title: tr("Continue"), busy: busy) { Task { await stepDone("github") } }
             } else {
-                primary(tr("Sign in")) { await startGithub() }
+                if let g = gh, let code = g.code {
+                    Text(tr("Type this code on GitHub:")).font(.footnote).foregroundStyle(Palette.inkMuted)
+                    Text(code).font(.system(.largeTitle, design: .monospaced).weight(.bold)).foregroundStyle(Palette.ink).textSelection(.enabled)
+                    HStack(spacing: 16) {
+                        Button {
+                            UIPasteboard.general.string = code
+                            copied = true
+                        } label: { Label(copied ? tr("Copied") : tr("Copy"), systemImage: copied ? "checkmark" : "doc.on.doc") }
+                        if let u = URL(string: g.url), u.host == "github.com" {
+                            Button(tr("Open github.com/login/device")) { UIApplication.shared.open(u) }
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    ShimmerText(tr("Waiting for GitHub…"), font: .footnote)
+                } else if gh != nil {
+                    ShimmerText(tr("Starting…"), font: .footnote)
+                } else {
+                    SetupPrimaryButton(title: tr("Sign in"), busy: busy) { Task { await startGithub() } }
+                }
+                Button(tr("Skip for now")) { Task { await stepSkip("github") } }
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Palette.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .disabled(busy)
             }
         }
+        .task { await githubKnown() }
     }
 
+    /// P7: the launch screen: the setup chat with the agent, or a look around first.
     private var intro: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            heading(tr("How Taskdesk works"))
-            card("checklist", tr("Tasks"), tr("Each task is an agent that works until it is done or needs you."))
-            card("bell.badge", tr("Cards and Needs you"), tr("When an agent needs you, a card lands in Needs you. Answer it right there."))
-            card("iphone", tr("This phone"), tr("Approvals, sign-ins and a push when a task needs you."))
-            primary(tr("Start setup")) { await finish(then: "agent") }
+        let first = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(tr("You’re ready")).font(.footnote.weight(.semibold)).foregroundStyle(Palette.inkMuted)
+            heading(first.isEmpty ? tr("Nice work. Now let’s make Taskdesk yours.") : tr("Nice work, {name}. Now let’s make Taskdesk yours.", ["name": first]),
+                    tr("Finish setting up and customizing Taskdesk with your agent, in a chat: it asks what you work on and walks you through each step. Every step can be skipped."))
+            SetupPrimaryButton(title: tr("Start setup with my agent"), busy: busy) { Task { await finish(then: "agent") } }
+            Button(tr("Look around first")) { Task { await finish(then: "none") } }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.inkMuted)
+                .frame(maxWidth: .infinity)
+                .disabled(busy)
         }
     }
 
     // MARK: Parts
 
-    private func heading(_ text: String) -> some View {
-        Text(text).font(.title2.weight(.bold)).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
+    private func heading(_ title: String, _ lede: String?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.title2.weight(.bold)).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
+            if let lede { Text(lede).font(.callout).foregroundStyle(Palette.inkMuted).fixedSize(horizontal: false, vertical: true) }
+        }
     }
 
-    private func row(title: String, subtitle: String, icon: String?) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                Text(subtitle).font(.footnote).foregroundStyle(Palette.inkMuted)
+    // MARK: The flow
+
+    private func go(_ patch: SetupFlow.Answers = SetupFlow.Answers()) {
+        error = nil
+        let r = SetupFlow.forward(flow, Self.ctx, patch)
+        withAnimation(.snappy) { flow = r.flow }
+        if r.flow.at == nil { close() }
+    }
+
+    private func goBack() {
+        error = nil
+        ghPoll?.cancel()
+        withAnimation(.snappy) { flow = SetupFlow.back(flow) }
+    }
+
+    /// The screen shown changed: P2 looks for a connected model every few seconds while it shows.
+    private func arrived(_ at: ScreenId?) {
+        readyPoll?.cancel()
+        guard at == .model else { return }
+        sawNotReady = false
+        readyPoll = Task {
+            while !Task.isCancelled {
+                await checkReady()
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
-            Spacer(minLength: 0)
-            if let icon { Image(systemName: icon).font(.footnote.weight(.semibold)).foregroundStyle(Palette.inkFaint) }
         }
-        .padding(14).raisedCard()
     }
 
-    private func card(_ symbol: String, _ title: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(Palette.ink).frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                Text(text).font(.callout).foregroundStyle(Palette.inkMuted).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
+    /// Is a model ready on the server (a Claude account, a key, or a sign-in done elsewhere)? A model connected while
+    /// P2 shows moves the screen on by itself.
+    private func checkReady() async {
+        guard let api = store.api else { return }
+        var ready = false
+        if let list = try? await api.providers() {
+            ready = list.contains { $0.ready }
+        } else if let t = try? await api.onboarding() {
+            ready = t.steps.contains { $0.id == "model" && $0.state == "done" }
         }
-        .padding(14).raisedCard()
+        if ready != modelReady { modelReady = ready }
+        if !ready { sawNotReady = true }
+        if ready, sawNotReady, flow.at == .model, !busy {
+            sawNotReady = false
+            await modelDone()
+        }
     }
 
-    private func primary(_ title: String, disabled: Bool = false, action: @escaping () async -> Void) -> some View {
-        Button { Task { await action() } } label: {
-            Text(title).font(.headline).frame(maxWidth: .infinity).frame(height: 48)
-                .background(Palette.ink, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .foregroundStyle(Palette.onInk)
+    private func openModel(_ c: ModelChoice) {
+        if c.id == "openrouter" {
+            showKeys = true
+            return
         }
-        .buttonStyle(PressableStyle())
-        .disabled(disabled || busy)
-        .opacity(disabled || busy ? 0.5 : 1)
+        opened = c.id
     }
 
     // MARK: Actions
 
-    /// Registers the phone's screens, then shows the step the server names.
+    /// Registers the phone's screens, then opens the screen of the server's first open step.
     private func begin() async {
         guard tour == nil else { return }
         await post(["action": "steps", "steps": Self.screens])
-        if let t = tour, t.finished || t.current == nil { close() }
+        guard let t = tour else { return }
+        if t.finished || t.current == nil {
+            guard replay else { return close() }
+            await prefill()
+            flow = SetupFlow.jump(flow, to: .hello, commit: true)
+            arrived(flow.at)
+            return
+        }
+        let target: ScreenId? = t.current == "use" ? .hello : t.current.flatMap { ScreenId(rawValue: $0) }
+        if let target, target != flow.at, Self.screens.contains(target.rawValue) {
+            flow = SetupFlow.jump(flow, to: target)
+        }
+        arrived(flow.at)
+    }
+
+    /// A replay starts with today's answers, so going through it changes nothing by itself: the name, and the
+    /// developer view as it is (an untouched box would turn it off).
+    private func prefill() async {
+        name = store.me?.name ?? ""
+        everyday = true
+        if let api = store.api, let f = try? await FeatureFacts.load(api) { dev = f.on("developer") }
     }
 
     /// One POST; the answer is the tour as it is now. Errors (a 409 with the server's reason) show on the screen.
@@ -291,27 +391,28 @@ struct OnboardingView: View {
         }
     }
 
-    private func done(_ step: String, _ value: Any? = nil) async {
-        var body: [String: Any] = ["step": step, "action": "done"]
-        if let value { body["value"] = value }
-        if await post(body) { await afterStep() }
-    }
-
-    private func skip(_ step: String) async {
-        ghPoll?.cancel()
-        if await post(["step": step, "action": "skip"]) { await afterStep() }
-    }
-
-    /// Every step done or skipped: the tour ends without a setup session (Start setup is on the last screen).
-    private func afterStep() async {
-        copied = false
-        guard let t = tour, !t.finished, t.current == nil else { return }
-        await finish(then: "none")
-    }
-
-    private func sendName() async {
+    /// P1: hello with the name (or skipped without one), use with the two answers (or skipped with none), then on.
+    private func sendHello() async {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if n.isEmpty { await skip("hello") } else { await done("hello", n) }
+        let helloBody: [String: Any] = n.isEmpty ? ["step": "hello", "action": "skip"] : ["step": "hello", "action": "done", "value": n]
+        guard await post(helloBody) else { return }
+        let useBody: [String: Any] = !everyday && !dev ? ["step": "use", "action": "skip"] : ["step": "use", "action": "done", "value": ["everyday": everyday, "dev": dev]]
+        guard await post(useBody) else { return }
+        go(SetupFlow.Answers(dev: dev))
+    }
+
+    /// P2: the server says no (409) while no model works; its reason shows.
+    private func modelDone() async {
+        if await post(["step": "model", "action": "done"]) { go() }
+    }
+
+    private func stepDone(_ step: String) async {
+        if await post(["step": step, "action": "done"]) { go() }
+    }
+
+    private func stepSkip(_ step: String) async {
+        ghPoll?.cancel()
+        if await post(["step": step, "action": "skip"]) { go() }
     }
 
     /// Finish: with `then: "agent"` the server starts the setup session, which opens here.
@@ -324,6 +425,13 @@ struct OnboardingView: View {
         guard let task else { return }
         _ = await store.refresh()
         Push.shared.openTask = task
+    }
+
+    /// P3 opens: a GitHub sign-in done before shows as connected.
+    private func githubKnown() async {
+        guard !ghSignedIn, let api = store.api, let info = try? await api.githubApp(), info.signedIn == true else { return }
+        ghSignedIn = true
+        installUrl = info.installUrl
     }
 
     private func startGithub() async {

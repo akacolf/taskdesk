@@ -27,6 +27,7 @@ test('/context: share, window and last compaction', () => {
   assert.match(t, /Compacts at: +400k/);
   assert.match(t, /Free: +232k tokens/);
   assert.match(t, /Compacted 1× · last 3 h ago \(400k → 30k\)/);
+  assert.match(t, /Compact at: Settings › AI providers › Advanced ·/);
 });
 
 test('/status: branch and session', () => {

@@ -78,6 +78,9 @@ object PhoneSetup {
     val join = MutableStateFlow<JoinAsk?>(null)
     /** The watch ended (`why` and the last view). */
     val end = MutableStateFlow<JsonObject?>(null)
+    /** The setup texts for a server Taskdesk does not rent (S6–S9): `providers` (each with id, name, where, url, kind,
+     *  field, plan, fw, more, steps, userData, prompt), `line` (the one command) and `prompt` (a coding agent's). */
+    val texts = MutableStateFlow<JsonObject?>(null)
     /** The page's last error message (a broken action). */
     val error = MutableStateFlow<String?>(null)
     /** Counts up when the flow says the person left it (Back on the provider list, Cancel). */
@@ -120,6 +123,12 @@ object PhoneSetup {
         }
     }
 
+    /** S6–S9: one setup token watched (the one kept, if any) and its texts (`texts`). */
+    fun startSetup() {
+        onMain { error.value = null; end.value = null }
+        send(buildJsonObject { put("type", "setupStart") })
+    }
+
     /** One action of the screen (createflow.cjs `act`): provider {id}, next, region {id}, tier {id}, vps {id}, reload,
      *  create, forget {sure}, unforget, back, cancel. */
     fun act(action: String, params: Map<String, String> = emptyMap()) {
@@ -139,6 +148,7 @@ object PhoneSetup {
         join.value = null
         end.value = null
         watch.value = null
+        texts.value = null
         send(buildJsonObject { put("type", "forget"); put("joined", joined) })
     }
 
@@ -220,6 +230,7 @@ object PhoneSetup {
                 queue.toList().also { queue.clear() }.forEach(::sendText)
             }
             "model" -> model.value = msg.obj("model")
+            "texts" -> texts.value = msg.obj("texts")
             "watch" -> { watch.value = msg.obj("view"); _watching.value = true }
             "join" -> join.value = JoinAsk(msg.str("code"), msg.str("control"), msg.str("ip")).takeIf { it.code.isNotEmpty() }
             "end" -> {

@@ -8,6 +8,9 @@ import dev.taskdesk.mobile.api.StackCard
  * The rules of web/stack.ts, one to one; StackRuleTest runs every case of web/stack.cases.json (change them together).
  */
 object Stacks {
+    /** The option of a pick without an option (server/stack.ts SKIP): Skip, or the person's instructions alone. */
+    const val SKIP = -1
+
     data class Counts(val total: Int, val waiting: Int, val decided: Int, val running: Int, val done: Int, val failed: Int, val withdrawn: Int)
 
     /** A card that waits for the person: open, or brought back by the agent. */
@@ -18,11 +21,26 @@ object Stacks {
     fun openStack(events: List<ChatEvent>): ChatEvent? =
         events.lastOrNull { it.kind == "stack" && it.hidden == null && it.closed.isNullOrEmpty() && it.cards.orEmpty().any(::waiting) }
 
-    /** The waiting cards in the order the person goes through them; skipped ones at the end, in skip order. */
+    /** Applies optimistic local closes so a closed stack leaves the dock at once, before the server confirms. */
+    fun applyingClosed(events: List<ChatEvent>, closed: Map<String, String>): List<ChatEvent> =
+        if (closed.isEmpty()) events
+        else events.map { e ->
+            val reason = if (e.kind == "stack" && e.closed.isNullOrEmpty()) closed[e.id] else null
+            if (reason != null) e.copy(closed = reason) else e
+        }
+
+    /** A card with a question of the person the agent has not answered yet (server/cardqa.ts): it waits at the end of
+     *  the queue and comes back with the answer. */
+    fun asking(c: StackCard): Boolean = c.qa.orEmpty().any { it.a == null }
+
+    /** The waiting cards in the order the person goes through them: the stack's order, the skipped ones after them (in
+     *  skip order), and last the ones with an open question (in the stack's order). */
     fun queue(cards: List<StackCard>, skipped: List<String> = emptyList()): List<String> {
-        val wait = cards.filter(::waiting).map { it.id }
+        val waitCards = cards.filter(::waiting)
+        val askingIds = waitCards.filter(::asking).map { it.id }
+        val wait = waitCards.map { it.id }.filter { it !in askingIds }
         val later = skipped.filter { it in wait }
-        return wait.filter { it !in later } + later
+        return wait.filter { it !in later } + later + askingIds
     }
 
     fun current(cards: List<StackCard>, skipped: List<String> = emptyList(), at: String? = null): StackCard? {
@@ -44,6 +62,14 @@ object Stacks {
         val order = shown(cards).map { it.id }
         val i = if (from == null) order.size else order.indexOf(from).let { if (it < 0) order.size else it }
         return if (i > 0) order[i - 1] else null
+    }
+
+    /** Move back or forth along the shown cards (wrapping), without deciding or deferring anything. */
+    fun navigate(cards: List<StackCard>, from: String?, direction: Int): String? {
+        val order = shown(cards).map { it.id }
+        if (order.size < 2) return from ?: order.firstOrNull()
+        val i = from?.let { order.indexOf(it).takeIf { idx -> idx >= 0 } } ?: 0
+        return order[(i + direction + order.size) % order.size]
     }
 
     fun waitsFor(cards: List<StackCard>, c: StackCard): List<String> =

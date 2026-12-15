@@ -1,6 +1,5 @@
 // The pure rules of server/speech (catalog, prefs, cloud requests, words) and the model store's download (resume,
 // checksum) against a fake fetch.
-import '../testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -14,7 +13,7 @@ process.env.TASKDESK_SPEECH_MODELS = path.join(tmp, 'models');
 process.env.HF_HOME = path.join(tmp, 'hf');
 
 const { SPEECH_MODELS, effectiveLanguage, recommend, setupModel, speechModel } = await import('./catalog.ts');
-const { prefsOf } = await import('./prefs.ts');
+const { prefsOf, automaticEngines } = await import('./prefs.ts');
 const { cloudRequest, customUrl } = await import('./cloud.ts');
 const { removeSpeechFillerWords, makeSpeechTextCorrector } = await import('./words.ts');
 const store = await import('./store.ts');
@@ -50,6 +49,11 @@ test('effectiveLanguage: the only language, the pick, auto when it detects, else
   assert.equal(effectiveLanguage({ languages: ['en', 'de'], supportsLanguageDetection: false }, 'de'), 'de');
   assert.equal(effectiveLanguage({ languages: ['en', 'de'], supportsLanguageDetection: true }, 'auto'), 'auto');
   assert.equal(effectiveLanguage({ languages: ['de', 'en'], supportsLanguageDetection: false }, 'auto'), 'en');
+});
+
+test('automaticEngines: Apple Speech first where it runs (a Mac on macOS 26), else the local model, then the old path', () => {
+  assert.deepEqual(automaticEngines({ apple: true }), ['apple', 'local', 'legacy']);
+  assert.deepEqual(automaticEngines({ apple: false }), ['local', 'legacy']);
 });
 
 test('prefsOf: defaults, unknown values dropped, a custom address only with http(s)', () => {
@@ -154,10 +158,29 @@ test('store: fetchInto rejects cleanly when opening the output file fails instea
 test('clean-up without a pick: a cheap model of the main provider', async () => {
   const { mainCleanupModel } = await import('./llm.ts');
   const prov = (id: string, kind: string, models: string[] = []) => ({ id, name: id, kind, models }) as never;
-  assert.deepEqual(mainCleanupModel(null, [prov('claude', 'claude')]), { provider: 'claude', model: 'haiku' });
-  assert.deepEqual(mainCleanupModel(null, [prov('or', 'openrouter')], () => 'cheap/model'), { provider: 'or', model: 'cheap/model' });
-  assert.deepEqual(mainCleanupModel(null, [prov('ol', 'ollama', ['qwen3'])]), { provider: 'ol', model: 'qwen3' });
-  assert.equal(mainCleanupModel(null, [prov('cx', 'codex')]), null);
+  const tiers = async (p: { kind: string }) => (p.kind === 'codex' ? { strong: 'gpt-big', fast: 'gpt-mini' } : p.kind === 'antigravity' ? { strong: 'gemini-pro', fast: 'gemini-flash' } : { strong: '', fast: '' });
+  const none = async () => ({ strong: '', fast: '' });
+  assert.deepEqual(await mainCleanupModel(null, [prov('claude', 'claude')]), { provider: 'claude', model: 'haiku' });
+  assert.deepEqual(await mainCleanupModel(null, [prov('or', 'openrouter')], () => 'cheap/model'), { provider: 'or', model: 'cheap/model' });
+  assert.deepEqual(await mainCleanupModel(null, [prov('ol', 'ollama', ['qwen3'])]), { provider: 'ol', model: 'qwen3' });
+  // Every subscription gets its own cheap model: ChatGPT (Codex) and Gemini (Antigravity) too.
+  assert.deepEqual(await mainCleanupModel(null, [prov('cx', 'codex')], undefined, tiers), { provider: 'cx', model: 'gpt-mini' });
+  assert.deepEqual(await mainCleanupModel(null, [prov('ag', 'antigravity')], undefined, tiers), { provider: 'ag', model: 'gemini-flash' });
+  assert.equal(await mainCleanupModel(null, [prov('cx', 'codex')], undefined, none), null);
+});
+
+test('clean-up choices: every subscription offers its fast and strong model', async () => {
+  const { cleanupChoices } = await import('./llm.ts');
+  const prov = (id: string, kind: string, models: string[] = []) => ({ id, name: id, kind, models }) as never;
+  const tiers = async (p: { kind: string }) => (p.kind === 'codex' ? { strong: 'gpt-big', fast: 'gpt-mini' } : { strong: '', fast: '' });
+  const out = await cleanupChoices(null, [prov('claude', 'claude'), prov('cx', 'codex'), prov('codex-2', 'codex'), prov('ag', 'antigravity'), prov('kiro', 'acp')], tiers);
+  assert.deepEqual(
+    out.map((c) => [c.provider, c.models]),
+    [
+      ['claude', ['haiku', 'sonnet']],
+      ['cx', ['gpt-mini', 'gpt-big']],
+    ],
+  );
 });
 
 test('Taskdesk is always in the dictionary but never listed', async () => {
@@ -243,7 +266,7 @@ test('fitsMachine: large models are not offered on a computer without a GPU', as
 });
 
 test('prefsOf: snippets and learned words are normalized and deduplicated', async () => {
-  const { prefsOf } = await import('./prefs.ts');
+  const { prefsOf, automaticEngines } = await import('./prefs.ts');
   const p = prefsOf({
     words: [
       { term: 'AcmeCorp', aliases: [], learned: true },

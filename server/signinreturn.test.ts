@@ -337,6 +337,53 @@ test('rate limit on the listener: too many requests from one address get 429', a
   }
 });
 
+test('listener: a typed phone code gets its invite link once as JSON; a wrong one 404 JSON', async () => {
+  const { makePairCode, resetPairCodes } = await import('./paircodes.ts');
+  resetPairCodes();
+  const usedKeys = new Set<string>();
+  S.setSigninIo({ keyUsed: async (k) => usedKeys.has(k) });
+  const srv = http.createServer(S.signinHandler({ host: HOST, port: 8444 }));
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const port = (srv.address() as import('node:net').AddressInfo).port;
+  const plain = (p: string) =>
+    new Promise<{ status: number; type: string; body: string }>((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port, path: p, agent: false, headers: { host: `${HOST}:8444` } }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, type: String(res.headers['content-type']), body }));
+      }).on('error', reject);
+    });
+  try {
+    const link = 'taskdesk://join?control=https%3A%2F%2Fsignin.example.com&target=taskdesk%3A5272&key=k&token=t';
+    const shown = makePairCode(link, Date.now() + 60_000, 'td-alice', '1')!;
+    const ok = await plain(`/pair/${shown}`);
+    assert.equal(ok.status, 200);
+    assert.match(ok.type, /application\/json/);
+    assert.deepEqual(JSON.parse(ok.body), { link });
+    const again = await plain(`/pair/${shown}`);
+    assert.equal(again.status, 404);
+    assert.match(JSON.parse(again.body).error, /wrong, used or expired/);
+    assert.equal((await plain('/pair/short')).status, 404);
+    // The QR code was scanned (its key is used): the typed code gives nothing.
+    const scanned = makePairCode(link, Date.now() + 60_000, 'td-bob', '2')!;
+    usedKeys.add('2');
+    assert.equal((await plain(`/pair/${scanned}`)).status, 404);
+    // Too many wrong tries: 429 with Retry-After from the window (N1), at most 600 s.
+    let last = { status: 0, type: '', body: '' };
+    for (let i = 0; i < 9; i++) last = await plain('/pair/0000-0000-0000');
+    assert.equal(last.status, 404, 'the 10th wrong try (the second ask of the first code counted 1)');
+    const r = await new Promise<http.IncomingMessage>((resolve, reject) => http.get({ host: '127.0.0.1', port, path: '/pair/0000-0000-0000', agent: false, headers: { host: `${HOST}:8444` } }, (res) => (res.resume(), resolve(res))).on('error', reject));
+    assert.equal(r.statusCode, 429);
+    const after = Number(r.headers['retry-after']);
+    assert.ok(after > 0 && after <= 600, String(after));
+  } finally {
+    srv.close();
+    S.setSigninIo(null);
+    resetPairCodes();
+  }
+});
+
 test('web return: once, for that person and connector, within 15 minutes', () => {
   S.markWebReturn('td-alice', 'notion', 'td.example.com', 0);
   assert.equal(S.takeWebReturn('td-bob', 'notion', 1), null);
@@ -372,4 +419,19 @@ test('a sign-in on the own address is handed out as its start link; others as th
   } finally {
     S.setSigninReturn(null);
   }
+});
+
+test('the client metadata names its own URL and the matching callback', async (t) => {
+  const { file, cert } = makeCert('metadata');
+  const pem = fs.readFileSync(file);
+  const srv = https.createServer({ key: pem, cert: pem }, S.signinHandler({ host: HOST, port: 8444 }));
+  await new Promise<void>((ready) => srv.listen(0, '127.0.0.1', ready));
+  t.after(() => srv.close());
+  const port = (srv.address() as import('node:net').AddressInfo).port;
+  const path = '/oauth/client-metadata/td-alice/notion.json';
+  const res = await get(port, path, { ca: cert });
+  assert.equal(res.status, 200);
+  const doc = JSON.parse(res.body);
+  assert.equal(doc.client_id, `https://${HOST}:8444${path}`);
+  assert.deepEqual(doc.redirect_uris, [`https://${HOST}:8444/oauth/cb/td-alice/notion`]);
 });

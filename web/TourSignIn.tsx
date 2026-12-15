@@ -2,7 +2,8 @@ import { CopySignInLink } from './CopySignInLink.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { api, wsUrl, type SignInComputer } from './api.ts';
 import { remoteButton, remoteLine, type RemoteState } from './signinoncomputer.ts';
-import { TerminalPane, type TermSpec } from './Terminal.tsx';
+import { TerminalPane } from './TerminalLazy.tsx';
+import type { TermSpec } from './Terminal.tsx';
 import { pasteCodeDelayMs, tourSignIn, type BrowserProvider } from './tourSignIn.ts';
 import { useT, serverText } from './i18n.ts';
 import { Button, Shimmer } from './ui.tsx';
@@ -169,7 +170,7 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
   return (
     <>
       {exit === 0 ? (
-        <p className="tm-note" role="status">{tr('Sign-in complete. Checking your connection…')}</p>
+        <Shimmer className="tm-note">{tr('Sign-in complete. Checking your connection…')}</Shimmer>
       ) : exit !== null || disconnected ? (
         <div className="tm-actions">
           <p className="tm-note" role="alert">{tr('Sign-in didn’t finish. You can try again.')}</p>

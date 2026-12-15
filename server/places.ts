@@ -11,11 +11,14 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import { DATA_DIR } from './store.ts';
+import { setAside } from './setaside.ts';
 import { slug as folderSlug } from './folderpick.ts';
 import { placeGhToken } from './accounts.ts';
 import { hubName, isServer } from './mode.ts';
 import { privateMode } from './private.ts';
 import { currentPerson, personDir } from './settings.ts';
+import { serverLabel } from './servername.ts';
+import { writeUnique } from './routes/media.ts';
 
 export type Place = {
   id: string;
@@ -48,8 +51,14 @@ export type PlaceStatus = {
   checkedAt: number;
 };
 
-/** The machine the service runs on (id 'mac' also in server mode, so stored tasks keep working). */
-export const MAC: Place = { id: 'mac', name: hubName() };
+/** The machine the service runs on (id 'mac' also in server mode, so stored tasks keep working). Its name is read each
+ *  time: "This computer", or on a server "<name>'s server" (servername.ts; GET /api/places gives it in the person's language). */
+export const MAC: Place = {
+  id: 'mac',
+  get name() {
+    return serverLabel();
+  },
+};
 
 /** The machine Taskdesk runs on as the owner inside a sentence: "this computer's" outside server mode, "<host>'s" on a server. */
 const hubOwns = () => (isServer() ? `${hubName()}'s` : "this computer's");
@@ -60,47 +69,23 @@ function placesFile() {
   return person ? path.join(personDir(person), 'places.json') : path.join(DATA_DIR, 'places.json');
 }
 
-export class PlacesStoreError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = 'PlacesStoreError';
-  }
-}
-
-function readFileStrict(file: string): Place[] {
-  let places: unknown;
+function readFile(file = placesFile()): Place[] {
   try {
-    places = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const v = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    if (!Array.isArray(v)) throw new Error('not a list');
+    return v.filter((p): p is Place => !!p && typeof p.id === 'string' && typeof p.ssh === 'string' && p.id !== 'mac');
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw new PlacesStoreError('Could not read places.json.', { cause: e });
-  }
-  if (!Array.isArray(places)) throw new PlacesStoreError('Expected an array in places.json.');
-  return places.filter((p): p is Place => !!p && typeof p.id === 'string' && typeof p.ssh === 'string' && p.id !== 'mac');
-}
-
-function readFile(): Place[] {
-  try {
-    return readFileStrict(placesFile());
-  } catch {
+    // Only a missing file is empty; a file that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(file, e);
     return [];
   }
 }
 
 function writeFile(file: string, places: Place[]) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${randomUUID()}.tmp`;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(tmp, JSON.stringify(places, null, 2));
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      // Preserve the original write error if cleanup also fails.
-    }
-    throw new PlacesStoreError('Could not write places.json.', { cause: e });
-  }
+  fs.writeFileSync(tmp, JSON.stringify(places, null, 2));
+  fs.renameSync(tmp, file);
 }
 
 /** The person's Mac as a place (macplace.ts registers it; server mode only). Without a paired Mac: none. */
@@ -140,7 +125,7 @@ export function savePlace(input: { id?: string; name: string; ssh: string; home?
   const ssh = input.ssh.trim();
   if (!name || !ssh || /\s/.test(ssh) || ssh.startsWith('-')) throw new Error('A place needs a name and an SSH host (an alias from ~/.ssh/config or user@host).');
   const file = placesFile();
-  const list = readFileStrict(file);
+  const list = readFile(file);
   const id = input.id && input.id !== 'mac' && input.id !== 'my-mac' ? input.id : slug(name);
   if (!input.id && (id === 'mac' || id === 'my-mac' || list.some((x) => x.id === id))) throw new Error(`A place with the name "${name}" is already there. Pick another name.`);
   const p: Place = { id, name, ssh, ...(input.home?.trim() ? { home: input.home.trim() } : {}), ...(input.claude?.trim() ? { claude: input.claude.trim() } : {}) };
@@ -153,7 +138,7 @@ export function savePlace(input: { id?: string; name: string; ssh: string; home?
 
 export function removePlace(id: string) {
   const file = placesFile();
-  const list = readFileStrict(file);
+  const list = readFile(file);
   const next = list.filter((p) => p.id !== id);
   if (next.length !== list.length) writeFile(file, next);
   statusCache.delete(id);
@@ -172,8 +157,8 @@ export function sshRun(p: Place, script: string, timeoutMs = 20_000, input?: str
     let out = '';
     let err = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
-    child.stdout.on('data', (d: Buffer) => (out.length < 4 << 20 ? (out += d.toString()) : undefined));
-    child.stderr.on('data', (d: Buffer) => (err.length < 1 << 20 ? (err += d.toString()) : undefined));
+    child.stdout.setEncoding('utf8').on('data', (d: string) => (out.length < 4 << 20 ? (out += d) : undefined));
+    child.stderr.setEncoding('utf8').on('data', (d: string) => (err.length < 1 << 20 ? (err += d) : undefined));
     child.on('error', (e) => {
       clearTimeout(timer);
       resolve({ code: 255, out, err: err || e.message });
@@ -249,14 +234,14 @@ export async function prepareFolder(p: Place, localCwd: string, log: (text: stri
     `${placeGhToken() ?? ''}\n`,
   );
   if (r.code !== 0) {
-    throw new Error(`Could not clone ${origin} on ${p.name}: ${r.err.trim().slice(0, 300)}\nCheck that ${hubOwns()} GitHub login (\`gh auth status\`) can read it, or move this task back to ${hubName()}.`);
+    throw new Error(`Could not clone ${origin} on ${p.name}: ${r.err.trim().slice(0, 300)}\nCheck that ${hubOwns()} GitHub login (\`gh auth status\`) can read it, or move this task back to ${serverLabel()}.`);
   }
   return dir;
 }
 
 // Environment of a Claude Code process on the place: only what the SDK and Taskdesk set, never the Mac's own
 // environment (paths, keys). The Claude and GitHub logins of this Mac come through stdin (see remoteSpawner).
-const FORWARD = /^(CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING|CLAUDE_AGENT_SDK_VERSION|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|CLAUDE_CODE_AUTO_COMPACT_WINDOW|CLAUDE_CODE_ENABLE_TODO_TOOLS|CLAUDE_CODE_SDK_READS_SESSION_STATE|CLAUDE_CODE_MAX_OUTPUT_TOKENS|MAX_THINKING_TOKENS|TASKDESK_SESSION|TASKDESK_BOT_LEVEL)$/;
+const FORWARD = /^(CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING|CLAUDE_AGENT_SDK_VERSION|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|CLAUDE_CODE_AUTO_COMPACT_WINDOW|CLAUDE_CODE_ENABLE_TODO_TOOLS|CLAUDE_CODE_SDK_READS_SESSION_STATE|CLAUDE_CODE_MAX_OUTPUT_TOKENS|MAX_THINKING_TOKENS|TASKDESK_SESSION|TASKDESK_BOT_LEVEL|TZ)$/;
 
 /** Claude Code on the place reads this config folder: a copy of this Mac's ~/.claude (syncMirror), so it works the same. */
 export const MIRROR = '.taskdesk-mirror/claude';
@@ -472,8 +457,17 @@ export async function fetchFiles(p: Place, files: string[], taskId: string, pers
       (f) =>
         new Promise<string>((resolve) => {
           if (fs.existsSync(f)) return resolve(f);
-          const to = path.join(dir, `${Date.now().toString(36)}-${path.basename(f)}`);
-          execFile('scp', ['-q', '-o', 'BatchMode=yes', `${p.ssh}:${f}`, to], { timeout: 120_000 }, (e) => resolve(e ? f : to));
+          // The name is taken before the copy starts: files of one name are copied at the same time.
+          let to: string;
+          try {
+            to = writeUnique(dir, `${Date.now().toString(36)}-${path.basename(f)}`, Buffer.alloc(0));
+          } catch {
+            return resolve(f); // A name too long or a full disk: this file keeps its path, the others still come.
+          }
+          execFile('scp', ['-q', '-o', 'BatchMode=yes', `${p.ssh}:${f}`, to], { timeout: 120_000 }, (e) => {
+            if (e) fs.rmSync(to, { force: true });
+            resolve(e ? f : to);
+          });
         }),
     ),
   );

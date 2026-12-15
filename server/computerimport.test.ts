@@ -21,6 +21,10 @@ fs.mkdirSync(path.join(data, 'events'), { recursive: true });
 fs.mkdirSync(home, { recursive: true });
 process.env.TASKDESK_DATA = data;
 process.env.HOME = home;
+delete process.env.XDG_CONFIG_HOME;
+delete process.env.GIT_CONFIG_GLOBAL;
+delete process.env.GIT_CONFIG_COUNT;
+delete process.env.GIT_CONFIG_PARAMETERS;
 process.env.TASKDESK_MODE = 'server';
 process.env.TASKDESK_MOBILE = '0';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
@@ -309,6 +313,17 @@ test('the look tells a folder it may not read from an empty one', { skip: proces
   }
 });
 
+// The sign-in tests also need the desktop when the import test is skipped or filtered out.
+async function pairDesktop(asked: unknown[] = []) {
+  if (agents.length) return;
+  const a = computer.createAgent({ server: `ws+unix://${sock}:`, platform: 'linux', host: 'anns-linux', home, WebSocketImpl: WebSocket, confirm: async (q: unknown) => (asked.push(q), true) });
+  agents.push(a);
+  a.start();
+  await until('pending', () => a.status().state === 'waiting-for-ok');
+  mc.answerPairing('ann', true, 'nLinux');
+  await until('connected', () => a.status().state === 'connected');
+}
+
 // The computer here is a Linux desktop. On a Mac its kit would look for keys in the Keychain instead of the file.
 const notLinuxLike = process.platform === 'darwin' && 'plays a Linux desktop; a Mac keeps keys in the Keychain';
 
@@ -331,12 +346,7 @@ test('a person imports from their Linux desktop; an agent cannot; no key in an a
   fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), '# Ann\n\nShort answers.\n');
   fs.writeFileSync(path.join(home, '.gitconfig'), '[user]\n\tname = Ann Example\n\temail = ann@example.com\n');
   const asked: unknown[] = [];
-  const a = computer.createAgent({ server: `ws+unix://${sock}:`, platform: 'linux', host: 'anns-linux', home, WebSocketImpl: WebSocket, confirm: async (q: unknown) => (asked.push(q), true) });
-  agents.push(a);
-  a.start();
-  await until('pending', () => a.status().state === 'waiting-for-ok');
-  mc.answerPairing('ann', true, 'nLinux');
-  await until('connected', () => a.status().state === 'connected');
+  await pairDesktop(asked);
 
   const st = await call(ann, 'GET', '/api/import-computer');
   assert.equal(st.status, 200);
@@ -439,6 +449,7 @@ test('the Windows scan runs in PowerShell (pwsh here) to its last line and finds
 });
 
 test('Use Claude from your computer: offered by the hello, the person’s click only, a key made there becomes their account; never the key in an answer', async () => {
+  await pairDesktop();
   const ann = { person: 'ann', actor: { kind: 'person', person: 'ann' } };
   const agent = { person: 'ann', actor: { kind: 'agent', taskId: 't1', person: 'ann' } };
   const call = async (ctx: unknown, method: string, p: string, body?: Record<string, unknown>) => (await callApi(ctx as never, method as never, p, body)) as { status: number; body: Record<string, unknown> };
@@ -460,11 +471,13 @@ test('Use Claude from your computer: offered by the hello, the person’s click 
   const mine = reg.accounts.find((a) => a.email === 'ann@example.com');
   assert.equal(mine?.owner, 'ann', 'the person’s own account');
   assert.equal(fs.readFileSync(path.join(dir, 'secrets', 'claude', `${mine!.id}.token`), 'utf8').trim(), KEY);
+  await until('the computer logged the sign-in process exit', () => mc.macLog('ann').some((e) => e.taskId === 'claude-from-computer'));
   const all = JSON.stringify([st.body, started.body, coded.body, await flow()]) + fs.readFileSync(path.join(data, 'mac-log.jsonl'), 'utf8');
   assert.doesNotMatch(all, /sk-ant-/);
 });
 
 test('Sign in on your computer: the page of the server’s own Codex sign-in opens in the computer’s browser (xdg-open), with its code; agents get 403, foreign pages never open', async () => {
+  await pairDesktop();
   const ann = { person: 'ann', actor: { kind: 'person', person: 'ann' } };
   const agent = { person: 'ann', actor: { kind: 'agent', taskId: 't1', person: 'ann' } };
   const call = async (ctx: unknown, method: string, p: string, body?: Record<string, unknown>) => (await callApi(ctx as never, method as never, p, body)) as { status: number; body: Record<string, unknown> };
@@ -492,4 +505,12 @@ test('Sign in on your computer: the page of the server’s own Codex sign-in ope
   assert.equal((await call(ann, 'POST', '/api/import-computer/signin', { provider: 'claude' })).status, 400);
   assert.doesNotMatch(fs.readFileSync(opened, 'utf8'), /evil/);
   routes._test.setTerminalReader(() => null);
+});
+
+test('localKit: large stdin when the kit process exits immediately rejects cleanly instead of crashing on EPIPE', async () => {
+  ci.setKitRunner(null);
+  await assert.rejects(
+    ci.runKitAs(null, ['__not_a_real_subcommand__'], 'x'.repeat(2 * 1024 * 1024)),
+    Error,
+  );
 });

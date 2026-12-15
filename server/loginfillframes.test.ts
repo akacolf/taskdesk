@@ -7,10 +7,12 @@ import { childFrameTargets, fillTab, framesOf } from './loginfill.ts';
 type R = { ok: boolean; host: string; filled: string[]; fields: object; submitted: boolean; error?: string };
 const fake = (tree: unknown, perFrame: Record<string, R | 'throw'>, targets: { targetId: string; type: string; parentId?: string }[] = [], trees: Record<string, unknown> = {}) => {
   const calls: string[] = [];
+  const reqs: Record<string, { frameHost?: string; tabSite?: string }> = {};
   let ctx = 0;
   const ctxFrame = new Map<number, string>();
   return {
     calls,
+    reqs,
     cdp: {
       call: async (method: string, params: Record<string, unknown> = {}, sessionId?: string) => {
         calls.push(method);
@@ -23,7 +25,11 @@ const fake = (tree: unknown, perFrame: Record<string, R | 'throw'>, targets: { t
           ctxFrame.set(ctx, params.frameId as string);
           return { executionContextId: ctx };
         }
-        if (method === 'Runtime.callFunctionOn') return { result: { value: perFrame[ctxFrame.get(params.executionContextId as number)!] } };
+        if (method === 'Runtime.callFunctionOn') {
+          const frame = ctxFrame.get(params.executionContextId as number)!;
+          reqs[frame] = (params.arguments as { value: { frameHost?: string; tabSite?: string } }[])[0].value;
+          return { result: { value: perFrame[frame] } };
+        }
         return {};
       },
     } as never,
@@ -34,7 +40,7 @@ const filled = (host: string): R => ({ ok: true, host, filled: ['otp'], fields: 
 const tree = { frame: { id: 'main' }, childFrames: [{ frame: { id: 'ads' } }, { frame: { id: 'dialog' }, childFrames: [{ frame: { id: 'deep' } }] }] };
 
 test('frames: main first, breadth-first', () => {
-  assert.deepEqual(framesOf(tree), ['main', 'ads', 'dialog', 'deep']);
+  assert.deepEqual(framesOf(tree).map((f) => f.id), ['main', 'ads', 'dialog', 'deep']);
 });
 
 test('a code field in an iframe is filled', async () => {
@@ -111,13 +117,44 @@ test('a refused frame with login fields is named in the answer', async () => {
 
 test('a refused out-of-process frame with login fields is named too; a frame that fills wins', async () => {
   const targets = [{ targetId: 'T', type: 'page' }, { targetId: 'idmsa', type: 'iframe', parentId: 'T' }];
-  const trees = { T: { frame: { id: 'main' } }, idmsa: { frame: { id: 'widget' } } };
+  const trees = { T: { frame: { id: 'main', url: 'https://appstoreconnect.apple.com/login' } }, idmsa: { frame: { id: 'widget', url: 'https://idmsa.apple.com/appleauth/auth/signin' } } };
   const f = fake(null, { main: none('appstoreconnect.apple.com'), widget: refused('idmsa.apple.com') }, targets, trees);
   const r = await fillTab(f.cdp, 'T', { hosts: ['appstoreconnect.apple.com'], tabHost: 'appstoreconnect.apple.com', username: 'u', password: 'p', submit: false });
   assert.equal(r.ok, false);
   assert.equal(r.blocked, 'idmsa.apple.com');
   const g = fake(null, { main: none('appstoreconnect.apple.com'), widget: { ...filled('idmsa.apple.com'), filled: ['username', 'password'] } }, targets, trees);
-  const ok = await fillTab(g.cdp, 'T', { hosts: ['appstoreconnect.apple.com'], tabHost: 'appstoreconnect.apple.com', frameHosts: ['idmsa.apple.com'], username: 'u', password: 'p', submit: false });
+  const ok = await fillTab(g.cdp, 'T', { hosts: ['appstoreconnect.apple.com'], tabHost: 'appstoreconnect.apple.com', username: 'u', password: 'p', submit: false });
   assert.equal(ok.ok, true);
   assert.equal(ok.blocked, undefined);
+  assert.equal(g.reqs.widget.frameHost, 'idmsa.apple.com', 'a frame on the same registrable domain gets its exact host');
+});
+
+test('a frame of another registrable domain never gets a frame host, also when the caller sets one', async () => {
+  const t = { frame: { id: 'main', url: 'https://app.example.com/' }, childFrames: [{ frame: { id: 'ads', url: 'https://login.other-site.com/' } }, { frame: { id: 'own', url: 'https://accounts.example.com/' } }, { frame: { id: 'plain', url: 'http://accounts.example.com/' } }] };
+  const f = fake(t, { main: none('app.example.com'), ads: refused('login.other-site.com'), own: none('accounts.example.com'), plain: none('accounts.example.com') });
+  const r = await fillTab(f.cdp, 'T', { hosts: ['app.example.com'], tabHost: 'app.example.com', frameHost: 'login.other-site.com', username: 'u', password: 'p', submit: false });
+  assert.equal(r.blocked, 'login.other-site.com');
+  assert.equal(f.reqs.ads.frameHost, undefined);
+  assert.equal(f.reqs.own.frameHost, 'accounts.example.com');
+  assert.equal(f.reqs.plain.frameHost, undefined, 'not https');
+});
+
+// On a provider's sign-in tab (appleid.apple.com) with an icloud.com login, another apple.com frame is the tab's site
+// but not the item's: it gets nothing. App Store Connect's idmsa widget still fits an appstoreconnect.apple.com item.
+test('a frame of the tab site gets the login only when its host fits the item', async () => {
+  const t = { frame: { id: 'main', url: 'https://appleid.apple.com/sign-in' }, childFrames: [{ frame: { id: 'x', url: 'https://x.apple.com/' } }] };
+  const f = fake(t, { main: none('appleid.apple.com'), x: refused('x.apple.com') });
+  const r = await fillTab(f.cdp, 'T', { hosts: ['icloud.com'], tabHost: 'appleid.apple.com', username: 'u', password: 'p', submit: false });
+  assert.equal(r.ok, false);
+  assert.equal(f.reqs.x.frameHost, undefined, 'the provider frame is refused');
+  const own = { frame: { id: 'main', url: 'https://appleid.apple.com/sign-in' }, childFrames: [{ frame: { id: 'idmsa', url: 'https://idmsa.apple.com/appleauth/auth/signin' } }] };
+  const h = fake(own, { main: none('appleid.apple.com'), idmsa: { ...filled('idmsa.apple.com'), filled: ['username', 'password'] } });
+  assert.equal((await fillTab(h.cdp, 'T', { hosts: ['icloud.com'], tabHost: 'appleid.apple.com', username: 'u', password: 'p', submit: false })).ok, true);
+  assert.equal(h.reqs.idmsa.frameHost, 'idmsa.apple.com', "the provider's own sign-in frame still gets it");
+  const asc = { frame: { id: 'main', url: 'https://appstoreconnect.apple.com/login' }, childFrames: [{ frame: { id: 'idmsa', url: 'https://idmsa.apple.com/appleauth/auth/signin' } }] };
+  const g = fake(asc, { main: none('appstoreconnect.apple.com'), idmsa: { ...filled('idmsa.apple.com'), filled: ['username', 'password'] } });
+  const ok = await fillTab(g.cdp, 'T', { hosts: ['appstoreconnect.apple.com'], tabHost: 'appstoreconnect.apple.com', username: 'u', password: 'p', submit: false });
+  assert.equal(ok.ok, true);
+  assert.equal(g.reqs.idmsa.frameHost, 'idmsa.apple.com');
+  assert.equal(g.reqs.idmsa.tabSite, 'apple.com', 'the site the page checks every ancestor against');
 });

@@ -9,7 +9,8 @@ struct Markdown: View {
     var card = false
 
     indirect enum Block {
-        case heading(String)
+        /// The text and its level (1 for `#`, up to 6).
+        case heading(String, Int)
         case list([Item])
         case table([String], [[String]])
         case quote([Block])
@@ -82,8 +83,8 @@ struct Markdown: View {
             if line.range(of: #"^([-*_])(\s*\1){2,}$"#, options: .regularExpression) != nil {
                 flush(); out.append(.rule); i += 1; continue
             }
-            if line.hasPrefix("#"), let m = line.firstMatch(of: /^#{1,6}\s+(.*?)\s*#*$/) {
-                flush(); out.append(.heading(String(m.1))); i += 1; continue
+            if line.hasPrefix("#"), let m = line.firstMatch(of: /^(#{1,6})\s+(.*?)\s*#*$/) {
+                flush(); out.append(.heading(String(m.2), m.1.count)); i += 1; continue
             }
             if line.hasPrefix(">") {
                 flush()
@@ -198,8 +199,16 @@ private struct BlocksView: View {
 
     @ViewBuilder private func block(_ b: Markdown.Block) -> some View {
         switch b {
-        case let .heading(t):
-            Text(Markdown.inline(t)).fontWeight(.semibold).padding(.top, 6)
+        case let .heading(t, level):
+            // Close to the body (h1 at most 1.4x): title3 and headline over the chat's callout; h3 to h6 body size.
+            Group {
+                switch level {
+                case 1: Text(Markdown.inline(t)).font(.title3)
+                case 2: Text(Markdown.inline(t)).font(.headline)
+                default: Text(Markdown.inline(t))
+                }
+            }
+            .fontWeight(.semibold).padding(.top, 6)
         case let .paragraph(t):
             if card {
                 CardLinesView(text: t, selectable: selectable)
@@ -356,13 +365,13 @@ private struct TableView: View {
             TableLayout(columns: head.count, available: width) {
                 if hasHead {
                     ForEach(Array(head.enumerated()), id: \.offset) { c, h in
-                        cell(Text(Markdown.inline(h)).font(.caption.weight(.medium)).foregroundStyle(Palette.inkMuted),
+                        cell(Text(Markdown.inline(h)).fontWeight(.semibold).foregroundStyle(Palette.inkMuted),
                              col: c, last: c == head.count - 1, header: true, bottomLine: !rows.isEmpty || !card)
                     }
                 }
                 ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, r in
                     ForEach(0 ..< head.count, id: \.self) { c in
-                        cell(Text(Markdown.inline(c < r.count ? r[c] : "")).font(.footnote).lineSpacing(2)
+                        cell(Text(Markdown.inline(c < r.count ? r[c] : "")).lineSpacing(2)
                             .foregroundStyle(card && c == 0 ? Palette.inkMuted : Palette.ink),
                              col: c, last: c == head.count - 1, header: false, bottomLine: !card || rIdx < rows.count - 1)
                     }
@@ -588,7 +597,7 @@ private struct CardQuote: View {
     private var plain: String {
         blocks.compactMap { b -> String? in
             switch b {
-            case let .paragraph(t), let .heading(t), let .code(t): return t
+            case let .paragraph(t), let .heading(t, _), let .code(t): return t
             case let .list(items): return items.map { "\($0.marker) \($0.text)" }.joined(separator: "\n")
             default: return nil
             }

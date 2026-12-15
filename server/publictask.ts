@@ -23,9 +23,10 @@ export function publicTask<T>(t: T): T {
   return out as T;
 }
 
-/** JSON.stringify's replacer: every task anywhere in the body, at any depth, goes out as `publicTask`. */
+/** JSON.stringify's replacer: every task anywhere in the body, at any depth, goes out as `publicTask`. Half an emoji
+ *  (a saved text cut through one) goes out as U+FFFD: the iPhone's JSONDecoder refuses a whole answer that holds one. */
 export function wireReplacer(_key: string, value: unknown): unknown {
-  return publicTask(value);
+  return typeof value === 'string' ? value.toWellFormed() : publicTask(value);
 }
 
 /** JSON text of a body that leaves the service. */

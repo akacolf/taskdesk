@@ -28,6 +28,9 @@ enum Demo {
         /// them offered to Alice (the takeover card, Bot settings' Owner and People). Never in the demo people try.
         var people: [Obj] = [["id": "demo", "name": "Alice"]]
         var workUntil: [String: Double] = [:]
+        /// `-demoIncoming <seconds>` with `-demoLong 1` (ChatHoldTests): the long chat gets new rows while it is open,
+        /// one batch each time: when each comes in (first a tool step, then the agent's message, then a short one).
+        var incoming: [Double] = []
         var bugOffers = true
         var reports: [Obj] = []
         // Approvals (Settings › Passwords and keys and the popup): the card payment of "Renew the domain" asks once its chat
@@ -132,14 +135,14 @@ enum Demo {
                 i.merge(extra) { _, x in x }
                 issues.append(i)
             }
-            issue("i1", "WA-12", "The login test fails about once in ten runs", "progress", 1, "ig1", "agent", ["bug"], 9000, ["agentTask": "t4"])
-            issue("i2", "INF-4", "Rate limiting for the public API", "progress", 2, "ig2", "agent", [], 8000, ["agentTask": "t5"])
+            issue("i1", "WA-12", "The login test fails about once in ten runs", "progress", 1, "ig1", "demo", ["bug"], 9000)
+            issue("i2", "INF-4", "Rate limiting for the public API", "todo", 2, "ig2", "demo", [], 8000, ["due": TodoRules.dayString(Date(timeIntervalSince1970: (now + 3 * 86_400_000) / 1000))])
             issue("i3", "WA-11", "Dark mode for the settings page", "backlog", 3, "ig1", NSNull(), ["ui"], 7000)
             issue("i4", "CO-3", "Show your passport at the bank branch", "todo", 2, "ig3", "demo", ["in person"], 6000, ["due": TodoRules.dayString(Date(timeIntervalSince1970: (now + 86_400_000) / 1000))])
             issue("i5", "CO-4", "Wait for the VAT ID letter from the tax office", "todo", 4, "ig3", "demo", ["post"], 5000)
             issue("i6", "WA-9", "Share button on the phone app", "backlog", 0, "ig1", NSNull(), ["ios"], 4000)
-            issue("i8", "INF-5", "Upgrade to Postgres 17", "progress", 2, "ig2", "agent", [], 8500, ["agentTask": "t1"])
-            issue("i7", "INF-2", "Rotate the staging keys", "done", 3, "ig2", "agent", [], 3000, ["doneAt": now - 3000])
+            issue("i8", "INF-5", "Upgrade to Postgres 17", "todo", 2, "ig2", "demo", [], 8500)
+            issue("i7", "INF-2", "Rotate the staging keys", "done", 3, "ig2", "demo", [], 3000, ["doneAt": now - 3000])
             issue("i9", "CO-2", "Sign the bank's account forms", "done", 4, "ig3", "demo", ["in person"], 20 * 86_400_000, ["doneAt": now - 20 * 86_400_000])
             for id in ["t4", "t5"] { workUntil[id] = now + 20_000 }
             if UserDefaults.standard.bool(forKey: "demoTeam") { team(now) }
@@ -165,7 +168,17 @@ enum Demo {
                     long.append(k % 3 == 0 ? user("l\(k)u", "Good. Keep it short for \(area).") : said("l\(k)n", "Section \(k + 1) of 16 is written."))
                 }
                 long.append(said("lend", "That is the whole release, ready for a read."))
+                // `-demoTallCard 1` (ChatHoldTests): the long chat ends with an open card taller than the screen.
+                if UserDefaults.standard.bool(forKey: "demoTallCard") {
+                    let parts = areas.map { "**\($0.prefix(1).uppercased() + $0.dropFirst()):** the notes for \($0) are written and checked against the merged pull requests. Nothing in them needs a decision from you." }
+                    long.append(["id": "ltall", "at": 3, "kind": "ask", "question": "Publish the v2.5 release notes now?",
+                                 "context": parts.joined(separator: "\n\n"),
+                                 "options": [option("Publish now", ["description": "The notes go live on the changelog page"]),
+                                             option("Wait for the migration notes", ["description": "They come tomorrow"])]])
+                }
                 events["t9"] = long
+                let wait = UserDefaults.standard.double(forKey: "demoIncoming")
+                if wait > 0 { incoming = [now + wait * 1000, now + (wait + 4) * 1000, now + (wait + 8) * 1000] }
                 tasks.insert(["id": "t9", "title": "Write the v2.5 release notes", "cwd": Demo.dir + "web-app", "status": "input", "busy": false,
                               "updatedAt": now - 20_000, "preview": "That is the whole release, ready for a read."], at: 0)
                 let jobs = ["Check the invoices", "Answer the support mail", "Update the docs", "Review the pull request", "Plan the sprint"]
@@ -307,8 +320,8 @@ enum Demo {
             case "/api/settings/favorites": return encode(["favorites": s.me["favorites"] ?? [Any]()])
             case "/api/usage": return usage(now)
             case "/api/folders": return encode(["api", "web-app", "admin", "infra", "docs"].enumerated().map { ["path": dir + $1, "recent": $0 < 2] })
-            case "/api/places": return encode([["id": "auto", "name": "Auto", "default": true], ["id": "server", "name": "This server", "default": false, "tasks": 3, "status": ["ok": true, "memAvailableMb": 41_000, "memTotalMb": 64_000]]])
-            case "/api/mesh": return encode(["on": true, "devices": [["id": "1", "name": "work-laptop", "ip": "100.64.0.2", "online": true], ["id": "2", "name": "phone", "ip": "100.64.0.3", "online": false, "lastSeen": "2026-12-01T09:00:00Z"]]])
+            case "/api/places": return encode([["id": "auto", "name": "Auto", "default": true], ["id": "mac", "name": "This server", "default": false, "tasks": 3, "status": ["ok": true, "memAvailableMb": 41_000, "memTotalMb": 64_000]], ["id": "laptop", "name": "Your computer", "mac": true, "default": false, "tasks": 1, "status": ["ok": true, "memAvailableMb": 9_000, "memTotalMb": 16_000]], ["id": "build", "name": "Build server", "ssh": "ci@build.example.com", "default": false, "tasks": 0, "status": ["ok": true, "memAvailableMb": 30_000, "memTotalMb": 32_000]], ["id": "old", "name": "Old box", "ssh": "me@old.example.com", "default": false, "tasks": 0, "status": ["ok": false, "error": "Not reachable"]]])
+            case "/api/mesh": return encode(["on": true, "devices": [["id": "1", "name": "work-laptop", "ip": "100.64.0.2", "online": true], ["id": "2", "name": "phone", "kind": "phone", "ip": "100.64.0.3", "online": false, "lastSeen": "2026-12-01T09:00:00Z"]]])
             case "/api/vault": return encode(["logins": ["person": "demo", "minutes": 120, "vaults": [Any](), "grants": s.grants] as [String: Any]])
             // Connectors with Connect a service (server/routes/logins.ts `catalogFor`), and the brief a Connect starts.
             case "/api/logins": return encode(Self.logins(now))
@@ -332,7 +345,10 @@ enum Demo {
         case "/api/settings/bug-offers": s.bugOffers = b["on"] as? Bool == true; return encode(["on": s.bugOffers])
         case "/api/bug-reports/preview":
             var r = b; r["screenshot"] = nil; r["schema"] = "taskdesk.bug-report/1"
-            return encode(["report": r, "sending": false])
+            let text = (b["text"] as? String) ?? ""
+            let title = text.split(separator: "\n").first.map(String.init) ?? "Bug" // i18n-ignore: demo data
+            let issueURL = "https://github.com/taskdeskdev/taskdesk/issues/new?title=" + (title.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
+            return encode(["report": r, "sending": false, "issue": ["title": title, "body": text, "url": issueURL]])
         case "/api/bug-reports/github":
             let text = b["text"] as? String ?? ""
             let t = githubTask(s, now, text)
@@ -347,14 +363,6 @@ enum Demo {
         case "/api/upload": return encode(["path": "/home/alice/.taskdesk/uploads/" + (q("name") ?? "file"), "name": q("name") ?? "file", "size": 0])
         case "/api/voice", "/api/dictate", "/api/dictate/cleanup": throw Failure(code: 400, message: tr("Voice is off in the demo."))
         case "/api/tasks":
-            if let todo = b["todo"] as? Obj, let id = todo["id"] as? String, let i = s.issues.firstIndex(where: { $0["id"] as? String == id }) {
-                let t = newTask(s, now, s.issues[i]["text"] as? String ?? "New task", b["cwd"]) // i18n-ignore: demo data, English like the demo's other tasks
-                s.issues[i].merge(["assignee": "agent", "status": "progress", "agentTask": t["id"] ?? NSNull()]) { _, x in x }
-                return encode(t)
-            }
-            if let todo = b["todo"] as? Obj, let id = todo["id"] as? String, let i = s.todos.firstIndex(where: { $0["id"] as? String == id }) {
-                return encode(newTask(s, now, s.todos[i]["text"] as? String ?? "New task", b["cwd"])) // i18n-ignore: demo data
-            }
             let t = newTask(s, now, (b["prompt"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "New task", b["cwd"]) // i18n-ignore: demo data
             // New task in a project: it goes into it.
             if let pid = b["projectId"] as? String, var info = s.projects, var member = info["taskProjects"] as? [String: String], let id = t["id"] as? String {
@@ -503,7 +511,7 @@ enum Demo {
 
     /// The task "Take it to GitHub" starts; its id.
     private static func githubTask(_ s: State, _ now: Double, _ text: String) -> String {
-        let prompt = "Take this bug report to GitHub: open an issue and, when you can, a pull request with the fix." + (text.isEmpty ? "" : "\n\n\(text)")
+        let prompt = "Prepare a public GitHub issue with steps to reproduce the bug." + (text.isEmpty ? "" : "\n\n\(text)")
         var t = newTask(s, now, prompt, dir + "taskdesk")
         t["title"] = "Bug report on GitHub"
         s.tasks[0] = t
@@ -512,48 +520,72 @@ enum Demo {
 
     /// A task whose demo work is over comes back with a done card, as an agent would.
     private static func finishWork(_ s: State, _ now: Double) {
+        while let at = s.incoming.first, at <= now {
+            s.incoming.removeFirst()
+            s.n += 1
+            let k = s.incoming.count
+            let row: Obj = k == 2 ? ["id": "in\(s.n)", "at": now, "kind": "tool", "name": "Bash", "summary": "git log --oneline -5", "args": "git log --oneline -5", "result": "a1b2c3d Fix"]
+                : k == 1 ? ["id": "in\(s.n)", "at": now, "kind": "assistant", "text": "## Follow-up\n\nOne more change came in: **exports** now keep the column order.\n\n- Faster CSV export\n- A clearer error when a file is too big"]
+                : ["id": "in\(s.n)", "at": now, "kind": "assistant", "text": "Added it to the notes."]
+            s.events["t9", default: []].append(row)
+            if let i = s.index("t9") { s.tasks[i]["updatedAt"] = now }
+        }
         for (id, until) in s.workUntil where until <= now {
             s.workUntil[id] = nil
             guard let i = s.index(id), s.tasks[i]["busy"] as? Bool == true else { continue }
+            let isBugReport = s.tasks[i]["title"] as? String == "Bug report on GitHub"
+            let nextSteps: [[String: String]] = isBugReport ? [] : [
+                ["label": "Open a pull request", "kind": "here"],
+                ["label": "Check it again tomorrow", "kind": "remind", "at": "tomorrow 9:00"],
+            ]
             s.n += 1
             s.events[id, default: []].append([
                 "id": "r\(s.n)", "at": now, "kind": "done",
                 "summary": "**Done.** This is the demo, so nothing ran. On your own Taskdesk an agent does the work on your computer or server and reports back here.",
                 "links": [Any](), "todos": [Any](),
-                "nextSteps": [["label": "Open a pull request", "kind": "here"], ["label": "Check it again tomorrow", "kind": "remind", "at": "tomorrow 9:00"]],
+                "nextSteps": nextSteps,
             ])
             s.tasks[i].merge(["busy": false, "status": "input", "pending": "done", "now": NSNull(), "preview": "Done.", "updatedAt": now]) { _, x in x }
         }
     }
 
-    /// Settings › Usage and costs in the demo: a week of sample numbers (one person, one Claude account on Max).
+    /// Settings › AI cost in the demo: a week of sample numbers (three people, a Claude account on Max, a little
+    /// OpenRouter pay per use and a local model).
     private static func usage(_ now: Double) -> Data {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
-        let days = (0 ..< 7).reversed().map { f.string(from: Date(timeIntervalSince1970: now / 1000 - Double($0) * 86_400)) }
-        let costs = [31.0, 44.5, 27.2, 52.8, 38.1, 61.4, 22.9]
-        func share(_ id: String, _ label: String, _ cost: Double, _ calls: Int) -> Obj { ["id": id, "label": label, "cost": cost, "share": cost / 278, "calls": calls] }
+        f.timeZone = TimeZone(identifier: "UTC")
+        let days = (0 ..< 8).reversed().map { f.string(from: Date(timeIntervalSince1970: now / 1000 - Double($0) * 86_400)) }
+        let perUse = [0.2, 0.6, 0.0, 0.9, 0.4, 0.8, 0.3, 0.2]
+        // The work per day at API prices: it moves with what was done (the plan's fee would be flat).
+        let claude = [31.0, 44.5, 27.2, 52.8, 38.1, 61.4, 22.9, 18.1]
+        func share(_ id: String, _ label: String, _ cost: Double) -> Obj { ["id": id, "label": label, "cost": cost, "share": cost / 299.4] }
+        // Who worked when: each day's work split over the three people, their tokens about 45K per dollar at API prices.
+        let split: [String: [Double]] = ["alex": [0.6, 0.5, 0, 0.55, 0.6, 0.5, 0.7, 0.5], "sam": [0.4, 0.3, 0.6, 0.3, 0.25, 0.35, 0, 0.5], "robin": [0, 0.2, 0.4, 0.15, 0.15, 0.15, 0.3, 0]]
+        func work(_ id: String, _ i: Int) -> Double { (claude[i] + perUse[i]) * (split[id]?[i] ?? 0) }
+        func tokens(_ id: String) -> Double { (0 ..< days.count).reduce(0) { $0 + work(id, $1) * 45_000 } }
+        func person(_ id: String, _ label: String, _ cost: Double) -> Obj { var o = share(id, label, cost); o["tokens"] = tokens(id); return o }
         return encode([
-            "from": now - 7 * 86_400_000, "to": now, "days": 7, "scope": "mine",
-            "total": ["cost": 278.0, "paid": 46.6, "perUse": 0.0, "subscriptions": 46.6, "calls": 3120, "tokens": 0],
+            "from": now - 7 * 86_400_000, "to": now, "days": 7, "scope": "all",
+            "total": ["cost": 278.0, "paid": 50.0, "perUse": 3.4, "subscriptions": 46.6, "calls": 3120, "tokens": 0],
             "fees": [["id": "a1", "vendor": "claude", "label": "Claude subscription", "plan": "max_20x", "planName": "Max 20x", "source": "api", "monthly": 200.0, "inPeriod": 46.6]],
             "feesEditable": true,
             "plans": ["claude": ["fetched": now, "source": "claude.com/pricing"]],
-            "paid": [Any](), "prices": ["fetched": now - 3 * 3_600_000, "source": "openrouter"],
-            "people": [Any](),
-            "kinds": [share("task", "Task turns", 201, 2200), share("workflow", "Workflow runs", 52, 640), share("subagent", "Subagents", 25, 280)],
-            "categories": [share("coding", "Coding", 190, 2000), share("ops", "Ops, DevOps", 58, 700), share("research", "Research, planning", 30, 420)],
-            "models": [Any](),
-            "daily": days.enumerated().map { ["day": $1, "cost": costs[$0], "paid": 6.66, "byPerson": ["demo": costs[$0]]] },
-            "top": [
-                ["id": "demo:1", "title": "Fix the login redirect", "category": "coding", "cost": 48.2, "calls": 410, "avgContext": 180_000, "cacheHit": 0.93, "why": "Opus, long context"],
-                ["id": "demo:2", "title": "Nightly dependency check", "category": "ops", "cost": 19.7, "calls": 220, "avgContext": 60_000, "cacheHit": 0.88, "why": "Runs every hour"],
+            "providers": [
+                ["kind": "claude", "label": "Claude", "paidAs": "subscription", "cost": 46.6, "perUse": 0.0, "subscriptions": 46.6, "share": 0.932, "calls": 2900, "value": 270.0],
+                ["kind": "openrouter", "label": "OpenRouter", "paidAs": "perUse", "cost": 3.4, "perUse": 3.4, "subscriptions": 0.0, "share": 0.068, "calls": 180, "value": 3.4],
+                ["kind": "ollama", "label": "Ollama", "paidAs": "local", "cost": 0.0, "perUse": 0.0, "subscriptions": 0.0, "share": 0.0, "calls": 40, "value": 0.0],
             ],
-            "stats": ["cacheHit": 0.91, "over400k": 0.12, "over400kCalls": 0.04, "opusShare": 0.72, "avgContext": 140_000,
-                      "contexts": [["label": "<50k", "calls": 900, "cost": 30.0, "perCall": 0.03], ["label": "100–200k", "calls": 1600, "cost": 160.0, "perCall": 0.1],
-                                   ["label": "400–700k", "calls": 120, "cost": 34.0, "perCall": 0.28]],
-                      "parts": ["input": 12.0, "output": 41.0, "cacheRead": 160.0, "cacheWrite": 65.0], "night": 0.14],
-            "unsorted": 0, "classifying": false,
+            "perDay": days.enumerated().map { i, d -> Obj in
+                let ids = split.keys.filter { work($0, i) > 0 }
+                return ["day": d, "cost": claude[i] + perUse[i], "byProvider": ["claude": claude[i], "openrouter": perUse[i]],
+                        "byPerson": Dictionary(uniqueKeysWithValues: ids.map { ($0, work($0, i)) }), "tokensByPerson": Dictionary(uniqueKeysWithValues: ids.map { ($0, work($0, i) * 45_000) })]
+            },
+            "perPerson": [person("alex", "Alex", 160.0), person("sam", "Sam", 95.4), person("robin", "Robin", 44.0)],
+            "perTask": [share("demo:1", "Fix the login redirect", 120.0), share("demo:2", "Nightly dependency check", 70.0), share("demo:3", "Weekly report for Alex", 50.0),
+                        share("demo:4", "Release notes 0.4", 30.0), share("demo:5", "Translate the onboarding", 20.0), share("demo:6", "Research vector stores", 9.4)],
+            "work": 299.4,
+            "otherAgents": [Any](),
         ])
     }
 

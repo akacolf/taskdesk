@@ -46,7 +46,8 @@ push: set the four `taskdesk.fcm.*` values (android/gradle.properties says where
 
 A server that runs its own network (docs/mesh.md) pairs the phone with the code of Settings › Environments › Taskdesk network › Add a
 phone: `taskdesk://join?control=…&target=<name>:5272&key=…&token=…`, scanned or pasted on the pairing screen (or opened
-as a link). The app then needs neither the Tailscale app nor a VPN.
+as a link). The app then needs neither the Tailscale app nor a VPN. When the camera cannot scan, "Type the code
+instead" takes the server's address and the short code shown under the QR code (docs/phone-setup.md, "Type the code").
 
 - The node is the Go package `mesh/mobile`, built by `scripts/mesh-android.sh` with gomobile (pinned in
   `mesh/go.mod` as a `tool`) and the pinned NDK into `android/app/build/mesh/taskdesk-net.aar` (not in git; the
@@ -77,7 +78,7 @@ as a link). The app then needs neither the Tailscale app nor a VPN.
 
 ## Connectors that ask you
 
-Settings › Protected › Connectors that ask you lists the person's connectors at the level "Asks you" and approves their
+Settings › Connectors › Connectors that ask you lists the person's connectors at the level "Asks you" and approves their
 requests with the fingerprint or face. Nothing is added there: every connector, Google and Microsoft too, is added in
 Taskdesk › Connectors, and its sign-in stays on the server. A Google or Microsoft account added on the phone earlier
 (its refresh token in the Android Keystore) keeps working until 2027-06-30 (`PHONE_ACCOUNTS_UNTIL`, server/vault.ts):

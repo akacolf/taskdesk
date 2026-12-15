@@ -28,6 +28,7 @@ import type http from 'node:http';
 import { can } from './authz.ts';
 import type { Ctx } from './ctx.ts';
 import { getTask, isHiddenTask, listTasks, onChange, type Task } from './store.ts';
+import { fixedBotShown } from './fixedbots.ts';
 
 const num = (v: string | undefined, d: number) => (v && Number(v) > 0 ? Number(v) : d);
 export const HEARTBEAT_MS = num(process.env.TASKDESK_STREAM_HEARTBEAT_MS, 20_000);
@@ -49,7 +50,7 @@ const RETRY_MS = 2000;
 /** A client that does not read (a dead path the kernel still buffers for): its stream ends. */
 const MAX_BUFFERED = 64 * 1024;
 
-type Seen = Pick<Task, 'owner' | 'channel' | 'listed'>;
+type Seen = Pick<Task, 'id' | 'owner' | 'channel' | 'listed' | 'status' | 'busy' | 'pending' | 'asking' | 'remindAt' | 'workflow'>;
 /** Is the stream's token still good (the person still there)? Asked at every heartbeat. */
 export type StillValid = () => Promise<boolean>;
 
@@ -81,10 +82,11 @@ const known = new Map<string, Seen>();
 let listening = false;
 let beat: NodeJS.Timeout | null = null;
 
-const seen = (t: Seen): Seen => ({ owner: t.owner, channel: t.channel, listed: t.listed });
+// A fixed Bot (fixedbots.ts) is in the list only while it works or needs the person, so its state is part of what was seen.
+const seen = (t: Seen): Seen => ({ id: t.id, owner: t.owner, channel: t.channel, listed: t.listed, status: t.status, busy: t.busy, pending: t.pending, asking: t.asking, remindAt: t.remindAt, workflow: t.workflow });
 const lane = (): Lane => ({ due: false, timer: null, last: 0 });
 /** The person's phone list shows (or showed) this task. */
-const inList = (s: Stream, t: Seen | undefined) => !!t && !isHiddenTask(t) && can(s.ctx, t, 'read');
+const inList = (s: Stream, t: Seen | undefined) => !!t && (!isHiddenTask(t) || fixedBotShown(t)) && can(s.ctx, t, 'read');
 
 /** Open streams (tests). */
 export const streamCount = () => streams.size;

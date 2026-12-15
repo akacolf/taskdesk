@@ -34,7 +34,7 @@ export function SlashMenu({ items, selected, onPick, onHover }: { items: Slash[]
             {s.argumentHint && <span className="slash-arg"> {s.argumentHint}</span>}
           </span>
           <span className="slash-desc">{tr(s.description)}</span>
-          {!s.own && <span className="slash-tag" title={tr("Runs in the agent's Claude Code")}>{tr("agent")}</span>}
+          {!s.own && <span className="slash-tag" title={tr("Runs in the agent itself")}>{tr("agent")}</span>}
         </button>
       ))}
       <div className="slash-foot">{tr("↑ ↓ choose · ↵ run · ⇥ complete · esc close")}</div>

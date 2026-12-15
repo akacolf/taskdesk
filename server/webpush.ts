@@ -13,7 +13,9 @@
 import { createCipheriv, createECDH, createPrivateKey, hkdfSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { clip } from './channels.ts';
 import { DATA_DIR } from './store.ts';
+import { setAside } from './setaside.ts';
 
 /** One browser's subscription (PushSubscription.toJSON()), the person it belongs to (single-user: null). */
 export type WebSub = { endpoint: string; p256dh: string; auth: string; person: string | null; name?: string; at: number };
@@ -50,26 +52,14 @@ export function endpointAllowed(endpoint: string): boolean {
 
 // ---------- subscriptions ----------
 
-/** The subscriptions as saved. Only a missing file is none; a file that does not read throws, so that no subscribe or
- *  unsubscribe saves over it and drops every other browser. */
-function readSubs(): WebSub[] {
-  let list: unknown;
-  try {
-    list = JSON.parse(fs.readFileSync(SUBS_FILE, 'utf8'));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw new Error(`The list of browsers for notifications does not read: ${(e as Error).message}`);
-  }
-  if (!Array.isArray(list)) throw new Error('The list of browsers for notifications does not read: it is not a list.');
-  return (list as WebSub[]).filter((s) => s && typeof s.endpoint === 'string' && endpointAllowed(s.endpoint));
-}
-
-/** For sending and showing: a list that does not read counts as no browsers, and the log says why. */
 export function webSubscriptions(): WebSub[] {
   try {
-    return readSubs();
+    const list = JSON.parse(fs.readFileSync(SUBS_FILE, 'utf8')) as WebSub[];
+    if (!Array.isArray(list)) throw new Error('not a list');
+    return list.filter((s) => s && typeof s.endpoint === 'string' && endpointAllowed(s.endpoint));
   } catch (e) {
-    console.error(`[webpush] ${(e as Error).message}`);
+    // Only a missing file is no browsers; a file that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(SUBS_FILE, e);
     return [];
   }
 }
@@ -93,20 +83,13 @@ export function addWebSub(input: { endpoint?: unknown; keys?: unknown; name?: un
   const name = typeof input.name === 'string' ? input.name.slice(0, 80) : undefined;
   const sub: WebSub = { endpoint, p256dh, auth, person, ...(name ? { name } : {}), at: now };
   // An endpoint is one browser profile: whoever subscribes it last owns it.
-  saveSubs([...readSubs().filter((s) => s.endpoint !== endpoint), sub]);
+  saveSubs([...webSubscriptions().filter((s) => s.endpoint !== endpoint), sub]);
   return sub;
 }
 
 /** The browser unsubscribed (notifications off) or the push service says it is gone. Only the person's own. */
 export function removeWebSub(endpoint: string, person?: string | null) {
-  let list: WebSub[];
-  try {
-    list = readSubs();
-  } catch (e) {
-    // Kept as it is: the other browsers stay in it.
-    console.error(`[webpush] ${(e as Error).message}`);
-    return;
-  }
+  const list = webSubscriptions();
   const keep = list.filter((s) => !(s.endpoint === endpoint && (person === undefined || s.person === person)));
   if (keep.length !== list.length) saveSubs(keep);
 }
@@ -194,7 +177,7 @@ export function encrypt(plain: Buffer, sub: Pick<WebSub, 'p256dh' | 'auth'>, opt
 
 /** The text of a notification, cut to what fits one record. */
 export function noteBody(n: WebNote): Buffer {
-  const cut = (s: string | undefined, max: number) => (s && s.length > max ? `${s.slice(0, max - 1)}…` : s);
+  const cut = (s: string | undefined, max: number) => (s && s.length > max ? `${clip(s, max - 1)}…` : s);
   return Buffer.from(JSON.stringify({ ...n, title: cut(n.title, 120), body: cut(n.body, 400) }));
 }
 
@@ -235,10 +218,10 @@ export async function sendWebPush(sub: WebSub, n: WebNote, f: typeof fetch = fet
   return { ok: false, status };
 }
 
-/** To every browser that matches; the number that took it. */
-export async function notifyBrowsers(match: (s: WebSub) => boolean, n: WebNote): Promise<number> {
+/** To every browser that matches, one note or one built for each browser (its person's language); the number that took it. */
+export async function notifyBrowsers(match: (s: WebSub) => boolean, n: WebNote | ((s: WebSub) => WebNote)): Promise<number> {
   const subs = webSubscriptions().filter(match);
   if (!subs.length) return 0;
-  const done = await Promise.all(subs.map((s) => sendWebPush(s, n)));
+  const done = await Promise.all(subs.map((s) => sendWebPush(s, typeof n === 'function' ? n(s) : n)));
   return done.filter((r) => r.ok).length;
 }

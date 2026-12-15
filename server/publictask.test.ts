@@ -95,6 +95,25 @@ test('publicTask keeps everything else and does not touch objects that are not t
   assert.equal(publicTask(notTask), notTask);
 });
 
+test('half an emoji in a saved text goes out as U+FFFD, the rest unchanged', async () => {
+  const saved = '😀 \\ud83d \ud83d';
+  const sent = '😀 \\ud83d \ufffd';
+  const live: unknown[] = [];
+  const off = store.onChange((m) => live.push(m));
+  const t = store.createTask({ prompt: saved, title: saved, cwd: path.join(dir, 'home', 'td-bob'), model: 'opus', owner: 'bob' });
+  off?.();
+  store.addEvent(t.id, { kind: 'user', text: saved, by: 'person', mode: 'continue' });
+  const get = async (url: string) => (await callApi(ctx('bob'), 'GET', url)).body;
+  const texts = (list: unknown) => (list as { id: string; title: string; prompt: string }[]).filter((x) => x.id === t.id).map((x) => [x.title, x.prompt]);
+
+  assert.deepEqual(texts(await get('/api/tasks?archived=none')), [[sent, sent]], 'the list');
+  assert.deepEqual(((await get(`/api/tasks/${t.id}/events`)) as { text: string }[]).map((e) => e.text), [sent], 'the chat');
+  assert.deepEqual(texts(live.map((m) => (JSON.parse(toWire(m)) as { task: unknown }).task)), [[sent, sent]], 'the live message');
+  store.updateTask(t.id, { status: 'archived', archivedAt: Date.now() });
+  assert.deepEqual(texts(((await get('/api/tasks/archive')) as { tasks: unknown }).tasks), [[sent, sent]], 'the archive page');
+  assert.equal(store.getTask(t.id)!.title, saved, 'the saved text stays');
+});
+
 test('guard: every Task field whose type names a token, secret, password or key is internal', () => {
   const src = fs.readFileSync(new URL('./store.ts', import.meta.url), 'utf8');
   const start = src.indexOf('export type Task = {');

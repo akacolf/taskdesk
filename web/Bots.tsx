@@ -10,13 +10,13 @@ import { uiLocale, t, useT, useTN, whenAt } from "./i18n.ts";
 import { api, type BotStats, type Task } from "./api.ts";
 import { quiet, record } from "./undo.ts";
 import { I } from "./icons.tsx";
-import { SideHide } from "./SideHide.tsx";
 import { Avatar } from "./Team.tsx";
 import { Badge, Button, Card, Chip, Dot, IconButton, InfoTip, Progress, Segmented, Select } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { Label } from "./components/ui/label.tsx";
 import { Page } from "./Page.tsx";
+import { FolderHead, MAX_FOLDER_DEPTH } from "./BotFolders.tsx";
 import { BotFace, BotFaceEdit, FacePicker, faceText } from "./BotFace.tsx";
 import { agoText } from "./ago.ts";
 import { getMe, isMultiplayer, myId, personName } from "./team.ts";
@@ -159,7 +159,7 @@ function useGroupFold(prefix: string): [(name: string) => boolean, (name: string
 }
 
 /** The sidebar section: "Bots" (opens All Bots), + (Hire), then one compact row per Bot. */
-export function BotsSide({ bots: all, selected, board, onBoard, onOpen, onHire, needMe, onHide }: { bots: BotStats[]; selected: string | null; board: boolean; onBoard: () => void; onOpen: (id: string) => void; onHire: () => void; needMe: (b: BotStats) => boolean; onHide?: () => void }) {
+export function BotsSide({ bots: all, selected, board, onBoard, onOpen, onHire, needMe }: { bots: BotStats[]; selected: string | null; board: boolean; onBoard: () => void; onOpen: (id: string) => void; onHire: () => void; needMe: (b: BotStats) => boolean }) {
   // A short list: face and name only, to open a Bot. What a Bot needs is in Needs you; the details are on All Bots.
   const tr = useT();
   const bots = all;
@@ -194,7 +194,6 @@ export function BotsSide({ bots: all, selected, board, onBoard, onOpen, onHire, 
             <I.chevron />
           </span>
         </IconButton>
-        {onHide && <SideHide name={tr("Bots")} onHide={onHide} className="beside-fold" />}
         <IconButton size="sm" className="bots-hire" onClick={onHire} tip={tr("Hire a Bot · ⇧N")} label={tr("Hire a Bot")}>
           <I.plus />
         </IconButton>
@@ -240,7 +239,7 @@ function AssistantCard({ b, now, onOpen, onSettings }: { b: BotStats; now: numbe
       sub={tr("In WhatsApp · {state}", { state: wa?.linked ? (wa.state === "connected" ? tr("connected") : wa.state) : tr("not linked") })}
       pill={b.stuck ? <Badge tone="bad" className="bot-pill">{tr("Not linked")}</Badge> : b.working ? <Badge tone="ok" className="bot-pill">{tr("Working")}</Badge> : null}
       when={wa?.lastAt ? tr("last message {when}", { when: agoText(wa.lastAt, now) }) : tr("no messages yet")}
-      money={<span title={tr("Claude use this week")}>{tr("{money} this week", { money: money(b.aiCost) })}</span>}
+      money={<span title={tr("AI use this week")}>{tr("{money} this week", { money: money(b.aiCost) })}</span>}
       gear={tr("WhatsApp settings · ⇧H")}
       onOpen={onOpen}
       onSettings={onSettings}
@@ -259,7 +258,7 @@ function ManagerCard({ b, now, onOpen, onSettings }: { b: BotStats; now: number;
       sub={tr("In your Inbox · {n} waiting", { n: ib?.waiting ?? 0 })}
       pill={b.stuck ? <Badge tone="bad" className="bot-pill">{tr("Stuck")}</Badge> : b.working ? <Badge tone="ok" className="bot-pill">{tr("Working")}</Badge> : null}
       when={ib?.lastAt ? tr("last {when}", { when: agoText(ib.lastAt, now) }) : tr("nothing sorted yet")}
-      money={<span title={tr("Claude use this week")}>{tr("{money} this week", { money: money(b.aiCost) })}</span>}
+      money={<span title={tr("AI use this week")}>{tr("{money} this week", { money: money(b.aiCost) })}</span>}
       gear={tr("Inbox › Channels and style")}
       onOpen={onOpen}
       onSettings={onSettings}
@@ -305,7 +304,9 @@ function BotLine({ b, sub, pill, when, money: spend, gear, onOpen, onSettings }:
 }
 
 /** All Bots: one card per Bot; with none yet, the templates to start from. */
-export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSettings, onAssistant, onManager }: { bots: BotStats[]; archived?: Task[]; now: number; onOpen: (id: string) => void; onHire: (t?: BotTemplate) => void; onSettings: (id: string) => void; onAssistant: () => void; onManager?: () => void }) {
+/** The folder actions of the Bots page's headings (the sidebar's, web/BotFolders.tsx); paths "Project / Sub". */
+export type BotFolderActions = { folders: string[]; add: (parent: string, name: string) => void; rename: (path: string, name: string) => void; remove: (path: string) => void };
+export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSettings, onAssistant, onManager, folderActions }: { bots: BotStats[]; archived?: Task[]; now: number; onOpen: (id: string) => void; onHire: (t?: BotTemplate) => void; onSettings: (id: string) => void; onAssistant: () => void; onManager?: () => void; folderActions?: BotFolderActions }) {
   const tr = useT();
   const bots = all.filter((b) => !b.channel);
   const pa = all.find((b) => b.channel === "whatsapp");
@@ -328,23 +329,66 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
       sub={`${tr(LEVELS[b.bot.level])} · ${b.working ? tr("working now") : b.nextWake ? tr("wakes {when}", { when: whenAt(b.nextWake, now) }) : tr("no wake-ups")}`}
       pill={b.stuck ? <Badge tone="bad" className="bot-pill">{tr("Stuck")}</Badge> : b.needsYou ? <Badge tone="now" className="bot-pill">{tr("Needs you")}</Badge> : b.working ? <Badge tone="ok" className="bot-pill">{tr("Working")}</Badge> : null}
       when={`${tr(b.shipped === 1 ? "{n} PR" : "{n} PRs", { n: b.shipped })} · ${b.lastWake ? tr("last {when}", { when: agoText(b.lastWake, now) }) : tr("not awake yet")}`}
-      money={<span title={tr("Claude use this week: {money}", { money: money(b.aiCost) })}>{b.budget > 0 ? `${money(b.spent)} / ${money(b.budget)}` : b.spent > 0 ? tr("{money} this month", { money: money(b.spent) }) : tr("no budget")}</span>}
+      money={<span title={tr("AI use this week: {money}", { money: money(b.aiCost) })}>{b.budget > 0 ? `${money(b.spent)} / ${money(b.budget)}` : b.spent > 0 ? tr("{money} this month", { money: money(b.spent) }) : tr("no budget")}</span>}
       gear={tr("Settings of {name}", { name: b.bot.name })}
       onOpen={() => onOpen(b.id)}
       onSettings={() => onSettings(b.id)}
     />
   );
   const [groupShut, toggleGroup] = useGroupFold("bots:gfold:");
+  const [botQuery, setBotQuery] = useState("");
+  const [botGroup, setBotGroup] = useState<string>("all");
+  const [botState, setBotState] = useState<"all" | "needs" | "working">("all");
+  const allCompanies = companiesOf(bots);
+  const allPersonal = bots.filter((b) => isPersonal(b.bot.company));
+  const groupOptions: string[] = [
+    ...(fixed || allPersonal.length ? ["Personal"] : []),
+    ...allCompanies,
+    ...(bots.some((b) => !b.bot.company?.trim()) ? ["Other"] : []),
+  ];
+  const q = botQuery.trim().toLowerCase();
+  const matchBot = (b: BotStats) => {
+    if (botState === "needs" && !(b.needsYou || b.stuck)) return false;
+    if (botState === "working" && !b.working) return false;
+    if (botGroup !== "all") {
+      const g = isPersonal(b.bot.company) ? "Personal" : b.bot.company?.trim() || "Other";
+      if (g !== botGroup) return false;
+    }
+    if (q) {
+      const hay = [b.bot.name, b.bot.job, b.bot.company, b.bot.unit, b.bot.metric?.text].filter(Boolean).join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  };
+  const shownBots = bots.filter(matchBot);
+  const shownArchived = archived.filter((t) => {
+    if (botState !== "all") return false;
+    if (botGroup !== "all") {
+      const g = isPersonal(t.bot?.company) ? "Personal" : t.bot?.company?.trim() || "Other";
+      if (g !== botGroup) return false;
+    }
+    if (q) {
+      const hay = [t.bot?.name, t.bot?.job, t.bot?.company, t.bot?.unit, t.title].filter(Boolean).join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const showFixed = !!fixed && botState === "all" && (botGroup === "all" || botGroup === "Personal") && (!q || "personal assistant whatsapp inbox manager".includes(q));
+  const filtered = !!q || botGroup !== "all" || botState !== "all";
   // Grouped by company (bot.company) when any Bot has one: companies A-Z, then the rest; the assistant in "Personal".
-  const companies = companiesOf(bots);
-  const personal = bots.filter((b) => isPersonal(b.bot.company));
+  const companies = companiesOf(shownBots);
+  const personal = shownBots.filter((b) => isPersonal(b.bot.company));
   const groups: { name: string; bots: BotStats[]; pa?: boolean }[] = companies.length || personal.length
     ? [
-        ...(fixed || personal.length ? [{ name: "Personal", bots: personal, pa: !!fixed }] : []), // i18n-ignore: an id, shown with groupName()
-        ...companies.map((c) => ({ name: c, bots: bots.filter((b) => b.bot.company?.trim() === c) })),
-        ...(bots.some((b) => !b.bot.company?.trim()) ? [{ name: "Other", bots: bots.filter((b) => !b.bot.company?.trim()) }] : []), // i18n-ignore: an id, shown with groupName()
+        ...(showFixed || personal.length ? [{ name: "Personal", bots: personal, pa: showFixed }] : []), // i18n-ignore: an id, shown with groupName()
+        ...companies.map((c) => ({ name: c, bots: shownBots.filter((b) => b.bot.company?.trim() === c) })),
+        ...(shownBots.some((b) => !b.bot.company?.trim()) ? [{ name: "Other", bots: shownBots.filter((b) => !b.bot.company?.trim()) }] : []), // i18n-ignore: an id, shown with groupName()
       ]
-    : [{ name: "", bots, pa: !!fixed }];
+    : showFixed || shownBots.length
+      ? [{ name: "", bots: shownBots, pa: showFixed }]
+      : [];
+  const anyNeeds = bots.some((b) => b.needsYou || b.stuck);
+  const anyWorking = bots.some((b) => b.working);
   return (
     <section className="bots-board" data-testid="bots-board">
       <header className="bots-board-head">
@@ -357,6 +401,50 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
         <Button variant="primary" onClick={() => onHire()} tip={tr("Hire a Bot · ⇧N")} kbd="⇧N">
           <I.plus /> {tr("Hire a Bot")}</Button>
       </header>
+      {(bots.length > 0 || archived.length > 0) && (
+        <div className="bots-filter-bar">
+          <div className={`bots-filter-search${botQuery ? " on" : ""}`}>
+            <I.search />
+            <Input
+              bare
+              value={botQuery}
+              onChange={(e) => setBotQuery(e.target.value)}
+              placeholder={tr("Filter Bots…")}
+              aria-label={tr("Filter Bots")}
+              spellCheck={false}
+            />
+            {botQuery && (
+              <IconButton size="xs" className="bots-filter-clear" label={tr("Clear filter")} onClick={() => setBotQuery("")}>
+                <I.close />
+              </IconButton>
+            )}
+          </div>
+          <div className="bots-filter-chips" role="group" aria-label={tr("Filter Bots")}>
+            {groupOptions.length > 1 && (
+              <>
+                <Chip on={botGroup === "all"} onClick={() => setBotGroup("all")}>
+                  {tr("All")}
+                </Chip>
+                {groupOptions.map((g) => (
+                  <Chip key={g} on={botGroup === g} onClick={() => setBotGroup(botGroup === g ? "all" : g)}>
+                    {groupName(g)}
+                  </Chip>
+                ))}
+              </>
+            )}
+            {anyNeeds && (
+              <Chip on={botState === "needs"} onClick={() => setBotState(botState === "needs" ? "all" : "needs")}>
+                {tr("Needs you")}
+              </Chip>
+            )}
+            {anyWorking && (
+              <Chip on={botState === "working"} onClick={() => setBotState(botState === "working" ? "all" : "working")}>
+                {tr("Working")}
+              </Chip>
+            )}
+          </div>
+        </div>
+      )}
       {bots.length === 0 ? (
         <>
           {fixed && <div className="bots-list">{fixed}</div>}
@@ -382,26 +470,50 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
           </div>
           <Button size="sm" onClick={() => onHire()} tip={tr("Hire a Bot · ⇧N")}>{tr("All templates, or describe your own")}</Button>
         </>
+      ) : groups.length === 0 && shownArchived.length === 0 && filtered ? (
+        <div className="bots-filter-empty">
+          <span>{tr("No Bots match this filter.")}</span>
+          <Button size="sm" variant="ghost" onClick={() => { setBotQuery(""); setBotGroup("all"); setBotState("all"); }}>
+            {tr("Clear filter")}
+          </Button>
+        </div>
       ) : (
         <>
           {groups.map((g) => (
             <div key={g.name} className="bots-group">
-              {groups.length > 1 && (
-                <h2 className="bots-group-head">
-                  <button type="button" onClick={() => toggleGroup(g.name)} aria-expanded={!groupShut(g.name)}>
-                    <span className={`chev${groupShut(g.name) ? "" : " down"}`}>
-                      <I.chevron />
-                    </span>
-                    {groupName(g.name)} <span>{g.bots.length + (g.pa ? fixedCount : 0)}</span>
-                  </button>
-                </h2>
-              )}
-              {!(groups.length > 1 && groupShut(g.name)) && <Org group={g.name} bots={g.bots} card={card} lead={g.pa && fixed} />}
+              {groups.length > 1 &&
+                (() => {
+                  const head = (
+                    <button type="button" onClick={() => toggleGroup(g.name)} aria-expanded={!groupShut(g.name)}>
+                      <span className={`chev${groupShut(g.name) ? "" : " down"}`}>
+                        <I.chevron />
+                      </span>
+                      <span className="bots-folder-icon"><I.folder /></span>
+                      {groupName(g.name)} <span>{g.bots.length + (g.pa ? fixedCount : 0)}</span>
+                    </button>
+                  );
+                  return folderActions && g.name && g.name !== "Other" ? (
+                    <FolderHead
+                      path={g.name}
+                      className="bots-group-head"
+                      canAdd
+                      onAddStart={() => groupShut(g.name) && toggleGroup(g.name)}
+                      onAdd={(name) => folderActions.add(g.name, name)}
+                      onRename={(name) => folderActions.rename(g.name, name)}
+                      onDelete={() => folderActions.remove(g.name)}
+                    >
+                      {head}
+                    </FolderHead>
+                  ) : (
+                    <h2 className="bots-group-head">{head}</h2>
+                  );
+                })()}
+              {!(groups.length > 1 && groupShut(g.name)) && <Org group={g.name} bots={g.bots} card={card} lead={g.pa && fixed} folderActions={g.name && g.name !== "Other" ? folderActions : undefined} />}
             </div>
           ))}
         </>
       )}
-      <ArchivedBots bots={archived} now={now} onOpen={onOpen} />
+      <ArchivedBots bots={shownArchived} now={now} onOpen={onOpen} />
     </section>
   );
 }
@@ -419,7 +531,7 @@ function ArchivedBots({ bots, now, onOpen }: { bots: Task[]; now: number; onOpen
           <span className={`chev${open ? " down" : ""}`}>
             <I.chevron />
           </span>
-          {tr("Archived")} <span>{bots.length}</span>
+          {tr("Ended Bots")} <span>{bots.length}</span>
         </button>
       </h2>
       {open && (
@@ -446,9 +558,21 @@ function ArchivedBots({ bots, now, onOpen }: { bots: Task[]; now: number; onOpen
 /** The Bots of one company on All Bots: the ones without a team in one list, then a block per team (subteams inside,
  *  indented), each with its heading: name, Bots, what needs you or is stuck, spend this month. A click on the heading
  *  folds the team (remembered on this device). */
-function Org({ group, bots, card, lead }: { group: string; bots: BotStats[]; card: (b: BotStats) => ReactNode; lead?: ReactNode }) {
+function Org({ group, bots, card, lead, folderActions }: { group: string; bots: BotStats[]; card: (b: BotStats) => ReactNode; lead?: ReactNode; folderActions?: BotFolderActions }) {
   const tr = useT();
   const { loose, teams } = unitTree(bots);
+  // A new subfolder shows before a Bot is in it (kept on this device, like the sidebar's).
+  for (const f of folderActions?.folders ?? []) {
+    if (!f.startsWith(`${group} / `)) continue;
+    let kids = teams;
+    let path = "";
+    for (const part of unitParts(f.slice(group.length + 3))) {
+      path = path ? `${path} / ${part}` : part;
+      let kid = kids.find((k) => k.path.toLowerCase() === path.toLowerCase());
+      if (!kid) kids.push((kid = { name: part, path, bots: [], kids: [] }));
+      kids = kid.kids;
+    }
+  }
   const key = (path: string) => `bots:fold:${group}:${path.toLowerCase()}`;
   const [folded, setFolded] = useState<Record<string, boolean>>(() => {
     const out: Record<string, boolean> = {};
@@ -482,10 +606,13 @@ function Org({ group, bots, card, lead }: { group: string; bots: BotStats[]; car
     const shut = !!folded[key(n.path)];
     return (
       <div key={n.path} className={`bots-unit${depth ? " sub" : ""}`}>
+        {(() => {
+          const head = (
         <button type="button" className="bots-unit-head" onClick={() => fold(n.path)} aria-expanded={!shut} title={n.path.split(" / ").join(" › ")}>
           <span className={`chev${shut ? "" : " down"}`}>
             <I.chevron />
           </span>
+          <span className="bots-folder-icon"><I.folder /></span>
           <b>{n.name}</b>
           <span className="bots-unit-n">
             {tr(all.length === 1 ? "{n} Bot" : "{n} Bots", { n: all.length })}
@@ -495,6 +622,24 @@ function Org({ group, bots, card, lead }: { group: string; bots: BotStats[]; car
           {needs > 0 && <Badge tone="now" className="bot-pill">{tr(needs === 1 ? "{n} needs you" : "{n} need you", { n: needs })}</Badge>}
           <span className="bots-unit-money">{budget > 0 ? `${money(spent)} / ${money(budget)}` : spent > 0 ? tr("{money} this month", { money: money(spent) }) : ""}</span>
         </button>
+          );
+          const full = `${group} / ${n.path}`;
+          return folderActions ? (
+            <FolderHead
+              path={full}
+              className="bots-unit-headrow"
+              canAdd={depth + 1 < MAX_FOLDER_DEPTH}
+              onAddStart={() => shut && fold(n.path)}
+              onAdd={(name) => folderActions.add(full, name)}
+              onRename={(name) => folderActions.rename(full, name)}
+              onDelete={() => folderActions.remove(full)}
+            >
+              {head}
+            </FolderHead>
+          ) : (
+            head
+          );
+        })()}
         {!shut && (
           <>
             {n.bots.length > 0 && <div className="bots-list">{n.bots.map(card)}</div>}
@@ -535,7 +680,7 @@ export function BotTiles({ b, now, onSettings }: { b: BotStats; now: number; onS
         {tile(tr("Inbox manager"), <span className={b.stuck ? "bad" : ""}>{!ib.on ? tr("Off") : b.working ? tr("Working now") : tr("On")}</span>, ib.waiting ? tr("{n} conversations wait for its next round", { n: ib.waiting }) : tr("nothing waits; it looks again after every sync"))}
         {tile(tr("Looked at · 7 days"), `${ib.looked}`, tr("{n} archived by your rules", { n: ib.archived }) + (ib.lastAt ? ` · ${tr("last {when}", { when: agoText(ib.lastAt, now) })}` : ""))}
         {tile(tr("Drafts ready"), `${ib.drafts}`, tr("{n} need you", { n: ib.needs }))}
-        {tile(tr("Claude use · this week"), money(b.aiCost), tr("information only"))}
+        {tile(tr("AI use · this week"), money(b.aiCost), tr("information only"))}
         <IconButton size="sm" className="bot-tiles-gear" onClick={onSettings} label={tr("Inbox › Channels and style")} tip={tr("Inbox › Channels and style")}>
           <I.gear />
         </IconButton>
@@ -556,7 +701,7 @@ export function BotTiles({ b, now, onSettings }: { b: BotStats; now: number; onS
         )}
         {tile(tr("Messages · this week"), `${wa.fromYou + wa.fromAssistant}`, `${tr("{you} from you · {it} from it", { you: wa.fromYou, it: wa.fromAssistant })}${wa.lastAt ? ` · ${tr("last {when}", { when: agoText(wa.lastAt, now) })}` : ""}`)}
         {tile(tr("Routines"), `${wa.routines.length}`, next ? tr("next: {what} {when}", { what: next.what.slice(0, 40), when: whenAt(next.nextRunAt!, now) }) : tr("none scheduled"))}
-        {tile(tr("Claude use · this week"), money(b.aiCost), tr("information only"))}
+        {tile(tr("AI use · this week"), money(b.aiCost), tr("information only"))}
         <IconButton size="sm" className="bot-tiles-gear" onClick={onSettings} label={tr("Messenger settings")} tip={via.includes("WhatsApp") || !via.length ? tr("WhatsApp settings · ⇧H") : tr("{name} settings", { name: via[0] })}>
           <I.gear />
         </IconButton>
@@ -573,7 +718,7 @@ export function BotTiles({ b, now, onSettings }: { b: BotStats; now: number; onS
           {money(b.spent)} <small>{b.budget > 0 ? tr("/ {money} a month", { money: money(b.budget) }) : tr("· no budget: every payment is a card")}</small>
         </>,
         <>
-          {b.budgetState === "over" ? tr("used up: payments are cards first") : b.budgetState === "near" ? tr("80 % used") : tr("domains, mailboxes, tools")} · {tr("Claude use {money} this week", { money: money(b.aiCost) })}
+          {b.budgetState === "over" ? tr("used up: payments are cards first") : b.budgetState === "near" ? tr("80 % used") : tr("domains, mailboxes, tools")} · {tr("AI use {money} this week", { money: money(b.aiCost) })}
         </>,
         <Bar b={b} big />,
       )}
@@ -615,13 +760,7 @@ function Owner({ was, owner, setOwner, team }: { was: string; owner: string; set
   return (
     <div className="bot-team">
       <span className="bot-team-label">{tr("Owner")}</span>
-      <div className="bot-chips" role="radiogroup" aria-label={tr("Owner")}>
-        {people.map((p) => (
-          <Chip key={p.id} radio on={owner === p.id} onClick={() => setOwner(p.id)}>
-            {p.name}
-          </Chip>
-        ))}
-      </div>
+      <Select value={owner} ariaLabel={tr("Owner")} withIcon onChange={setOwner} options={people.map((p) => ({ value: p.id, label: p.name, icon: <Avatar person={p.id} size={18} /> }))} />
       <span className="bot-hint">
         {owner !== was
           ? tr("Save offers it to {name}. Once {name} takes it over, it runs as {name} with their accounts and logins, its cards, approvals and to-dos go to them, and you leave it. Files in your home stay there.", { name: personName(owner) })
@@ -859,7 +998,7 @@ export function BotSettings({ task, companies, units, onClose, flash }: { task: 
             <Label htmlFor="bot-job">{tr("Job")}</Label>
             <Textarea id="bot-job" rows={4} value={job} onChange={(e) => setJob(e.target.value)} />
           </div>
-          <div className="bot-field narrow" title={tr("Real company spend a month (domains, mailboxes, tools). Not its Claude use. Every payment still needs your OK on the phone.")}>
+          <div className="bot-field narrow" title={tr("Real company spend a month (domains, mailboxes, tools). Not its AI use. Every payment still needs your OK on the phone.")}>
             <Label htmlFor="bot-budget">{tr("Spend a month (0 = every payment is a card)")}</Label>
             <span className="bot-money">
               $<Input id="bot-budget" type="number" min={0} step={5} value={budget} onChange={(e) => setBudget(Math.max(0, Number(e.target.value) || 0))} />

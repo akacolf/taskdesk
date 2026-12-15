@@ -12,7 +12,7 @@ import { compactWindow, openTasks, parseTokens, rotationOn, runningAgents, scanT
 import { wantedAutoCompact } from '../lib/compact.mjs'
 import { claudeCommand, handoffBrief, shellQuote } from '../lib/status.mjs'
 import { toDeny } from '../lib/mcp.mjs'
-import { claudeMdFiles, memoryFile, missedCompactions } from '../lib/budget.mjs'
+import { claudeMdFiles, memoryFile, missedCompactions, recentTranscripts } from '../lib/budget.mjs'
 import { contextReminder, contextStep, suggestMessage } from '../hooks/status-reminder.mjs'
 import { insideGitTree, instructions, snapshot, snapshotDir } from '../hooks/pre-compact.mjs'
 
@@ -33,6 +33,10 @@ test('parseTokens and the auto-compact window, in Claude Code\'s order', () => {
   assert.equal(compactWindow({ model: 'claude-opus-5-5', env: {} }), 1000000, 'native 1M model')
   assert.equal(compactWindow({ model: 'claude-opus-4-6', env: {} }), 200000)
   assert.equal(compactWindow({ model: 'claude-opus-4-6[1m]', env: {} }), 1000000)
+  for (const model of ['claude-3-5-haiku-20241022', 'claude-3-haiku-20240307', 'claude-3-7-sonnet-20250219', 'claude-3-opus-20240229'])
+    assert.equal(compactWindow({ model, env: {} }), 200000, `${model}: its date is no version`)
+  for (const model of ['claude-opus-4-7', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'])
+    assert.equal(compactWindow({ model, env: {} }), 1000000, `${model}: still 1M`)
   const settings = { modelSettings: { 'claude-opus-5-5': { autoCompactWindow: 400000 } }, autoCompactWindow: 300000 }
   assert.equal(compactWindow({ model: 'claude-opus-5-5', settings, env: {} }), 400000, 'per-model window first')
   assert.equal(compactWindow({ model: 'claude-sonnet-5-5', settings, env: {} }), 300000, 'then the top-level key')
@@ -335,6 +339,18 @@ test('doctor budget: CLAUDE.md with imports, MEMORY.md, sessions that did not co
   assert.deepEqual(missedCompactions([bad], { pct: undefined, settings, env: {} }), [])
   assert.deepEqual(missedCompactions([bad], { pct: '55', settings, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '500000' } }).map(m => [m.pct, m.window]), [[66, 500000]], 'the variable wins here too')
   fs.rmSync(home, { recursive: true, force: true })
+})
+
+test('recentTranscripts skips dangling links and directories', t => {
+  const home = tmp()
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  const dir = path.join(home, '.claude', 'projects', '-w')
+  fs.mkdirSync(dir, { recursive: true })
+  const valid = path.join(dir, 'valid.jsonl')
+  fs.writeFileSync(valid, '{}\n')
+  fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, 'stale.jsonl'))
+  fs.mkdirSync(path.join(dir, 'directory.jsonl'))
+  assert.deepEqual(recentTranscripts(home), [valid])
 })
 
 test('doctor budget lines in a fresh home: no crash, hooks off, MCP counted, missed compaction flagged', () => {

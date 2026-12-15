@@ -155,3 +155,42 @@ test('a setup the app kept is watched again at start; only https goes out', asyn
   await assert.rejects(fetchVia(async () => ({ status: 200, body: '' }))('http://api.hetzner.cloud/v1/locations'), /https/);
   p.send({ type: 'stop' });
 });
+
+test('another hosting company, one command or a coding agent: one setup token watched, its texts for every way', async (tt) => {
+  const p = phone({ relay: { get: () => ({ status: 404, body: '' }) } });
+  tt.after(() => p.send({ type: 'stop' }));
+  p.send({ type: 'start', saved: {}, tz: 'UTC', channel: 'beta' });
+  p.send({ type: 'setupStart' });
+  await until('the texts', () => p.last('texts') && p.saved.setup, 5000);
+  const { texts } = p.last('texts');
+  const token = p.saved.setup.claim;
+  assert.equal(p.saved.setup.server, null);
+  // The same texts as the desktop wizard's (electron/main.cjs tourSetupModel), for this token.
+  assert.equal(texts.line, claim.oneLine(token, 'beta'));
+  assert.equal(texts.prompt, claim.anyPrompt(token, 'beta'));
+  assert.deepEqual(texts.providers.map((x) => x.id), claim.CREATE.map((x) => x.id));
+  const hostinger = texts.providers.find((x) => x.id === 'hostinger');
+  assert.equal(hostinger.userData, claim.pasteFor(token, 'hostinger', 'beta'));
+  assert.deepEqual(hostinger.steps, claim.createSteps('hostinger'));
+  assert.ok(texts.providers.find((x) => x.id === 'lightsail').prompt.includes('AWS Lightsail'));
+  await until('the relay asked', () => p.seen.some((r) => r.url.startsWith(claim.RELAY)), 5000);
+  // Asked again (Back and on): the same token, no second setup.
+  p.send({ type: 'setupStart' });
+  await until('the texts again', () => p.msgs.filter((m) => m.type === 'texts').length === 2, 5000);
+  assert.equal(p.saved.setup.claim, token);
+  // A fresh start with the kept setup (no server yet): watched again, its texts at once.
+  const q = phone({ relay: { get: () => ({ status: 404, body: '' }) } });
+  tt.after(() => q.send({ type: 'stop' }));
+  q.send({ type: 'start', saved: { setup: p.saved.setup, created: [] }, tz: 'UTC', channel: 'beta' });
+  assert.equal(q.last('texts').texts.line, claim.oneLine(token, 'beta'));
+});
+
+test('the phone engine speaks as a phone: Vultr’s key help asks for Any IPv4', (tt) => {
+  const p = phone({ relay: { get: () => ({ status: 404, body: '' }) } });
+  tt.after(() => p.send({ type: 'stop' }));
+  p.send({ type: 'start', saved: {}, tz: 'UTC', raw: { provider: 'vultr' } });
+  const m = p.last('model').model;
+  assert.equal(m.step, 'token');
+  assert.match(m.tokenHelp, /Any IPv4/);
+  assert.doesNotMatch(m.tokenHelp, /computer/);
+});

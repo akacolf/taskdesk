@@ -22,6 +22,8 @@ object Demo {
     const val HOST = "demo.taskdesk.invalid"
     private const val S = "/home/alice/Source/"
     private const val WORK_MS = 6_000L
+    /** How long the demo agent takes to answer a question on a card (tests set 0). */
+    internal var answerMs = 2_500L
     /** The demo's task files (`/preview/…`) load from the app itself under this address; nothing goes out. */
     const val PREVIEW_BASE = "https://demo.taskdesk.invalid"
 
@@ -58,6 +60,8 @@ object Demo {
         /** The people of the demo's Bots (GET /api/people): the Bot sheet shows its People and Owner rows with them. */
         val people = listOf(mapOf("id" to "demo", "name" to "Alice"), mapOf("id" to "td-bob", "name" to "Bob"), mapOf("id" to "td-carol", "name" to "Carol"))
         val workUntil = mutableMapOf<String, Long>()
+        /** Questions on cards the demo agent answers soon (question id → when), as server/cardqa.ts's card_answer. */
+        val answerAt = mutableMapOf<String, Long>()
         /** The demo person's projects (GET /api/projects): the list groups its chats under them. */
         val projects = listOf<Obj>(
             mutableMapOf("id" to "p-launch", "name" to "Launch", "cwd" to S + "web-app", "icon" to "star", "color" to "green",
@@ -188,7 +192,7 @@ object Demo {
                 mutableMapOf("url" to "/preview/demo/checkout.html", "label" to "Pricing page", "at" to now - 4 * 60_000),
                 mutableMapOf("url" to "http://localhost:5173/pricing", "label" to "Pricing dev server", "at" to now - 50 * 60_000),
             )
-            // The Issues tab: a small product's tracker, with agents on some issues (their tasks above).
+            // The To-dos tab: a small product's tracker (to-dos are things people do: none is an agent's).
             val today = java.time.LocalDate.now()
             var order = 0
             fun issue(key: String, text: String, status: String, priority: Int, assignee: String?, labels: List<String>, ago: Long, vararg extra: Pair<String, Any?>) =
@@ -202,13 +206,13 @@ object Demo {
             issue("CO-12", "Meet the tax advisor", "progress", 3, "me", emptyList(), 20 * 3_600_000L)
             issue("CO-13", "Post the signed contract to Acme", "todo", 3, "me", listOf("post"), 30 * 3_600_000L)
             issue("CO-14", "Collect the registered letter at the post office", "todo", 4, "me", listOf("post"), 2 * 86_400_000L)
-            issue("API-10", "Upgrade to Postgres 17", "review", 2, "agent", listOf("infra"), 2 * 3_600_000L, "agentTask" to "t1")
-            issue("API-12", "Fix the flaky login test", "progress", 2, "agent", listOf("bug"), 40 * 60_000L, "agentTask" to "t4")
-            issue("API-9", "Rate limit the public API", "progress", 3, "agent", emptyList(), 50 * 60_000L, "agentTask" to "t5")
+            issue("API-10", "Upgrade to Postgres 17", "review", 2, "me", listOf("infra"), 2 * 3_600_000L)
+            issue("API-12", "Fix the flaky login test", "progress", 2, "me", listOf("bug"), 40 * 60_000L, "due" to today.plusDays(5).toString())
+            issue("API-9", "Rate limit the public API", "todo", 3, "me", emptyList(), 50 * 60_000L)
             issue("API-11", "Dark mode for the settings page", "backlog", 3, null, listOf("ui"), 3 * 86_400_000L)
             issue("API-8", "Retry webhooks with backoff", "backlog", 0, null, emptyList(), 5 * 86_400_000L)
             issue("API-7", "Export invoices as CSV", "backlog", 4, null, emptyList(), 6 * 86_400_000L)
-            issue("CO-8", "Register the company for VAT", "done", 2, "agent", emptyList(), 86_400_000L, "agentTask" to "t2", "doneAt" to now - 3_600_000L)
+            issue("CO-8", "Register the company for VAT", "done", 2, "me", emptyList(), 86_400_000L, "doneAt" to now - 3_600_000L)
             issue("API-6", "Rotate the staging keys", "done", 3, "me", listOf("infra"), 3 * 86_400_000L, "doneAt" to now - 2 * 86_400_000L)
             issue("CO-4", "Sign the bank's account forms", "done", 0, "me", listOf("in person"), 40 * 86_400_000L, "doneAt" to now - 30 * 86_400_000L)
             issue("API-5", "Drop the v1 endpoints", "canceled", 4, null, emptyList(), 30 * 86_400_000L, "doneAt" to now - 20 * 86_400_000L)
@@ -259,10 +263,25 @@ object Demo {
     fun reset() { synchronized(this) { state = State(System.currentTimeMillis()) } }
 
     /** One call of the phone listener, answered here: the JSON text the server would send. */
+    /** Settings › Sessions: the person's own switches (the demo keeps them with the person). */
+    private fun personal(s: State): Map<String, Any?> = mapOf(
+        "smartOrder" to (s.me["smartOrder"] ?: false), "bots" to (s.me["bots"] ?: true), "onlyMine" to (s.me["onlyMine"] ?: false),
+        "sameTask" to (s.me["sameTask"] ?: false), "quietFyi" to (s.me["quietFyi"] ?: true), "fullContext" to (s.me["fullContext"] ?: false),
+        "defaultFolder" to s.me["defaultFolder"],
+        // Optional features (PersonalPrefs.developer): the demo shows the Developer parts (folders, places, the model).
+        "features" to (s.me["features"] ?: emptyMap<String, Boolean>()), "gitSeen" to true,
+    )
+
+    /** Settings › Voice: languages, dictionary and snippets of the demo person. */
+    private fun speechPrefs(s: State): Map<String, Any?> = mapOf(
+        "languages" to (s.me["speech.languages"] ?: emptyList<String>()), "words" to (s.me["speech.words"] ?: emptyList<Any>()), "snippets" to (s.me["speech.snippets"] ?: emptyList<Any>()),
+    )
+
     fun handle(path: String, method: String, body: String?): String = synchronized(this) {
         val s = state ?: State(System.currentTimeMillis()).also { state = it }
         val now = System.currentTimeMillis()
         finishWork(s, now)
+        answerQuestions(s, now)
         val url = path.substringBefore('?')
         val p = url.split('/').filter { it.isNotEmpty() }
         if (method == "GET") {
@@ -287,7 +306,7 @@ object Demo {
                     mapOf("id" to "b2", "title" to t["title"], "bot" to s.ledger, "spent" to 3.0, "budget" to s.ledger["budget"], "budgetState" to "ok", "shipped" to 14,
                         "lastWake" to now - 6 * 60_000, "nextWake" to now + 5 * 3_600_000, "needsYou" to (t["ownerOffer"] != null))
                 }))
-                // The server browser: a profile, so the Browser tab shows; the live view itself is DemoLive.
+                // The server browser: a profile, so the Chats screen's globe shows; the live view itself is DemoLive.
                 url == "/api/browser" -> encode(mapOf("enabled" to true, "profiles" to listOf(mapOf("name" to "demo", "state" to "running"))))
                 url == "/api/bug-reports" -> encode(mapOf("sending" to false, "offers" to s.bugOffers, "reports" to s.reports, "repo" to "taskdeskdev/taskdesk", "github" to null))
                 url == "/api/accounts" -> encode(listOf(
@@ -301,11 +320,13 @@ object Demo {
                 url == "/api/connectors/prompt" -> encode(mapOf("prompt" to "Connect " + (CATALOG_TITLES[path.substringAfter("id=", "").substringBefore('&')] ?: "it") + " as a connector for all my agents."))
                 url == "/api/logins/summary" -> encode(mapOf("broken" to if (s.stripeKeyOk) 0 else 1))
                 url == "/api/providers" -> encode(mapOf("providers" to listOf(mapOf("id" to "claude", "kind" to "claude", "name" to "Claude", "ready" to true, "status" to "ok"))))
+                url == "/api/settings/personal" -> encode(personal(s))
+                url == "/api/speech/prefs" -> encode(mapOf("prefs" to speechPrefs(s), "appLanguage" to (s.me["language"] ?: "en")))
                 url == "/api/settings/favorites" -> encode(mapOf("favorites" to (s.me["favorites"] ?: emptyList<Any>())))
                 url == "/api/usage" -> usage(now)
                 url == "/api/folders" -> encode(listOf("api", "web-app", "admin", "infra", "docs").mapIndexed { i, d -> mapOf("path" to S + d, "recent" to (i < 2)) })
-                url == "/api/places" -> encode(listOf(mapOf("id" to "auto", "name" to "Auto", "default" to true), mapOf("id" to "mac", "name" to "This server", "default" to false, "tasks" to 3, "status" to mapOf("ok" to true, "memAvailableMb" to 41000, "memTotalMb" to 64000)), mapOf("id" to "laptop", "name" to "Your computer", "default" to false, "tasks" to 0, "status" to mapOf("ok" to true, "memAvailableMb" to 9000, "memTotalMb" to 16000))))
-                url == "/api/mesh" -> encode(mapOf("on" to true, "devices" to listOf(mapOf("id" to "1", "name" to "work-laptop", "ip" to "100.64.0.2", "online" to true), mapOf("id" to "2", "name" to "phone", "ip" to "100.64.0.3", "online" to false, "lastSeen" to "2026-12-01T09:00:00Z"))))
+                url == "/api/places" -> encode(listOf(mapOf("id" to "auto", "name" to "Auto", "default" to true), mapOf("id" to "mac", "name" to "This server", "default" to false, "tasks" to 3, "status" to mapOf("ok" to true, "memAvailableMb" to 41000, "memTotalMb" to 64000)), mapOf("id" to "laptop", "name" to "Your computer", "mac" to true, "default" to false, "tasks" to 1, "status" to mapOf("ok" to true, "memAvailableMb" to 9000, "memTotalMb" to 16000)), mapOf("id" to "build", "name" to "Build server", "ssh" to "ci@build.example.com", "default" to false, "tasks" to 0, "status" to mapOf("ok" to true, "memAvailableMb" to 30000, "memTotalMb" to 32000)), mapOf("id" to "old", "name" to "Old box", "ssh" to "me@old.example.com", "default" to false, "tasks" to 0, "status" to mapOf("ok" to false, "error" to "Not reachable"))))
+                url == "/api/mesh" -> encode(mapOf("on" to true, "devices" to listOf(mapOf("id" to "1", "name" to "work-laptop", "ip" to "100.64.0.2", "online" to true), mapOf("id" to "2", "name" to "phone", "kind" to "phone", "ip" to "100.64.0.3", "online" to false, "lastSeen" to "2026-12-01T09:00:00Z"))))
                 p.size == 4 && p[1] == "tasks" && p[3] == "events" -> { if (p[2] == "t12") askToPay(s, now); encode(s.events[p[2]] ?: emptyList<Any>()) }
                 url == "/api/vault" -> encode(mapOf("logins" to mapOf("person" to "demo", "grants" to s.grants)))
                 else -> throw dev.taskdesk.mobile.api.ApiException(404, tr("Not in the demo"))
@@ -326,6 +347,8 @@ object Demo {
             }
             url == "/api/settings/working-chip" -> { s.me["workingChip"] = b["on"] == true; return encode(mapOf("on" to s.me["workingChip"])) }
             url == "/api/settings/voice" -> return encode(mapOf("on" to false))
+            url == "/api/settings/personal" -> { b.forEach { (k, v) -> s.me[k] = v }; return encode(personal(s)) }
+            url == "/api/speech/prefs" -> { b.forEach { (k, v) -> s.me["speech." + k] = v }; return encode(mapOf("prefs" to speechPrefs(s))) }
             url == "/api/settings/favorites" -> { s.me["favorites"] = b["favorites"] ?: emptyList<Any>(); return encode(mapOf("favorites" to s.me["favorites"])) }
             url == "/api/settings/name" -> { s.me["name"] = (b["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: s.me["name"]; return encode(mapOf("name" to s.me["name"])) }
             url == "/api/settings/names-in-app-language" -> { s.me["namesInAppLanguage"] = b["on"] == true; return encode(mapOf("on" to s.me["namesInAppLanguage"])) }
@@ -340,7 +363,12 @@ object Demo {
             }
             // Bug reports: nothing leaves the demo; a sent one shows in the list as kept.
             url == "/api/settings/bug-offers" -> { s.bugOffers = b["on"] == true; return encode(mapOf("on" to s.bugOffers)) }
-            url == "/api/bug-reports/preview" -> return encode(mapOf("report" to (b - "screenshot" + mapOf("schema" to "taskdesk.bug-report/1")), "sending" to false))
+            url == "/api/bug-reports/preview" -> {
+                val text = b["text"] as? String ?: ""
+                val title = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: "Bug" // i18n-ignore: demo data
+                val issueUrl = "https://github.com/taskdeskdev/taskdesk/issues/new?title=" + java.net.URLEncoder.encode(title, "UTF-8").replace("+", "%20")
+                return encode(mapOf("report" to (b - "screenshot" + mapOf("schema" to "taskdesk.bug-report/1")), "sending" to false, "issue" to mapOf("title" to title, "body" to text, "url" to issueUrl)))
+            }
             // Take it to GitHub: a new task as on a real Taskdesk (the demo's agent posts nothing).
             url == "/api/bug-reports/github" -> {
                 val text = (b["text"] as? String).orEmpty()
@@ -391,9 +419,7 @@ object Demo {
                 return encode(i)
             }
             url == "/api/tasks" -> {
-                // "Start with an agent" on an issue (`todo: {id}`): the agent's task does it.
-                @Suppress("UNCHECKED_CAST") val issue = ((b["todo"] as? Map<String, Any?>)?.get("id"))?.let { id -> s.issues.firstOrNull { it["id"] == id } }
-                val prompt = (b["prompt"] as? String).orEmpty().ifBlank { (issue?.get("text") as? String) ?: "New task" } // i18n-ignore: demo data, English like the demo's other tasks
+                val prompt = (b["prompt"] as? String).orEmpty().ifBlank { "New task" } // i18n-ignore: demo data, English like the demo's other tasks
                 // The app picks the id (it opens the task at once); the same id again is the same task.
                 (b["id"] as? String)?.let { want -> s.tasks.firstOrNull { it["id"] == want }?.let { return encode(it) } }
                 val cwd = (b["cwd"] as? String)?.takeIf { it.isNotBlank() && it != "auto" } ?: s.projects.firstOrNull { it["id"] == b["projectId"] }?.get("cwd") as? String ?: (S + "api")
@@ -403,7 +429,6 @@ object Demo {
                 (b["projectId"] as? String)?.takeIf { want -> s.projects.any { it["id"] == want } }?.let { s.taskProjects[t["id"] as String] = it }
                 s.events[t["id"] as String] = mutableListOf(mutableMapOf("id" to "u${s.n}", "at" to now, "kind" to "user", "text" to prompt, "by" to "person", "mode" to "continue"))
                 s.workUntil[t["id"] as String] = now + WORK_MS
-                issue?.putAll(mapOf("assignee" to "agent", "status" to "progress", "agentTask" to t["id"], "updatedAt" to now))
                 return encode(t)
             }
         }
@@ -487,10 +512,20 @@ object Demo {
                     else -> work()
                 }
             }
-            "explain" -> {
-                val i = (b["index"] as? Number)?.toInt() ?: 0
-                list.add(mutableMapOf("id" to "x${++s.n}", "at" to now, "kind" to "assistant",
-                    "text" to "Option ${i + 1}, in more detail: on your own Taskdesk the agent explains its option here, and the card stays open until you pick one."))
+            // "?" on an option, a next step or a stack card (server/cardqaflow.ts askOnCard): the question goes onto the
+            // card, nothing is picked, and the demo agent answers into the card a moment later (answerQuestions).
+            "explain", "stack-ask" -> {
+                val stack = p[3] == "stack-ask"
+                val ev = list.firstOrNull { it["id"] == (if (stack) b["stack"] else b["cardId"]) } ?: return OK
+                @Suppress("UNCHECKED_CAST") val holder: Obj = if (stack) ((ev["cards"] as? List<Obj>)?.firstOrNull { it["id"] == b["card"] } ?: return OK) else ev
+                val i = (b["index"] as? Number)?.toInt()
+                @Suppress("UNCHECKED_CAST") val items = (if (ev["kind"] == "done") ev["nextSteps"] else holder["options"]) as? List<Obj>
+                val label = i?.let { items?.getOrNull(it)?.get("label") as? String }
+                val q = (b["text"] as? String)?.trim().orEmpty().ifEmpty { if (label != null) "Explain \"$label\" before I decide." else "Explain this card before I decide." }
+                val qid = "q-${++s.n}"
+                @Suppress("UNCHECKED_CAST") val qa = (holder["qa"] as? List<Obj>).orEmpty()
+                holder["qa"] = qa + mutableMapOf<String, Any?>("id" to qid, "q" to q, "option" to i, "by" to "demo", "at" to now.toDouble())
+                s.answerAt[qid] = now + answerMs
             }
             "archive" -> t.putAll(mapOf("status" to "archived", "pending" to null, "busy" to false, "archivedAt" to now))
             "unarchive" -> t.putAll(mapOf("status" to "input", "pending" to "done", "archivedAt" to null))
@@ -522,12 +557,31 @@ object Demo {
     /** The task "Take it to GitHub" starts; its id. */
     private fun githubTask(s: State, now: Long, text: String): String {
         val id = "t${++s.n}"
-        val prompt = "Take this bug report to GitHub: open an issue and, when you can, a pull request with the fix." + if (text.isBlank()) "" else "\n\n$text"
+        val prompt = "Prepare a public GitHub issue with steps to reproduce the bug." + if (text.isBlank()) "" else "\n\n$text"
         s.tasks.add(0, mutableMapOf("id" to id, "title" to "Bug report on GitHub", "cwd" to S + "taskdesk", "status" to "working", "busy" to true,
             "pending" to null, "updatedAt" to now, "now" to mutableMapOf("text" to "Searching for the same issue")))
         s.events[id] = mutableListOf(mutableMapOf("id" to "u${++s.n}", "at" to now, "kind" to "user", "text" to prompt, "by" to "person", "mode" to "continue"))
         s.workUntil[id] = now + WORK_MS
         return id
+    }
+
+    /** Questions on cards whose time came get the demo agent's answer inside the card. */
+    private fun answerQuestions(s: State, now: Long) {
+        if (s.answerAt.values.none { it <= now }) return
+        @Suppress("UNCHECKED_CAST")
+        fun holders(e: Obj): List<Obj> = listOf(e) + ((e["cards"] as? List<Obj>).orEmpty())
+        for ((tid, list) in s.events) for (e in list) for (h in holders(e)) {
+            @Suppress("UNCHECKED_CAST") val qa = h["qa"] as? List<Obj> ?: continue
+            if (qa.none { (s.answerAt[it["id"]] ?: Long.MAX_VALUE) <= now }) continue
+            h["qa"] = qa.map { q ->
+                val due = s.answerAt[q["id"]]
+                if (due == null || due > now) q else {
+                    s.answerAt.remove(q["id"])
+                    q.toMutableMap().apply { put("a", "In the demo nothing runs, so this is a sample answer. On your own Taskdesk the agent answers your question right here in the card, with a screenshot when that shows it better, and the card stays open until you decide."); put("aAt", now.toDouble()) }
+                }
+            }
+            s.tasks.firstOrNull { it["id"] == tid }?.set("updatedAt", now)
+        }
     }
 
     /** A task whose demo work is over comes back with a done card, as an agent would. */
@@ -541,43 +595,51 @@ object Demo {
                 "id" to "r${++s.n}", "at" to now, "kind" to "done",
                 "summary" to "**Done.** This is the demo, so nothing ran. On your own Taskdesk an agent does the work on your computer or server and reports back here.",
                 "links" to listOf<Any>(), "todos" to mutableListOf<Obj>(),
-                "nextSteps" to listOf(mutableMapOf("label" to "Open a pull request", "kind" to "here"), mutableMapOf("label" to "Check it again tomorrow", "kind" to "remind", "at" to "tomorrow 9:00")),
+                "nextSteps" to if (t["title"] == "Bug report on GitHub") emptyList<Obj>() else listOf(mutableMapOf("label" to "Open a pull request", "kind" to "here"), mutableMapOf("label" to "Check it again tomorrow", "kind" to "remind", "at" to "tomorrow 9:00")),
             ))
             t.putAll(mapOf("busy" to false, "status" to "input", "pending" to "done", "now" to null, "preview" to "Done.", "updatedAt" to now))
         }
     }
 
-    /** Settings › Usage and costs in the demo: a week of sample numbers (one person, one Claude account on Max). */
+    /** Settings › AI cost in the demo: a week of sample numbers (three people, a Claude account on Max, a little
+     *  OpenRouter pay per use and a local model). */
     private fun usage(now: Long): String {
-        val days = (6 downTo 0).map { i -> java.time.LocalDate.now().minusDays(i.toLong()).toString() }
-        val costs = listOf(31.0, 44.5, 27.2, 52.8, 38.1, 61.4, 22.9)
-        fun share(id: String, label: String, cost: Double, calls: Int) = mapOf("id" to id, "label" to label, "cost" to cost, "share" to cost / 278.0, "calls" to calls)
+        val days = (7 downTo 0).map { i -> java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusDays(i.toLong()).toString() }
+        val perUse = listOf(0.2, 0.6, 0.0, 0.9, 0.4, 0.8, 0.3, 0.2)
+        // The work per day at API prices: it moves with what was done (the plan's fee would be flat).
+        val claude = listOf(31.0, 44.5, 27.2, 52.8, 38.1, 61.4, 22.9, 18.1)
+        fun share(id: String, label: String, cost: Double) = mapOf("id" to id, "label" to label, "cost" to cost, "share" to cost / 299.4)
+        // Who worked when: each day's work split over the three people, their tokens about 45K per dollar at API prices.
+        val split = mapOf("alex" to listOf(0.6, 0.5, 0.0, 0.55, 0.6, 0.5, 0.7, 0.5), "sam" to listOf(0.4, 0.3, 0.6, 0.3, 0.25, 0.35, 0.0, 0.5), "robin" to listOf(0.0, 0.2, 0.4, 0.15, 0.15, 0.15, 0.3, 0.0))
+        fun work(id: String, i: Int) = (claude[i] + perUse[i]) * (split[id]?.get(i) ?: 0.0)
+        fun person(id: String, label: String, cost: Double) = share(id, label, cost) + ("tokens" to days.indices.sumOf { work(id, it) * 45_000 })
         return encode(mapOf(
-            "from" to now - 7 * 86_400_000L, "to" to now, "days" to 7, "scope" to "mine",
-            "total" to mapOf("cost" to 278.0, "paid" to 46.6, "perUse" to 0.0, "subscriptions" to 46.6, "calls" to 3120, "tokens" to 0),
+            "from" to now - 7 * 86_400_000L, "to" to now, "days" to 7, "scope" to "all",
+            "total" to mapOf("cost" to 278.0, "paid" to 50.0, "perUse" to 3.4, "subscriptions" to 46.6, "calls" to 3120, "tokens" to 0),
             "fees" to listOf(mapOf("id" to "a1", "vendor" to "claude", "label" to "Claude subscription", "plan" to "max_20x", "planName" to "Max 20x", "source" to "api", "monthly" to 200.0, "inPeriod" to 46.6)),
             "feesEditable" to true,
             "plans" to mapOf("claude" to mapOf("list" to listOf<Any>(), "fetched" to now, "error" to null, "source" to "claude.com/pricing")),
-            "paid" to listOf<Any>(), "prices" to mapOf("fetched" to now - 3 * 3_600_000L, "source" to "openrouter"),
-            "people" to listOf<Any>(),
-            "kinds" to listOf(share("task", "Task turns", 201.0, 2200), share("workflow", "Workflow runs", 52.0, 640), share("subagent", "Subagents", 25.0, 280)),
-            "categories" to listOf(share("coding", "Coding", 190.0, 2000), share("ops", "Ops, DevOps", 58.0, 700), share("research", "Research, planning", 30.0, 420)),
-            "models" to listOf<Any>(),
-            "daily" to days.mapIndexed { i, d -> mapOf("day" to d, "cost" to costs[i], "paid" to 6.66, "byPerson" to mapOf("demo" to costs[i])) },
-            "top" to listOf(
-                mapOf("id" to "demo:1", "title" to "Fix the login redirect", "category" to "coding", "cost" to 48.2, "calls" to 410, "avgContext" to 180_000, "cacheHit" to 0.93, "why" to "Opus, long context"),
-                mapOf("id" to "demo:2", "title" to "Nightly dependency check", "category" to "ops", "cost" to 19.7, "calls" to 220, "avgContext" to 60_000, "cacheHit" to 0.88, "why" to "Runs every hour"),
+            "providers" to listOf(
+                mapOf("kind" to "claude", "label" to "Claude", "paidAs" to "subscription", "cost" to 46.6, "perUse" to 0.0, "subscriptions" to 46.6, "share" to 0.932, "calls" to 2900, "value" to 270.0),
+                mapOf("kind" to "openrouter", "label" to "OpenRouter", "paidAs" to "perUse", "cost" to 3.4, "perUse" to 3.4, "subscriptions" to 0.0, "share" to 0.068, "calls" to 180, "value" to 3.4),
+                mapOf("kind" to "ollama", "label" to "Ollama", "paidAs" to "local", "cost" to 0.0, "perUse" to 0.0, "subscriptions" to 0.0, "share" to 0.0, "calls" to 40, "value" to 0.0),
             ),
-            "stats" to mapOf("cacheHit" to 0.91, "over400k" to 0.12, "over400kCalls" to 0.04, "opusShare" to 0.72, "avgContext" to 140_000,
-                "contexts" to listOf(mapOf("label" to "<50k", "calls" to 900, "cost" to 30.0, "perCall" to 0.03), mapOf("label" to "100–200k", "calls" to 1600, "cost" to 160.0, "perCall" to 0.1), mapOf("label" to "400–700k", "calls" to 120, "cost" to 34.0, "perCall" to 0.28)),
-                "parts" to mapOf("input" to 12.0, "output" to 41.0, "cacheRead" to 160.0, "cacheWrite" to 65.0), "night" to 0.14),
-            "change" to null, "unsorted" to 0, "classifying" to false,
+            "perDay" to days.mapIndexed { i, d ->
+                val ids = split.keys.filter { work(it, i) > 0 }
+                mapOf("day" to d, "cost" to claude[i] + perUse[i], "byProvider" to mapOf("claude" to claude[i], "openrouter" to perUse[i]),
+                    "byPerson" to ids.associateWith { work(it, i) }, "tokensByPerson" to ids.associateWith { work(it, i) * 45_000 })
+            },
+            "perPerson" to listOf(person("alex", "Alex", 160.0), person("sam", "Sam", 95.4), person("robin", "Robin", 44.0)),
+            "perTask" to listOf(share("demo:1", "Fix the login redirect", 120.0), share("demo:2", "Nightly dependency check", 70.0), share("demo:3", "Weekly report for Alex", 50.0),
+                share("demo:4", "Release notes 0.4", 30.0), share("demo:5", "Translate the onboarding", 20.0), share("demo:6", "Research vector stores", 9.4)),
+            "work" to 299.4,
+            "otherAgents" to listOf<Any>(),
         ))
     }
 
     private const val OK = "{\"ok\":true}"
 
-    /** Settings › Access › Connectors in the demo: one connector of each kind, the Stripe key broken until replaced. */
+    /** Settings › Connectors in the demo: one connector of each kind, the Stripe key broken until replaced. */
     private val CATALOG_TITLES = mapOf("google" to "Google Workspace", "ms365" to "Microsoft 365", "slack" to "Slack", "notion" to "Notion", "github" to "GitHub", "linear" to "Linear", "hubspot" to "HubSpot")
     private fun logins(s: State, now: Long): String {
         fun iso(ago: Long) = java.time.Instant.ofEpochMilli(now - ago).toString()

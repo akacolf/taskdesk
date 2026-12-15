@@ -2,13 +2,16 @@
 // one code covered, signed by that pairing's iPhone key, with the copies the phone sealed itself), the pairing code, sealing to both keys, first approval wins, deny wins over a later
 // approval, the Mac's end (its dialog queue, a newer revision, dismiss) and the login_list site filter. Fake keys,
 // fake 1Password, a fake helper: no real secret anywhere.
-import './testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createECDH, generateKeyPairSync, sign } from 'node:crypto';
+import { _setLang } from './macprompt.ts';
+
+// The Touch ID sheet's words follow the computer's language; these tests read the English ones.
+_setLang('en');
 
 process.env.TASKDESK_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loginsmac-'));
 process.env.TASKDESK_SECRETS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loginsmac-secrets-'));
@@ -212,7 +215,8 @@ test("the Mac's end: one dialog at a time, a newer revision replaces it, dismiss
   assert.ok(mac.loginsAskHere(req('login_bbbbbbbbbbbb'), (a) => answers.push(a)));
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(shown.length, 1, 'one dialog at a time');
-  assert.match(String(shown[0].input.info), /Bank \(Privat/);
+  assert.equal(String(shown[0].input.title), 'Taskdesk: sign you in to mybank.de?');
+  assert.match(String(shown[0].input.info), /^Bank\nStatement · 2 h · Privat/);
   assert.deepEqual(mac._state(), { queue: ['login_bbbbbbbbbbbb'], showing: 'login_aaaaaaaaaaaa' });
   // A newer revision of the shown request replaces its dialog.
   assert.ok(mac.loginsAskHere(req('login_aaaaaaaaaaaa', 2), (a) => answers.push(a)));
@@ -290,7 +294,12 @@ test('review fixes: a Mac deny wins over an iPhone approval still fetching; a re
   const ask2 = sl.macAskOf(ask('t4'))!;
   assert.deepEqual(ask2.vaultNames, { [SLUG]: VAULT });
   assert.equal(mac.readAsk({ ...ask2, vaultNames: {} }), null);
-  assert.match(mac.askText(mac.readAsk(ask2)!).info, /Opens: Privat \(auf Anfrage\)/);
+  assert.match(mac.askText(mac.readAsk(ask2)!).info, /Privat \(auf Anfrage\) · 1Password$/);
+  // A connector's key: no site to type into, so the sheet says what it is and never names the server browser.
+  const keyText = mac.askText(mac.readAsk({ ...ask2, kind: 'secret', sites: ['google-work (read and write)'], reason: 'batch_modify_gmail_message_labels (thread_ids: 4 items)', minutes: 30 })!);
+  assert.equal(keyText.title, 'Taskdesk: let an agent use google-work (read and write)?');
+  assert.match(keyText.info, / · 30 min · Privat \(auf Anfrage\) · 1Password$/);
+  assert.doesNotMatch(keyText.info, /server browser|\(\w[^)]*\([^)]*\)\)/);
   // A vault renamed after its setup keeps its slug: the dialog shows the new name with the slug it really opens.
   const renamed = mac.readAsk({ ...ask2, vaultNames: { [SLUG]: 'Work' } })!;
   assert.deepEqual(renamed.vaultNames, { [SLUG]: `Work (${SLUG})` });

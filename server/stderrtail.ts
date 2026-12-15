@@ -9,7 +9,7 @@
 /** At most this many characters of stderr go into the error (the SDK keeps 2048; an error card needs less). */
 export const STDERR_TAIL_CHARS = 1000;
 
-const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)/g;
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g;
 /** Keys and tokens a stderr line might echo: never into a task event. */
 const SECRETS = /\b(sk-ant-[\w-]+|sk-or-[\w-]+|sk-[\w-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[\w]{20,})|(\bBearer\s+)[\w.~+/=-]{8,}/g;
 

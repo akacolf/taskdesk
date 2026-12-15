@@ -1,5 +1,6 @@
 // The open cards (docs/cards.md §1): what in a task needs the person. They show at the end of the chat's stream, right
 // above the reply box. Which ones, given the task's events. Pure, tested in dock.test.ts.
+import { perList } from './evcache.ts';
 import type { ChatEvent, NextStep } from './api.ts';
 import { isPagedAnswer } from './multiask.ts';
 import { openStackOf, type StackEv } from './stack.ts';
@@ -45,13 +46,16 @@ export function openDoneOf(events: ChatEvent[]): DoneEv | null {
 }
 
 /** A person's message below an open card: it closes the card (server runner.ts `markAnswered`, any message, also a
- *  question with Q or a voice message whose transcript is not ready yet). The card goes off the screen at once, before
+ *  question the agent only answers or a voice message whose transcript is not ready yet). The card goes off the screen at once, before
  *  the service's copy says `answered`. Not an Explain, not Taskdesk's or an agent's messages, not a voice message in
  *  which nothing was said (the service gives it to nobody). */
 const closesCard = (e: ChatEvent): boolean => e.kind === 'user' && !e.hidden && !e.explain && e.by === 'person' && e.voice?.state !== 'empty';
 
 /** The open question cards a person's message below them answers: every one before the newest such message. */
-export function answeredBelow(events: ChatEvent[]): Set<string> {
+// Once per events list (web/evcache.ts): the chat, its dock and the app shell ask for the same list. The web's lists never
+// change in place; the server, whose events are patched in place, uses neither.
+export const answeredBelow = perList(answeredWalk);
+function answeredWalk(events: ChatEvent[]): Set<string> {
   const out = new Set<string>();
   const last = events.findLastIndex(closesCard);
   for (let i = 0; i < last; i++) if (isOpenAsk(events[i]) && !(events[i] as AskEv).proposal) out.add(events[i].id);
@@ -59,8 +63,9 @@ export function answeredBelow(events: ChatEvent[]): Set<string> {
 }
 
 /** The open cards. `live`: the task is not archived (an archived task has none). `me`: the viewer (null: single-user);
- *  a Bot takeover card shows only to the person it is offered to (takeover.ts). */
-export function dockOf(events: ChatEvent[], live: boolean, me: string | null = null): Dock {
+ *  a task takeover card shows only to the person it is offered to (takeover.ts). */
+export const dockOf = perList(dockWalk, (live: boolean, me: string | null = null) => `${live}|${me ?? ''}`);
+function dockWalk(events: ChatEvent[], live: boolean, me: string | null = null): Dock {
   if (!live) return { asks: [], proposal: null, done: null };
   const byMsg = answeredBelow(events);
   const open = events.filter((e): e is AskEv => isOpenAsk(e) && !byMsg.has(e.id) && proposalShown(e.proposal, me));
@@ -96,11 +101,12 @@ export const openCardOf = (dock: Dock): AskEv | DoneEv | null => dock.asks[0] ??
  * box and the next ↵ or letter went into it. Text the person already typed keeps the box as it is. ↵ or a click opens it.
  * Only a card that asks for an answer (text or options): a done card or a proposal only offers actions, and a person who
  * starts the next message as it arrives must not archive the task with the first "E" (the box stays as it is).
+ * `holding`: the box records a voice message or still writes one down: it holds the box like typed text (recorder.ts).
  */
-export const letGoOfBox = (before: AskEv | DoneEv | null, now: AskEv | DoneEv | null, draft: string): boolean =>
-  !!now && now.kind === 'ask' && !now.proposal && now.id !== before?.id && !draft.trim();
+export const letGoOfBox = (before: AskEv | DoneEv | null, now: AskEv | DoneEv | null, draft: string, holding = false): boolean =>
+  !!now && now.kind === 'ask' && !now.proposal && now.id !== before?.id && !draft.trim() && !holding;
 
-/** The person's messages after the open card while it stays open: an Explain click, a question with Q (`wait`), a
+/** The person's messages after the open card while it stays open: an Explain click, a question the agent only answers (`wait`), a
  *  question the agent only answered on a done card. Then the open card folds to one line at the end of the chat, so the
  *  message and the agent's answer show right above it and the person sees at once that it went out (docs/cards.md
  *  "The open card folds"). A tap on the line shows the card whole again, until the next such message. Same rule on the
@@ -108,7 +114,8 @@ export const letGoOfBox = (before: AskEv | DoneEv | null, now: AskEv | DoneEv | 
 export function sentAfterCard(events: ChatEvent[], cardId: string): number {
   const at = events.findIndex((e) => e.id === cardId);
   if (at < 0) return 0;
-  return events.slice(at + 1).filter((e) => e.kind === 'user' && !e.hidden && (e.by === 'person' || e.by === 'coordinator') && e.voice?.state !== 'empty').length;
+  // A question on a card (`cardQ`, CardQA.tsx) shows inside the card with its answer: it folds nothing.
+  return events.slice(at + 1).filter((e) => e.kind === 'user' && !e.hidden && (e.by === 'person' || e.by === 'coordinator') && e.voice?.state !== 'empty' && !e.cardQ).length;
 }
 
 /** The folds of the open card on this device: `fold` a card folded at once by a click (an Explain, before the service

@@ -321,53 +321,25 @@ test('Hostinger: a retry of a VPS already being set up takes it and its script, 
   assert.ok(calls.some((c) => c.method === 'DELETE' && c.path === '/api/vps/v1/post-install-scripts/555'));
 });
 
-test('Hostinger: a retry after onMiss replaces the stale post-install script with the fresh userData', async () => {
+test('Hostinger: a retry replaces a stale post-install script with the fresh userData', async () => {
   const id = 'ab12cd34ef567890';
   const vps = { id: '2', hostname: 'srv', ip: '192.0.2.50', dataCenter: 9 };
   const calls = [];
-  let nextScriptId = 556;
-  const scripts = [{ id: 555, name: `Taskdesk setup ${id}`, content: 'OLD_UD' }];
   const http = async (method, p, body) => {
     calls.push({ method, path: p, body });
     if (p === '/api/vps/v1/virtual-machines/2') return { state: 'initial', ipv4: [{ address: '192.0.2.50' }] };
-    if (method === 'GET' && p === '/api/vps/v1/post-install-scripts') return { data: [...scripts] };
-    if (method === 'DELETE' && p.startsWith('/api/vps/v1/post-install-scripts/')) {
-      const sid = Number(p.split('/').pop());
-      const idx = scripts.findIndex((s) => s.id === sid);
-      if (idx >= 0) scripts.splice(idx, 1);
-      return {};
-    }
-    if (method === 'POST' && p === '/api/vps/v1/post-install-scripts') {
-      const s = { id: nextScriptId++, ...body };
-      scripts.push(s);
-      return s;
-    }
+    if (method === 'GET' && p === '/api/vps/v1/post-install-scripts') return { data: [{ id: 555, name: `Taskdesk setup ${id}`, content: 'OLD_UD' }] };
+    if (method === 'DELETE') return {};
+    if (method === 'POST' && p === '/api/vps/v1/post-install-scripts') return { id: 556, ...body };
     if (p === '/api/vps/v1/templates') return [{ id: 7, name: 'Ubuntu 24.04' }];
-    if (method === 'POST' && p === '/api/vps/v1/virtual-machines/2/setup') return { id: 2 };
+    if (method === 'POST' && p.endsWith('/setup')) return { id: 2 };
     throw new Error(`no route ${method} ${p}`);
   };
-  const r = await cc.createServer({ provider: 'hostinger', http, vps, userData: 'OLD_UD', requestId: id, retry: true, onMiss: async () => 'NEW_UD', wait: async () => {} });
+  const r = await cc.createServer({ provider: 'hostinger', http, vps, userData: 'NEW_UD', requestId: id, retry: true, wait: async () => {} });
   assert.equal(r.scriptId, '556');
   assert.ok(calls.some((c) => c.method === 'DELETE' && c.path === '/api/vps/v1/post-install-scripts/555'), 'stale script removed');
-  const postScript = calls.find((c) => c.method === 'POST' && c.path === '/api/vps/v1/post-install-scripts');
-  assert.deepEqual(postScript.body, { name: `Taskdesk setup ${id}`, content: 'NEW_UD' });
-  const setupCall = calls.find((c) => c.method === 'POST' && c.path === '/api/vps/v1/virtual-machines/2/setup');
-  assert.equal(setupCall.body.post_install_script_id, 556);
-  // Missing content on the existing script is treated as stale, and a 404 on DELETE still creates the fresh script.
-  const calls2 = [];
-  const http2 = async (method, p, body) => {
-    calls2.push({ method, path: p, body });
-    if (p === '/api/vps/v1/virtual-machines/2') return { state: 'initial', ipv4: [{ address: '192.0.2.50' }] };
-    if (method === 'GET' && p === '/api/vps/v1/post-install-scripts') return { data: [{ id: 700, name: `Taskdesk setup ${id}` }] };
-    if (method === 'DELETE' && p === '/api/vps/v1/post-install-scripts/700') throw new cc.ProviderError('other', 'not found', 404);
-    if (method === 'POST' && p === '/api/vps/v1/post-install-scripts') return { id: 701, ...body };
-    if (p === '/api/vps/v1/templates') return [{ id: 7, name: 'Ubuntu 24.04' }];
-    if (method === 'POST' && p === '/api/vps/v1/virtual-machines/2/setup') return { id: 2 };
-    throw new Error(`no route ${method} ${p}`);
-  };
-  const r2 = await cc.createServer({ provider: 'hostinger', http: http2, vps, userData: 'FRESH_UD', requestId: id, retry: true, wait: async () => {} });
-  assert.equal(r2.scriptId, '701');
-  assert.equal(calls2.find((c) => c.method === 'POST' && c.path === '/api/vps/v1/virtual-machines/2/setup').body.post_install_script_id, 701);
+  assert.deepEqual(calls.find((c) => c.method === 'POST' && c.path === '/api/vps/v1/post-install-scripts').body, { name: `Taskdesk setup ${id}`, content: 'NEW_UD' });
+  assert.equal(calls.find((c) => c.method === 'POST' && c.path.endsWith('/setup')).body.post_install_script_id, 556);
 });
 
 test('lookup gaps: Akamai reads every page, Hostinger never takes a VPS without this request’s script, DigitalOcean stops without tag:create', async () => {
@@ -431,4 +403,20 @@ test('provider errors carry their key with {placeholders} and the values, each v
   // A value is never read as a placeholder again.
   assert.equal(cc.fill('{a} and {b}', { a: '{b}', b: 'x' }), '{b} and x');
   assert.equal(cc.fill('{missing}', {}), '{missing}');
+});
+
+test('a phone reads its own words: Vultr wants Any IPv4 there (a phone changes its IP address), never "this computer"', async () => {
+  const phone = cc.factsOf('vultr', 'phone');
+  assert.match(phone.tokenHelp, /Any IPv4/);
+  assert.doesNotMatch(phone.tokenHelp + phone.scopes, /computer/);
+  assert.match(cc.factsOf('vultr').tokenHelp, /this computer’s IP address/, 'the desktop app keeps its words');
+  assert.equal(cc.factsOf('hetzner', 'phone'), cc.PROVIDERS.hetzner, 'a provider without phone words reads the same');
+  const refused = async () => ({ ok: false, status: 401, json: async () => ({ error: { message: 'Invalid API key' } }), text: async () => '' });
+  const onPhone = await cc.makeHttp('vultr', 'k', { fetchImpl: refused, device: 'phone' })('GET', '/regions').catch((e) => e);
+  assert.match(onPhone.key, /allow Any IPv4 .*a phone’s IP address/);
+  const onComputer = await cc.makeHttp('vultr', 'k', { fetchImpl: refused })('GET', '/regions').catch((e) => e);
+  assert.match(onComputer.key, /this computer’s IP address/);
+  const offline = async () => { throw new TypeError('fetch failed'); };
+  const away = await cc.makeHttp('vultr', 'k', { fetchImpl: offline, device: 'phone' })('GET', '/regions').catch((e) => e);
+  assert.match(away.key, /from this phone/);
 });

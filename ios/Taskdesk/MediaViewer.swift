@@ -172,7 +172,7 @@ struct MediaViewer: View {
                     }
                     Spacer()
                     Button { Task { await prepareShare() } } label: {
-                        if preparing { ProgressView().tint(.white).frame(width: 40, height: 40).background(.black.opacity(0.45), in: Circle()) }
+                        if preparing { ShimmerMark(size: 16).frame(width: 40, height: 40).background(.black.opacity(0.45), in: Circle()) }
                         else { chrome("square.and.arrow.up") }
                     }
                     .disabled(preparing)
@@ -225,7 +225,7 @@ private struct ImagePage: View {
             } else if failed {
                 Image(systemName: "photo").font(.largeTitle).foregroundStyle(.white.opacity(0.5))
             } else {
-                ProgressView().tint(.white)
+                ShimmerMark(size: 28)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -246,7 +246,7 @@ private struct VideoPage: View {
 
     var body: some View {
         Group {
-            if let player { PlayerController(player: player) } else { ProgressView().tint(.white) }
+            if let player { PlayerController(player: player) } else { ShimmerMark(size: 28) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: path) {

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mergeTarget, verdict, levelBlock, cancelBlock, queueBlock, repoOf, watchBlock } from '../hooks/merge-needs-green.mjs'
+import { HOOKS } from '../lib/hooks.mjs'
 
 const bash = (command) => ({ tool_name: 'Bash', tool_input: { command } })
 
@@ -44,6 +45,10 @@ test('levelBlock: a Bot below level 2 may not merge, below 3 may not deploy', ()
   assert.equal(levelBlock(bash('gh pr merge 5 --squash'), undefined), null)
   assert.equal(levelBlock(bash('gh pr merge 5 --squash'), ''), null)
   assert.match(levelBlock(bash('gh pr merge 5 --squash'), '1'), /level 2/)
+  assert.match(levelBlock(bash("bash -c 'gh pr merge 123'"), '1'), /level 2/)
+  assert.match(levelBlock(bash('sh -lc "gh pr merge 123 -R o/r"'), '1'), /level 2/)
+  assert.match(levelBlock(bash("zsh -c 'gh pr merge 123'"), '1'), /level 2/)
+  assert.deepEqual(mergeTarget(bash("bash -c 'gh pr merge 123 -R o/r'")), { target: '123', repo: 'o/r' })
   assert.match(levelBlock({ tool_name: 'mcp__github-x__merge_pull_request', tool_input: { owner: 'a', repo: 'b', pullNumber: 3 } }, '0'), /level 2/)
   assert.equal(levelBlock(bash('gh pr merge 5 --squash'), '2'), null)
   assert.match(levelBlock(bash('sudo -n systemd-run --unit=x bash -c "/opt/taskdesk-deploy/scripts/update-server.sh > /tmp/l"'), '2'), /level 3/)
@@ -115,4 +120,45 @@ test('cancelling a run is refused unless it is a named emergency', () => {
   assert.match(cancelBlock({ tool_name: 'mcp__github__actions_run_trigger', tool_input: { method: 'cancel_workflow_run', run_id: 1 } }), no)
   assert.equal(cancelBlock({ tool_name: 'mcp__github__actions_run_trigger', tool_input: { method: 'rerun_workflow_run', run_id: 1 } }), null)
   assert.equal(cancelBlock({ tool_name: 'Read', tool_input: {} }), null)
+})
+
+test('merges by a full path, \\gh, -R before merge or the REST merge call are found too', () => {
+  const t = (command) => mergeTarget({ tool_name: 'Bash', tool_input: { command } })
+  assert.deepEqual(t('/usr/bin/gh pr merge 5'), { target: '5', repo: null })
+  assert.deepEqual(t('\\gh pr merge 5 --squash'), { target: '5', repo: null })
+  assert.deepEqual(t('sudo /usr/local/bin/gh pr merge 7 -R a/b'), { target: '7', repo: 'a/b' })
+  assert.deepEqual(t('gh pr -R o/r merge 5'), { target: '5', repo: 'o/r' })
+  assert.deepEqual(t('gh pr --repo=o/r merge 5 --squash'), { target: '5', repo: 'o/r' })
+  assert.deepEqual(t('bash -c "/usr/bin/gh pr merge 5"'), { target: '5', repo: null })
+  assert.deepEqual(t('gh api -X PUT repos/o/r/pulls/5/merge'), { target: '5', repo: 'o/r' })
+  assert.deepEqual(t('cd x && gh api --method PUT /repos/o/r/pulls/5/merge -f merge_method=squash'), { target: '5', repo: 'o/r' })
+  assert.deepEqual(t('curl -sS -X PUT -H "Authorization: Bearer $T" https://api.github.com/repos/o/r/pulls/5/merge'), { target: '5', repo: 'o/r' })
+  assert.deepEqual(t('curl https://api.github.com/repos/o/r/pulls/5/merge --request PUT'), { target: '5', repo: 'o/r' })
+  // Reads are no merges: a GET on the merge address, other PR calls, a grep for the words.
+  assert.equal(t('gh api repos/o/r/pulls/5/merge'), null)
+  assert.equal(t('gh api repos/o/r/pulls/5'), null)
+  assert.equal(t('gh api -X PUT repos/o/r/pulls/5/merges'), null)
+  assert.equal(t('gh pr view 5'), null)
+  assert.equal(t('git log | grep gh pr merge'), null)
+  assert.equal(t('ls ~/bin/gh'), null)
+  for (const c of ['/usr/bin/gh pr merge 5', '\\gh pr merge 5', 'gh pr -R o/r merge 5', 'gh api -X PUT repos/o/r/pulls/5/merge', 'curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge']) {
+    assert.ok(levelBlock({ tool_name: 'Bash', tool_input: { command: c } }, '1'), c)
+  }
+})
+
+test('the GitHub plugin and the claude.ai connector merge and cancel like a GitHub server of its own', () => {
+  const pr = { owner: 'o', repo: 'r', pullNumber: 5 }
+  // Claude Code names a plugin's tools mcp__plugin_<plugin>_<server>__<tool>.
+  for (const server of ['github', 'github-acme', 'plugin_github_github', 'plugin_acme-tools_github', 'claude_ai_GitHub']) {
+    assert.deepEqual(mergeTarget({ tool_name: `mcp__${server}__merge_pull_request`, tool_input: pr }), { target: '5', repo: 'o/r' }, server)
+    assert.match(levelBlock({ tool_name: `mcp__${server}__merge_pull_request`, tool_input: pr }, '1'), /level 2/, server)
+    assert.match(cancelBlock({ tool_name: `mcp__${server}__cancel_workflow_run`, tool_input: { owner: 'o', repo: 'r', run_id: 1 } }), /no cancelling/, server)
+    assert.match(cancelBlock({ tool_name: `mcp__${server}__actions_run_trigger`, tool_input: { method: 'cancel_workflow_run', run_id: 1 } }), /no cancelling/, server)
+  }
+  for (const name of ['mcp__gitlab__merge_pull_request', 'mcp__plugin_github_github__get_pull_request', 'mcp__mygithub__merge_pull_request']) assert.equal(mergeTarget({ tool_name: name, tool_input: pr }), null, name)
+  // The hook's matcher hands these calls to it (Claude Code tests a matcher as a regex against the tool name).
+  const [[, matcher]] = HOOKS['merge-needs-green'].events
+  const runs = (name) => new RegExp(`^(?:${matcher})$`).test(name)
+  for (const name of ['Bash', 'mcp__github__merge_pull_request', 'mcp__plugin_github_github__merge_pull_request', 'mcp__claude_ai_GitHub__cancel_workflow_run', 'mcp__plugin_github_github__actions_run_trigger']) assert.ok(runs(name), name)
+  assert.equal(runs('mcp__plugin_github_github__get_pull_request'), false)
 })

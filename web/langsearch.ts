@@ -1,4 +1,4 @@
-// The search of the "Add a language" picker in Settings › Dictation (pure, tested in langsearch.test.ts).
+// The search of the "Add a language" picker in Settings › Voice (pure, tested in langsearch.test.ts).
 
 export type LangRow = { code: string; /** in the app's language */ name: string; /** in the language itself */ native: string };
 
@@ -31,6 +31,14 @@ export function langList(rows: readonly LangRow[], query: string, suggested: rea
   const hits = rows.map((r) => ({ r, s: scoreLang(r, query) })).filter((x) => x.s >= 0);
   hits.sort((a, b) => a.s - b.s || az(a.r, b.r));
   return { suggested: [], rest: hits.map((x) => x.r) };
+}
+
+/** Added languages stay visible in a search, but the highlight and Enter only visit choices you can add. */
+export function langCursor(rows: readonly LangRow[], added: readonly string[], code?: string) {
+  const choices = rows.filter((r) => !added.includes(r.code));
+  const i = Math.max(0, choices.findIndex((r) => r.code === code));
+  const current = choices.at(i);
+  return { current, previous: choices.at(Math.max(0, i - 1)), next: choices.at(i + 1) ?? current };
 }
 
 /** The languages to suggest: the browser's own languages, then the most spoken ones; only offered ones, at most 6. */

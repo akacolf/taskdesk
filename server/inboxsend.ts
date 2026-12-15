@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DATA_DIR, broadcast } from './store.ts';
+import { setAside } from './setaside.ts';
 import { findThread, markSent, readInbox, updateThread, type InboxThread } from './inbox.ts';
 import { isMultiplayer, listPeople } from './people.ts';
 import { cleanRemind, cleanSendAt, cleanZone, dueSends, followUpStep, pruneItems, remindAt, tooLate, undoSecondsOf, type FollowUp, type OutBody, type OutData, type OutItem, type UndoSeconds } from '../web/sendlater.ts';
@@ -49,8 +50,7 @@ export function readOut(person: string | null): OutData {
     const raw = JSON.parse(fs.readFileSync(fileOf(person), 'utf8')) as Partial<OutData>;
     data = { ...(raw.undoSeconds !== undefined ? { undoSeconds: undoSecondsOf(raw.undoSeconds) } : {}), items: Array.isArray(raw.items) ? raw.items : [], followups: Array.isArray(raw.followups) ? raw.followups : [] };
   } catch (e) {
-    // A file that does not read must not be overwritten: its sends would be lost (or sent again from nothing).
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`The outbox file does not read: ${(e as Error).message}`);
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(fileOf(person), e);
   }
   cache.set(k, data);
   return data;
@@ -236,12 +236,11 @@ export async function cancelSend(person: string | null, id: string): Promise<Out
   if (!item) throw new Error('No such send');
   if (item.state === 'cancelled') return item;
   if (item.state !== 'waiting') throw new Error(item.state === 'sending' ? 'It is going out right now.' : 'It went out already.');
-  // One synchronous step from the check to the write: the clock cannot fire it in between.
-  item.state = 'cancelled';
-  item.cancelledAt = clock();
-  save(person, data);
-  await giveBack(person, item);
-  return item;
+  // Keep the cached waiting item intact if persisting the cancellation fails, and update it atomically before the clock can fire.
+  const cancelled: OutItem = { ...item, state: 'cancelled', cancelledAt: clock() };
+  save(person, { ...data, items: data.items.map((i) => (i === item ? cancelled : i)) });
+  await giveBack(person, cancelled);
+  return cancelled;
 }
 
 /** Undo of a Cancel (a send later only): it waits again, at its time (a time that passed: now). */
@@ -301,6 +300,8 @@ export async function fire(person: string | null, id: string): Promise<OutItem |
     await giveBack(person, item, item.error);
     return item;
   }
+  // Replies share the thread's draft. Leave the next one waiting for a later tick while that draft is in use.
+  if (item.thread && item.body.mode !== 'forward' && data.items.some((i) => i.state === 'sending' && i.thread === item.thread && i.body.mode !== 'forward')) return item;
   firing.add(k);
   let it: OutItem;
   let r: SendResult;

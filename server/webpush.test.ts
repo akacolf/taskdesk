@@ -7,7 +7,7 @@ import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, v
 
 process.env.TASKDESK_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'td-webpush-'));
 delete process.env.TASKDESK_SECRET_VAPID_PRIVATE_KEY;
-const { addWebSub, encrypt, endpointAllowed, notifyBrowsers, removeWebSub, sendWebPush, vapid, vapidAuth, vapidFrom, webSubscriptions } = await import('./webpush.ts');
+const { addWebSub, encrypt, endpointAllowed, noteBody, notifyBrowsers, removeWebSub, sendWebPush, vapid, vapidAuth, vapidFrom, webSubscriptions } = await import('./webpush.ts');
 
 const b64url = (b: Buffer) => b.toString('base64url');
 
@@ -77,23 +77,6 @@ test('addWebSub: checks the keys, one entry per endpoint, the last subscriber ow
   removeWebSub(FCM, 'bob');
   assert.equal(webSubscriptions().length, 0);
   assert.equal((fs.statSync(path.join(process.env.TASKDESK_DATA!, 'webpush-subs.json')).mode & 0o777).toString(8), '600');
-});
-
-test('a list of browsers that does not read is kept: subscribe refuses, unsubscribe and sending leave it alone', () => {
-  const file = path.join(process.env.TASKDESK_DATA!, 'webpush-subs.json');
-  const b = browser();
-  addWebSub({ endpoint: FCM, keys: b.keys }, 'alice');
-  for (const bad of ['[{"endpoint":"https://fcm', '{"subs":[]}']) {
-    fs.writeFileSync(file, bad);
-    assert.throws(() => addWebSub({ endpoint: `${FCM}-2`, keys: b.keys }, 'bob'), /list of browsers for notifications does not read/);
-    removeWebSub(FCM, 'alice');
-    assert.deepEqual(webSubscriptions(), [], 'sending sees no browsers, and does not throw');
-    assert.equal(fs.readFileSync(file, 'utf8'), bad);
-  }
-  fs.rmSync(file);
-  addWebSub({ endpoint: FCM, keys: b.keys }, 'alice');
-  assert.deepEqual(fs.readdirSync(process.env.TASKDESK_DATA!).filter((f) => f.endsWith('.tmp')), [], 'saved whole, no temp file left');
-  removeWebSub(FCM, 'alice');
 });
 
 test('vapid: made once and kept; the JWT is signed for the push service\'s origin', () => {
@@ -186,4 +169,13 @@ test('a to-do reminder reaches the browser in the person\'s language; the to-do 
   }
   assert.deepEqual(sent.map((x) => JSON.parse(b.open(x)).title), ['To-do due in 2 days', 'To-do in 2 Tagen fällig']);
   assert.equal(JSON.parse(b.open(sent[1])).body, 'Done', 'the to-do text is the person\'s own, even when it reads like a server text');
+});
+
+test('noteBody: cutting at the title or body limit never splits an emoji in two', () => {
+  const note = JSON.parse(noteBody({
+    title: 'a'.repeat(118) + '😀' + 'b'.repeat(10),
+    body: 'a'.repeat(398) + '😀' + 'b'.repeat(10),
+  }).toString('utf8')) as { title: string; body: string };
+  assert.equal(note.title, 'a'.repeat(118) + '…');
+  assert.equal(note.body, 'a'.repeat(398) + '…');
 });

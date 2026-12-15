@@ -114,7 +114,17 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - name: Shell scripts
-        run: for f in scripts/*.sh; do bash -n "$f"; done && shellcheck -S warning scripts/*.sh
+        # Every tracked *.sh, plus the shell scripts without the extension (a sh/bash shebang: deploy/taskdesk-as,
+        # .githooks/pre-commit, …), so a new script is checked without editing this list. android/gradlew is generated.
+        run: |
+          mapfile -t files < <(
+            git ls-files '*.sh'
+            git ls-files ':!*.sh' ':!android/gradlew' | while IFS= read -r f; do
+              [ -f "$f" ] && IFS= read -r line < "$f" && [[ $line =~ ^\#!.*(/|env\ )(ba|da)?sh($|\ ) ]] && echo "$f" || true
+            done
+          )
+          for f in "${files[@]}"; do bash -n "$f"; done
+          shellcheck -S warning "${files[@]}"
       - name: Start the service in server mode and check its guards
         run: ./scripts/smoke-server.sh
 

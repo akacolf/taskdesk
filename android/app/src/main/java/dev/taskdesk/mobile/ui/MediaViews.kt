@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -135,13 +135,34 @@ class MediaLoader(private val api: Api?, private val cacheDir: File) {
 
 val LocalMedia = staticCompositionLocalOf { MediaLoader(null, File("/tmp")) }
 
-/** The images and videos of a message or a card; a tap opens them full screen. */
+/** The images and videos of a message or a card; a tap opens them full screen. `captions`: a caption per file under it
+ *  (a decision stack card's "Before" / "After", "" for none); two or more captioned ones stand side by side where the
+ *  card is wide enough (web Chat.tsx MediaList `compare`), else one below the other. */
 @Composable
-fun MediaList(paths: List<String>) {
+fun MediaList(paths: List<String>, captions: List<String>? = null) {
     if (paths.isEmpty()) return
     var open by remember { mutableStateOf<Int?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        paths.forEachIndexed { i, path -> MediaThumb(path) { open = i } }
+    val captioned = captions.orEmpty().any { it.isNotBlank() }
+    @Composable
+    fun item(i: Int, path: String, modifier: Modifier) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            MediaThumb(path, if (captioned) Modifier.fillMaxWidth() else Modifier.widthIn(max = 320.dp)) { open = i }
+            captions?.getOrNull(i)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                Text(it, style = MaterialTheme.typography.labelMedium, color = LocalPalette.current.inkMuted)
+            }
+        }
+    }
+    if (captioned && paths.size > 1) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Side by side only when each image keeps at least 150 dp.
+            if (maxWidth >= (150 * paths.size + 8 * (paths.size - 1)).dp) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                paths.forEachIndexed { i, path -> item(i, path, Modifier.weight(1f)) }
+            } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                paths.forEachIndexed { i, path -> item(i, path, Modifier.widthIn(max = 320.dp)) }
+            }
+        }
+    } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        paths.forEachIndexed { i, path -> item(i, path, if (captioned) Modifier.widthIn(max = 320.dp) else Modifier) }
     }
     open?.let { MediaViewer(paths, it) { open = null } }
 }
@@ -185,13 +206,13 @@ private fun RefChip(path: String, n: Int, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MediaThumb(path: String, onClick: () -> Unit) {
+private fun MediaThumb(path: String, size: Modifier = Modifier.widthIn(max = 320.dp), onClick: () -> Unit) {
     val p = LocalPalette.current
     val loader = LocalMedia.current
     val shape = RoundedCornerShape(10.dp)
     if (Media.isVideo(path)) {
         Row(
-            Modifier.widthIn(max = 320.dp).clip(shape).background(p.surfaceStrong).clickable(onClick = onClick).padding(12.dp),
+            size.clip(shape).background(p.surfaceStrong).clickable(onClick = onClick).padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Filled.PlayArrow, null, tint = p.ink)
@@ -199,10 +220,13 @@ private fun MediaThumb(path: String, onClick: () -> Unit) {
         }
         return
     }
-    val img by produceState<ImageBitmap?>(null, path) { value = loader.image(path, 1024) }
-    Box(Modifier.widthIn(max = 320.dp).heightIn(min = 80.dp, max = 360.dp).clip(shape).background(p.surfaceStrong).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    var tried by remember(path) { mutableStateOf(false) }
+    val img by produceState<ImageBitmap?>(null, path) { value = loader.image(path, 1024); tried = true }
+    Box(size.heightIn(min = 80.dp, max = 360.dp).clip(shape).background(p.surfaceStrong).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         val b = img
-        if (b == null) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        // While it loads, the picture's place shimmers; one that did not load shows its name.
+        if (b == null && !tried) Skeleton(height = 160.dp, radius = 0.dp)
+        else if (b == null) Text(path.substringAfterLast('/'), color = p.inkMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
         else Image(b, path.substringAfterLast('/'), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth())
     }
 }
@@ -229,7 +253,8 @@ fun MediaViewer(paths: List<String>, start: Int, onClose: () -> Unit) {
 @Composable
 private fun ZoomImage(path: String) {
     val loader = LocalMedia.current
-    val img by produceState<ImageBitmap?>(null, path) { value = loader.image(path) }
+    var tried by remember(path) { mutableStateOf(false) }
+    val img by produceState<ImageBitmap?>(null, path) { value = loader.image(path); tried = true }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     Box(
@@ -244,7 +269,8 @@ private fun ZoomImage(path: String) {
         contentAlignment = Alignment.Center,
     ) {
         val b = img
-        if (b == null) CircularProgressIndicator(color = Color.White)
+        if (b == null && !tried) ShimmerMark(size = 28.dp)
+        else if (b == null) Text(path.substringAfterLast('/'), color = Color.White)
         else Image(b, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y))
     }
 }
@@ -252,10 +278,12 @@ private fun ZoomImage(path: String) {
 @Composable
 private fun VideoPage(path: String) {
     val loader = LocalMedia.current
-    val file by produceState<File?>(null, path) { value = loader.file("path", path) }
+    var tried by remember(path) { mutableStateOf(false) }
+    val file by produceState<File?>(null, path) { value = loader.file("path", path); tried = true }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val f = file
-        if (f == null) CircularProgressIndicator(color = Color.White)
+        if (f == null && !tried) ShimmerMark(size = 28.dp)
+        else if (f == null) Text(path.substringAfterLast('/'), color = Color.White)
         else AndroidView(
             factory = { c -> VideoView(c).apply { setMediaController(MediaController(c).also { it.setAnchorView(this) }); setVideoPath(f.path); start() } },
             modifier = Modifier.fillMaxWidth(),
@@ -290,7 +318,7 @@ fun VoicePlay(id: String, seconds: Double?) {
             }
         }
     }.padding(vertical = 2.dp)) {
-        if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        if (loading) ShimmerMark(size = 18.dp)
         else Icon(if (playing) Glyphs.Pause else Icons.Filled.PlayArrow, if (playing) tr("Pause") else tr("Play"), tint = p.ink, modifier = Modifier.size(20.dp))
         Text(
             seconds?.let { tr("Voice message · {time}", "time" to "%d:%02d".format(it.toInt() / 60, it.toInt() % 60)) } ?: tr("Voice message"),

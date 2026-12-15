@@ -55,10 +55,16 @@ Everything outside these vaults cannot be reached (service accounts cannot read 
    domain); else the fields stay filled, nothing is sent and the agent is told where the form would go (`notSent`).
    It returns only which kinds of fields it filled.
    Frames: the tab's child frames (and its out-of-process iframes) take part too, each checking its own address, so
-   a frame of another host gets nothing. The one exception is a short fixed list in the code (`FRAME_LOGINS` in
-   `server/sitelogins.ts`) of sign-in widgets a site embeds from another host, e.g. Apple's `idmsa.apple.com` in
-   App Store Connect and the Apple Developer site: such a frame fills only as a child frame whose top page
-   (`location.ancestorOrigins`) is still https on the exact host the server checked; agents cannot add to the list.
+   a frame of another site gets nothing. A child frame on another host of the tab's own site fills by one rule, no
+   list: the frame is on https and on the same registrable domain as the checked tab host by the Public Suffix List
+   with its private part (`sameSiteFrame` in `server/loginfill.ts`; e.g. Apple's `idmsa.apple.com` sign-in widget in
+   App Store Connect, both apple.com; never two tenants of a public suffix like `alice.github.io` and `bob.github.io`,
+   never a lookalike like `apple.com.evil.io`). The server decides it per frame from the frame tree and hands the
+   frame's exact host to the page, which checks it again and fills only as a child frame whose top page
+   (`location.ancestorOrigins`) is still https on the exact host the server checked. Such a frame also has to fit the
+   item by the same host rule a top page passes (`hostMatch`; on a provider's sign-in tab its own sign-in frames, such as
+   idmsa.apple.com, count too), and every frame between it and the top page must be
+   https on the tab's registrable domain (the server computes it), like `card_fill`.
    When no frame fills but a refused frame has login fields, the agent hears which host that frame is on instead of
    "open the sign-in form".
 5. Each fill is logged (site, item title, tier, task; never a value): an activity row in the task, the grant's list
@@ -121,21 +127,34 @@ is then the provider's account, so it is the one to keep in a vault:
 - 1Password's own "Sign in with" records (saved by its browser extension) hold no password and are not shown to the
   CLI as such: they are not used. Save the provider's login itself instead.
 
+### Sites that lock accounts on server sign-in
+
+> **Warning:** Do not sign in to personal **Facebook / Meta** accounts (`facebook.com`, `business.facebook.com`,
+> `instagram.com`, `meta.com`) from the server browser. Meta treats sign-ins from a datacenter IP and new browser
+> profile as a suspected hijack and locks the personal account immediately, requiring recovery from a previously trusted
+> device. Use your own computer's browser instead (or Meta API tokens / system users where supported).
+
 ## On-request vaults
 
 - At setup the token is sealed to the iPhone's key for the purpose `release` ("Sealed tokens" below). The server
   stores only the ciphertext.
-- A fill without an approval asks the phone: a push, and the request on Settings → Protected (site, item, vault, task,
+- A fill without an approval asks the phone: a push, and the request on Settings → Passwords and keys → Your devices → Website logins (site, item, vault, task,
   reason). Requests of one task within 2 minutes join the open request: one push, one card, one Face ID. The phone
   approves the revision it showed (`rev`): an item that joined since is refused until the person looks again; once
-  approved, nothing joins. At most 4 requests per task in 10 minutes. A site with no known item asks for one vault
+  approved, nothing joins. At most 4 requests per task in 10 minutes that the person did not approve (open, denied, failed): approved ones never count, so a workflow that asks again on every run is not locked out after a yes. A site with no known item asks for one vault
   at a time.
 - Approve: Face ID, the phone opens the sealed token(s) and sends them over the phone listener (Tailscale + the
   person's bearer token). A token must hash to the one of the vault's setup (`tokenHash`). Taskdesk fetches exactly the request's item(s) with them (one `item get` each; a site with
   no known item first lists the vault's titles and URLs once) and drops the token right away. Only those items'
   secrets (username, password, TOTP secret) stay in the service's memory, for 2 hours (`minutes` per person,
   default 120), for that task and those sites. A new site or another task asks again.
-- End now on the phone, the end of the time, or a restart forget them. Deny is final for that request.
+- End now (on the phone, or in the app: Settings › Passwords and keys › Website logins now, ⌫ there, or ⌘K "End
+  now: …"), the end of the time, or a restart forget them. Deny is final for that request. End now in the app works
+  without the phone: ending only takes rights away, so the person's own browser or desktop app may do it (never an
+  agent: `POST /api/approvals/end` refuses them). The same list exists for protected connectors (Connectors › Account
+  access now) and Computer guard grants (Your computer › Computer access now); a computer grant ended in the app
+  goes to the computer unsigned (`guard-end`), which only drops it, so a server can still never make or stretch one
+  (`server/liveaccess.ts`, `server/routes/approvals.ts`).
 - A request has no time limit: it stays open (on the phone, on the Mac and in the app) until the person approves or
   denies it, also across a restart of the service (it holds no secret: task, reason, sites, item titles). It closes
   when its task is archived, deleted or handed over to another person (`server/taskapprovals.ts`, `endedBy: task`,
@@ -296,7 +315,8 @@ shows a server (caps `logins-key`, `logins-share`, `logins-ask`, `guard-pair2`, 
 - **Why not a Windows Hello key:** Hello's own keys (KeyCredentialManager) only sign with RSA; a sealed box needs ECDH
   on P-256. So Hello checks the person, and the key itself stays with DPAPI. That is weaker than the Mac's Secure
   Enclave, where every use of the key needs the finger: on Windows and Linux a program running as the same user can
-  ask DPAPI or the keyring for the key without asking the person.
+  ask DPAPI or the keyring for the key without asking the person. The plan to close that gap: "Hardware keys on Windows
+  and Linux" below.
 - **Commands there always ask** (`allowedHere` in `computeragent.cjs`): once the app holds a key, it asks the person
   before every task's first command, file action or Chrome install there, even when the server says "Run on my computer
   without asking" (`auto`). The server's word alone must not let a command run unasked that could read the key as that
@@ -316,6 +336,155 @@ shows a server (caps `logins-key`, `logins-share`, `logins-ask`, `guard-pair2`, 
 - Tests: `electron/devicekey.test.cjs` (the stores and dialogs mocked, the boxes, codes and texts checked against the
   server's own `sealed.ts`, `macguardsig.ts`, `loginsmac.ts`, the channel's messages), `server/computerdevice.test.ts`
   (the server's path against the app's real end: set up, release, linking both ways, unpair, trust, removal).
+
+## Hardware keys on Windows and Linux (planned)
+
+Status: a design, not built yet. Today a Windows PC or a Linux desktop keeps its logins key with the operating system
+(above, "Windows and Linux"). This section is the plan to keep it in hardware instead, the way the Mac keeps it in
+the Secure Enclave and the phones in the Secure Enclave or the Android Keystore.
+
+### What it protects against, and what not
+
+- **Today's gap:** the private half of the key is a file that DPAPI or the keyring decrypts for any program of the same
+  user, without asking. Malware running as the person (or an agent's command the person allowed there) can copy the
+  key off the computer and open every box sealed to it later, anywhere, without the person. And on Linux, and on
+  Windows without Hello, the only check is the app's dialog, which a program that can click on the screen can press.
+- **With a hardware key:** the private key never leaves the chip (TPM) or cannot be unwrapped without the security key
+  (FIDO2), so it cannot be copied off the computer; and each use needs the person (Windows Hello, a PIN on the TPM, a
+  touch on the security key), which a program cannot give for them.
+- **What stays the same:** the server's side. A broken-into server still sees every token after an approval (it is
+  the one that uses it), can still ask for approvals with text that reads like another request (the person still has
+  to say yes), and cannot open a box alone, as today. Hardware keys do not change anything about a compromised server.
+  They also do not help against malware that waits for the person's own approval and reads the opened token from the
+  app's or the service's memory then; they stop copying the key and approving without the person.
+
+### The seal format they must fit
+
+A box (`server/sealed.ts`) is ECIES on P-256: an ephemeral key, ECDH with the device's public key, the shared secret
+(the X coordinate, 32 bytes) into HKDF-SHA256 (salt `taskdesk-logins/v1`, info = both public keys), AES-256-GCM with
+the AAD of purpose, person and vault. The device needs one operation: ECDH with its P-256 private key on a given
+public key, returning the raw X coordinate. Everything after that (HKDF, AES) can run in the app.
+
+- **TPM 2.0** has exactly that: an ECC P-256 key with the `decrypt` attribute and `TPM2_ECDH_ZGen`, which returns
+  the shared point to the caller. No change to the format, the server or the phones.
+- **Windows' Microsoft Platform Crypto Provider** (the TPM through CNG) makes P-256 ECDH keys
+  (`NCRYPT_ECDH_P256_ALGORITHM`) and does `NCryptSecretAgreement`. Open: whether it hands out the raw secret
+  (`BCRYPT_KDF_RAW_SECRET`, which CNG returns in reversed byte order) for a TPM key. If it does not, the helper sends
+  `TPM2_ECDH_ZGen` to the TPM itself through TBS (`Tbsip_Submit_Command`), as tpm2-tss does on Linux. Either way the
+  format stays.
+- **Windows Hello keys** (`KeyCredentialManager`) only sign (RSA 2048). They cannot be the key; they can gate it
+  (below).
+- **FIDO2 security keys** do no ECDH for the caller: CTAP2's own key agreement is for its PIN protocol only, and
+  OpenSSH's `ecdsa-sk`/`ed25519-sk` keys only sign. What they do give is `hmac-secret`: a 32-byte secret per
+  credential and salt, after a touch (and the security key's PIN, where set). So with FIDO2 the P-256 key is a
+  **wrapped key**: made in the app, encrypted with AES-256-GCM under a key from HKDF of the `hmac-secret` output, and
+  stored only wrapped in `device-key.json`. Each use: touch, unwrap in memory, ECDH, wipe. The format to the server
+  stays the same; only the file on the computer changes. Honest limit: during that one use the private key is in the
+  app's memory, where a program of the same user that debugs the app could catch it. It still cannot be copied while
+  the security key is away, and nothing opens without a touch.
+- `largeBlob` (CTAP 2.1) could keep the wrapped key on the security key instead of the file, but few keys have it and
+  it adds nothing against the threat above; not in the first version.
+
+### Windows
+
+- **The key:** a P-256 ECDH key in the Microsoft Platform Crypto Provider (`MS_PLATFORM_CRYPTO_PROVIDER`), not
+  exportable, named per person and server. It lives in the TPM's hierarchy: a copy of `device-key.json` is useless on
+  any other computer, and no program can read the private half.
+- **The person per use, with Windows Hello (recommended):** the TPM key gets a random authorization value that is
+  never stored. It is derived from a Windows Hello signature: at setup the helper makes a Hello key
+  (`KeyCredentialManager.RequestCreateAsync`, RSA, its private half in Hello's own TPM-backed store) and signs a fixed
+  challenge with it; RSA PKCS#1 v1.5 signatures are deterministic, so the same challenge always gives the same
+  signature, and HKDF of it is the key's PIN for CNG (`NCRYPT_PIN_PROPERTY`). Each use asks Hello (face, fingerprint
+  or PIN, on the secure desktop, which other programs cannot click or read), signs, derives, runs the ECDH, and drops
+  the value. Without the person's Hello gesture the TPM key does not work, and the TPM's lockout stops guessing.
+- **Without Hello set up:** the same TPM key with a PIN of its own, asked by Windows itself on the secure desktop for
+  every use (`NCRYPT_UI_POLICY` with `NCRYPT_UI_FORCE_HIGH_PROTECTION_FLAG`). Setting up Hello later moves to the
+  Hello-derived value once (the same one-time move as below).
+- **How the desktop app calls it:** a small native helper, `taskdesk-devicekey.exe` (C or Rust, no runtime), in the
+  app's resources, with the same JSON over stdin and stdout as the Mac's `taskdesk-logins` (`key`, `pubkey`, `open`,
+  `confirm`). It is Authenticode-signed in the release like every other file of the app (`scripts/windows-sign.mjs`,
+  Azure Artifact Signing), and the app checks that signature before it starts it. The PowerShell route used for
+  Hello's prompt today goes away. Windows has no counterpart to the Mac's keychain access group: any program of the
+  same user can open the TPM key by name. What protects it is the authorization value, which only comes from Hello
+  (or the PIN), not the helper's signature.
+- **Fallback:** a computer without a usable TPM 2.0 (older hardware, many virtual machines, a TPM turned off in the
+  firmware) keeps DPAPI as today, and Your devices says so. Windows on Arm with Pluton is a TPM 2.0 to the Platform
+  Crypto Provider and needs nothing special.
+
+### Linux
+
+Two options, both with libraries every distribution packages:
+
+- **FIDO2 security key** (libfido2, `hmac-secret`, the wrapped key above): a touch for every use, a physical presence
+  no program can fake, also on X11. Most distributions give the signed-in user access to security keys already
+  (systemd's `uaccess` tag for FIDO devices), so it needs no root and no group. It needs a security key the person
+  owns, and while it is unplugged this computer approves nothing (the phone and other computers still do).
+- **TPM 2.0** (tpm2-tss, ESAPI): a P-256 key under the storage root key with a PIN as its authorization
+  (`PolicyAuthValue`), ECDH in the chip, the format unchanged, no extra hardware. But `/dev/tpmrm0` is usually only for
+  root and the `tss` group, so the person would need a one-time `sudo` step; the PIN is typed into the app's dialog,
+  which on X11 another program of the same user can read; and the key is gone when the TPM is cleared (a firmware
+  update on some AMD fTPMs, a reset in the firmware settings).
+- **First: FIDO2.** The gap on Linux is presence: there is no Touch ID equivalent, and the dialog is the only check.
+  A touch closes that gap; a TPM PIN in a dialog does not. FIDO2 also works on every desktop without root. TPM comes
+  second, for people without a security key, where `/dev/tpmrm0` is open to the user.
+- **Fallback:** the keyring as today (or the 0600 file without one), and Your devices says so.
+- The helper: `taskdesk-devicekey`, the same commands as on Windows, built in the release for x64 and arm64 and
+  shipped inside the AppImage, .deb and .rpm (`scripts/desktop-linux.mjs`), linked against the system's libfido2 and
+  tpm2-tss (package dependencies of the .deb and .rpm; bundled in the AppImage).
+
+### The one-time move
+
+Per the rule for security changes: no setting to find, no old variant that lingers.
+
+1. When the desktop app runs a version with hardware keys and finds hardware it can use (a TPM 2.0 on Windows; a
+   FIDO2 security key with `hmac-secret` on Linux, or a TPM the user can reach), it asks the person itself, once, in
+   its own window: what changes and why, then Windows Hello (or the security key's touch, or the new PIN).
+2. It makes the new key, then opens every box sealed to the old key with one approval (its `keep` copies and its
+   `release` boxes, which include connectors at "Asks you", since those are items of a vault), seals each to the new
+   public key right there, and sends all of them with the new key in one request (`replace`, as `setUpComputer` does
+   today). The server swaps the key and every box in one write, or nothing.
+3. The phone trusts a computer key only through the pairing. So the old key signs a short statement, "my next key is
+   …" (ECDSA with the same P-256 key), which the phone checks against the key it trusts and then seals its vaults to
+   the new one, without pairing again. The phone apps need that change first.
+4. Only after the server confirmed it does the app delete the old key (the file, and the keyring entry or DPAPI blob).
+   A move that fails halfway keeps the old key and asks again at the next start; nothing runs on both.
+5. On a computer without usable hardware nothing is asked and nothing changes; when hardware shows up later (a TPM
+   turned on, a security key plugged in), the same move runs then.
+
+A hardware key can be lost (a security key, a cleared TPM). So before the move, and in Your devices after it, a
+vault that only this computer holds is named with the advice to give it to the phone or another computer too.
+
+### Testing
+
+- **Without hardware, in CI:** swtpm with tpm2-tss on the Linux runners: key creation, the PIN, `TPM2_ECDH_ZGen`,
+  and boxes sealed by the server's own `sealed.ts` opened by the helper (and the other way round). The wrapped-key
+  path against a fake `hmac-secret` source, and on runners that allow uhid a virtual FIDO2 authenticator. On Windows
+  the CNG code against the Microsoft Software Key Storage Provider (the same calls, no TPM); GitHub's Windows runners
+  have no TPM.
+- **On real hardware, by hand, before each first release of a platform:** a Windows laptop with TPM 2.0 and Hello
+  face or fingerprint, one with a Hello PIN only, one without a TPM (a virtual machine without vTPM, the DPAPI
+  fallback); a Linux laptop with a TPM on Fedora and Ubuntu, GNOME on Wayland and a tiling desktop on X11; two FIDO2
+  keys from different makers. On each: the move with vaults, a connector at "Asks you" and a linked phone; an approval;
+  removing the computer; the security key unplugged; the TPM cleared.
+- `electron/devicekey.test.cjs` and `server/computerdevice.test.ts` keep running against a mocked helper, so the
+  messages and boxes cannot drift.
+
+### Rollout order
+
+1. Windows with TPM and Hello (the most computers, no extra hardware, ECDH in the chip).
+2. The phone apps' check of a signed key rotation (needed before the first move goes out).
+3. Linux with a FIDO2 security key.
+4. Linux with a TPM.
+
+### Open questions
+
+- Does the Platform Crypto Provider give the raw ECDH secret for a TPM key, or does the helper need TBS?
+- Is the Hello-derived authorization value accepted by every TPM's PIN rules (length, the lockout counter), or does
+  the PIN-only path have to be the default on some computers?
+- Can "commands there always ask" (`allowedHere`) be relaxed for a computer with a TPM key? Its commands can no
+  longer copy the key, but with the wrapped FIDO2 key a command could still read it from memory during a use.
+- Should a Linux computer that stays on the keyring be shown as weaker in Your devices, or say nothing?
+- Windows Hello for Business, managed by an employer, may block `KeyCredentialManager` by policy: then the PIN path.
 
 ## Bound to the signed helper
 
@@ -342,17 +511,26 @@ it, also not one that runs as the same person (an agent with a shell there):
   it, `setMacKey`). `server/loginsonmac.ts` asks the computer and takes its approval when the Computer guard is on
   or the key is bound (`macTrusted`). Item vaults (one item per approval) still need the guard: there the computer
   acts with its own 1Password token, not with the bound key.
-- A key made before (v 1): Settings › Passwords and keys › This computer › Bind key (C; the hello says `logins-bind` once the
-  helper there can bind) makes a new bound key (`key --rebind`, `setUpComputer(replace)`). The new key cannot open the
-  old key's copies, so Bind waits until no vault lives only on this computer (give them to the phone first), and the
-  phone links again with a new pairing (it seals its vaults to the key the pairing covers).
+- A key made before (v 1): once the helper there can bind (the hello says `logins-bind`), Taskdesk asks the person
+  on that computer to switch, in one go, so no old key lingers (web/bindswitch.ts the rules, web/BindSwitch.tsx the
+  dialog): a dialog when the app starts (the desktop app or a browser on that computer: the server tells the device by
+  `tailscale whois` of the request, `callerComputer` in macchannel.ts, `here` per computer in GET /api/passwords and
+  GET /api/passwords/switch; where it cannot tell, the desktop app on a Mac stands in), "Later" asks again at the next
+  start (no dismiss for good), and a sidebar notice stays until it is done (elsewhere it says to open Taskdesk on that
+  computer). "Switch now" runs the steps one after the other and shows each: the vaults only that computer holds go to
+  the phone first (Give phone N vaults, approved there with Touch ID; no phone or not linked: the dialog says what is
+  needed, since the old key's copies would be lost), then the new bound key (`key --rebind`,
+  `setUpComputer(replace)`, Touch ID), then the phone pairs again (it seals its vaults to the key the pairing covers);
+  the dialog follows the pairing and says when it is done. Settings › Passwords and keys › Your devices › Computers ›
+  Bind key (C; on the web only) opens the same dialog. The phone apps only say it on Your devices (`switchKey`: "needs a
+  one-time security switch; open Taskdesk on it"), with no button: the switch needs Touch ID on that computer.
 - Left open: the dialog's text comes from whoever starts the helper, so an agent could show a request that reads
   like another one; the person still has to give the finger for it. A Mac without the profile's team (a fork's own
   build) has no group: its key stays in the file.
 
 ## On the Mac (Touch ID)
 
-Once the person paired their iPhone with their Mac (iPhone → Settings → Your Mac → Pair, the Mac guard), an
+Once the person paired their iPhone with their Mac (iPhone → Settings → Your computer → Paired computers, the Mac guard), an
 on-request login can also be approved there, with Touch ID (or the Mac's password), whichever device answers first.
 There is no step of its own: the one pairing covers both (the older "Add this Mac" step is gone).
 
@@ -385,9 +563,9 @@ There is no step of its own: the one pairing covers both (the older "Add this Ma
      sealed copy of each on-request token and seals it to the Mac key on the phone; only the new ciphertexts and the
      signature go to the server (phone listener only, `/api/vault/logins/mac/approve`, `setMacKey`). The server takes
      only the key the last pairing covered and only with the signature of that pairing's phone key. Face ID
-     cancelled: Settings → Your Mac asks again (Face ID only, no code), also when the app comes to the front.
+     cancelled: Settings → Your computer asks again (Face ID only, no code), also when the app comes to the front.
   iPhone and Mac must both be updated (a Mac refuses the old pairing, an old Mac tells the phone to update it). A Mac
-  paired with an older version (that code covered only the phone key) needs **Pair again** once (Settings → Your Mac)
+  paired with an older version (that code covered only the phone key) needs **Pair again** once (Settings → Your computer)
   for Touch ID approvals. A new pairing that covers another logins key drops the old Mac key and its copies. Remove
   (⇧D, or on the phone) drops the Mac's copies; only a new pairing adds them back.
 - Left open: the logins key is what the helper `~/.taskdesk/bin/taskdesk-logins` on the Mac reports. Something that
@@ -651,7 +829,7 @@ Each device works alone, and pairing only joins them:
   everything itself while the Mac is offline: approve fills, make changes (also in free vaults: the server's own
   token there only reads), and read a vault's list and send it (`POST /api/vault/logins/list`, "Read the lists from
   1Password", and right after each change it made). Requests show on both devices.
-- **iPhone without a Mac:** Settings → Protected → Website logins → Set up, then **Add a vault**: paste a 1Password
+- **iPhone without a Mac:** Settings → Passwords and keys → Your devices → Website logins → Set up, then **Add a vault**: paste a 1Password
   service-account token (1Password › Developer › Service accounts), the phone checks it with the SDK and shows the
   vault it reads (one service account per vault: a token that reads several vaults is refused, on the phone and on
   the server). "Needs approval": the token is stored only sealed to the phone's key (an item vault); "Fills at once":
@@ -717,7 +895,7 @@ their tokens never reach the server in the clear.
 2. In 1Password: the vaults exist (business: "Agents", "Agents (on request)"; Families: "Private (on request)" with
    the private logins agents may ask for). Service accounts must be allowed for the accounts (business:
    Developer → Service Accounts; on Families the same page, for the family organizer).
-3. iPhone: Taskdesk → Settings → Protected → Website logins → **Set up** (Face ID). It makes the key and shows its
+3. iPhone: Taskdesk → Settings → Passwords and keys → Your devices → Website logins → **Set up** (Face ID). It makes the key and shows its
    code.
 4. Mac (1Password app with Settings → Developer → "Integrate with 1Password CLI" on; `brew install 1password-cli`):
 
@@ -737,7 +915,7 @@ their tokens never reach the server in the clear.
    (not through an agent).
 5. Check: the iPhone lists the vaults under Website logins; an agent's `login_list` shows the items.
 
-6. Approve on the Mac too: nothing extra. Pairing the iPhone with the Mac (Settings → Your Mac → Pair, one code)
+6. Approve on the Mac too: nothing extra. Pairing the iPhone with the Mac (Settings → Your computer → Paired computers, one code)
    adds it, with one Face ID right after. No setup run is needed; later setup runs seal to the Mac too.
 
 Again (rotate, a new iPhone): run step 4 again (a new iPhone first does step 3; "Use this iPhone" replaces the key).
@@ -749,7 +927,7 @@ Some sites send a code by SMS (bank TANs, smsTAN sign-ins). iOS lets no app read
 
 1. The agent makes the site send the SMS, then calls `sms_code {reason, from?, url?, submit?}`. Taskdesk opens a
    request for the task and the tab's site (`server/smscode.ts`) and pushes it to the iPhone (`open: vault`).
-2. On the iPhone (Settings › Protected, or the push) the request shows the site, the purpose, the task and the code
+2. On the iPhone (Settings › Connectors, or the push) the request shows the site, the purpose, the task and the code
    field. The code is already in it when the Shortcuts automation kept it; else iOS suggests it above the keyboard
    (`textContentType(.oneTimeCode)`). "Send with Face ID" posts it to `/api/vault/sms/<id>/approve` (phone listener only).
 3. Taskdesk types it once into the code field of the task's tab (`loginfill.ts`, the tab's exact host, https only)

@@ -1,0 +1,138 @@
+// The PreToolUse hooks Claude Code runs, for the other engines (shared by server/loophooks.ts, the agent loop's guard,
+// and kit/hooks/engine-guard.mjs, the hook Codex runs): the person's and the project's command hooks, Claude Code's
+// matcher rules, and one hook's run with its answer. Plain Node, no dependencies.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+
+/** The PreToolUse command hooks to run in `cwd`: the person's settings, then the project's (from `cwd` up to the
+ *  repository root: .taskdesk/ and .claude/ settings.json + settings.local.json); a hook found twice runs once. */
+export function preToolHooks(cwd, home = os.homedir()) {
+  const files = [path.join(home, '.taskdesk', 'settings.json'), path.join(home, '.claude', 'settings.json')];
+  for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
+    if (d !== home) {
+      files.push(
+        path.join(d, '.taskdesk', 'settings.json'),
+        path.join(d, '.taskdesk', 'settings.local.json'),
+        path.join(d, '.claude', 'settings.json'),
+        path.join(d, '.claude', 'settings.local.json'),
+      );
+    }
+    if (fs.existsSync(path.join(d, '.git')) || d === home || path.dirname(d) === d) break;
+  }
+  const out = [];
+  const seen = new Set();
+  for (const f of files) {
+    let s;
+    try {
+      s = JSON.parse(fs.readFileSync(f, 'utf8'));
+    } catch {
+      continue;
+    }
+    for (const m of s.hooks?.PreToolUse ?? [])
+      for (const h of m.hooks ?? []) {
+        if ((h.type ?? 'command') !== 'command' || !h.command) continue;
+        const key = `${m.matcher ?? ''}\0${h.command}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        // Claude Code's default: a command hook may run 600 s (a test gate before a commit takes minutes).
+        out.push({ matcher: m.matcher, command: h.command, timeoutMs: Math.min(Math.max((h.timeout ?? 600) * 1000, 1000), 600_000), source: f });
+      }
+  }
+  return out;
+}
+
+/** Claude Code's matcher ("Matcher patterns" in its hooks reference): empty or `*` matches every tool; only letters,
+ *  digits, `_`, `-`, spaces, `,` and `|` is a tool name or a list of them (`Edit|Write`, `Edit, Write`); anything else
+ *  is a regular expression tested anywhere in the name (`^mcp__github`; `Edit.*` matches NotebookEdit too). */
+export function matches(matcher, tool) {
+  if (!matcher || matcher === '*') return true;
+  if (/^[\w ,|-]+$/.test(matcher)) return matcher.split(/[|,]/).some((name) => name.trim() === tool);
+  try {
+    return new RegExp(matcher).test(tool);
+  } catch {
+    return matcher === tool;
+  }
+}
+
+
+/** After the hook's own process exits, how long its pipes may still drain (as agentloop.ts DRAIN_MS). */
+const DRAIN_MS = 200
+
+/** Kills a child spawned `detached` with everything in its process group (a child of it holds its pipes too). */
+function killGroup(child) {
+  try {
+    if (child.pid) process.kill(-child.pid, 'SIGKILL')
+  } catch {
+    child.kill('SIGKILL')
+  }
+}
+
+/** Lets go of a finished hook's output, so a background child it left never keeps this process waiting. */
+function releasePipes(child) {
+  for (const p of [child.stdout, child.stderr]) {
+    p?.removeAllListeners('data').resume()
+    p?.unref?.()
+  }
+  child.unref()
+}
+
+/** Runs one hook command: why it refuses the call (`block`), the input it changed (`input`, Claude Code's
+ *  `hookSpecificOutput.updatedInput`), or null. A hook that fails otherwise (exit 1, a timeout) lets the call run, as
+ *  in Claude Code. The timeout and Stop end its whole process group: a child it started (the test run of a gate)
+ *  would else keep the pipes open and the guard waiting. */
+export function runHook(h, payload, o) {
+  return new Promise((resolve) => {
+    let out = '';
+    let err = '';
+    const child = spawn('bash', ['-c', h.command], { cwd: o.cwd, env: { ...(o.env ?? process.env), CLAUDE_PROJECT_DIR: o.cwd }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const stop = () => killGroup(child);
+    const timer = setTimeout(stop, h.timeoutMs);
+    let drain;
+    let settled = false;
+    o.signal?.addEventListener('abort', stop, { once: true });
+    child.stdout.setEncoding('utf8').on('data', (d) => (out += d));
+    child.stderr.setEncoding('utf8').on('data', (d) => (err += d));
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify(payload));
+    child.on('error', () => done(null));
+    // 'close' waits for the pipes too, which a background child (`server &`) may hold for ever: else 'exit' plus the drain.
+    child.on('close', finish);
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      drain = setTimeout(() => finish(code), DRAIN_MS);
+    });
+    function finish(code) {
+      if (settled) return;
+      if (code === 2) return done({ block: err.trim() || out.trim() || 'Blocked by a hook.' });
+      if (code === 0) {
+        try {
+          const j = JSON.parse(out);
+          const d = j.hookSpecificOutput?.permissionDecision;
+          const why = j.hookSpecificOutput?.permissionDecisionReason;
+          if (d === 'deny') return done({ block: why || 'Blocked by a hook.' });
+          // "ask"/"defer": nobody can answer in the middle of a loop turn, so the call is refused like "deny".
+          if (d === 'ask' || d === 'defer') return done({ block: `Refused: a hook wants the person's OK first${why ? ` (${why})` : ''}, and nobody can answer during this turn. Ask the person in your reply instead.` });
+          if (j.decision === 'block') return done({ block: j.reason || 'Blocked by a hook.' });
+          // The hook rewrote the call (a wrapper around a command, a path made safe): it runs as the hook says.
+          const u = j.hookSpecificOutput?.updatedInput;
+          if (u && typeof u === 'object' && !Array.isArray(u)) return done({ input: u });
+        } catch {
+          /* plain output */
+        }
+      }
+      done(null);
+    }
+    function done(v) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(drain);
+      o.signal?.removeEventListener('abort', stop);
+      releasePipes(child);
+      resolve(v);
+    }
+  });
+}
+

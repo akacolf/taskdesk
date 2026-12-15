@@ -1,4 +1,4 @@
-// Settings › Keys (G K; docs/secrets.md, server/routes/secrets.ts): the keys programs and agents use, in the
+// Settings › Passwords and keys › Keys (G K; docs/secrets.md, server/routes/secrets.ts): the keys programs and agents use, in the
 // person's vaults. Built like Passwords: a list sorted by what needs the person (a connector waits for a key, a check
 // failed, Taskdesk cannot open a key it uses at its level), then the keys in use, then the ones only agents and
 // scripts use; the open one's detail sits on the right (below its row on a narrow screen): the masked value, revealed
@@ -13,9 +13,10 @@ import { Input } from "./components/ui/input.tsx";
 import { keyAway } from "./surface.tsx";
 import { inOverlay, isTyping } from "./typing.ts";
 import { ago } from "./md.tsx";
-import { OPEN_SECRET, takePendingSecret } from "./secretlink.tsx";
+import { NEW_SECRET, OPEN_SECRET, takePendingSecret } from "./secretlink.tsx";
 import { matches, partOf, sortSecrets, usedLabel } from "./secretlist.ts";
 import { useT } from "./i18n.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
 
 // i18n-ignore: translated at render
 const LEVELS: { value: SecretLevel; label: string; tip: string }[] = [
@@ -74,7 +75,8 @@ export function SecretsPage({ flash, onSection }: { flash: (text: string) => voi
     load();
     const take = () => {
       const id = takePendingSecret();
-      if (id) (setOpen(id), setCreating(false));
+      if (id === NEW_SECRET) (setCreating(true), setOpen(null));
+      else if (id) (setOpen(id), setCreating(false));
     };
     take();
     window.addEventListener(OPEN_SECRET, take);
@@ -246,7 +248,7 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState("");
-  const [drop, setDrop] = useState(false);
+  const [confirmUi, ask] = useConfirm();
   const valueRef = useRef<HTMLInputElement>(null);
   const svc = r.service === "taskdesk" ? undefined : r.service;
   const run = (what: string, fn: () => Promise<unknown>) => {
@@ -270,8 +272,8 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
     );
   };
   const level = (l: SecretLevel) => void run("level", () => api.secretLevel(r.name, l, svc).then((x) => (flash(tr("{name} is in {vault} now.", { name: r.name, vault: x.vault })), reload())));
-  const remove = () => {
-    if (!drop) return setDrop(true);
+  const remove = async () => {
+    if (!(await ask({ title: tr("Delete {name}?", { name: r.name }), body: tr("Agents can no longer use it. It stays in the archive of its vault."), action: tr("Delete") }))) return;
     void run("delete", () => api.secretDelete(r.name, svc).then(() => (flash(tr("{name} deleted (in the archive of its vault).", { name: r.name })), onClose(), reload())));
   };
   useEffect(() => {
@@ -409,10 +411,11 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
         )}
         <span className="mrow-fill" />
         {!r.missing && (
-          <Button variant={drop ? "danger" : "ghost"} size="sm" busy={busy === "delete"} onClick={remove} onBlur={() => setDrop(false)}>
-            {drop ? tr("Click again to delete") : tr("Delete")}
+          <Button variant="ghost" size="sm" busy={busy === "delete"} onClick={() => void remove()}>
+            {tr("Delete")}
           </Button>
         )}
+        {confirmUi}
       </div>
       {r.missing && <Badge tone="warn">{tr("Connectors that need it connect once it is stored")}</Badge>}
     </div>

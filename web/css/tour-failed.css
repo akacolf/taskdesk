@@ -1,0 +1,3 @@
+/* tour-failed: loaded after styles.css (main.tsx imports every file in web/css). */
+/* The welcome tour when its setup check did not load (Onboarding.tsx, setupFailed): the error and Try again. */
+.tour-failed { display: grid; justify-items: center; gap: 12px; max-width: 420px; text-align: center; color: var(--ink-muted); }

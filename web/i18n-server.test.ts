@@ -33,6 +33,9 @@ test('English passes through unchanged, unknown text too', () => {
   }
   assert.equal(serverTextIn('de', 'Something an agent wrote'), 'Something an agent wrote');
   assert.equal(serverTextIn('de', 'Moved to'), 'Moved to');
+  // A task titled like an Object.prototype member is unknown text, not a table entry:
+  // `in` walks the prototype chain and used to hand back the inherited function.
+  for (const s of ['constructor', 'toString', 'hasOwnProperty', 'valueOf']) assert.equal(serverTextIn('de', s), s);
 });
 
 test('German: exact texts, templates and translated parts', () => {
@@ -50,6 +53,18 @@ test('German: exact texts, templates and translated parts', () => {
   assert.equal(serverTextIn('de', 'Free up disk and memory on this server'), 'Speicherplatz und Arbeitsspeicher auf diesem Server freigeben');
   assert.equal(serverTextIn('de', 'Budget stays $40/month'), 'Budget bleibt bei $40/Monat');
   assert.equal(serverTextIn('de', 'Error: Claude rejected the token of this account.'), 'Fehler: Claude hat das Token dieses Kontos abgelehnt.');
+  // Pushes that stayed English: a waiting decision stack, a key request, a connector request's body.
+  assert.equal(serverTextIn('de', '2 decisions wait: PR round 2'), '2 Entscheidungen warten: PR round 2');
+  assert.equal(serverTextIn('de', '1 decision waits: PR round 2'), '1 Entscheidung wartet: PR round 2');
+  assert.equal(serverTextIn('de', 'Use api.stripe.com?'), 'api.stripe.com nutzen?');
+  assert.equal(serverTextIn('de', 'Release: needs a fix · read only, 15 min'), 'Release: needs a fix · nur lesen, 15 Min.');
+  assert.equal(serverTextIn('de', 'Release: needs a fix · read and write, 15 min'), 'Release: needs a fix · lesen und schreiben, 15 Min.');
+  // The push of a text an agent put into the clipboard (server/clipsend.ts).
+  assert.equal(serverTextIn('de', 'Copy: Wifi password'), 'Kopieren: Wifi password');
+  assert.equal(serverTextIn('de', 'Tap Copy to put the text into your clipboard. hunt… (24 characters)'), 'Tippe auf „Kopieren“, um den Text in deine Zwischenablage zu legen. hunt… (24 Zeichen)');
+  // The app's note of a login that broke (web/App.tsx): the reason is a server text of its own.
+  assert.equal(serverTextIn('de', 'Login needs you: files: Not signed in · ⇧M'), 'Login braucht dich: files: Nicht angemeldet · ⇧M');
+  assert.equal(serverTextIn('de', 'Login needs you: bank: Sign-in broken: invalid_grant (and 2 more) · ⇧M'), 'Login braucht dich: bank: Anmeldung kaputt: invalid_grant (und 2 weitere) · ⇧M');
   assert.equal(
     serverTextIn('de', 'Claude Code cannot run the model gemma4:e4b: Ollama does not have it. Download it (ollama pull gemma4:e4b) or pick another model: ⌘⇧M (⌘K → Model…).'),
     'Claude Code kann das Modell gemma4:e4b nicht ausführen: Ollama hat es nicht. Lade es herunter (ollama pull gemma4:e4b) oder wähle ein anderes Modell: ⌘⇧M (⌘K → Modell…).',

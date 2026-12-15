@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ChatEvent } from './store.ts';
-import { browserStep, checkEvery, checkWatches, parseWatch, resetWatchState, signInPage, WATCH_MS, watchedCards, type CardWatch, type WatchDeps } from './cardwatch.ts';
+import { browserStep, checkEvery, checkWatches, commandKey, deriveWatch, parseWatch, resetWatchState, secretsSet, seenConnectors, signInPage, SIGNIN_WORDS, WATCH_MS, watchedCards, type CardWatch, type ConnectorSeen, type WatchDeps } from './cardwatch.ts';
 
 const SIGNIN = 'https://app.example.com/login';
 
@@ -187,4 +187,228 @@ test('checkWatches: after a handover the command never runs as the new owner', a
   await checkWatches(ok.d, 2_000);
   assert.equal(runs, 1);
   assert.equal(ok.done.length, 1);
+});
+
+// ---- Derived watches: cards without `watch` that wait for a step Taskdesk can check ----
+
+const card = (over: Partial<Parameters<typeof deriveWatch>[0]> = {}) => ({ question: 'Run this', links: [], commands: [], ...over });
+
+test('secretsSet: only when every command on the card stores keys; --service and its value are no key name', () => {
+  assert.deepEqual(secretsSet([{ command: 'taskdesk secret set LINEAR_API_KEY' }]), [{ name: 'LINEAR_API_KEY' }]);
+  assert.deepEqual(secretsSet([{ command: '/opt/taskdesk/kit/bin/taskdesk secret set --stdin A_KEY && taskdesk apply' }]), [{ name: 'A_KEY' }]);
+  assert.deepEqual(secretsSet([{ command: 'taskdesk secret set --service acme-stripe API_KEY' }]), [{ name: 'API_KEY', service: 'acme-stripe' }]);
+  assert.deepEqual(secretsSet([{ command: 'taskdesk secret set --service=taskdesk B_KEY' }]), [{ name: 'B_KEY' }]);
+  assert.deepEqual(secretsSet([{ command: 'taskdesk secret get A_KEY' }, { command: 'echo taskdesk secret set' }]), []);
+  assert.deepEqual(secretsSet([{ command: 'taskdesk secret set A_KEY', where: 'mac' }]), []);
+  // Other commands remain on the card: it waits for more than the key.
+  assert.deepEqual(secretsSet([{ command: 'taskdesk secret set A_KEY' }, { command: 'gh auth login' }]), []);
+  assert.deepEqual(secretsSet([{ command: 'taskdesk secret set A_KEY && ./deploy.sh' }]), []);
+});
+
+test('SIGNIN_WORDS: sign-in phrases, not bare account, token or connect', () => {
+  for (const t of ['Sign in to Linear', 'Log in again', 'Please re-authorize', 'Replace the key', 'Store the API key', 'Your API key']) assert.ok(SIGNIN_WORDS.test(t), t);
+  for (const t of ['Which account should pay?', 'The token budget is used up', 'Connect the dots', 'Merge the PR']) assert.ok(!SIGNIN_WORDS.test(t), t);
+});
+
+test('deriveWatch: a secret command, connector and provider sign-ins, sign-in links', () => {
+  assert.deepEqual(deriveWatch(card({ question: 'Paste the Stripe secret', commands: [{ command: 'taskdesk secret set STRIPE_KEY' }] }), { server: false }), { secrets: [{ name: 'STRIPE_KEY' }] });
+  assert.deepEqual(deriveWatch(card({ question: 'Log in again', links: [{ label: 'Connectors', url: '#/settings/connector-github' }] }), { server: true })?.connectors, ['github']);
+  assert.deepEqual(deriveWatch(card({ question: 'Fix it', links: [{ label: 'Connectors', url: '#/settings/connectors' }] }), { server: true })?.connectors, []);
+  assert.deepEqual(deriveWatch(card({ question: 'Sign in to linear again' }), { server: true })?.connectors, []);
+  assert.deepEqual(deriveWatch(card({ commands: [{ command: 'taskdesk login linear' }] }), { server: true })?.connectors, ['linear']);
+  // Where nothing reads connector states (a computer for one person): no connector watch.
+  assert.equal(deriveWatch(card({ commands: [{ command: 'taskdesk login linear' }] }), { server: true, connectors: false }), null);
+  // Providers: by a non-Taskdesk command or a link to Settings › AI providers, not by sign-in words alone.
+  assert.equal(deriveWatch(card({ commands: [{ command: 'codex login' }] }), { server: false })?.providers, true);
+  assert.equal(deriveWatch(card({ question: 'Set it up', links: [{ label: 'AI providers', url: '#/settings/accounts' }] }), { server: false })?.providers, true);
+  assert.equal(deriveWatch(card({ question: 'Sign in to OpenAI Codex' }), { server: false, connectors: false }), null);
+  assert.equal(deriveWatch(card({ question: 'Approve the login', links: [{ label: 'Open', url: 'https://app.example.com/login' }] }), { server: true })?.page, 'https://app.example.com/login');
+  // Not on a computer (no server browser), not for an app page.
+  assert.equal(deriveWatch(card({ question: 'Approve', links: [{ label: 'Open', url: 'https://app.example.com/login' }] }), { server: false }), null);
+  assert.equal(deriveWatch(card({ question: 'Look at this', links: [{ label: 'Page', url: 'https://app.example.com/dashboard' }] }), { server: true }), null);
+});
+
+test('deriveWatch: never for a card that asks for a choice or values', () => {
+  const cmd = { commands: [{ command: 'taskdesk secret set X' }] };
+  for (const extra of [{ options: [{ label: 'Done' }] }, { fields: [{}] }, { more: [{}] }, { input: {} }, { offer: true }, { multi: true }, { approval: { url: 'https://g.example.com' } }])
+    assert.equal(deriveWatch(card({ ...cmd, ...extra }), { server: true }), null, JSON.stringify(extra));
+  assert.equal(deriveWatch(card({ question: 'Which plan?' }), { server: true }), null);
+});
+
+test('commandKey: binary and first argument, without paths, env and sudo', () => {
+  assert.equal(commandKey('"/usr/local/bin/codex" login --device-auth'), 'codex login');
+  assert.equal(commandKey('codex login'), 'codex login');
+  assert.equal(commandKey('HOME=/home/x sudo -u td-alice /usr/bin/agy auth login'), 'agy auth');
+  assert.equal(commandKey(''), '');
+});
+
+test('seenConnectors: states as Connectors shows them, keys of service taskdesk by name', () => {
+  assert.deepEqual(seenConnectors([{ name: 'stripe', state: 'ok', keys: ['taskdesk/STRIPE_KEY', 'other/X'] }, { name: 'gh', state: 'needs-login' }, { name: 'odd', state: 'weird' }]), [
+    { name: 'stripe', state: 'ok', keys: ['STRIPE_KEY'] },
+    { name: 'gh', state: 'needs-login' },
+    { name: 'odd', state: 'error' },
+  ]);
+});
+
+const dask = (derived: NonNullable<CardWatch['derived']>, over: Partial<Extract<ChatEvent, { kind: 'ask' }>> = {}) => ask({ watch: { derived, owner: null }, ...over });
+
+test('watchedCards: a card with only a derived watch is watched', () => {
+  assert.equal(watchedCards([dask({ secrets: [{ name: 'X' }] })], 2_000).length, 1);
+  assert.equal(watchedCards([dask({})], 2_000).length, 0);
+});
+
+test('checkWatches: a secret command card closes once the key is stored after the card came up (never reads the value)', async () => {
+  resetWatchState();
+  let storedAt = 0;
+  const asked: string[] = [];
+  const evs = [dask({ secrets: [{ name: 'LINEAR_API_KEY' }, { name: 'API_KEY', service: 'acme' }] })];
+  const { d, done } = deps(evs, { secretSince: (_t, name, since, service) => (asked.push(`${service ?? 'taskdesk'}/${name}`), storedAt >= since) });
+  await checkWatches(d, 2_000);
+  assert.equal(done.length, 0);
+  storedAt = 500; // an older copy from before the card: not the step
+  await checkWatches(d, 13_000);
+  assert.equal(done.length, 0);
+  storedAt = 20_000;
+  await checkWatches(d, 24_000);
+  assert.equal(done.length, 1);
+  assert.match(done[0].note, /LINEAR_API_KEY/);
+  assert.match(done[0].note, /acme\/API_KEY/);
+  assert.match(done[0].note, /did not read the value/);
+  assert.deepEqual([...new Set(asked)].sort(), ['acme/API_KEY', 'taskdesk/LINEAR_API_KEY']);
+});
+
+test('checkWatches: a derived watch never runs for a new owner after a handover', async () => {
+  resetWatchState();
+  const evs = [ask({ watch: { derived: { secrets: [{ name: 'X' }] }, owner: 'alice' } })];
+  const { d, done } = deps(evs, { owner: () => 'bob', secretSince: () => true });
+  await checkWatches(d, 2_000);
+  assert.equal(done.length, 0);
+});
+
+test('checkWatches: a connector card closes only after the connector was seen signed out and then works', async () => {
+  resetWatchState();
+  let rows: ConnectorSeen[] = [{ name: 'linear', state: 'ok' }, { name: 'github', state: 'needs-login' }];
+  const evs = [dask({ connectors: [] }, { question: 'Log in again to github' })];
+  const { d, done } = deps(evs, { connectors: async () => rows });
+  await checkWatches(d, 2_000);
+  assert.equal(done.length, 0);
+  rows = [{ name: 'linear', state: 'ok' }, { name: 'github', state: 'ok' }];
+  await checkWatches(d, 13_000);
+  assert.equal(done.length, 1);
+  assert.match(done[0].note, /`github` works now/);
+});
+
+test('checkWatches: a connector that already worked when the card came up never closes it (negative)', async () => {
+  resetWatchState();
+  const evs = [dask({ connectors: ['github'] }, { question: 'Check github' })];
+  const { d, done } = deps(evs, { connectors: async () => [{ name: 'github', state: 'ok' }] });
+  for (let k = 0; k < 3; k++) await checkWatches(d, 2_000 + k * 11_000);
+  assert.equal(done.length, 0);
+  // Cannot tell here (a computer, a failed read): nothing either.
+  resetWatchState();
+  const c = deps([dask({ connectors: ['github'] })], { connectors: async () => null });
+  await checkWatches(c.d, 2_000);
+  assert.equal(c.done.length, 0);
+});
+
+test('checkWatches: one error read is a hiccup, not a sign-in (flapping); two in a row arm the watch', async () => {
+  resetWatchState();
+  const seq: (ConnectorSeen['state'] | null)[] = ['error', 'ok', null, 'error', 'ok'];
+  let i = 0;
+  const evs = [dask({ connectors: ['github'] })];
+  const { d, done } = deps(evs, { connectors: async () => { const s = seq[Math.min(i++, seq.length - 1)]; return s ? [{ name: 'github', state: s }] : null; } });
+  for (let k = 0; k < seq.length; k++) await checkWatches(d, 2_000 + k * 11_000);
+  assert.equal(done.length, 0);
+  resetWatchState();
+  const seq2: ConnectorSeen['state'][] = ['error', 'error', 'ok'];
+  let j = 0;
+  const b = deps([dask({ connectors: ['github'] })], { connectors: async () => [{ name: 'github', state: seq2[Math.min(j++, seq2.length - 1)] }] });
+  for (let k = 0; k < seq2.length; k++) await checkWatches(b.d, 2_000 + k * 11_000);
+  assert.equal(b.done.length, 1);
+});
+
+test('checkWatches: a missing connector (taskdesk add) closes once it is there and works', async () => {
+  resetWatchState();
+  let rows: ConnectorSeen[] = [];
+  const { d, done } = deps([dask({ connectors: ['linear'] })], { connectors: async () => rows });
+  await checkWatches(d, 2_000);
+  rows = [{ name: 'linear', state: 'ok' }];
+  await checkWatches(d, 13_000);
+  assert.equal(done.length, 1);
+});
+
+test('checkWatches: a key connector closes once its key was stored again', async () => {
+  resetWatchState();
+  const evs = [dask({ connectors: ['stripe'] }, { question: 'Replace the key' })];
+  let since = false;
+  const { d, done } = deps(evs, { connectors: async () => [{ name: 'stripe', state: 'ok', keys: ['STRIPE_API_KEY'] }], secretSince: (_t, n) => since && n === 'STRIPE_API_KEY' });
+  await checkWatches(d, 2_000);
+  assert.equal(done.length, 0);
+  since = true;
+  await checkWatches(d, 13_000);
+  assert.equal(done.length, 1);
+  assert.match(done[0].note, /STRIPE_API_KEY/);
+});
+
+const PROVIDERS = [
+  { id: 'claude', names: ['Claude'], commands: ['claude setup-token'] },
+  { id: 'or', names: ['OpenRouter'], commands: [] },
+];
+
+test('checkWatches: a provider sign-in card closes when the provider of its command turns signed in', async () => {
+  resetWatchState();
+  let ready = false;
+  const asked: string[] = [];
+  const evs = [dask({ providers: true }, { question: 'Run this', commands: [{ label: 'Sign in', command: '"/usr/local/bin/claude" setup-token' }] })];
+  const { d, done } = deps(evs, { providers: () => PROVIDERS, provider: async (_t, id) => (asked.push(id), ready) });
+  await checkWatches(d, 2_000);
+  assert.equal(done.length, 0);
+  ready = true;
+  await checkWatches(d, 13_000);
+  assert.equal(done.length, 1);
+  assert.match(done[0].note, /Claude/);
+  // Only the matched provider was asked, never every provider.
+  assert.deepEqual([...new Set(asked)], ['claude']);
+});
+
+test('checkWatches: by name only with a link to Settings › AI providers; ready all along or unknown never closes', async () => {
+  resetWatchState();
+  let ready: boolean | null = false;
+  const evs = [dask({ providers: true }, { question: 'Add the OpenRouter key', links: [{ label: 'AI providers', url: '#/settings/accounts' }] })];
+  const { d, done } = deps(evs, { providers: () => PROVIDERS, provider: async (_t, id) => (id === 'or' ? ready : true) });
+  await checkWatches(d, 2_000);
+  ready = true;
+  await checkWatches(d, 13_000);
+  assert.equal(done.length, 1);
+  // Without the link the name alone matches nothing.
+  resetWatchState();
+  let asks = 0;
+  const b = deps([dask({ providers: true }, { question: 'Add the OpenRouter key', commands: [{ label: 'x', command: 'echo hi' }] })], { providers: () => PROVIDERS, provider: async () => (asks++, false) });
+  await checkWatches(b.d, 2_000);
+  assert.equal(asks, 0);
+  // Ready all along, or cannot tell: never.
+  resetWatchState();
+  for (const r of [true, null]) {
+    resetWatchState();
+    const c = deps([dask({ providers: true }, { question: 'x', commands: [{ label: 'x', command: 'claude setup-token' }] })], { providers: () => PROVIDERS, provider: async () => r });
+    for (let k = 0; k < 3; k++) await checkWatches(c.d, 2_000 + k * 11_000);
+    assert.equal(c.done.length, 0);
+  }
+});
+
+test('checkWatches: a sign-in link arms only on its own site, then closes like a browser card', async () => {
+  resetWatchState();
+  const evs = [dask({ page: SIGNIN })];
+  // A sign-in page on another site in the task's tab proves nothing.
+  let urls = ['https://accounts.google.com/signin', 'https://other.example.org/home', 'https://other.example.org/home'];
+  let i = 0;
+  const a = deps(evs, { tab: async () => ({ url: urls[Math.min(i++, urls.length - 1)] }) });
+  for (let k = 0; k < 3; k++) await checkWatches(a.d, 2_000 + k * 11_000);
+  assert.equal(a.done.length, 0);
+  resetWatchState();
+  urls = [SIGNIN, 'https://app.example.com/projects', 'https://app.example.com/projects'];
+  i = 0;
+  const b = deps(evs, { tab: async () => ({ url: urls[Math.min(i++, urls.length - 1)] }) });
+  for (let k = 0; k < 3; k++) await checkWatches(b.d, 2_000 + k * 11_000);
+  assert.equal(b.done.length, 1);
 });

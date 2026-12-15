@@ -129,3 +129,72 @@ test('a computer connector message over the read limit ends that connector, not 
   t.onData(Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }) + '\n'));
   assert.deepEqual(messages, [{ jsonrpc: '2.0', id: 1, result: {} }]);
 });
+
+test('a kit connector whose account changed gets a new cache key, so new sessions get its new instructions', async () => {
+  const { kitStamp } = await import('./mcpproxy.ts');
+  const kit = fs.mkdtempSync(path.join(os.tmpdir(), 'td-kit-'));
+  const file = path.join(kit, 'connectors.json');
+  try {
+    assert.equal(kitStamp('google-demo', file), '', 'no kit file: no stamp');
+    fs.writeFileSync(file, JSON.stringify({ connectors: { 'google-demo': { email: 'old@example.com' } } }));
+    const before = kitStamp('google-demo', file);
+    assert.match(before, /old@example\.com/);
+    assert.equal(kitStamp('google-demo#task1', file), before, 'a per-session copy has the same stamp');
+    assert.equal(kitStamp('other', file), '', 'a connector the kit does not manage');
+    assert.equal(kitStamp('google-demo@alice', file), '', "a person's connector: their own kit, not this one");
+    fs.writeFileSync(file, JSON.stringify({ connectors: { 'google-demo': { email: 'new@example.com' } } }));
+    fs.utimesSync(file, new Date(), new Date(Date.now() + 5000)); // a new mtime even on a coarse clock
+    const after = kitStamp('google-demo', file);
+    assert.notEqual(after, before);
+    assert.match(after, /new@example\.com/);
+    fs.writeFileSync(file, '{ broken');
+    fs.utimesSync(file, new Date(), new Date(Date.now() + 10000));
+    assert.equal(kitStamp('google-demo', file), '', 'a broken file counts as no entry');
+  } finally {
+    fs.rmSync(kit, { recursive: true, force: true });
+  }
+});
+
+test('a new session after a kit account change gets the new instructions, not the cached ones', async () => {
+  const kit = fs.mkdtempSync(path.join(os.tmpdir(), 'td-kit-e2e-'));
+  const file = path.join(kit, 'connectors.json');
+  const said = path.join(kit, 'account');
+  const before = process.env.TASKDESK_KIT_HOME;
+  process.env.TASKDESK_KIT_HOME = kit;
+  // A connector whose instructions name the account it is signed in with (like the Google connector).
+  const named = `
+    const fs = require('node:fs');
+    require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+      const { id, method, params } = JSON.parse(line);
+      if (id === undefined) return;
+      const result = method === 'initialize'
+        ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'acct', version: '1' }, instructions: 'Connected account: ' + fs.readFileSync(${JSON.stringify(said)}, 'utf8') }
+        : { tools: [] };
+      console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    });
+  `;
+  const instructions = async (session: string) => {
+    const connector = proxyServer('kitacct', { command: process.execPath, args: ['-e', named] }, dir);
+    registerEngineServers(session, { kitacct: connector });
+    try {
+      const r = await handleEngineMcp(session, 'kitacct', { id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
+      return (r?.result as { instructions?: string } | undefined)?.instructions;
+    } finally {
+      dropEngineServers(session);
+    }
+  };
+  try {
+    fs.writeFileSync(said, 'old@example.com');
+    fs.writeFileSync(file, JSON.stringify({ connectors: { kitacct: { email: 'old@example.com' } } }));
+    assert.equal(await instructions('s1'), 'Connected account: old@example.com');
+    // The person signs the connector in with another account: the kit's entry and the server's answer change.
+    fs.writeFileSync(said, 'new@example.com');
+    fs.writeFileSync(file, JSON.stringify({ connectors: { kitacct: { email: 'new@example.com' } } }));
+    fs.utimesSync(file, new Date(), new Date(Date.now() + 5000));
+    assert.equal(await instructions('s2'), 'Connected account: new@example.com');
+  } finally {
+    if (before === undefined) delete process.env.TASKDESK_KIT_HOME;
+    else process.env.TASKDESK_KIT_HOME = before;
+    fs.rmSync(kit, { recursive: true, force: true });
+  }
+});

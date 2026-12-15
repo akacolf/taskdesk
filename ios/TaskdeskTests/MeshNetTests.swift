@@ -113,7 +113,10 @@ final class MeshNetTests: XCTestCase {
         let b = MeshNet.stateDir(MeshServer(control: "https://b.example.com:8443", target: "taskdesk:5272"))
         XCTAssertNotEqual(a, b)
         XCTAssertEqual(a.lastPathComponent, "a.example.com")
-        XCTAssertTrue(["iphone", "ipad"].contains(MeshNet.hostname))
+        XCTAssertTrue(MeshNet.hostname == "ipad" || MeshNet.hostname.hasPrefix("iphone"))
+        XCTAssertEqual(MeshNet.hostname(model: "iPhone18,3"), "iphone-18-3")
+        XCTAssertEqual(MeshNet.hostname(model: "iPad14,1"), "ipad")
+        XCTAssertEqual(MeshNet.hostname(model: "arm64"), "iphone")
     }
     /// A change of the phone's network (Wi-Fi to mobile data) is told to the running node, which keeps running with
     /// the same port and secret; the first report is only remembered, the same network twice changes nothing, a lost

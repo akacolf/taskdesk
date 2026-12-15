@@ -169,6 +169,36 @@ test('Merge: the state goes to the other task, this one is archived with its cha
   assert.equal((await reply(gone.id, 'merge', card.id)).status, 409, 'answered once');
 });
 
+test('Merge puts the open side chats away with their task, like Archive', async () => {
+  const into = work('Invoice page');
+  const gone = work('Invoice copy');
+  const side = store.createTask({ prompt: 'Check the tone', cwd: repo, model: 'opus', title: 'Tone', owner: 'ann', sideOf: gone.id });
+  s.proposeMerge(gone, into, 'same branch');
+  assert.equal((await reply(gone.id, 'merge', cards(gone.id)[0].id)).status, 200);
+  assert.equal(store.getTask(side.id)?.status, 'archived');
+});
+
+test('Merge hands over the messages the agent had not read yet, once', async () => {
+  const into = work('Login page');
+  const gone = work('Login colours');
+  const say = (text: string) => store.addEvent(gone.id, { kind: 'user', text, by: 'person', mode: 'continue', queued: true })!;
+  const kept = say('Use the dark blue, not the light one.');
+  const second = say('And keep the old logo.');
+  const cancelled = say('Make it pink.');
+  store.patchEvent(gone.id, cancelled.id, { hidden: 'cancelled', queued: false });
+  store.updateTask(gone.id, { unread: [kept, second, cancelled].map((e) => ({ text: (e as { text: string }).text, evIds: [e.id] })) });
+  s.proposeMerge(gone, into, 'same branch');
+  assert.equal((await reply(gone.id, 'merge', cards(gone.id)[0].id)).status, 200);
+
+  const got = store.getEvents(into.id).flatMap((e) => (e.kind === 'user' && e.text.includes(gone.id) ? [e.text] : []));
+  assert.equal(got.length, 1);
+  assert.match(got[0], /Use the dark blue, not the light one\.\n\nAnd keep the old logo\./);
+  assert.ok(!got[0].includes('pink'), 'a cancelled message stays cancelled');
+  // Brought back from the archive, this task does not read them a second time.
+  assert.deepEqual(store.getTask(gone.id)?.unread ?? [], []);
+  assert.ok(store.getEvents(gone.id).every((e) => e.kind !== 'user' || !e.queued), 'no bubble says Queued for ever');
+});
+
 test('Merge keeps both schedules, paused jobs and the original state file', async () => {
   const into = work('Weekly report');
   const gone = work('Daily checks');
@@ -535,4 +565,27 @@ test('cachedWorkInfo: a task’s chat is read again only after it changed (or af
   assert.equal(made, 3, 'a patch');
   s.cachedWorkInfo(t, now + 3000 + 3600_000, make);
   assert.equal(made, 4, 'after an hour');
+});
+
+test('side chats: never a merge pair with their own main task or a sibling; a collision with another task is the main task\'s', () => {
+  const mainOf = s.mainsOf([{ id: 'm' }, { id: 's1', sideOf: 'm' }, { id: 's2', sideOf: 'm' }, { id: 'o' }, { id: 'lone', sideOf: 'gone' }]);
+  const c = (a: string, b: string) => ({ a, b, reason: 'r', files: [] });
+  const out = s.onMainTasks([c('m', 's1'), c('s1', 's2'), c('s1', 'o'), c('m', 'o'), c('lone', 'o')], mainOf);
+  assert.deepEqual(out.map((x) => [x.a, x.b]), [['m', 'o'], ['lone', 'o']]);
+});
+
+test('a side chat at work counts for its main task: its collision gets a card while the main task waits', () => {
+  for (const t of store.listTasks()) if (t.status !== 'archived') store.updateTask(t.id, { status: 'archived', busy: false });
+  const main = work('Plans page', wt);
+  const side = store.createTask({ prompt: 'Do: tests', cwd: wt, model: 'opus', title: 'Plans tests', owner: 'ann', sideOf: main.id });
+  const other = work('Checkout flow', wt);
+  store.updateTask(other.id, { createdAt: main.createdAt - 60_000, status: 'input', busy: false });
+  store.updateTask(main.id, { status: 'input', busy: false });
+  store.updateTask(side.id, { status: 'working', busy: true });
+  edit(side.id, path.join(wt, 'src/plans.ts'));
+  edit(other.id, path.join(wt, 'src/plans.ts'));
+  assert.equal(s.checkCollisions(Date.now() + 40 * 86_400_000), 1);
+  assert.deepEqual(cards(main.id).map((c) => c.proposal), [{ kind: 'merge', other: other.id }]);
+  assert.deepEqual(cards(side.id), []);
+  for (const t of [main, side, other]) store.updateTask(t.id, { status: 'archived', busy: false });
 });

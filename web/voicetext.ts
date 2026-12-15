@@ -1,6 +1,6 @@
 // Dictation into a box (the reply box, New task): the mic records, the text comes into the box to edit, and Send while
 // it is still being transcribed sends the text once it is ready. The speech goes the way the person picked
-// (Settings › Dictation): through Taskdesk (the service transcribes the uploaded recording and cleans it up, server/voice.ts)
+// (Settings › Voice): through Taskdesk (the service transcribes the uploaded recording and cleans it up, server/voice.ts)
 // or Apple Speech on this Mac (the desktop app, electron/dictation.cjs `appleTest`, with the same clean-up).
 // The jobs live here, not in a box: leaving the task (or closing the box) keeps them. A text nobody shows goes into that
 // box's saved draft; a send waits for it in the background (with Taskdesk transcribing, the service does the wait, so
@@ -40,9 +40,6 @@ export const joinSaid = (typed: string, said: string) => [typed.trim(), said.tri
 export const appendSaid = (saved: string, said: string) => (saved.trim() ? `${saved.replace(/\s+$/, "")} ${said.trim()}` : said.trim());
 
 type Job = {
-  seq: number;
-  /** the box: a task id, or "new" (New task) */
-  box: string;
   /** the service's recording (Taskdesk transcribes), null for Apple Speech on this Mac */
   rec: Promise<string | null>;
   text: Promise<string>;
@@ -50,13 +47,12 @@ type Job = {
   seconds: number;
   /** live on-device preview heard while recording (shown in grey until the final cleaned text replaces it) */
   preview: string;
-  done: boolean;
-  /** sent with Send before the text was ready: it goes nowhere else */
-  sent: boolean;
+  /** Ready, but an earlier recording in the same box may still be pending. */
+  result?: { said: string; error?: string };
 };
 
-const jobs = new Map<number, Job>();
-let seq = 0;
+/** Recording order per box (a task id, or "new"). Transcriptions run in parallel. */
+const jobs = new Map<string, Job[]>();
 const watchers = new Set<() => void>();
 /** The box that shows a text now (its cursor); else the text goes into the box's saved draft. */
 const boxes = new Map<string, (said: string) => void>();
@@ -71,7 +67,7 @@ export const draftKey = (box: string) => (box === "new" ? "new-draft" : `draft:$
 type DesktopSpeech = { appleSpeech?: () => Promise<{ on: boolean }>; appleSpeechTest?: (wav: ArrayBuffer) => Promise<{ raw: string; text: string }> };
 const desktop = () => (typeof window === "undefined" ? undefined : (window as Window & { taskdeskApp?: DesktopSpeech }).taskdeskApp);
 
-/** Apple Speech on this Mac is on (Settings › Dictation, the desktop app showing a server): asked once per recording. */
+/** Apple Speech on this Mac is on (Settings › Voice, the desktop app showing a server): asked once per recording. */
 async function appleHere(): Promise<boolean> {
   const d = desktop();
   if (!d?.appleSpeech || !d.appleSpeechTest) return false;
@@ -92,12 +88,12 @@ async function serverText(id: string): Promise<string> {
 /** Starts writing down a recording for a box. */
 export function dictate(box: string, recording: Recording, draft?: BoxDraft): void {
   errors.delete(box);
-  const n = ++seq;
   let resolveRec: (id: string | null) => void = () => {};
   const rec = new Promise<string | null>((ok) => (resolveRec = ok));
   const text = (async () => {
     if (await appleHere()) {
       resolveRec(null);
+      await recording.liveStopped;
       const r = await desktop()!.appleSpeechTest!(await recording.wav.arrayBuffer());
       // With text in the box, the clean-up runs again with it (the desktop app's own clean-up does not see the box).
       if (r.raw && draft && (draft.before.trim() || draft.after.trim())) return (await api.cleanupDictated(r.raw, draft).catch(() => r.text || r.raw)).trim();
@@ -113,23 +109,32 @@ export function dictate(box: string, recording: Recording, draft?: BoxDraft): vo
     resolveRec(id);
     return (await serverText(id)).trim();
   })();
-  const job: Job = { seq: n, box, rec, text, seconds: recording.seconds, preview: (recording.live ?? "").trim(), done: false, sent: false };
-  jobs.set(n, job);
+  const job: Job = { rec, text, seconds: recording.seconds, preview: (recording.live ?? "").trim() };
+  const queue = jobs.get(box) ?? [];
+  queue.push(job);
+  jobs.set(box, queue);
   changed();
   void text.then(
-    (said) => {
-      job.done = true;
-      jobs.delete(n);
-      if (!job.sent && said) deliver(box, said);
-      changed();
-    },
-    (e: Error) => {
-      job.done = true;
-      jobs.delete(n);
-      if (!job.sent) errors.set(box, e.message);
-      changed();
-    },
+    (said) => finish(box, job, said),
+    (e: unknown) => finish(box, job, "", e instanceof Error ? e.message : translate(getLang(), "The transcription failed.")),
   );
+}
+
+/** Release only the ready words up to the first gap, in one insertion at the cursor. */
+function finish(box: string, job: Job, said: string, error?: string) {
+  job.result = { said, error };
+  const queue = jobs.get(box);
+  if (queue?.[0] !== job) return; // An earlier recording is pending, or Send or Drop already took this job.
+  const parts: string[] = [];
+  while (queue[0]?.result) {
+    const result = queue[0].result;
+    queue.shift();
+    if (result.error) errors.set(box, result.error);
+    if (result.said) parts.push(result.said);
+  }
+  if (!queue.length) jobs.delete(box);
+  if (parts.length) deliver(box, parts.join(" "));
+  changed();
 }
 
 /** A text for a box: into the open box at its cursor, else at the end of its saved draft. */
@@ -148,14 +153,9 @@ function deliver(box: string, said: string) {
 export type Dictated = { rec: Promise<string | null>; text: () => Promise<string>; /** all the recordings' length */ seconds: number };
 
 /** Texts of this box still being written down (not sent). */
-export const working = (box: string) => [...jobs.values()].filter((j) => j.box === box && !j.sent).length;
+export const working = (box: string) => jobs.get(box)?.length ?? 0;
 /** Combined live preview of pending jobs for this box (shown in grey until the final cleaned text replaces it). */
-export const previewOf = (box: string) =>
-  [...jobs.values()]
-    .filter((j) => j.box === box && !j.sent && j.preview)
-    .sort((a, b) => a.seq - b.seq)
-    .map((j) => j.preview)
-    .join(" ");
+export const previewOf = (box: string) => (jobs.get(box) ?? []).map((j) => j.preview).filter(Boolean).join(" ");
 export const errorOf = (box: string) => errors.get(box) ?? null;
 export const clearError = (box: string) => {
   if (errors.delete(box)) changed();
@@ -163,8 +163,7 @@ export const clearError = (box: string) => {
 
 /** Drops the box's texts still being written down (the box's ×). */
 export function dropWorking(box: string) {
-  for (const j of jobs.values()) if (j.box === box && !j.sent) j.sent = true;
-  changed();
+  if (jobs.delete(box)) changed();
 }
 
 /** What Send does while the box's text is still being written down: the service's recording when it is the only one
@@ -172,10 +171,9 @@ export function dropWorking(box: string) {
  *  text (Apple Speech here, or several recordings). Null when nothing is being written down. The jobs are taken: their
  *  text no longer comes into the box. */
 export function takeWorking(box: string): Dictated | null {
-  const mine = [...jobs.values()].filter((j) => j.box === box && !j.sent).sort((a, b) => a.seq - b.seq);
-  if (!mine.length) return null;
-  for (const j of mine) j.sent = true;
-  changed();
+  const mine = jobs.get(box);
+  if (!mine) return null;
+  dropWorking(box);
   const all = async () => {
     const got = await Promise.allSettled(mine.map((j) => j.text));
     const texts = got.flatMap((g) => (g.status === "fulfilled" && g.value ? [g.value] : []));
@@ -186,7 +184,7 @@ export function takeWorking(box: string): Dictated | null {
   return { rec: mine.length === 1 ? mine[0].rec : Promise.resolve(null), text: all, seconds: Math.round(mine.reduce((s, j) => s + j.seconds, 0) * 10) / 10 };
 }
 
-/** A box that shows texts: `put` gets each text that is ready while it is open. */
+/** A box that shows texts: `put` gets the next words in recording order while it is open. */
 export function showBox(box: string, put: (said: string) => void): () => void {
   boxes.set(box, put);
   return () => {

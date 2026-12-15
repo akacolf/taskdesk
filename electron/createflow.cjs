@@ -92,7 +92,7 @@ function createFlow(deps) {
   const newId = deps.newRequestId || (() => cc.newRequestId());
   const now = deps.now || (() => Date.now());
   let running = false; // a Create is under way: nothing resets, leaves or starts another until it ends
-  const makeHttp = deps.http || ((provider, token) => cc.makeHttp(provider, token, { fetchImpl: deps.fetchImpl }));
+  const makeHttp = deps.http || ((provider, token) => cc.makeHttp(provider, token, { fetchImpl: deps.fetchImpl, device: deps.device || 'computer' }));
   let secret = ''; // the provider token: memory only, dropped on leave() and after the creation
   let http = null;
   let catalog = null;
@@ -143,7 +143,7 @@ function createFlow(deps) {
   /** The model the page draws (no token: only its masked form). */
   function view() {
     const prov = p();
-    const out = { ...m, ...said('busy'), ...said('error'), providerName: prov.name, kind: prov.kind, tokenUrl: prov.tokenUrl, tokenHelp: prov.tokenHelp, buyUrl: prov.buyUrl || '', creating: running, pending: pendingView() };
+    const out = { ...m, ...said('busy'), ...said('error'), providerName: prov.name, kind: prov.kind, tokenUrl: prov.tokenUrl, tokenHelp: (cc.factsOf(m.provider, deps.device) || prov).tokenHelp, buyUrl: prov.buyUrl || '', creating: running, pending: pendingView() };
     if (m.step === 'plan' && catalog) {
       out.regions = catalog.regions.map((r) => ({ id: r.id, label: r.label }));
       out.tiers = cc.tiersIn(catalog.sizes, m.region).map((t) => ({ id: t.id, label: t.label, note: t.note, available: !!t.size, price: t.price == null ? '' : cc.formatPrice(t.price, catalog.currency), size: t.size ? t.size.id : '' }));
@@ -233,6 +233,7 @@ function createFlow(deps) {
     set({ step: 'creating', busy: 'Starting', progress: [], error: '' });
     const fresh = async () => ({ claim: await deps.makeToken(), at: now() });
     let server = null;
+    let sentNow = false;
     try {
       const retry = !!(rec && rec.sent);
       if (!rec) {
@@ -263,7 +264,10 @@ function createFlow(deps) {
           store.write((rec = { ...rec, ...(await fresh()), sent: false }));
           return await deps.userData(rec.claim, kind);
         },
-        onSent: () => store.write((rec = { ...rec, sent: true, sentAt: now() })),
+        onSent: () => {
+          sentNow = true;
+          store.write((rec = { ...rec, sent: true, sentAt: now() }));
+        },
         onMade: (made) => {
           store.write((rec = { ...rec, sent: true, server: { id: String(made.id), name: made.name || '' } }));
           // Listed until this computer joins it or the person deleted it (createdlist.cjs).
@@ -276,9 +280,9 @@ function createFlow(deps) {
     } catch (err) {
       running = false;
       if (err && err.kind === 'gone' && rec) store.write((rec = { ...rec, blocked: 'gone' }));
-      // Surely nothing made (the provider refused, or the call never went out): the next Create starts fresh.
-      // A server id the provider gave (an error while waiting for its IP) always stays.
-      else if (rec && !rec.server && (!rec.sent || (!err.maybeMade && !cc.mayHaveMade(err)))) store.clear();
+      // Surely nothing made (the provider refused this create call, or no create call went out): the next Create starts fresh.
+      // A server id the provider gave (an error while waiting for its IP) or an earlier create whose retry lookup failed stays.
+      else if (rec && !rec.server && (!rec.sent || (sentNow && !err.maybeMade && !cc.mayHaveMade(err)))) store.clear();
       // The note goes around the error as one key ({error} the provider's English, already filled), so it reads as a sentence.
       const said = errorOf(err);
       if (err && err.maybeMade) return set({ step: 'plan', busy: '', error: '{error} It may have made the server anyway. Taskdesk checks for it again before it makes anything; wait a few minutes, then press Create.', errorVars: { error: cc.fill(said.error, said.errorVars) } });

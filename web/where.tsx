@@ -28,7 +28,7 @@ document.documentElement.classList.add('electron');
 localizeKeys(document.body);
 for (const type of ['dragover', 'drop'] as const) window.addEventListener(type, (e) => e.preventDefault());
 
-const CTX: Ctx = { app: true, onServer: false, canLocal: false, computer: false, mac: false, bring: false };
+const CTX: Ctx = { app: true, onServer: false, canLocal: false, computer: false, mac: false, bring: false, keys: true };
 
 /** Where the wizard starts from the page's query (where.html?at=…): 'create' is the rent under way, shown on S5. */
 function startOf(q: URLSearchParams): { flow: Flow; cancel: boolean; preset: { provider?: string; size?: string } } {

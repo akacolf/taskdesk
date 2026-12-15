@@ -5,6 +5,7 @@
 import type { ChatEvent, Task } from './store.ts';
 import { costOf, type UsageRow } from './usagelog.ts';
 import { botDirOf, slugOf } from '../web/botdir.ts';
+import { instantOf, wallOf } from '../web/wallclock.ts';
 
 /** What the Bot may do without asking (everything above it becomes a card). */
 /** A face as text for titles and sentences: a drawn glyph ("g:<glyph>:<color>", web/BotFace.tsx) has none. */
@@ -21,7 +22,7 @@ export type Bot = {
   face: string;
   /** One or two sentences: the outcome it owns. bot.md in its folder holds the whole job. */
   job: string;
-  /** USD per month of real company spend the Bot may decide on (domains, mailboxes, tools); not its Claude use.
+  /** USD per month of real company spend the Bot may decide on (domains, mailboxes, tools); not its AI use.
    *  0 = every payment is a card first. Each payment still needs the person's approval (card_fill). */
   budget: number;
   /** What it spent: one row per payment, recorded by its agent (POST /api/tasks/:id/bot {"spend": {...}}). */
@@ -51,8 +52,7 @@ export type Spend = { at: number; usd: number; what: string };
 const FACES = ['g:ghost:blue', 'g:bolt:orange', 'g:flask:purple', 'g:planet:teal', 'g:bulb:yellow', 'g:owl:green', 'g:atom:pink', 'g:star:red', 'g:cloud:blue', 'g:brush:teal'];
 export { slugOf };
 
-/** Whether an agent's change would raise a Bot's budget. Agents may change every other field of a Bot (also their
- *  own), also its level; a new Bot starts with no budget. */
+/** Whether an agent's change would raise a Bot's budget. A new Bot starts with no budget. */
 export function raisesBudget(prev: Pick<Bot, 'budget'> | null | undefined, next: Pick<Bot, 'budget'>): boolean {
   return next.budget > (prev?.budget ?? 0);
 }
@@ -131,23 +131,25 @@ export function unitOf(raw: string): string {
     .join(' / ');
 }
 
-/** Monday 00:00 local time of the week `now` is in. */
-export function weekStart(now = Date.now()): number {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  return d.getTime();
+/** The first instant of a day on the wall clock of `tz` (a UTC stamp whose fields are that day's), else of the
+ *  server's zone. A midnight the clocks skip is the time they skip to. */
+const dayStart = (day: number, tz?: string | null) => instantOf(day, -Infinity, tz ?? undefined) ?? day;
+
+/** Monday 00:00 of the week `now` is in, where the person is (`tz`, Settings `timeZone`), else in the server's zone. */
+export function weekStart(now = Date.now(), tz?: string | null): number {
+  const w = new Date(wallOf(now, tz ?? undefined));
+  return dayStart(Date.UTC(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate() - ((w.getUTCDay() + 6) % 7)), tz);
 }
-/** The 1st of the month `now` is in, 00:00 local time. */
-export function monthStart(now = Date.now()): number {
-  const d = new Date(now);
-  return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+/** The 1st of the month `now` is in, 00:00 where the person is (`tz`), else in the server's zone. */
+export function monthStart(now = Date.now(), tz?: string | null): number {
+  const w = new Date(wallOf(now, tz ?? undefined));
+  return dayStart(Date.UTC(w.getUTCFullYear(), w.getUTCMonth(), 1), tz);
 }
-/** Company spend this month (the Bot's own records). */
-export const spentThisMonth = (b: Bot, now = Date.now()) => Math.round((b.spends ?? []).filter((s) => s.at >= monthStart(now)).reduce((n, s) => n + s.usd, 0) * 100) / 100;
-export const weekKey = (now = Date.now()) => {
-  const d = new Date(weekStart(now));
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** Company spend this month (the Bot's own records), the month of its owner's zone (`tz`). */
+export const spentThisMonth = (b: Bot, now = Date.now(), tz?: string | null) => Math.round((b.spends ?? []).filter((s) => s.at >= monthStart(now, tz)).reduce((n, s) => n + s.usd, 0) * 100) / 100;
+export const weekKey = (now = Date.now(), tz?: string | null) => {
+  const d = new Date(wallOf(weekStart(now, tz), tz ?? undefined));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 };
 
 /** The task and the tasks it started (workers, parentTaskId), as a set of ids. */
@@ -160,7 +162,7 @@ export function familyOf(taskId: string, tasks: Pick<Task, 'id' | 'parentTaskId'
   return ids;
 }
 
-/** Dollars of Claude use of the Bot and its workers in `rows` (list-price equivalent): shown, never capped. */
+/** Dollars of AI use of the Bot and its workers in `rows` (list-price equivalent): shown, never capped. */
 export function spentOf(ids: Set<string>, rows: UsageRow[]): number {
   let c = 0;
   for (const r of rows) if (r.task && ids.has(r.task)) c += costOf(r);
@@ -190,7 +192,7 @@ export type BotStats = {
   spent: number;
   budget: number;
   budgetState: BudgetState;
-  /** Claude use of the Bot and its workers this week (list-price equivalent, Settings › Usage and costs); information only. */
+  /** AI use of the Bot and its workers this week (list-price equivalent, Settings › AI cost); information only. */
   aiCost: number;
   /** All its routines: checks, runs started and runs that ended quiet (WorkflowJob.tally). */
   tally?: { checks: number; runs: number; quiet: number };
@@ -250,8 +252,9 @@ export function assistantStats(
   wa: { linked: boolean; via?: string[]; state: string; number: string | null; allowed: number; guests: number },
   aiCost: number,
   now = Date.now(),
+  tz?: string | null,
 ): BotStats {
-  const since = weekStart(now);
+  const since = weekStart(now, tz);
   const week = chat.filter((e) => e.at >= since);
   const jobs = t.workflow?.jobs ?? [];
   const routines = jobs.map((j) => ({ cron: j.cron, what: j.title || (j.prompt.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim().slice(0, 90), nextRunAt: j.paused ? null : (j.nextRunAt ?? null), paused: !!j.paused }));
@@ -281,12 +284,12 @@ export function assistantStats(
   };
 }
 
-export function statsOf(t: Task, events: ChatEvent[], aiCost: number, now = Date.now()): BotStats {
+export function statsOf(t: Task, events: ChatEvent[], aiCost: number, now = Date.now(), tz?: string | null): BotStats {
   const bot = t.bot!;
   const jobs = t.workflow?.jobs ?? [];
   const runs = jobs.map((j) => j.lastRunAt ?? 0).filter(Boolean);
   const next = jobs.filter((j) => !j.paused).map((j) => j.nextRunAt);
-  const spent = spentThisMonth(bot, now);
+  const spent = spentThisMonth(bot, now, tz);
   const state = budgetState(bot.budget, spent);
   // Paused after failed runs (countFailure in runner.ts) is stuck; a routine the person paused by hand is not.
   const paused = jobs.find((j) => j.paused && (j.failures ?? 0) >= 3);
@@ -333,7 +336,7 @@ Your job: ${b.job}${companyLine(b.company)}${unitNote}
 
 1. Read your folder ${b.dir}: bot.md (your full job, rules and how to report), memory.md (what you learned), threads.md (your detail notes on open work), and the last 40 lines of journal.md. When the folder or bot.md is missing, make it: write bot.md from your job above (outcome, what good looks like, what you never do, how you report) and tell ${n} on a card that it is ready to read.
 2. Call \`mcp__taskdesk__run_input\`: what woke you (the gate's output), your company budget left this month, cards still open for ${n}, and your work list.
-3. Work toward the outcome. Your level is ${b.level} (${LEVELS[b.level]}): ${levelRule(b.level)} Standing approvals of ${n} in bot.md (e.g. an email text ${n} approved once) count as approved; follow them exactly. Anything else above your level: one ask_user card with your recommendation first. Big or parallel work you may split over several wake-ups: keep its details in threads.md. ${workRule(t.id, n)} Money: your budget is for real company spend (domains, mailboxes, tools), not your Claude use. A payment within what is left this month you may start (card_fill still asks ${n} on the phone); above it, a card first. Record every payment at once: POST /api/tasks/${t.id}/bot {"spend": {"usd": <dollars>, "what": "<what, from whom>"}}.
+3. Work toward the outcome. Your level is ${b.level} (${LEVELS[b.level]}): ${levelRule(b.level)} Standing approvals of ${n} in bot.md (e.g. an email text ${n} approved once) count as approved; follow them exactly. Anything else above your level: one ask_user card with your recommendation first. Big or parallel work you may split over several wake-ups: keep its details in threads.md. ${workRule(t.id, n)} Money: your budget is for real company spend (domains, mailboxes, tools), not your AI use. A payment within what is left this month you may start (card_fill still asks ${n} on the phone); above it, a card first. Record every payment at once: POST /api/tasks/${t.id}/bot {"spend": {"usd": <dollars>, "what": "<what, from whom>"}}.
 4. Before you end: add one line to journal.md (\`YYYY-MM-DD HH:MM · what you did · result\`), update threads.md and your work list, put real lessons (corrections from ${n}, facts you had to find out) into memory.md (short, no logs; keep it under about 3 KB: merge and drop old lines), and set your status line with the \`api\` tool: POST /api/tasks/${t.id}/bot {"metric": "<state of your outcome in a few words>"}.
 Cards (ask_user) and report_done land in the Bot's thread; ${n}'s answer to your card comes back to this session.${connectors ? ` Connectors in this wake-up: ${connectors.length ? connectors.join(', ') : 'none'} (plus Taskdesk's tools); when you need another one, call \`schedule\` again with the same cron and prompt and add it to \`connectors\`.` : ''}${teamNote}]\n\n`;
 }
@@ -364,8 +367,8 @@ const levelRule = (l: Level) =>
   ][l];
 
 /** The budget line for run_input. */
-export function budgetLine(b: Bot, now = Date.now()): string {
-  const spent = spentThisMonth(b, now);
+export function budgetLine(b: Bot, now = Date.now(), tz?: string | null): string {
+  const spent = spentThisMonth(b, now, tz);
   return b.budget > 0
     ? `Company budget: $${spent.toFixed(2)} of $${b.budget} spent this month, $${Math.max(0, b.budget - spent).toFixed(2)} left (resets on the 1st).`
     : `Company budget: none; every payment is a card first ($${spent.toFixed(2)} spent this month after approval).`;

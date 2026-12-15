@@ -279,3 +279,17 @@ test("a teammate's message queued in the owner's running turn names the teammate
     stop(t.id);
   }
 });
+
+test("a teammate's slash command in the owner's idle task goes in as their text, never as the owner's command", async () => {
+  const t = newTask();
+  const unit = unitForTask(t.id);
+  try {
+    fs.writeFileSync(path.join(log, `${unit}.0.release`), '');
+    await send(t.id, '/compact', 'continue', 'person', undefined, { person: 'tess' });
+    await until('the session reads it', () => reads(unit, 0).length > 0);
+    // Claude Code runs a message as a command only when it is the command alone: the note in front keeps it text.
+    assert.match(reads(unit, 0)[0], /^read:\[Tess wrote this, not Sam[^\]]*\] \/compact$/);
+  } finally {
+    stop(t.id);
+  }
+});

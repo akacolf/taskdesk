@@ -163,6 +163,9 @@ test('providers: the Android app gets its own redirects', () => {
 
 test('call summary for the phone: tool and its first arguments, no account noise', () => {
   assert.equal(callSummary('search_drive_files', { user_google_email: 'x@y', query: 'Steuer 2025', page_size: 10 }), 'search_drive_files (query: Steuer 2025, page_size: 10)');
+  // Short enough for a Touch ID sheet: a list says how many, a long value is cut.
+  assert.equal(callSummary('batch_modify_gmail_message_labels', { thread_ids: ['a', 'b', 'c', 'd'], remove_label_ids: ['INBOX'] }), 'batch_modify_gmail_message_labels (thread_ids: 4 items, remove_label_ids: ["INBOX"])');
+  assert.equal(callSummary('send', { body: 'x'.repeat(80) }), `send (body: ${'x'.repeat(39)}…)`);
 });
 
 test('calls from before connectors come out in the new form (tool, ok/error)', async () => {

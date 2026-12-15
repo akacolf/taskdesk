@@ -10,7 +10,7 @@ import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-terminal-'));
 process.env.TASKDESK_DATA = dir;
 process.env.SHELL = '/bin/bash';
-const { openTerminal, attachTerminal, killTerminal, runningTerminals, setTerminalGrace, clampResize, MAX_COLS, MAX_ROWS } = await import('./terminal.ts');
+const { openTerminal, attachTerminal, plainTail, killTerminal, runningTerminals, setTerminalGrace, clampResize, terminalOutput, writeTerminal, MAX_COLS, MAX_ROWS } = await import('./terminal.ts');
 const store = await import('./store.ts');
 
 /** A stand-in for the pane's WebSocket. */
@@ -32,6 +32,14 @@ function sleeper(taskId?: string) {
 }
 const within = <T>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`still running after ${ms} ms`)), ms))]);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('plainTail: link and title codes go, the output between them stays', () => {
+  const link = (url: string, text: string) => `\x1b]8;;${url}\x1b\\${text}\x1b]8;;\x1b\\`;
+  assert.equal(plainTail(`see ${link('https://example.com/a', 'report.txt')} and ${link('https://example.com/b', 'log.txt')}\r\n`), 'see report.txt and log.txt\n');
+  assert.equal(plainTail('\x1b]0;build\x1b\\\x1b[31merror: no space\x1b[0m\n\x1b]0;shell\x1b\\$ '), 'error: no space\n$ ');
+  // The other end of such a code, BEL, also mixed with ESC \.
+  assert.equal(plainTail('\x1b]0;a\x07one\x1b]0;b\x1b\\two\x1b]0;c\x07three'), 'onetwothree');
+});
 
 test('a terminal no pane attaches to is killed after the grace period', async () => {
   setTerminalGrace(200);
@@ -85,6 +93,21 @@ test('the requester can attach to an account sign-in terminal', async () => {
   const id = openAccountTerminal(requester, { cwd: dir, command: 'true' });
   assert.equal(canAttachTerminal(requester, id), true);
   assert.equal(canAttachTerminal({ person: 'bob', actor: { kind: 'person', person: 'bob' } }, id), false);
+});
+
+test('writeTerminal types into a running terminal (a sign-in code from the phone), not into one that ended', async () => {
+  const { until } = await import('./testuntil.ts');
+  setTerminalGrace(60_000);
+  let id = '';
+  const exited = new Promise<number>((resolve) => {
+    id = openTerminal({ cwd: dir, command: 'echo ready; read -r x; echo "got:$x"', onExit: (code) => resolve(code) });
+  });
+  await until('terminal ready', () => /ready/.test(terminalOutput(id)?.output ?? ''), 5_000);
+  assert.equal(writeTerminal(id, '4/0AbCd\r'), true);
+  await within(exited, 10_000);
+  assert.match(terminalOutput(id)?.output ?? '', /got:4\/0AbCd/);
+  assert.equal(writeTerminal(id, 'more\r'), false);
+  assert.equal(writeTerminal('nope', 'x'), false);
 });
 
 test('clampResize: validates finite positive integers and clamps to safe PTY bounds', () => {

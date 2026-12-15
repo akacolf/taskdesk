@@ -10,6 +10,13 @@ import { profileJson } from './profiles.mjs'
 
 const SETTINGS = path.join(HOME, '.claude', 'settings.json')
 
+/** cua-background's matcher. Bash and chrome-devtools only on a Mac: what it guards there (`open`, AppleScript
+ *  `activate`, Chrome's bringToFront on the person's screen) exists only on macOS, so Linux servers and Windows or
+ *  Linux computers do not start the hook on every Bash call. Cua Driver calls are checked everywhere. */
+export function cuaBackgroundMatcher(platform = process.platform) {
+  return platform === 'darwin' ? 'mcp__cua.*|mcp__chrome-devtools__.*|Bash' : 'mcp__cua.*'
+}
+
 export const HOOKS = {
   'no-ai-attribution': {
     events: [['PreToolUse', 'Bash|mcp__.*']],
@@ -30,9 +37,9 @@ export const HOOKS = {
     timeout: 10,
   },
   'cua-background': {
-    events: [['PreToolUse', 'mcp__cua.*']],
+    events: [['PreToolUse', cuaBackgroundMatcher()]],
     script: path.join(KIT, 'hooks', 'cua-background.mjs'),
-    about: 'Cua Driver stays in the background: no foreground delivery, desktop-scoped input, bring_to_front or set_window_frame',
+    about: 'Work on the Mac stays in the background: no Cua foreground delivery, desktop-scoped input, bring_to_front or set_window_frame; on a Mac in Taskdesk tasks also no chrome-devtools select_page bringToFront and no shell open <url> / open -a <browser> / osascript activate',
     timeout: 10,
   },
   'pinned-installs': {
@@ -42,7 +49,9 @@ export const HOOKS = {
     timeout: 20,
   },
   'merge-needs-green': {
-    events: [['PreToolUse', 'Bash|mcp__github.*__merge_pull_request|mcp__github.*__cancel_workflow_run|mcp__github.*__actions_run_trigger']],
+    // The GitHub tools of a server of its own, of the GitHub plugin (mcp__plugin_github_github__…) and of the claude.ai
+    // connector (mcp__claude_ai_GitHub__…): githubTool in the hook decides.
+    events: [['PreToolUse', 'Bash|mcp__(plugin_[^_]+_|claude_ai_)?[Gg]it[Hh]ub.*__(merge_pull_request|cancel_workflow_run|actions_run_trigger)']],
     script: path.join(KIT, 'hooks', 'merge-needs-green.mjs'),
     about: 'no PR merge while its checks fail or still run, none past a merge queue, no cancelled runs, no fast watch loops (free stand-in for branch protection)',
     timeout: 30,

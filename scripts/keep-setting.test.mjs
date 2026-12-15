@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), 'server', 'lib.sh')
 
 function keep(file, env = {}) {
-  const r = spawnSync('bash', ['-c', `set -euo pipefail; . "${LIB}"; keep_setting "$F" TASKDESK_HOSTNAME taskdesk`], {
+  const r = spawnSync('bash', ['--norc', '-c', `set -euo pipefail; . "${LIB}"; keep_setting "$F" TASKDESK_HOSTNAME taskdesk`], {
     env: { PATH: process.env.PATH, F: file, ...env },
     encoding: 'utf8',
   })

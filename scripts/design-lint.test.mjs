@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { lintText, compare, definedProps, listFiles } from './design-lint.mjs'
+import { lintText, compare, definedProps, listFiles, slowSelector } from './design-lint.mjs'
 
 const rules = (file, text, defined) => lintText(file, text, defined).map(x => x.rule)
 
@@ -181,4 +181,45 @@ test('control-raw: native fields, dropdowns, details and hand-made scrims outsid
 test('spinner: no turning spinners, in CSS or in a class', () => {
   assert.deepEqual(rules('web/css/x.css', '@keyframes rot { to { transform: rotate(360deg); } }'), ['spinner'])
   assert.deepEqual(rules('web/x.tsx', '<span className="spin sm" />\n<Shimmer>Checking…</Shimmer>'), ['spinner'])
+})
+
+test('loading-static: empty Suspense fallbacks and static loading text are findings; Shimmer and Skeleton are not', () => {
+  const bad = [
+    '<Suspense fallback={null}><Page /></Suspense>',
+    '<Suspense fallback={<div className="lazy-page" aria-busy="true" />}><Page /></Suspense>',
+    '<p className="muted">{tr("Loading…")}</p>',
+    '<li className="fv-wait">{tr("Searching…")}</li>',
+    '<SetRow label={tr("Loading…")} />',
+    '<Badge>{tr("Checking…")}</Badge>',
+  ].join('\n')
+  assert.deepEqual(rules('web/x.tsx', bad), ['loading-static', 'loading-static', 'loading-static', 'loading-static', 'loading-static', 'loading-static'])
+  const good = [
+    '<Suspense fallback={<PageSkeleton />}><Page /></Suspense>',
+    '<p className="muted"><Shimmer>{tr("Loading…")}</Shimmer></p>',
+    '<span className="td-shimmer-text">{tr("Loading…")}</span>',
+    '<Badge><Shimmer>{tr("Checking…")}</Shimmer></Badge>',
+    '<SkeletonRows rows={3} label={tr("Loading…")} />',
+  ].join('\n')
+  assert.deepEqual(rules('web/x.tsx', good), [])
+})
+
+test('CSS: selector-slow flags tags and * next to sibling combinators and positional pseudo-classes without a class', () => {
+  for (const bad of ['.ib-stack > * + *', '.a span + span', '.mgroup > div + div > .mrow:first-child', '.x h2 + .hint', '.a > .b ~ section', '.skeleton-lines div:nth-child(2)', '.a > :nth-child(2)', '.list li:last-of-type', '.a, .b i:nth-child(3n + 1)'])
+    assert.equal(slowSelector(bad), true, bad)
+  for (const ok of ['.ib-stack > .ib-item + .ib-item', '.a > span:not(:first-child)', '.mrow + .mrow', '.skeleton-line.w80', '.vbar:nth-child(3n)', '.a > :is(.b, .c) + .d', '.x:not(:first-child)', 'li[data-x]:nth-child(2)', '.a > :first-child', '.tp-row:hover + .tp-row'])
+    assert.equal(slowSelector(ok), false, ok)
+  assert.deepEqual(rules('web/css/x.css', '.a span + span { color: inherit; }'), ['selector-slow'])
+  assert.deepEqual(rules('web/css/x.css', '.a > span:not(:first-child) { color: inherit; }'), [])
+})
+
+test('spinner and loading-static on the phones and the desktop app pages: one shimmer everywhere', () => {
+  // iPhone: an indeterminate ProgressView is a spinner; a determinate one (value:) is progress.
+  assert.deepEqual(rules('ios/Taskdesk/X.swift', 'ProgressView()\nProgressView().controlSize(.small)\nProgressView(value: 0.4)\nProgressView(tr("Loading…"))'), ['spinner', 'spinner', 'spinner'])
+  assert.deepEqual(rules('ios/Taskdesk/X.swift', 'Text(tr("Loading…")).foregroundStyle(.secondary)\nShimmerText(tr("Loading…"))\nText(tr("Connecting…")).shimmer()'), ['loading-static'])
+  // Android: indeterminate indicators are spinners; with progress = they show a real value.
+  assert.deepEqual(rules('android/app/X.kt', 'CircularProgressIndicator(Modifier.size(20.dp))\nLinearProgressIndicator(progress = { p })\nLinearProgressIndicator()'), ['spinner', 'spinner'])
+  assert.deepEqual(rules('android/app/X.kt', 'Text(tr("Loading…"), color = p.inkMuted)\nShimmerText(tr("Loading…"))'), ['loading-static'])
+  // The desktop app's own pages and the boot page: only a turning spinner counts.
+  assert.deepEqual(rules('electron/x.cjs', "const css = `.spin { animation: spin .8s } @keyframes spin { to { transform:rotate(360deg) } }`"), ['spinner'])
+  assert.deepEqual(rules('electron/x.cjs', "const css = `.shim { animation: shim 1.6s linear infinite }`; button.className = 'btn'"), [])
 })

@@ -1,0 +1,52 @@
+// One provider per agent (server/providers.ts baseIdOf, accounts.ts foldAccounts): a Codex or Antigravity provider with
+// more than one sign-in carries them as `accounts` (itself first, in the person's order) and `accountIds`. A task's
+// `provider` may still name one account (`codex-3`): it runs on that account, and every list shows it as its agent.
+// Pure, tested in provideraccount.test.ts.
+
+type WithAccounts = { id: string; accountIds?: string[] };
+
+/** The provider a provider or account id belongs to: the one with that id, else the one whose accounts include it. */
+export function providerOf<P extends WithAccounts>(id: string | undefined | null, providers: readonly P[]): P | undefined {
+  const want = id || 'claude';
+  return providers.find((p) => p.id === want) ?? providers.find((p) => p.accountIds?.includes(want));
+}
+
+/** The agent's id for a provider or account id (`codex-3` → `codex`); an unknown id stays as it is. */
+export const agentIdOf = (id: string | undefined | null, providers: readonly WithAccounts[]): string => providerOf(id, providers)?.id ?? (id || 'claude');
+
+/** The account a task runs on when it names one of the agent's accounts (not the agent's first one), else null. */
+export function accountOf<P extends WithAccounts & { accounts?: { id: string }[] }>(id: string | undefined | null, providers: readonly P[]): NonNullable<P['accounts']>[number] | null {
+  const p = providerOf(id, providers);
+  if (!p?.accounts || !id || id === p.id) return null;
+  return p.accounts.find((a) => a.id === id) ?? null;
+}
+
+/** How an account reads in a list: its email, else its name. */
+export const accountLabel = (a: { email?: string; name: string }) => a.email || a.name;
+
+/** The account order to save after moving `id` by `delta` (−1 up, +1 down) among the accounts shown in order. */
+export function movedOrder(ids: readonly string[], id: string, delta: number): string[] {
+  const i = ids.indexOf(id);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= ids.length) return [...ids];
+  const next = [...ids];
+  [next[i], next[j]] = [next[j]!, next[i]!];
+  return next;
+}
+
+/** The order to save to put `first` (an account id or, on a shared server, a grant id) before the rest: the saved
+ *  order without it, limited to the ids the server still accepts (`known`), then every known account not named yet. */
+export function firstInOrder(saved: readonly string[], accounts: readonly string[], first: string, known: readonly string[] = accounts): string[] {
+  const ok = new Set([...known, ...accounts]);
+  const rest = [...saved, ...accounts].filter((id) => id !== first && ok.has(id));
+  return [first, ...new Set(rest)];
+}
+
+/** The live status of each provider of a list (`?fast=1` stubs): one call per provider, but an agent with several
+ *  accounts (`accountIds`) is read from the whole list (`all`, GET /api/providers, called once per loader), since only
+ *  that folds its accounts in. A miss there falls back to its own status. */
+export function statusLoader<S extends { id: string }>(one: (id: string) => Promise<S>, all: () => Promise<S[]>) {
+  let full: Promise<S[]> | null = null;
+  return (stubs: readonly { id: string; accountIds?: string[] }[]): Promise<S[]> =>
+    Promise.all(stubs.map((s) => ((s.accountIds?.length ?? 0) > 1 ? (full ??= all()).then((l) => l.find((x) => x.id === s.id) ?? one(s.id)) : one(s.id))));
+}

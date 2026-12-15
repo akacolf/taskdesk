@@ -10,7 +10,7 @@ agent (browser_mac) -> chrome-devtools-mcp -> Taskdesk server (/chromebridge, WS
 
 ## Install from the Chrome Web Store (recommended)
 
-1. Open Taskdesk **Settings › Your computer (`⇧D`)** and click **Add to Chrome** in the **Your Chrome** row (or install
+1. Open Taskdesk **Settings › Agent browser** and click **Add to Chrome** in the **Your Chrome** row (or install
    "Taskdesk" from the Chrome Web Store).
 2. Click **Connect** in the same row. Chrome opens the extension's confirm page: "Allow agents on <your Taskdesk> to see
    and control your Chrome tabs?". Click **Connect** there.
@@ -35,8 +35,8 @@ servers (`ws://` only on localhost). Store listing text, permission justificatio
 
 For a local build or a fork, without the store:
 
-1. Open Taskdesk **Settings › Your computer (`⇧D`)**, open the row's menu (**⋯**) and click **Developer install on your
-   computer**.
+1. Open Taskdesk **Settings › Agent browser**, open the **Your Chrome** row's menu (**⋯**) and click **Developer install
+   on your computer**.
    - Taskdesk writes the extension with a preconfigured `config.js` (your server and a per-person `0600` token) to
      `~/.taskdesk/chrome-extension/` on your computer, opens `chrome://extensions` and reveals the folder in Finder.
    - Switch on **Developer mode** (top right) and drag `chrome-extension` onto the page (or click **Load unpacked**).
@@ -57,15 +57,14 @@ connect again.
 
 ## Build the store package
 
-`pnpm chrome-extension:build` writes `dist/chrome-extension-<version>.zip` with all files at the root and an empty
-`config.js`. It fails when the manifest asks for host permissions or the code uses `eval`, `new Function` or remote
-scripts. Nobody uploads it by hand: the release train sends it (docs/RELEASING.md, "The Chrome extension"). Raise
-`version` in `extension/manifest.json` in the same pull request as any change to `extension/`; a beta then submits it
-for review and the next stable makes it live.
+`pnpm chrome-extension:build` writes `dist/chrome-extension-<taskdesk version>.zip` with all files at the root and an
+empty `config.js` (`--taskdesk-version 0.5.1-beta.2` for another version, `--channel beta` for the Taskdesk Beta item's
+package). It fails when the manifest asks for host permissions or the code uses `eval`, `new Function` or remote
+scripts. The package carries Taskdesk's version (`version_name`; the store's four numbers come from it). Nobody
+uploads it by hand or raises a version: the release train sends it (docs/RELEASING.md, "The Chrome extension").
 
-After the first publish, set the store id (`CHROME_STORE_ID` in `server/chromebridge.ts`, or
-`TASKDESK_CHROME_EXTENSION_ID` on a server): Taskdesk then shows **Add to Chrome** and Connect opens the confirm page
-directly.
+The store items are `CHROME_STORE_ID` and `CHROME_BETA_ID` in `server/chromestore.ts` (`TASKDESK_CHROME_EXTENSION_ID`
+on a server with its own listing): Taskdesk shows **Add to Chrome** and Connect opens the confirm page directly.
 
 ## Per-tab claims
 

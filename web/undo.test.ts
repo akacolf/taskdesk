@@ -60,14 +60,17 @@ test("undoable: the step goes when the action fails; the inverse gets the result
   assert.equal(got, "id1");
 });
 
-test("undoable: Z before the action finished waits for nothing and says so", async () => {
+test("undoable: Z before the action finishes leaves it available to undo later", async () => {
   history.clear();
   let done: (v: string) => void = () => {};
-  const p = undoable("Created", () => new Promise<string>((r) => (done = r)), () => {});
+  let undone = "";
+  const p = undoable("Created", () => new Promise<string>((r) => (done = r)), (id) => (undone = id));
   const r = await undoLast();
   assert.equal(r.ok, false);
   done("x");
   await p;
+  assert.equal((await undoLast()).ok, true);
+  assert.equal(undone, "x");
 });
 
 test("quote: short, one line", () => {

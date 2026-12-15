@@ -86,6 +86,8 @@ final class ChatModel: ObservableObject {
     @Published var outbox: [ChatOutgoing] = [] { didSet { if outbox != oldValue { derive() } } }
     /// Cards the person replied to on this phone: they leave the dock at once, before Taskdesk confirms.
     @Published var repliedCards: Set<String> = [] { didSet { if repliedCards != oldValue { derive() } } }
+    /// Decision stacks closed on this phone while `stack-close` is in flight: they leave the dock at once and roll back on refusal.
+    @Published var closedStacks: [String: String] = [:] { didSet { if closedStacks != oldValue { derive() } } }
     /// Bumped by the person's own send: the chat scrolls to it wherever it was.
     @Published private(set) var sent = 0
     /// Reply to one earlier message (Quote.swift): kept per task next to the draft.
@@ -95,9 +97,10 @@ final class ChatModel: ObservableObject {
     /// The reply box's text (observed by the reply box only) and its attachments (the composer only).
     let draftBox: DraftBox
     let files: AttachmentDraft
-    /// The recording and dictation of the reply box (held by the screen, observed only by the composer's parts).
-    let dictation: Dictation
-    let voice: VoiceNote
+    /// The recording and dictation of the reply box, observed only by the composer's parts. Owned by VoiceRecorder,
+    /// not by this model: a screen made again (a preview beside the chat, back to the list) never ends a recording.
+    var dictation: Dictation { VoiceRecorder.shared.box(taskId).dictation }
+    var voice: VoiceNote { VoiceRecorder.shared.box(taskId).voice }
     /// The agent's text while it writes (the push stream's `delta`, AgentText.swift): observed by the StreamingBubble
     /// only. It goes in the same update in which a load brings its message (`live.settle`).
     let live: AgentText
@@ -142,8 +145,6 @@ final class ChatModel: ObservableObject {
         events = ChatCache.get(taskId) ?? []
         draftBox = DraftBox(taskId: taskId)
         files = AttachmentDraft()
-        dictation = Dictation()
-        voice = VoiceNote()
         let box = LinkBox()
         links = box
         linkAction = OpenURLAction { url in box.handler?(url) ?? .systemAction }
@@ -306,6 +307,7 @@ final class ChatModel: ObservableObject {
         }
         do {
             // Only once the model has the server's chat: an etag of its own (a copy from the cache has none).
+            let cacheRound = ChatCache.round
             let got = try await api.events(taskId, etag: loaded && !events.isEmpty ? etag : nil)
             // A newer load started meanwhile: its answer counts, not this older one.
             guard gen == generation else { return }
@@ -335,7 +337,8 @@ final class ChatModel: ObservableObject {
                 live.settle(list, loadStarted: started)
             }
             VoiceOutbox.shared.settle(taskId: taskId, events: list)
-            ChatCache.set(taskId, list, updatedAt: store.task(taskId)?.updatedAt)
+            // A server switch or Disconnect (ChatCache.clear) ran meanwhile: the old server's chat is not cached again.
+            if ChatCache.current(cacheRound) { ChatCache.set(taskId, list, updatedAt: store.task(taskId)?.updatedAt) }
             if error != nil { error = nil }
             if loadError != nil { loadError = nil }
         } catch {
@@ -369,7 +372,7 @@ final class ChatModel: ObservableObject {
 
     /// Everything in `ChatDerived`, the same rules as before (web/dock.ts for the dock and the answers).
     private func compute() -> ChatDerived {
-        let events = self.events
+        let events = Stacks.applyingClosed(self.events, closed: closedStacks)
         let me = store.me?.person
         let multiplayer = store.multiplayer
         let task = store.task(taskId)
@@ -487,6 +490,8 @@ final class ChatModel: ObservableObject {
         for (i, e) in events.enumerated() {
             if isReply(e), !held.isEmpty { rows += held; held = [] }
             if picks.contains(e.id), e.queued != true { continue }
+            // A question on a card (CardQA.swift): the card shows it with its answer, not a bubble.
+            if e.kind == "user", e.cardQ != nil, e.queued != true { continue }
             // The step list's own tool calls: the steps line above the reply box shows them (Steps.swift).
             if e.kind == "tool", Plan.tools.contains(e.name ?? "") { continue }
             guard !pinned.contains(e.id), !(e.kind == "user" && e.by == "system"), e.kind != "status" else { continue }
@@ -561,6 +566,8 @@ final class ChatLayout {
     var cardTop: CGFloat = 0
     var bottomY: CGFloat = 0
     var spinnerNear = false
+    /// The chat is scrolled to its very bottom (ChatScroll.atBottom; TaskDetailView.setAtEnd keeps it).
+    var atEnd = true
     /// Earlier pages load only after the chat first scrolled to its newest part (not while it lays out at the top).
     var pagingReady = false
     /// While earlier messages load: the row that was at the top, so the chat stays on it.
@@ -569,11 +576,9 @@ final class ChatLayout {
     /// Where the visible chat ends (the top of the reply box).
     var sightLine: CGFloat { viewHeight - insetHeight - 4 }
 
-    /// The person is at the newest part of the chat (its end, or the open card's top is in sight): new messages
-    /// scroll into view. Scrolled up to read older ones, the chat stays where it is.
-    func atNewest(card: Bool) -> Bool {
-        bottomY < sightLine + 160 || (card && cardTop < sightLine)
-    }
+    /// The person is at the very bottom of the chat: new messages scroll into view. Scrolled up even a little (to
+    /// read an older message, or the open card), the chat stays where it is (web/chatscroll.ts).
+    func atNewest(card: Bool) -> Bool { atEnd }
 }
 
 /// Builds its content again when `object` changes, and only that part of the screen (the composer observes the

@@ -1,5 +1,5 @@
 // The Taskdesk network in the desktop app (Mac, Windows, Linux; docs/mesh.md, "The client contract"): a computer joins
-// a Taskdesk server's own network with an invite link from Settings › Taskdesk network, without Tailscale.
+// a Taskdesk server's own network with an invite link from Settings › Environments › Taskdesk network, without Tailscale.
 //
 // The app carries the helper `taskdesk-net` (mesh/cmd/taskdesk-net, Go, built per platform next to these files). On
 // every start with a mesh server it runs the helper, which starts this computer's node (its keys in a state folder
@@ -45,7 +45,7 @@ function parseJoin(text) {
   try {
     q = new URL(raw).searchParams;
   } catch {
-    throw new Error('The invite link is cut off. Copy it again from Settings › Taskdesk network.');
+    throw new Error('The invite link is cut off. Copy it again from Settings › Environments › Taskdesk network.');
   }
   const control = q.get('control') || '';
   const target = q.get('target') || '';
@@ -59,11 +59,11 @@ function parseJoin(text) {
   // http only for a control on this computer (tests); a real server's network always has https.
   const loop = c && c.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(c.hostname);
   if (!c || !(c.protocol === 'https:' || loop) || c.username || c.password || c.pathname !== '/' || c.search || c.hash) {
-    throw new Error('The invite link has no valid server address. Copy it again from Settings › Taskdesk network.');
+    throw new Error('The invite link has no valid server address. Copy it again from Settings › Environments › Taskdesk network.');
   }
   const m = /^([a-z0-9][a-z0-9.-]*):(\d{1,5})$/i.exec(target);
-  if (!m || Number(m[2]) < 1 || Number(m[2]) > 65535) throw new Error('The invite link names no server. Copy it again from Settings › Taskdesk network.');
-  if (!/^[\w-]{8,200}$/.test(key)) throw new Error('The invite link has no valid key. Copy it again from Settings › Taskdesk network.');
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 65535) throw new Error('The invite link names no server. Copy it again from Settings › Environments › Taskdesk network.');
+  if (!/^[\w-]{8,200}$/.test(key)) throw new Error('The invite link has no valid key. Copy it again from Settings › Environments › Taskdesk network.');
   return { control: c.origin, target: target.toLowerCase(), key };
 }
 
@@ -245,7 +245,7 @@ function errorText(stderr, code) {
     .map((l) => l.replace(/^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d /, '').trim())
     .filter(Boolean);
   const last = lines.pop() || `The Taskdesk network stopped (exit ${code}).`;
-  if (/invalid key|authkey|auth key|expired|not valid|key.*(used|unknown)/i.test(last)) return 'The invite link is used up or expired (they hold 30 minutes). Make a new one in Settings › Taskdesk network.';
+  if (/invalid key|authkey|auth key|expired|not valid|key.*(used|unknown)/i.test(last)) return 'The invite link is used up or expired (they hold 30 minutes). Make a new one in Settings › Environments › Taskdesk network.';
   if (/address already in use|bind/i.test(last)) return 'The port of the Taskdesk network is taken on this computer.';
   return last.length > 300 ? `${last.slice(0, 300)}…` : last;
 }
@@ -354,6 +354,37 @@ function shareOrigin(baseUrl, shareId) {
   }
 }
 
+/** Whether a share link's window may go to `rawUrl` itself: the share's own origin (`shareOrigin`), or, where there is
+ *  none, the server's `/s/<id>/`; also the site the window already shows (`currentUrl`, where the share redirected,
+ *  such as a share's tailnet address), unless that is the server's own origin. Any other address opens in the default
+ *  browser, so a shared page cannot turn the window into a page of another site. */
+function staysInShare(rawUrl, baseUrl, shareId, currentUrl = '') {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    const base = new URL(baseUrl);
+    const own = shareOrigin(baseUrl, shareId);
+    if (own ? u.origin === own : u.origin === base.origin && (u.pathname === `/s/${shareId}` || u.pathname.startsWith(`/s/${shareId}/`))) return true;
+    let here = null;
+    try {
+      here = new URL(String(currentUrl || '')).origin;
+    } catch {}
+    return /^https?:$/.test(u.protocol) && u.origin === here && here !== base.origin;
+  } catch {
+    return false;
+  }
+}
+
+/** A redirect of a share window to the share's tailnet address: another port of the server's own *.ts.net name. */
+function shareTailnetHop(rawUrl, baseUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    const base = new URL(baseUrl);
+    return u.protocol === 'https:' && u.hostname === base.hostname && base.hostname.endsWith('.ts.net') && u.origin !== base.origin;
+  } catch {
+    return false;
+  }
+}
+
 /** For the preview's session: the secret only on requests to a share's own origin on this app's proxy
  *  (`http://<id>.share.localhost:<port of baseUrl>`, also its WebSocket), nothing else. */
 function withShareSecret(requestHeaders, reqUrl, baseUrl, secret) {
@@ -423,6 +454,8 @@ module.exports = {
   firstPage,
   withSecret,
   shareOrigin,
+  staysInShare,
+  shareTailnetHop,
   parseShareUrl,
   withShareSecret,
 };

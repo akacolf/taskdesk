@@ -46,6 +46,21 @@ test('a whole page keeps its own styles, gets the CSP first, and shows in a fixe
   // A page without <head> still gets the CSP before its content.
   const bare = widgetDoc('<html><body><p>x</p></body></html>', 'w3', t);
   assert.ok(bare.indexOf('Content-Security-Policy') < bare.indexOf('<p>x</p>'));
+  // <header> must never match <head>: CSP lands inside <head>...</head>, not inside <header>.
+  const withHeader = widgetDoc('<!doctype html><html><body><header>Hi</header></body></html>', 'w4', t);
+  assert.match(withHeader, /<html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"[\s\S]*<\/head><body><header>Hi<\/header><\/body><\/html>$/);
+  assert.ok(withHeader.includes('<header>Hi</header>'));
+});
+
+test('a whole page gets the CSP in its real <head>, never inside a comment, a script or an attribute', () => {
+  const csp = '<meta http-equiv="Content-Security-Policy"';
+  // A <head> inside a leading comment: the CSP would be commented out (#3093).
+  const commented = widgetDoc('<!doctype html><!-- <head> --><html><head></head><body><img src="https://example.com/x"></body></html>', 'w5', t);
+  assert.ok(commented.startsWith('<!doctype html><!-- <head> --><html><head><meta charset="utf-8">' + csp), commented.slice(0, 120));
+  // A page without <head> whose script names one: the CSP goes before the body, not into the script.
+  const script = widgetDoc('<html><body><script>var s="<head>"</script></body></html>', 'w7', t);
+  assert.ok(script.startsWith('<html><head><meta charset="utf-8">' + csp), script.slice(0, 120));
+  assert.ok(script.endsWith('<body><script>var s="<head>"</script></body></html>'));
 });
 
 test('comments: a picked element from the frame, and the text for the reply box', () => {

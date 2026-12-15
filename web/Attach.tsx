@@ -7,7 +7,7 @@ import { dropSpot, fileLine, moveRef, plainRefs, refNextTo, refParts, snapSelect
 import { pickBlock, pickName, type Picked } from './picker.ts';
 import { CloseX, IconButton } from "./ui.tsx";
 
-/** `pick`: an element picked in the preview (picker.ts); the image is its screenshot. */
+/** `pick`: an element picked in the local browser (picker.ts); the image is its screenshot. */
 type Item = { key: string; name: string; size: number; preview?: string; upload?: Upload; error?: string; pick?: Picked; pickOnly?: boolean };
 
 const kb = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
@@ -103,6 +103,11 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
     setItems((list) => [...list, { key, name: pick.selector, size: 0, pick, pickOnly: true }]);
   }, []);
 
+  /** A comment typed later on a picked element that has no picture (a chip only): it travels with the element. */
+  const commentPick = useCallback((pick: Picked, comment: string) => {
+    setItems((list) => list.map((it) => (it.pick === pick ? { ...it, pick: { ...pick, comment } } : it)));
+  }, []);
+
   const remove = (key: string) => {
     setOpen(null);
     const images = items.filter((x) => x.preview);
@@ -136,13 +141,21 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
       }),
     );
   };
-  const clear = () => {
+  /** `hold`: the previews stay alive, since a send that waits for its uploads may put the files back (`putBack`). */
+  const clear = (hold = false) => {
+    if (keep) writeKept(keep, []); // Starting a task can unmount the composer before its effect runs.
     setOpen(null);
     imageCount.current = 0;
-    items.forEach((it) => revoke(it.preview));
+    if (!hold) items.forEach((it) => revoke(it.preview));
     uploads.current.clear();
     setItems([]);
   };
+  /** Files of a send whose upload failed come back into the box (in front of any added since), the failed ones
+   *  marked with their error, so the person can remove or add them again and send once more (#2971). */
+  const putBack = useCallback((back: Item[]) => {
+    imageCount.current += back.filter((it) => it.preview).length;
+    setItems((list) => [...back, ...list]);
+  }, []);
 
   const uploading = items.some((it) => !it.upload && !it.error && !it.pickOnly);
   const ready = items.filter((it) => it.upload);
@@ -174,12 +187,29 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
     return async (typed: string) => {
       const text = plainRefs(typed);
       const got = await Promise.all(pending);
+      // An upload that failed while the message waited: the message does not go without it (#2971). The files come
+      // back into the box (the failed ones marked) and the caller keeps the text as "Not sent".
+      const failed = live.filter((_, i) => !got[i]);
+      if (failed.length) {
+        const byKey = new Map(live.map((it, i) => [it.key, got[i]] as const));
+        putBack(snapshot.map((it) => (byKey.has(it.key) ? (byKey.get(it.key) ? { ...it, upload: byKey.get(it.key)! } : { ...it, error: it.error ?? tr('Upload failed') }) : it)));
+        throw new Error(tr('Upload failed: {name}', { name: failed.map((it) => it.name).join(', ') }));
+      }
+      snapshot.forEach((it) => revoke(it.preview));
       const up = new Map(live.map((it, i) => [it.key, got[i]] as const));
       const withBlock = withPicks(text, picksOf(snapshot, (it) => !!up.get(it.key)));
       const done = live.map((it) => (up.get(it.key) ? fileLine(up.get(it.key)!.path, numberOf(it)) : null)).filter((l): l is string => !!l);
       if (!done.length) return withBlock;
       return `${withBlock}\n\nAttached files (open them with the Read tool):\n${done.join('\n')}`.trim();
     };
+  };
+
+  /** The files once they are uploaded (failed ones left out), in their order: a New task whose start fails gets them
+   *  back with its text (`restore`). Call it before `clear`. */
+  const settledFiles = () => {
+    const live = items.filter((it) => !it.error && !it.pickOnly);
+    const pending = live.map((it) => Promise.resolve(it.upload ?? uploads.current.get(it.key) ?? null));
+    return Promise.all(pending).then((got) => live.flatMap((it, i) => (got[i] ? [{ path: got[i]!.path, image: !!it.preview }] : [])));
   };
 
   const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
@@ -224,10 +254,10 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
       {items.map((it) => {
         const status = it.error ?? (it.upload ? (it.size ? kb(it.size) : '') : tr('Uploading…'));
         if (it.preview && it.pick) {
-          // An element picked in the preview reads as an element (its name), with its screenshot as the thumbnail.
+          // An element picked in the local browser reads as an element (its name), with its screenshot as the thumbnail.
           const n = images.indexOf(it);
           return (
-            <span key={it.key} className={`attach picked${it.error ? ' bad' : ''}`} data-tip={`${tr('Element from the preview: {selector}', { selector: it.pick.selector })}${it.error ? ` · ${it.error}` : it.upload ? '' : ` · ${tr('Uploading…')}`}`}>
+            <span key={it.key} className={`attach picked${it.error ? ' bad' : ''}`} data-tip={`${tr('Element from the local browser: {selector}', { selector: it.pick.selector })}${it.error ? ` · ${it.error}` : it.upload ? '' : ` · ${tr('Uploading…')}`}`}>
               <button type="button" className="attach-thumb" onClick={(e) => setOpen({ i: n, from: e.currentTarget.getBoundingClientRect() })} aria-label={tr('Open the screenshot of {selector}', { selector: it.pick.selector })}>
                 <img src={it.preview} alt="" draggable={false} />
               </button>
@@ -247,7 +277,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
                 type="button"
                 className="attach-tile-open"
                 onClick={(e) => setOpen({ i: n, from: e.currentTarget.getBoundingClientRect() })}
-                data-tip={it.pick ? `${tr('Element from the preview: {selector}', { selector: it.pick.selector })}${it.upload || it.error ? '' : ` · ${tr('Uploading…')}`}` : `${it.name} · ${status}`}
+                data-tip={it.pick ? `${tr('Element from the local browser: {selector}', { selector: it.pick.selector })}${it.upload || it.error ? '' : ` · ${tr('Uploading…')}`}` : `${it.name} · ${status}`}
                 aria-label={tr('Open {name} full size', { name: it.name })}
               >
                 <img src={it.preview} alt="" draggable={false} />
@@ -262,7 +292,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
         }
         if (it.pickOnly && it.pick) {
           return (
-            <span key={it.key} className="attach picked" data-tip={tr('Element from the preview: {selector}', { selector: it.pick.selector })}>
+            <span key={it.key} className="attach picked" data-tip={tr('Element from the local browser: {selector}', { selector: it.pick.selector })}>
               <span className="attach-icon"><I.pick /></span>
               <span className="attach-text">
                 <span className="attach-name">{it.pick.area ? tr('Area {w}×{h}', { w: it.pick.area.width, h: it.pick.area.height }) : <>{/* i18n-ignore */}&lt;{it.pick.tag}&gt;{it.pick.text ? ` ${it.pick.text.slice(0, 40)}` : ''}</>}</span>
@@ -294,21 +324,26 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
   const previews = images.map((it) => it.preview!);
   // Per image number: the short name of the element it shows, when it is a pick (RefChips draws it as an element).
   const pickNames = images.map((it) => (it.pick ? (it.pick.area ? tr("area") : pickName(it.pick.selector, 12)) : undefined));
-  return { add, addPick, restore, items, ready, uploading, compose, settled, clear, removeImages, dropProps, onPaste, pick, picker, chips, overlay, previews, pickNames };
+  return { add, addPick, commentPick, restore, putBack, items, ready, uploading, compose, settled, settledFiles, clear, removeImages, dropProps, onPaste, pick, picker, chips, overlay, previews, pickNames };
 }
 
 /**
  * Send a message with its files without waiting for their uploads: the typed text shows at once and the full text
  * (with the file list) follows when the uploads end. Only files, no text: it goes when they are uploaded.
  */
-export function deferSend(files: ReturnType<typeof useAttachments>, typed: string, send: (t: string, full?: () => Promise<string>) => void) {
+export function deferSend(files: ReturnType<typeof useAttachments>, typed: string, send: (t: string, full?: () => Promise<string>) => void, onFail?: (e: Error) => void) {
   const uploading = files.uploading;
   const full = files.settled();
   const now = uploading ? "" : files.compose(typed);
-  files.clear();
+  files.clear(uploading);
   if (!uploading) return send(now);
+  // A failed upload makes `full` throw: with text, the send fails into the usual "Not sent" path (the text back in the
+  // box, the error shown); only files: they are back in the box and `onFail` shows the error (#2971).
   if (typed) return send(plainRefs(typed), () => full(typed));
-  void full("").then((t) => t && send(t));
+  void full("").then(
+    (t) => t && send(t),
+    (e: Error) => onFail?.(e),
+  );
 }
 
 // The textarea's styles a copy of its text needs to wrap exactly like it.
@@ -320,7 +355,7 @@ const MIRROR = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpa
  * own text turns transparent and a copy of it lies on top (same place, same wrapping, clicks go through) that draws the
  * text and puts a chip over each label, exactly as wide as the label. A label split over two lines shows as tinted text.
  * `images`: the attached images' previews, in their numbers' order. `picks`: per number, the name of the element it
- * shows when it is an element picked in the preview; its chip then reads as that element (pick icon + name).
+ * shows when it is an element picked in the local browser; its chip then reads as that element (pick icon + name).
  * A chip can be dragged with the mouse (or a pen) to another place in the text: the textarea's cursor shows where it
  * lands, Esc cancels, and `onMove` gets the new text (moveRef: it lands on a word edge). A click puts the cursor after it.
  */
@@ -436,7 +471,7 @@ export function RefChips({ target, text, images, picks = [], onMove }: { target:
           <mark key={i} data-at={at} data-len={label.length}>
             <span className="ref-label">{label}</span>
             {picks[p.n - 1] ? (
-              <span className="ref-chip pick">
+              <span className="ref-chip ref-chip-pick">
                 <I.pick />
                 {picks[p.n - 1]}
               </span>

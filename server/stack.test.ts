@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyChange, decisionsText, flushAt, GRACE_MS, BUNDLE_MAX_MS, openCards, pick, stackSummary, undo, unfinished, type Stack } from './stack.ts';
+import { applyChange, decisionsText, flushAt, GRACE_MS, BUNDLE_MAX_MS, openCards, pick, SKIP, stackSummary, undo, unfinished, type Stack } from './stack.ts';
 
 const card = (id: string, extra: Record<string, unknown> = {}) => ({ id, question: `Merge ${id}?`, options: [{ label: 'Merge' }, { label: 'Later' }, { label: 'Decline', reply: 'Decline it with a thank-you' }], ...extra });
 const empty: Stack = { title: 'PR round 2', cards: [] };
@@ -52,6 +52,18 @@ test('a new explain keeps the rev; a new question voids a decision not started y
   assert.equal(r.stack!.cards[0].decision, undefined);
   assert.deepEqual(r.stack!.cards[0].changed, { at: 5000 });
   assert.match(r.notes!.join(), /voided/);
+});
+
+test('an update with an empty list or text clears that field', () => {
+  let s = made(['pr-1']);
+  s = applyChange(s, { add: [card('pr-2', { after: ['pr-1'], risks: ['Breaks CI'], explain: 'Plain words', context: 'Rebased on master', items: [{ label: 'a' }, { label: 'b' }] })] }).stack!;
+  s = applyChange(s, { update: [{ id: 'pr-2', after: [], risks: [], explain: '', context: '', items: [] }] }).stack!;
+  const c = s.cards[1];
+  assert.deepEqual([c.after, c.risks, c.explain, c.context, c.items], [undefined, undefined, undefined, undefined, undefined]);
+  // a field the update leaves out stays
+  s = applyChange(s, { update: [{ id: 'pr-2', risks: ['Slow build'] }] }).stack!;
+  s = applyChange(s, { update: [{ id: 'pr-2', explain: 'New words' }] }).stack!;
+  assert.deepEqual(s.cards[1].risks, ['Slow build']);
 });
 
 test('withdraw, status and back', () => {
@@ -123,4 +135,31 @@ test('unfinished: waiting, running and unsent picks keep the task from done', ()
   s = applyChange(s, { withdraw: [{ id: 'b', why: 'gone' }] }).stack!;
   assert.equal(unfinished(s).length, 0);
   assert.equal(unfinished({ ...made(['x']), closed: 'Archived' }).length, 0);
+});
+
+test('a card text cut at its limit never ends in half an emoji (the iPhone cannot read a lone surrogate)', () => {
+  const label = `${'a'.repeat(59)}🚀 now`;
+  const r = applyChange(empty, { add: [card('e', { question: `${'q'.repeat(399)}🚀?`, options: [{ label }, { label: 'Later' }] })] });
+  assert.ok(r.stack, r.error);
+  const c = r.stack.cards[0];
+  assert.equal(c.options[0].label, 'a'.repeat(59));
+  assert.equal(c.question, 'q'.repeat(399));
+});
+
+test('skip decides a card without an option; instructions alone are the answer; undo opens it again', () => {
+  let s = made(['a', 'b']);
+  const r = pick(s, { card: 'a', option: SKIP, rev: 1 }, 1000);
+  assert.ok('stack' in r);
+  assert.equal(r.card.state, 'decided');
+  assert.equal(r.card.decision?.label, 'Skipped');
+  assert.match(decisionsText(r.stack, [r.card], 'Tim'), /Skipped: the person wants nothing done/);
+  s = r.stack;
+  const n = pick(s, { card: 'b', option: SKIP, rev: 1, note: 'Open a new task for this' }, 1000);
+  assert.ok('stack' in n);
+  assert.equal(n.card.decision?.label, 'Instructions only');
+  assert.match(decisionsText(n.stack, [n.card], 'Tim'), /follow the note[\s\S]*Open a new task for this/);
+  const u = undo(n.stack, 'a');
+  assert.ok('stack' in u);
+  assert.equal(u.stack.cards[0].state, 'open');
+  assert.ok('error' in pick(s, { card: 'b', option: -2, rev: 1 }));
 });

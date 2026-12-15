@@ -35,14 +35,15 @@ object Quotes {
     private val SPACES = Regex("[$WS]+")
     private val LAST_WORD = Regex("[$WS]+[^$WS]*\\z")
 
-    // Elements picked in the preview (web picker.ts PICKED_HEAD): never part of a quote.
-    private const val PICKED = "\nElements picked in the preview ("
+    // Elements picked in the local browser (web picker.ts PICKED_HEAD): never part of a quote. The old wording ("in the
+    // preview") stays readable: messages sent before the rename carry it.
+    private val PICKED = listOf("\nElements picked in the local browser (", "\nElements picked in the preview (")
 
     /** The person's text without the quote it starts with and without the attached files' list. */
     private fun ownText(text: String): String {
         var body = withoutFiles(text)
-        val p = body.indexOf(PICKED)
-        if (p >= 0) body = body.substring(0, p)
+        val p = PICKED.map { body.indexOf(it) }.filter { it >= 0 }.minOrNull()
+        if (p != null) body = body.substring(0, p)
         return split(body).second.trim()
     }
 
@@ -90,8 +91,16 @@ object Quotes {
         return "${nameOf(person)}'s message"
     }
 
-    /** The newest of `events` whose excerpt is this quote's: where a tap on a quote goes. */
-    fun sourceOf(events: List<ChatEvent>, quote: Quote): ChatEvent? = events.lastOrNull { excerptOf(it.text.orEmpty()) == quote.excerpt }
+    /**
+     * The newest of `events` whose excerpt is this quote's: where a tap on a quote goes. `reply`: the id of the message
+     * that carries the quote. A reply quotes only what came before it, so the search stops at the reply: a later message
+     * with the same words, or the reply itself, is never its source. A reply not in `events` (not sent yet) comes after
+     * all of them (web sourceOf).
+     */
+    fun sourceOf(events: List<ChatEvent>, quote: Quote, reply: String? = null): ChatEvent? {
+        val at = if (reply == null) -1 else events.indexOfFirst { it.id == reply }
+        return events.subList(0, if (at >= 0) at else events.size).lastOrNull { excerptOf(it.text.orEmpty()) == quote.excerpt }
+    }
 
     /** The messages a reply can quote: the agent's and the people's (no picks, no system lines, no empty ones). */
     fun quotable(e: ChatEvent, picks: Set<String>): Boolean =

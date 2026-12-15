@@ -9,8 +9,9 @@
 // The person picks the mode in Settings › Memory (settings.memory): taskdesk (default), native, off.
 import os from 'node:os';
 import { runOp, STORE_SETTING, type Brief, type Hit, type Lint, type Note, type NoteMeta, type SaveInput } from '../kit/lib/memstore.mjs';
+import { personZone } from './cronzone.ts';
 import { kitJson } from './kit.ts';
-import { isMultiplayer } from './mode.ts';
+import { isMultiplayer, testInstance } from './mode.ts';
 import { getPerson, listPeople } from './people.ts';
 import { privateMemoryDir, privateMode } from './private.ts';
 import { getSettings, type MemoryMode } from './settings.ts';
@@ -42,6 +43,8 @@ export async function memoryOp(who: MemoryWho, op: 'save', input: SaveInput): Pr
 export async function memoryOp(who: MemoryWho, op: 'forget' | 'restore', input: { name: string }): Promise<{ name: string }>;
 export async function memoryOp(who: MemoryWho, op: 'lint' | 'reindex' | 'import' | 'adopt' | 'unadopt', input?: Record<string, unknown>): Promise<unknown>;
 export async function memoryOp(who: MemoryWho, op: string, input: Record<string, unknown> = {}): Promise<unknown> {
+  // The day a save or an import writes into a note: the person's, not the server's (which runs in UTC).
+  if (op === 'save' || op === 'import') input = { ...input, tz: personZone(who.person) };
   if (isMultiplayer()) {
     const p = who.person ? getPerson(who.person) : undefined;
     if (!p) throw new Error('This memory has no person on this server.');
@@ -95,12 +98,14 @@ export async function applyMode(person: string | null): Promise<void> {
   if (!isMultiplayer() && privateMode()) return;
   const who: MemoryWho = { person, priv: false };
   try {
+    // A test instance shares the developer's ~/.claude: it imports, but never points Claude Code anywhere (#2964).
+    const own = !testInstance();
     if (memoryMode(person) !== 'taskdesk') {
-      await memoryOp(who, 'unadopt');
+      if (own) await memoryOp(who, 'unadopt');
       return;
     }
-    const r = (await memoryOp(who, 'import', { adopt: true })) as { imported: string[]; updated: string[]; secrets?: string[] };
-    if (r.imported.length || r.updated.length) console.log(`memory ${person ?? 'me'}: imported ${r.imported.length}, updated ${r.updated.length} from Claude Code`);
+    const r = (await memoryOp(who, 'import', { adopt: own })) as { imported: string[]; updated: string[]; secrets?: string[] };
+    if (r.imported.length || r.updated.length) console.log(`memory ${person ?? 'me'}: imported ${r.imported.length}, updated ${r.updated.length} from the models' own memories`);
     if (r.secrets?.length) console.log(`memory ${person ?? 'me'}: ${r.secrets.length} note(s) with a secret left out of the import`);
     memoryChanged(who);
   } catch (e) {

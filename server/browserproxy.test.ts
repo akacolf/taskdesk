@@ -10,6 +10,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { until } from './testuntil.ts';
 import { SiteProxy, isLocalHost, proxyPort, splitHostPort } from './browserproxy.ts';
 import { browserNetworkArgs, proxyConfig } from './browsernet.ts';
 
@@ -394,4 +395,19 @@ test('Chrome switches a site to another exit without a restart', { skip: BIN ? f
     await exited;
     p.close();
   }
+});
+
+test('an upgrade client that drops before reading the refusal does not end the process', async () => {
+  const proxy = new SiteProxy();
+  const port = await proxy.listen();
+  const server = (proxy as unknown as { server: http.Server }).server;
+  let held: import('node:stream').Duplex | undefined;
+  server.on('upgrade', (_req, sock) => (held = sock));
+  const c = net.connect(port, '127.0.0.1', () => c.write('GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n'));
+  c.on('error', () => {});
+  await until('the refusal is written', () => held?.writableEnded, 5_000);
+  c.resetAndDestroy();
+  await until('the proxy sees the reset', () => held?.destroyed, 5_000);
+  server.closeAllConnections();
+  server.close();
 });

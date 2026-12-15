@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,16 +48,27 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import dev.taskdesk.mobile.PairCode
 import dev.taskdesk.mobile.tr
+import kotlinx.coroutines.launch
 
 private enum class Cam { Asking, Granted, Denied, None }
 
 /**
- * "Yes, I have a code" on the welcome screen (setup/WelcomeScreen.kt): any Taskdesk code works here, a server's setup
+ * Add server (Settings › Environments, the list's switcher; the first pairing is the setup wizard's J1, setup/ServerWizard.kt): any Taskdesk code works here, a server's setup
  * code or a computer's join code (the phone joins and asks for its own token, Store.join), a phone code from Settings ›
  * Places › Taskdesk network (a ⇧I code of a Tailscale server still pairs until that code goes, TAS-298). This screen asks for the camera and scans right
- * away; typing the details (or pasting the link) is the fallback below, opened by itself when the camera is denied or
- * missing. The phone's own camera app still opens such a link here too. `adding`: "Add server" (Settings › Updates and system,
+ * away; "Type the code instead" is the fallback below (the server's address and the short code shown under the QR code,
+ * [TypeCode], or the pasted link), opened by itself when the camera is denied or missing. The phone's own camera app still opens such a link here too. `adding`: "Add server" (Settings › Environments,
  * the list's switcher): a pairing adds the server and switches to it.
  */
 @Composable
@@ -114,8 +124,7 @@ fun PairScreen(onPair: (String) -> Boolean, onBack: (() -> Unit)? = null, joinin
         // Once a code is read and the phone joins, the camera gives way to a loading view of the same size.
         if (joining) Box(frame.background(p.inkMuted.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                CircularProgressIndicator(color = p.ink)
-                Text(tr("Connecting to your server…"), color = p.ink, style = MaterialTheme.typography.titleMedium)
+                ShimmerText(tr("Connecting to your server…"), style = MaterialTheme.typography.titleMedium)
                 Text(tr("This can take up to a minute."), color = p.inkMuted, style = MaterialTheme.typography.bodySmall)
             }
         } else when (cam) {
@@ -144,7 +153,7 @@ fun PairScreen(onPair: (String) -> Boolean, onBack: (() -> Unit)? = null, joinin
             }
             Cam.Asking -> Box(frame.background(Color.Black))
             Cam.Denied -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(tr("Taskdesk may not use the camera, so it cannot scan the code. Allow it, or paste the code below."), color = p.inkMuted)
+                Text(tr("Taskdesk may not use the camera, so it cannot scan the code. Allow it, or type the code below."), color = p.inkMuted)
                 OutlinedButton(onClick = {
                     // Asks again while Android still lets it, else the app's page in the system settings.
                     val act = context as? android.app.Activity
@@ -155,13 +164,14 @@ fun PairScreen(onPair: (String) -> Boolean, onBack: (() -> Unit)? = null, joinin
                     }
                 }) { Text(tr("Allow the camera")) }
             }
-            Cam.None -> Text(tr("This phone has no camera to scan with. Paste the code below."), color = p.inkMuted)
+            Cam.None -> Text(tr("This phone has no camera to scan with. Type the code below."), color = p.inkMuted)
         }
 
         TextButton(onClick = { manual = !manual }, contentPadding = PaddingValues(0.dp)) {
-            Text(if (manual) tr("Hide") else tr("Paste the code instead"))
+            Text(if (manual) tr("Hide") else tr("Type the code instead"))
         }
         if (manual) {
+            TypeCode(enabled = !joining, onPair = onPair)
             OutlinedTextField(
                 value = link,
                 onValueChange = { link = it; badLink = false },
@@ -183,3 +193,56 @@ fun PairScreen(onPair: (String) -> Boolean, onBack: (() -> Unit)? = null, joinin
     }
 }
 
+
+/**
+ * "Type the code instead" (PairScreen, the setup's J1 invite screen): the server's address and the short code that Add
+ * phone shows under its QR code (web TypeCodeRow). [PairCode.fetch] checks both, asks the server for the invite link
+ * behind the code and the link goes to `onPair` like a scanned one. A whole link typed or pasted into a field is used as
+ * it is.
+ */
+@Composable
+internal fun TypeCode(enabled: Boolean, onPair: (String) -> Boolean) {
+    val p = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    var address by rememberSaveable { mutableStateOf("") }
+    var code by rememberSaveable { mutableStateOf("") }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    fun go() {
+        if (busy || address.isBlank() && code.isBlank()) return
+        val link = listOf(code, address).firstOrNull { it.contains("taskdesk://") }
+        if (link != null) {
+            problem = if (onPair(link.trim())) null else tr("Not a Taskdesk code.")
+            return
+        }
+        busy = true
+        problem = null
+        scope.launch {
+            when (val r = PairCode.fetch(address, code)) {
+                is PairCode.Result.Link -> if (onPair(r.link)) { address = ""; code = "" } else problem = tr("Not a Taskdesk code.")
+                is PairCode.Result.Problem -> problem = r.text
+            }
+            busy = false
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tr("Type the server and the code shown under the QR code on the computer."), color = p.inkMuted, style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(
+            value = address, onValueChange = { address = it; problem = null },
+            label = { Text(tr("Server")) }, placeholder = { Text("192.0.2.10") }, // i18n-ignore: an address's form
+            singleLine = true, enabled = enabled && !busy, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+        )
+        OutlinedTextField(
+            value = code, onValueChange = { code = it; problem = null },
+            label = { Text(tr("Code")) }, placeholder = { Text("ABCD-EFGH-JKMN") }, // i18n-ignore: a code's form
+            singleLine = true, enabled = enabled && !busy, modifier = Modifier.fillMaxWidth(),
+            isError = problem != null, supportingText = { problem?.let { Text(it) } },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { go() }),
+        )
+        Button(onClick = { go() }, enabled = enabled && !busy && address.isNotBlank() && code.isNotBlank()) {
+            Text(tr("Connect"), modifier = Modifier.busy(busy))
+        }
+    }
+}

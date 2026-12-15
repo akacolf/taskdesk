@@ -56,6 +56,21 @@ export function meshHeaders(server: string, home = os.homedir()): Record<string,
   }
 }
 
+/**
+ * The loopback port of the app's Chrome relay on the Taskdesk network (mesh-live.json `chromePort`, electron/main.cjs),
+ * when `server` is that network's proxy; else 0. The computer channel's hello and stats say it (macagent.ts), so the
+ * phone app can make a connect code for this computer's Chrome (chromebridge.ts phoneBridgeUrl).
+ */
+export function meshChromePort(server: string, home = os.homedir()): number {
+  try {
+    const live = JSON.parse(fs.readFileSync(path.join(home, APP_DIR, 'mesh-live.json'), 'utf8'));
+    const port = Number(live.chromePort);
+    return live.url === server && Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** The server address that makes this service the private side (the channel switch does not matter here). */
 function knownServer(env: NodeJS.ProcessEnv, home: string): string | null {
   if (env.TASKDESK_MAC_CHANNEL_URL) return env.TASKDESK_MAC_CHANNEL_URL.replace(/\/$/, '');
@@ -134,6 +149,26 @@ export function reachesServer(cfg: McpServerConfig | Record<string, unknown>, ho
   return /\b(taskdesk|taskdesk)\b.*\bgateway\b/.test(line);
 }
 
+/** The servers of the person's own Codex (`codex mcp list --json`) that reach the server, for a private session to turn
+ *  off one by one (`-c mcp_servers.<name>.enabled=false`; Codex reads its own config, Taskdesk cannot drop entries
+ *  from it). The same rule as reachesServer: a url to the server or the tailnet, the kit's headers helper, its gateway. */
+export function codexServersReaching(list: unknown, host: string | null = serverHost()): string[] {
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (const e of list as { name?: unknown; enabled?: unknown; transport?: { url?: unknown; command?: unknown; args?: unknown; http_headers_helper?: unknown } }[]) {
+    if (typeof e?.name !== 'string' || e.enabled === false) continue;
+    const t = e.transport ?? {};
+    const cfg = {
+      ...(typeof t.url === 'string' ? { url: t.url } : {}),
+      ...(typeof t.command === 'string' ? { command: t.command } : {}),
+      ...(Array.isArray(t.args) ? { args: t.args.filter((a): a is string => typeof a === 'string') } : {}),
+      ...(typeof t.http_headers_helper === 'string' ? { headersHelper: t.http_headers_helper } : {}),
+    };
+    if (reachesServer(cfg, host)) out.push(e.name);
+  }
+  return out;
+}
+
 /** The connectors a private session may have: every one that does not reach the server. */
 export function privateServers<T>(servers: Record<string, T>, host: string | null = serverHost()): { kept: Record<string, T>; dropped: string[] } {
   const kept: Record<string, T> = {};
@@ -190,7 +225,7 @@ const CUA_PATHS = ['/opt/homebrew/bin/cua-driver', '/usr/local/bin/cua-driver', 
  */
 export function privateMacServers(have: Record<string, unknown>, exists: (p: string) => boolean = fs.existsSync): Record<string, McpServerConfig> {
   const out: Record<string, McpServerConfig> = {};
-  if (!have['chrome-devtools']) out['chrome-devtools'] = { type: 'stdio', command: 'npx', args: ['-y', 'chrome-devtools-mcp@1.14.0', '--autoConnect', '--no-usage-statistics', '--no-performance-crux'] };
+  if (!have['chrome-devtools']) out['chrome-devtools'] = { type: 'stdio', command: 'npx', args: ['-y', 'chrome-devtools-mcp@1.14.0', '--autoConnect', '--backgroundNewPages', '--no-usage-statistics', '--no-performance-crux'] };
   const cua = CUA_PATHS.find((p) => exists(p));
   if (!have['cua-driver'] && cua) out['cua-driver'] = { type: 'stdio', command: cua, args: ['mcp'], env: { CUA_DRIVER_RS_TELEMETRY_ENABLED: '0', DO_NOT_TRACK: '1' } };
   return out;

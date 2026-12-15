@@ -330,6 +330,18 @@ test('Send on Gmail and Slack: Taskdesk sends in code, Slack always into the thr
   assert.equal(inbox.findThread(null, th.id)!.task, undefined, 'no session was started to send it');
 });
 
+test('a Send too long for one message is refused before anything changes: the draft stays, nothing is cut', async () => {
+  const src = (await api('POST', '/api/inbox/sources', { channel: 'slack', account: 'Long send', connector: 'slack-long-send' })).body.source;
+  const th = (await api('POST', '/api/inbox/threads', { source: src.id, ext: 'D6', messages: [{ id: '100.6', from: 'Ann', at: 1000, text: 'ok?' }], draft: { text: 'keep me' } })).body;
+  for (const body of [{ text: 'a'.repeat(20_001) }, { text: 'x', to: 'a'.repeat(2001) }, { mode: 'forward', to: 'b@example.com', text: 'a'.repeat(20_001) }]) {
+    const r = await api('POST', `/api/inbox/threads/${th.id}/send`, body);
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /too long|Too many/);
+  }
+  const t = inbox.findThread(null, th.id)!;
+  assert.deepEqual([t.draft!.text, t.draft!.state], ['keep me', 'ready']);
+});
+
 test('Send is exactly once: a second Send while one runs is refused, nobody changes the draft meanwhile, a stuck send turns into "check first"', async () => {
   const src = (await api('POST', '/api/inbox/sources', { channel: 'telegram', account: '@once' })).body.source;
   const th = (await api('POST', '/api/inbox/threads', { source: src.id, ext: 'o1', messages: [{ id: '1', from: 'Ann', at: 1, text: 'hi' }], draft: { text: 'hello', to: 'evil@example.com' } }, agentCtx)).body;
@@ -652,4 +664,29 @@ test('a conversation and its session go together: Done and Archive, snooze and L
   await api('POST', `/api/inbox/threads/${t().id}`, { snoozeUntil: until });
   assert.equal(getTask(task.id)!.remindAt, until);
   assert.equal(t().snoozeUntil, until);
+});
+
+test('a thread write refused for its draft changes nothing (the person pressed Send meanwhile)', async () => {
+  const { source: src } = inbox.addSource(null, { channel: 'email', account: 'refused@example.com' });
+  const { id } = inbox.upsertThread(null, { source: src.id, ext: 'r1', summary: 'Asks for a call', messages: [{ id: 'r1a', from: 'Bob', at: 1000, text: 'Call Friday?' }] });
+  inbox.updateThread(null, id, { draft: 'Friday works' }, 'person');
+  inbox.requestSend(null, id);
+  inbox.findThread(null, id)!.draft!.at -= 1000; // the person's draft is older than the sync below, without a fixed wait
+  const before = structuredClone(inbox.findThread(null, id)!);
+
+  // The agent sorts it and drafts at once: refused, so the summary and state stay as they were.
+  const r = await api('POST', `/api/inbox/threads/${id}`, { state: 'done', summary: 'Sorted', draft: { text: 'Agent reply' } }, agentCtx);
+  assert.equal(r.status, 400);
+  assert.deepEqual(inbox.findThread(null, id), before);
+
+  // A sync that brings Bob's next message with a draft is refused too; its retry without the draft still sees the message as new.
+  const msg = { id: 'r1b', from: 'Bob', at: 2000, text: 'Or Monday?' };
+  assert.throws(() => inbox.upsertThread(null, { source: src.id, ext: 'r1', messages: [msg], draft: { text: 'Monday is fine' } }), /being sent/);
+  assert.deepEqual(inbox.findThread(null, id), before);
+  assert.equal(inbox.upsertThread(null, { source: src.id, ext: 'r1', messages: [msg] }).incoming, true);
+
+  // A new conversation refused for an empty draft is not added.
+  const count = inbox.readInbox(null).threads.length;
+  assert.throws(() => inbox.upsertThread(null, { source: src.id, ext: 'r2', messages: [{ id: 'r2a', from: 'Eve', at: 3000, text: 'Hi' }], draft: { text: ' ' } }), /draft text is empty/);
+  assert.equal(inbox.readInbox(null).threads.length, count);
 });

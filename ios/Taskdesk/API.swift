@@ -21,6 +21,8 @@ struct ModelItem: Codable, Identifiable, Equatable {
 struct ArchivePage: Decodable {
     var tasks: [TaskItem]
     var next: String?
+    /// How many tasks the archive holds (newer servers; the Archived tile's count).
+    var total: Int?
 }
 
 struct TaskItem: Codable, Identifiable, Equatable {
@@ -61,6 +63,10 @@ struct TaskItem: Codable, Identifiable, Equatable {
     /// The limit wait is for a Claude login that expired (sign in again), not a usage limit.
     var limitLogin: Bool?
     var limitNoModel: Bool?
+    /// The limit wait follows a failed turn: the name of the provider that could not finish it, for the banner.
+    var limitFailed: String?
+    /// The task's provider was removed in Settings: its id, the only name left, for the banner.
+    var limitRemoved: String?
     var workflow: Workflow?
     var place: String? // nil: the default place
     var owner: String? // multiplayer: the person the task belongs to (nil in single-user Taskdesk)
@@ -82,6 +88,9 @@ struct TaskItem: Codable, Identifiable, Equatable {
     /// A priority task (server: `priority`, ms epoch): pinned on top of its list, an amber ⚡, its cards push as
     /// time-sensitive. `until`: when it ends by itself, nil = until the person turns it off.
     var priority: Priority?
+    /// "Sort by urgency" (server/rank.ts): 1 = the most important task in Needs you, set quietly by the server while the
+    /// person's `smartOrder` is on; nil otherwise. The Needs-you list sorts by it (ListSettings.rankFirst).
+    var rank: Int?
     /// Pinned tasks, each person's own (web/pins.ts): person id → when they pinned it ("" in single-user mode).
     var pins: [String: Double]?
     /// The older one-for-all pin, read as the owner's (Pins.at). Remove after 2027-03-31.
@@ -106,8 +115,12 @@ struct TaskItem: Codable, Identifiable, Equatable {
     }
     /// A Bot's work list (web/worklist.ts): its one-off work, Backlog · In progress · Done; the routines are `workflow`.
     var work: [WorkItem]?
-    /// The pages an agent opened in the preview (`ui` open_artifact), newest first, at most 8 (Previews.swift).
+    /// The pages an agent opened in the local browser (`ui` open_local_browser), newest first (LocalBrowser.swift).
+    var localBrowserPages: [TaskPreview]?
+    /// Legacy key from servers before `localBrowserPages`; kept so older servers still decode.
     var previews: [TaskPreview]?
+    /// All local browser pages of this task, preferring `localBrowserPages` and falling back to legacy `previews`.
+    var effectiveLocalBrowserPages: [TaskPreview] { localBrowserPages ?? previews ?? [] }
     /// Waiting for room (server/placement.ts): neither the server nor the person's computer has room; Start now
     /// (POST /api/tasks/:id/start-now) starts it on the server.
     var placeWait: PlaceWait?
@@ -248,6 +261,141 @@ struct MacClosing: Decodable { var moving: Int; var working: Int }
 
 /// "Run on my Mac without asking" (commands, shell syntax, file writes, moves to the Mac).
 struct MacAuto: Codable, Equatable { var on: Bool }
+/// GET /api/settings/personal (server/routes/settings.ts): the person's own switches of Settings › Sessions.
+struct PersonalSettings: Decodable, Equatable {
+    var smartOrder: Bool
+    var bots: Bool
+    var onlyMine: Bool
+    var sameTask: Bool
+    var quietFyi: Bool
+    var fullContext: Bool
+    /// A path in the person's home (`~/…`), nil: none (their projects folder).
+    var defaultFolder: String?
+    /// Settings › AI providers: how Automatic picks (economy, balanced, quality) and the order of the subscriptions
+    /// (`by`: order or room). Optional: a server before them does not send them.
+    var routeMode: String?
+    var fallback: Fallback?
+    /// Settings › Your computer: when new tasks go to the computer (off, busy, prefer), how many at once (nil: no
+    /// limit) and retrying failed server-browser steps there first. `macTasks` null and missing both read as nil.
+    var useMac: String?
+    var macTasks: Int?
+    var captchaOnComputer: Bool?
+    /// Settings › Memory and the side products' switches (FeatureSwitch, each on its domain's page): how agents remember
+    /// (taskdesk, native, off), the person's own feature switches (a missing one is automatic), and what turns
+    /// Developer tools and the Inbox on by themselves. Optional: a server before them does not send them.
+    var memory: String?
+    var features: [String: Bool]?
+    var gitSeen: Bool?
+    var inboxUsed: Bool?
+    /// Settings › App › Agents may use the clipboard (clipboard_set, server/clipboard.ts): read here, changed through
+    /// `setClipboard`. nil: a server before it, the switch stays hidden.
+    var clipboard: Bool?
+    /// Settings › Chats › To-dos: "simple" (a plain checklist, the default) or "advanced" (board, status, priority;
+    /// web/issues.ts todoStyleOf). nil: a server before it, the To-dos tab stays simple and the row hidden.
+    var todoStyle: String?
+    struct Fallback: Decodable, Equatable { var by: String; var order: [String] }
+}
+/// GET /api/speech/prefs: the person's dictation choices that Settings › Voice edits on the phone.
+struct DictationPrefs: Decodable, Equatable {
+    struct Prefs: Decodable, Equatable {
+        var languages: [String]
+        var words: [SpeechWord]
+        var snippets: [SpeechSnippet]
+        /// Where speech becomes text (auto, local, apple, cloud, off) and with what; the Advanced switches. Optional: a
+        /// server before them does not send them.
+        var engine: String?
+        var model: String?
+        var cloud: SpeechCloudPref?
+        var filterSilence: Bool?
+        var removeFillers: Bool?
+        var cleanup: SpeechCleanup?
+    }
+    var prefs: Prefs
+    var appLanguage: String
+}
+/// The cloud service speech goes to (`custom`: an OpenAI-compatible address of the person's own).
+struct SpeechCloudPref: Decodable, Equatable {
+    var provider: String
+    var model: String?
+    var url: String?
+}
+/// A provider's model, for the clean-up.
+struct SpeechModelRef: Decodable, Equatable, Hashable {
+    var provider: String
+    var model: String
+}
+struct SpeechCleanup: Decodable, Equatable {
+    var on: Bool
+    var model: SpeechModelRef?
+}
+/// GET /api/speech: Settings › Voice as the web shows it (server/routes/speech.ts): the person's choices, what speech
+/// goes to now, the local models of this server or computer, the cloud services and the clean-up's models.
+struct SpeechStatus: Decodable, Equatable {
+    struct Route: Decodable, Equatable { var engine: String; var label: String; var slow: Bool? }
+    struct Model: Decodable, Equatable, Identifiable {
+        var id: String
+        var name: String
+        var size: Double
+        var languages: [String]
+        /// downloadable, downloading, verifying, installed
+        var state: String
+        var downloaded: Double?
+        var error: String?
+        var active: Bool
+        /// recommended, faster, accurate (the catalog's picks for the person's languages)
+        var role: String?
+    }
+    struct Cloud: Decodable, Equatable, Identifiable {
+        var id: String
+        var label: String
+        /// The key's name in the server's env file (TASKDESK_SECRET_<key>).
+        var key: String
+        var hasKey: Bool
+    }
+    struct Apple: Decodable, Equatable { var available: Bool }
+    struct Choice: Decodable, Equatable { var provider: String; var name: String; var kind: String; var models: [String] }
+    var supported: Bool
+    var canDownload: Bool
+    var prefs: DictationPrefs.Prefs
+    var appLanguage: String?
+    var route: Route
+    var models: [Model]
+    var apple: Apple?
+    var cloud: [Cloud]
+    /// Keys can be saved from the app (a Keychain or a shared server); else they go into the server's env file.
+    var keysHere: Bool
+    var cleanupChoices: [Choice]
+    var cleanupDefault: SpeechModelRef?
+}
+/// POST /api/speech/test: the text a test recording became, before and after the clean-up, and how long each took.
+struct SpeechTestResult: Decodable, Equatable {
+    var raw: String
+    var text: String
+    var ms: Double
+    var cleanupMs: Double
+    var engine: String
+    var language: String?
+}
+struct SpeechWord: Decodable, Equatable, Identifiable {
+    var term: String
+    var aliases: [String]
+    var learned: Bool?
+    var id: String { term }
+    /// What goes back to the server (a word keeps its aliases and its "learned" mark).
+    var json: [String: Any] {
+        var d: [String: Any] = ["term": term, "aliases": aliases]
+        if learned == true { d["learned"] = true }
+        return d
+    }
+}
+struct SpeechSnippet: Decodable, Equatable, Identifiable {
+    var cue: String
+    var text: String
+    var id: String { cue }
+    var json: [String: Any] { ["cue": cue, "text": text] }
+}
+/// GET /api/profile-picture: `mode` is upload, sso or initials; `sso`: the sign-in account has a picture to use.
+struct ProfilePictureState: Decodable, Equatable { var mode: String; var sso: Bool }
 /// The person's Mac as the server sees it (only what the app shows).
 struct MacPage: Decodable {
     struct Node: Decodable { var name: String }
@@ -262,7 +410,22 @@ struct MacPage: Decodable {
     var pendingList: [Asking]?
     var refused: [Asking]?
     /// Every paired computer with its `platform` (mac, windows, linux; missing: a Mac): the Computer guard is a Mac's alone.
-    struct Paired: Decodable { var id: String; var platform: String? }
+    /// `primary`: the default one (agents use it when they name no computer); `host`: its name while it is connected.
+    struct Paired: Decodable, Identifiable {
+        /// What the computer said in its hello: its caps (`update-channel`: its channel can be switched from here) and
+        /// its own install's update channel.
+        struct Info: Decodable { var caps: [String]?; var channel: String? }
+        var id: String
+        var platform: String?
+        var name: String?
+        var hostName: String?
+        var host: String?
+        var online: Bool?
+        var primary: Bool?
+        var info: Info?
+        var label: String { host ?? hostName ?? name ?? tr("A computer") }
+        var canSwitchChannel: Bool { online == true && info?.caps?.contains("update-channel") == true }
+    }
     var macs: [Paired]?
 }
 
@@ -307,6 +470,10 @@ struct ChatEvent: Codable, Identifiable, Equatable {
     /// A passkey OK on a page of another site (ask_user `approval`, server/approval.ts): opens in a Safari sheet.
     var approval: ApprovalInfo?
     var media: [String]?
+    /// Questions on an ask card's options or a done card's next steps, and the agent's answers (server/cardqa.ts).
+    var qa: [CardQuestion]?
+    /// A person's question on a card (server/cardqa.ts): the card shows it with its answer, so the chat leaves the bubble out.
+    var cardQ: CardQRef?
     var answered: Bool?
     /// The orchestrator answered it in the person's place, not the person: "Answered by Taskdesk".
     var byOrchestrator: Bool?
@@ -350,6 +517,31 @@ struct ChatEvent: Codable, Identifiable, Equatable {
     /// slimEvents), so the phone builds the same steps as the web (Plan.swift).
     var args: String?
     var result: String?
+    /// Tool events: the one item model the server sets (web/toolitem.ts): `act` (above, shared with activity rows),
+    /// `label` (above) in English, `labelKey` + `labelVars` (+ `labelSub` for `{sub}`) to show it in the app's
+    /// language, `icon` (a name, ToolSteps.symbol), `source` (an integration's name). For an opened step (server
+    /// mobile.ts slimEvents): `kv` its arguments as lines (key, value, depth; a sub-step's own label), `cmd` its command, `result` the start of its output;
+    /// `running` while it has no result; `added`/`removed` lines of an edit.
+    var labelKey: String?
+    var labelVars: [String: String]?
+    var labelSub: LabelPart?
+    var icon: String?
+    var source: ToolSource?
+    var kv: [ArgRow]?
+    var cmd: String?
+    var running: Bool?
+    var added: Int?
+    var removed: Int?
+    struct LabelPart: Codable, Equatable { var key: String; var vars: [String: String]? }
+    struct ToolSource: Codable, Equatable { var name: String }
+    /// One line of an opened step (web/toolitem.ts ArgRow): `d` its depth, `label` a sub-step's label (with `sub`).
+    struct ArgRow: Codable, Equatable {
+        var k: String
+        var v: String
+        var d: Int?
+        var label: RowLabel?
+        struct RowLabel: Codable, Equatable { var key: String; var vars: [String: String]?; var sub: LabelPart? }
+    }
     /// A decision stack (kind "stack", server/stack.ts; Stack.swift): its title and cards. `closed` says why it closed.
     var title: String?
     var cards: [StackCard]?
@@ -419,11 +611,65 @@ struct MeshDevice: Decodable, Identifiable, Hashable {
     var ip: String?
     var online: Bool
     var lastSeen: String?
+    /// The place id when the server found this device to be the person's computer running tasks (shown once, as that place; DeviceGroups.swift).
+    var place: String?
+    /// "phone", "computer" or "server" (newer servers; nil: a computer). Settings › Environments groups by it (EnvMap.swift).
+    var kind: String? = nil
+    /// The device that asked (`GET /api/mesh?self=<the phone's own network address>`): this phone.
+    var isSelf: Bool? = nil
+    private enum CodingKeys: String, CodingKey { case id, name, ip, online, lastSeen, place, kind, isSelf = "self" }
 }
+/// GET /api/tasks/<id>/devservers (server/devservers.ts): the dev servers of the task's .taskdesk/launch.json and their state.
+struct DevServerList: Decodable { var servers: [DevServer] = [] }
+struct DevServer: Decodable, Hashable, Identifiable {
+    var name: String
+    var configured: Bool
+    var running: Bool
+    var port: Int?
+    var url: String?
+    var id: String { name }
+    private enum CodingKeys: String, CodingKey { case name, configured, running, port, url }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        configured = (try? c.decodeIfPresent(Bool.self, forKey: .configured)) ?? false
+        running = (try? c.decodeIfPresent(Bool.self, forKey: .running)) ?? false
+        port = try? c.decodeIfPresent(Int.self, forKey: .port)
+        url = try? c.decodeIfPresent(String.self, forKey: .url)
+    }
+}
+/// POST …/devservers/<name>/start|restart: whether it runs now, its address, else why not.
+struct DevServerResult: Decodable { var ok: Bool; var url: String? = nil; var error: String? = nil }
 /// POST /api/mesh/shares: the share made for a port of the server (only its id is needed here).
+/// GET /api/mesh/shares: one shared link (web/api.ts `MeshShare`); `link` is its `taskdesk://netshare/<id>`.
+struct MeshShareItem: Decodable, Identifiable, Equatable { var id: String; var port: Int; var label: String; var people: [String]; var link: String }
 struct MeshShareMade: Decodable { var share: Share; struct Share: Decodable { var id: String } }
 /// POST /api/mesh/join: the one-time code (valid once, until `expires`).
 struct MeshJoin: Decodable { var code: String; var expires: String }
+/// GET /api/mobile/pair (routes/mobile.ts): the person's own Tailscale pairing link (taskdesk://pair?host&port&token),
+/// for another phone to scan while the Taskdesk network is off; `mesh`: the server is on the Taskdesk network (then
+/// Add a phone makes a network invite link instead). No `url`: no Tailscale here.
+struct MobilePair: Decodable { var url: String?; var mesh: Bool? }
+
+/// Settings › Environments › Load (GET /api/system/history, server/loadhistory.ts; web/Load.tsx's LoadHistory): the
+/// last 1, 7 or 30 days of one-minute samples as chart buckets, the stats and the verdict.
+struct LoadHistory: Decodable {
+    struct Bucket: Decodable { var at: Double; var cpu: Double; var mem: Double; var busy: Double }
+    struct Stats: Decodable {
+        var minutes: Double; var cpuBusyShare: Double; var memTightShare: Double; var cpuP95: Double; var loadP95: Double
+        var tasksMax: Double; var disk: Double; var cores: Double; var memGb: Double
+    }
+    struct Reason: Decodable { var kind: String; var share: Double?; var pct: Double? }
+    struct Suggest: Decodable { var cores: Double?; var memGb: Double?; var disk: Bool? }
+    struct Advice: Decodable { var verdict: String; var reasons: [Reason]; var suggest: Suggest }
+    struct Computer: Decodable { var name: String }
+    var days: Int
+    var buckets: [Bucket]
+    var stats: Stats
+    var advice: Advice
+    /// A server with a paired computer: its name (`machine=computer` gives its history); nil without one.
+    var computer: Computer?
+}
 
 struct PlaceItem: Codable, Hashable, Identifiable {
     let id: String
@@ -472,6 +718,27 @@ struct LoginCatalogItem: Codable, Equatable, Identifiable {
     var title: String
     var about: String
     var connected: String?
+    /// How it connects (login, none: added at once; key, app, account: a task does it) and what Add gives the kit
+    /// (web/connectorCatalog.ts). Older servers send neither: then a task does it.
+    var how: String?
+    var add: String?
+    /// The web's Connect (web/Logins.tsx `connect`): a browser login or a service without sign-in is added at once.
+    var connectsAtOnce: Bool { (how == "login" || how == "none") && !(add ?? "").isEmpty }
+}
+/// One of the person's connectors as the kit lists it (GET /api/connectors/list): what it still waits for (a key's
+/// name, a program) and whether a browser-login connector is signed in.
+struct KitConnector: Codable, Equatable {
+    var name: String
+    var kind: String?
+    var waitsFor: [String]?
+    var signedIn: Bool?
+}
+/// A hit of the search over every catalog (GET /api/connectors/search): `id` is what Add gives the kit.
+struct KitSearchHit: Codable, Equatable, Identifiable {
+    var id: String
+    var trust: String?
+    var title: String?
+    var description: String?
 }
 struct LoginConnector: Codable, Equatable, Identifiable {
     var name: String
@@ -487,15 +754,50 @@ struct LoginConnector: Codable, Equatable, Identifiable {
     /// The stored keys it uses, as secret ids (`service/name`).
     var keys: [String]?
     var email: String?
+    /// "Sign in again on the server" goes with a code the server gets (a Microsoft account; POST /api/logins/device).
+    var codeLogin: Bool?
+    /// Its level (free, approval, never) and the levels it can have today (server/logins.ts `levelOf`).
+    var level: String?
+    var levels: [String]?
     var id: String { name }
+    var levelNow: String { level ?? (group == "protected" ? "approval" : "free") }
+    var levelChoices: [String] { levels ?? ["free", "never"] }
     var ok: Bool { state == "ok" }
     var how: String { group }
+}
+
+/// A connector's levels, as on the web (web/Logins.tsx `LEVELS`) and Android's ConnectorRules.
+enum ConnectorLevels {
+    static let order = ["free", "approval", "never"]
+    static func text(_ l: String) -> String {
+        switch l {
+        case "free": return "Fills at once"
+        case "approval": return "Asks you"
+        default: return "Never for agents"
+        }
+    }
+    /// Toward "Fills at once": agents get it with less asking (the phone asks for Face ID first).
+    static func loosens(from: String, to: String) -> Bool {
+        let rank = ["never": 0, "approval": 1, "free": 2]
+        return (rank[to] ?? 0) > (rank[from] ?? 0)
+    }
+}
+
+/// `GET /api/logins/device/<id>` (server/msdevice.ts): a Microsoft sign-in's code and Microsoft's page, then done.
+struct CodeSignIn: Decodable, Equatable {
+    var code: String?
+    var url: String
+    var done: Bool
+    var ok: Bool
+    var error: String?
 }
 struct LoginSecret: Codable, Equatable, Identifiable {
     var service: String
     var name: String
     var updatedAt: String?
     var check: Check?
+    /// false: no check is known for this kind of key (an OAuth client id, a webhook secret).
+    var checkable: Bool?
     struct Check: Codable, Equatable { var ok: Bool?; var at: String; var detail: String? }
     var id: String { "\(service)/\(name)" }
     var label: String { service == "taskdesk" ? name : "\(service) / \(name)" }
@@ -514,7 +816,7 @@ struct Me: Codable, Equatable {
     var workingChip: Bool // the person's "Working as its own chip" in the task list
     var voice: Bool? // the person's voice input switch (the mic); nil from an older server: on
     var language: String? // the person's UI language, "en" or "de" (web/i18n.ts, I18n.swift); nil from an older server
-    var namesInAppLanguage: Bool? // new tasks are named in the app's language (the web's Settings › Profile); nil: the server does not send it yet, the switch stays hidden
+    var namesInAppLanguage: Bool? // new tasks are named in the app's language (the web's Settings › Sessions › New tasks); nil: the server does not send it yet, the switch stays hidden
     var caps: MeCaps? // what the server has set up (server/caps.ts); nil from an older server
     /// The mic shows: voice input is on and speech to text works on the server (caps.dictation). nil fields (an older
     /// server) count as yes, as before.
@@ -568,11 +870,11 @@ struct BotStats: Codable, Identifiable, Equatable {
     let id: String
     var title: String
     var bot: Info
-    /// Company spend this month (not Claude use) against the monthly budget.
+    /// Company spend this month (not AI use) against the monthly budget.
     var spent: Double
     var budget: Double
     var budgetState: String // ok | near | over
-    /// Claude use this week, information only.
+    /// AI use this week, information only.
     var aiCost: Double?
     var shipped: Int
     var lastWake: Double?
@@ -998,10 +1300,10 @@ struct API {
     }
 
 
-    /// A file of a task's preview (`/preview/…`, server/preview.ts) for the preview's web view (PreviewScheme): through
+    /// A file of a task's local browser (`/local-browser/…` or legacy `/preview/…`, server/localbrowser.ts) for the web view (PreviewScheme): through
     /// the app's own connection (the bearer token; on the Taskdesk network the node's proxy and secret). The answer as
     /// it is, any status, redirects not followed (the web view must see them to keep its relative links right).
-    func previewFile(_ path: String, headers: [String: String]) async throws -> (Data, HTTPURLResponse) {
+    func localBrowserFile(_ path: String, headers: [String: String]) async throws -> (Data, HTTPURLResponse) {
         try await ready()
         guard var r = request(path) else { throw APIError.notPaired }
         r = fresh(r)
@@ -1038,6 +1340,26 @@ struct API {
         return try JSONDecoder().decode(MeshShareMade.self, from: data).share.id
     }
 
+    /// The task's dev servers (GET /api/tasks/<id>/devservers, server/devservers.ts, docs/devservers.md): the Previews
+    /// list's Dev servers section. Only the task's owner may run them (routes/devservers.ts).
+    func devServers(_ task: String) async throws -> DevServerList {
+        try JSONDecoder().decode(DevServerList.self, from: await send("/api/tasks/\(API.pathPart(task))/devservers"))
+    }
+
+    /// Start, restart or stop a dev server (POST …/devservers/<name>/start|restart|stop). Start and restart wait until
+    /// its port answers, up to about 60 s on the server.
+    func devServer(_ task: String, _ name: String, _ action: String) async throws -> DevServerResult {
+        let data = try await send("/api/tasks/\(API.pathPart(task))/devservers/\(API.pathPart(name))/\(action)", method: "POST", body: [:], timeout: 75)
+        return (try? JSONDecoder().decode(DevServerResult.self, from: data)) ?? DevServerResult(ok: true)
+    }
+
+    /// One path segment, percent-encoded (a dev server's name may hold spaces).
+    static func pathPart(_ s: String) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
+    }
+
     /// A request's path for the error log (ErrorLog, bug reports): without its query.
     static func logPath(_ path: String) -> String { String(path.split(separator: "?", maxSplits: 1).first ?? Substring(path)) }
 
@@ -1048,13 +1370,6 @@ struct API {
     func addTodo(_ body: [String: Any]) async throws { _ = try await send("/api/todos", method: "POST", body: body) }
     func editTodo(_ id: String, _ body: [String: Any]) async throws { _ = try await send("/api/todos/\(id)", method: "POST", body: body) }
     func deleteTodo(_ id: String) async throws { _ = try await send("/api/todos/\(id)", method: "DELETE") }
-    /// "Let an agent do it": a new task does the to-do and ticks it (`todo`: `["id": …]` for an own to-do,
-    /// `["task": …, "index": …]` for one of a done card). `note`: the person's own text along with it.
-    func todoTask(_ todo: [String: Any], note: String? = nil) async throws -> TaskItem {
-        var body: [String: Any] = ["todo": todo]
-        if let note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["prompt"] = note.trimmingCharacters(in: .whitespacesAndNewlines) }
-        return try JSONDecoder().decode(TaskItem.self, from: await send("/api/tasks", method: "POST", body: body))
-    }
     // Issues (routes/issues.ts): the list with groups, labels and people; a new issue; changes by id (or key).
     func issues() async throws -> IssueList { try JSONDecoder().decode(IssueList.self, from: await send("/api/issues", timeout: 6)) }
     func issues(etag: String?) async throws -> (value: IssueList?, etag: String?) { try await polled("/api/issues", IssueList.self, etag: etag) }
@@ -1125,9 +1440,16 @@ struct API {
         struct Resp: Codable { var providers: [ProviderUsage] }
         return try JSONDecoder().decode(Resp.self, from: await send("/api/providers", timeout: 35)).providers
     }
-    /// Settings › Usage and costs of the web: list price, actually paid, subscriptions and breakdowns of the last `days` days.
-    func usage(days: Int) async throws -> UsageSummary {
-        try JSONDecoder().decode(UsageSummary.self, from: await send("/api/usage?days=\(days)", timeout: 40))
+    /// Settings › AI cost: the selected period, then subscription costs once the provider lookup finishes.
+    func usage(days: Int, month: String? = nil, waitPlans: Bool = false) async throws -> UsageSummary {
+        let period = month.map { "month=\($0)" } ?? "days=\(days)" // i18n-ignore: API query parameters
+        let path = "/api/usage?\(period)&report=1" + (waitPlans ? "&waitPlans=1" : "")
+        return try JSONDecoder().decode(UsageSummary.self, from: await send(path, timeout: waitPlans ? 55 : 12))
+    }
+    /// Settings › AI cost › By provider › Pick plan: the plan of a Claude account whose plan Anthropic does not say
+    /// (nil: unknown again). The route lets only admins, or the single person outside a shared server, set it.
+    func setUsagePlan(account: String, plan: String?) async throws {
+        _ = try await send("/api/usage/plan", method: "POST", body: ["account": account, "plan": plan.map { $0 as Any } ?? NSNull()], timeout: 20)
     }
     /// The limit row: put this account first for new tasks (tasks that wait on a limit go on), or let Taskdesk sign a
     /// rejected login in again by itself (a "Claude account re-login" task; shared server only).
@@ -1138,11 +1460,13 @@ struct API {
     }
     /// Adding a Claude account on a shared server (accounts.ts `startAddAccount`, the web's `AddAccount` in Team.tsx):
     /// start with the account's email (or `account` to sign a known one in again), ask for the state until it has
-    /// Claude's sign-in link, then send the code that page shows. Never a token in an answer.
-    func addAccount(email: String? = nil, account: String? = nil) async throws -> AddAccountFlow {
+    /// Claude's sign-in link, then send the code that page shows. Never a token in an answer. `connectors`: a full
+    /// sign-in of the person's own account, so their tasks get their claude.ai connectors (server/claudelogin.ts).
+    func addAccount(email: String? = nil, account: String? = nil, connectors: Bool = false) async throws -> AddAccountFlow {
         var body: [String: Any] = [:]
         if let email { body["email"] = email }
         if let account { body["account"] = account }
+        if connectors { body["connectors"] = true }
         return try JSONDecoder().decode(AddAccountFlow.self, from: await send("/api/accounts/add", method: "POST", body: body, timeout: 30))
     }
     func addAccountStatus(_ id: String) async throws -> AddAccountFlow {
@@ -1163,9 +1487,6 @@ struct API {
     func setProviderKey(_ id: String, value: String) async throws -> ProviderUsage {
         try JSONDecoder().decode(ProviderUsage.self, from: await send("/api/providers/\(API.pathPart(id))/key", method: "POST", body: ["value": value], timeout: 35))
     }
-    static func pathPart(_ s: String) -> String {
-        s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? s
-    }
     func reloginAccount(_ id: String) async throws {
         let q = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id
         _ = try await send("/api/accounts/\(q)/relogin", method: "POST", body: [:], timeout: 30)
@@ -1178,12 +1499,56 @@ struct API {
         let q = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
         return try JSONDecoder().decode(R.self, from: await send("/api/connectors/prompt?id=\(q)")).prompt
     }
+    /// The person's connectors as the kit lists them.
+    func kitConnectors() async throws -> [KitConnector] {
+        struct R: Decodable { var connectors: [KitConnector] }
+        return try JSONDecoder().decode(R.self, from: await send("/api/connectors/list", timeout: 60)).connectors
+    }
+    /// Search every catalog (ours, Anthropic's directory, the MCP Registry).
+    func kitSearch(_ q: String) async throws -> [KitSearchHit] {
+        struct R: Decodable { var results: [KitSearchHit] }
+        let e = q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? q
+        return try JSONDecoder().decode(R.self, from: await send("/api/connectors/search?q=\(e)", timeout: 60)).results
+    }
+    /// Add a connector (a catalog name, a registry name or a URL; `name`: the name it gets). The connectors after it.
+    func kitAdd(_ input: String, name: String? = nil) async throws -> [KitConnector] {
+        struct R: Decodable { var connectors: [KitConnector] }
+        var body: [String: Any] = ["input": input]
+        if let name { body["name"] = name }
+        return try JSONDecoder().decode(R.self, from: await send("/api/connectors/add", method: "POST", body: body, timeout: 180)).connectors
+    }
+    /// Remove a connector from the server (its level and sealed sign-in go with it).
+    func kitRemove(_ name: String) async throws {
+        _ = try await send("/api/connectors/remove", method: "POST", body: ["name": name], timeout: 60)
+    }
     func logins() async throws -> LoginsPage { try JSONDecoder().decode(LoginsPage.self, from: await send("/api/logins", timeout: 60)) }
     func loginsBroken() async throws -> Int {
         struct S: Codable { var broken: Int }
         return try JSONDecoder().decode(S.self, from: await send("/api/logins/summary", timeout: 30)).broken
     }
     func loginAgain(_ name: String) async throws -> LoginStart { try JSONDecoder().decode(LoginStart.self, from: await send("/api/logins/login", method: "POST", body: ["name": name, "app": true], timeout: 60)) }
+    /// Check a connector (`["connector": name]`) or a key (`["service": …, "name": …]`): the result and the page again.
+    func checkLogin(_ target: [String: Any]) async throws -> (LoginCheck?, LoginsPage) {
+        struct R: Codable { var result: LoginCheck? }
+        let data = try await send("/api/logins/check", method: "POST", body: target, timeout: 130)
+        return (try JSONDecoder().decode(R.self, from: data).result, try JSONDecoder().decode(LoginsPage.self, from: data))
+    }
+    /// A connector's level (the person only; the route refuses agents). pending: it waits for an approval on a device.
+    func setConnectorLevel(_ name: String, _ level: String) async throws -> (Bool, LoginsPage) {
+        struct R: Codable { var pending: Bool? }
+        let data = try await send("/api/logins/level", method: "POST", body: ["name": name, "level": level], timeout: 60)
+        return (try JSONDecoder().decode(R.self, from: data).pending == true, try JSONDecoder().decode(LoginsPage.self, from: data))
+    }
+    /// A Microsoft account's sign-in with a code: the server starts it (and moves a phone-held one first); its id.
+    func loginDevice(_ name: String) async throws -> String {
+        let o = try JSONSerialization.jsonObject(with: await send("/api/logins/device", method: "POST", body: ["name": name], timeout: 90)) as? [String: Any]
+        guard let id = o?["terminalId"] as? String, !id.isEmpty else { throw APIError.http(500, tr("the sign-in did not finish")) }
+        return id
+    }
+    func loginDeviceState(_ id: String) async throws -> CodeSignIn {
+        let safe = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id
+        return try JSONDecoder().decode(CodeSignIn.self, from: await send("/api/logins/device/\(safe)"))
+    }
     func replaceSecret(service: String, name: String, value: String) async throws -> (LoginCheck?, LoginsPage) {
         struct R: Codable { var result: LoginCheck? }
         let data = try await send("/api/logins/secret", method: "POST", body: ["service": service, "name": name, "value": value], timeout: 130)
@@ -1207,7 +1572,7 @@ struct API {
         }
         return try JSONDecoder().decode(Upload.self, from: data2)
     }
-    // Settings › Updates and system: the version (both modes) and, on a server, its updates (routes/update.ts).
+    // Settings › Maintenance: the version (both modes) and, on a server, its updates (routes/update.ts).
     func version() async throws -> VersionInfo { try JSONDecoder().decode(VersionInfo.self, from: await send("/api/version", timeout: 10)) }
     func serverUpdate() async throws -> ServerUpdate { try JSONDecoder().decode(ServerUpdate.self, from: await send("/api/server-update", timeout: 10)) }
     /// One track: does this app's build belong on the server's channel (routes/update.ts, server/track.ts)?
@@ -1217,6 +1582,16 @@ struct API {
     /// Update now (`now`), or an admin's channel or automatic updates.
     func askServerUpdate(_ body: [String: Any]) async throws -> ServerUpdate {
         try JSONDecoder().decode(ServerUpdate.self, from: await send("/api/server-update", method: "POST", body: body, timeout: 15))
+    }
+    /// Update settings › Versions: each device's Taskdesk version and channel (routes/update.ts, server/devices.ts).
+    func devices() async throws -> [SeenDevice] {
+        struct R: Decodable { var devices: [SeenDevice] }
+        return try JSONDecoder().decode(R.self, from: await send("/api/devices", timeout: 10)).devices
+    }
+    /// Update settings › Your computers: a paired computer's own update channel, the person's pick (the computer writes it).
+    func setComputerChannel(_ channel: String, mac: String) async throws -> String {
+        struct R: Decodable { var channel: String }
+        return try JSONDecoder().decode(R.self, from: await send("/api/mac/update-channel", method: "POST", body: ["channel": channel, "mac": mac], timeout: 20)).channel
     }
     // Settings › Maintenance (routes/care.ts): the status, and the person's own care settings (`repair`, `reports`, `nightly`).
     func care() async throws -> CareStatus { try JSONDecoder().decode(CareStatus.self, from: await send("/api/care", timeout: 15)) }
@@ -1237,6 +1612,23 @@ struct API {
     func macForgetRefused(mac: String) async throws {
         _ = try await send("/api/mac/refused/forget", method: "POST", body: ["mac": mac], timeout: 15)
     }
+    /// Several computers: the default one (run_on_mac without a name, "my-mac").
+    func macPrimary(mac: String) async throws {
+        _ = try await send("/api/mac/primary", method: "POST", body: ["mac": mac], timeout: 15)
+    }
+    /// Forget a paired computer (it asks again next time it connects).
+    func macUnpair(mac: String) async throws {
+        _ = try await send("/api/mac/unpair", method: "POST", body: ["mac": mac], timeout: 15)
+    }
+    /// Asks the computer to turn Approve commands first on or off: the computer decides with its own Touch ID (up to two
+    /// minutes). The phone's own signed way to turn it off is /api/vault/mac/unpair (MacView.unpairMac).
+    func macGuard(on: Bool) async throws {
+        _ = try await send("/api/mac/guard", method: "POST", body: ["on": on], timeout: 140)
+    }
+    /// Asks the computer to forget its paired phone (Touch ID there).
+    func macGuardForget() async throws {
+        _ = try await send("/api/mac/guard/forget", method: "POST", body: [:], timeout: 140)
+    }
     /// "I'm closing my computer" (server/closing.ts): every task there moves to the server; the answer says how many.
     func macClosing() async throws -> MacClosing {
         try JSONDecoder().decode(MacClosing.self, from: await send("/api/mac/closing", method: "POST", body: [:], timeout: 15))
@@ -1251,15 +1643,84 @@ struct API {
         let r = try JSONDecoder().decode(MacAuto.self, from: await send("/api/settings/voice", method: "POST", body: ["on": on], timeout: 15))
         return r.on
     }
+    /// "Agents may use the clipboard", the person's own setting on the server (POST /api/settings/clipboard, the web's
+    /// route; agents get 403 there). Answers the setting as saved.
+    func setClipboard(on: Bool) async throws -> Bool {
+        struct Saved: Decodable { var clipboard: Bool }
+        return try JSONDecoder().decode(Saved.self, from: await send("/api/settings/clipboard", method: "POST", body: ["on": on], timeout: 15)).clipboard
+    }
     /// The UI language, the person's own setting on the server (settings.ts), the same one the web uses.
     func setLanguage(_ lang: String) async throws {
         _ = try await send("/api/settings/language", method: "POST", body: ["language": lang], timeout: 15)
     }
     /// Task names in the app's language, the person's own setting on the server (settings.ts `namesInAppLanguage`, the
-    /// same one the web's Settings › Profile switches). Needs the server's phone route; Me.namesInAppLanguage says it is there.
+    /// same one the web's Settings › Sessions › New tasks switches). Needs the server's phone route; Me.namesInAppLanguage says it is there.
     func setNamesInAppLanguage(on: Bool) async throws -> Bool {
         let r = try JSONDecoder().decode(MacAuto.self, from: await send("/api/settings/names-in-app-language", method: "POST", body: ["on": on], timeout: 15))
         return r.on
+    }
+
+    /// Settings › Sessions: the person's own switches and default folder (settings.ts, GET/POST /api/settings/personal).
+    func personalSettings() async throws -> PersonalSettings {
+        try JSONDecoder().decode(PersonalSettings.self, from: await send("/api/settings/personal", timeout: 15))
+    }
+    /// Saves one of them (`key`: smartOrder, bots, onlyMine, sameTask, quietFyi, fullContext, captchaOnComputer with a Bool;
+    /// defaultFolder with a path or NSNull; routeMode and useMac with a String; macTasks with an Int or NSNull; fallback with
+    /// `["by": …]` or `["order": […]]`) and answers all of them as the server has them.
+    func setPersonal(_ key: String, _ value: Any) async throws -> PersonalSettings {
+        try JSONDecoder().decode(PersonalSettings.self, from: await send("/api/settings/personal", method: "POST", body: [key: value], timeout: 15))
+    }
+
+    /// Settings › Voice: the person's languages, dictionary and snippets (speech/prefs.ts, GET /api/speech/prefs).
+    func dictationPrefs() async throws -> DictationPrefs {
+        try JSONDecoder().decode(DictationPrefs.self, from: await send("/api/speech/prefs", timeout: 15))
+    }
+    /// Saves some of them (`languages`, `language`, `words`, `snippets`) and answers all of them.
+    func saveDictationPrefs(_ patch: [String: Any]) async throws -> DictationPrefs.Prefs {
+        struct Saved: Decodable { var prefs: DictationPrefs.Prefs }
+        return try JSONDecoder().decode(Saved.self, from: await send("/api/speech/prefs", method: "POST", body: patch, timeout: 15)).prefs
+    }
+    /// Settings › Voice as the web shows it (GET /api/speech): engines, models, cloud services, clean-up models.
+    func speechStatus() async throws -> SpeechStatus {
+        try JSONDecoder().decode(SpeechStatus.self, from: await send("/api/speech", timeout: 20))
+    }
+    /// Speech goes to this local model; the server downloads it when it is not there yet (an admin's pick on a shared server).
+    func useSpeechModel(_ id: String) async throws {
+        let enc = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id
+        _ = try await send("/api/speech/models/\(enc)/use", method: "POST", body: [:], timeout: 20)
+    }
+    /// The person's own key for a cloud speech service: the server tries it with one second of quiet audio and keeps it
+    /// only when the service takes it (422 with the reason otherwise); an empty value removes it. The key goes only into
+    /// this call: the app never keeps, shows or logs it. Answers whether a key is saved now.
+    func setSpeechKey(provider: String, value: String, url: String?) async throws -> Bool {
+        var body: [String: Any] = ["provider": provider, "value": value]
+        if let url, !url.isEmpty { body["url"] = url }
+        struct Saved: Decodable { var hasKey: Bool }
+        return try JSONDecoder().decode(Saved.self, from: await send("/api/speech/key", method: "POST", body: body, timeout: 40)).hasKey
+    }
+    /// A test recording (16 kHz mono WAV) through the person's speech engine and clean-up, with the timings.
+    func speechTest(wav: Data) async throws -> SpeechTestResult {
+        if API.viewOnly { throw APIError.viewOnly }
+        let (data, resp) = try await perform({
+            guard var r = request("/api/speech/test", method: "POST") else { return nil }
+            r.setValue("audio/wav", forHTTPHeaderField: "content-type")
+            r.timeoutInterval = 90
+            return r
+        }, key: API.newKey(), keyedAlways: true, timeout: 90) { try await API.session.upload(for: $0, from: wav) }
+        guard (200 ..< 300).contains(resp.statusCode) else {
+            throw APIError.http(resp.statusCode, (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? "")
+        }
+        return try JSONDecoder().decode(SpeechTestResult.self, from: data)
+    }
+
+    /// Settings › Profile › Profile picture (shared server only): what is set.
+    func profilePicture() async throws -> ProfilePictureState {
+        try JSONDecoder().decode(ProfilePictureState.self, from: await send("/api/profile-picture", timeout: 15))
+    }
+    /// Uploads the person's own picture (a JPEG, a few hundred KB at most) or goes back to the sign-in account's (`sso`).
+    func setProfilePicture(jpeg: Data? = nil, sso: Bool = false) async throws -> ProfilePictureState {
+        let body: [String: Any] = sso ? ["mode": "sso"] : ["data": (jpeg ?? Data()).base64EncodedString()]
+        return try JSONDecoder().decode(ProfilePictureState.self, from: await send("/api/profile-picture", method: "POST", body: body, timeout: 30))
     }
 
     /// Settings › Profile › Your name: the saved name back (the server cleans it).
@@ -1280,10 +1741,28 @@ struct API {
     func defaultPlace(_ id: String) async throws { _ = try await send("/api/places/default", method: "POST", body: ["place": id], timeout: 15) }
 
     // The Taskdesk network (server/routes/mesh.ts): the person's devices, a one-time code for a new one, removing one.
-    func mesh() async throws -> MeshPage { try JSONDecoder().decode(MeshPage.self, from: await send("/api/mesh", timeout: 15)) }
+    /// `selfIP`: this phone's own address on the Taskdesk network (MeshNet's endpoint): the server marks that device
+    /// `self` (its requests come through a local forward, so the server cannot see the phone's address itself).
+    func mesh(selfIP: String? = nil) async throws -> MeshPage {
+        let ip = (selfIP ?? "").addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: ".:"))) ?? ""
+        return try JSONDecoder().decode(MeshPage.self, from: await send(ip.isEmpty ? "/api/mesh" : "/api/mesh?self=\(ip)", timeout: 15))
+    }
     /// `kind`: "desktop" (a code to paste into the desktop app) or "phone" (a QR code another phone app scans).
     func meshJoin(_ kind: String) async throws -> MeshJoin { try JSONDecoder().decode(MeshJoin.self, from: await send("/api/mesh/join", method: "POST", body: ["kind": kind], timeout: 20)) }
+    /// Add a phone while the Taskdesk network is off: the person's own pairing link (only theirs; the server refuses agents).
+    func mobilePair() async throws -> MobilePair { try JSONDecoder().decode(MobilePair.self, from: await send("/api/mobile/pair", timeout: 20)) }
+    /// Settings › Environments › Load: `machine` "computer" for the paired computer's history.
+    func loadHistory(days: Int, computer: Bool) async throws -> LoadHistory {
+        try JSONDecoder().decode(LoadHistory.self, from: await send("/api/system/history?days=\(days)\(computer ? "&machine=computer" : "")", timeout: 20))
+    }
     func meshRemove(_ id: String) async throws { _ = try await send("/api/mesh/devices/\(id)", method: "DELETE", timeout: 20) }
+    /// Settings › Environments › Shared links: the share links the person sees (GET /api/mesh/shares, server/meshshare.ts).
+    func meshShares() async throws -> [MeshShareItem] {
+        struct R: Decodable { var shares: [MeshShareItem] }
+        return try JSONDecoder().decode(R.self, from: await send("/api/mesh/shares", timeout: 15)).shares
+    }
+    /// Stops sharing a port (owner or admin; DELETE /api/mesh/shares/<id>).
+    func stopMeshShare(_ id: String) async throws { _ = try await send("/api/mesh/shares/\(id)", method: "DELETE", timeout: 20) }
 
     /// `note`: "option + note", the person's own text along with a picked option (server asks.ts withNote).
     /// `voice`: the id of a recording from `voice(wav:)`; `text` is then only the typed part (may be empty).
@@ -1340,7 +1819,7 @@ struct API {
         }
     }
 
-    /// The person's speech languages (Settings › Dictation, GET /api/dictate), for Apple's speech to text on this phone.
+    /// The person's speech languages (Settings › Voice, GET /api/dictate), for Apple's speech to text on this phone.
     /// Nil when Taskdesk cannot be reached (then the last known list counts).
     func dictateLanguages() async -> [String]? {
         guard let data = try? await send("/api/dictate", timeout: 4),

@@ -1,0 +1,155 @@
+package dev.taskdesk.mobile.ui
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.AccountBox
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.taskdesk.mobile.I18n
+import dev.taskdesk.mobile.ToolGroups
+import dev.taskdesk.mobile.api.ChatEvent
+import dev.taskdesk.mobile.tr
+
+/** The icon of each name the server gives (web/toolitem.ts ToolIcon); material-icons-core only. */
+fun toolIcon(icon: String?): ImageVector = when (icon) {
+    "terminal" -> Icons.Filled.PlayArrow
+    "file" -> Icons.Filled.Menu
+    "pencil" -> Icons.Filled.Edit
+    "search" -> Icons.Filled.Search
+    "globe" -> Icons.Filled.Place
+    "cursor" -> Icons.Filled.Done
+    "monitor" -> Icons.Filled.AccountBox
+    "robot" -> Icons.Filled.Person
+    "sparkle" -> Icons.Filled.Star
+    "list" -> Icons.AutoMirrored.Filled.List
+    "plug" -> Icons.Filled.Share
+    else -> Icons.Filled.Build
+}
+
+/** Lines added and removed by an edit (or a group of steps). */
+@Composable
+private fun DiffStat(added: Int, removed: Int) {
+    if (added > 0) Text("+$added", style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.live)
+    if (removed > 0) Text("−$removed", style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.danger)
+}
+
+/** The step the agent works on: its text pulses. */
+@Composable
+private fun Modifier.live(on: Boolean): Modifier {
+    if (!on) return this
+    val a by rememberInfiniteTransition(label = "tool-live").animateFloat(0.45f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha")
+    return this.alpha(a)
+}
+
+/** One step: closed, its icon and label; tap to see its arguments, command and output. */
+@Composable
+fun ToolStepRow(e: ChatEvent, live: Boolean = false) {
+    val p = LocalPalette.current
+    var open by rememberSaveable(e.id) { mutableStateOf(false) }
+    val failed = ToolGroups.failed(e)
+    val text = if (e.kind == "command") (if (e.where == "mac") tr("On the computer") else tr("You ran")) + ": " + ToolGroups.label(e) else ToolGroups.label(e)
+    Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(toolIcon(if (e.kind == "command") "terminal" else e.icon), contentDescription = null, tint = if (failed) p.danger else p.inkFaint, modifier = Modifier.size(14.dp))
+            Text(text, style = MaterialTheme.typography.bodyLarge, color = p.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).live(live && ToolGroups.running(e)))
+            DiffStat(e.added ?: 0, e.removed ?: 0)
+            if (failed) Dot(DotTone.bad, PartSize.sm, label = tr("A step failed"))
+        }
+        if (open) StepDetail(e, Modifier.padding(start = 20.dp))
+    }
+}
+
+/** An opened step: `key  value` lines, the command in a shell block, then the output. */
+@Composable
+private fun StepDetail(e: ChatEvent, modifier: Modifier) {
+    val p = LocalPalette.current
+    val block = Modifier.fillMaxWidth().background(p.surfaceStrong.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(8.dp)
+    SelectionContainer(modifier) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (row in e.kv.orEmpty()) Row(Modifier.padding(start = (12 * (row.d ?: 0)).dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(row.k, style = MaterialTheme.typography.labelSmall, color = p.inkFaint, modifier = Modifier.widthIn(max = 110.dp))
+                Text(ToolGroups.rowText(row), style = MaterialTheme.typography.labelSmall, color = p.inkMuted, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            }
+            val cmd = if (e.kind == "command") e.command else e.cmd
+            if (!cmd.isNullOrEmpty()) Text("$ $cmd", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = p.ink, modifier = block)
+            if (ToolGroups.running(e)) Text(tr("Running…"), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
+            else {
+                val out = (if (e.kind == "command") e.output else e.result)?.takeIf { it.isNotEmpty() } ?: tr("(no output)")
+                Text(out, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = p.inkMuted, maxLines = 30, overflow = TextOverflow.Ellipsis, modifier = block)
+            }
+        }
+    }
+}
+
+/** Tool calls in a row as one quiet line; tap to see each step. One step shows as that step. While the agent works on
+ *  the last step, the line shows that step's label, pulsing. */
+@Composable
+fun ToolGroup(tools: List<ChatEvent>, live: Boolean = false) {
+    if (tools.size == 1) return ToolStepRow(tools[0], live)
+    val p = LocalPalette.current
+    var open by rememberSaveable(tools.first().id) { mutableStateOf(false) }
+    val last = tools.last()
+    val working = live && ToolGroups.running(last)
+    val lang = I18n.lang
+    val title = if (working) ToolGroups.label(last) else remember(tools, lang) { ToolGroups.text(tools.map(ToolGroups::step), lang, ToolGroups.appTr) }
+    val chevron by androidx.compose.animation.core.animateFloatAsState(if (open) 90f else 0f, label = "chevron")
+    Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open }.semantics { contentDescription = title },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = p.inkFaint, modifier = Modifier.size(14.dp).rotate(chevron))
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).live(working))
+            DiffStat(tools.sumOf { it.added ?: 0 }, tools.sumOf { it.removed ?: 0 })
+            if (tools.any(ToolGroups::failed)) Dot(DotTone.bad, PartSize.sm, label = tr("A step failed"))
+        }
+        if (open) Column(Modifier.padding(start = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            tools.forEachIndexed { i, t -> ToolStepRow(t, live && i == tools.lastIndex) }
+        }
+    }
+}

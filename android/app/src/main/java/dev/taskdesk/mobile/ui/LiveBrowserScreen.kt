@@ -47,7 +47,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -322,9 +321,9 @@ fun LiveBrowserScreen(api: Api, demo: Boolean, url: String?, onClose: () -> Unit
                     Image(img.asImageBitmap(), null, place, alignment = Alignment.TopCenter, contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
                 } else if (img == null && !videoOn) {
                     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = p.inkMuted)
-                        Spacer(Modifier.size(10.dp))
-                        Text(error ?: tr(status), style = MaterialTheme.typography.bodySmall, color = if (error == null) p.inkMuted else p.danger)
+                        // Until the first picture: the status shimmers (an error stays plain).
+                        if (error == null) ShimmerText(tr(status), style = MaterialTheme.typography.bodySmall)
+                        else Text(error!!, style = MaterialTheme.typography.bodySmall, color = p.danger)
                     }
                 }
                 AndroidView({ c -> KeyInputView(c).also { k -> k.onText = browser::type; k.onKey = { browser.key(it) }; keys = k } }, Modifier.size(1.dp).alpha(0f))

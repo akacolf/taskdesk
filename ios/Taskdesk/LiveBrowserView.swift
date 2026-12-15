@@ -129,7 +129,6 @@ final class LiveBrowser: ObservableObject {
         status = "Connecting…" // i18n-ignore: shown through tr()
         do {
             let path = try await api.browserTicket(url: startURL)
-            startURL = nil // only the first connection opens the page; a reconnect shows what is there
             guard !closed, gen == generation, let req = api.liveSocketRequest(path) else { return }
             let s = URLSession(configuration: .default)
             let t = s.webSocketTask(with: req)
@@ -176,12 +175,16 @@ final class LiveBrowser: ObservableObject {
                 let parsed = text.flatMap(LiveBrowser.parse)
                 Task { @MainActor in
                     guard let self, gen == self.generation else { return }
+                    // A ticket alone doesn't open the page. Keep the URL until the socket connects.
+                    if self.startURL != nil { self.startURL = nil }
                     if let parsed { self.apply(parsed) }
                     self.receive(t, gen)
                 }
             case .failure:
                 Task { @MainActor in
                     guard let self, gen == self.generation, !self.closed else { return }
+                    // A successful upgrade can drop before the first message. Don't reopen that page.
+                    if (t.response as? HTTPURLResponse)?.statusCode == 101 { self.startURL = nil }
                     self.status = "Disconnected, connecting again…" // i18n-ignore: shown through tr()
                     self.retry(after: 2, gen)
                 }
@@ -621,8 +624,9 @@ struct LiveBrowserView: View {
                         .position(x: rect.midX, y: rect.midY)
                 } else {
                     VStack(spacing: 10) {
-                        ProgressView()
+                        if browser.error == nil { Skeleton(width: 160, height: 100, radius: 10) }
                         Text(browser.error ?? tr(browser.status)).font(.footnote).foregroundStyle(browser.error == nil ? Palette.inkMuted : Palette.danger)
+                            .shimmer(browser.error == nil)
                             .multilineTextAlignment(.center)
                     }
                     .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -844,8 +848,7 @@ struct LiveBrowserView: View {
             if let e = browser.error {
                 Text(e).foregroundStyle(Palette.danger).lineLimit(2)
             } else if uploading {
-                ProgressView().controlSize(.mini)
-                Text(tr("Sending the file to the page…")).foregroundStyle(Palette.inkMuted)
+                Text(tr("Sending the file to the page…")).foregroundStyle(Palette.inkMuted).shimmer()
             } else if let s = browser.state, !s.running {
                 Text(tr("The server browser is not running.")).foregroundStyle(Palette.inkMuted)
             } else {
