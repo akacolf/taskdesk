@@ -16,3 +16,14 @@ test('a Preview tab is named short, like a browser tab', () => {
   assert.equal(long.length, TAB_NAME_MAX);
   assert.ok(long.endsWith('…'));
 });
+
+test('a long Preview tab name is never cut through an emoji', () => {
+  const half = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  // One label of emoji and the same one character later: the cut falls inside a pair in one of them.
+  for (const lead of ['', 'x']) {
+    const name = previewTabName({ url: '/preview/abc/x.html', label: lead + '📊'.repeat(20) });
+    assert.doesNotMatch(name, half, `lead "${lead}"`);
+    assert.ok(name.endsWith('…') && name.length <= TAB_NAME_MAX, name);
+  }
+  assert.equal(previewTabName({ url: '/preview/abc/x.html', label: 'Quarterly sales report 📊 final' }), 'Quarterly sales report…');
+});

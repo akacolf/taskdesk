@@ -1,4 +1,5 @@
 // Pure parts of the Previews rows (web/artifacts.ts, the Artifacts tab), tested in server/previews.test.ts.
+import { clip } from './imagerefs.ts';
 
 /** What a preview row says: the agent's label, else the page's host and path. A host name is cut to its first label
  *  (host.tailXXXX.ts.net: host); an IP address stays whole, or 127.0.0.1 would show as "127". */
@@ -40,7 +41,8 @@ export function previewTabName(p: { url: string; label: string }): string {
       name = previewName(p);
     }
   }
-  return name.length > TAB_NAME_MAX ? `${name.slice(0, TAB_NAME_MAX - 1).trimEnd()}…` : name;
+  // Never through an emoji: half a surrogate pair shows as a replacement character in the tab.
+  return name.length > TAB_NAME_MAX ? `${clip(name, TAB_NAME_MAX - 1).trimEnd()}…` : name;
 }
 
 /** How long ago, short: now, 5 min, 2 h, 3 d. */
