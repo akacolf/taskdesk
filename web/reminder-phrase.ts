@@ -225,6 +225,9 @@ export function readReminder(text: string): Reminder | null {
   if (leadingBareHour && (day || relative) && !part) return null;
   const time: ClockTime | undefined = clock ? [clock.hour, clock.minute] : part;
   if (time && clock?.inferHalfDay && part && part[0] > 12 && time[0] < 12) time[0] += 12;
+  // Around noon (noon, lunch, mittag) a bare hour up to 6 is after noon: "lunch at 1" is 13:00, not 1:00 in the night;
+  // "lunch at 11:30" stays the morning.
+  if (time && clock?.inferHalfDay && part && part[0] === 12 && time[0] >= 1 && time[0] <= 6) time[0] += 12;
   // Midnight after an evening ends that evening: "tonight at 12", "tonight 12am" and "tomorrow night 0:30" are the 0:00
   // or 0:30 that follows, not noon or the small hours before. Hour 24 is 0:00 of the next day, as in ISO times.
   if (time && clock && part && part[0] >= 18 && (time[0] === 0 || (time[0] === 12 && clock.inferHalfDay))) time[0] = 24;
