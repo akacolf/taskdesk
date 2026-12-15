@@ -13,3 +13,8 @@ test('rankPrompt has one line per task', () => {
   const s = rankPrompt([{ id: 'a', title: 'T', pending: 'done', updatedAt: 0 }], 120_000);
   assert.equal(s, 'a | T | done | waiting 2 min');
 });
+
+test('rankPrompt: a title cut at 80 never ends in half an emoji (strict model APIs refuse a lone surrogate)', () => {
+  const s = rankPrompt([{ id: 'a', title: `${'t'.repeat(79)}😀 more`, pending: 'done', updatedAt: 0 }], 0);
+  assert.ok(s.includes(`a | ${'t'.repeat(79)} | done`), s);
+});

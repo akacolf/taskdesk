@@ -460,7 +460,7 @@ async function chooseFolder(ctx: Ctx, task: Task, me: Person | undefined): Promi
   const name = userName(task.owner ?? currentPerson());
   let choice: FolderChoice | null = null;
   try {
-    const out = await askSmall(rules(name, root, fallback), `${facts(candidates, root, fallback)}\n\nThe task as ${name} wrote it:\n${task.prompt.slice(0, 4000)}`, task);
+    const out = await askSmall(rules(name, root, fallback), `${facts(candidates, root, fallback)}\n\nThe task as ${name} wrote it:\n${clip(task.prompt, 4000)}`, task);
     choice = readChoice(out, candidates, root, undefined, fallback);
   } catch {
     // no answer: the default folder below
