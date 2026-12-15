@@ -190,3 +190,9 @@ test('a returned code still ends at its time limit', () => {
   assert.equal(sms.returnCode(req.id, CODE, t0 + sms.CODE_MS + 1), false);
   assert.equal(sms.smsView('alice')[0].state, 'used');
 });
+
+test('a reason or task title cut at its limit never ends in half an emoji (a lone surrogate stops the phone\'s list)', () => {
+  const { req } = sms.requestSms({ person: 'alice', taskId: 'emojicut', taskTitle: `${'t'.repeat(119)}😀 more`, reason: `${'r'.repeat(199)}😀 more`, site: 'example.org', host: 'example.org' });
+  assert.equal(req.taskTitle, 't'.repeat(119));
+  assert.equal(req.reason, 'r'.repeat(199));
+});

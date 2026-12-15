@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { DATA_DIR } from './store.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export type SmsState = 'pending' | 'approved' | 'used' | 'denied' | 'expired';
 export type SmsRequest = {
@@ -128,7 +129,7 @@ export function requestSms(input: { person: string; taskId: string; taskTitle: s
   const open = [...requests.values()].find((r) => r.taskId === input.taskId && r.site === input.site && r.state === 'pending');
   if (open) {
     // The phone shows the reason: another wording is added while there is room (the first one stays).
-    const reason = input.reason.trim().slice(0, 200);
+    const reason = clip(input.reason.trim(), 200);
     const more = `${open.reason} · ${reason}`;
     const addReason = reason.length >= 3 && !open.reason.includes(reason) && more.length <= 400;
     if (open.host !== input.host || addReason) {
@@ -142,9 +143,9 @@ export function requestSms(input: { person: string; taskId: string; taskTitle: s
   if (recent >= MAX_REQUESTS_10MIN) throw new Error(`This task asked for SMS codes ${recent} times in 10 minutes. Wait for the answers on the phone.`);
   const openOfTask = [...requests.values()].filter((r) => r.taskId === input.taskId && r.state === 'pending').sort((a, b) => a.createdAt - b.createdAt);
   for (const r of openOfTask.slice(0, Math.max(0, openOfTask.length - MAX_OPEN_PER_TASK + 1))) finish(r, 'expired', now, 'replaced');
-  const reason = input.reason.trim().slice(0, 200);
-  const from = input.from?.trim().slice(0, 40) || undefined;
-  const r: SmsRequest = { id: `sms_${randomBytes(6).toString('hex')}`, person: input.person, taskId: input.taskId, taskTitle: input.taskTitle.slice(0, 120), reason, site: input.site, host: input.host, ...(from ? { from } : {}), state: 'pending', createdAt: now };
+  const reason = clip(input.reason.trim(), 200);
+  const from = clip(input.from?.trim() ?? '', 40) || undefined;
+  const r: SmsRequest = { id: `sms_${randomBytes(6).toString('hex')}`, person: input.person, taskId: input.taskId, taskTitle: clip(input.taskTitle, 120), reason, site: input.site, host: input.host, ...(from ? { from } : {}), state: 'pending', createdAt: now };
   requests.set(r.id, r);
   save();
   tell(r, 'requested');
@@ -182,7 +183,7 @@ export function approveSms(person: string, id: string, input: { code?: unknown; 
   if (!r || r.person !== person) throw new Error('No such request.');
   if (r.state !== 'pending') throw new Error(`This request is ${r.state} already.`);
   const code = cleanCode(input.code);
-  const sender = typeof input.sender === 'string' && input.sender.trim() ? input.sender.trim().slice(0, 60) : undefined;
+  const sender = typeof input.sender === 'string' && input.sender.trim() ? clip(input.sender.trim(), 60) : undefined;
   if (sender) r.sender = sender;
   r.via = input.via === 'automation' ? 'automation' : 'typed';
   codes.set(r.id, code);
