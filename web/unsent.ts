@@ -39,7 +39,7 @@ export function isEcho(e: ChatEvent, l: Pick<PendingMsg, "ev" | "seen">): boolea
   // first new message of the person counts too (its text was not known when the bubble showed).
   if (l.ev.voice) return !!e.voice || !!l.ev.voice.asText;
   const t = l.ev.text.trim();
-  return same(e.text, t) || e.text.startsWith(`${t}\n\nAttached files`) || e.text.startsWith(`${t}\n\nElements picked in the preview`);
+  return same(e.text, t) || e.text.startsWith(`${t}\n\nAttached files`) || e.text.startsWith(`${t}\n\nElements picked in the local browser`) || e.text.startsWith(`${t}\n\nElements picked in the preview`);
 }
 
 /**

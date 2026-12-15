@@ -70,7 +70,7 @@ struct WebhooksView: View {
             }
             Section {
                 if loading && items.isEmpty {
-                    Text(tr("Loading…")).foregroundStyle(.secondary)
+                    SkeletonRows(count: 2)
                 } else if let loadError {
                     HStack {
                         Text(loadError).foregroundStyle(.red)

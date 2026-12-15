@@ -208,9 +208,10 @@ struct SMSSections: View {
                 Button {
                     Task { await approve(r) }
                 } label: {
-                    if busy == r.id { ProgressView() } else { Label(tr("Send with {biometry}", ["biometry": Biometry.name]), systemImage: Biometry.name == "Touch ID" ? "touchid" : "faceid") }
+                    Label(tr("Send with {biometry}", ["biometry": Biometry.name]), systemImage: Biometry.name == "Touch ID" ? "touchid" : "faceid")
                 }
                 .buttonStyle(.borderedProminent)
+                .shimmer(busy == r.id)
                 .disabled(busy != nil || SMSCode.clean(codes[r.id] ?? "").count < 3)
                 Spacer()
                 Button(tr("Deny"), role: .destructive) { Task { await deny(r) } }.buttonStyle(.bordered).disabled(busy != nil)

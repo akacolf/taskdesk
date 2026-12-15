@@ -18,7 +18,7 @@ import { publicHosts } from '../mode.ts';
 import { APP_RETURN, refreshLogins, takeAppLogin } from '../logins.ts';
 import { googleRoute } from '../googlesignin.ts';
 import { CATALOG, connectPrompt } from '../../web/connectorCatalog.ts';
-import { markWebReturn, signinReturnBase, signinReturnProblem, startLink } from '../signinreturn.ts';
+import { markWebReturn, signinReturnBase, signinReturnOrigin, signinReturnProblem, startLink } from '../signinreturn.ts';
 import { KitError, addConnector, deleteKey, gatewayStatus, keyNames, listConnectors, loginFinish, loginStart, removeConnector, searchConnectors, setKey } from '../kit.ts';
 
 /** The signed-in person (multiplayer, a person and not an agent), or null. */
@@ -146,7 +146,11 @@ async function kitRoutes(p: Person, req: http.IncomingMessage, res: http.ServerR
       const r = signinRedirect(req, p.id, name, body.redirect);
       if ('error' in r) return json(res, 400, r);
       noteWebReturn(req, p.id, name, false);
-      const started = await loginStart(p, name, r.redirect);
+      // On the server's own sign-in address the server serves the client metadata document itself: its address is
+      // the client id (signinreturn.ts, docs/connectors.md "Client metadata document").
+      const origin = signinReturnOrigin();
+      const clientId = origin && r.own ? `${origin}/oauth/client-metadata/${encodeURIComponent(p.id)}/${encodeURIComponent(name)}.json` : undefined;
+      const started = await loginStart(p, name, r.redirect, clientId);
       const url = openAddress(r, started.url);
       if (typeof url !== 'string') return json(res, 503, url);
       return json(res, 200, { ...started, url, ...(r.loopback ? { loopback: true } : {}) });

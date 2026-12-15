@@ -39,6 +39,9 @@ targets:
       # view, made by scripts/phonesetup-bundle.mjs. A resource, never compiled (Xcode would put a .js into Compile Sources).
       - path: Taskdesk/phonesetup.bundle.js
         buildPhase: resources
+      # The demo's sample tasks (Demo.swift), the same file the web, the desktop app and Android read.
+      - path: ../web/demo.json
+        buildPhase: resources
       # The official 1Password SDK + server/vaultops.cjs (OnePassword.swift), fetched by scripts/onepassword-sdk-ios.sh.
       - path: OnePasswordSDK
         type: folder
@@ -100,6 +103,7 @@ targets:
     sources:
       - TaskdeskNotify
       - Taskdesk/PushSeal.swift
+      - Taskdesk/PushSound.swift  # the phone's "Sound when a task needs you" on a task's push
       - Taskdesk/I18n.swift  # tr(): the app's language, without the App Group: the phone's own language (L10n)
       - path: Taskdesk/i18n  # the German (i18n-de-*.json), copied flat into the extension's bundle like the app's
         buildPhase: resources
@@ -127,6 +131,7 @@ targets:
       - Taskdesk/Sealing.swift
       - Taskdesk/PasswordShared.swift
       - Taskdesk/Passkeys.swift
+      - Taskdesk/Loading.swift  # the one loading look (shimmer), system colours and tr() only
       - Taskdesk/I18n.swift  # tr(): the app's language, without the App Group: the phone's own language (L10n)
       - path: Taskdesk/i18n  # the German (i18n-de-*.json), copied flat into the extension's bundle like the app's
         buildPhase: resources
@@ -207,6 +212,8 @@ targets:
       - TaskdeskTests
       - path: ../web/view.cases.json  # the same cases as web/view.test.ts
         buildPhase: resources
+      - path: ../web/demo.json  # DemoTests: the demo shows exactly these sample tasks
+        buildPhase: resources
       - path: ../web/connection.cases.json  # the request rule, the same cases as Android's ConnectionRulesTest
         buildPhase: resources
       - path: ../web/rowstatus.cases.json  # a task row's status line, the same cases as web/rowstatus.test.ts
@@ -219,8 +226,6 @@ targets:
       - path: ../web/toolgroup.cases.json  # the chat's step groups, the same cases as web/toolgroup.test.ts
         buildPhase: resources
       - path: ../web/toolargs.cases.json  # the lines of an opened step, the same cases as web/toolitem.test.ts
-        buildPhase: resources
-      - path: ../web/turnfold.cases.json  # the fold of finished turns, the same cases as web/turnfold.test.ts
         buildPhase: resources
       - path: ../web/quote.cases.json  # reply quotes, the same cases as web/quote.test.ts
         buildPhase: resources
@@ -277,6 +282,8 @@ targets:
       - path: ../server/passkey.cases.json  # a passkey and the WebAuthn vectors (server/webauthn.test.ts)
         buildPhase: resources
       - path: ../web/settings.cases.json  # one Settings tree for every app: SettingsTreeTests checks SettingsTree.swift against it
+        buildPhase: resources
+      - path: ../web/phonekeys.cases.json  # the keys with a hardware keyboard: PhoneKeysTests checks PhoneKeys.swift against it
         buildPhase: resources
       - path: ../web/setupflow.cases.json  # one setup wizard for every app: SetupFlowTests replays its phone paths against SetupFlow.swift
         buildPhase: resources

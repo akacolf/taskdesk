@@ -64,7 +64,7 @@ struct FolderConnectorsView: View {
                 Section { Label(note.text, systemImage: note.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(note.ok ? Color.green : Color.red).font(.subheadline) }
             }
             if let error { Section { Text(error).foregroundStyle(.red).font(.subheadline) } }
-            if data == nil && error == nil { Section { ProgressView() } }
+            if data == nil && error == nil { Section { SkeletonRows(count: 3) } }
             if data != nil {
                 ForEach(rules.indices, id: \.self) { i in
                     Section {
@@ -92,7 +92,7 @@ struct FolderConnectorsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                if saving { ProgressView() } else { Button(tr("Save")) { Task { await save() } }.disabled(!changed) }
+                Button(tr("Save")) { Task { await save() } }.disabled(!changed).busy(saving)
             }
         }
         .task { await load() }

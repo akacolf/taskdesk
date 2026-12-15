@@ -13,7 +13,7 @@ typealias ToolTr = (String, Map<String, Any?>) -> String
  */
 object ToolGroups {
     /** Which kind the line names first when two have as many steps. */
-    val ORDER = listOf("edit", "create", "command", "read", "search", "websearch", "open", "click", "type", "screenshot", "browser", "computer", "agent", "message", "skill", "plan", "src", "tool", "you", "mac")
+    val ORDER = listOf("edit", "create", "command", "read", "search", "websearch", "open", "click", "type", "screenshot", "browser", "computer", "agent", "skill", "plan", "src", "tool", "you", "mac")
 
     /** One and many of each kind. */
     val WORDS: Map<String, Pair<String, String>> = mapOf(
@@ -30,7 +30,6 @@ object ToolGroups {
         "browser" to ("Used the browser" to "Used the browser {n} times"),
         "computer" to ("Used the computer" to "Used the computer {n} times"),
         "agent" to ("Started a subagent" to "Started {n} subagents"),
-        "message" to ("Messaged a subagent" to "Sent {n} messages to subagents"),
         "skill" to ("Used a skill" to "Used {n} skills"),
         "plan" to ("Updated the plan" to "Updated the plan {n} times"),
         "tool" to ("Used a tool" to "Used {n} tools"),
@@ -63,8 +62,7 @@ object ToolGroups {
                 act == "browser" && key.startsWith("Opened") -> "open"
                 else -> act
             }
-            "agent" -> if (key.startsWith("Messaged")) "message" else "agent"
-            "command", "read", "search", "skill", "plan" -> act
+            "command", "read", "search", "agent", "skill", "plan" -> act
             else -> if (!s.source.isNullOrEmpty()) "src:" + s.source else "tool"
         }
     }

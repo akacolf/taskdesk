@@ -58,7 +58,7 @@ problem fails; a fixed one asks you to lower the baseline (`--update`), so it ca
 | --- | --- | --- | --- |
 | Tokens: web, iOS and Android match `design/tokens.json` | `node scripts/tokens.mjs --check` | none (must match) | CI, `pnpm design:check` |
 | Design lint: raw colors, sizes, radii, z-index, inline styles, raw buttons and dialogs, unknown tokens (web, Swift, Kotlin); one-off parts: buttons with their own class, hand-written part classes, `all: unset`, selectors defined twice, new rules in `web/styles.css` | `node scripts/design-lint.mjs` | `design/lint-baseline.json` | CI, `pnpm design:check` |
-| Design audit: every main page and the main dialogs in headless Chrome, desktop, 760 px and phone width, light and dark: axe-core (WCAG 2.2 AA), colors, sizes and radii on screen that are no token, sideways overflow, page errors | `pnpm build && pnpm design:audit` | `design/audit-baseline.json` | workflow "Design audit" on PRs that touch the web UI |
+| Design audit: every main page and the main dialogs in headless Chrome, desktop, 760 px and phone width, light and dark: axe-core (WCAG 2.2 AA), colors, sizes and radii on screen that are no token, sideways overflow, page errors | `pnpm build && pnpm design:audit` | `design/audit-baseline.json` | workflow "Design audit" after merges that touch the web UI |
 | Screenshots: each page compared with master's newest ones | `pnpm design:audit --shots <dir> --compare <old dir>` | none (for the reviewer) | the same workflow: changed screens in the job summary, images in the artifact |
 
 `--list` on the lint and the audit prints every finding with its place. Details: [ui.md](ui.md), "Design lint" and
@@ -70,7 +70,8 @@ problem fails; a fixed one asks you to lower the baseline (`--update`), so it ca
   stand off it. The named differences (each with its reason in `design/tokens.json`, `mobile`): the amber of priority
   tasks (`prio`, `prio-soft`), darker on the phones, because there the ⚡ and the time left are small text; `live`,
   the phones' green for a running task; `action`, ink on the phones (no blue accent there).
-- On the phones the status dots, usage bars and error notes use the parts. Still drawn by hand on purpose: the
-  animated dots of a working row, loading skeletons, the voice recorder's light and player bar, and colour swatches of
+- On the phones the status dots, usage bars, error notes and loading states use the parts (loading:
+  `ios/Taskdesk/Loading.swift`, `android/…/ui/Loading.kt`, docs/ui.md "Loading and motion"). Still drawn by hand on
+  purpose: the animated dots of a working row, the voice recorder's light and player bar, and colour swatches of
   people, groups and labels (their colour is data, not a tone).
 - What is left in the baselines is the backlog: fix it file by file and lower the baseline in the same PR.

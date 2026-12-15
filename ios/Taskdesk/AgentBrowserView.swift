@@ -57,7 +57,7 @@ struct AgentBrowserView: View {
 
     /// One line for the sites page's row: how many sites go out another way, by exit (the web's summary).
     private var summary: String {
-        guard let routes else { return tr("Loading…") }
+        guard let routes else { return "" }
         var counts: [String: Int] = [:]
         for x in routes.sites.values { counts[x, default: 0] += 1 }
         if counts.isEmpty { return tr("Every site uses the default exit") }
@@ -66,7 +66,7 @@ struct AgentBrowserView: View {
 
     /// One line for the sign-out row: how many sites are signed out after each task.
     private var sensitiveSummary: String {
-        guard let sensitive else { return tr("Loading…") }
+        guard let sensitive else { return "" }
         return sensitive.sites.isEmpty ? tr("No sites yet") : (sensitive.sites.count == 1 ? tr("{n} site", ["n": 1]) : tr("{n} sites", ["n": sensitive.sites.count]))
     }
 
@@ -98,7 +98,7 @@ struct AgentBrowserView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr(B.exits))
-                        Text(summary).font(.caption).foregroundStyle(.secondary)
+                        if routes == nil && error == nil { Skeleton(width: 140, height: 11) } else { Text(summary).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
             } footer: {
@@ -116,7 +116,7 @@ struct AgentBrowserView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr(B.signOut))
-                        Text(sensitiveSummary).font(.caption).foregroundStyle(.secondary)
+                        if sensitive == nil { Skeleton(width: 100, height: 11) } else { Text(sensitiveSummary).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
             } footer: {
@@ -169,7 +169,7 @@ struct SignOutSitesView: View {
                         }
                     }
                 } else {
-                    Text(tr("Loading…")).foregroundStyle(.secondary)
+                    SkeletonRows(count: 2)
                 }
             } footer: {
                 Text(tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a task's turn ends, so no agent stays signed in.") + (sensitive.map { $0.canEditSites ? "" : " " + tr("Only an admin changes this list.") } ?? ""))
@@ -383,8 +383,10 @@ struct YourChromeSection: View {
 
     /// Your Chrome (web ChromeBridgeRow): its state; while it is not connected Connect (a one-time code to paste into
     /// the extension on the computer) and Developer install on the paired computer; while it is connected Update & reload
-    /// extension (on the computer), Reload extension and Disconnect Chrome. Add to Chrome and the .zip download stay on
-    /// the computer's app: both are for the browser there.
+    /// extension (on the computer), Reload extension and Disconnect Chrome. Open on my computer is the web's Add to
+    /// Chrome: the extension's Chrome Web Store page opens in Chrome on the paired computer, where its own Add to Chrome
+    /// installs it. The .zip download stays on the computer's app: it is a file to unpack there (Developer install on
+    /// your computer writes the same files from here).
     @ViewBuilder private var chromeRow: some View {
         let connected = chrome?.connected == true
         let online = chrome?.macOnline == true
@@ -403,9 +405,15 @@ struct YourChromeSection: View {
                 }
                 .disabled(busy)
                 Button(tr("Disconnect Chrome"), role: .destructive) { confirmDisconnect = true }.buttonStyle(.bordered).disabled(busy)
-            } else if chrome != nil {
+            } else if let c = chrome {
                 Text(tr("Lets agents see and drive your real Chrome tabs in the background through browser_mac (several agents at once, per-tab claims, never steals focus)."))
                     .font(.caption).foregroundStyle(.secondary)
+                if !(c.storeUrl ?? "").isEmpty {
+                    Button(tr("Open on my computer")) { Task { await openStore() } }
+                        .buttonStyle(.bordered)
+                        .disabled(busy || c.computer?.online != true)
+                    Text(storeLine(c)).font(.caption).foregroundStyle(.secondary)
+                }
                 HStack {
                     Button(tr("Connect")) { Task { await connectCode() } }.buttonStyle(.borderedProminent)
                     if online { Button(tr("Developer install on your computer")) { Task { await installChrome() } }.buttonStyle(.bordered) }
@@ -438,6 +446,28 @@ struct YourChromeSection: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    /// Where Open on my computer opens the store page, or why it cannot now.
+    private func storeLine(_ c: ChromeBridgeInfo) -> String {
+        guard let pc = c.computer else { return tr("No computer paired.") }
+        guard pc.online else { return tr("{name} is offline.", ["name": pc.name]) }
+        return tr("Opens the extension in the Chrome Web Store, in Chrome on {name}. Add to Chrome there installs it.", ["name": pc.name])
+    }
+
+    /// Open on my computer (the web's Add to Chrome): the store page opens in Chrome on the paired computer.
+    private func openStore() async {
+        guard let api = store.api else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let r = try await api.chromeBridgeOpenStore()
+            let name = r.computer ?? chrome?.computer?.name ?? ""
+            note = (true, r.openedChrome == false
+                ? tr("Chrome was not found on {name}. Opened in its default browser.", ["name": name])
+                : tr("Opened in Chrome on {name}.", ["name": name]))
+        } catch { note = (false, error.localizedDescription) }
+        chrome = try? await api.chromeBridge()
     }
 
     private var chromeText: String {
@@ -551,7 +581,7 @@ struct BrowserSitesView: View {
             }
             Section {
                 LabeledContent(tr(B.otherSites)) {
-                    Text(routes.map { $0.defaultExit.hasPrefix("direct") ? tr("The server's own internet address") : tr("The server's default proxy") } ?? tr("Loading…")).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                    Text(routes.map { $0.defaultExit.hasPrefix("direct") ? tr("The server's own internet address") : tr("The server's default proxy") } ?? tr("Loading…")).foregroundStyle(.secondary).multilineTextAlignment(.trailing).shimmer(routes == nil)
                 }
                 if admin, routes != nil, !own.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {

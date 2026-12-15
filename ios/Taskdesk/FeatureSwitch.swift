@@ -24,7 +24,7 @@ struct FeatureSwitch: View {
                     Text(error ?? (tr(f.about) + ". " + state(f.id, facts))).font(.caption).foregroundStyle(error == nil ? Color.secondary : Color.red)
                 }
             } else if let f = feature {
-                HStack { Text(tr(f.label)); Spacer(); if error == nil { ProgressView().controlSize(.small) } }
+                HStack { Text(tr(f.label)); Spacer(); if error == nil { Skeleton(width: 51, height: 31, radius: 16) } }
             }
         }
         .task { await load() }

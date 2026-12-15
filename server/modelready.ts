@@ -9,7 +9,7 @@ import { cleanEnv } from './env.ts';
 import { agyBin } from './antigravity.ts';
 import { agentSpec } from './acpagents.ts';
 import { acpBin } from './acpprobe.ts';
-import { needsKey, codexBin, engineOf, listProviders, providerStatus, readSharedKeyFor, type Provider } from './providers.ts';
+import { accountsOf, baseIdOf, orderedAccountsOf, shownProviders, needsKey, codexBin, engineOf, listProviders, providerStatus, readSharedKeyFor, type Provider } from './providers.ts';
 import { getSettings } from './settings.ts';
 import { isServer } from './mode.ts';
 import { isMultiplayer } from './people.ts';
@@ -92,8 +92,15 @@ export const subscriptionOf = (p: Provider, person: string | null) => isSubscrip
  * then by name). Not checked for readiness.
  */
 export function subscriptionsFor(person: string | null, providers: Provider[] = listProviders()): Provider[] {
+  return subscriptionsShown(person, providers).flatMap((p) => orderedAccountsOf(p.id, person, providers).filter((a) => subscriptionOf(a, person)));
+}
+
+/** The person's subscriptions as the lists show them: one per agent (an agent's further accounts follow it in
+ *  subscriptionsFor, in the person's account order). Old orders that name an account count for its agent. */
+export function subscriptionsShown(person: string | null, providers: Provider[] = listProviders()): Provider[] {
   const s = getSettings(person);
-  return orderSubscriptions(providers.filter((p) => subscriptionOf(p, person)), s.fallback.order, s.use?.provider ?? null);
+  const subs = shownProviders(providers).filter((p) => accountsOf(p.id, providers).some((a) => subscriptionOf(a, person)));
+  return orderSubscriptions(subs, s.fallback.order.map(baseIdOf), s.use?.provider ? baseIdOf(s.use.provider) : null);
 }
 
 /** The first subscription that looks ready (no network call), for Automatic's start; null when the person has none. */

@@ -4,6 +4,10 @@ What changed for the person who uses Taskdesk. Versions follow [semantic version
 
 ## Unreleased
 
+- Send now skips a ten-second shutdown delay on shared servers and includes a correction in the first prompt when a chat is still starting, even while an upload is being copied. Later replies stay queued.
+
+- Add Codex and Antigravity subscriptions by email. Hiding the sign-in terminal keeps the login open, and completing verification resumes chats waiting for that account.
+
 - A Claude login that reached its time limit or was revoked shows Sign in again at once, instead of three retries and a bug report card.
 - A reply sent while the service restarts reaches the agent by itself once the service is back, instead of asking you to send it again.
 - A question asked in Ask mode on a finished task shows its answer once: a second text that only points back at the answer ("The answer is above: …") is left out.

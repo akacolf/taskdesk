@@ -24,8 +24,6 @@ on:
       - 'web/issues.cases.json'
       - 'web/plan.cases.json'
       - 'web/toolgroup.cases.json'
-      - 'web/toolargs.cases.json'
-      - 'web/turnfold.cases.json'
       - 'web/quote.cases.json'
       - 'web/modelpicker.cases.json'
       - 'web/Logo.tsx'
@@ -48,10 +46,11 @@ permissions:
   contents: read
 
 concurrency:
-  # A PR: a new push replaces its run. master (and every other event): a group per run, so no run there ever waits
-  # behind or is replaced by another one; every run finishes (scripts/merge-queue/README.md).
-  group: android-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Runs only on master and by hand: at most one running and one waiting (the newest commit) per branch, like iOS. A
+  # started run always finishes; a waiting run of an older commit drops out, since the newer run checks its code too
+  # (scripts/merge-queue/README.md). The runners are shared by the whole organization.
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:

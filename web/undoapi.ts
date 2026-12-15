@@ -43,6 +43,10 @@ export const UNDO_TABLE: Record<string, Entry> = {
     what: () => t("Changed the model options"),
     inverse: (api, a) => () => api.setTraits(...([a[0], a[2] ?? {}, a[1]] as never[])),
   },
+  setRouteMode: {
+    what: () => t("Changed the Automatic mode"),
+    inverse: (api, a) => (a[2] ? () => api.setRouteMode(...([a[0], a[2], a[1]] as never[])) : null),
+  },
   setFavorites: {
     what: () => t("Changed the favorite models"),
     inverse: (api, a) => (Array.isArray(a[1]) ? () => api.setFavorites(...([a[1], a[0]] as never[])) : null),
@@ -296,8 +300,8 @@ export const NO_STEP = [
   "bugPreview",
   // A closed Add phone box drops its typed phone code (server/paircodes.ts): a code shown again is a new one.
   "meshJoinDrop",
-  // A widget page's preview address: only adds the page to the task's Preview list, like opening it.
-  "widgetPreview",
+  // A widget page's preview address: only adds the page to the task's page list in the local browser, like opening it.
+  "widgetLocalBrowser",
   // The profile picture (Settings › Updates and system): the row itself is the way back (Use initials, Use account picture, Upload…).
   "setProfilePicture",
   // A dev server (web/devservers.ts): starting it again is its own undo; nothing of the person's data changes.

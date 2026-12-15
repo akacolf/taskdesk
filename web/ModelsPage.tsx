@@ -9,8 +9,9 @@ import { useAntigravitySignIn } from './AntigravitySignIn.tsx';
 // 5-hour and the weekly limit, each with its reset time under it, all windows in their tooltip; LimitBars) and ⋯ menu (order, cap, sharing, key, edit, remove). Add
 // provider opens the wizard (ProviderWizard.tsx), Claude among the others.
 import { I } from './icons.tsx';
-import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { record } from './undo.ts';
+import { ROUTE_MODE_INFO } from './modelpicker.ts';
 import { api, logoKey, signsIn, urlEditable, type Fallback, type Model, type ProviderKind, type ProviderStatus, type ProviderStub, type ProviderAccountGrant, type RouteMode, type TeamAccount, type Use } from './api.ts';
 import { Skeleton } from './components/ui/skeleton.tsx';
 import { OrderChoice, TopLabel, useSubscriptionOrder } from './SubscriptionOrder.tsx';
@@ -19,8 +20,10 @@ import { roomOf } from './suborder.ts';
 import { LimitBars, claudeWins, resetText } from './dialogs.tsx';
 import { openSecret } from './secretlink.tsx';
 import { ProviderCard } from './ProviderCard.tsx';
+import { ProviderAccounts } from './ProviderAccounts.tsx';
 import { ProviderWizard } from './ProviderWizard.tsx';
 import { mergeProvider } from './providerwizard.ts';
+import { accountLabel, firstInOrder, statusLoader } from './provideraccount.ts';
 import { Logo } from './Logo.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
 import { AUTO_PICK, isAutoPick, modelName, modelsUseRev, refreshModels, seedModels, setCachedUse, useModels } from './Models.tsx';
@@ -38,12 +41,6 @@ import { Checkbox } from './components/ui/checkbox.tsx';
 import { Label } from './components/ui/label.tsx';
 import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover.tsx';
 
-/** Automatic's modes (server/modelroute.ts, RouteMode). */
-const ROUTE_MODE_INFO: Record<RouteMode, { label: string; tip: string }> = {
-  economy: { label: 'Economy', tip: 'More tasks on the fast model (Sonnet, the Codex default, Gemini Flash): only clearly hard work gets the strong one' }, // i18n-ignore: translated where shown
-  balanced: { label: 'Balanced', tip: 'The fast model only when the router is sure the task is small; in doubt the strong one (Opus, the most capable GPT, Gemini Pro)' }, // i18n-ignore: translated where shown
-  quality: { label: 'Quality', tip: 'Every task on the strong model (Opus, the most capable GPT, Gemini Pro)' }, // i18n-ignore: translated where shown
-};
 
 /** claude.ai's usage page: extra usage and, when the plan has them, free limit resets (no API has either). */
 const CLAUDE_USAGE_URL = 'https://claude.ai/settings/usage';
@@ -221,7 +218,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
   const [emailFor, setEmailFor] = useState<string | null>(null);
   const [keyFor, setKeyFor] = useState<string | null>(null);
   const [keyValue, setKeyValue] = useState('');
-  const [edit, setEdit] = useState<{ id: string; name: string; baseUrl: string; key: string; keyless: boolean; models: string } | null>(null);
+  const [edit, setEdit] = useState<{ id: string; baseUrl: string; key: string; keyless: boolean; models: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<RouteMode>('balanced');
   // The vendor sections folded on this device (their title toggles them).
@@ -240,6 +237,14 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     });
   const admin = amAdmin();
   const me = myId();
+  // The agents that take another account (Codex; Antigravity on a shared server): the catalog's `multi` + `account`
+  // entries, for a person who may add providers (Add account, U).
+  const [accountKinds, setAccountKinds] = useState<ProviderKind[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.providerCatalog().then((c) => live && setAccountKinds(c.canEdit ? c.entries.filter((e) => e.multi && e.account).map((e) => e.kind) : []), () => {});
+    return () => void (live = false);
+  }, []);
 
   const loadProviders = useCallback(() => {
     const seq = ++loadSeq.current;
@@ -263,6 +268,8 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         // Load each vendor's providers together so every subsection transitions from skeleton to real cards as one unit.
         const claudeStub = fast.providers.find((p) => p.id === 'claude');
         const vendorGroups = byVendor(fast.providers.filter((p) => p.id !== 'claude'));
+        // An agent with several accounts comes folded from the whole list (provideraccount.ts statusLoader).
+        const statuses = statusLoader(api.providerStatus, () => api.providers().then((r) => r.providers));
         const collected = new Map<string, ProviderStatus>();
 
         const claudeTask = claudeStub
@@ -278,7 +285,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
           : Promise.resolve();
 
         const vendorTasks = vendorGroups.map(({ providers: groupStubs }) =>
-          Promise.all(groupStubs.map((p) => api.providerStatus(p.id)))
+          statuses(groupStubs)
             .then((statuses) => {
               if (seq !== loadSeq.current) return;
               const ids = new Set(statuses.map((s) => s.id));
@@ -462,7 +469,6 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     setBusy(true);
     api
       .updateProvider(edit.id, {
-        name: edit.name.trim() || undefined,
         ...(p && urlEditable(p) ? { baseUrl: edit.baseUrl.trim() } : {}),
         // The key name only when it changed: the default one comes from the address and is not saved.
         ...(p?.kind === 'anthropic' ? { keyless: edit.keyless, ...(edit.keyless || edit.key.trim() === (p.key ?? '') ? {} : { key: edit.key.trim() }) } : {}),
@@ -473,8 +479,10 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       .finally(() => setBusy(false));
   };
 
+  const accountAgents = providers.filter((p) => accountKinds.includes(p.kind));
+  const addAccountKind: ProviderKind | 'any' | null = accountAgents.length === 1 ? accountAgents[0].kind : accountAgents.length > 1 ? 'any' : null;
   const googleLogin = useAntigravitySignIn((provider) => {
-    setCheckingIds((ids) => (ids.includes(provider.id) ? ids : [...ids, provider.id]));
+    onSaved(tr('{name} connected.', { name: provider.email ?? provider.name }));
     providersChanged();
   });
   useKeys((e) => {
@@ -485,6 +493,8 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     if (typing()) return false;
     // A (and N, its old key for a provider) opens the add-provider wizard (Claude among the others).
     if (e.key === 'a' || e.key === 'n') return (setAddKind('any'), true);
+    // U: another account of an agent that has one (Codex, Antigravity); with both, the wizard asks which.
+    if (e.key === 'u' && addAccountKind) return (setAddKind(addAccountKind), true);
     if (e.key === 'm') return (setPicker(true), true);
     if (e.key === 'o') return (order.toggle(), true);
     if (e.key === 'r') return (load(true), true);
@@ -552,8 +562,51 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     const others = (p.accountOrder ?? []).filter((id) => id !== grant.id && granted.includes(id));
     api.providerAccountOrder(p.id, [grant.id, ...others]).then(loadProviders, fail);
   };
+  /** Changes one status in the list: a provider, or one account inside its agent's `accounts`. */
+  const patchStatus = (id: string, f: (st: ProviderStatus) => ProviderStatus) =>
+    setProviders((list) => list.map((x) => (x.id === id ? f(x) : x.accounts?.some((a) => a.id === id) ? { ...x, accounts: x.accounts.map((a) => (a.id === id ? f(a) : a)) } : x)));
+  // An agent's accounts (provideraccount.ts): the order new tasks try them, saved under the agent's id.
+  const saveAccountOrder = (p: ProviderStatus, order: string[]) => {
+    const before = (p.accounts ?? []).map((a) => a.id);
+    if (order.join() === before.join()) return;
+    setProviders((l) => l.map((x) => (x.id === p.id && x.accounts ? { ...x, accounts: order.map((id) => x.accounts!.find((a) => a.id === id)).filter((a): a is ProviderStatus => !!a), accountIds: order } : x)));
+    record(tr('Changed the order of the {name} accounts', { name: p.name }), () => api.providerAccountOrder(p.id, before).then(loadProviders));
+    api.providerAccountOrder(p.id, order).then(loadProviders, (e) => (fail(e), loadProviders()));
+  };
+  // Shared server: one person's grant of an account first; the agent's order keeps the other accounts and grants.
+  const preferGrant = (p: ProviderStatus, grant: ProviderAccountGrant) => {
+    const ids = (p.accounts ?? []).map((a) => a.id);
+    const known = [...ids, ...(p.accounts ?? []).flatMap((a) => (a.accountGrants ?? []).filter(eligible).map((g) => g.id))];
+    api.providerAccountOrder(p.id, firstInOrder(p.accountOrder ?? [], ids, grant.id, known)).then(loadProviders, fail);
+  };
+  const removeAccountOf = (p: ProviderStatus, a: ProviderStatus) => {
+    setProviders((l) => l.map((x) => (x.id === p.id && x.accounts ? { ...x, accounts: x.accounts.filter((y) => y.id !== a.id), accountIds: x.accountIds?.filter((id) => id !== a.id) } : x)));
+    api.removeProvider(a.id).then(() => onSaved(tr('{name} removed.', { name: accountLabel(a) })), fail).finally(providersChanged);
+  };
+  /** Who may use an account (admin): one Sharing form per grant of it. */
+  const grantForms = (a: ProviderStatus): ReactNode =>
+    admin && sharing === a.id
+      ? a.accountGrants?.map((g) => (
+          <div className="team-grant" key={g.id}>
+            {(a.accountGrants?.length ?? 0) > 1 && (
+              <div className="team-grant-head">
+                <span className="team-grant-label">
+                  {g.email || personName(g.source)} · {g.owner === 'company' ? tr('Company') : personName(g.owner)}
+                </span>
+              </div>
+            )}
+            <Sharing a={{ ...g, id: a.id }} onClose={() => setSharing(null)} onSaved={loadProviders} onError={setError}
+              onChange={(change) => patchStatus(a.id, (item) => ({ ...item, accountGrants: item.accountGrants?.map((grant) => grant.id === g.id ? { ...grant, ...change } : grant) }))}
+              saveGrant={(change) => api.providerAccountSharing(a.id, g.id, change)} />
+          </div>
+        ))
+      : null;
+  const addAccountItem = (p: ProviderStatus): Item[] => (accountKinds.includes(p.kind) ? [{ label: tr('Add account'), keys: 'U', run: () => setAddKind(p.kind) }] : []);
+
   const providerRow = (p: ProviderStatus) => {
-    const canSignIn = !!(onSignIn && p.loginCommand && signsIn(p));
+    // One provider per agent: its accounts are rows of their own under it (ProviderAccounts).
+    const folded = (p.accounts?.length ?? 0) > 1;
+    const canSignIn = !folded && !!(onSignIn && p.loginCommand && signsIn(p));
     const vendorSubs = order.ready.filter((id) => id !== 'claude' && vendorOfSub(id) === vendorOf(p.kind, p.agent));
     const subPos = vendorSubs.indexOf(p.id);
     const editing = edit?.id === p.id;
@@ -562,7 +615,8 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     const st = providerState(p, limit);
     // The providers are shared by everyone of a server: only an admin edits or removes one; each person's key is their own.
     const items: Item[] = [
-      ...(admin && p.accountGrants?.length ? [{ label: tr('Sharing'), run: () => setSharing((id) => id === p.id ? null : p.id) }] : []),
+      ...addAccountItem(p),
+      ...(!folded && admin && p.accountGrants?.length ? [{ label: tr('Sharing'), run: () => setSharing((id) => id === p.id ? null : p.id) }] : []),
       // Move up / Move down among the vendor's subscriptions, like the Claude accounts: Automatic tries them in this order.
       ...(subPos >= 0 && vendorSubs.length > 1
         ? [
@@ -571,26 +625,27 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
           ]
         : []),
       // The account's email and the other accounts to use first, in the menu instead of extra lines on the card.
-      ...(p.email
+      ...(folded ? [] : p.email
         ? [{ label: tr('Account: {email}', { email: p.email }), run: () => (p.emailReported || p.sharedFrom ? void navigator.clipboard?.writeText(p.email!).then(() => onSaved(tr('Copied'))) : setEmailFor(p.id)) }]
         : !p.emailReported && !p.sharedFrom ? [{ label: tr('Account email'), run: () => setEmailFor(p.id) }] : []),
-      ...((p.accountGrants?.length ?? 0) > 1
+      ...(!folded && (p.accountGrants?.length ?? 0) > 1
         ? (p.accountGrants ?? []).filter((g) => eligible(g) && p.accountOrder?.[0] !== g.id).map((g) => ({ label: tr('Use {name} first', { name: g.email || personName(g.source) }), run: () => preferAccount(p, g) }))
         : []),
       ...(p.key && p.kind !== 'claude' ? [{ label: tr('Key {name}', { name: p.key }), run: () => openSecret(`taskdesk/${p.key}`) }] : []),
       // A provider with a sign-in of its own (Codex, Antigravity): sign in with the person's own subscription, no key.
       ...(canSignIn ? [{ label: p.ready ? tr('Sign in again') : p.signIn ? tr('Sign in with {with}', { with: p.signIn }) : tr('Sign in'), run: () => signIn(p) }] : []),
-      ...(admin ? [{ label: tr('Edit'), run: () => setEdit({ id: p.id, name: p.name, baseUrl: p.baseUrl ?? '', key: p.key ?? '', keyless: !!p.keyless, models: p.models.join(' ') }) }] : []),
+      ...(admin ? [{ label: tr('Edit'), run: () => setEdit({ id: p.id, baseUrl: p.baseUrl ?? '', key: p.key ?? '', keyless: !!p.keyless, models: p.models.join(' ') }) }] : []),
       ...(p.key ? [{ label: p.ready ? tr('Replace key') : tr('Enter key'), run: () => (setKeyFor(p.id), setKeyValue('')) }] : []),
-      ...(admin ? [{ label: tr('Remove'), danger: true, confirm: true, run: () => removeProvider(p) }] : []),
+      ...(admin && !folded ? [{ label: tr('Remove'), danger: true, confirm: true, run: () => removeProvider(p) }] : []),
     ];
-    const checking = !p.ready && checkingIds.includes(p.id);
-    return (
+    const checking = !folded && !p.ready && checkingIds.includes(p.id);
+    const card = (
       <ProviderCard
         key={p.id}
         current={use?.provider === p.id}
         logo={<Logo kind={logoKey(p)} />}
         name={p.name}
+        sub={folded ? tr('{n} accounts · new tasks take the first one with room', { n: p.accounts!.length }) : undefined}
         badges={
           checking ? (
             <Badge><Shimmer>{tr('Checking…')}</Shimmer></Badge>
@@ -601,27 +656,13 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
             </>
           )
         }
-        note={checking ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? <NotReady status={p.status} onSignIn={canSignIn ? () => signIn(p) : undefined} /> : undefined}
-        noteBad={!p.ready && !checking}
-        bars={p.ready ? <LimitBars wins={providerWins(p.usage)} /> : undefined}
+        note={folded ? undefined : checking ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? <NotReady status={p.status} onSignIn={canSignIn ? () => signIn(p) : undefined} /> : undefined}
+        noteBad={!folded && !p.ready && !checking}
+        bars={p.ready && !folded ? <LimitBars wins={providerWins(p.usage)} /> : undefined}
         items={items}
       >
-        {admin && sharing === p.id && p.accountGrants?.map((g) => (
-          <div className="team-grant" key={g.id}>
-            {(p.accountGrants?.length ?? 0) > 1 && (
-              <div className="team-grant-head">
-                <span className="team-grant-label">
-                  {g.email || personName(g.source)} · {g.owner === 'company' ? tr('Company') : personName(g.owner)}
-                </span>
-              </div>
-            )}
-            <Sharing a={{ ...g, id: p.id }} onClose={() => setSharing(null)} onSaved={loadProviders} onError={setError}
-              onChange={(change) => setProviders((list) => list.map((item) => item.id === p.id
-                ? { ...item, accountGrants: item.accountGrants?.map((grant) => grant.id === g.id ? { ...grant, ...change } : grant) } : item))}
-              saveGrant={(change) => api.providerAccountSharing(p.id, g.id, change)} />
-          </div>
-        ))}
-        {emailFor === p.id && <ProviderEmailForm provider={p} onClose={() => setEmailFor(null)} onSaved={providersChanged} />}
+        {!folded && grantForms(p)}
+        {!folded && emailFor === p.id && <ProviderEmailForm provider={p} onClose={() => setEmailFor(null)} onSaved={providersChanged} />}
         {keyFor === p.id && (
           <div className="mrow-form team-keyform">
             <Input
@@ -648,10 +689,6 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         )}
         {editing && (
           <div className="mrow-form models-edit">
-            <Label htmlFor={`${uid}-name`}>
-              {tr('Name')}
-              <Input id={`${uid}-name`} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} spellCheck={false} />
-            </Label>
             {urlEditable(p) && (
               <Label htmlFor={`${uid}-url`}>
                 {tr('Address')}
@@ -686,6 +723,31 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
           </div>
         )}
       </ProviderCard>
+    );
+    if (!folded) return card;
+    return (
+      <Fragment key={p.id}>
+        {card}
+        <ProviderAccounts
+          provider={p}
+          checking={checkingIds}
+          canRemove={admin}
+          onOrder={(order) => saveAccountOrder(p, order)}
+          onSignIn={onSignIn ? signIn : undefined}
+          onRemove={(a) => removeAccountOf(p, a)}
+          onEmail={(a) => setEmailFor(a.id)}
+          items={(a) => [
+            ...(admin && a.accountGrants?.length ? [{ label: tr('Sharing'), run: () => setSharing((id) => (id === a.id ? null : a.id)) }] : []),
+            ...((a.accountGrants?.length ?? 0) > 1 ? (a.accountGrants ?? []).filter((g) => eligible(g) && p.accountOrder?.[0] !== g.id).map((g) => ({ label: tr('Use {name} first', { name: g.email || personName(g.source) }), run: () => preferGrant(p, g) })) : []),
+          ]}
+          more={(a) => (
+            <>
+              {grantForms(a)}
+              {emailFor === a.id && <ProviderEmailForm provider={a} onClose={() => setEmailFor(null)} onSaved={providersChanged} />}
+            </>
+          )}
+        />
+      </Fragment>
     );
   };
 
@@ -843,11 +905,12 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         <Embedded.Provider value={false}>
           <ProviderWizard
             initialKind={addKind === 'any' ? undefined : addKind}
-            existing={providers}
+            existing={providers.flatMap((p) => p.accounts ?? [p])}
             onClose={(result) => {
               setAddKind(null);
               if (result?.provider) {
                 const updated = result.provider;
+                if (result.connected) onSaved(result.message ?? tr('{name} connected.', { name: updated.email ?? updated.name }));
                 setProviders((l) => mergeProvider(l, updated));
                 if (result.checking && !updated.ready) {
                   setCheckingIds((ids) => (ids.includes(updated.id) ? ids : [...ids, updated.id]));
@@ -862,6 +925,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       <div className="dialog-bar">
         <span className="composer-hint">
           <span className="hint-item"><Kbd>A</Kbd> {tr('add')}</span>
+          {addAccountKind && <span className="hint-item"><Kbd>U</Kbd> {tr('add account')}</span>}
           <span className="hint-item"><Kbd>M</Kbd> {tr('default')}</span>
           <span className="hint-item"><Kbd>O</Kbd> {tr('next subscription')}</span>
           <span className="hint-item"><Kbd>J</Kbd><Kbd>K</Kbd> {tr('provider')}</span>

@@ -251,10 +251,9 @@ function ChromeBridgeRow({ online }: { online: boolean }) {
   const storeUrl = st?.storeUrl || "";
   const menuItems = [
     ...(!connected ? [{ label: tr("Copy connect code"), run: () => void connectCode() }] : []),
-    ...(!connected && online ? [{ label: tr("Developer install on your computer"), run: () => void install() }] : []),
-    ...(connected && online ? [{ label: tr("Update & reload extension"), run: () => void install() }] : []),
+    // One developer-install item: the paired computer writes the files when it is online, else the ZIP is downloaded.
+    { label: connected && online ? tr("Update & reload extension") : tr("Developer install (load unpacked)"), run: () => void (online ? install() : download()) },
     ...(connected ? [{ label: tr("Reload extension"), run: () => void reloadExt() }] : []),
-    { label: tr("Download extension (.zip, developer install)"), run: () => void download() },
     ...(connected ? [{ label: tr("Disconnect Chrome"), danger: true, confirmTitle: tr("Disconnect Chrome?"), confirm: tr("Agents lose the Chrome connection until you connect it again. Its token is replaced."), run: () => void disconnect() }] : []),
   ];
 

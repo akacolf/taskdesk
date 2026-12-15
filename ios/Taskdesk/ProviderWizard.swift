@@ -53,7 +53,7 @@ enum ProviderWizard {
         var label: String {
             switch self {
             case .provider: return tr("Provider")
-            case .identity: return tr("Name")
+            case .identity: return tr("Account email")
             case .config: return tr("Settings")
             case .signin: return tr("Sign in")
             }
@@ -196,7 +196,7 @@ enum ProviderWizard {
 
     static func stepsOf(_ entry: CatalogEntry) -> [Step] {
         if entry.kind == "claude" { return [.provider, .signin] }
-        return [.provider, .identity] + (fieldsOf(entry.kind).isEmpty ? [] : [.config]) + [.signin]
+        return [.provider, fieldsOf(entry.kind).isEmpty ? .identity : .config, .signin]
     }
 
     static func nextStep(_ entry: CatalogEntry, from at: Step) -> Step? {
@@ -221,22 +221,17 @@ enum ProviderWizard {
         !entry.multi && entry.kind != "claude" && !existingOf(entry, in: existing).isEmpty
     }
 
-    static func suggestedName(_ entry: CatalogEntry, in existing: [ProviderStub]) -> String {
-        let n = existingOf(entry, in: existing).count
-        return n > 0 ? "\(entry.label) \(n + 1)" : entry.label
-    }
-
     static func parseModels(_ raw: String) -> [String] {
         raw.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init).filter { !$0.isEmpty }
     }
 
-    static func addBody(_ entry: CatalogEntry, name: String, values: [String: String]) -> [String: Any] {
+    static func addBody(_ entry: CatalogEntry, email: String, values: [String: String]) -> [String: Any] {
         let fields = fieldsOf(entry.kind)
         func has(_ id: String) -> Bool { fields.contains { $0.id == id && fieldShown($0, values: values) } }
         var body: [String: Any] = ["kind": entry.kind]
         if let agent = entry.agent, !agent.isEmpty { body["agent"] = agent }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty && trimmed != entry.label { body["name"] = trimmed }
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { body["email"] = trimmed }
         if has("baseUrl") { body["baseUrl"] = (values["baseUrl"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         if entry.kind == "anthropic" {
             if values["auth"] == "none" {
@@ -267,6 +262,10 @@ enum ProviderMenu {
         case edit
         case key(replace: Bool)
         case remove
+        /// An account under its agent: put it first in the person's order (POST /api/providers/<agent>/account-order).
+        case useFirst
+        /// The agent's card: sign in one more account of it (the add-provider flow with the same kind: codex-N).
+        case addAccount
 
         var disabled: Bool {
             switch self {
@@ -298,11 +297,54 @@ enum ProviderMenu {
         return [grantId] + others
     }
 
+    /// The order that puts `first` (an account id, or on a shared server a grant id) first among the agent's accounts:
+    /// then the person's saved order (only ids the server still takes), then the other accounts. One provider per agent.
+    static func useFirstOrder(_ agent: ProviderUsage, first: String, me: String?) -> [String] {
+        let members = agent.accountList.isEmpty ? [agent] : agent.accountList
+        let ids: [String] = agent.accountList.isEmpty ? [] : members.map(\.id)
+        let grants = members.flatMap { ($0.accountGrants ?? []).filter { eligible($0, me: me) }.map(\.id) }
+        let valid = Set(ids + grants)
+        var out = [first]
+        for id in (agent.accountOrder ?? []) + ids where id != first && valid.contains(id) && !out.contains(id) { out.append(id) }
+        return out
+    }
+
+    /// The ⋯ menu of an agent that lists its accounts under it: its place among the subscriptions, Add account, Edit.
+    /// Everything about one account (email, sign-in, key, sharing, remove) is on that account's own card.
+    static func agentItems(_ p: ProviderUsage, vendorSubs: [String], viewer v: AccountMenu.Viewer, adds: Bool) -> [Item] {
+        var out: [Item] = []
+        if let pos = vendorSubs.firstIndex(of: p.id), vendorSubs.count > 1 {
+            out.append(.moveUp(disabled: pos == 0))
+            out.append(.moveDown(disabled: pos == vendorSubs.count - 1))
+        }
+        if adds && ProviderUsage.takesAccounts(p.kind) { out.append(.addAccount) }
+        if canEdit(v) { out.append(.edit) }
+        return out
+    }
+
+    /// The ⋯ menu of one account under its agent (`pos` its place in the person's order): Sharing, Use first, Account
+    /// email, Use … first (a shared server's grants), Sign in / Sign in again, Replace / Enter key, Remove.
+    static func accountItems(_ a: ProviderUsage, pos: Int, agent: ProviderUsage, viewer v: AccountMenu.Viewer, personName: (String) -> String) -> [Item] {
+        var out: [Item] = []
+        let grants = a.accountGrants ?? []
+        if v.admin && !grants.isEmpty { out.append(.sharing) }
+        if pos > 0 { out.append(.useFirst) }
+        out += items(a, vendorSubs: [], viewer: v, personName: personName, order: agent.accountOrder).filter { item in
+            switch item {
+            case .sharing, .edit, .moveUp, .moveDown, .addAccount, .useFirst: return false
+            default: return true
+            }
+        }
+        return out
+    }
+
     static func items(
         _ p: ProviderUsage,
         vendorSubs: [String],
         viewer v: AccountMenu.Viewer,
-        personName: (String) -> String
+        personName: (String) -> String,
+        order: [String]? = nil,
+        adds: Bool = false
     ) -> [Item] {
         var out: [Item] = []
         let grants = p.accountGrants ?? []
@@ -318,7 +360,7 @@ enum ProviderMenu {
             out.append(.email(current: nil, editable: true))
         }
         if grants.count > 1 {
-            let first = p.accountOrder?.first
+            let first = (order ?? p.accountOrder)?.first
             for g in grants where eligible(g, me: v.me) && g.id != first {
                 let who = g.email.flatMap { $0.isEmpty ? nil : $0 } ?? personName(g.source)
                 out.append(.preferGrant(id: g.id, label: who))
@@ -328,6 +370,7 @@ enum ProviderMenu {
             let text = p.ready ? tr("Sign in again") : (p.signIn.map { tr("Sign in with {with}", ["with": $0]) } ?? tr("Sign in"))
             out.append(.signIn(label: text))
         }
+        if adds && ProviderUsage.takesAccounts(p.kind) { out.append(.addAccount) }
         if canEdit(v) { out.append(.edit) }
         if p.key != nil {
             out.append(.key(replace: p.ready))
@@ -349,15 +392,15 @@ enum ProviderMenu {
         case .edit: return tr("Edit")
         case .key(let replace): return replace ? tr("Replace key") : tr("Enter key")
         case .remove: return tr("Remove")
+        case .useFirst: return tr("Use first")
+        case .addAccount: return tr("Add account")
         }
     }
 
-    static func editBody(name: String, baseUrl: String, key: String, keyless: Bool, models: String, provider p: ProviderUsage) -> [String: Any] {
+    static func editBody(baseUrl: String, key: String, keyless: Bool, models: String, provider p: ProviderUsage) -> [String: Any] {
         var body: [String: Any] = [
             "models": ProviderWizard.parseModels(models),
         ]
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedName.isEmpty { body["name"] = trimmedName }
         if p.editableUrl == true {
             body["baseUrl"] = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -385,7 +428,7 @@ struct ProviderWizardView: View {
     @State private var entry: CatalogEntry?
     @State private var query = ""
     @State private var more = false
-    @State private var name = ""
+    @State private var email = ""
     @State private var values: [String: String] = [:]
     @State private var created: ProviderUsage?
     @State private var prov: ProviderUsage?
@@ -414,7 +457,7 @@ struct ProviderWizardView: View {
                         Text(tr("Here accounts and keys are added on the computer (Settings › AI providers in the desktop app). Update Taskdesk there to add them from the phone too."))
                             .font(.footnote).foregroundStyle(Palette.inkMuted)
                     } else if catalog == nil {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
+                        VStack(alignment: .leading, spacing: 10) { SkeletonRows(count: 4) }.padding(.top, 24)
                     } else {
                         switch step {
                         case .provider: providerStep
@@ -498,9 +541,9 @@ struct ProviderWizardView: View {
         if let entry {
             Text(tr(entry.label)).font(.headline).foregroundStyle(Palette.ink)
             VStack(alignment: .leading, spacing: 6) {
-                Text(tr("Name")).font(.caption.weight(.semibold)).foregroundStyle(Palette.inkMuted)
-                TextField(tr(entry.label), text: $name)
-                    .textInputAutocapitalization(.words).autocorrectionDisabled()
+                Text(tr("Account email")).font(.caption.weight(.semibold)).foregroundStyle(Palette.inkMuted)
+                TextField(tr("Account email"), text: $email)
+                    .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .padding(10).background(Palette.surface, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
             }
@@ -509,7 +552,7 @@ struct ProviderWizardView: View {
                  ? (entry.account == true
                     ? tr("You have {n} of these already; this one is another account. Sign in with a different login next: when one account hits its limit, tasks go on with the other.", ["n": count])
                     : tr("You have {n} of these already; this one is added next to it.", ["n": count]))
-                 : tr("The name shows in the model picker and on every task that runs on it."))
+                 : "")
                 .font(.caption).foregroundStyle(Palette.inkFaint)
             Button { goForward() } label: {
                 wizardPill(busy ? tr("Adding…") : tr("Next##step"), primary: true)
@@ -563,13 +606,16 @@ struct ProviderWizardView: View {
                     note = done.connectors
                         ? tr("{email} added. Your tasks now get your claude.ai connectors.", ["email": email])
                         : (store.multiplayer ? tr("{email} added. Everyone's tasks can use it.", ["email": email]) : tr("{email} added. New tasks use it now.", ["email": email]))
+                    store.show(note ?? email, undo: nil, reopen: nil)
                     onChange()
+                    dismiss()
                 }
             } else if let p = prov {
                 if ProviderWizard.followsSignIn(p.kind) && p.signIn != nil {
                     ProviderSignInCard(provider: p) { updated in
                         prov = updated
-                        note = tr("{name} is ready.", ["name": updated.name])
+                        store.show(tr("{name} connected.", ["name": updated.email ?? updated.name]), undo: nil, reopen: nil)
+                        dismiss()
                         onChange()
                     }
                 } else if p.key != nil && p.keyless != true {
@@ -616,7 +662,7 @@ struct ProviderWizardView: View {
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading).raisedCard()
                 }
             } else {
-                ProgressView().frame(maxWidth: .infinity).padding(.top, 16)
+                Skeleton(height: 120, radius: 12).padding(.top, 16)
             }
         }
     }
@@ -653,7 +699,7 @@ struct ProviderWizardView: View {
         error = nil
         note = nil
         values = ProviderWizard.initialValues(e.kind)
-        name = ProviderWizard.suggestedName(e, in: existing)
+        email = ""
         created = nil
         prov = nil
         keyInput = ""
@@ -675,6 +721,7 @@ struct ProviderWizardView: View {
 
     private func goForward() {
         guard !busy, let entry else { return }
+        if step == .identity, ["codex", "antigravity"].contains(entry.kind), email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { error = tr("Fill this in."); return }
         if step == .config {
             let problems = ProviderWizard.configProblems(kind: entry.kind, values: values)
             if let first = problems.first { error = first; return }
@@ -692,7 +739,7 @@ struct ProviderWizardView: View {
         guard let api = store.api else { return }
         busy = true
         error = nil
-        let body = ProviderWizard.addBody(entry, name: name, values: values)
+        let body = ProviderWizard.addBody(entry, email: email, values: values)
         Task {
             do {
                 let p = try await api.addProvider(body)
@@ -745,7 +792,7 @@ struct ProviderWizardView: View {
                 let st = try await api.setProviderKey(p.id, value: val)
                 prov = st
                 keyInput = ""
-                if st.ready { note = tr("{name}: key saved.", ["name": st.name]) }
+                if st.ready { store.show(tr("{name}: key saved.", ["name": st.name]), undo: nil, reopen: nil); dismiss() }
                 else { error = "\(st.name): \(st.status)" }
                 onChange()
             } catch {
@@ -780,14 +827,11 @@ struct ProviderSignInCard: View {
             if terminalId == nil && !busy {
                 Button(action: start) { signInPill(tr("Start sign-in"), primary: true) }.buttonStyle(PressableStyle())
             } else if busy || state == nil || (state?.url == nil && state?.done != true) {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(tr("Getting the sign-in link…")).font(.footnote).foregroundStyle(Palette.inkMuted)
-                }
+                ShimmerText(tr("Getting the sign-in link…"), font: .footnote)
             } else if let s = state {
                 if s.done {
                     if s.ok {
-                        Label(tr("Signed in."), systemImage: "checkmark.circle").font(.footnote).foregroundStyle(Palette.inkMuted)
+                        ShimmerText(tr("Checking…"), font: .footnote)
                     } else {
                         Text(s.error?.isEmpty == false ? s.error! : tr("The sign-in did not finish.")).font(.footnote).foregroundStyle(Palette.danger)
                         Button(action: start) { signInPill(tr("Try again"), primary: false) }.buttonStyle(PressableStyle())
@@ -821,12 +865,9 @@ struct ProviderSignInCard: View {
                         Button(action: sendCode) {
                             signInPill(sendingCode ? tr("Checking…") : tr("Finish"), primary: true)
                         }
-                        .buttonStyle(PressableStyle()).disabled(sendingCode || codeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .buttonStyle(PressableStyle()).disabled(sendingCode || codeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).shimmer(sendingCode)
                     } else {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(tr("Waiting for sign-in to finish…")).font(.caption).foregroundStyle(Palette.inkFaint)
-                        }
+                        ShimmerText(tr("Waiting for sign-in to finish…"), font: .caption)
                     }
                 }
             }
@@ -875,13 +916,19 @@ struct ProviderSignInCard: View {
                     let s = try await api.providerLoginStatus(provider.id, terminalId: tid)
                     await MainActor.run { state = s }
                     if s.done {
-                        if s.ok, let updated = try? await api.providerStatus(provider.id) {
+                        if s.ok {
+                            let updated = try await api.providerStatus(provider.id)
+                            guard !Task.isCancelled else { return }
+                            guard updated.ready, updated.sharedFrom == nil else {
+                                await MainActor.run { terminalId = nil; error = updated.sharedFrom == nil ? updated.status : tr("The sign-in did not finish.") }
+                                return
+                            }
                             await MainActor.run { onDone(updated) }
                         }
                         return
                     }
                 } catch {
-                    await MainActor.run { self.error = error.localizedDescription }
+                    await MainActor.run { terminalId = nil; self.error = error.localizedDescription }
                     return
                 }
             }

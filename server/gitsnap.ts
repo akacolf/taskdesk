@@ -3,8 +3,9 @@
 // the task's git checkout before each turn a message starts: a commit of the whole working tree (tracked and untracked
 // files, never ignored ones) made in a temporary index and kept under a hidden ref, refs/taskdesk/rewind/<task>/<time>.
 // HEAD, the branch, the person's index and the working tree stay as they are. A rewind with "restore code" brings every
-// file back to that snapshot: changed and deleted files come back, files made since then go (only files git sees, so
-// ignored ones are never touched), HEAD stays. The scripts run as the task's owner (runner.ts); this file is pure and
+// file of the task's own folder back to that snapshot: changed and deleted files come back, files made since then go (only
+// files git sees, so ignored ones are never touched), HEAD stays. Other folders of the same checkout (another task's,
+// the person's own files) stay as they are. The scripts run as the task's owner (runner.ts); this file is pure and
 // tested in gitsnap.test.ts with real git.
 import { sq } from './places.ts';
 
@@ -47,23 +48,26 @@ export function snapshotScript(dir: string, taskId: string, stamp = Date.now()):
   ].join('\n');
 }
 
-/** The files that differ between now and the snapshot (`dry`), or brings them back. Prints `TDSNAP n <path>` per file,
+/** The files of `dir` (the task's folder, default the whole checkout) that differ between now and the snapshot (`dry`), or
+ *  brings them back. Prints `TDSNAP n <path>` per file,
  *  `TDSNAP stat <ins> <del>`, then `TDSNAP done`, or `TDSNAP gone` (the snapshot is not there any more), `nogit`, or
  *  `failed <why>`. */
-export function restoreScript(top: string, commit: string, dry: boolean): string {
+export function restoreScript(top: string, commit: string, dry: boolean, dir = top): string {
   if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new Error('Not a snapshot.');
+  // `sub`: the task's folder below the checkout's top (`pkg-a/`, empty at the top): the only pathspec of every diff.
   return [
+    `sub=$(cd ${sq(dir)} 2>/dev/null && git rev-parse --show-prefix 2>/dev/null)`,
     ...head(top),
     `git cat-file -e ${commit}^{commit} 2>/dev/null || { echo "${MARK} gone"; exit 0; }`,
-    `git diff --no-renames --name-only -z "$cur" ${commit} | while IFS= read -r -d '' f; do printf '%s n %s\\n' ${MARK} "$f"; done`,
-    `git diff --no-renames --numstat "$cur" ${commit} | awk -v m=${MARK} '{ if ($1 != "-") { i += $1; d += $2 } } END { printf "%s stat %d %d\\n", m, i, d }'`,
+    `git diff --no-renames --name-only -z "$cur" ${commit} -- "\${sub:-.}" | while IFS= read -r -d '' f; do printf '%s n %s\\n' ${MARK} "$f"; done`,
+    `git diff --no-renames --numstat "$cur" ${commit} -- "\${sub:-.}" | awk -v m=${MARK} '{ if ($1 != "-") { i += $1; d += $2 } } END { printf "%s stat %d %d\\n", m, i, d }'`,
     ...(dry
       ? []
       : [
           // Files the snapshot does not have (made since then): removed. Files it has: written from it.
-          `git diff --no-renames --name-only -z --diff-filter=D "$cur" ${commit} | while IFS= read -r -d '' f; do rm -f -- "$f"; done`,
+          `git diff --no-renames --name-only -z --diff-filter=D "$cur" ${commit} -- "\${sub:-.}" | while IFS= read -r -d '' f; do rm -f -- "$f"; done`,
           `GIT_INDEX_FILE="$idx.snap" git read-tree ${commit} || { echo "${MARK} failed read"; exit 0; }`,
-          `git diff --no-renames --name-only -z --diff-filter=d "$cur" ${commit} | GIT_INDEX_FILE="$idx.snap" git checkout-index -f -z --stdin || { echo "${MARK} failed write"; exit 0; }`,
+          `git diff --no-renames --name-only -z --diff-filter=d "$cur" ${commit} -- "\${sub:-.}" | GIT_INDEX_FILE="$idx.snap" git checkout-index -f -z --stdin || { echo "${MARK} failed write"; exit 0; }`,
         ]),
     `echo "${MARK} done"`,
   ].join('\n');

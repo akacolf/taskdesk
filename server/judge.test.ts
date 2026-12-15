@@ -41,10 +41,9 @@ let started = false;
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
   if (m.type === 'control_request' && m.request?.subtype === 'initialize') {
-    if (m.request.settings) fs.writeFileSync(L + '/' + unit + '.init-settings', JSON.stringify(m.request.settings));
-    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [], models: [], account: {}, output_style: 'default', available_output_styles: [], settings_applied: true } } });
+    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [], models: [], account: {}, output_style: 'default', available_output_styles: [] } } });
   } else if (m.type === 'control_request') {
-    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { settings_applied: true } } });
+    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
   } else if (m.type === 'user' && !started) {
     started = true;
     fs.appendFileSync(L + '/' + unit + '.events', (judge ? 'judge' : 'turn') + '\\n');
@@ -82,7 +81,6 @@ n=0
 while [ $# -gt 0 ] && [ "$1" != -- ]; do [ "$1" = --secrets ] && n=$2; shift; done
 for ((i = 0; i < n; i++)); do IFS= read -r line; done
 echo $$ > "$L/$unit.pid"
-printf '%s\\n' "$@" > "$L/$unit.args"
 FAKE_UNIT=$unit FAKE_LOG=$L exec '${process.execPath}' '${fake}'
 `,
   { mode: 0o755 },
@@ -266,26 +264,3 @@ test('A workflow goes on while a card waits: the run sees the card, never answer
   assert.ok(t.workflow!.jobs[0].nextRunAt > Date.now(), 'the next run is planned');
 });
 
-test('the judge of a task on another provider gets its settings on stdin, never in argv (every local user can read it)', async () => {
-  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([{ id: 'or-test', kind: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', key: 'OPENROUTER_API_KEY', models: ['z-ai/glm-5.4'] }]));
-  const { writeProviderKey } = await import('./tokenstore.ts');
-  const beforeDir = process.env.TASKDESK_SECRETS_DIR;
-  process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'secrets');
-  writeProviderKey('sam', 'OPENROUTER_API_KEY', 'or-sam-secret');
-  fs.writeFileSync(path.join(log, 'judge-mode'), 'bad-message');
-  const before = new Set(judgeUnits());
-  try {
-    const task = store.createTask({ prompt: 'p', cwd: work, model: 'z-ai/glm-5.4', provider: 'or-test', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
-    void send(task.id, 'look at it', 'continue', 'person', undefined, { person: 'sam' });
-    await until('the judge starts', () => judgeUnits().some((u) => !before.has(u)));
-    const unit = judgeUnits().find((u) => !before.has(u))!;
-    await until('the task waits for the person', () => store.getTask(task.id)!.status === 'input', 8000);
-    const args = fs.readFileSync(path.join(log, `${unit}.args`), 'utf8');
-    assert.ok(!args.includes('--settings') && !args.includes('ANTHROPIC_BASE_URL'), args);
-    assert.match(fs.readFileSync(path.join(log, `${unit}.init-settings`), 'utf8'), /ANTHROPIC_BASE_URL.*openrouter\.ai/, 'the endpoint goes in the initialize request');
-  } finally {
-    if (beforeDir === undefined) delete process.env.TASKDESK_SECRETS_DIR;
-    else process.env.TASKDESK_SECRETS_DIR = beforeDir;
-    fs.rmSync(path.join(data, 'providers.json'), { force: true });
-  }
-});

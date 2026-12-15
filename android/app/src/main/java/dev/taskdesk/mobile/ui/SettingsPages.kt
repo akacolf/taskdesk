@@ -46,7 +46,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -176,6 +175,7 @@ internal fun NotificationsPage(demo: Boolean, onBack: () -> Unit) {
 internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions: SettingsActions, onBack: () -> Unit) {
     val b = SettingsTree.Behavior
     val personal = rememberPersonalSettings(actions)
+    val scope = rememberCoroutineScope()
     SettingsPage(tr(SettingsTree.section("behavior").key), onBack) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
             item { NoteRow(personal.note) }
@@ -185,12 +185,13 @@ internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions:
             // A shared server only (the web's): hides the Mine / Everyone switch.
             if (me?.multiplayer == true) item { PersonalSwitch(personal, "onlyMine", false, tr(b.ONLY_MINE), tr("Hides the Mine / Everyone switch; your own setting"), offline) }
 
-            // In the chat › Steps in the chat (TurnFold.kt, web/turnfold.ts); an older server does not send it.
-            me?.chatSteps?.let { mode ->
-                item { Head(tr(b.IN_CHAT)) }
-                item { Text(tr(b.CHAT_STEPS), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
-                dev.taskdesk.mobile.TurnFold.Mode.entries.forEach { m -> item { RadioRow(tr(m.label), mode == m.id) { if (!offline) actions.setChatSteps(m.id) } } }
-                item { SetFoot(tr("How much of the agent's work the chat shows: a finished turn as one line, every step, or only messages and cards") + ". " + tr("On all your devices.")) }
+            // To-dos › To-do style (the web's Settings › Chats); an older server does not send it.
+            personal.text("todoStyle")?.let { style ->
+                item { Head(tr(b.TODOS)) }
+                item { Text(tr(b.TODO_STYLE), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
+                item { RadioRow(tr("Simple"), style != "advanced") { if (!offline && personal.ready) scope.launch { personal.put("todoStyle", "simple") } } }
+                item { RadioRow(tr("Advanced"), style == "advanced") { if (!offline && personal.ready) scope.launch { personal.put("todoStyle", "advanced") } } }
+                item { SetFoot(tr("Simple: a plain checklist by due date. Advanced: like Linear, with a board, status, priority and tags. Your own setting, on all your devices")) }
             }
 
             item { Head(tr(b.NEEDS_YOU)) }
@@ -267,6 +268,7 @@ internal fun AppPage(offline: Boolean, demo: Boolean, actions: SettingsActions, 
     val quick by LinkOpening.quickLink.collectAsState()
     val haptics by dev.taskdesk.mobile.Haptics.on.collectAsState()
     val full by dev.taskdesk.mobile.Wide.fullWidth(ctx).collectAsState()
+    val hiddenSections by dev.taskdesk.mobile.SideHide.hidden.collectAsState()
     val a = SettingsTree.App
     SettingsPage(tr(SettingsTree.section("app").key), onBack) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
@@ -280,6 +282,16 @@ internal fun AppPage(offline: Boolean, demo: Boolean, actions: SettingsActions, 
             // Agents may use the clipboard (clipboard_set): the person's own, on all their devices; this phone copies while open.
             actions.call?.let { c -> item { ClipboardRow(c, offline) } }
             item { SetFoot(tr("On all your devices.")) }
+
+            item { Head(tr(a.SIDEBAR)) }
+            dev.taskdesk.mobile.SideRow.entries.forEach { row ->
+                item(key = "side-${row.id}") {
+                    SwitchRow(tr(row.label), null, dev.taskdesk.mobile.SideHide.isShown(hiddenSections, row), true) { on ->
+                        dev.taskdesk.mobile.SideHide.setHidden(ctx, row, !on)
+                    }
+                }
+            }
+            item { SetFoot(tr("These switches control which sections appear on this device.")) }
 
             item { Head(tr(a.LINKS)) }
             item { Text(tr(a.OPEN_LINKS), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
@@ -328,7 +340,7 @@ private fun RadioRow(title: String, selected: Boolean, onClick: () -> Unit) {
  *  `accountRow`, AccountMenu), and each vendor's title folds its section on this device. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List<ProviderUsage>, offline: Boolean, refreshing: Boolean, actions: SettingsActions, onBack: () -> Unit) {
+internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List<ProviderUsage>, offline: Boolean, refreshing: Boolean, actions: SettingsActions, onBack: () -> Unit, loaded: Boolean = true) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
     val clip = LocalClipboardManager.current
@@ -450,13 +462,36 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
         subs = order
         act { c -> c("/api/settings/personal", "POST", mapOf("fallback" to mapOf("order" to order))); null }
     }
-    fun providerMenu(pr: ProviderUsage): List<MenuEntry> {
+    // Use first: the account (or a shared server's grant of it) goes first in its agent's order.
+    fun useFirst(agent: ProviderUsage, first: String) {
+        val order = ProviderMenu.useFirstOrder(agent, first, viewer.me)
+        act { c -> c("/api/providers/${encPath(agent.id)}/account-order", "POST", mapOf("order" to order)); null }
+    }
+    // Add account: a new provider of the agent's kind (the server names it codex-N), then its sign-in.
+    fun addAccount(agent: ProviderUsage) {
+        val client = api ?: return
+        scope.launch {
+            runCatching { client.addProvider(agent.kind) }.onSuccess { st -> error = null; open = st.id to "signin" }.onFailure { error = it.message ?: tr("Failed.") }
+            actions.loadUsage()
+        }
+    }
+    fun vendorSubsOf(pr: ProviderUsage): List<String> {
         val vendorKey = SettingsRules.vendorOf(pr.kind)
         val ready = subs.filter { sid -> if (sid == "claude") shown.isNotEmpty() else visibleProviders.any { it.id == sid && it.ready } }
-        val vendorSubs = ready.filter { sid ->
+        return ready.filter { sid ->
             sid != "claude" && visibleProviders.firstOrNull { it.id == sid }?.let { SettingsRules.vendorOf(it.kind) == vendorKey } == true
         }
-        return ProviderMenu.items(pr, vendorSubs, viewer) { id -> AccountMenu.nameOf(id, people) }.mapNotNull { item ->
+    }
+    /** A provider's menu, an agent's that lists its accounts ([asAgent]), or one account's under its [agent] at [pos]. */
+    fun providerMenu(pr: ProviderUsage, agent: ProviderUsage? = null, pos: Int = 0, asAgent: Boolean = false): List<MenuEntry> {
+        val vendorSubs = if (agent == null) vendorSubsOf(pr) else emptyList()
+        val adds = actions.addAccount != null && api != null
+        val list = when {
+            asAgent -> ProviderMenu.agentItems(pr, vendorSubs, viewer, adds)
+            agent != null -> ProviderMenu.accountItems(pr, pos, agent, viewer) { id -> AccountMenu.nameOf(id, people) }
+            else -> ProviderMenu.items(pr, vendorSubs, viewer, adds = adds) { id -> AccountMenu.nameOf(id, people) }
+        }
+        return list.mapNotNull { item ->
             when (item) {
                 ProviderMenu.Item.Sharing -> MenuEntry(ProviderMenu.label(item)) { toggleForm(pr.id, "sharing") }
                 is ProviderMenu.Item.MoveUp -> MenuEntry(ProviderMenu.label(item), enabled = !item.disabled) { moveSubInVendor(vendorSubs, pr.id, -1) }
@@ -466,9 +501,14 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                     else item.current?.let { clip.setText(AnnotatedString(it)); note = tr("Copied") }
                 }
                 is ProviderMenu.Item.PreferGrant -> MenuEntry(ProviderMenu.label(item)) {
-                    val order = ProviderMenu.preferOrder(pr, item.grantId, viewer.me)
-                    act { c -> c("/api/providers/${encPath(pr.id)}/account-order", "POST", mapOf("order" to order)); null }
+                    if (agent != null) useFirst(agent, item.grantId)
+                    else {
+                        val order = ProviderMenu.preferOrder(pr, item.grantId, viewer.me)
+                        act { c -> c("/api/providers/${encPath(pr.id)}/account-order", "POST", mapOf("order" to order)); null }
+                    }
                 }
+                ProviderMenu.Item.UseFirst -> agent?.let { a -> MenuEntry(ProviderMenu.label(item)) { useFirst(a, pr.id) } }
+                ProviderMenu.Item.AddAccount -> MenuEntry(ProviderMenu.label(item)) { addAccount(pr) }
                 is ProviderMenu.Item.SignIn -> api?.let { MenuEntry(ProviderMenu.label(item)) { toggleForm(pr.id, "signin") } }
                 ProviderMenu.Item.Edit -> MenuEntry(ProviderMenu.label(item)) { toggleForm(pr.id, "edit") }
                 is ProviderMenu.Item.Key -> api?.let { MenuEntry(ProviderMenu.label(item)) { toggleForm(pr.id, "key") } }
@@ -476,9 +516,11 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
             }
         }
     }
+    // The first account has the agent's own id: Edit belongs to the agent's card only, the rest to the account's.
     @Composable
-    fun providerForm(pr: ProviderUsage) {
-        when (open?.takeIf { it.first == pr.id }?.second) {
+    fun providerForm(pr: ProviderUsage, isAccount: Boolean = false, asAgent: Boolean = false) {
+        val form = open?.takeIf { it.first == pr.id }?.second
+        when (if ((isAccount && form == "edit") || (asAgent && form != "edit")) null else form) {
             "sharing" -> {
                 val grants = pr.accountGrants.orEmpty()
                 grants.forEach { g ->
@@ -543,8 +585,8 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                 if (call != null) item(key = "top") { AiModelsTop(actions, accounts, providers, offline) }
                 note?.let { n -> item(key = "note") { Text(n, style = MaterialTheme.typography.bodySmall, color = p.inkMuted, modifier = Modifier.padding(horizontal = 4.dp)) } }
                 error?.let { e -> item(key = "error") { Text(e, style = MaterialTheme.typography.bodySmall, color = p.danger, modifier = Modifier.padding(horizontal = 4.dp)) } }
-                if (accounts.isEmpty() && providers.isEmpty()) {
-                    item { Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = p.inkFaint) } }
+                if (accounts.isEmpty() && providers.isEmpty() && !loaded) {
+                    item { SkeletonRows(4) }
                 } else {
                     if (sections.isEmpty()) item {
                         Text(tr(SettingsRules.NO_PROVIDER), color = p.inkFaint, modifier = Modifier.padding(top = 24.dp))
@@ -578,9 +620,19 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                                 }
                             }
                             is SettingsRules.UsageSection.Vendor ->
-                                items(section.vendor.providers, key = { "p-" + it.id }) { pr ->
-                                    val menu = if (!offline && call != null) providerMenu(pr) else emptyList()
-                                    ProviderCard(pr, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } }, below = { providerForm(pr) })
+                                section.vendor.providers.forEach { pr ->
+                                    val list = pr.accountList
+                                    item(key = "p-" + pr.id) {
+                                        val menu = if (!offline && call != null) providerMenu(pr, asAgent = list.isNotEmpty()) else emptyList()
+                                        ProviderCard(pr, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } }, showUsage = list.isEmpty(),
+                                            below = { providerForm(pr, asAgent = list.isNotEmpty()) })
+                                    }
+                                    // One provider per agent: its accounts under it in my order, like the Claude accounts.
+                                    itemsIndexed(list, key = { _, a -> "pa-" + pr.id + "-" + a.id }) { pos, a ->
+                                        val menu = if (!offline && call != null) providerMenu(a, agent = pr, pos = pos) else emptyList()
+                                        ProviderCard(a, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } }, isAccount = true,
+                                            below = { providerForm(a, isAccount = true) })
+                                    }
                                 }
                         }
                     }
@@ -649,13 +701,11 @@ private fun ProviderKeyForm(name: String, onCancel: () -> Unit, onSave: (String)
 @Composable
 private fun ProviderEditForm(pr: ProviderUsage, onCancel: () -> Unit, onSave: (Map<String, Any?>) -> Unit) {
     val p = LocalPalette.current
-    var name by remember(pr.id) { mutableStateOf(pr.name) }
     var baseUrl by remember(pr.id) { mutableStateOf(pr.baseUrl.orEmpty()) }
     var key by remember(pr.id) { mutableStateOf(pr.key.orEmpty()) }
     var keyless by remember(pr.id) { mutableStateOf(pr.keyless == true) }
     var models by remember(pr.id) { mutableStateOf(pr.models.joinToString(" ")) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(tr("Name")) })
         if (pr.editableUrl == true) {
             OutlinedTextField(
                 baseUrl, { baseUrl = it }, Modifier.fillMaxWidth(), singleLine = true,
@@ -682,7 +732,7 @@ private fun ProviderEditForm(pr: ProviderUsage, onCancel: () -> Unit, onSave: (M
             label = { Text(tr("Models shown first in the model picker (space-separated)")) },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onSave(ProviderMenu.editBody(name, baseUrl, key, keyless, models, pr)) }) { Text(tr("Save")) }
+            Button(onClick = { onSave(ProviderMenu.editBody(baseUrl, key, keyless, models, pr)) }) { Text(tr("Save")) }
             OutlinedButton(onClick = onCancel) { Text(tr("Cancel")) }
         }
     }
@@ -980,14 +1030,23 @@ internal fun AccountCard(a: AccountUsage, onUse: (() -> Unit)? = null, onRelogin
 }
 
 @Composable
-private fun ProviderCard(pr: ProviderUsage, menu: (@Composable () -> Unit)? = null, below: @Composable () -> Unit = {}) {
+private fun ProviderCard(
+    pr: ProviderUsage,
+    menu: (@Composable () -> Unit)? = null,
+    /** An account under its agent: titled by its email (else its name), set in a little from the agent's card. */
+    isAccount: Boolean = false,
+    /** The agent of several accounts shows no bars of its own: each account's card has them. */
+    showUsage: Boolean = true,
+    below: @Composable () -> Unit = {},
+) {
     val p = LocalPalette.current
-    val groups = if (pr.ready) SettingsRules.groups(pr) else emptyList()
+    val groups = if (pr.ready && showUsage) SettingsRules.groups(pr) else emptyList()
     val limit = if (pr.ready) SettingsRules.limit(pr) else null
-    UsageCardBox {
+    val title = pr.email?.takeIf { isAccount && it.isNotEmpty() } ?: pr.name.ifBlank { pr.id }
+    Box(Modifier.padding(start = if (isAccount) 16.dp else 0.dp)) { UsageCardBox {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(pr.name.ifBlank { pr.id }, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (pr.status.isNotBlank()) Text(pr.status, style = MaterialTheme.typography.bodySmall, color = if (pr.ready) p.inkFaint else p.danger)
             }
             Badge(if (!pr.ready) tr("Not ready") else if (limit != null) tr("Limited") else tr("Ready"), bad = !pr.ready || limit != null)
@@ -1005,7 +1064,7 @@ private fun ProviderCard(pr: ProviderUsage, menu: (@Composable () -> Unit)? = nu
             g.windows.forEach { w -> UsageBar(w.label, w.pct, w.resetsAt) }
         }
         below()
-    }
+    } }
 }
 
 @Composable

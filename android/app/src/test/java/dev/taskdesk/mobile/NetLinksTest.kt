@@ -29,7 +29,7 @@ class NetLinksTest {
             val w = c["want"]!!.jsonObject
             val want: Link = when (val k = w["kind"]!!.jsonPrimitive.content) {
                 "share" -> Link.Share(w["id"]!!.jsonPrimitive.content, w["path"]!!.jsonPrimitive.content)
-                "preview" -> Link.Preview(w["path"]!!.jsonPrimitive.content)
+                "local-browser", "preview" -> Link.LocalBrowser(w["path"]!!.jsonPrimitive.content)
                 "port" -> Link.Port(w["port"]!!.jsonPrimitive.int, w["path"]!!.jsonPrimitive.content)
                 "server" -> Link.Server(w["path"]!!.jsonPrimitive.content)
                 "web" -> Link.Web

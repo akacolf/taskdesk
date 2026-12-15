@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { until } from './testuntil.ts';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -85,6 +86,20 @@ test('the first connection of a Mac only asks; the person allows it once', async
   await until('connected', () => agent.macAgentStatus().state === 'connected');
   assert.equal(mc.macConnected('ann'), true);
   assert.equal(mc.macStatus('ann').paired?.id, 'nMac');
+});
+
+test("callerComputer: a web request from the paired computer is told apart from another device (the bound-key switch's prompt)", async () => {
+  const sockOf = () => {
+    const s = new net.Socket();
+    markSocketConn(s);
+    return s;
+  };
+  const req = (ip: string, socket: net.Socket = sockOf()) => ({ socket, headers: { 'x-forwarded-for': ip } }) as unknown as http.IncomingMessage;
+  assert.deepEqual(await mc.callerComputer(req('100.64.0.201'), 'ann'), { known: true, ids: ['nMac'] });
+  assert.deepEqual(await mc.callerComputer(req('100.64.0.202'), 'ann'), { known: true, ids: ['nBox'] }, 'another device: not a paired one of hers');
+  assert.deepEqual(await mc.callerComputer(req('100.64.0.250'), 'ann'), { known: false, ids: [] }, 'whois knows nothing');
+  assert.deepEqual(await mc.callerComputer({ socket: new net.Socket(), headers: { 'x-forwarded-for': '100.64.0.201' } } as unknown as http.IncomingMessage, 'ann'), { known: false, ids: [] }, 'not over serve\'s socket: X-Forwarded-For is not to be trusted');
+  assert.deepEqual(await mc.callerComputer({ headers: { 'x-forwarded-for': '100.64.0.201' } } as unknown as http.IncomingMessage, 'ann'), { known: false, ids: [] }, 'in process (an agent): no device');
 });
 
 test('the paired computer is named by the platform its hello said; without one an agent hears of no Mac at all', async () => {
@@ -207,6 +222,48 @@ test('the Taskdesk Chrome from the phone app runs on the person\'s own Mac and a
     assert.equal((await callApi(ann as never, 'POST', '/api/macbrowser/settings', { server: 'https://evil.example' })).status, 400);
   } finally {
     // callApi boots the full router, whose routes/tasks.ts overwrites the test's setMacNotify callback.
+    mc.setMacNotify((taskId, text, mode) => heard.push({ taskId, text, mode }));
+  }
+});
+
+test('Open on my computer (phone app): the Web Store page of the extension opens in Chrome on the person\'s own computer, nothing else', async () => {
+  const opened: string[] = [];
+  agent.setStoreOpener((url) => (opened.push(url), { openedChrome: true, hasChrome: true }));
+  const ext = 'abcdefghijklmnopabcdefghijklmnop';
+  const r = await mc.openChromeStoreOnMac('ann', ext);
+  assert.equal(r.exitCode, 0, r.error);
+  assert.deepEqual(opened, [`https://chromewebstore.google.com/detail/${ext}`]);
+  assert.equal((JSON.parse(r.output) as { openedChrome: boolean }).openedChrome, true);
+  assert.match(fs.readFileSync(path.join(data, 'mac-log.jsonl'), 'utf8'), /open the Taskdesk extension in the Chrome Web Store/);
+  // Only an extension id goes over the channel, and the computer builds the address itself: nothing else opens.
+  assert.notEqual((await mc.openChromeStoreOnMac('ann', 'https://evil.example/')).exitCode, 0);
+  const bad = await agent.execute({ t: 'chrome-store', ext: 'https://evil.example/' });
+  assert.notEqual(bad.exitCode, 0);
+  assert.equal(opened.length, 1);
+  // Another person has no computer here.
+  assert.equal((await mc.openChromeStoreOnMac('bob', ext)).offline, true);
+  // The API (routes/browser.ts): the person's call opens the server's store item there; an agent's never.
+  const { callApi } = await import('./tools.ts');
+  const ann = { person: 'ann', actor: { kind: 'person', person: 'ann' } } as const;
+  try {
+    const st = await callApi(ann as never, 'GET', '/api/chromebridge');
+    assert.equal(st.status, 200, JSON.stringify(st.body));
+    const pc = (st.body as { computer: { name: string; online: boolean } }).computer;
+    assert.equal(pc.online, true);
+    const got = await callApi(ann as never, 'POST', '/api/chromebridge/open-store', {});
+    assert.equal(got.status, 200, JSON.stringify(got.body));
+    assert.equal((got.body as { computer: string }).computer, pc.name, 'the page names the computer it opened on');
+    assert.equal(opened.length, 2);
+    assert.match(opened[1], /^https:\/\/chromewebstore\.google\.com\/detail\/[a-p]{32}$/);
+    const asAgent = { person: 'ann', actor: { kind: 'agent', taskId: task.id } } as const;
+    assert.equal((await callApi(asAgent as never, 'POST', '/api/chromebridge/open-store', {})).status, 403);
+    assert.equal((await callApi({ ...ann, via: task.id } as never, 'POST', '/api/chromebridge/open-store', {})).status, 403, 'a person call made by an agent');
+    assert.equal(opened.length, 2);
+    // Bob has no computer: the phone gets why, as a conflict.
+    const bob = { person: 'bob', actor: { kind: 'person', person: 'bob' } } as const;
+    assert.equal(((await callApi(bob as never, 'GET', '/api/chromebridge')).body as { computer: unknown }).computer, null);
+    assert.equal((await callApi(bob as never, 'POST', '/api/chromebridge/open-store', {})).status, 409);
+  } finally {
     mc.setMacNotify((taskId, text, mode) => heard.push({ taskId, text, mode }));
   }
 });

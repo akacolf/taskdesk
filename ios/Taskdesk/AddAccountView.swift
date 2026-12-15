@@ -82,7 +82,7 @@ struct AddAccountsView: View {
                         // Every kind as an equal, in name order (Claude, OpenRouter, the keys added): no special top place.
                         Heading(tr("Accounts and keys"))
                         if providers == nil {
-                            ProgressView().frame(maxWidth: .infinity).padding(.top, 12)
+                            VStack(alignment: .leading, spacing: 10) { SkeletonRows(count: 3) }.padding(.top, 12)
                         }
                         ForEach(rows) { row in
                             switch row {
@@ -240,7 +240,7 @@ struct AddClaudeCard: View {
                         .font(.caption).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true)
                 }
                 Button(action: start) { Pill(text: busy ? tr("Starting…") : tr("Next##step"), primary: true) }
-                    .buttonStyle(PressableStyle()).disabled(busy || !isEmail)
+                    .buttonStyle(PressableStyle()).disabled(busy || !isEmail).shimmer(busy)
             } else if let f = flow {
                 switch f.state {
                 case "starting", "url" where f.url == nil:
@@ -256,7 +256,7 @@ struct AddClaudeCard: View {
                         .padding(10).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
                     HStack(spacing: 10) {
                         Button(action: sendCode) { Pill(text: busy ? tr("Checking…") : tr("Finish"), primary: true) }
-                            .buttonStyle(PressableStyle()).disabled(busy || code.trimmingCharacters(in: .whitespaces).isEmpty)
+                            .buttonStyle(PressableStyle()).disabled(busy || code.trimmingCharacters(in: .whitespaces).isEmpty).shimmer(busy)
                         Button(action: cancel) { Pill(text: tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
                     }
                 case "code-sent":
@@ -385,7 +385,7 @@ private struct KeyCard: View {
                     .padding(10).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
                 HStack(spacing: 10) {
                     Button(action: save) { Pill(text: busy ? tr("Checking…") : tr("Save"), primary: true) }
-                        .buttonStyle(PressableStyle()).disabled(busy || value.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .buttonStyle(PressableStyle()).disabled(busy || value.trimmingCharacters(in: .whitespaces).isEmpty).shimmer(busy)
                     Button { open = false; value = "" } label: { Pill(text: tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
                 }
                 Text(shared ? tr("Your own key, kept on the server for your tasks only and never shown again.") : tr("Kept on the computer for your tasks and never shown again.")).font(.caption).foregroundStyle(Palette.inkFaint)
@@ -431,7 +431,7 @@ private struct Busy: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        HStack(spacing: 8) { ProgressView().controlSize(.small); Text(text).font(.footnote).foregroundStyle(Palette.inkMuted) }
+        ShimmerText(text, font: .footnote)
     }
 }
 

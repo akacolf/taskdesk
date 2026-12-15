@@ -12,8 +12,8 @@ import os from 'node:os';
 import { activity } from './activity.ts';
 import { noteToolCall } from './toolcalls.ts';
 import { getPlace, isMacPlace, isRemote, listPlaces } from './places.ts';
-import { fileTarget, previewUrlFor } from './preview.ts';
-import { widgetPreview } from './widgetpreview.ts';
+import { fileTarget, localBrowserUrlFor } from './localbrowser.ts';
+import { widgetLocalBrowser } from './widgetpage.ts';
 import { createShare, deleteShare, shareDeepLink, sharePath } from './meshshare.ts';
 import { getProvider } from './providers.ts';
 import type http from 'node:http';
@@ -32,7 +32,8 @@ import { clockLabel, personZone, timeLabel } from './cronzone.ts';
 import { isServer, sudoBlocked } from './mode.ts';
 import { Router } from './routes/router.ts';
 import { type AskEv, answerFirst, commandNotShown, writeTextNow, leftOutOfCard, leftOutText, replacedUnseen, sudoCardError } from './asks.ts';
-import { type ChatEvent, type Command, type Link, type NextStep, type Option, type Task, type Todo, addEvent, addPreview, broadcast, getEvents, getTask, listTasks, patchEvent, updateTask } from './store.ts';
+import { watchPreview } from './previewwatch.ts';
+import { type ChatEvent, type Command, type Link, type NextStep, type Option, type Task, type Todo, addEvent, addLocalBrowserPage, broadcast, getEvents, getTask, listTasks, patchEvent, updateTask } from './store.ts';
 import { isEmoji, reactTarget, toggleReaction } from '../web/reactions.ts';
 import { approvedOption, parseApproval, renewOption } from './approval.ts';
 import { deriveWatch, parseWatch, type CardWatch, type DerivedWatch } from './cardwatch.ts';
@@ -99,11 +100,11 @@ const cleanLinks = (links?: Link[]): Link[] =>
     const url = safeHref(l.url);
     return url ? [{ label: l.label, url }] : [];
   });
-/** Card links that open in the preview next to the chat (web/links.ts `previewable`). */
+/** Card links that open in the local browser next to the chat (web/links.ts `previewable`). */
 const PREVIEW_LINKS = (n: string) =>
   meshNet()
-    ? `A share link of this server (taskdesk://netshare/<id>, from \`share_port\` or the dev server start call; never a .ts.net address) or a page on ${n}'s computer (http://localhost) opens in the preview next to the chat with one click, also on ${n}'s phone.`
-    : `A tailnet page (https://….ts.net) or a page on ${n}'s computer (http://localhost) opens in the preview next to the chat with one click.`;
+    ? `A share link of this server (taskdesk://netshare/<id>, from \`share_port\` or the dev server start call; never a .ts.net address) or a page on ${n}'s computer (http://localhost) opens in the local browser next to the chat with one click, also on ${n}'s phone.`
+    : `A tailnet page (https://….ts.net) or a page on ${n}'s computer (http://localhost) opens in the local browser next to the chat with one click.`;
 /** A workflow task gets no reminder of its own: later work is split off, and that needs the work in words. */
 const WORKFLOW_REMIND_NEEDS_TEXT = 'This is a workflow task: it keeps only its recurring runs and gets no reminder of its own. Give the reminder a `text` that stands on its own (what to do then, with the background it needs); Taskdesk then puts it into a task of its own that waits until then and starts with that text.';
 
@@ -113,7 +114,6 @@ export const resolveSelfPath = (apiPath: string, taskId: string) =>
     .replace(/^\/api\/tasks\/(?:self|this)(?=\/|\?|$)/, `/api/tasks/${taskId}`)
     .replace(/^\/api\/issues\/(?:self|this)(?=\/|\?|$)/, `/api/issues/task:${taskId}`).replace(/([?&]task=)(?:self|this)(?=&|$)/, `$1${taskId}`);
 
-/** A cron that fires on one date only (a fixed day of the month in a fixed month): a one-off timer, not a recurring run. */
 export { isOneDateCron } from './addjob.ts';
 
 /** How an agent writes the time of a "remind" step or option (remindAtOf in web/when.ts). */
@@ -692,7 +692,7 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
         gate: z.string().optional().describe('Shell command that runs as you before each run (60 s at most). Exit 1, or a line TASKDESK_SKIP in its output: no run and nothing is shown. Exit 0: the run starts and gets its output (run_input). Other exits: the run starts with a note. Required when the job runs more than once an hour; make it pass only when there is really something new (e.g. compare with the last id it saw). On an existing job: omitted keeps its gate, empty removes it.'),
         fresh: z.boolean().optional().describe('Default true for a new job: each run starts a new short session with only the prompt and a small state file (not this chat); its cards and done report still land in this task. false only when a run really needs this chat. On an existing job: omitted keeps its setting.'),
         connectors: z.array(z.string()).optional().describe(`Fresh runs: the connectors the run needs, e.g. ["slack-acme"] or ["google-personal", "browser"] ("browser" = the server browser${computer === 'mac' ? ', "cua_mac" = computer use on the Mac' : computer ? `, "cua_pc" = computer use on the ${cw}` : ''}). Taskdesk's own tools are always there. Default: none (a lean session; every connector's tools cost tokens in every run).`),
-        model: z.string().optional().describe('Optional Claude model for the runs, e.g. "haiku" or "sonnet" for simple triage.'),
+        model: z.string().optional().describe('Optional model for the runs: "sonnet" (or "haiku") for simple triage runs on the quick model of whatever provider the task uses (Claude, Codex, Gemini, …); a model id of the task\'s own provider also works.'),
         title: z.string().optional().describe('A short name for the job, 2-5 words, e.g. "Slack watch" or "Weekly report". The app shows it in the schedule.'),
         about: z.string().optional().describe('One plain sentence for the person: what each run checks or does and when it speaks up, e.g. "Checks Sentry for new errors and opens a fix PR for each new one". Shown on a Bot\'s work list.'),
       },
@@ -917,9 +917,9 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
     ),
     def(
       'ui',
-      `Drive the Taskdesk window like ${n} does. It acts only while ${n} has this task open (it never takes ${n} away from another task). action: "select_task" (taskId: another task shows ${n} a note with an Open it button, it never switches the window away from this task, so name the task in your answer too), "open_artifact" (taskId default this task (another task's preview waits there, with a note; the window stays on this task), url or path, label: opens the preview next to the chat, the way to show ${n} a page you built (before your card or report); \`path\` (or an absolute path as the url): a file or folder of yours (HTML, SVG, PDF, Word, Excel, PowerPoint, CSV, images, Markdown, text; a folder opens its index.html): Taskdesk serves it itself with the files next to it, no server or port needed; \`url\`: claude.ai artifacts, ${pagesByUrl(n)}; other pages get an "Open in your browser" note; \`url\` "#/settings/<section>" (e.g. #/settings/behavior, connectors, accounts, places, memory) opens Taskdesk's own Settings on that section beside the chat, when ${n} must change a setting there while reading this task; it stays when ${n} switches tasks; when ${n} closes it, a Preview chip in the task's header and V open the same page again until the next open_artifact), "close_artifact" (taskId), "open_browser" (url optional, taskId default this task: shows the server browser docked right of the chat, with this task's tab on that address; ${n} watches and uses it there; only when ${n} must act in it themselves (a sign-in only they can do, a captcha); a page to read, like a Google Doc or a dashboard, goes to ${n} as a link in your message instead), "close_browser", "set_view" (view: input|working|workflows|reminders|archived), "panel" (show: true|false, the details panel), "command" (id: one of the view commands ${[...AGENT_COMMANDS].join(', ')}; they only open or close a view, ${n} then acts there; every other command (settings, approvals, sign-ins, archive, stop, …) is ${n}'s own and refused: use your own tools for your task, or ask ${n} on a card).`,
+      `Drive the Taskdesk window like ${n} does. It acts only while ${n} has this task open (it never takes ${n} away from another task). action: "select_task" (taskId: another task shows ${n} a note with an Open it button, it never switches the window away from this task, so name the task in your answer too), "open_local_browser" (taskId default this task (another task's page waits in its local browser, with a note; the window stays on this task), url or path, label: opens the local browser next to the chat, the way to show ${n} a page you built (before your card or report); after each change to that page or file call it again with the same path or url: the local browser loads the new version at once; \`path\` (or an absolute path as the url): a file or folder of yours (HTML, SVG, PDF, Word, Excel, PowerPoint, CSV, images, Markdown, text; a folder opens its index.html): Taskdesk serves it itself with the files next to it, no server or port needed; \`url\`: claude.ai artifacts, ${pagesByUrl(n)}; other pages get an "Open in your browser" note; \`url\` "#/settings/<section>" (e.g. #/settings/behavior, connectors, accounts, places, memory) opens Taskdesk's own Settings on that section beside the chat, when ${n} must change a setting there while reading this task; it stays when ${n} switches tasks; when ${n} closes it, a Local browser chip in the task's header and V open the same page again until the next open_local_browser), "close_local_browser" (taskId), "open_browser" (url optional, taskId default this task: shows the server browser docked right of the chat, with this task's tab on that address; ${n} watches and uses it there; only when ${n} must act in it themselves (a sign-in only they can do, a captcha); a page to read, like a Google Doc or a dashboard, goes to ${n} as a link in your message instead), "close_browser", "set_view" (view: input|working|workflows|reminders|archived), "panel" (show: true|false, the details panel), "command" (id: one of the view commands ${[...AGENT_COMMANDS].join(', ')}; they only open or close a view, ${n} then acts there; every other command (settings, approvals, sign-ins, archive, stop, …) is ${n}'s own and refused: use your own tools for your task, or ask ${n} on a card).`,
       {
-        action: z.enum(['select_task', 'open_artifact', 'close_artifact', 'open_browser', 'close_browser', 'set_view', 'panel', 'command']),
+        action: z.enum(['select_task', 'open_local_browser', 'close_local_browser', 'open_artifact', 'close_artifact', 'open_browser', 'close_browser', 'set_view', 'panel', 'command']),
         taskId: z.string().optional(),
         url: z.string().optional(),
         path: z.string().optional(),
@@ -929,47 +929,62 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
         id: z.string().optional(),
       },
       async (args) => {
+        // Normalize legacy action names (`open_artifact` / `close_artifact`) to `open_local_browser` / `close_local_browser`.
+        const action = args.action === 'open_artifact' ? 'open_local_browser' : args.action === 'close_artifact' ? 'close_local_browser' : args.action;
+        args = { ...args, action };
         // The window runs a command with the person's rights: only view commands (web/stayput.ts), never a setting or an
         // approval. The window refuses the rest too.
-        if (args.action === 'command' && !AGENT_COMMANDS.has(args.id ?? ''))
+        if (action === 'command' && !AGENT_COMMANDS.has(args.id ?? ''))
           return text(`"${args.id ?? ''}" is not a command agents may run. Allowed: ${[...AGENT_COMMANDS].join(', ')}.`, true);
         // Multiplayer: only the owner's windows act on it (`person`).
         const owner = getTask(taskId)?.owner;
-        // Kept on the task (also the person's own other tasks), so a closed preview opens again from the details panel.
+        // Kept on the task (also the person's own other tasks), so a closed page opens again from the details panel.
         const target = getTask(args.taskId ?? taskId);
-        const file = args.action === 'open_artifact' ? fileTarget(args.url, args.path) : undefined;
-        // The file's absolute path, kept with the preview: a tap on that path in the phone's chat opens it (#1413).
+        const file = action === 'open_local_browser' ? fileTarget(args.url, args.path) : undefined;
+        // The file's absolute path, kept with the page: a tap on that path in the phone's chat opens it (#1413).
         let filePath: string | undefined;
         if (file) {
           filePath = sourcePath(file, getTask(taskId)?.cwd);
-          // A file of the agent's: Taskdesk serves it (preview.ts), at an address of its own origin.
+          // A file of the agent's: Taskdesk serves it (localbrowser.ts), at an address of its own origin.
           try {
-            args.url = await filePreviewUrl(taskId, file);
+            args.url = await fileLocalBrowserUrl(taskId, file);
           } catch (e) {
             return text((e as Error).message, true);
           }
           if (!args.label) args.label = path.basename(file.replace(/\/$/, ''));
         }
         // Reject unsafe schemes (javascript:, data:, vbscript:, …) before storing or broadcasting.
-        if ((args.action === 'open_artifact' || args.action === 'open_browser') && args.url) {
+        if ((action === 'open_local_browser' || action === 'open_browser') && args.url) {
           const safe = safeHref(args.url);
-          if (!safe || (args.action === 'open_browser' && !/^https?:\/\//i.test(safe)))
+          if (!safe || (action === 'open_browser' && !/^https?:\/\//i.test(safe)))
             return text(`Refused unsafe URL "${args.url}". Use an https:, http:, taskdesk: or #/settings/… address.`, true);
           args.url = safe;
         }
-        // Taskdesk's own Settings (`#/settings/<section>`) opens beside the chat: no preview to keep, no page card.
-        const ownSettings = args.action === 'open_artifact' && !!args.url?.startsWith('#/settings');
-        if (args.action === 'open_artifact' && args.url && !ownSettings && target && (!multi || target.owner === owner)) updateTask(target.id, { previews: addPreview(target.previews, args.url, args.label ?? '', Date.now(), filePath) });
+        // Taskdesk's own Settings (`#/settings/<section>`) opens beside the chat: no page to keep, no page card.
+        const ownSettings = action === 'open_local_browser' && !!args.url?.startsWith('#/settings');
+        // `rev`: the same address opened again is a new version (the agent changed the page): every client loads it
+        // again (ArtifactPane, the phone apps). A file of this machine is watched from now on, so a later write of it
+        // reloads the open local browser even when the agent does not open it again (server/previewwatch.ts).
+        let rev: number | undefined;
+        if (action === 'open_local_browser' && args.url && !ownSettings && target && (!multi || target.owner === owner)) {
+          const fileRev = file ? watchPreview(target.id, args.url) : undefined;
+          const next = addLocalBrowserPage(target.localBrowserPages, args.url, args.label ?? '', Date.now(), filePath, fileRev);
+          rev = next[0]?.rev;
+          updateTask(target.id, { localBrowserPages: next });
+        }
         // A page card in the chat (C3, like Claude's): which page the agent opened and where, with Open. Older apps
         // show it as an activity row with the same text.
-        if ((args.action === 'open_artifact' || args.action === 'open_browser') && args.url && !ownSettings && target && (!multi || target.owner === owner)) pageRow(target.id, args.url, args.label ?? '', args.action === 'open_browser' ? 'browser' : 'preview');
-        broadcast({ type: 'ui', ...args, taskId: args.taskId ?? taskId, from: taskId, ...(multi && owner ? { person: owner } : {}) });
+        if ((action === 'open_local_browser' || action === 'open_browser') && args.url && !ownSettings && target && (!multi || target.owner === owner))
+          pageRow(target.id, args.url, args.label ?? '', action === 'open_browser' ? 'browser' : 'local-browser');
+        broadcast({ type: 'ui', ...args, ...(rev ? { rev } : {}), taskId: args.taskId ?? taskId, from: taskId, ...(multi && owner ? { person: owner } : {}) });
+        if (action === 'open_local_browser' && args.url && !ownSettings)
+          return text(`Opened in the local browser${rev ? ' (newest version)' : ''}. While ${n} looks at another task, it waits in this task and shows when ${n} comes back.${file ? ' A later write of this file reloads it there too; still open it again after each change.' : ' Open it again after each change.'}`);
         return text(`Sent to the Taskdesk window. It acts only while ${n} has this task open; otherwise ${n} sees a short notice and nothing moves.`);
       },
     ),
     def(
       'share_port',
-      `Publish a local TCP port running on this server (e.g. a dev server on 5173 or a dashboard) as a network-only share link (taskdesk://netshare/<id>; open it with \`ui\` open_artifact and put it on cards: the desktop app, the browser and the phone app open it) that only devices on this server's network can open. Scoped to ${n} by default, or also to named people on this server (\`people\`). Use \`action: "stop"\` with \`id\` when done.`,
+      `Publish a local TCP port running on this server (e.g. a dev server on 5173 or a dashboard) as a network-only share link (taskdesk://netshare/<id>; open it with \`ui\` open_local_browser and put it on cards: the desktop app, the browser and the phone app open it) that only devices on this server's network can open. Scoped to ${n} by default, or also to named people on this server (\`people\`). Use \`action: "stop"\` with \`id\` when done.`,
       {
         action: z.enum(['share', 'stop']).optional().describe('"share" (default) publishes a port; "stop" ends an existing share link by id'),
         port: z.number().int().min(1024).max(65535).optional().describe('Local port on 127.0.0.1 to publish (required for action "share")'),
@@ -1005,7 +1020,7 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
     ...memoryTools(taskId, n),
     def(
       'widget',
-      `Show an artifact in the chat, right where you write about it, like Conductor's artifacts (on a wide screen it also opens in the preview next to the chat by itself, and it stays in the task's Preview list; no open_artifact needed): a small visual (a diagram, a chart, a calculator with a slider) or a whole page (design options to choose from, a mockup, a report, slides). Use it when a picture, a page or a control explains faster than text. It shows as a card at the chat's width with its title, Open in preview, Download and Full screen; in full screen ${n} can click any element and comment on it, and the comments go into ${n}'s reply box. Two kinds: a fragment (no <html> tag) grows to its height, up to 640 px, and gets the app's font and button look; a whole page (starts with <!doctype html>) keeps its own styles and shows in a fixed shape that scrolls inside: \`aspect\` 16:9 by default, 4:3 for a taller page, 2:1 for a short strip, 1:1 for a tall diagram. Everything inline: <style> and <script> only, no network (no external scripts, images or fetch: they are blocked; only Google Fonts load, so a design can use its product's real font), SVG and data: images are fine. It runs in a sandbox and never sees Taskdesk or ${n}'s data. The app's colors are CSS variables --ink, --muted, --line, --surface, --soft, --accent, --add, --del (it follows light and dark mode); a mockup of another product uses that product's own look instead. A button that should ask you something calls taskdesk.prompt("the text"): that only puts the text into ${n}'s reply box, ${n} sends it. Max 200 KB. To change it, call widget again with the same title and the whole new version: it becomes the next version (v1, v2, … Latest), and the full screen lets ${n} switch between them. ${n} can also Publish a page there, a public link anyone can open (only ${n}'s click does that; you cannot), so never put private data into a page meant to be shared. Design options (${n} asks for designs, variants or versions to pick from): one whole HTML page (\`<!doctype html>\`) shown with the \`widget\` tool, like a Conductor artifact (or Claude Design): in the chat and in the preview beside it; not as screenshots, not several widgets. ${n} opens it full screen, so design it for a wide window (1200 to 1500 px) that still works narrow. Make it look finished, like the real product: read its code first and use its real colors, font (Google Fonts load), logo, navigation labels, components and wording. The page: a title and one line of sample data, then 3 to 5 numbered tabs (1, 2, 3 … and a short name; the tab bar scrolls sideways when narrow), each a really different idea (place, form or concept, not colour tweaks). Each tab: the option at its real size inside a frame of the product (a browser bar with the page's address, the product's own sidebar, grey placeholder bars for content that does not matter, the option in focus), where it helps its states below it (e.g. normal, warning, used up), and beside it a column: a heading, one or two sentences, Strengths, Weaknesses and Effort (with the code it touches). Sample data only, never ${n}'s real customer data. Write in ${n}'s language. Say which one you recommend and why, on the page and in one sentence of chat. Use \`aspect\` 4:3 when it is taller than wide. Above it in the chat: one or two sentences; below it: \`ask_user\` with the question and one option per tab ("1 · Corner card", …), nothing that repeats the page. ${n} can comment on elements in full screen and send the comments; then show the changed page with \`widget\` and the same title (it becomes the next version).`,
+      `Show an artifact in the chat, right where you write about it, like Conductor's artifacts (it also opens in the local browser next to the chat by itself, also when ${n} comes to the task later; on a phone the app offers it with "Opened in the local browser"; it stays in the task's page list in the local browser; no open_local_browser needed): a small visual (a diagram, a chart, a calculator with a slider) or a whole page (design options to choose from, a mockup, a report, slides). Use it when a picture, a page or a control explains faster than text. It shows as a card at the chat's width with its title, Open in the local browser, Download and Full screen; in full screen ${n} can click any element and comment on it, and the comments go into ${n}'s reply box. Two kinds: a fragment (no <html> tag) grows to its height, up to 640 px, and gets the app's font and button look; a whole page (starts with <!doctype html>) keeps its own styles and shows in a fixed shape that scrolls inside: \`aspect\` 16:9 by default, 4:3 for a taller page, 2:1 for a short strip, 1:1 for a tall diagram. Everything inline: <style> and <script> only, no network (no external scripts, images or fetch: they are blocked; only Google Fonts load, so a design can use its product's real font), SVG and data: images are fine. It runs in a sandbox and never sees Taskdesk or ${n}'s data. The app's colors are CSS variables --ink, --muted, --line, --surface, --soft, --accent, --add, --del (it follows light and dark mode); a mockup of another product uses that product's own look instead. A button that should ask you something calls taskdesk.prompt("the text"): that only puts the text into ${n}'s reply box, ${n} sends it. Max 200 KB. To change it, call widget again with the same title and the whole new version: it becomes the next version (v1, v2, … Latest), and the full screen lets ${n} switch between them. ${n} can also Publish a page there, a public link anyone can open (only ${n}'s click does that; you cannot), so never put private data into a page meant to be shared. Design options (${n} asks for designs, variants or versions to pick from): one whole HTML page (\`<!doctype html>\`) shown with the \`widget\` tool, like a Conductor artifact (or Claude Design): in the chat and in the local browser beside it; not as screenshots, not several widgets. ${n} opens it full screen, so design it for a wide window (1200 to 1500 px) that still works narrow. Make it look finished, like the real product: read its code first and use its real colors, font (Google Fonts load), logo, navigation labels, components and wording. The page: a title and one line of sample data, then 3 to 5 numbered tabs (1, 2, 3 … and a short name; the tab bar scrolls sideways when narrow), each a really different idea (place, form or concept, not colour tweaks). Each tab: the option at its real size inside a frame of the product (a browser bar with the page's address, the product's own sidebar, grey placeholder bars for content that does not matter, the option in focus), where it helps its states below it (e.g. normal, warning, used up), and beside it a column: a heading, one or two sentences, Strengths, Weaknesses and Effort (with the code it touches). Sample data only, never ${n}'s real customer data. Write in ${n}'s language. Say which one you recommend and why, on the page and in one sentence of chat. Use \`aspect\` 4:3 when it is taller than wide. Above it in the chat: one or two sentences; below it: \`ask_user\` with the question and one option per tab ("1 · Corner card", …), nothing that repeats the page. ${n} can comment on elements in full screen and send the comments; then show the changed page with \`widget\` and the same title (it becomes the next version).`,
       {
         title: z.string().describe('Short label above it, e.g. "Calls per month" or "How a turn flows"'),
         html: z.string().describe('The HTML fragment (inline style and script)'),
@@ -1018,13 +1033,14 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
         if (Buffer.byteLength(html) > 200 * 1024) return text('The widget is bigger than 200 KB: make it smaller.', true);
         const title = clip((args.title ?? '').trim(), 120) || 'Visual';
         const ev = addEvent(taskId, { kind: 'activity', act: 'widget', text: `Made a visual: ${title}`, title, html, ...(args.folded ? { folded: true } : {}), ...(args.aspect ? { aspect: args.aspect } : {}) });
-        // Its own address, kept in the Preview list (widgetpreview.ts), so it opens in the side panel like a file.
+        // Its own address, kept in the local browser's page list (widgetpage.ts), so it opens in the side panel like a file.
         const t = getTask(taskId);
-        const url = widgetPreview(taskId, ev.id);
+        const url = widgetLocalBrowser(taskId, ev.id);
         if (!t || !url) return text('Shown in the chat.');
-        // Also opens beside the chat on a wide screen (a phone or a narrow window keeps it in the chat only, App.tsx).
-        broadcast({ type: 'ui', action: 'open_artifact', url, label: title, widget: true, taskId, from: taskId, ...(isMultiplayer() && t.owner ? { person: t.owner } : {}) });
-        return text('Shown in the chat and in the preview next to the chat (on a phone only in the chat), and kept in the Preview list.');
+        // It opens beside the chat from the local browser's page list (web/localbrowser.ts `pageToOpen`, the phones' unseen page); the
+        // message is for older apps.
+        broadcast({ type: 'ui', action: 'open_local_browser', url, label: title, widget: true, taskId, from: taskId, ...(isMultiplayer() && t.owner ? { person: t.owner } : {}) });
+        return text('Shown in the chat and in the local browser next to the chat (on a phone the app offers it as "Opened in the local browser"), and kept in the page list of the local browser.');
       },
     ),
     // A task is named once (like Claude Code's sessions): the agent may name it only while the title is still the
@@ -1051,14 +1067,19 @@ export function sourcePath(file: string, cwd?: string): string {
   return path.isAbsolute(p) || !cwd ? p : path.resolve(cwd, p);
 }
 
-export function pageRow(taskId: string, url: string, label: string, where: 'preview' | 'browser') {
+export function pageRow(taskId: string, url: string, label: string, where: 'local-browser' | 'browser') {
   let host = url;
   try {
     host = new URL(url).host || url;
   } catch {}
   const last = getEvents(taskId).at(-1);
-  if (last?.kind === 'activity' && last.act === 'page' && last.url === url) return;
-  addEvent(taskId, { kind: 'activity', act: 'page', text: `Opened ${host} in the ${where === 'browser' ? 'browser' : 'preview'}`, url, label: clip(label, 120), where });
+  // The same page again right after it (a new version): the card keeps its place and takes the newest name.
+  if (last?.kind === 'activity' && last.act === 'page' && last.url === url) {
+    const name = clip(label, 120);
+    if (name && last.id && (last as { label?: string }).label !== name) patchEvent(taskId, last.id, { label: name });
+    return;
+  }
+  addEvent(taskId, { kind: 'activity', act: 'page', text: `Opened ${host} in the ${where === 'browser' ? 'browser' : 'local browser'}`, url, label: clip(label, 120), where });
 }
 
 /** "2026-12-03" or "2026-12-03 18:30" on the clock of `tz` (the person's zone; the server's without one) as ms; a bare
@@ -1830,9 +1851,9 @@ function freshMark(taskId: string): { freshSession?: string } {
   return s ? { freshSession: s } : {};
 }
 
-/** The preview address of a file or folder of a task (preview.ts). A task on another computer: its single file is
+/** The local browser address of a file or folder of a task (localbrowser.ts). A task on another computer: its single file is
  *  copied here first (like card media); a folder there cannot be shown. */
-export async function filePreviewUrl(taskId: string, file: string): Promise<string> {
+export async function fileLocalBrowserUrl(taskId: string, file: string): Promise<string> {
   const t = getTask(taskId);
   if (!t) throw new Error('No such task.');
   const place = getPlace(t.sessionPlace ?? t.place, t.owner ?? null);
@@ -1845,5 +1866,5 @@ export async function filePreviewUrl(taskId: string, file: string): Promise<stri
   }
   const owner = t.owner ? getPerson(t.owner) : undefined;
   const homes = [os.homedir(), ...(owner ? [personHome(owner)] : [])];
-  return previewUrlFor({ id: t.id, owner: t.owner, cwd: t.cwd, home: owner ? personHome(owner) : os.homedir() }, local, homes);
+  return localBrowserUrlFor({ id: t.id, owner: t.owner, cwd: t.cwd, home: owner ? personHome(owner) : os.homedir() }, local, homes);
 }

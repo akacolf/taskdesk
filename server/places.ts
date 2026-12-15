@@ -52,7 +52,7 @@ export type PlaceStatus = {
 };
 
 /** The machine the service runs on (id 'mac' also in server mode, so stored tasks keep working). Its name is read each
- *  time: "This computer", or on a server "Server by <name>" (servername.ts; GET /api/places gives it in the person's language). */
+ *  time: "This computer", or on a server "<name>'s server" (servername.ts; GET /api/places gives it in the person's language). */
 export const MAC: Place = {
   id: 'mac',
   get name() {

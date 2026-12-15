@@ -43,8 +43,13 @@ final class Store: ObservableObject {
     /// Where agents can run (from the Mac); loaded when needed.
     @Published var places: [PlaceItem] = []
     @Published var loaded = false
-    /// A list from the server came in since the pairing (until then the list shows shadow rows).
+    /// The list is ready to show: a list came in since the pairing and the app knows who it acts as (`me`). Until
+    /// then the list shows shadow rows: without `me` the Mine filter cannot work, and the list showed everyone's tasks
+    /// for a moment before it switched to mine.
     @Published var fetched = false
+    /// A list (from the server or the saved one) came in since the pairing; `fetched` waits for `me` too.
+    private var listIn = false
+    private func markFetched() { if listIn && me != nil && !fetched { fetched = true } }
     /// True from opening the app until the list from the Mac is in: the list on screen may be old.
     @Published var updating = false
     /// When the last list came in from the server (nil before the first): while no new one comes in, the list
@@ -110,7 +115,10 @@ final class Store: ObservableObject {
         guard let saved, pairing?.label == key, !fetched, listEtag == nil else { return }
         server = saved.tasks
         if listAt == nil { listAt = saved.at }
-        fetched = true
+        // Who the app acted as when it saved the list: the list opens on Mine at once, not on everyone's tasks.
+        if me == nil, let m = saved.me { me = m; Host.isServer = m.multiplayer }
+        listIn = true
+        markFetched()
         publish()
     }
 
@@ -335,6 +343,7 @@ final class Store: ObservableObject {
         AgentText.resetAll()  // the agent texts streamed from the server before
         loaded = false
         fetched = false
+        listIn = false
     }
 
     /// Pairs with any Taskdesk code: a phone code at once (`pair`), a computer's join code (`needsToken`) after the
@@ -432,13 +441,14 @@ final class Store: ObservableObject {
             // Another server became current while this one answered: its answer is not for the screen.
             guard pairing == api.pairing else { return }
             me = m
+            if let p = pairing, !p.isDemo, !server.isEmpty { ListCache.save(server, for: p.label, me: m) }
             if let l = m.language, let lang = Lang(rawValue: l) { L10n.shared.set(lang) }
             Host.isServer = m.multiplayer
             if m.multiplayer, let list = try? await api.people() { people = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
             if m.multiplayer { await loadLogins() }
             if let p = try? await api.personalSettings(), pairing == api.pairing, p != personal { personal = p }
             if let b = try? await api.serverBrowser() { serverBrowser = b.enabled && !b.profiles.isEmpty }
-            withAnimation(.snappy) { publish() }
+            withAnimation(.snappy) { markFetched(); publish() }
         } catch {
             // offline: try again on the next open
         }
@@ -592,8 +602,9 @@ final class Store: ObservableObject {
             listEtag = got.etag
             if let list = got.tasks {
                 server = Store.mergeLoaded(server, list)
-                if let p = pairing, !p.isDemo { ListCache.save(list, for: p.label); touchedAt = Date() }
-                withAnimation(.snappy) { if !fetched { fetched = true }; publish() }
+                if let p = pairing, !p.isDemo { ListCache.save(list, for: p.label, me: me); touchedAt = Date() }
+                listIn = true
+                withAnimation(.snappy) { markFetched(); publish() }
                 ChatCache.prefetch(list, api: api)
                 changed = true
             } else if localExpired() {
@@ -856,6 +867,8 @@ final class Store: ObservableObject {
 
     /// The Mine / Everyone filter. Mine keeps my tasks; a teammate's Bot shows there only in Needs you, when it asks me.
     func shown(_ t: TaskItem) -> Bool {
+        // Not yet known who I am (and whether the server is shared): nothing, rather than everyone's tasks for a moment.
+        guard me != nil else { return false }
         guard multiplayer, who != .all else { return true }
         let person = me?.person
         let inTeam = t.owner == nil || t.owner == person || (person.map { t.bot?.team?.contains($0) } ?? false) == true
@@ -1006,7 +1019,8 @@ final class Store: ObservableObject {
 /// The task list as last loaded, on disk (Caches, not backed up): the app opens on it, also after iOS ended it. With
 /// the time it was last current (`touch`: a 304 means the list is still right). One list, for the paired Taskdesk.
 enum ListCache {
-    struct Saved: Codable { var key: String; var at: Date; var tasks: [TaskItem] }
+    /// `me`: who the app acted as (nil in a file from before it), so the next start filters Mine before /api/me answers.
+    struct Saved: Codable { var key: String; var at: Date; var tasks: [TaskItem]; var me: Me? }
     private static let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("task-list.json")
     private static let atKey = "listCacheAt"
     /// Saves and the clear in order: a save queued before `clear()` never writes the list of the server before after it.
@@ -1019,8 +1033,8 @@ enum ListCache {
         return s
     }
 
-    static func save(_ tasks: [TaskItem], for key: String) {
-        let s = Saved(key: key, at: Date(), tasks: tasks), url = file
+    static func save(_ tasks: [TaskItem], for key: String, me: Me? = nil) {
+        let s = Saved(key: key, at: Date(), tasks: tasks, me: me), url = file
         disk.async {
             guard let data = try? JSONEncoder().encode(s) else { return }
             try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

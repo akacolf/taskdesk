@@ -1,11 +1,13 @@
 // To-dos (docs/todos.md): the one list of things to do, an issue tracker like Linear shared with the team. One page
-// (#/todos, G T, the sidebar's To-dos row) with a filter, Mine (the default: what I do myself, my done cards' to-dos
-// included) · All · Agents (F), and two views: Board (the default) with up to four lanes, Todo · I do it · Agent does it
-// · Done, and List, by status or by who. A card dropped on Agents starts an agent's task on it; the Agents lane
-// shows each task live (working with its Now line, needs you). The quick add on top takes one line; a small model then
-// names, files and labels it in the background (server/issuetidy.ts). A click opens the details pane on the right:
-// everything edits in place, no dialogs. Keys on this page: C new issue, J/K move, ↵ open, S status, P priority,
-// A start with an agent, M give it to me, F Mine/All/Agents, X done, ⌫ delete (Z undo), V board/list, / search, Esc close.
+// (#/todos, G T, the sidebar's To-dos row) in two styles (the person's `todoStyle`, Settings › Behavior › To-dos):
+// Simple (the default) is a plain checklist by due date: a circle to tick (the to-do is struck through, then goes to
+// Done at the bottom), groups only once there are groups, Mine · Everyone (F) only with several people, who does it
+// only when a to-do on screen is someone else's. Advanced is the Linear-like page: List (default) or Board with the
+// lanes Todo · I do it · Done, status, priority, labels and Display (D). To-dos are things people do: the issues agents
+// do (each task's own) never show here (`forPeople`). The quick add on top takes one line; a small model then names and
+// files it in the background (server/issuetidy.ts). A click opens the details pane on the right: everything edits in
+// place, no dialogs. Keys on this page: C new to-do, J/K move, ↵ open, X done, M give it to me, F Mine/Everyone,
+// ⌫ delete (Z undo), / search, Esc close; Advanced also S status, P priority, V board/list, D Display.
 // The open to-dos of done cards are issues assigned to me (server/issues.ts `syncCardTodos`): ticking one ticks its card.
 import { ariaKeys } from "./keys.ts";
 import { DatePick, TimePick } from "./DatePick.tsx";
@@ -24,12 +26,13 @@ import { RadioGroup, RadioGroupItem } from "./components/ui/radio-group.tsx";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, menuItem } from "./components/ui/dropdown-menu.tsx";
 import { needsYou } from "./view.ts";
-import { LANES, STATUS_NAMES, PRIORITY_NAMES, WHO, NO_LABEL, ORDER_FIELDS, PROPS, DEFAULT_GROUP, FIXED_KEYS, addFieldsFor, byDone, cleanGroupBy, cleanHidden, cleanOrderDir, cleanOrderField, cleanWho, displayChanged, doneLast, dropFields, existingGroup, groupingsFor, groupIssues, hasDirection, nextGroupBy, orderSorter, recentEnough, uniqueOrder, DONE_WINDOWS, DEFAULT_DONE_WINDOW, doneWindowMs, doneWindowOf, type DoneWindow, type GroupBy, type Layout, type OrderDir, type OrderField, type Prop, dropInto, issueBack, issueChangeText, laneOf, lanesFor, matches, nextWho, quickAddHow, shownFor, type AddTarget, type LaneId, type Who } from "./issues.ts";
+import { LANES, STATUS_NAMES, whoShown, todoStyleOf, dueSections, othersShown, type TodoStyle, PRIORITY_NAMES, WHO, NO_LABEL, ORDER_FIELDS, PROPS, DEFAULT_GROUP, FIXED_KEYS, addFieldsFor, byDone, cleanGroupBy, cleanHidden, cleanOrderDir, cleanOrderField, cleanWho, displayChanged, doneLast, dropFields, existingGroup, groupingsFor, groupIssues, hasDirection, nextGroupBy, orderSorter, recentEnough, uniqueOrder, DONE_WINDOWS, DEFAULT_DONE_WINDOW, doneWindowMs, doneWindowOf, type DoneWindow, type GroupBy, type Layout, type OrderDir, type OrderField, type Prop, dropInto, issueBack, issueChangeText, laneOf, lanesFor, matches, nextWho, quickAddHow, shownFor, visibleGroupIds, type AddTarget, type LaneId, type Who } from "./issues.ts";
 import { GROUP_COLORS, REMIND_STEPS, dueLabel, hasTime, remindLabel } from "./todos.ts";
 import { NEW_TODO, TODOS_EVENT } from "./Todos.tsx";
 import { record, undoable } from "./undo.ts";
 import { serverText, t, useT } from "./i18n.ts";
 import { isTyping, inField, inOverlay } from "./typing.ts";
+import "./css/todos-simple.css";
 
 /** After an undo: every list of to-dos loads again (this page, the sidebar). */
 const reloadTodos = () => void window.dispatchEvent(new Event(TODOS_EVENT));
@@ -240,7 +243,8 @@ type Props = {
 export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = false, onBeside }: Props) {
   const tr = useT();
   const [data, setData] = useState<IssueList | null>(null);
-  const [savedView, setView] = useState<"board" | "list">(() => (store.get("issues:view") === "list" ? "list" : "board"));
+  // Advanced's layout (this device): the list by default, the board when picked (V, Display).
+  const [savedView, setView] = useState<"board" | "list">(() => (store.get("issues:view") === "board" ? "board" : "list"));
   const view = side ? "list" : savedView;
   // Beside a task the page's keys work only while the person works in it (the last click was inside).
   const rootRef = useRef<HTMLElement>(null);
@@ -266,9 +270,16 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   // How long done ones stay (Display › Done): the person's own setting on the service (`doneWindow`, #1465), so it
   // follows them to every device and their agents can change it; read again when the service says settings changed.
   const [doneWindow, setDoneWindowState] = useState<DoneWindow>(DEFAULT_DONE_WINDOW);
+  // Simple checklist or the advanced page: the person's own setting (`todoStyle`), read the same way.
+  const [style, setStyleState] = useState<TodoStyle>("simple");
+  const simple = style === "simple";
   useEffect(() => {
     let live = true;
-    const read = () => void api.settings().then((s) => live && setDoneWindowState(doneWindowOf(s.doneWindow))).catch(() => {});
+    const read = () =>
+      void api
+        .settings()
+        .then((s) => live && (setDoneWindowState(doneWindowOf(s.doneWindow)), setStyleState(todoStyleOf(s.todoStyle))))
+        .catch(() => {});
     read();
     window.addEventListener(SETTINGS_EVENT, read);
     return () => {
@@ -281,6 +292,15 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     setDoneWindowState(w);
     setAllDone(false);
     api.saveSettings({ doneWindow: w }).catch((e: Error) => (setDoneWindowState(was), flash(e.message)));
+  };
+  const setStyle = (v: TodoStyle) => {
+    const was = style;
+    setStyleState(v);
+    setOrderOpen(false);
+    api.saveSettings({ todoStyle: v }).then(
+      () => flash(v === "simple" ? tr("To-dos: simple checklist") : tr("To-dos: advanced, with board, status and priority")),
+      (e: Error) => (setStyleState(was), flash(e.message)),
+    );
   };
   const doneWin = DONE_WINDOWS.find((w) => w.id === doneWindow)!;
   const [hidden, setHidden] = useState<Prop[]>(() => cleanHidden(store.get("issues:hide")));
@@ -355,12 +375,11 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
 
   const me = data?.me ?? "me";
   const people = data?.people ?? [];
+  // Mine · Everyone only with several people on this server; alone everything is mine.
+  const team = whoShown(people);
   const groups = data?.groups ?? [];
-  const taskOf = useCallback((id?: string) => (id ? tasks.find((t) => t.id === id) : undefined), [tasks]);
-  // A group that is gone (removed, or made private by someone else): back to all.
-  useEffect(() => {
-    if (data && group !== "all" && group !== "none" && !groups.some((g) => g.id === group)) setGroup("all");
-  }, [data, group, groups]);
+  const byTaskId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  const taskOf = useCallback((id?: string) => (id ? byTaskId.get(id) : undefined), [byTaskId]);
 
   /** Change an issue at once on screen, then on the server; on an error load the truth again. */
   const edit = useCallback(
@@ -379,35 +398,19 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     [flash, load, tr],
   );
 
-  const startAgent = useCallback(
-    (i: Issue, note?: string) => {
-      if (i.agentTask && taskOf(i.agentTask) && taskOf(i.agentTask)!.status !== "archived") {
-        onOpenTask(taskOf(i.agentTask)!);
-        return;
+  /** Ticks a to-do (X, its circle): done, or open again. In the simple list a ticked one stays in its place, struck
+   *  through, for 3 s (Z takes it back), then goes to Done at the bottom. */
+  const [justDone, setJustDone] = useState<string[]>([]);
+  const check = useCallback(
+    (i: Issue) => {
+      const closed = i.status === "done" || i.status === "canceled";
+      if (!closed) {
+        setJustDone((j) => [...j, i.id]);
+        setTimeout(() => setJustDone((j) => j.filter((x) => x !== i.id)), 3000);
       }
-      setData((d) => (d ? { ...d, issues: d.issues.map((x) => (x.id === i.id ? { ...x, assignee: "agent", status: "progress" } : x)) } : d));
-      undoable(
-        tr("Started an agent on “{text}”", { text: i.text.slice(0, 40) }),
-        () => api.todoTask({ id: i.id }, note),
-        async (t) => {
-          // The agent stops, its task goes, and the to-do is back where it was.
-          await api.action(t.id, "stop").catch(() => {});
-          await api.action(t.id, "delete");
-          await api.editIssue(i.id, { assignee: i.assignee, status: i.status, taskId: i.taskId ?? null });
-          reloadTodos();
-        },
-      ).then(
-        () => {
-          flash(tr("An agent started on \"{text}\"", { text: i.text.slice(0, 40) }), { undo: true });
-          load();
-        },
-        (e: Error) => {
-          flash(e.message);
-          load();
-        },
-      );
+      void edit(i, { status: closed ? "todo" : "done" });
     },
-    [flash, load, onOpenTask, taskOf, tr],
+    [edit],
   );
 
   const remove = useCallback(
@@ -425,16 +428,48 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     [flash, load, open, tr],
   );
 
-  // What shows: the group filter, Mine · All · Agents, the search.
-  const shown = useMemo(() => {
-    const all = data?.issues ?? [];
-    return all.filter((i) => {
-      if (group === "none" ? !!i.group : group !== "all" && i.group !== group) return false;
-      if (!shownFor(i, who, me)) return false;
-      return matches(i, q);
-    });
-  }, [data, group, who, me, q]);
-  const shownLanes = useMemo(() => LANES.filter((l) => lanesFor(who).includes(l.id)), [who]);
+  // Let an agent do it (▷ on a row, A, the details pane): a new task does the to-do and ticks it when done; its chat opens
+  // at once. The to-do stays on the list with the agent's state.
+  const [handing, setHanding] = useState<string | null>(null);
+  const handOff = useCallback(
+    (i: Issue) => {
+      if (handing) return;
+      setHanding(i.id);
+      undoable(
+        tr("Handed “{text}” to an agent", { text: i.text.slice(0, 40) }),
+        () => api.todoTask({ id: i.id }),
+        async (t) => {
+          await api.action(t.id, "stop").catch(() => {});
+          await api.action(t.id, "delete");
+          reloadTodos();
+        },
+      )
+        .then((t) => {
+          load();
+          onOpenTask(t);
+        })
+        .catch((e: Error) => flash(e.message))
+        .finally(() => setHanding(null));
+    },
+    [handing, flash, load, onOpenTask, tr],
+  );
+  /** The agent's task of a to-do while it still runs (not archived). */
+  const liveAgent = (i: Issue) => {
+    const t = i.agentTask ? taskOf(i.agentTask) : undefined;
+    return t && t.status !== "archived" ? t : undefined;
+  };
+
+  // Build Mine's tabs before applying the group filter so sibling groups stay reachable.
+  const scoped = useMemo(() => (data?.issues ?? []).filter((i) => shownFor(i, who, me, team, simple) && matches(i, q)), [data, who, me, team, simple, q]);
+  const showOlder = !simple && view === "board" && allDone;
+  const mineGroups = useMemo(() => team && who === "mine" ? visibleGroupIds(scoped, Date.now(), showOlder ? Infinity : doneWindowMs(doneWindow)) : null, [team, who, scoped, showOlder, doneWindow]);
+  const tabs = useMemo(() => mineGroups ? groups.filter((g) => mineGroups.has(g.id)) : groups, [groups, mineGroups]);
+  const noGroup = mineGroups ? mineGroups.has("none") : data?.issues.some((i) => !i.group);
+  useEffect(() => {
+    if (data && group !== "all" && !(group === "none" ? noGroup : tabs.some((g) => g.id === group))) setGroup("all");
+  }, [data, group, tabs, noGroup]);
+  const shown = useMemo(() => group === "all" ? scoped : scoped.filter((i) => (i.group || "none") === group), [scoped, group]);
+  const shownLanes = useMemo(() => LANES.filter((l) => lanesFor(team ? who : "all").includes(l.id)), [who, team]);
   // The board's lanes, in order.
   const lanes = useMemo(() => {
     const by: Record<LaneId, Issue[]> = { backlog: [], people: [], agents: [], done: [] };
@@ -500,18 +535,30 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   });
   useEffect(() => store.set("issues:secFolded", JSON.stringify(folded)), [folded]);
 
+  // Simple: the open to-dos by due date (a just ticked one keeps its place), and the done ones of the window, last done
+  // first, in their own section at the bottom (folded until opened, this device).
+  const closedOf = (i: Issue) => i.status === "done" || i.status === "canceled";
+  const simpleSecs = useMemo(() => {
+    const keep = new Set(justDone);
+    return dueSections(shown.filter((i) => !closedOf(i) || keep.has(i.id)).map((i) => (keep.has(i.id) ? { ...i, status: "todo" as const } : i)));
+  }, [shown, justDone]);
+  const simpleDone = useMemo(() => shown.filter((i) => closedOf(i) && !justDone.includes(i.id) && recentDone(i)).sort(byDone), [shown, justDone, doneWindow]);
+  const doneKey = "simple:done";
+  const doneShut = folded[doneKey] !== false;
+
   // The order J/K walks: what is on screen, top to bottom, column by column.
   const colKey = (id: string) => `${boardBy}:${id}`;
   const order = useMemo(() => {
+    if (simple) return uniqueOrder([...simpleSecs.flatMap((x) => x.items), ...(doneShut ? [] : simpleDone)].map((i) => i.id));
     if (view === "board" && lanesBoard) return shownLanes.flatMap((l) => (l.id === "done" ? doneShown : lanes[l.id])).map((i) => i.id);
     if (view === "board") return uniqueOrder(cols.flatMap((c) => (shutLanes.includes(`${boardBy}:${c.id}`) ? [] : c.items)).map((i) => i.id));
     return uniqueOrder(sections.flatMap((s) => (folded[`${listBy}:${s.id}`] ? [] : s.items)).map((i) => i.id));
-  }, [view, lanesBoard, lanes, doneShown, cols, shutLanes, boardBy, sections, folded, shownLanes, listBy]);
+  }, [simple, simpleSecs, simpleDone, doneShut, view, lanesBoard, lanes, doneShown, cols, shutLanes, boardBy, sections, folded, shownLanes, listBy]);
   const byId = useCallback((id: string | null) => (id ? data?.issues.find((x) => x.id === id) : undefined), [data]);
   const current = byId(open);
 
-  const add = (raw: string, asked: "backlog" | "me" | "agent") => {
-    const how = quickAddHow(who, asked);
+  const add = (raw: string, asked: "backlog" | "me") => {
+    const how = quickAddHow(team ? who : "all", asked, simple);
     const title = raw.trim();
     if (!title) return;
     const g = group !== "all" && group !== "none" ? group : undefined;
@@ -520,8 +567,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       (i) => {
         setData((d) => (d ? { ...d, issues: [...d.issues.filter((x) => x.id !== i.id), i] } : d));
         setSel(i.id);
-        if (how === "agent") startAgent(i);
-        else flash(how === "me" ? tr("Added to your to-dos. We sort and tag it for you.") : tr("Added to the inbox. We sort and tag it for you."), { undo: true });
+        flash(simple ? tr("Added “{text}”", { text: title.slice(0, 40) }) : how === "me" ? tr("Added to your to-dos. We sort and tag it for you.") : tr("Added to the inbox. We sort and tag it for you."), { undo: true });
       },
       (e: Error) => flash(e.message),
     );
@@ -538,8 +584,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       (i) => {
         setData((d) => (d ? { ...d, issues: [...d.issues.filter((x) => x.id !== i.id), i] } : d));
         setSel(i.id);
-        if (init.startAgent) startAgent(i);
-        else flash(tr("Added to {list}. We sort and tag it for you.", { list: label }), { undo: true });
+        flash(tr("Added to {list}. We sort and tag it for you.", { list: label }), { undo: true });
       },
       (e: Error) => flash(e.message),
     );
@@ -551,8 +596,8 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   };
 
   // Page keys: before the app's own (capture), only when not typing and no dialog is open.
-  const keyState = useRef({ order, sel, open, view, data, orderBy, layout });
-  keyState.current = { order, sel, open, view, data, orderBy, layout };
+  const keyState = useRef({ order, sel, open, view, data, orderBy, layout, simple, team, handOff, liveAgent });
+  keyState.current = { order, sel, open, view, data, orderBy, layout, simple, team, handOff, liveAgent };
   useEffect(() => {
     const typing = () => isTyping();
     const on = (e: KeyboardEvent) => {
@@ -561,7 +606,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       // to the defaults; V, F and D as on the page, also with the focus inside it (Esc: Radix closes it). Not while one
       // of its dropdowns is open or the focus is in a field.
       const inDisplay = e.target instanceof Element && !!e.target.closest(".is-display");
-      if (orderOpen && !e.metaKey && !e.ctrlKey && !e.altKey && !inField(e.target) && (inDisplay || !inOverlay(e)) && !document.querySelector("[data-slot=select-content]")) {
+      if (orderOpen && !keyState.current.simple && !e.metaKey && !e.ctrlKey && !e.altKey && !inField(e.target) && (inDisplay || !inOverlay(e)) && !document.querySelector("[data-slot=select-content]")) {
         const take = () => (e.preventDefault(), e.stopImmediatePropagation());
         const k = e.key;
         const step = <T,>(list: { id: T }[], cur: T) => list[(list.findIndex((x) => x.id === cur) + 1) % list.length].id;
@@ -571,7 +616,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
         if (k === "0") return take(), resetDisplay();
         if (k === "d") return take(), setOrderOpen(false);
         if (k === "v" && !side) return take(), setView((v) => (v === "board" ? "list" : "board"));
-        if (k === "f") return take(), setWho(nextWho);
+        if (k === "f" && keyState.current.team) return take(), setWho(nextWho);
       }
       if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".scrim")) return;
       if (inOverlay(e)) return; // an open dropdown or calendar has its own keys
@@ -615,21 +660,26 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       if (k === "k" || k === "ArrowUp") return move(-1);
       if (k === "c") return take(), addRef.current?.focus();
       if (k === "/") return take(), searchRef.current?.focus();
-      if (k === "v") return take(), setView((v) => (v === "board" ? "list" : "board"));
-      if (k === "f") return take(), setWho(nextWho);
-      if (k === "d") return take(), setOrderOpen((o) => !o);
+      if (k === "f" && s.team) return take(), setWho(nextWho);
+      if (k === "v" && !s.simple) return take(), setView((v) => (v === "board" ? "list" : "board"));
+      if (k === "d" && !s.simple) return take(), setOrderOpen((o) => !o);
       if (!i) return;
       if (k === "Enter") return take(), setOpen(i.id);
+      if (k === "x") return take(), check(i);
+      if (k === "a" && i.status !== "done" && i.status !== "canceled") {
+        take();
+        const t = keyState.current.liveAgent(i);
+        return t ? onOpenTask(t) : keyState.current.handOff(i);
+      }
+      if (s.simple && (k === "s" || k === "p")) return;
       if (k === "s") return take(), void edit(i, { status: STATUS_ORDER[(STATUS_ORDER.indexOf(i.status) + 1) % 5] });
       if (k === "p") return take(), void edit(i, { priority: (i.priority + 1) % 5 });
-      if (k === "x") return take(), void edit(i, { status: i.status === "done" ? "todo" : "done" });
       if (k === "m") return take(), void edit(i, { assignee: me, ...(i.status === "backlog" ? { status: "todo" as const } : {}) });
-      if (k === "a") return take(), startAgent(i);
       if (k === "Backspace" || k === "Delete") return take(), remove(i);
     };
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
-  }, [edit, startAgent, remove, me, side, orderOpen, groupsOpen, addingAt]);
+  }, [edit, check, remove, me, side, orderOpen, groupsOpen, addingAt]);
 
   // Drag and drop on the board.
   const [drag, setDrag] = useState<string | null>(null);
@@ -653,10 +703,6 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       // Your own order only shows under Order: Manual (Linear's rule); elsewhere the drop would seem to do nothing.
       if (orderBy !== "manual") return flash(tr("To drag into your own order, pick Display › Ordering › Manual · D"));
       void edit(i, { order: ord });
-      return;
-    }
-    if (lane === "agents") {
-      void edit(i, { order: ord }).then(() => startAgent(i));
       return;
     }
     void edit(i, { ...dropInto(lane, i, me), order: ord });
@@ -979,20 +1025,6 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
             </span>
           )}
         </span>
-        {!i.assignee && i.status !== "done" && i.status !== "canceled" && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="is-go"
-            tip={tr("Start with an agent · A")}
-            onClick={(e) => {
-              e.stopPropagation();
-              startAgent(i);
-            }}
-          >
-            <I.play /> {tr("Agent")}
-          </Button>
-        )}
         {shows("assignee") && <Avatar who={i.assignee} people={people} task={t} />}
       </div>
     );
@@ -1041,7 +1073,128 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   const list = (
     <div className="is-list">
       {sections.map(section)}
-      {!shown.length && data && <Empty page boxed>{q ? tr("Nothing matches “{q}”.", { q }) : who === "agents" ? tr("No agent works on a to-do.") : tr("Nothing here yet. Add a to-do above.")}</Empty>}
+      {!shown.length && data && <Empty page boxed>{q ? tr("Nothing matches “{q}”.", { q }) : tr("Nothing here yet. Add a to-do above.")}</Empty>}
+    </div>
+  );
+
+  // Simple's rows, a table: a circle to tick, the title (struck through when done), the group column (while all groups
+  // show), the due date column, and who does it only when a to-do on screen is someone else's.
+  const others = othersShown(shown, me);
+  const simpleRow = (x: Issue) => {
+    const i = byId(x.id) ?? x;
+    const closed = closedOf(i);
+    const g = groupOf(i.group);
+    const agent = liveAgent(i);
+    return (
+      <div
+        key={i.id}
+        data-issue={i.id}
+        className={`is-row is-simple-row ${closed ? "done" : ""} ${sel === i.id ? "sel" : ""} ${open === i.id ? "open" : ""}`}
+        onClick={() => {
+          setSel(i.id);
+          setOpen(i.id);
+        }}
+      >
+        {/* design-lint: allow a round tick box, no shared part draws one */}
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={closed}
+          className="is-check"
+          aria-label={closed ? tr("Mark as not done") : tr("Mark as done")}
+          data-tip={closed ? tr("Mark as not done · X") : tr("Mark as done · X")}
+          onClick={(e) => {
+            e.stopPropagation();
+            check(i);
+          }}
+        >
+          <I.check />
+        </button>
+        <span className="is-row-title">{i.text}</span>
+        {agent && !closed && <AgentState task={agent} />}
+        {group === "all" && (
+          <span className="is-col-group">
+            {g && (
+              <span className="is-gchip">
+                <span className="is-gdot" style={{ background: g.color }} />
+                <span className="is-gname">{g.name}</span>
+              </span>
+            )}
+          </span>
+        )}
+        <span className="is-col-due">
+          <Due due={i.due} done={closed} />
+        </span>
+        <span className="is-col-act">
+          {!closed &&
+            (agent ? (
+              <IconButton
+                size="sm"
+                label={tr("Open the agent's chat")}
+                tip={tr("Open the agent's chat · A")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenTask(agent);
+                }}
+              >
+                <I.forward />
+              </IconButton>
+            ) : (
+              <IconButton
+                size="sm"
+                disabled={handing === i.id}
+                label={tr("Let an agent do it")}
+                tip={tr("Let an agent do it: a new task does this to-do and ticks it · A")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handOff(i);
+                }}
+              >
+                <I.play />
+              </IconButton>
+            ))}
+        </span>
+        {others && <Avatar who={i.assignee} people={people} />}
+      </div>
+    );
+  };
+  // One table: the column names once on top, every row's group and due date under them.
+  const simpleList = (
+    <div className="is-list is-simple">
+      {simpleSecs.length > 0 && (
+        <div className="is-simple-cols" aria-hidden="true">
+          <span className="is-check-gap" />
+          <span className="is-row-title">{tr("To-do")}</span>
+          {group === "all" && <span className="is-col-group">{tr("Group")}</span>}
+          <span className="is-col-due">{tr("Due")}</span>
+          <span className="is-col-act" />
+          {others && <span className="is-av-gap" />}
+        </div>
+      )}
+      {simpleSecs.map((x) => (
+        <section key={x.bucket} className="is-sec">
+          <div className={`is-simple-head ${x.bucket === "Overdue" ? "late" : ""}`}>
+            {tr(x.bucket)} <span className="n">{x.items.length}</span>
+          </div>
+          {x.items.map(simpleRow)}
+        </section>
+      ))}
+      {simpleDone.length > 0 && (
+        <section className="is-sec">
+          <div className="is-sec-head">
+            {/* design-lint: allow the same section toggle as the list's sections */}
+            <button type="button" className="is-sec-toggle" onClick={() => setFolded((f) => ({ ...f, [doneKey]: !doneShut }))} aria-expanded={!doneShut} data-tip={doneShut ? tr("Show") : tr("Fold")}>
+              <span className={`chev ${doneShut ? "" : "down"}`}>
+                <I.chevron />
+              </span>
+              <span className="is-sec-title">{tr("Done")}</span>
+              <span className="n">{simpleDone.length}</span>
+            </button>
+          </div>
+          {!doneShut && simpleDone.map(simpleRow)}
+        </section>
+      )}
+      {!simpleSecs.length && data && <Empty page boxed>{q ? tr("Nothing matches “{q}”.", { q }) : tr("Nothing to do. Add a to-do above.")}</Empty>}
     </div>
   );
 
@@ -1049,9 +1202,9 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     <section ref={rootRef} className={`page issues-pg ${current ? "with-detail" : ""} ${side ? "beside" : ""}`} aria-label={tr("To-dos")}>
       <header className="is-top">
         {!side && <h1>{tr("To-dos")}</h1>}
-        <Segmented tabs className="is-seg is-who" label={tr("Whose to-dos")} value={who} onChange={setWho} options={WHO.map((w) => ({ value: w.id, label: tr(w.name), tip: `${tr(w.tip)} · F` }))} />
+        {team && <Segmented tabs className="is-seg is-who" label={tr("Whose to-dos")} value={who} onChange={setWho} options={WHO.map((w) => ({ value: w.id, label: tr(w.name), tip: `${tr(w.tip)} · F` }))} />}
         <span className="is-count">{tr("{n} open", { n: counts.open })}</span>
-        <div className="is-order-wrap">
+        {!simple && <div className="is-order-wrap">
           <Popover open={orderOpen} onOpenChange={setOrderOpen}>
             <PopoverTrigger asChild>
               <Button size="sm" className={`is-order ${displayChanged({ order: orderBy, dir: orderDir, listBy, boardBy, hidden }) ? "on" : ""}`} aria-label={tr("Display options")} tip={tr("Display options: layout, grouping, ordering · D")}>
@@ -1076,7 +1229,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
               onReset={resetDisplay}
             />
           </Popover>
-        </div>
+        </div>}
         <span className="sp" />
         {onBeside && (
           <Button size="sm" className="is-beside" onClick={onBeside} aria-label={tr("Beside the task")} tip={tr("Show the to-dos beside the task instead · ⇧J")}>
@@ -1099,6 +1252,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
+            <DropdownMenuItem onSelect={() => setStyle(simple ? "advanced" : "simple")}>{simple ? tr("Advanced to-dos: board, status, priority") : tr("Simple checklist")}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setGroupsOpen(true)}>{tr("Groups…")}</DropdownMenuItem>
             <DropdownMenuItem
               disabled={importing}
@@ -1126,19 +1280,19 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
           </DropdownMenuContent>
         </DropdownMenu>
       </header>
-      <div className="is-filters">
+      {(!simple || groups.length > 0) && <div className="is-filters">
         <div className="is-tabs" role="tablist" aria-label={tr("Groups")}>
         <GroupChip on={group === "all"} onClick={() => setGroup("all")} label={tr("All")} />
-        {groups.map((g) => (
+        {tabs.map((g) => (
           <GroupChip key={g.id} on={group === g.id} onClick={() => setGroup(g.id)} label={g.name} color={g.color} tip={g.shared ? (multi ? tr("Shared with the team") : g.name) : tr("Only you")} />
         ))}
-        {(data?.issues ?? []).some((i) => !i.group) && <GroupChip on={group === "none"} onClick={() => setGroup("none")} label={tr("No group")} />}
+        {noGroup && <GroupChip on={group === "none"} onClick={() => setGroup("none")} label={tr("No group")} />}
         </div>
         <NewGroup groups={groups} onDone={(g) => g && setGroup(g.id)} onError={flash} multi={multi} />
-      </div>
-      <QuickAdd inputRef={addRef} onAdd={add} groupName={groupOf(group)?.name} />
+      </div>}
+      <QuickAdd inputRef={addRef} onAdd={add} groupName={groupOf(group)?.name} simple={simple} />
       <div className="is-body">
-        <div className="is-main">{!data ? <SkeletonRows rows={6} className="is-loading" label={tr("Loading…")} /> : view === "board" ? board : list}</div>
+        <div className="is-main">{!data ? <SkeletonRows rows={6} className="is-loading" label={tr("Loading…")} /> : simple ? simpleList : view === "board" ? board : list}</div>
         {current && (
           <Detail
             key={current.id}
@@ -1147,9 +1301,12 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
             task={taskOf(current.agentTask)}
             from={taskOf(current.taskId)}
             onEdit={(f) => edit(current, f)}
-            onAgent={(note) => startAgent(current, note)}
+            simple={simple}
+            team={team}
             onOpenTask={onOpenTask}
             onDelete={() => remove(current)}
+            onHandOff={() => handOff(current)}
+            handing={handing === current.id}
             onClose={() => setOpen(null)}
             onReload={load}
             flash={flash}
@@ -1317,10 +1474,10 @@ function NewGroup({ groups, onDone, onError, multi }: { groups: IssueGroup[]; on
   );
 }
 
-function QuickAdd({ inputRef, onAdd, groupName }: { inputRef: React.RefObject<HTMLInputElement | null>; onAdd: (t: string, how: "backlog" | "me" | "agent") => void; groupName?: string }) {
+function QuickAdd({ inputRef, onAdd, groupName, simple }: { inputRef: React.RefObject<HTMLInputElement | null>; onAdd: (t: string, how: "backlog" | "me") => void; groupName?: string; simple: boolean }) {
   const tr = useT();
   const [v, setV] = useState("");
-  const go = (how: "backlog" | "me" | "agent") => {
+  const go = (how: "backlog" | "me") => {
     if (!v.trim()) return;
     onAdd(v, how);
     setV("");
@@ -1333,29 +1490,34 @@ function QuickAdd({ inputRef, onAdd, groupName }: { inputRef: React.RefObject<HT
         ref={inputRef}
         value={v}
         onChange={(e) => setV(e.target.value)}
-        placeholder={groupName ? tr("New to-do in {group}… we sort and tag it for you", { group: groupName }) : tr("New to-do… we sort and tag it for you")}
+        placeholder={simple ? (groupName ? tr("New to-do in {group}…", { group: groupName }) : tr("New to-do…")) : groupName ? tr("New to-do in {group}… we sort and tag it for you", { group: groupName }) : tr("New to-do… we sort and tag it for you")}
         aria-label={tr("New to-do")}
         aria-keyshortcuts={ariaKeys("C")}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
           if (e.key === "Enter") {
             e.preventDefault();
-            go(e.metaKey || e.ctrlKey ? "agent" : e.shiftKey ? "me" : "backlog");
+            go(simple || e.shiftKey ? "me" : "backlog");
           }
         }}
       />
       {v.trim() ? (
-        <span className="is-add-acts">
-          <Button size="sm" kbd="↵" onClick={() => go("backlog")} tip={tr("To Todo · ↵")}>
-            {tr("Todo")}
-          </Button>
-          <Button size="sm" kbd="⇧↵" onClick={() => go("me")} tip={tr("I do it · ⇧↵")}>
-            {tr("I do it")}
-          </Button>
-          <Button variant="primary" size="sm" icon={<I.play />} kbd="⌘↵" onClick={() => go("agent")} tip={tr("An agent starts now · ⌘↵")}>
-            {tr("Agent now")}
-          </Button>
-        </span>
+        simple ? (
+          <span className="is-add-acts">
+            <Button variant="primary" size="sm" kbd="↵" onClick={() => go("me")} tip={tr("Add · ↵")}>
+              {tr("Add")}
+            </Button>
+          </span>
+        ) : (
+          <span className="is-add-acts">
+            <Button size="sm" kbd="↵" onClick={() => go("backlog")} tip={tr("To Todo · ↵")}>
+              {tr("Todo")}
+            </Button>
+            <Button variant="primary" size="sm" kbd="⇧↵" onClick={() => go("me")} tip={tr("I do it · ⇧↵")}>
+              {tr("I do it")}
+            </Button>
+          </span>
+        )
       ) : (
         <Kbd hint className="is-add-key">C</Kbd>
       )}
@@ -1443,9 +1605,12 @@ function Detail({
   task,
   from,
   onEdit,
-  onAgent,
+  simple,
+  team,
   onOpenTask,
   onDelete,
+  onHandOff,
+  handing,
   onClose,
   onReload,
   flash,
@@ -1455,9 +1620,15 @@ function Detail({
   task?: Task;
   from?: Task;
   onEdit: (f: IssueFields) => Promise<unknown>;
-  onAgent: (note?: string) => void;
+  /** The simple checklist: no status, priority or tags here. */
+  simple: boolean;
+  /** Several people: who does it shows. */
+  team: boolean;
   onOpenTask: (t: Task) => void;
   onDelete: () => void;
+  /** Let an agent do it: a new task does this to-do and ticks it. */
+  onHandOff: () => void;
+  handing: boolean;
   onClose: () => void;
   onReload: () => void;
   flash: (m: string, o?: { undo?: boolean }) => void;
@@ -1466,7 +1637,6 @@ function Detail({
   const [title, setTitle] = useState(i.text);
   const [notes, setNotes] = useState(i.notes ?? "");
   const [label, setLabel] = useState("");
-  const [note, setNote] = useState("");
   const [newGroup, setNewGroup] = useState(false);
   useEffect(() => setTitle(i.text), [i.text]);
   useEffect(() => setNotes(i.notes ?? ""), [i.notes]);
@@ -1522,32 +1692,31 @@ function Detail({
         />
         <Textarea bare className="is-d-notes" value={notes} placeholder={tr("Add notes…")} onChange={(e) => setNotes(e.target.value)} onBlur={() => notes !== (i.notes ?? "") && void onEdit({ notes })} aria-label={tr("Notes")} />
         <div className="is-props">
-          <Prop label={tr("Status")}>
+          {!simple && <Prop label={tr("Status")}>
             <span className="is-pick">
             <StatusIcon s={i.status} />
             <Select value={i.status} onChange={(v) => void onEdit({ status: v as IssueStatus })} ariaLabel={tr("Status")} options={STATUS_ORDER.map((s) => ({ value: s, label: tr(STATUS_NAMES[s]), icon: <StatusIcon s={s} /> }))} />
             </span>
-          </Prop>
-          <Prop label={tr("Who")}>
+          </Prop>}
+          {(team || (i.assignee && i.assignee !== data.me)) && <Prop label={tr("Who")}>
             <span className="is-pick">
             <Avatar who={i.assignee} people={data.people} task={task} />
             <Select
               value={i.assignee ?? ""}
               onChange={(v) => {
-                if (v === "agent") return onAgent();
                 void onEdit({ assignee: v || null, ...(v && i.status === "backlog" ? { status: "todo" as const } : {}) });
               }}
               ariaLabel={tr("Who does it")}
-              options={[{ value: "", label: tr("Nobody yet"), icon: <Avatar who={null} people={data.people} /> }, ...data.people.map((p) => ({ value: p.id, label: p.id === data.me ? tr("You") : p.name, icon: <Avatar who={p.id} people={data.people} /> })), { value: "agent", label: tr("An agent"), icon: <Avatar who="agent" people={data.people} /> }]}
+              options={[{ value: "", label: tr("Nobody yet"), icon: <Avatar who={null} people={data.people} /> }, ...data.people.map((p) => ({ value: p.id, label: p.id === data.me ? tr("You") : p.name, icon: <Avatar who={p.id} people={data.people} /> }))]}
             />
             </span>
-          </Prop>
-          <Prop label={tr("Priority")}>
+          </Prop>}
+          {!simple && <Prop label={tr("Priority")}>
             <span className="is-pick">
             <PriorityIcon p={i.priority} />
             <Select value={String(i.priority)} onChange={(v) => void onEdit({ priority: Number(v) })} ariaLabel={tr("Priority")} options={[1, 2, 3, 4, 0].map((p) => ({ value: String(p), label: tr(PRIORITY_NAMES[p]), icon: <PriorityIcon p={p} /> }))} />
             </span>
-          </Prop>
+          </Prop>}
           <Prop label={tr("Group")}>
             <span className="is-pick">
             {g && <span className="is-gdot" style={{ background: g.color }} />}
@@ -1595,7 +1764,7 @@ function Detail({
             )}
             </span>
           </Prop>
-          <Prop label={tr("Tags")} wrap>
+          {!simple && <Prop label={tr("Tags")} wrap>
             {i.labels.map((l) => (
               <span key={l} className="is-lbl removable">
                 <i style={{ background: data.labels.find((x) => x.name === l)?.color ?? "var(--ink-disabled)" }} />
@@ -1614,7 +1783,7 @@ function Detail({
                 if (l && !i.labels.includes(l)) void onEdit({ labels: [...i.labels, l] });
               }}
             />
-          </Prop>
+          </Prop>}
           <Prop label={tr("Due")}>
             <DatePick value={dueDay} onChange={(d) => setDue(d, d ? dueTime : "")} ariaLabel="Due day" placeholder={tr("No due date")} />
             {dueDay && <TimePick value={dueTime} onChange={(t) => setDue(dueDay, t)} ariaLabel="Due time" />}
@@ -1645,6 +1814,10 @@ function Detail({
                 {tr("Open the chat")}
               </Button>
             </>
+          ) : i.status !== "done" && i.status !== "canceled" ? (
+            <Button size="sm" icon={<I.play />} disabled={handing} onClick={onHandOff} tip={tr("A new task does this to-do and ticks it · A")}>
+              {tr("Let an agent do it")}
+            </Button>
           ) : i.status === "done" || i.status === "canceled" ? (
             <>
               <div className="is-session-head">{tr(STATUS_NAMES[i.status])}</div>
@@ -1654,18 +1827,7 @@ function Detail({
                 </Button>
               )}
             </>
-          ) : (
-            <>
-              <div className="is-session-head">
-                <I.play /> {tr("Start with an agent")}
-              </div>
-              <p>{tr("An agent works on it in a new chat. The to-do moves to Doing and you see here what the agent is doing.")}</p>
-              <Textarea className="is-agent-note" aria-label={tr("Anything to add for the agent? (optional)")} value={note} placeholder={tr("Anything to add for the agent? (optional)")} onChange={(e) => setNote(e.target.value)} rows={2} />
-              <Button variant="primary" size="sm" onClick={() => onAgent(note.trim() || undefined)} tip="A">
-                <I.play /> {tr("Start with an agent")}
-              </Button>
-            </>
-          )}
+          ) : null}
           {from && from.id !== task?.id && (
             <UiButton variant="link" className="is-link" onClick={() => onOpenTask(from)}>
               {tr("Came from: {title}", { title: from.title })}

@@ -1559,7 +1559,7 @@ export function retryLogin(person: string, grantId: string, now = Date.now()): L
 
 /** What the Mac needs to ask (loginsonmac.ts): the request as the phone shows it, with the Mac's sealed copies.
  *  null when the Mac cannot open every vault of the request (then only the iPhone can approve it). */
-export function macAskOf(g: LoginGrant, publicKey?: string): { id: string; rev: number; person: string; taskTitle: string; reason: string; sites: string[]; items: { title: string; host: string; vault: string }[]; minutes: number; sealed: Record<string, Sealed>; vaultNames: Record<string, string>; kind?: 'card'; amount?: string; submit?: boolean } | null {
+export function macAskOf(g: LoginGrant, publicKey?: string): { id: string; rev: number; person: string; taskTitle: string; reason: string; sites: string[]; items: { title: string; host: string; vault: string }[]; minutes: number; sealed: Record<string, Sealed>; vaultNames: Record<string, string>; managers: Record<string, string>; kind?: 'card'; amount?: string; submit?: boolean } | null {
   const c = load().people[g.person];
   // A change opens no token: the Mac shows it in its own dialog (itemsonmac.ts items-ask), never as a login release.
   const m = publicKey ? computerByKey(g.person, publicKey) : macKeyOf(g.person);
@@ -1571,7 +1571,7 @@ export function macAskOf(g: LoginGrant, publicKey?: string): { id: string; rev: 
     sealed[slug] = box;
   }
   const name = (slug: string) => c.vaults.find((x) => x.slug === slug)?.name ?? slug;
-  return { id: g.id, rev: g.rev, person: g.person, taskTitle: g.taskTitle, reason: g.reason, sites: [...g.sites], items: g.items.map((i) => ({ title: i.id || g.kind === 'secret' ? i.title : `Any login for ${i.host}`, host: i.host, vault: name(i.vault) })), minutes: g.minutes, sealed, vaultNames: Object.fromEntries(Object.keys(sealed).map((s) => [s, name(s)])), ...(g.kind === 'card' ? { kind: 'card' as const, submit: g.submit === true, ...(g.amount ? { amount: g.amount } : {}) } : {}) };
+  return { id: g.id, rev: g.rev, person: g.person, taskTitle: g.taskTitle, reason: g.reason, sites: [...g.sites], items: g.items.map((i) => ({ title: i.id || g.kind === 'secret' ? i.title : `Any login for ${i.host}`, host: i.host, vault: name(i.vault) })), minutes: g.minutes, sealed, vaultNames: Object.fromEntries(Object.keys(sealed).map((s) => [s, name(s)])), managers: Object.fromEntries(Object.keys(sealed).map((s) => [s, c.vaults.find((x) => x.slug === s)?.manager ?? 'onepassword'])), ...(g.kind === 'card' ? { kind: 'card' as const, submit: g.submit === true, ...(g.amount ? { amount: g.amount } : {}) } : {}) };
 }
 
 function wake(id: string) {

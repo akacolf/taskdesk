@@ -743,6 +743,9 @@ test('gateway login: a service that takes a client metadata document (CIMD) name
     return new Response('', { status: 404 })
   }
   await assert.rejects(gw.startLogin('cimd', { redirect: 'https://x.example.com/oauth/cb/alice/cimd', f }), /cimd: the service takes a client metadata document \(CIMD\).*names https:\/\/x\.example\.com\/oauth\/cb\/alice\/cimd.*--client-id/)
+  const hosted = 'https://x.example.com/oauth/client-metadata/alice/cimd.json'
+  const own = await gw.startLogin('cimd', { redirect: 'https://x.example.com/oauth/cb/alice/cimd', clientId: hosted, f })
+  assert.equal(new URL(own.url).searchParams.get('client_id'), hosted)
   const st = await gw.startLogin('cimdown', { redirect: 'https://x.example.com/oauth/cb/alice/cimdown', f })
   assert.equal(new URL(st.url).searchParams.get('client_id'), doc)
   assert.ok(!calls.includes('/register'), 'no client registration')

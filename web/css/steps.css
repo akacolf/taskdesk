@@ -27,5 +27,5 @@
 /* The folded reply box: the tab sits on its field only (Ask stays beside it), set in like on the open box. */
 .reply-stub:has(.step-strip) { align-items: flex-end; }
 .reply-stub-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.reply-stub-main > .reply-stub-field { flex: none; }
+.reply-stub-main > .reply-stub-box { flex: none; }
 .reply-stub-main > .step-strip { width: auto; margin: 0 12px -1px; max-width: none; }

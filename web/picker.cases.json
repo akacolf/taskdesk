@@ -1,7 +1,7 @@
 {
   "cases": [
     {
-      "name": "text, two elements and the file list",
+      "name": "text, two elements and the file list (old wording: in the preview)",
       "text": "Make [image #1] like [image #2]\n\nElements picked in the preview (each one's screenshot is the image named):\n- [image #1]: <a class=\"btn primary\"> \"Open B live\"\n  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>\n- [image #2]: <a class=\"btn primary\"> \"Back\"\n  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html\n  selector: nav > a\n  react: <Nav> · written at src/Nav.tsx:9\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>\n\nAttached files (open them with the Read tool):\n- /tmp/a.png (image #1)\n- /tmp/b.png (image #2)",
       "body": "Make [image #1] like [image #2]\n\nAttached files (open them with the Read tool):\n- /tmp/a.png (image #1)\n- /tmp/b.png (image #2)",
       "picks": [
@@ -22,7 +22,7 @@
       ]
     },
     {
-      "name": "only elements, no text: the block alone",
+      "name": "only elements, no text: the block alone (old wording: in the preview)",
       "text": "Elements picked in the preview (each one's screenshot is the image named):\n- [image #1]: <a class=\"btn primary\"> \"Open B live\"\n  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>",
       "body": "",
       "picks": [
@@ -48,7 +48,7 @@
       "picks": []
     },
     {
-      "name": "no screenshot, a page without a title, a frame",
+      "name": "no screenshot, a page without a title, a frame (old wording: in the preview)",
       "text": "Look\n\nElements picked in the preview (each one's screenshot is the image named):\n- element: <a class=\"btn primary\"> \"Close\"\n  page: https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  inside a frame of another site (https://other.example/x): only the frame itself could be picked\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x (out of view)\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>",
       "body": "Look",
       "picks": [
@@ -62,7 +62,7 @@
       ]
     },
     {
-      "name": "a compiled source and a Vue component",
+      "name": "a compiled source and a Vue component (old wording: in the preview)",
       "text": "Fix it\n\nElements picked in the preview (each one's screenshot is the image named):\n- [image #3]: <a class=\"btn primary\"> \"Open B live\"\n  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  vue: <Card> · at assets/app.js:12:3 of the served, compiled module (its source map did not say; the source line differs)\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>",
       "body": "Fix it",
       "picks": [
@@ -76,7 +76,7 @@
       ]
     },
     {
-      "name": "a component without a source",
+      "name": "a component without a source (old wording: in the preview)",
       "text": "Here\n\nElements picked in the preview (each one's screenshot is the image named):\n- [image #1]: <a class=\"btn primary\"> \"Open B live\"\n  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  svelte: <Button>\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>\n\nAttached files (open them with the Read tool):\n- /tmp/c.png (image #1)",
       "body": "Here\n\nAttached files (open them with the Read tool):\n- /tmp/c.png (image #1)",
       "picks": [
@@ -90,7 +90,7 @@
       ]
     },
     {
-      "name": "android case 4",
+      "name": "android case 4 (old wording: in the preview)",
       "text": "Bigger please\n\nElements picked in the preview (each one's screenshot is the image named):\n- element: <a class=\"btn primary\"> \"Open B live\"\n  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  inside a frame of another site (https://other.example/x): only the frame itself could be picked\n  vue: <Card> · at src/Card.vue:12:3 of the served, compiled module (its source map did not say; the source line differs)\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x (out of view)\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>",
       "body": "Bigger please",
       "picks": [
@@ -104,8 +104,119 @@
       ]
     },
     {
-      "name": "android case 5",
+      "name": "android case 5 (old wording: in the preview)",
       "text": "No text, only a label\n\nElements picked in the preview (each one's screenshot is the image named):\n- [image #3]: <button> \"Close dialog\"\n  page: https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>",
+      "body": "No text, only a label",
+      "picks": [
+        {
+          "n": 3,
+          "what": "<button> \"Close dialog\"",
+          "source": "",
+          "selector": "section.v-b > a.btn.primary",
+          "url": "https://box.tailXXXX.ts.net:8443/versions.html"
+        }
+      ]
+    },
+    {
+      "name": "text, two elements and the file list (local browser wording)",
+      "text": "Make [image #1] like [image #2]\n\nElements picked in the local browser (each one's screenshot is the image named):\n- [image #1]: <a class=\"btn primary\"> \"Open B live\"\n  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>\n- [image #2]: <a class=\"btn primary\"> \"Back\"\n  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html\n  selector: nav > a\n  react: <Nav> · written at src/Nav.tsx:9\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>\n\nAttached files (open them with the Read tool):\n- /tmp/a.png (image #1)\n- /tmp/b.png (image #2)",
+      "body": "Make [image #1] like [image #2]\n\nAttached files (open them with the Read tool):\n- /tmp/a.png (image #1)\n- /tmp/b.png (image #2)",
+      "picks": [
+        {
+          "n": 1,
+          "what": "<a class=\"btn primary\"> \"Open B live\"",
+          "source": "",
+          "selector": "section.v-b > a.btn.primary",
+          "url": "https://box.tailXXXX.ts.net:8443/versions.html"
+        },
+        {
+          "n": 2,
+          "what": "<a class=\"btn primary\"> \"Back\"",
+          "source": "src/Nav.tsx:9",
+          "selector": "nav > a",
+          "url": "https://box.tailXXXX.ts.net:8443/versions.html"
+        }
+      ]
+    },
+    {
+      "name": "only elements, no text: the block alone (local browser wording)",
+      "text": "Elements picked in the local browser (each one's screenshot is the image named):\n- [image #1]: <a class=\"btn primary\"> \"Open B live\"\n  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>",
+      "body": "",
+      "picks": [
+        {
+          "n": 1,
+          "what": "<a class=\"btn primary\"> \"Open B live\"",
+          "source": "",
+          "selector": "section.v-b > a.btn.primary",
+          "url": "https://box.tailXXXX.ts.net:8443/versions.html"
+        }
+      ]
+    },
+    {
+      "name": "the head inside a line is no block (local browser wording)",
+      "text": "Why does it say \"Elements picked in the local browser (each one's screenshot is the image named):\" here?",
+      "body": "Why does it say \"Elements picked in the local browser (each one's screenshot is the image named):\" here?",
+      "picks": []
+    },
+    {
+      "name": "no screenshot, a page without a title, a frame (local browser wording)",
+      "text": "Look\n\nElements picked in the local browser (each one's screenshot is the image named):\n- element: <a class=\"btn primary\"> \"Close\"\n  page: https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  inside a frame of another site (https://other.example/x): only the frame itself could be picked\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x (out of view)\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>",
+      "body": "Look",
+      "picks": [
+        {
+          "n": 0,
+          "what": "<a class=\"btn primary\"> \"Close\"",
+          "source": "",
+          "selector": "section.v-b > a.btn.primary",
+          "url": "https://box.tailXXXX.ts.net:8443/versions.html"
+        }
+      ]
+    },
+    {
+      "name": "a compiled source and a Vue component (local browser wording)",
+      "text": "Fix it\n\nElements picked in the local browser (each one's screenshot is the image named):\n- [image #3]: <a class=\"btn primary\"> \"Open B live\"\n  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  vue: <Card> · at assets/app.js:12:3 of the served, compiled module (its source map did not say; the source line differs)\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>",
+      "body": "Fix it",
+      "picks": [
+        {
+          "n": 3,
+          "what": "<a class=\"btn primary\"> \"Open B live\"",
+          "source": "assets/app.js:12:3",
+          "selector": "section.v-b > a.btn.primary",
+          "url": "https://box.tailXXXX.ts.net:8443/versions.html"
+        }
+      ]
+    },
+    {
+      "name": "a component without a source (local browser wording)",
+      "text": "Here\n\nElements picked in the local browser (each one's screenshot is the image named):\n- [image #1]: <a class=\"btn primary\"> \"Open B live\"\n  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  svelte: <Button>\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>\n\nAttached files (open them with the Read tool):\n- /tmp/c.png (image #1)",
+      "body": "Here\n\nAttached files (open them with the Read tool):\n- /tmp/c.png (image #1)",
+      "picks": [
+        {
+          "n": 1,
+          "what": "<a class=\"btn primary\"> \"Open B live\"",
+          "source": "",
+          "selector": "section.v-b > a.btn.primary",
+          "url": "https://box.tailXXXX.ts.net:8443/versions.html"
+        }
+      ]
+    },
+    {
+      "name": "android case 4 (local browser wording)",
+      "text": "Bigger please\n\nElements picked in the local browser (each one's screenshot is the image named):\n- element: <a class=\"btn primary\"> \"Open B live\"\n  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  inside a frame of another site (https://other.example/x): only the frame itself could be picked\n  vue: <Card> · at src/Card.vue:12:3 of the served, compiled module (its source map did not say; the source line differs)\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x (out of view)\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>",
+      "body": "Bigger please",
+      "picks": [
+        {
+          "n": 0,
+          "what": "<a class=\"btn primary\"> \"Open B live\"",
+          "source": "src/Card.vue:12:3",
+          "selector": "section.v-b > a.btn.primary",
+          "url": "https://box.tailXXXX.ts.net:8443/versions.html"
+        }
+      ]
+    },
+    {
+      "name": "android case 5 (local browser wording)",
+      "text": "No text, only a label\n\nElements picked in the local browser (each one's screenshot is the image named):\n- [image #3]: <button> \"Close dialog\"\n  page: https://box.tailXXXX.ts.net:8443/versions.html\n  selector: section.v-b > a.btn.primary\n  path: main > section.v-b > a.btn.primary\n  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x\n  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)\n  html: <a class=\"btn primary\" href=\"/b\">Open B live</a>",
       "body": "No text, only a label",
       "picks": [
         {

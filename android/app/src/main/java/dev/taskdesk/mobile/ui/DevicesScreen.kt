@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -82,7 +81,7 @@ fun DevicesScreen(
     LaunchedEffect(net.mesh) { net.mesh?.let { mesh = it } }
     LaunchedEffect(Unit) {
         launch { loadMesh() }
-        launch { runCatching { api.places() }.onSuccess { places = it } }
+        launch { runCatching { api.places() }.onSuccess { places = it }.onFailure { if (places == null) error = it.message } }
     }
     suspend fun loadPlaces(fresh: Boolean = false) { runCatching { api.places(fresh) }.onSuccess { places = it } }
     fun placeAction(block: suspend () -> Unit) = scope.launch {
@@ -134,6 +133,8 @@ fun DevicesScreen(
                     if (mesh?.on == true) {
                         DropdownMenuItem(text = { Text(tr("Add phone")) }, onClick = { addMenu = false; net.add("phone") })
                         DropdownMenuItem(text = { Text(tr("Add computer")) }, onClick = { addMenu = false; net.add("desktop") })
+                    } else if (mesh != null && !pairing.isDemo) {
+                        DropdownMenuItem(text = { Text(tr("Add phone")) }, onClick = { addMenu = false; net.pairPhone() })
                     }
                     if (servers != null) DropdownMenuItem(text = { Text(tr("Add server")) },
                         onClick = { addMenu = false; servers.onAdd() })
@@ -145,7 +146,7 @@ fun DevicesScreen(
         }
         networkInvite(net)
         if (places == null || mesh == null) {
-            item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            if (error == null) item { SkeletonRows(4) }
         } else {
             item { EnvMapView(devices, selected, ::select, Modifier.padding(horizontal = 16.dp), onExpand = { fullMap = true }) }
             picked?.let { device ->

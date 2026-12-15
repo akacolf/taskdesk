@@ -53,8 +53,8 @@ struct DevicesView: View {
                             }
                         }
                     }
-                } else {
-                    ProgressView()
+                } else if error == nil {
+                    Section { SkeletonRows(count: 3) }
                 }
                 if let m = mac, m.paired != nil { placementSection(m) }
                 // Load: is this server big enough for its agents (the web's row under Where new tasks run, web/Load.tsx).
@@ -124,6 +124,8 @@ struct DevicesView: View {
             if mesh?.on == true {
                 Button(tr("Add phone"), systemImage: "iphone") { joinKind = "phone" }
                 Button(tr("Add computer"), systemImage: "laptopcomputer") { joinKind = "desktop" }
+            } else if mesh != nil, store.pairing?.isDemo != true {
+                Button(tr("Add phone"), systemImage: "iphone") { joinKind = "pair" }
             }
             Button(tr("Add server"), systemImage: "server.rack") { addingServer = true }
             if admin {
@@ -259,10 +261,9 @@ struct DevicesView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { addingPlace = false } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else {
-                        Button(tr("Add and check")) { Task { await addPlace() } }
-                            .disabled(placeName.trimmingCharacters(in: .whitespaces).isEmpty || placeSSH.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
+                    Button(tr("Add and check")) { Task { await addPlace() } }
+                        .disabled(placeName.trimmingCharacters(in: .whitespaces).isEmpty || placeSSH.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .busy(busy)
                 }
             }
         }

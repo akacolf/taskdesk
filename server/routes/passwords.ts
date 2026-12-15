@@ -1,5 +1,6 @@
 // Taskdesk's own password manager (server/pwstore.ts, docs/passwords.md): Settings › Passwords and keys.
-//   GET  /api/passwords                     { available, vaults, formats, phone, connected }
+//   GET  /api/passwords                     { available, vaults, formats, phone, computers, viewer, connected }
+//   GET  /api/passwords/switch              { phone, viewer, computers }: the one-time switch to the bound key
 //   GET  /api/passwords/<slug>/items        the items of a vault, no secrets (a free vault's usernames)
 //   GET  /api/passwords/<slug>/suggestions  a free vault's items that look like banking, shopping or cards (Move to a protected vault…)
 //   POST /api/passwords/vault               { name, level }: a new vault
@@ -25,12 +26,14 @@
 // password is the person's own click in the app only (never an agent, never a request from this server itself).
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
-import type { Ctx } from '../ctx.ts';
+import { personOf } from '../requestperson.ts';
+import { byAgent, type Ctx } from '../ctx.ts';
 import { isMultiplayer } from '../people.ts';
 import { isServer } from '../mode.ts';
 import { fromThisMachine } from '../identity.ts';
 import { broadcast } from '../store.ts';
-import { computerPlatform, execOnMac, macAutoRuns, pairedComputers, resolveMac } from '../macchannel.ts';
+import { callerComputer, computerPlatform, execOnMac, macAutoRuns, pairedComputers, resolveMac } from '../macchannel.ts';
+import { needsSwitch } from '../../web/bindswitch.ts';
 import { computersOf, macLinked, phoneKeyOf, vaultsOf } from '../sitelogins.ts';
 import { keyCode } from '../sealed.ts';
 import { macHasCap } from '../macchannel.ts';
@@ -44,13 +47,6 @@ import { checkMoveItems, copyConnected, createVault, deleteItem, deleteVault, ge
 // stay the person's (and changing an item is login_change, which keeps the old values).
 const AGENT_OK = new Set(['vault', 'item', 'import', 'preview', 'generate']);
 
-function personOf(ctx: Ctx): string | null {
-  if (!isMultiplayer()) return '';
-  if (!ctx.person) return null;
-  if (ctx.actor.kind === 'person' && ctx.actor.person === ctx.person) return ctx.person;
-  return ctx.actor.kind === 'agent' && ctx.actor.person === ctx.person ? ctx.person : null;
-}
-const byAgent = (ctx: Ctx) => ctx.actor.kind === 'agent' || !!ctx.via;
 const changed = (p: string) => broadcast({ type: 'site-logins', ...(p ? { person: p } : {}) });
 const MAX_FILE = 30 * 1024 * 1024;
 const formatOf = (body: Record<string, unknown>) =>
@@ -125,6 +121,38 @@ const fileOf = async (ctx: Ctx, p: string, body: Record<string, unknown>) => {
   return parseImport(String(body.fileName ?? 'export').slice(0, 200), data, formatOf(body));
 };
 
+/** The person's computers as devices of their own (computerkey.ts; any number, Mac, Windows, Linux, mixed): each with
+ *  its key, linked with the phone or not, what it could give the phone, and how it keeps its key and asks.
+ *  `onlyHere`: vaults only that computer holds (no other device: a new key or its removal would lose them, so "Bind"
+ *  waits until the phone has them too); `bound`: its key lives with Taskdesk's signed helper (a Mac); `trusted`: its
+ *  approvals count now (loginsonmac.ts computerTrusted); `here`: the request came from it (`callerComputer`);
+ *  `switchKey`: it still needs the one-time switch to the bound key (web/bindswitch.ts, the phones' notice). */
+function computersView(p: string, here: string[]) {
+  const vaults = overviewOf(p);
+  const paired = isServer() ? pairedComputers(p || null) : [];
+  return computersOf(p).map((m) => {
+    const code = keyCode(m.publicKey);
+    const node = paired.find((x) => x.id === m.node) ?? (!m.node ? paired.find((x) => x.primary) : undefined);
+    const c = {
+      publicKey: m.publicKey,
+      host: m.host,
+      mac: node?.id ?? m.node ?? null,
+      online: !!node?.online,
+      linked: macLinked(p, m.publicKey),
+      toShare: macShareNeeds(p, m).length,
+      bound: m.bound === true,
+      onlyHere: vaults.filter((v) => !v.onPhone && v.onComputers.length === 1 && v.onComputers[0] === code).length,
+      platform: m.platform ?? 'mac',
+      store: m.store ?? null,
+      presence: m.presence ?? null,
+      trusted: computerTrusted(p, m),
+      canBind: !!node?.caps.includes('logins-bind'),
+      here: !!node && here.includes(node.id),
+    };
+    return { ...c, switchKey: needsSwitch({ ...c, platform: c.platform as 'mac' | 'windows' | 'linux' }) };
+  });
+}
+
 let timer: NodeJS.Timeout | null = null;
 
 export function register(router: Router) {
@@ -140,40 +168,23 @@ export function register(router: Router) {
     const p = personOf(ctx);
     if (p === null) return json(res, 403, { error: 'Forbidden' });
     try {
+      // The one-time switch to the bound key (web/bindswitch.ts): the computers, which one this request came from,
+      // and whether the phone holds a key. Small, for the app's start (the prompt and the sidebar notice).
+      if (method === 'GET' && parts.length === 3 && parts[2] === 'switch') {
+        const caller = await callerComputer(req, p || null);
+        return json(res, 200, { phone: !!phoneKeyOf(p), viewer: caller.known, computers: computersView(p, caller.ids) });
+      }
       if (method === 'GET' && parts.length === 2) {
+        const caller = await callerComputer(req, p || null);
+        const here = caller.ids;
         return json(res, 200, {
           available: true,
           vaults: overviewOf(p),
           formats: FORMATS,
           phone: !!phoneKeyOf(p),
-          // The person's computers as devices of their own (computerkey.ts; any number, Mac, Windows, Linux, mixed): each
-          // with its key, linked with the phone or not, what it could give the phone, and how it keeps its key and asks.
-          // `onlyHere`: vaults only that computer holds (no other device: a new key or its removal would lose them, so
-          // "Bind" waits until the phone has them too); `bound`: its key lives with Taskdesk's signed helper (a Mac);
-          // `trusted`: its approvals count now (loginsonmac.ts computerTrusted).
-          computers: (() => {
-            const vaults = overviewOf(p);
-            const paired = isServer() ? pairedComputers(p || null) : [];
-            return computersOf(p).map((m) => {
-              const code = keyCode(m.publicKey);
-              const node = paired.find((x) => x.id === m.node) ?? (!m.node ? paired.find((x) => x.primary) : undefined);
-              return {
-                publicKey: m.publicKey,
-                host: m.host,
-                mac: node?.id ?? m.node ?? null,
-                online: !!node?.online,
-                linked: macLinked(p, m.publicKey),
-                toShare: macShareNeeds(p, m).length,
-                bound: m.bound === true,
-                onlyHere: vaults.filter((v) => !v.onPhone && v.onComputers.length === 1 && v.onComputers[0] === code).length,
-                platform: m.platform ?? 'mac',
-                store: m.store ?? null,
-                presence: m.presence ?? null,
-                trusted: computerTrusted(p, m),
-                canBind: !!node?.caps.includes('logins-bind'),
-              };
-            });
-          })(),
+          // The person's computers as devices of their own (computersView).
+          computers: computersView(p, here),
+          viewer: caller.known,
           // Connected computers that can be set up now (not set up yet): each with its own "Set up" button.
           toSetUp: (() => {
             if (!isServer()) return [];

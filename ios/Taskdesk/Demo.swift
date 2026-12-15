@@ -3,31 +3,55 @@ import Foundation
 /// The demo: "Try the demo" on the pairing screen. A phone listener inside the app with sample tasks, so the app can be
 /// tried (and reviewed in the App Store and TestFlight) without a Taskdesk of one's own. Every request to `Demo.host`
 /// is answered here by `DemoURLProtocol`; nothing leaves the phone. A reply or a picked next step sets the task to work
-/// and, a few seconds later, it comes back with a done card, like an agent would. The same demo as Android's Demo.kt.
+/// and, a few seconds later, it comes back with a done card, like an agent would. The sample tasks, chats, to-dos and
+/// issues are web/demo.json (a resource of the app), the same file the web, the desktop app and Android's Demo.kt read;
+/// its `_about` says how the relative times work.
 enum Demo {
     static let host = "demo.taskdesk.invalid"
     static let pairing = Pairing(host: host, port: 5272, token: "demo")
-    private static let dir = "/home/alice/Source/"
-    private static let workMs = 6_000.0
+    private typealias Obj = [String: Any]
+    /// web/demo.json, read once. nil when it is missing or broken: the demo then starts empty (no tasks) instead of crashing.
+    private static let sample: Obj? = {
+        guard let url = Bundle.main.url(forResource: "demo", withExtension: "json") else {
+            NSLog("Demo: demo.json is not in the app bundle; the demo starts empty") // i18n-ignore: a log line
+            return nil
+        }
+        guard let data = try? Data(contentsOf: url), let o = (try? JSONSerialization.jsonObject(with: data)) as? Obj else {
+            NSLog("Demo: demo.json does not read; the demo starts empty") // i18n-ignore: a log line
+            return nil
+        }
+        return o
+    }()
+    private static let dir = sample?["dir"] as? String ?? "/home/alice/Source/"
+    private static let workMs = num(sample?["workMs"]) ?? 6_000
+    /// The card every piece of demo work comes back with (`done`), and the Now lines of a working task.
+    private static let doneCard = sample?["done"] as? Obj ?? [:]
+    private static let workingNow = sample?["workingNow"] as? String ?? ""
+    private static let newTaskNow = sample?["newTaskNow"] as? String ?? ""
+    /// The keys of demo.json that only say a time or a folder relative to now; they never reach an answer.
+    static let relativeKeys: Set<String> = ["ago", "remindInDays", "pinnedAgo", "dueInDays", "dueTime", "doneAgo", "folder"]
     private static let lock = NSLock()
     nonisolated(unsafe) private static var state: State?
 
-    private typealias Obj = [String: Any]
+    private static func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
 
     private final class State {
         var tasks: [Obj] = []
         var events: [String: [Obj]] = [:]
         var todos: [Obj] = []
         var issues: [Obj] = []
-        let issueGroups: [Obj] = [["id": "ig1", "name": "Web app", "color": "#2b6cb0", "key": "WA", "shared": true], ["id": "ig2", "name": "Infra", "color": "#c05621", "key": "INF", "shared": true], ["id": "ig3", "name": "Company", "color": "#2f855a", "key": "CO", "shared": true]]
-        let issueLabels: [Obj] = [["name": "bug", "color": "#e53e3e"], ["name": "ui", "color": "#2b6cb0"], ["name": "ios", "color": "#d69e2e"], ["name": "in person", "color": "#10b981"], ["name": "post", "color": "#f59e0b"]]
-        let groups: [Obj] = [["id": "g1", "name": "Home", "color": "#2f855a"], ["id": "g2", "name": "Work", "color": "#2b6cb0"]]
-        var me: Obj = ["person": "demo", "name": "Alice", "multiplayer": false, "workingChip": false, "voice": false, "chatSteps": "fold",
+        var issueGroups: [Obj] = []
+        var issueLabels: [Obj] = []
+        var groups: [Obj] = []
+        var me: Obj = ["person": "demo", "name": "Alice", "multiplayer": false, "workingChip": false, "voice": false,
                        "caps": ["vault": true, "logins": false, "bots": false]]
         /// `-demoTeam 1` (simulator shots, SHOTS_ONLY=bots): a shared server with two more people and two Bots, one of
         /// them offered to Alice (the takeover card, Bot settings' Owner and People). Never in the demo people try.
         var people: [Obj] = [["id": "demo", "name": "Alice"]]
         var workUntil: [String: Double] = [:]
+        /// `-demoIncoming <seconds>` with `-demoLong 1` (ChatHoldTests): the long chat gets new rows while it is open,
+        /// one batch each time: when each comes in (first a tool step, then the agent's message, then a short one).
+        var incoming: [Double] = []
         var bugOffers = true
         var reports: [Obj] = []
         // Approvals (Settings › Passwords and keys and the popup): the card payment of "Renew the domain" asks once its chat
@@ -41,23 +65,56 @@ enum Demo {
         var projectArchive: [Obj] = []
 
         init(now: Double) {
+            let d = Demo.sample ?? [:]
             let day0 = (now / 86_400_000).rounded(.down) * 86_400_000
+            // `remindInDays`: 08:00 UTC that many days from today.
             func at9(_ d: Double) -> Double { day0 + d * 86_400_000 + 8 * 3_600_000 }
+            func ago(_ o: Obj) -> Double { Demo.num(o["ago"]) ?? 0 }
+            // `dueInDays` (+ `dueTime`): a local date that many days from today, "yyyy-MM-dd" or "yyyy-MM-ddTHH:MM".
+            func due(_ o: Obj) -> String? {
+                guard let days = Demo.num(o["dueInDays"]) else { return nil }
+                let today = Date(timeIntervalSince1970: now / 1000)
+                let day = Calendar.current.date(byAdding: .day, value: Int(days), to: today) ?? today
+                return TodoRules.dayString(day) + ((o["dueTime"] as? String).map { "T" + $0 } ?? "")
+            }
+            func plain(_ o: Obj) -> Obj { o.filter { !Demo.relativeKeys.contains($0.key) } }
             func task(_ id: String, _ title: String, _ folder: String, _ ago: Double, _ extra: Obj = [:]) {
                 var t: Obj = ["id": id, "title": title, "cwd": Demo.dir + folder, "status": "input", "busy": false, "updatedAt": now - ago]
                 t.merge(extra) { _, b in b }
                 tasks.append(t)
             }
-            task("t1", "Upgrade to Postgres 17", "api", 2 * 60_000, ["preview": "Where should the new database run?", "pending": "ask", "asking": true])
-            task("t2", "Register for VAT", "admin", 9 * 60_000, ["preview": "Filed. The VAT ID comes by letter.", "pending": "done",
-                                                                                "openTodos": [["i": 0, "text": "Wait for the tax office's letter"]]])
-            task("t3", "Translate the pricing page", "docs", 21 * 60_000, ["preview": "Which languages first?", "pending": "ask", "asking": true])
-            task("t12", "Renew the domain", "infra", 15 * 60_000, ["preview": "Pay the registrar once you approve.", "pending": "ask", "asking": true])
-            task("t4", "Fix the flaky login test", "web-app", 30_000, ["status": "working", "busy": true, "now": ["text": "Running the login suite", "step": 3, "of": 5]])
-            task("t5", "Add rate limiting to the public API", "api", 70_000, ["status": "working", "busy": true, "now": ["text": "Writing the middleware"]])
-            task("t6", "Nightly dependency check", "infra", 7 * 3_600_000, ["pins": ["": now - 86_400_000], "preview": "No updates needed tonight.", "workflow": ["jobs": [["cron": "0 3 * * *", "id": "j1"]]]])
-            task("t7", "Rotate the staging keys", "infra", 3 * 3_600_000, ["preview": "Staging keys rotated. Production next week.", "pending": "done", "remindAt": at9(1)])
-            task("t8", "Review the onboarding emails", "docs", 26 * 3_600_000, ["preview": "Five emails drafted, waiting for a read.", "pending": "done", "remindAt": at9(3)])
+            for raw in d["tasks"] as? [Obj] ?? [] {
+                var t: Obj = ["status": "input", "busy": false]
+                t.merge(plain(raw)) { _, b in b }
+                t["cwd"] = Demo.dir + (raw["folder"] as? String ?? "")
+                t["updatedAt"] = now - ago(raw)
+                if let r = Demo.num(raw["remindInDays"]) { t["remindAt"] = at9(r) }
+                if let p = Demo.num(raw["pinnedAgo"]) { t["pins"] = ["": now - p] }
+                tasks.append(t)
+            }
+            events = d["events"] as? [String: [Obj]] ?? [:]
+            for (id, ms) in d["working"] as? Obj ?? [:] { if let ms = Demo.num(ms) { workUntil[id] = now + ms } }
+            groups = d["todoGroups"] as? [Obj] ?? []
+            todos = (d["todos"] as? [Obj] ?? []).map { raw in
+                var t = plain(raw)
+                t["at"] = now - ago(raw)
+                if let day = due(raw) { t["due"] = day }
+                if let done = Demo.num(raw["doneAgo"]) { t["doneAt"] = now - done }
+                return t
+            }
+            issueGroups = d["issueGroups"] as? [Obj] ?? []
+            issueLabels = d["issueLabels"] as? [Obj] ?? []
+            issues = (d["issues"] as? [Obj] ?? []).map { raw in
+                var i: Obj = ["creator": "demo"]
+                i.merge(plain(raw)) { _, b in b }
+                let a = ago(raw)
+                i["at"] = now - a
+                i["updatedAt"] = now - a
+                i["order"] = -a
+                if let day = due(raw) { i["due"] = day }
+                if let done = Demo.num(raw["doneAgo"]) { i["doneAt"] = now - done }
+                return i
+            }
             if UserDefaults.standard.bool(forKey: "demoProjects") {
                 projects = ["sort": "folders",
                             "projects": [["id": "p1", "name": "Public API", "cwd": Demo.dir + "api",
@@ -70,78 +127,11 @@ enum Demo {
             }
             func user(_ id: String, _ text: String) -> Obj { ["id": id, "at": 1, "kind": "user", "text": text, "by": "person", "mode": "continue"] }
             func said(_ id: String, _ text: String) -> Obj { ["id": id, "at": 2, "kind": "assistant", "text": text] }
-            func option(_ label: String, _ extra: Obj = [:]) -> Obj { var o: Obj = ["label": label]; o.merge(extra) { _, b in b }; return o }
-            events["t1"] = [
-                user("a1", "Upgrade the database to Postgres 17 and move it to managed hosting."),
-                said("a2", "The upgrade runs cleanly on a copy of production. All 312 migrations pass and the slow report query is 4x faster.\n\nOne decision is left before I switch over."),
-                ["id": "a3", "at": 5, "kind": "ask", "question": "Where should the new database run?",
-                 "context": "Most of your customers are in the US. Both regions cost the same.",
-                 "options": [option("US · Virginia (Recommended)", ["reply": "US", "description": "Closest to most customers"]),
-                             option("EU · Frankfurt", ["reply": "EU", "description": "Next to the analytics jobs"]),
-                             option("Ask me tomorrow", ["kind": "remind", "at": "tomorrow 9:00"])],
-                 "links": [Any](), "commands": [Any]()],
-            ]
-            events["t2"] = [
-                user("c1", "Register the company for VAT."),
-                said("c2", "The registration form is filled in with the company's details and filed online. The tax office confirmed the receipt."),
-                ["id": "c3", "at": 4, "kind": "done",
-                 "summary": "**Filed with the tax office.** The VAT ID comes by letter in about two weeks.",
-                 "links": [Any](), "todos": [["text": "Wait for the tax office's letter"]],
-                 "nextSteps": [option("Add the VAT ID to invoices", ["kind": "here", "description": "As soon as the letter is here"]),
-                               option("Draft the first VAT return", ["kind": "here"]),
-                               option("Check for the letter", ["kind": "remind", "at": "+2w"])]],
-            ]
-            events["t3"] = [
-                user("b1", "Translate the pricing page"),
-                ["id": "b2", "at": 2, "kind": "ask", "question": "Which languages first?", "multi": true,
-                 "options": [option("German"), option("French"), option("Spanish"), option("Japanese")], "links": [Any](), "commands": [Any]()],
-            ]
-            events["t12"] = [
-                user("r1", "Renew example.com before it expires on Friday."),
-                said("r2", "The registrar wants **$12.00** for one more year. The checkout is open in the server browser; I'll pay with the company card once you approve."),
-            ]
-            // The agent's step list (Plan.swift): step 3 of 5 in progress, as the phone listener sends it.
             func step(_ id: String, _ name: String, _ args: String, _ result: String? = nil, summary: String? = nil) -> Obj {
                 var e: Obj = ["id": id, "at": 2, "kind": "tool", "name": name, "summary": summary ?? args, "args": args]
                 if let result { e["result"] = result }
                 return e
             }
-            let plan = [("Reproduce the failure", "Reproducing the failure"), ("Find the race in the session setup", "Finding the race"),
-                        ("Run the login suite 50 times", "Running the login suite"), ("Fix the token refresh", "Fixing the token refresh"),
-                        ("Add a regression test", "Adding a regression test")]
-            var t4: [Obj] = [user("d1", "The login test fails about once in ten runs. Find out why and fix it.")]
-            for (i, p) in plan.enumerated() {
-                t4.append(step("dp\(i)", "TaskCreate", #"{"subject":"\#(p.0)","activeForm":"\#(p.1)"}"#, "Task #\(i + 1) created successfully", summary: p.0))
-            }
-            for n in ["1", "2"] {
-                t4.append(step("du\(n)a", "TaskUpdate", #"{"taskId":"\#(n)","status":"in_progress"}"#))
-                t4.append(step("du\(n)b", "TaskUpdate", #"{"taskId":"\#(n)","status":"completed"}"#))
-            }
-            t4.append(step("du3", "TaskUpdate", #"{"taskId":"3","status":"in_progress"}"#))
-            t4.append(["id": "d2", "at": 2, "kind": "tool", "name": "Bash", "summary": "pnpm test login --repeat 50"])
-            events["t4"] = t4
-            events["t5"] = [user("e1", "Add rate limiting to the public API, 100 requests a minute per key.")]
-            events["t6"] = [said("f1", "No updates needed tonight. All 214 packages are current.")]
-            events["t7"] = [said("g1", "Staging keys rotated. Production next week.")]
-            events["t8"] = [said("h1", "Five emails drafted, waiting for a read.")]
-            todos = [["id": "o1", "text": "Sign the lease", "at": now - 5000, "group": "g1"],
-                     ["id": "o2", "text": "Pick up the parcel at the post office", "at": now - 4000],
-                     ["id": "o3", "text": "Water the neighbours' plants", "at": now - 3000, "notes": "Until Sunday"]]
-            func issue(_ id: String, _ key: String, _ text: String, _ status: String, _ priority: Int, _ group: String, _ assignee: Any, _ labels: [String], _ ago: Double, _ extra: Obj = [:]) {
-                var i: Obj = ["id": id, "key": key, "text": text, "status": status, "priority": priority, "group": group, "assignee": assignee, "labels": labels, "creator": "demo", "at": now - ago, "updatedAt": now - ago, "order": -ago]
-                i.merge(extra) { _, x in x }
-                issues.append(i)
-            }
-            issue("i1", "WA-12", "The login test fails about once in ten runs", "progress", 1, "ig1", "agent", ["bug"], 9000, ["agentTask": "t4"])
-            issue("i2", "INF-4", "Rate limiting for the public API", "progress", 2, "ig2", "agent", [], 8000, ["agentTask": "t5"])
-            issue("i3", "WA-11", "Dark mode for the settings page", "backlog", 3, "ig1", NSNull(), ["ui"], 7000)
-            issue("i4", "CO-3", "Show your passport at the bank branch", "todo", 2, "ig3", "demo", ["in person"], 6000, ["due": TodoRules.dayString(Date(timeIntervalSince1970: (now + 86_400_000) / 1000))])
-            issue("i5", "CO-4", "Wait for the VAT ID letter from the tax office", "todo", 4, "ig3", "demo", ["post"], 5000)
-            issue("i6", "WA-9", "Share button on the phone app", "backlog", 0, "ig1", NSNull(), ["ios"], 4000)
-            issue("i8", "INF-5", "Upgrade to Postgres 17", "progress", 2, "ig2", "agent", [], 8500, ["agentTask": "t1"])
-            issue("i7", "INF-2", "Rotate the staging keys", "done", 3, "ig2", "agent", [], 3000, ["doneAt": now - 3000])
-            issue("i9", "CO-2", "Sign the bank's account forms", "done", 4, "ig3", "demo", ["in person"], 20 * 86_400_000, ["doneAt": now - 20 * 86_400_000])
-            for id in ["t4", "t5"] { workUntil[id] = now + 20_000 }
             if UserDefaults.standard.bool(forKey: "demoTeam") { team(now) }
             // `-demoLong 1` (ScrollPerfTests, the CI's scroll measurement): a long chat of 80 rows (markdown, code,
             // tables, tool steps) on top, and 40 more tasks, so both the chat and the list scroll for a while.
@@ -165,7 +155,17 @@ enum Demo {
                     long.append(k % 3 == 0 ? user("l\(k)u", "Good. Keep it short for \(area).") : said("l\(k)n", "Section \(k + 1) of 16 is written."))
                 }
                 long.append(said("lend", "That is the whole release, ready for a read."))
+                // `-demoTallCard 1` (ChatHoldTests): the long chat ends with an open card taller than the screen.
+                if UserDefaults.standard.bool(forKey: "demoTallCard") {
+                    let parts = areas.map { "**\($0.prefix(1).uppercased() + $0.dropFirst()):** the notes for \($0) are written and checked against the merged pull requests. Nothing in them needs a decision from you." }
+                    long.append(["id": "ltall", "at": 3, "kind": "ask", "question": "Publish the v2.5 release notes now?",
+                                 "context": parts.joined(separator: "\n\n"),
+                                 "options": [option("Publish now", ["description": "The notes go live on the changelog page"]),
+                                             option("Wait for the migration notes", ["description": "They come tomorrow"])]])
+                }
                 events["t9"] = long
+                let wait = UserDefaults.standard.double(forKey: "demoIncoming")
+                if wait > 0 { incoming = [now + wait * 1000, now + (wait + 4) * 1000, now + (wait + 8) * 1000] }
                 tasks.insert(["id": "t9", "title": "Write the v2.5 release notes", "cwd": Demo.dir + "web-app", "status": "input", "busy": false,
                               "updatedAt": now - 20_000, "preview": "That is the whole release, ready for a read."], at: 0)
                 let jobs = ["Check the invoices", "Answer the support mail", "Update the docs", "Review the pull request", "Plan the sprint"]
@@ -326,11 +326,6 @@ enum Demo {
         case "/api/push", "/api/push/remove": return ok
         case "/api/settings/working-chip": s.me["workingChip"] = b["on"] as? Bool == true; return encode(["on": s.me["workingChip"]!])
         case "/api/settings/voice": return encode(["on": false])
-        case "/api/settings/chat-steps":
-            let m = b["mode"] as? String
-            s.me["chatSteps"] = m ?? "fold"
-            if let m { s.me["chatStepsSet"] = m } else { s.me.removeValue(forKey: "chatStepsSet") }
-            return encode(["mode": m.map { $0 as Any } ?? NSNull(), "effective": s.me["chatSteps"]!])
         case "/api/settings/favorites": s.me["favorites"] = b["favorites"] ?? [Any](); return encode(["favorites": s.me["favorites"]!])
         case "/api/settings/language": s.me["language"] = b["language"] as? String ?? "en"; return encode(["language": s.me["language"]!])
         // Bug reports: nothing leaves the demo; a sent one shows in the list as kept.
@@ -355,14 +350,6 @@ enum Demo {
         case "/api/upload": return encode(["path": "/home/alice/.taskdesk/uploads/" + (q("name") ?? "file"), "name": q("name") ?? "file", "size": 0])
         case "/api/voice", "/api/dictate", "/api/dictate/cleanup": throw Failure(code: 400, message: tr("Voice is off in the demo."))
         case "/api/tasks":
-            if let todo = b["todo"] as? Obj, let id = todo["id"] as? String, let i = s.issues.firstIndex(where: { $0["id"] as? String == id }) {
-                let t = newTask(s, now, s.issues[i]["text"] as? String ?? "New task", b["cwd"]) // i18n-ignore: demo data, English like the demo's other tasks
-                s.issues[i].merge(["assignee": "agent", "status": "progress", "agentTask": t["id"] ?? NSNull()]) { _, x in x }
-                return encode(t)
-            }
-            if let todo = b["todo"] as? Obj, let id = todo["id"] as? String, let i = s.todos.firstIndex(where: { $0["id"] as? String == id }) {
-                return encode(newTask(s, now, s.todos[i]["text"] as? String ?? "New task", b["cwd"])) // i18n-ignore: demo data
-            }
             let t = newTask(s, now, (b["prompt"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "New task", b["cwd"]) // i18n-ignore: demo data
             // New task in a project: it goes into it.
             if let pid = b["projectId"] as? String, var info = s.projects, var member = info["taskProjects"] as? [String: String], let id = t["id"] as? String {
@@ -380,7 +367,9 @@ enum Demo {
             f["tidy"] = nil
             if p.count == 2 {
                 s.n += 1
-                var i: Obj = ["id": "i\(s.n)", "key": "WA-\(s.n)", "status": "backlog", "priority": 0, "labels": [String](), "group": "ig1", "assignee": NSNull(), "creator": "demo", "at": now, "updatedAt": now, "order": -now]
+                // In the first group of demo.json, with that group's key.
+                let g = s.issueGroups.first
+                var i: Obj = ["id": "i\(s.n)", "key": "\(g?["key"] as? String ?? "CO")-\(s.n)", "status": "backlog", "priority": 0, "labels": [String](), "group": g?["id"] ?? NSNull(), "assignee": NSNull(), "creator": "demo", "at": now, "updatedAt": now, "order": -now]
                 i.merge(f) { _, x in x }
                 s.issues.append(i)
                 return encode(i)
@@ -414,7 +403,7 @@ enum Demo {
         let id = p[2]
         var list = s.events[id] ?? []
         func work() {
-            s.tasks[ti].merge(["busy": true, "status": "working", "pending": NSNull(), "asking": false, "remindAt": NSNull(), "now": ["text": "Working on it"]]) { _, x in x }
+            s.tasks[ti].merge(["busy": true, "status": "working", "pending": NSNull(), "asking": false, "remindAt": NSNull(), "now": ["text": workingNow]]) { _, x in x }
             s.workUntil[id] = now + workMs
         }
         func answer(_ askId: Any?) { if let a = askId as? String, let i = list.firstIndex(where: { $0["id"] as? String == a }) { list[i]["answered"] = true } }
@@ -466,7 +455,7 @@ enum Demo {
             let i = b["index"] as? Int ?? 0
             s.n += 1
             list.append(["id": "x\(s.n)", "at": now, "kind": "assistant", "explain": true,
-                         "text": "Option \(i + 1), in more detail: on your own Taskdesk the agent explains its option here, and the card stays open until you pick one."])
+                         "text": (sample?["explain"] as? String ?? "").replacingOccurrences(of: "{n}", with: "\(i + 1)")])
         case "archive": s.tasks[ti].merge(["status": "archived", "pending": NSNull(), "busy": false, "archivedAt": now]) { _, x in x }
         case "unarchive": s.tasks[ti].merge(["status": "input", "pending": "done", "archivedAt": NSNull()]) { _, x in x }
         case "remind": s.tasks[ti]["remindAt"] = (b["until"] as? Double) ?? now + 86_400_000
@@ -502,7 +491,7 @@ enum Demo {
         s.n += 1
         let id = "t\(s.n)"
         let t: Obj = ["id": id, "title": String((prompt.split(separator: "\n").first ?? "New task").prefix(48)), "cwd": cwd as? String ?? dir + "api", // i18n-ignore: demo data
-                      "status": "working", "busy": true, "updatedAt": now, "now": ["text": "Reading the code"]]
+                      "status": "working", "busy": true, "updatedAt": now, "now": ["text": newTaskNow]]
         s.tasks.insert(t, at: 0)
         s.events[id] = [["id": "u\(s.n)", "at": now, "kind": "user", "text": prompt, "by": "person", "mode": "continue"]]
         s.workUntil[id] = now + workMs
@@ -520,22 +509,29 @@ enum Demo {
 
     /// A task whose demo work is over comes back with a done card, as an agent would.
     private static func finishWork(_ s: State, _ now: Double) {
+        while let at = s.incoming.first, at <= now {
+            s.incoming.removeFirst()
+            s.n += 1
+            let k = s.incoming.count
+            let row: Obj = k == 2 ? ["id": "in\(s.n)", "at": now, "kind": "tool", "name": "Bash", "summary": "git log --oneline -5", "args": "git log --oneline -5", "result": "a1b2c3d Fix"]
+                : k == 1 ? ["id": "in\(s.n)", "at": now, "kind": "assistant", "text": "## Follow-up\n\nOne more change came in: **exports** now keep the column order.\n\n- Faster CSV export\n- A clearer error when a file is too big"]
+                : ["id": "in\(s.n)", "at": now, "kind": "assistant", "text": "Added it to the notes."]
+            s.events["t9", default: []].append(row)
+            if let i = s.index("t9") { s.tasks[i]["updatedAt"] = now }
+        }
         for (id, until) in s.workUntil where until <= now {
             s.workUntil[id] = nil
             guard let i = s.index(id), s.tasks[i]["busy"] as? Bool == true else { continue }
             let isBugReport = s.tasks[i]["title"] as? String == "Bug report on GitHub"
-            let nextSteps: [[String: String]] = isBugReport ? [] : [
-                ["label": "Open a pull request", "kind": "here"],
-                ["label": "Check it again tomorrow", "kind": "remind", "at": "tomorrow 9:00"],
-            ]
+            // The `done` card of demo.json; a bug report's task offers no next steps.
             s.n += 1
             s.events[id, default: []].append([
                 "id": "r\(s.n)", "at": now, "kind": "done",
-                "summary": "**Done.** This is the demo, so nothing ran. On your own Taskdesk an agent does the work on your computer or server and reports back here.",
+                "summary": doneCard["summary"] ?? "",
                 "links": [Any](), "todos": [Any](),
-                "nextSteps": nextSteps,
+                "nextSteps": isBugReport ? [Any]() : (doneCard["nextSteps"] as? [Any] ?? [Any]()),
             ])
-            s.tasks[i].merge(["busy": false, "status": "input", "pending": "done", "now": NSNull(), "preview": "Done.", "updatedAt": now]) { _, x in x }
+            s.tasks[i].merge(["busy": false, "status": "input", "pending": "done", "now": NSNull(), "preview": doneCard["preview"] ?? "", "updatedAt": now]) { _, x in x }
         }
     }
 
@@ -550,6 +546,11 @@ enum Demo {
         // The work per day at API prices: it moves with what was done (the plan's fee would be flat).
         let claude = [31.0, 44.5, 27.2, 52.8, 38.1, 61.4, 22.9, 18.1]
         func share(_ id: String, _ label: String, _ cost: Double) -> Obj { ["id": id, "label": label, "cost": cost, "share": cost / 299.4] }
+        // Who worked when: each day's work split over the three people, their tokens about 45K per dollar at API prices.
+        let split: [String: [Double]] = ["alex": [0.6, 0.5, 0, 0.55, 0.6, 0.5, 0.7, 0.5], "sam": [0.4, 0.3, 0.6, 0.3, 0.25, 0.35, 0, 0.5], "robin": [0, 0.2, 0.4, 0.15, 0.15, 0.15, 0.3, 0]]
+        func work(_ id: String, _ i: Int) -> Double { (claude[i] + perUse[i]) * (split[id]?[i] ?? 0) }
+        func tokens(_ id: String) -> Double { (0 ..< days.count).reduce(0) { $0 + work(id, $1) * 45_000 } }
+        func person(_ id: String, _ label: String, _ cost: Double) -> Obj { var o = share(id, label, cost); o["tokens"] = tokens(id); return o }
         return encode([
             "from": now - 7 * 86_400_000, "to": now, "days": 7, "scope": "all",
             "total": ["cost": 278.0, "paid": 50.0, "perUse": 3.4, "subscriptions": 46.6, "calls": 3120, "tokens": 0],
@@ -561,8 +562,12 @@ enum Demo {
                 ["kind": "openrouter", "label": "OpenRouter", "paidAs": "perUse", "cost": 3.4, "perUse": 3.4, "subscriptions": 0.0, "share": 0.068, "calls": 180, "value": 3.4],
                 ["kind": "ollama", "label": "Ollama", "paidAs": "local", "cost": 0.0, "perUse": 0.0, "subscriptions": 0.0, "share": 0.0, "calls": 40, "value": 0.0],
             ],
-            "perDay": days.enumerated().map { i, d -> Obj in ["day": d, "cost": claude[i] + perUse[i], "byProvider": ["claude": claude[i], "openrouter": perUse[i]]] },
-            "perPerson": [share("alex", "Alex", 160.0), share("sam", "Sam", 95.4), share("robin", "Robin", 44.0)],
+            "perDay": days.enumerated().map { i, d -> Obj in
+                let ids = split.keys.filter { work($0, i) > 0 }
+                return ["day": d, "cost": claude[i] + perUse[i], "byProvider": ["claude": claude[i], "openrouter": perUse[i]],
+                        "byPerson": Dictionary(uniqueKeysWithValues: ids.map { ($0, work($0, i)) }), "tokensByPerson": Dictionary(uniqueKeysWithValues: ids.map { ($0, work($0, i) * 45_000) })]
+            },
+            "perPerson": [person("alex", "Alex", 160.0), person("sam", "Sam", 95.4), person("robin", "Robin", 44.0)],
             "perTask": [share("demo:1", "Fix the login redirect", 120.0), share("demo:2", "Nightly dependency check", 70.0), share("demo:3", "Weekly report for Alex", 50.0),
                         share("demo:4", "Release notes 0.4", 30.0), share("demo:5", "Translate the onboarding", 20.0), share("demo:6", "Research vector stores", 9.4)],
             "work": 299.4,

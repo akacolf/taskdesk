@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The network blocks at the end of Settings › Environments (DevicesView), in the spec's blocks (SettingsTree.Places,
 /// web/settings.cases.json): Taskdesk network (a one-time code to add a phone, a QR code its app scans, or a computer,
-/// text to paste into the desktop app; server/mesh.ts, docs/mesh.md; only the person makes a code, agents get 403; the
+/// text to paste into the desktop app; while the network is off, Add a phone shows the person's own Tailscale pairing
+/// link as a QR code, GET /api/mobile/pair; server/mesh.ts, docs/mesh.md; only the person makes a code, agents get 403; the
 /// code shows right below), Connection (the Taskdesk this phone is paired with: its address, how the app reaches it, and
 /// Your servers: switch, add, remove; Servers.swift; Disconnect) and Shared links (local ports of the server shared only
 /// on its network). In the demo only Leave the demo. Sections only: DevicesView's List holds them. Android's
@@ -56,7 +57,7 @@ struct NetworkSections: View {
             .onChange(of: requestedJoin) { _, kind in
                 guard let kind else { return }
                 requestedJoin = nil
-                Task { await add(kind) }
+                Task { if kind == "pair" { await pairPhone() } else { await add(kind) } }
             }
             .onReceive(timer) { _ in if join != nil { Task { await loadMesh() } } }
             .onChange(of: mesh?.devices.count ?? 0) { _, n in if join != nil, n > devicesAtJoin { join = nil; copied = false } }
@@ -80,14 +81,14 @@ struct NetworkSections: View {
                     .buttonStyle(.borderless).font(.subheadline)
                 }
             }
-        } else {
-            ProgressView()
+        } else if error == nil {
+            SkeletonRows(count: 2)
         }
     }
 
     private func joinSection(_ j: (kind: String, code: String, expires: Date?)) -> some View {
         Section {
-            if j.kind == "phone" {
+            if j.kind == "phone" || j.kind == "pair" {
                 if let img = qr(j.code) {
                     Image(uiImage: img).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 240).frame(maxWidth: .infinity)
                 }
@@ -101,7 +102,7 @@ struct NetworkSections: View {
             }
             Button(tr("Done"), role: .cancel) { join = nil; copied = false }
         } header: {
-            Text(j.kind == "phone" ? tr("Scan it with the other phone's Taskdesk app") : tr("Paste it into the desktop app on the computer"))
+            Text(j.kind == "phone" || j.kind == "pair" ? tr("Scan it with the other phone's Taskdesk app") : tr("Paste it into the desktop app on the computer"))
         } footer: {
             Text(joinFooter(j))
         }
@@ -109,6 +110,8 @@ struct NetworkSections: View {
 
     /// Under the invite link: how long it holds, keep it private, and where it goes on a computer.
     private func joinFooter(_ j: (kind: String, code: String, expires: Date?)) -> String {
+        // The Tailscale pairing link does not expire: it is this phone's own sign-in.
+        if j.kind == "pair" { return tr("The other phone needs Tailscale on, signed in to the same tailnet. Keep it private: whoever scans it acts as you.") }
         var parts: [String] = []
         if let e = j.expires {
             let time: String = e.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))
@@ -152,6 +155,21 @@ struct NetworkSections: View {
             error = nil
         } catch { self.error = error.localizedDescription }
         await loadShares()
+    }
+
+    /// Add a phone while the Taskdesk network is off: the QR code of the person's own Tailscale pairing link.
+    private func pairPhone() async {
+        guard let api = store.api else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let r = try await api.mobilePair()
+            guard let url = r.url else { throw NSError(domain: "pair", code: 0, userInfo: [NSLocalizedDescriptionKey: tr("Tailscale is not running on this server, so the phone cannot reach it.")]) }
+            join = ("pair", url, nil)
+            copied = false
+            devicesAtJoin = mesh?.devices.count ?? 0
+            error = nil
+        } catch { self.error = error.localizedDescription }
     }
 
     private func add(_ kind: String) async {

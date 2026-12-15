@@ -24,7 +24,7 @@ import { byAgent, type Ctx } from '../ctx.ts';
 import { canAttachTerminal, ctxPerson, personHome, trackTerminal } from '../authz.ts';
 import { githubDeviceOf } from '../ghdevice.ts';
 import { MODE, isServer } from '../mode.ts';
-import { getProvider, listProviders } from '../providers.ts';
+import { getProvider, listProviders, shownProviders } from '../providers.ts';
 import { defaultProvider } from '../modelready.ts';
 import { parseServerAccounts } from '../serveraccounts.ts';
 import { listPlaces } from '../places.ts';
@@ -90,7 +90,7 @@ async function detect(ctx: Ctx): Promise<Partial<Record<ItemId, Detected>>> {
       desktop: { ok: true, detail: 'Desktop app' },
     };
   const s = setupBase(ctx);
-  const others = listProviders().filter((p) => p.kind !== 'claude');
+  const others = shownProviders().filter((p) => p.kind !== 'claude');
   const login = s.login && typeof s.login === 'object' && 'email' in s.login ? String((s.login as { email?: string }).email ?? '') : '';
   const envAccounts = isServer() ? parseServerAccounts() : [];
   // A shared server's accounts live in its registry (added on the Models page or in the tour), not only in the env.

@@ -16,6 +16,11 @@ export function monthGrid(month: Date): Date[] {
   return Array.from({ length: 42 }, (_, i) => plusDays(first, i - back));
 }
 
+/** Full spoken label, including the month and year for days that spill into the grid. */
+export function calendarDayFormatter(locale?: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+}
+
 /** A short label for a day: Today, Tomorrow, Yesterday, else "Wed 16 Dec" (with the year when it is not this year). */
 export function dayLabel(v: string, now = new Date()): string {
   const d = parseDay(v);

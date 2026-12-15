@@ -60,6 +60,19 @@ export function cleanSnippet(raw: unknown, id: string, now = Date.now()): { snip
   return { snippet: out };
 }
 
+/** Titles before a name, with or without the dot. */
+const TITLES = /^(?:(?:dr|prof|mr|mrs|ms|herr|frau)(?:\.\s*|\s+))+/i;
+/** A degree or suffix, which may follow a name after a comma. */
+const SUFFIX = /^(?:ph\.?d|mba|md|m\.?sc|b\.?sc|jr|sr)\.?$/i;
+
+/** A name without the comma parts that are only degrees, so "Doe, Jane" stays and "Jane Doe, PhD" loses ", PhD". */
+function dropSuffixes(name: string): string {
+  return name
+    .split(",")
+    .filter((part, i) => i === 0 || !part.trim().split(/\s+/).every((w) => SUFFIX.test(w)))
+    .join(",");
+}
+
 /** The first name of a person from how a mail names them: "Jane Doe <jane@example.com>", "Doe, Jane", "jane.doe@…". */
 export function firstNameOf(who: string): string {
   const a = parseAddrs(who)[0];
@@ -67,6 +80,10 @@ export function firstNameOf(who: string): string {
   const bare = a && !a.name && !a.email.includes("@") ? a.email : "";
   let name = (bare || a?.name || "").replace(/^["']|["']$/g, "").trim();
   if (name.includes("@")) name = "";
+  name = dropSuffixes(name)
+    .split(",")
+    .map((part) => part.trim().replace(TITLES, ""))
+    .join(",");
   if (name.includes(",")) name = name.split(",").slice(1).join(",").trim() || name.split(",")[0];
   let first = name.split(/\s+/).find((w) => /\p{L}/u.test(w)) ?? "";
   if (!first) {
@@ -85,7 +102,7 @@ export function firstNameOf(who: string): string {
 export function fullNameOf(who: string): string {
   const a = parseAddrs(who)[0];
   const bare = a && !a.name && !a.email.includes("@") ? a.email : "";
-  const name = (bare || a?.name || "").replace(/^["']|["']$/g, "").trim();
+  const name = dropSuffixes((bare || a?.name || "").replace(/^["']|["']$/g, "").trim());
   if (!name || name.includes("@")) return firstNameOf(who);
   return name.includes(",") ? `${name.split(",").slice(1).join(",").trim()} ${name.split(",")[0].trim()}`.trim() : name;
 }

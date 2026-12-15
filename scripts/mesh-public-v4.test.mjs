@@ -19,7 +19,7 @@ async function runLib(call, { routeSrc = '' } = {}) {
     const outLine = routeSrc ? `1.1.1.1 via 10.0.0.1 dev eth0 src ${routeSrc} uid 0` : ''
     fs.writeFileSync(ipBin, `#!/usr/bin/env bash\n${outLine ? `printf '%s\\n' '${outLine}'` : 'exit 1'}\n`, { mode: 0o755 })
     return await new Promise((resolve) => {
-      const child = spawn('bash', ['-c', `set -euo pipefail; . "${LIB}"; ${call}`], {
+      const child = spawn('bash', ['--norc', '-c', `set -euo pipefail; . "${LIB}"; ${call}`], {
         env: { PATH: `${dir}:${process.env.PATH}` },
       })
       let stdout = ''

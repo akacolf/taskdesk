@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// The Issues tab (docs/todos.md, the web's Issues page in web/Issues.tsx): the issue tracker on the phone. Like the
-/// web's board by default: one lane at a time, Backlog · You · Agents · Done (`lane`, web/issues.ts laneOf), the Agents
-/// lane with each agent's task live (working, needs you); Done shows the last 14 days. The other view (⋯ menu) is the
-/// list by status. Group chips, search, Only mine; a tap opens the issue, a swipe marks it done or starts an agent on
-/// it. Same words and rules as web/issues.ts.
+/// The To-dos tab (docs/todos.md, the web's To-dos page in web/Issues.tsx): things people do, in the person's style
+/// (`todoStyle`, Settings › Chats › To-dos). Simple, the default: a plain checklist by due date (`dueSections`), a circle
+/// ticks it. Advanced: the issue tracker like the web's, the board one lane at a time (Todo · I do it · Done, web/issues.ts
+/// laneOf; Done shows the last 14 days) or the list by status. Group chips, search, Mine · Everyone only with several
+/// people (`whoShown`); a tap opens the to-do, a swipe marks it done. What agents do (a task's own issue) never shows
+/// (`forPeople`). Same words and rules as web/issues.ts.
 enum IssueRules {
     static let statuses = ["backlog", "todo", "progress", "review", "done", "canceled"]
     static let names = ["backlog": "Backlog", "todo": "To do", "progress": "Doing", "review": "To check", "done": "Done", "canceled": "Won't do"]
@@ -31,21 +32,67 @@ enum IssueRules {
         return words.allSatisfy { hay.contains($0) }
     }
 
-    /// The board's lanes (web/issues.ts LANES): Todo, I do it, Agent does it, Done.
+    /// The board's lanes (web/issues.ts LANES): Todo, I do it, Done. To-dos are things people do: no agents' lane.
     enum Lane: String, CaseIterable, Identifiable {
-        case backlog, people, agents, done
+        case backlog, people, done
         var id: String { rawValue }
-        var name: String { switch self { case .backlog: tr("Todo"); case .people: tr("I do it"); case .agents: tr("Agent does it"); case .done: tr("Done") } }
+        var name: String { switch self { case .backlog: tr("Todo"); case .people: tr("I do it"); case .done: tr("Done") } }
     }
 
-    /// The board's lane of an issue (web/issues.ts laneOf): Done (also canceled), Agents (an agent does it), Backlog
-    /// (nobody does it yet), else the people's lane (a person does it).
+    /// The board's lane of an issue (web/issues.ts laneOf): Done (also canceled), Backlog (nobody does it yet), else the
+    /// people's lane (a person does it).
     static func lane(_ i: Issue) -> Lane {
         if closed(i) { return .done }
-        if i.assignee == "agent" { return .agents }
         if i.assignee == nil || i.assignee == "" { return .backlog }
         return .people
     }
+
+    /// Whether a to-do shows on the To-dos tab at all: never the issues agents do, each task's own (web/issues.ts forPeople).
+    static func forPeople(_ i: Issue) -> Bool { i.assignee != "agent" }
+
+    /// The filter, the same words as the task lists (web/issues.ts WHO): Mine (the default: what I do myself) or
+    /// Everyone (the whole team's list with what nobody does yet). Shown only with several people. Kept on this device.
+    enum Who: String, CaseIterable, Identifiable {
+        case mine, all
+        var id: String { rawValue }
+        var name: String { switch self { case .mine: tr("Mine"); case .all: tr("Everyone") } }
+    }
+    /// A saved filter read back; anything else is Mine (also the old Agents filter; web/issues.ts cleanWho).
+    static func cleanWho(_ v: String?) -> Who { v == Who.all.rawValue ? .all : .mine }
+    /// Mine · Everyone shows only when more than one person is on this server (web/issues.ts whoShown).
+    static func whoShown(people: Int) -> Bool { people > 1 }
+    /// Whether a to-do shows under the filter (web/issues.ts shownFor): never what agents do; alone (`team` false)
+    /// everything; Everyone everything; Mine what I do, and in the simple list also what nobody does yet.
+    static func shown(_ i: Issue, who: Who, me: String, team: Bool, simple: Bool) -> Bool {
+        if !forPeople(i) { return false }
+        if !team || who == .all { return true }
+        return i.assignee == me || (simple && (i.assignee ?? "").isEmpty)
+    }
+
+    /// The To-dos tab's style (the person's `todoStyle`, web/issues.ts todoStyleOf): simple unless "advanced" was picked.
+    static func simpleStyle(_ v: String?) -> Bool { v != "advanced" }
+
+    /// The simple list's order inside a section (web/todos.ts byDue): earliest due first, then the ones without a date,
+    /// newest first.
+    static func byDue(_ a: Issue, _ b: Issue) -> Bool {
+        switch (a.due.flatMap(TodoRules.date), b.due.flatMap(TodoRules.date)) {
+        case let (x?, y?): return x == y ? a.at > b.at : x < y
+        case (.some, nil): return true
+        case (nil, .some): return false
+        default: return a.at > b.at
+        }
+    }
+
+    /// The simple list's sections (web/issues.ts dueSections): open to-dos by due date (Overdue, Today, Next 7 days,
+    /// Later, No date), soonest first inside, only the sections with something in them.
+    static func dueSections(_ items: [Issue], now: Date = Date()) -> [(bucket: String, items: [Issue])] {
+        let open = items.filter { !closed($0) }
+        return TodoRules.buckets.map { b in (bucket: b, items: open.filter { TodoRules.bucket($0.due, now: now) == b }.sorted(by: byDue)) }
+            .filter { !$0.items.isEmpty }
+    }
+
+    /// The simple list names who does a to-do only when one on screen is someone else's (web/issues.ts othersShown).
+    static func othersShown(_ items: [Issue], me: String) -> Bool { items.contains { ($0.assignee ?? "").isEmpty == false && $0.assignee != me } }
 
     /// The manual order (smaller first), then newest first (web/Issues.tsx `manual`).
     static func manual(_ a: Issue, _ b: Issue) -> Bool {
@@ -201,7 +248,6 @@ enum IssueRules {
         case .status: return name(key)
         case .priority: return tr(priorities[Int(key) ?? 0])
         case .who:
-            if key == "agent" { return tr("Agent") }
             if key.isEmpty { return tr("Nobody yet") }
             if key == list?.me { return tr("You") }
             return list?.people.first { $0.id == key }?.name ?? key
@@ -213,7 +259,7 @@ enum IssueRules {
         }
     }
 
-    /// What a move into a lane changes (web/issues.ts dropInto); the agents' lane is "Start with an agent" instead.
+    /// What a move into a lane changes (web/issues.ts dropInto).
     static func moveInto(_ lane: Lane, _ i: Issue, me: String) -> [String: Any] {
         switch lane {
         case .done: return ["status": "done"]
@@ -222,19 +268,7 @@ enum IssueRules {
             let keep = ["backlog", "done", "canceled"].contains(i.status) ? "todo" : i.status
             let who = i.assignee.flatMap { $0 == "agent" || $0.isEmpty ? nil : $0 } ?? me
             return ["status": keep, "assignee": who]
-        case .agents: return ["assignee": "agent", "status": "progress"]
         }
-    }
-
-    /// Only mine (the web's Mine): I do it or I made it.
-    static func mine(_ i: Issue, me: String) -> Bool { i.assignee == me || i.creator == me }
-
-    /// The live state of an agent's task (web/Issues.tsx AgentState): Archived, Needs you (Done · check it), Working, Idle.
-    static func agentState(_ t: TaskItem) -> (text: String, color: Color, dot: Bool) {
-        if t.status == "archived" { return (tr("Archived"), Palette.inkFaint, false) }
-        if t.view == .input { return (t.pending == "done" ? tr("Done · check it") : tr("Needs you"), Palette.danger, true) }
-        if t.busy || t.status == "working" { return (tr("Working"), Palette.live, true) }
-        return (tr("Idle"), Palette.inkMuted, false)
     }
 
     static func statusIcon(_ s: String) -> String {
@@ -289,10 +323,9 @@ extension Store {
     var issueGroups: [IssueGroup] { issueList?.groups ?? [] }
     func issueGroup(_ id: String?) -> IssueGroup? { issueGroups.first { $0.id == id } }
     func labelColor(_ name: String) -> Color { Color(personHex: issueList?.labels.first { $0.name == name }?.color ?? "") ?? Palette.inkFaint }
-    /// "You", a teammate's name, "Agent" or "Nobody yet".
+    /// "You", a teammate's name or "Nobody yet".
     func assigneeName(_ a: String?) -> String {
-        guard let a else { return tr("Nobody yet") }
-        if a == "agent" { return tr("Agent") }
+        guard let a, !a.isEmpty else { return tr("Nobody yet") }
         if a == issueList?.me { return tr("You") }
         return issueList?.people.first { $0.id == a }?.name ?? a
     }
@@ -336,36 +369,21 @@ extension Store {
         }
     }
 
-    /// "Start with an agent" (web/Issues.tsx startAgent): a new task does the issue and marks it done. Its id to open.
-    func startAgent(on i: Issue) async -> String? {
-        guard let api else { return nil }
-        if let t = i.agentTask, let task = task(t), task.status != "archived" { return task.id }
-        // Into the Agents lane at once (web/Issues.tsx startAgent); the reload brings the task's id.
-        if var l = issueList, let n = l.issues.firstIndex(where: { $0.id == i.id }) {
-            l.issues[n].assignee = "agent"; l.issues[n].status = "progress"
-            issueList = l
-        }
-        do {
-            let t = try await api.todoTask(["id": i.id])
-            await refresh()
-            return t.id
-        } catch {
-            notice = error.localizedDescription
-            await loadIssues()
-            return nil
-        }
-    }
+    /// The To-dos tab's style, the person's own setting (GET /api/settings/personal `todoStyle`): simple unless
+    /// "advanced" (also before the settings are read, and on an older server).
+    var todoSimple: Bool { IssueRules.simpleStyle(personal?.todoStyle) }
 }
 
-/// The Issues tab's page: the lanes (default) or the list by status.
+/// The To-dos tab's page: the simple checklist (default), or the advanced lanes or list by status.
 struct IssuesView: View {
     @EnvironmentObject var store: Store
-    /// Opens a task (the agent's, or the one the issue came from).
+    /// Opens a task (the one a done card's to-do came from).
     let openTask: (String) -> Void
     /// "lanes" (the web's board, one lane at a time) or "list" (by status); this device remembers it.
     @AppStorage("issueView") private var view = "lanes"
     @AppStorage("issueLane") private var lane = IssueRules.Lane.people.rawValue
-    @AppStorage("issueMine") private var onlyMine = false
+    /// Mine · Everyone (web/issues.ts WHO), shown only with several people; this device remembers it.
+    @AppStorage("issueWho") private var whoRaw = IssueRules.Who.mine.rawValue
     @AppStorage("issueGroupFilter") private var groupFilter = "all"
     /// How open to-dos are ordered (Linear's Display › Ordering; web/issues.ts ORDERINGS): Priority by default.
     @AppStorage("issueOrderBy") private var orderRaw = IssueRules.OrderBy.priority.rawValue
@@ -380,8 +398,15 @@ struct IssuesView: View {
     @State private var adding = false
     @State private var showDone = false
     @State private var showOlder = false
+    /// Ticked in the simple list a moment ago: struck through in their place for 3 s, then down to Done (web/Issues.tsx
+    /// `justDone`).
+    @State private var justDone: Set<String> = []
 
     private var me: String { store.issueList?.me ?? "me" }
+    private var simple: Bool { store.todoSimple }
+    /// Several people on this server: Mine · Everyone shows (web/issues.ts whoShown).
+    private var team: Bool { IssueRules.whoShown(people: store.issueList?.people.count ?? 0) }
+    private var who: IssueRules.Who { IssueRules.cleanWho(whoRaw) }
     private var currentLane: IssueRules.Lane { IssueRules.Lane(rawValue: lane) ?? .people }
     private var orderBy: IssueRules.OrderBy { IssueRules.OrderBy(rawValue: orderRaw) ?? .priority }
     private var isBoard: Bool { view != "list" }
@@ -408,19 +433,29 @@ struct IssuesView: View {
 
     private var shown: [Issue] {
         guard let l = store.issueList else { return [] }
+        let (who, team, simple) = (who, team, simple)
         return l.issues.filter { i in
             (groupFilter == "all" || i.group == groupFilter)
-                && (!onlyMine || IssueRules.mine(i, me: l.me))
+                && IssueRules.shown(i, who: who, me: l.me, team: team, simple: simple)
                 && IssueRules.matches(i, query)
         }
     }
 
     var body: some View {
         let all = shown
-        let cols = isBoard && !lanes ? columns(all) : []
+        let cols = !simple && isBoard && !lanes ? columns(all) : []
         List {
             Section {
-                if lanes {
+                if team {
+                    Picker(tr("Whose to-dos"), selection: Haptics.ticking($whoRaw)) {
+                        ForEach(IssueRules.Who.allCases) { Text($0.name).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+                if lanes && !simple {
                     Picker(tr("Lane"), selection: Haptics.ticking($lane)) {
                         ForEach(IssueRules.Lane.allCases) { Text($0.name).tag($0.rawValue) }
                     }
@@ -432,11 +467,12 @@ struct IssuesView: View {
                 if !store.issueGroups.isEmpty {
                     groupChips.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
-                if isBoard && !lanes {
+                if !simple && isBoard && !lanes {
                     columnChips(cols).listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
             }
-            if !isBoard { listSections(all) } else if lanes { laneSection(all) } else { columnSection(all, cols) }
+            if store.issueList == nil { Section { SkeletonRows(count: 4) } }
+            else if simple { simpleSections(all) } else if !isBoard { listSections(all) } else if lanes { laneSection(all) } else { columnSection(all, cols) }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -449,35 +485,43 @@ struct IssuesView: View {
         .onChange(of: view) { _, _ in showOlder = false; column = nil }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // Display (Linear's Display options, web/issues.ts): layout, grouping, ordering with its direction.
-                Menu {
-                    Picker(tr("Layout"), selection: $view) {
-                        Label(tr("List"), systemImage: "list.bullet").tag("list")
-                        Label(tr("Board"), systemImage: "rectangle.split.3x1").tag("lanes")
-                    }
-                    .pickerStyle(.inline)
-                    Picker(selection: groupBinding) {
-                        ForEach(IssueRules.GroupBy.forLayout(board: isBoard)) { g in Text(g.name).tag(g.rawValue) }
-                    } label: { Label(isBoard ? tr("Columns") : tr("Grouping"), systemImage: "square.grid.2x2") }
-                    .pickerStyle(.menu)
-                    Picker(selection: $orderRaw) {
-                        ForEach(IssueRules.OrderBy.allCases) { o in Label(o.name, systemImage: o.icon).tag(o.rawValue) }
-                    } label: { Label(tr("Ordering"), systemImage: "arrow.up.arrow.down") }
-                    .pickerStyle(.menu)
-                    if orderBy.hasDirection {
-                        Button { desc.toggle() } label: {
-                            Label(desc ? tr("Descending") : tr("Ascending"), systemImage: desc ? "arrow.up" : "arrow.down")
+                if simple {
+                    // The simple list has no Display options: only the way to the advanced page (web: More ›).
+                    Menu {
+                        Button { Task { await setStyle("advanced") } } label: { Label(tr("Advanced to-dos: board, status, priority"), systemImage: "rectangle.split.3x1") }
+                    } label: { Label(tr("More"), systemImage: "ellipsis.circle") }
+                } else {
+                    // Display (Linear's Display options, web/issues.ts): layout, grouping, ordering with its direction.
+                    Menu {
+                        Picker(tr("Layout"), selection: $view) {
+                            Label(tr("List"), systemImage: "list.bullet").tag("list")
+                            Label(tr("Board"), systemImage: "rectangle.split.3x1").tag("lanes")
                         }
+                        .pickerStyle(.inline)
+                        Picker(selection: groupBinding) {
+                            ForEach(IssueRules.GroupBy.forLayout(board: isBoard)) { g in Text(g.name).tag(g.rawValue) }
+                        } label: { Label(isBoard ? tr("Columns") : tr("Grouping"), systemImage: "square.grid.2x2") }
+                        .pickerStyle(.menu)
+                        Picker(selection: $orderRaw) {
+                            ForEach(IssueRules.OrderBy.allCases) { o in Label(o.name, systemImage: o.icon).tag(o.rawValue) }
+                        } label: { Label(tr("Ordering"), systemImage: "arrow.up.arrow.down") }
+                        .pickerStyle(.menu)
+                        if orderBy.hasDirection {
+                            Button { desc.toggle() } label: {
+                                Label(desc ? tr("Descending") : tr("Ascending"), systemImage: desc ? "arrow.up" : "arrow.down")
+                            }
+                        }
+                        if !isDefault {
+                            Button {
+                                orderRaw = IssueRules.OrderBy.priority.rawValue; desc = false
+                                listGroupRaw = IssueRules.GroupBy.status.rawValue; boardGroupRaw = IssueRules.GroupBy.who.rawValue
+                            } label: { Label(tr("Reset to default"), systemImage: "arrow.counterclockwise") }
+                        }
+                        Divider()
+                        Button { Task { await setStyle("simple") } } label: { Label(tr("Simple checklist"), systemImage: "checklist") }
+                    } label: {
+                        Label(tr("Display"), systemImage: !isDefault ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                     }
-                    Toggle(isOn: $onlyMine) { Label(tr("Only mine"), systemImage: "person") }
-                    if !isDefault {
-                        Button {
-                            orderRaw = IssueRules.OrderBy.priority.rawValue; desc = false
-                            listGroupRaw = IssueRules.GroupBy.status.rawValue; boardGroupRaw = IssueRules.GroupBy.who.rawValue
-                        } label: { Label(tr("Reset to default"), systemImage: "arrow.counterclockwise") }
-                    }
-                } label: {
-                    Label(tr("Display"), systemImage: onlyMine || !isDefault ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -498,10 +542,11 @@ struct IssuesView: View {
         .sheet(isPresented: $adding) {
             // A new issue goes where the person looks: their own lane gets it for them, every other place the backlog.
             // A board column gives its status, priority, group or label.
-            let col = isBoard && !lanes ? (columns(shown).first { $0.key == column } ?? columns(shown).first)?.key : nil
+            let col = (cols.first { $0.key == column } ?? cols.first)?.key
             let colGroup = groupBy == .group ? col.flatMap { $0.isEmpty ? nil : $0 } : nil
             let colLabel = groupBy == .label ? col.flatMap { k in k == IssueRules.noLabel ? nil : (store.issueList?.labels.first { $0.name.lowercased() == k }?.name ?? k) } : nil
-            IssueEditor(issue: nil, defaultGroup: colGroup ?? (groupFilter == "all" ? nil : groupFilter), mine: lanes && currentLane == .people,
+            // Simple: a new to-do is always mine (web/issues.ts quickAddHow).
+            IssueEditor(issue: nil, defaultGroup: colGroup ?? (groupFilter == "all" ? nil : groupFilter), mine: simple || (lanes && currentLane == .people) || (team && who == .mine),
                         defaultStatus: groupBy == .status ? col : nil, defaultPriority: groupBy == .priority ? col.flatMap { Int($0) } : nil,
                         defaultLabel: colLabel, openTask: openTask).environmentObject(store)
         }
@@ -515,7 +560,6 @@ struct IssuesView: View {
         let hint = switch l {
         case .backlog: tr("Not sorted yet")
         case .people: tr("By {name}", ["name": orderBy.name.lowercased()])
-        case .agents: tr("Working on it")
         case .done: showOlder ? tr("All") : tr("Last 14 days")
         }
         Section {
@@ -549,7 +593,6 @@ struct IssuesView: View {
         switch l {
         case .backlog: return tr("Nothing here yet. Add a to-do with +.")
         case .people: return tr("Nothing for you to do.")
-        case .agents: return tr("No agent works on a to-do. Swipe a to-do to the left to hand it to one.")
         case .done: return hasOlder ? tr("Nothing done in the last 14 days.") : tr("Nothing done lately.")
         }
     }
@@ -696,11 +739,8 @@ struct IssuesView: View {
                 }
             }
             .swipeActions(edge: .trailing) {
-                if !IssueRules.closed(i) && i.assignee != "agent" {
-                    Button { Task { if let id = await store.startAgent(on: i) { openTask(id) } } } label: { Label(tr("Agent"), systemImage: "play") }.tint(.indigo)
-                }
                 // From the backlog into the person's own lane (web: drop on You do it).
-                if IssueRules.lane(i) == .backlog {
+                if !simple && IssueRules.lane(i) == .backlog {
                     Button { Task { _ = await store.editIssue(i, IssueRules.moveInto(.people, i, me: me)) } } label: { Label(tr("Take it"), systemImage: "person") }.tint(.blue)
                 }
             }
@@ -710,16 +750,139 @@ struct IssuesView: View {
         Haptics.selection()
         Task { _ = await store.editIssue(i, ["status": "done"]) }
     }
+
+    // MARK: The simple checklist
+
+    /// The simple list (web/Issues.tsx `simpleList`): the open to-dos under Overdue, Today, Next 7 days, Later, No date
+    /// (only the sections with something in them; a just ticked one keeps its place), then Done folded at the bottom
+    /// (the last 14 days, last done first).
+    @ViewBuilder private func simpleSections(_ all: [Issue]) -> some View {
+        let open = all.filter { !IssueRules.closed($0) || justDone.contains($0.id) }.map { i -> Issue in
+            var x = i
+            if justDone.contains(i.id) { x.status = "todo" }
+            return x
+        }
+        let secs = IssueRules.dueSections(open)
+        let done = all.filter { IssueRules.closed($0) && !justDone.contains($0.id) && IssueRules.recentDone($0) }.sorted(by: IssueRules.byDone)
+        let others = IssueRules.othersShown(all, me: me)
+        ForEach(secs, id: \.bucket) { sec in
+            Section {
+                ForEach(sec.items) { simpleRow($0, others: others) }
+            } header: {
+                HStack(spacing: 6) {
+                    Text(tr(sec.bucket)).foregroundStyle(sec.bucket == "Overdue" ? Palette.danger : Palette.ink)
+                    Text("\(sec.items.count)").foregroundStyle(Palette.inkFaint)
+                }
+                .font(.footnote.weight(.semibold))
+                .textCase(nil)
+            }
+        }
+        if !done.isEmpty {
+            Section {
+                if showDone { ForEach(done) { simpleRow($0, others: others) } }
+            } header: {
+                Button { withAnimation(.snappy) { showDone.toggle() } } label: {
+                    HStack(spacing: 6) {
+                        Text(tr("Done")).foregroundStyle(Palette.ink)
+                        Text("\(done.count)").foregroundStyle(Palette.inkFaint)
+                        Image(systemName: showDone ? "chevron.down" : "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Palette.inkFaint)
+                    }
+                    .font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .textCase(nil)
+                .accessibilityLabel(showDone ? tr("Hide done to-dos") : tr("Show done to-dos"))
+            }
+        }
+        if secs.isEmpty {
+            Text(query.isEmpty ? tr("Nothing to do.") : tr("No to-do matches."))
+                .font(.subheadline).foregroundStyle(Palette.inkMuted)
+                .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 24)
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+        }
+    }
+
+    /// One row of the simple list: a circle to tick, the title (struck through once done), the group (while all groups
+    /// show), the due date, and who does it only when a to-do on screen is someone else's.
+    private func simpleRow(_ i: Issue, others: Bool) -> some View {
+        let ticked = IssueRules.closed(i) || justDone.contains(i.id)
+        return Button { editing = store.issueList?.issues.first { $0.id == i.id } ?? i } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Button { check(i) } label: {
+                    Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20))
+                        .foregroundStyle(ticked ? Palette.inkFaint : Palette.inkMuted)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(ticked ? tr("Mark as not done") : tr("Mark as done"))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(i.text).font(.body).foregroundStyle(ticked ? Palette.inkFaint : Palette.ink).strikethrough(ticked).multilineTextAlignment(.leading)
+                    let group = groupFilter == "all" ? store.issueGroup(i.group) : nil
+                    let due = ticked ? nil : i.due.map { TodoRules.label($0) }
+                    if group != nil || due != nil || others {
+                        HStack(spacing: 8) {
+                            if let due { Text(due.text).fontWeight(.medium).foregroundStyle(TodoRules.color(due.tone)) }
+                            if let group {
+                                HStack(spacing: 4) {
+                                    Circle().fill(Color(personHex: group.color) ?? Palette.inkFaint).frame(width: 7, height: 7)
+                                    Text(group.name)
+                                }
+                                .foregroundStyle(Palette.inkFaint)
+                            }
+                            if others { Label(store.assigneeName(i.assignee), systemImage: "person").labelStyle(.titleAndIcon).foregroundStyle(Palette.inkMuted) }
+                        }
+                        .font(.caption)
+                        .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.clear.raisedCard())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    /// Ticks a to-do in the simple list: done (it stays struck through in its place for 3 s, then goes down to Done),
+    /// or open again (web/Issues.tsx `check`).
+    private func check(_ i: Issue) {
+        // The list's own copy: a just ticked row shows as open while it waits for its 3 s.
+        let real = store.issueList?.issues.first { $0.id == i.id } ?? i
+        let closed = IssueRules.closed(real)
+        Haptics.light()
+        if closed {
+            _ = withAnimation(.snappy) { justDone.remove(i.id) }
+        } else {
+            withAnimation(.snappy) { _ = justDone.insert(i.id) }
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                _ = withAnimation(.snappy) { justDone.remove(i.id) }
+            }
+        }
+        Task { _ = await store.editIssue(real, ["status": closed ? "todo" : "done"]) }
+    }
+
+    /// Simple checklist or advanced: the person's own setting on the server (`todoStyle`), the same one Settings ›
+    /// Chats › To-dos changes.
+    private func setStyle(_ v: String) async {
+        guard let api = store.api else { return }
+        do { store.personal = try await api.setPersonal("todoStyle", v) } catch { store.notice = error.localizedDescription }
+    }
 }
 
-/// One issue in the list: priority, key, title; below its labels, who does it (an agent's live state) and the due date.
+/// One issue in the advanced list: priority, key, title; below its labels, who does it and the due date.
 /// It gets what it shows from the Store when it is made and does not observe the Store itself, and it is Equatable on
 /// that (`.equatable()` in the list): a change elsewhere redraws no issue row.
 struct IssueRow: View, Equatable {
     struct LabelDot: Equatable { let name: String; let color: Color }
     let issue: Issue
-    /// The task of the agent that does it (an agent's issue whose task is in the list).
-    let agent: TaskItem?
     /// Who does it, when the row names them (nil: not shown).
     let assignee: String?
     let labels: [LabelDot]
@@ -728,7 +891,6 @@ struct IssueRow: View, Equatable {
 
     @MainActor init(issue: Issue, store: Store) {
         self.issue = issue
-        agent = issue.assignee == "agent" ? issue.agentTask.flatMap { store.task($0) } : nil
         assignee = (issue.assignee != nil || (store.issueList?.people.count ?? 0) > 1) ? store.assigneeName(issue.assignee) : nil
         labels = issue.labels.prefix(3).map { LabelDot(name: $0, color: store.labelColor($0)) }
         groupName = store.issueGroup(issue.group)?.name
@@ -736,7 +898,7 @@ struct IssueRow: View, Equatable {
     }
 
     static func == (a: IssueRow, b: IssueRow) -> Bool {
-        a.issue == b.issue && a.agent == b.agent && a.assignee == b.assignee && a.labels == b.labels && a.groupName == b.groupName
+        a.issue == b.issue && a.assignee == b.assignee && a.labels == b.labels && a.groupName == b.groupName
             && a.due?.text == b.due?.text && a.due?.tone == b.due?.tone
     }
 
@@ -755,16 +917,8 @@ struct IssueRow: View, Equatable {
                 HStack(spacing: 8) {
                     // Linear's rows lead with the key.
                     Text(issue.key).monospacedDigit().foregroundStyle(Palette.inkFaint)
-                    if let agent, !closed {
-                        let st = IssueRules.agentState(agent)
-                        HStack(spacing: 4) {
-                            if st.dot { Circle().fill(st.color).frame(width: 6, height: 6) }
-                            Text(st.text)
-                        }
-                        .fontWeight(.medium)
-                        .foregroundStyle(st.color)
-                    } else if let assignee {
-                        Label(assignee, systemImage: issue.assignee == "agent" ? "sparkle" : "person")
+                    if let assignee {
+                        Label(assignee, systemImage: "person")
                             .labelStyle(.titleAndIcon).foregroundStyle(Palette.inkMuted)
                     }
                     if let d = due, !closed {
@@ -783,10 +937,6 @@ struct IssueRow: View, Equatable {
                 }
                 .font(.caption)
                 .lineLimit(1)
-                // A working agent's Now line (web: the card's `is-now`).
-                if !closed, let agent, agent.busy || agent.status == "working", let now = agent.now?.text, !now.isEmpty {
-                    Text(now).font(.caption).foregroundStyle(Palette.inkFaint).lineLimit(1)
-                }
             }
             Spacer(minLength: 0)
         }
@@ -795,8 +945,9 @@ struct IssueRow: View, Equatable {
 }
 
 /// An issue's page (sheet), laid out like Linear's: the key, a large title, the notes, then the properties as chips
-/// (status, priority, who does it, due date, group, tags; each a menu) and the agent's task. Save (top right) closes
-/// the page at once and saves behind it; a failed save shows as the app's notice.
+/// (status, priority, who does it, due date, group, tags; each a menu; the simple style only who does it, due date and
+/// group, web/Issues.tsx) and the chat a done card's to-do came from. Save (top right) closes the page at once and saves
+/// behind it; a failed save shows as the app's notice.
 /// `issue` nil: a new issue (left without group and labels, a small model files and labels it, like the web's quick add).
 struct IssueEditor: View {
     @EnvironmentObject var store: Store
@@ -823,6 +974,8 @@ struct IssueEditor: View {
     @State private var day = Date()
     @State private var busy = false
     @FocusState private var titleFocus: Bool
+    /// The simple style: no status, priority or tags (web/Issues.tsx).
+    private var simple: Bool { store.todoSimple }
 
     var body: some View {
         NavigationStack {
@@ -847,7 +1000,7 @@ struct IssueEditor: View {
                             .padding(10)
                             .raisedCard()
                     }
-                    if let i = issue { agentPart(i) }
+                    if let i = issue { fromPart(i) }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
@@ -881,24 +1034,28 @@ struct IssueEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(tr("Properties")).font(.footnote.weight(.medium)).foregroundStyle(Palette.inkFaint)
             FlowLayout(spacing: 8) {
-                Menu {
-                    Picker(tr("Status"), selection: $status) {
-                        ForEach(IssueRules.statuses, id: \.self) { s in Label(IssueRules.name(s), systemImage: IssueRules.statusIcon(s)).tag(s) }
-                    }
-                } label: { chip(IssueRules.statusIcon(status), IssueRules.name(status), tint: IssueRules.statusColor(status)) }
-                Menu {
-                    Picker(tr("Priority"), selection: $priority) {
-                        ForEach([1, 2, 3, 4, 0], id: \.self) { p in Label(tr(IssueRules.priorities[p]), systemImage: IssueRules.priorityIcon(p)).tag(p) }
-                    }
-                } label: { chip(IssueRules.priorityIcon(priority), tr(IssueRules.priorities[priority]), tint: priority == 1 ? Palette.danger : Palette.inkMuted) }
-                Menu {
-                    Picker(tr("Who does it"), selection: $assignee) {
-                        Text(tr("Nobody yet")).tag(String?.none)
-                        if let me = store.issueList?.me { Text(tr("You")).tag(Optional(me)) }
-                        ForEach((store.issueList?.people ?? []).filter { $0.id != store.issueList?.me }, id: \.id) { p in Text(p.name).tag(Optional(p.id)) }
-                        if issue?.assignee == "agent" { Text(tr("An agent")).tag(Optional("agent")) }
-                    }
-                } label: { chip(assignee == "agent" ? "sparkle" : "person.crop.circle", store.assigneeName(assignee), faint: assignee == nil) }
+                if !simple {
+                    Menu {
+                        Picker(tr("Status"), selection: $status) {
+                            ForEach(IssueRules.statuses, id: \.self) { s in Label(IssueRules.name(s), systemImage: IssueRules.statusIcon(s)).tag(s) }
+                        }
+                    } label: { chip(IssueRules.statusIcon(status), IssueRules.name(status), tint: IssueRules.statusColor(status)) }
+                    Menu {
+                        Picker(tr("Priority"), selection: $priority) {
+                            ForEach([1, 2, 3, 4, 0], id: \.self) { p in Label(tr(IssueRules.priorities[p]), systemImage: IssueRules.priorityIcon(p)).tag(p) }
+                        }
+                    } label: { chip(IssueRules.priorityIcon(priority), tr(IssueRules.priorities[priority]), tint: priority == 1 ? Palette.danger : Palette.inkMuted) }
+                }
+                // Who does it: with several people, or when someone else does it (web/Issues.tsx).
+                if !simple || IssueRules.whoShown(people: store.issueList?.people.count ?? 0) || (assignee != nil && assignee != store.issueList?.me) {
+                    Menu {
+                        Picker(tr("Who does it"), selection: $assignee) {
+                            Text(tr("Nobody yet")).tag(String?.none)
+                            if let me = store.issueList?.me { Text(tr("You")).tag(Optional(me)) }
+                            ForEach((store.issueList?.people ?? []).filter { $0.id != store.issueList?.me }, id: \.id) { p in Text(p.name).tag(Optional(p.id)) }
+                        }
+                    } label: { chip("person.crop.circle", store.assigneeName(assignee), faint: assignee == nil) }
+                }
                 Menu {
                     Button { setDue(Date()) } label: { Label(tr("Today"), systemImage: "sun.max") }
                     Button { setDue(Calendar.current.date(byAdding: .day, value: 1, to: Date())!) } label: { Label(tr("Tomorrow"), systemImage: "sunrise") }
@@ -929,7 +1086,7 @@ struct IssueEditor: View {
                         }
                     }
                 }
-                if let all = store.issueList?.labels, !all.isEmpty {
+                if !simple, let all = store.issueList?.labels, !all.isEmpty {
                     Menu {
                         ForEach(all, id: \.name) { l in
                             Toggle(isOn: Binding(get: { labels.contains(l.name) }, set: { on in if on { labels.insert(l.name) } else { labels.remove(l.name) } })) { Text(l.name) }
@@ -966,39 +1123,14 @@ struct IssueEditor: View {
         due = TodoRules.dayString(d)
     }
 
-    // MARK: The agent
+    // MARK: Where it came from
 
-    @ViewBuilder private func agentPart(_ i: Issue) -> some View {
-        let agent = i.agentTask.flatMap { store.task($0) }
-        let from = i.taskId.flatMap { store.task($0) }
-        if agent != nil || !IssueRules.closed(i) || from != nil {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(tr("Agent")).font(.footnote.weight(.medium)).foregroundStyle(Palette.inkFaint)
-                VStack(spacing: 0) {
-                    if let t = agent, t.status != "archived" {
-                        actionRow("bubble.left.and.text.bubble.right", tr("Open the agent's chat")) { dismiss(); openTask(t.id) }
-                    } else if !IssueRules.closed(i) {
-                        actionRow("play.fill", tr("Start with an agent")) {
-                            Task {
-                                busy = true
-                                defer { busy = false }
-                                if let id = await store.startAgent(on: i) { dismiss(); openTask(id) }
-                            }
-                        }
-                        .disabled(busy)
-                    }
-                    if let from, from.id != i.agentTask {
-                        Divider().padding(.leading, 44)
-                        actionRow("arrow.uturn.backward", tr("Open the chat it came from")) { dismiss(); openTask(from.id) }
-                    }
-                }
+    /// A done card's to-do: the chat it came from (to-dos are things people do: no agent is started from here).
+    @ViewBuilder private func fromPart(_ i: Issue) -> some View {
+        if let from = i.taskId.flatMap({ store.task($0) }) {
+            actionRow("arrow.uturn.backward", tr("Open the chat it came from")) { dismiss(); openTask(from.id) }
                 .raisedCard()
-                if i.agentTask == nil && !IssueRules.closed(i) {
-                    Text(tr("An agent works on it in a new chat. The to-do moves to Doing and you see here what the agent is doing."))
-                        .font(.footnote).foregroundStyle(Palette.inkFaint)
-                }
-            }
-            .padding(.top, 10)
+                .padding(.top, 10)
         }
     }
 

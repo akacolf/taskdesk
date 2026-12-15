@@ -49,5 +49,5 @@ after the parity work. Mac-only items are hidden in server mode, with no dead bu
 | Claude in Chrome, the chrome-devtools relay | they drive the person's own Chrome next to the app | the server browser (⇧B) with its own sign-ins; headless Chromium for screenshots and videos; the menu items are hidden |
 | Chrome switch in ⇧A | switches Claude in Chrome's login | hidden |
 | Keep awake (⇧W) | a server does not sleep | hidden |
-| The desktop app: window, app menu, artifact preview pane with a Chrome sign-in, fn dictation | desktop app shell (the web UI in a browser has none of it) | the web UI in a browser; artifacts open in a new tab |
+| The desktop app: window, app menu, local browser pane with a Chrome sign-in, fn dictation | desktop app shell (the web UI in a browser has none of it) | the web UI in a browser; pages open in a new tab |
 | Cua Driver (desktop apps) | needs the person's screen | not on the server itself; on the person's paired computer: `cua_mac` (Mac) or `cua_pc` (Windows PC, Linux desktop with the driver), while "without asking" is on |

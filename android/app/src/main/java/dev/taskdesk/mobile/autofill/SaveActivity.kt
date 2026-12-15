@@ -17,11 +17,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -50,7 +48,9 @@ import dev.taskdesk.mobile.secure.Auth
 import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.secure.Cancelled
 import dev.taskdesk.mobile.ui.LocalPalette
+import dev.taskdesk.mobile.ui.SkeletonRows
 import dev.taskdesk.mobile.ui.TaskdeskTheme
+import dev.taskdesk.mobile.ui.busy
 import dev.taskdesk.mobile.vault.Passwords
 import dev.taskdesk.mobile.vault.PwItem
 import dev.taskdesk.mobile.vault.PwKeys
@@ -181,7 +181,12 @@ class SaveActivity : ComponentActivity() {
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         // The newest vaults first (a login saved elsewhere since), then the suggestion.
-        LaunchedEffect(Unit) { Passwords.api(this@SaveActivity)?.let { a -> withTimeoutOrNull(4_000) { runCatching { Passwords.refresh(this@SaveActivity, a) } } } }
+        // Until that answer (or 4 s), no vaults means "still loading", not "none".
+        var refreshing by remember { mutableStateOf(true) }
+        LaunchedEffect(Unit) {
+            Passwords.api(this@SaveActivity)?.let { a -> withTimeoutOrNull(4_000) { runCatching { Passwords.refresh(this@SaveActivity, a) } } }
+            refreshing = false
+        }
         if (chosen == null || vaults.none { it.slug == chosen }) chosen = PwSave.suggestedVault(vaults, items, pkg, domain)?.slug
         val vault = vaults.firstOrNull { it.slug == chosen }
         val appUrl = url.startsWith("androidapp://")
@@ -195,6 +200,7 @@ class SaveActivity : ComponentActivity() {
             }
             error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodyMedium) }
             if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Passwords and keys and set up website logins first."), color = p.inkMuted); return@Column }
+            if (vaults.isEmpty() && refreshing) { SkeletonRows(3); return@Column }
             if (vaults.isEmpty()) { Text(tr("No Taskdesk vaults on this phone yet. Open Taskdesk › Settings › Passwords and keys once while your server is reachable."), color = p.inkMuted); return@Column }
             OutlinedTextField(title, { title = it }, singleLine = true, label = { Text(tr("Title")) }, modifier = Modifier.fillMaxWidth())
             // An app's address is fixed (it is how the fill finds the app again); a page's can be corrected.
@@ -214,8 +220,7 @@ class SaveActivity : ComponentActivity() {
                 }
             }
             if (vault != null && vault.keep == null) Text(tr("This vault does not open on this phone, so the login is added as a new one even if the vault has it already."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-            if (busy) CircularProgressIndicator(Modifier.size(28.dp))
-            else Button(enabled = vault != null, onClick = {
+            Button(enabled = vault != null && !busy, onClick = {
                 val v = vault ?: return@Button
                 busy = true; error = null
                 scope.launch {
@@ -223,7 +228,7 @@ class SaveActivity : ComponentActivity() {
                     catch (_: Cancelled) { busy = false }
                     catch (e: Exception) { error = e.message ?: tr("Failed."); busy = false }
                 }
-            }, modifier = Modifier.fillMaxWidth()) { Text(tr("Save")) }
+            }, modifier = Modifier.fillMaxWidth()) { Text(tr("Save"), Modifier.busy(busy)) }
         }
     }
 }

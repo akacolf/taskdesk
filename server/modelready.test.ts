@@ -342,3 +342,36 @@ test('a local server without a model is not ready; it is once a model is there',
   assert.deepEqual(r.ollama.one, [true, 'Running · 1 model', true, ['not-there', 'qwen3:8b']]);
   assert.deepEqual(r.lmstudio.one, [true, 'Running · 1 model', true, ['not-there', 'qwen3:8b']]);
 });
+
+test('one provider per agent: further accounts fold under it in the lists and follow it in the fallback, in the account order', () => {
+  const acct = (n: number) => ({ ...CODEX, id: `codex-${n}`, name: `Codex ${n}` });
+  const AGY = { id: 'antigravity', kind: 'antigravity', name: 'Google Antigravity', models: [''] };
+  const r = run({}, [CODEX, AGY, acct(2), acct(3), OR], `
+    const p = await import('./providers.ts');
+    const m = await import('./modelready.ts');
+    const s = await import('./settings.ts');
+    const before = { shown: p.shownProviders().map((x) => x.id), subs: m.subscriptionsShown(null).map((x) => x.id), all: m.subscriptionsFor(null).map((x) => x.id) };
+    // An older order that names an account, and an account order: codex-3 first, then the agent's own sign-in.
+    s.saveSettings({ fallback: { by: 'order', order: ['codex-2', 'antigravity'] }, providerAccountOrder: { codex: ['codex-3', 'codex'] } });
+    console.log(JSON.stringify({
+      before,
+      base: ['codex-2', 'codex', 'antigravity-2', 'antigravity', 'codex-x', 'openrouter'].map(p.baseIdOf),
+      accounts: p.accountsOf('codex').map((x) => x.id),
+      ordered: p.orderedAccountsOf('codex', null).map((x) => x.id),
+      subs: m.subscriptionsShown(null).map((x) => x.id),
+      all: m.subscriptionsFor(null).map((x) => x.id),
+      orphan: p.shownProviders([AGY_ORPHAN]).map((x) => x.id),
+    }));
+  `.replace('[AGY_ORPHAN]', JSON.stringify([{ ...AGY, id: 'antigravity-2' }])));
+  // The pickers and lists: one Codex; Antigravity and OpenRouter as before.
+  assert.deepEqual(r.before.shown, ['claude', 'codex', 'antigravity', 'openrouter']);
+  assert.deepEqual(r.before.subs.filter((id: string) => id !== 'claude'), ['antigravity', 'codex']);
+  assert.deepEqual(r.base, ['codex', 'codex', 'antigravity', 'antigravity', 'codex-x', 'openrouter']);
+  assert.deepEqual(r.accounts, ['codex', 'codex-2', 'codex-3']);
+  assert.deepEqual(r.ordered, ['codex-3', 'codex', 'codex-2']);
+  // codex-2 in the saved order puts Codex first; its accounts follow it in the person's account order.
+  assert.deepEqual(r.subs.slice(0, 2), ['codex', 'antigravity']);
+  assert.deepEqual(r.all.slice(0, 4), ['codex-3', 'codex', 'codex-2', 'antigravity']);
+  // An account whose agent is gone shows by itself.
+  assert.deepEqual(r.orphan, ['antigravity-2']);
+});

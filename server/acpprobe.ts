@@ -41,15 +41,17 @@ export type AcpProcess = AcpChild & { exitCode: number | null; signalCode: NodeJ
  * Starts the agent's ACP server: as `person` through the wrapper (shared server; the wrapper sets its env and starts
  * its pinned file), else as this user with the service's keys left out. `args` default to the spec's.
  */
-export function acpSpawn(spec: AcpAgentSpec, person: string | null | undefined, o: { cwd?: string; unit?: string; args?: string[]; env?: Record<string, string>; zone?: Record<string, string>; relay?: boolean } = {}): AcpProcess {
+export function acpSpawn(spec: AcpAgentSpec, person: string | null | undefined, o: { cwd?: string; unit?: string; args?: string[]; env?: Record<string, string>; zone?: Record<string, string>; relay?: boolean; sharedFrom?: string } = {}): AcpProcess {
   const args = o.args ?? spec.args;
   if (perPerson()) {
     const who = person ? getPerson(person) : undefined;
     if (!who) throw new Error('No person to run as.');
+    const shared = o.sharedFrom ? { sharedFrom: o.sharedFrom } : {};
     // A turn under the relay (runner.ts acpFlavor): the agent outlives a restart of the service.
-    if (o.relay && o.unit) return engineRelay(who, wrapperMode(spec.id), args, { cwd: o.cwd ?? homeOf(who.linuxUser), unit: o.unit, env: o.zone, ...(o.env ? { secrets: o.env } : {}) }) as unknown as AcpProcess;
+    if (o.relay && o.unit) return engineRelay(who, wrapperMode(spec.id), args, { cwd: o.cwd ?? homeOf(who.linuxUser), unit: o.unit, env: o.zone, ...(o.env ? { secrets: o.env } : {}), ...shared }) as unknown as AcpProcess;
     // `o.env`: the person's own key for this agent (providers.ts agentKeyEnv), a secret on stdin, never argv.
-    return runAs(who, wrapperMode(spec.id), args, { cwd: o.cwd ?? homeOf(who.linuxUser), env: o.zone, ...(o.unit ? { unit: o.unit } : {}), ...(o.env ? { secrets: o.env } : {}) }) as RunAsChild;
+    // `sharedFrom`: another member's sign-in, copied by the wrapper into this person's unit.
+    return runAs(who, wrapperMode(spec.id), args, { cwd: o.cwd ?? homeOf(who.linuxUser), env: o.zone, ...(o.unit ? { unit: o.unit } : {}), ...(o.env ? { secrets: o.env } : {}), ...shared }) as RunAsChild;
   }
   const bin = acpBin(spec);
   if (!bin) throw new Error(notInstalled(spec));
@@ -110,8 +112,20 @@ export function remember(spec: AcpAgentSpec, s: AcpSession, model: string, perso
 }
 export const learnedModels = (agent: string, person: string | null | undefined): { id: string; label: string }[] => load(person)[agent]?.models ?? [];
 
+/** Ends an agent's process: SIGTERM, then SIGKILL if it still runs after `graceMs` (an agent may ignore SIGTERM). */
+export function stopAgent(child: AcpProcess, graceMs = 3000) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const hard = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  }, graceMs);
+  hard.unref?.();
+  child.once('exit', () => clearTimeout(hard));
+  child.kill('SIGTERM');
+}
+
 /** A short command of the agent's CLI as the person (its sign-in check): exit 0 and the output, and how it ended
- *  (the code, the signal, the output cap, the timeout), so a caller can tell a check that answered from one that never ran. */
+ *  (the code, the signal, the output cap, the timeout), so a caller can tell a check that answered from one that never ran.
+ *  Settles at the latest a few seconds after `timeout`, even when the process never says it ended. */
 export function acpRun(spec: AcpAgentSpec, person: string | null | undefined, args: string[], timeout = 15_000, env?: Record<string, string>): Promise<{ ok: boolean; out: string; code?: number | null; signal?: NodeJS.Signals | null; over?: boolean; timedOut?: boolean }> {
   return new Promise((resolve) => {
     let child: AcpProcess;
@@ -123,16 +137,19 @@ export function acpRun(spec: AcpAgentSpec, person: string | null | undefined, ar
     child.stdin?.end();
     const out = capOutput(child, [child.stdout, child.stderr], STATUS_OUT_CAP);
     let timedOut = false;
+    let cap: NodeJS.Timeout | undefined;
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGTERM');
+      stopAgent(child);
+      cap = setTimeout(() => resolve({ ok: false, out: out.text.trim().slice(0, 2000), code: null, signal: null, over: out.over, timedOut }), 5000);
     }, timeout);
+    const done = () => (clearTimeout(timer), clearTimeout(cap));
     child.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
-      clearTimeout(timer);
+      done();
       resolve({ ok: code === 0 && !out.over, out: out.text.trim().slice(0, 2000), code, signal, over: out.over, timedOut });
     });
     child.on('error', (e: Error) => {
-      clearTimeout(timer);
+      done();
       resolve({ ok: false, out: e.message });
     });
   });
@@ -198,7 +215,7 @@ async function probeNow(spec: AcpAgentSpec, person: string | null | undefined, k
     return { ok: false, error: (e as Error).message, models: [] };
   }
   const acp = new Acp(child, () => {}, (method, params) => (method === 'session/request_permission' ? rejectPermission(params) : null), spec.label);
-  const timer = setTimeout(() => child.kill('SIGTERM'), timeout);
+  const timer = setTimeout(() => stopAgent(child), timeout);
   let r: ProbeResult;
   try {
     const init = await acp.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
@@ -216,7 +233,7 @@ async function probeNow(spec: AcpAgentSpec, person: string | null | undefined, k
   } finally {
     clearTimeout(timer);
     child.stdin?.end();
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    stopAgent(child);
   }
   if (isFresh()) probes.set(key, { at: Date.now(), r });
   return r;

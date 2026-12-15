@@ -63,13 +63,13 @@ const startTurn = (m) => {
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
   if (m.type === 'control_request' && m.request?.subtype === 'initialize') {
-    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [], models: [], account: {}, output_style: 'default', available_output_styles: [], settings_applied: true } } });
+    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [], models: [], account: {}, output_style: 'default', available_output_styles: [] } } });
   } else if (m.type === 'control_request' && m.request?.subtype === 'cancel_async_message') {
     const i = pending.findIndex((p) => p.uuid === m.request.message_uuid);
     if (i >= 0) { out({ type: 'command_lifecycle', command_uuid: pending[i].uuid, state: 'cancelled', session_id: sid, uuid: 'l-' + Math.random() }); pending.splice(i, 1); }
     out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { cancelled: i >= 0 } } });
   } else if (m.type === 'control_request') {
-    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { settings_applied: true } } });
+    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
   } else if (m.type === 'user') {
     if (busy) { pending.push(m); ev('queued:' + m.message.content); }
     else startTurn(m);
@@ -466,5 +466,23 @@ describe('no usable account after Stop', () => {
       if (engine === 'claude') assert.ok((store.getTask(id)?.unread ?? []).some((u) => u.text.includes('do X instead')), 'the message waits for the turn after the limit');
       await until('no turn runs', () => !isRunning(id));
     });
+  }
+});
+
+test('Codex keeps replies sent during Send now shutdown behind the selected message', async () => {
+  const { id, unit } = await working('codex');
+  try {
+    await send(id, 'urgent correction', 'continue', 'person', undefined, SAM);
+    await sendNow(id, userEv(id, 'urgent correction')!.id);
+    await send(id, 'later detail', 'continue', 'person', undefined, SAM);
+    await until('Codex read the correction', () => reads('codex', unit, 1).length > 0);
+    assert.match(reads('codex', unit, 1)[0], /urgent correction/);
+    assert.doesNotMatch(reads('codex', unit, 1)[0], /later detail/);
+    assert.equal(userEv(id, 'later detail')?.queued, true);
+    fs.writeFileSync(path.join(log, unit + '.codex.1.release'), '');
+    await until('Codex read the later detail', () => reads('codex', unit, 2).length > 0);
+    assert.deepEqual(reads('codex', unit, 2), ['later detail']);
+  } finally {
+    await finish('codex', id, unit);
   }
 });

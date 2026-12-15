@@ -24,6 +24,8 @@ struct ServerUpdatesSections: View {
     @State private var before: UpdateBefore?
     @State private var startedAt = Date()
     @State private var following = false
+    /// The first read of the server's state ended (or failed): until then the updates block shimmers.
+    @State private var loaded = false
     private let timer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
     private typealias C = SettingsTree.Care
 
@@ -36,6 +38,8 @@ struct ServerUpdatesSections: View {
             if let p = progress { progressSection(p) }
             if Host.isServer, let u = update {
                 updates(u)
+            } else if Host.isServer, !loaded, store.pairing?.isDemo != true {
+                Section { SkeletonRows(count: 2) }
             } else if let c = care {
                 let up = CareRules.updateLine(c.update)
                 Section {
@@ -51,7 +55,9 @@ struct ServerUpdatesSections: View {
         // Another server became current: what the blocks show is read again from it.
         .task(id: store.pairing?.id) {
             update = nil; version = nil; track = nil; note = nil; devices = nil; computers = []; progress = nil
+            loaded = false
             await load()
+            loaded = true
         }
         .onReceive(timer) { _ in
             // An update that runs (started here, on another device or by the timer): its steps, followed every 2 s.
@@ -323,9 +329,9 @@ struct ServerUpdatesSections: View {
                     HStack {
                         Text(u.state == "waiting" ? tr("Update now, tasks resume") : tr("Update now"))
                         Spacer()
-                        if busy { ProgressView() }
                     }
                 }
+                .shimmer(busy)
                 .disabled(busy || store.offline || u.pending == true || u.state == "updating" || (progress.map { !CareRules.ended($0) } ?? false))
             }
         } footer: {

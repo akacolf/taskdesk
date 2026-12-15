@@ -12,8 +12,8 @@
   "A tap opens the task or the request.": "Ein Tipp öffnet die Aufgabe oder die Anfrage.",
   "A task asks you something or waits for your reply": "Eine Aufgabe fragt dich etwas oder wartet auf deine Antwort",
   "A task finished and shows its result": "Eine Aufgabe ist fertig und zeigt ihr Ergebnis",
-  "A task stopped with an error or hit a usage limit": "Eine Aufgabe hat mit einem Fehler angehalten oder ein Nutzungslimit erreicht",
-  "A task you put away comes back": "Eine zurückgelegte Aufgabe kommt zurück",
+  "A task stopped with an error or hit a usage limit": "Eine Aufgabe hat mit einem Fehler gestoppt oder ein Nutzungslimit erreicht",
+  "A task you put away comes back": "Eine Aufgabe, die du zurückgestellt hast, kommt zurück",
   "AI": "KI",
   "Access": "Zugriff",
   "Actions": "Aktionen",
@@ -433,5 +433,12 @@
   "Bots": "Bots",
   "Scheduled": "Geplant",
   "Ended Bots": "Beendete Bots",
-  "No Bots yet.": "Noch keine Bots."
+  "No Bots yet.": "Noch keine Bots.",
+  "Advanced to-dos: board, status, priority": "Erweiterte To-dos: Board, Status, Priorität",
+  "Simple checklist": "Einfache Checkliste",
+  "Mark as not done": "Als nicht erledigt markieren",
+  "Mark as done": "Als erledigt markieren",
+  "Simple": "Einfach",
+  "To-do style": "To-do-Stil",
+  "Simple: a plain checklist by due date. Advanced: like Linear, with a board, status, priority and tags. Your own setting, on all your devices": "Einfach: eine schlichte Checkliste nach Fälligkeit. Erweitert: wie Linear, mit Board, Status, Priorität und Tags. Deine eigene Einstellung, auf allen deinen Geräten"
 }

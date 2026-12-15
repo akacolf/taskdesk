@@ -3,7 +3,7 @@
 
 import type { Issue, IssueFields } from './api.ts';
 import { clip } from './imagerefs.ts';
-import { cleanGroupName, DAY_TIME, hasTime } from './todos.ts';
+import { BUCKETS, bucketOf, byDue, cleanGroupName, DAY_TIME, hasTime, type Bucket } from './todos.ts';
 export const ISSUE_STATUSES = ['backlog', 'todo', 'progress', 'review', 'done', 'canceled'] as const;
 export type IssueStatus = (typeof ISSUE_STATUSES)[number];
 // The names stay English here (the server uses them); the web translates them where it shows them.
@@ -31,10 +31,11 @@ export function groupKeyFor(name: string, taken: string[]): string {
 }
 
 export type LaneId = 'backlog' | 'people' | 'agents' | 'done';
+// To-dos are things people do (docs/todos.md): there is no agents' lane. Issues an agent does (each task's own issue,
+// `issueForTask`) stay in the store for the agents' claim check but never show on the To-dos page (`forPeople`).
 export const LANES: { id: LaneId; name: string }[] = [
   { id: 'backlog', name: 'Todo' }, // i18n-ignore: translated where shown
   { id: 'people', name: 'I do it' }, // i18n-ignore: translated where shown
-  { id: 'agents', name: 'Agent does it' }, // i18n-ignore: translated where shown
   { id: 'done', name: 'Done' }, // i18n-ignore: translated where shown
 ];
 
@@ -50,48 +51,70 @@ export function laneOf(i: Laned): LaneId {
 }
 
 /** What a drop into a lane changes. `me`: the person who drops it (the people's lane gives it to them unless someone
- *  does it already). The agents' lane only marks it: the app starts the agent's task itself. */
+ *  does it already). */
 export function dropInto(lane: LaneId, i: Laned, me: string): { status?: IssueStatus; assignee?: string | null } {
   if (lane === 'done') return { status: 'done' };
   if (lane === 'backlog') return { status: 'backlog', assignee: null };
-  if (lane === 'people') return { status: i.status === 'backlog' || i.status === 'done' || i.status === 'canceled' ? 'todo' : i.status, assignee: i.assignee && i.assignee !== 'agent' ? i.assignee : me };
-  return { assignee: 'agent', status: 'progress' };
+  return { status: i.status === 'backlog' || i.status === 'done' || i.status === 'canceled' ? 'todo' : i.status, assignee: i.assignee && i.assignee !== 'agent' ? i.assignee : me };
 }
 
-/** The To-dos page's filter: Mine (the default: what I do myself, also my done cards' to-dos), All (the whole team's
- *  list with the backlog) or Agents (what agents do). Kept per device. */
-export type Who = 'mine' | 'all' | 'agents';
+/** Whether a to-do shows on the To-dos page at all: never the issues agents do (a task's own issue). */
+export const forPeople = (i: { assignee: string | null }) => i.assignee !== 'agent';
+
+/** The To-dos page's filter, the same words as the task lists: Mine (the default: what I do myself, also my done
+ *  cards' to-dos) or Everyone (the whole team's list with what nobody does yet). Shown only with several people. Kept
+ *  per device. */
+export type Who = 'mine' | 'all';
 export const WHO: { id: Who; name: string; tip: string }[] = [
   { id: 'mine', name: 'Mine', tip: 'What I do myself' }, // i18n-ignore: translated where shown
-  { id: 'all', name: 'All', tip: 'Everything: mine, the team’s, the agents’ and what nobody does yet' }, // i18n-ignore: translated where shown
-  { id: 'agents', name: 'Agents', tip: 'What agents do' }, // i18n-ignore: translated where shown
+  { id: 'all', name: 'Everyone', tip: 'Everything: mine, the team’s and what nobody does yet' }, // i18n-ignore: translated where shown
 ];
-/** A saved filter read back; anything else is Mine. The old "only mine" switch ("1") was Mine, its off was All. */
+/** A saved filter read back; anything else is Mine (also the old Agents filter). The old "only mine" switch ("1") was
+ *  Mine, its off was Everyone. */
 export function cleanWho(v: string | null | undefined, old?: string | null): Who {
-  if (v === 'mine' || v === 'all' || v === 'agents') return v;
-  if (old === '0') return 'all';
+  if (v === 'mine' || v === 'all') return v;
+  if (!v && old === '0') return 'all';
   return 'mine';
 }
-/** F on the page: Mine → All → Agents → Mine. */
-export const nextWho = (w: Who): Who => (w === 'mine' ? 'all' : w === 'all' ? 'agents' : 'mine');
-/** Whether an issue shows under the filter. `me`: my id ('me' on a single-person install). */
-export function shownFor(i: { assignee: string | null }, who: Who, me: string): boolean {
-  if (who === 'mine') return i.assignee === me;
-  if (who === 'agents') return i.assignee === 'agent';
-  return true;
+/** F on the page: Mine ↔ Everyone. */
+export const nextWho = (w: Who): Who => (w === 'mine' ? 'all' : 'mine');
+/** Whether the page offers Mine · Everyone: only when more than one person is on this server. */
+export const whoShown = (people: unknown[]) => people.length > 1;
+/** Whether an issue shows under the filter. `me`: my id ('me' on a single-person install). `team`: several people
+ *  (whoShown); alone, everything shows (also what nobody does yet, which only the single person made). Simple mode
+ *  (`simple`) counts what nobody does yet as mine, since it has no backlog of its own. */
+export function shownFor(i: { assignee: string | null }, who: Who, me: string, team = true, simple = false): boolean {
+  if (!forPeople(i)) return false;
+  if (!team || who === 'all') return true;
+  return i.assignee === me || (simple && !i.assignee);
 }
-/** The board's columns under the filter: Mine has no backlog and no agents' column, Agents only the agents' and Done. */
+/** The board's columns under the filter: Mine has no backlog. */
 export function lanesFor(who: Who): LaneId[] {
   if (who === 'mine') return ['people', 'done'];
-  if (who === 'agents') return ['agents', 'done'];
   return LANES.map((l) => l.id);
 }
-/** Where the quick add's plain ↵ puts a new to-do: under Mine to me (else it would vanish from the list), else the backlog. */
-export const quickAddHow = (who: Who, how: 'backlog' | 'me' | 'agent'): 'backlog' | 'me' | 'agent' => (who === 'mine' && how === 'backlog' ? 'me' : how);
+/** Where the quick add puts a new to-do: under Mine, or always in simple mode, to me (else it would vanish from the
+ *  list), else the backlog. */
+export const quickAddHow = (who: Who, how: 'backlog' | 'me', simple = false): 'backlog' | 'me' => (simple || who === 'mine' ? 'me' : how);
 /** The sidebar's To-dos count: my open ones (not done, not "won't do"), the done cards' ones included. */
 export function myOpenCount(items: { status: string; assignee: string | null }[], me: string): number {
   return items.filter((i) => i.status !== 'done' && i.status !== 'canceled' && i.assignee === me).length;
 }
+
+/** The To-dos page's style (the person's `todoStyle` setting, Settings › Behavior › To-dos): simple, the default, is a
+ *  plain checklist by due date; advanced is the Linear-like page (board, status, priority, labels, Display). */
+export type TodoStyle = 'simple' | 'advanced';
+export const TODO_STYLES: unknown[] = ['simple', 'advanced'];
+export const todoStyleOf = (v: unknown): TodoStyle => (v === 'advanced' ? 'advanced' : 'simple');
+
+/** Simple mode's sections: open to-dos by due date (Overdue, Today, Next 7 days, Later, No date; soonest first inside),
+ *  only the ones with something in them. Done ones go to their own folded section (`doneLast` order). */
+export function dueSections<T extends { status: string; due?: string | null; at: number }>(items: T[], now = Date.now()): { bucket: Bucket; items: T[] }[] {
+  const open = items.filter((i) => i.status !== 'done' && i.status !== 'canceled');
+  return BUCKETS.map((b) => ({ bucket: b, items: open.filter((i) => bucketOf(i.due, now) === b).sort(byDue) })).filter((s) => s.items.length);
+}
+/** Simple mode shows who does a to-do only when one on screen is someone else's. */
+export const othersShown = (items: { assignee: string | null }[], me: string) => items.some((i) => !!i.assignee && i.assignee !== me);
 
 export type AddTarget =
   | { kind: 'lane'; lane: LaneId }
@@ -324,6 +347,13 @@ export const DEFAULT_DONE_WINDOW: DoneWindow = '14d';
 export const doneWindowOf = (v: unknown): DoneWindow => (DONE_WINDOWS.some((w) => w.id === v) ? (v as DoneWindow) : DEFAULT_DONE_WINDOW);
 export const doneWindowMs = (w: DoneWindow): number => DONE_WINDOWS.find((x) => x.id === w)!.ms;
 export const recentEnough = (i: { status: string; doneAt?: number; updatedAt: number }, now: number, windowMs: number = RECENT_DONE_MS) => (i.status !== 'done' && i.status !== 'canceled') || now - (i.doneAt ?? i.updatedAt) < windowMs;
+
+/** Groups with a matching row in Mine, including Done only while it is visible. */
+export function visibleGroupIds(items: (Parameters<typeof recentEnough>[0] & { group?: string })[], now: number, windowMs: number): Set<string> {
+  const ids = new Set<string>();
+  for (const i of items) if (recentEnough(i, now, windowMs)) ids.add(i.group || 'none');
+  return ids;
+}
 
 /** Display properties: what a row or card shows besides its title (Linear's chips). All on by default. */
 export type Prop = 'priority' | 'status' | 'labels' | 'due' | 'group' | 'assignee' | 'task';

@@ -66,12 +66,21 @@ export function startOf(list: readonly Ev[], from: string | undefined): number |
 
 /** A chat with an older page put in front (`from`: where the chat's own run started). The open cards a page brought
  *  along before its run stay in front when the new page does not have them (they are older still). */
-export function prependPage<E extends Ev>(list: E[], from: string | undefined, page: readonly E[]): E[] {
+export function prependPage<E extends Ev>(list: E[], from: string | undefined, page: readonly E[], atRequest: readonly E[] = list): E[] {
   if (!page.length) return list;
   const at = from ? list.findIndex((e) => e.id === from) : 0;
   const cut = at < 0 ? 0 : at;
-  const have = new Set(page.map((e) => e.id));
-  return [...list.slice(0, cut).filter((e) => !have.has(e.id)), ...page, ...list.slice(cut).filter((e) => !have.has(e.id))];
+  const rows = new Map(page.map((e) => [e.id, e]));
+  if (atRequest !== list) {
+    // Keep the page's order, but use any edits or removals received while it was loading.
+    const before = new Map(atRequest.map((e) => [e.id, e]));
+    for (const event of list) {
+      if (rows.has(event.id) && before.get(event.id) !== event) rows.set(event.id, event);
+      before.delete(event.id);
+    }
+    for (const removed of before.keys()) rows.delete(removed);
+  }
+  return [...list.slice(0, cut).filter((e) => !rows.has(e.id)), ...rows.values(), ...list.slice(cut).filter((e) => !rows.has(e.id))];
 }
 
 /** A chat cut back to its last `keep` events and its newest question and done card (like the server's eventsPage), for

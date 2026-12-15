@@ -115,8 +115,8 @@ export type OpenFileDetail = { text: string; copied: () => void };
 export function shortUrl(url: string, cwd: string): string {
   const root = cwd.replace(/\/+$/, "");
   if (root && url.startsWith(root + "/")) return url.slice(root.length + 1);
-  // A task's file in the preview (server/preview.ts): /preview/<token>/<file>.
-  const file = /^\/preview\/[\w-]+\/(.*)$/.exec(url);
+  // A task's file in the local browser (server/localbrowser.ts): /local-browser/<token>/<file> (or legacy /preview/).
+  const file = /^\/(?:local-browser|preview)\/[\w-]+\/(.*)$/.exec(url);
   if (file) return decodeURIComponent(file[1]) || url;
   return url.replace(/^https?:\/\//, "");
 }
