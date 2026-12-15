@@ -167,7 +167,8 @@ export function WinBars({ wins }: { wins: Win[] }) {
 
 const minutesAgo = (at: number) => {
   const m = Math.round((Date.now() - at) / 60_000);
-  return m < 1 ? t('just now') : m < 60 ? t('{n} min ago', { n: m }) : m < 48 * 60 ? t('{n} h ago', { n: Math.round(m / 60) }) : t('{n} days ago', { n: Math.round(m / 1440) });
+  // Hours rounded before the comparison: "2 days ago", never "48 h ago".
+  return m < 1 ? t('just now') : m < 60 ? t('{n} min ago', { n: m }) : Math.round(m / 60) < 48 ? t('{n} h ago', { n: Math.round(m / 60) }) : t('{n} days ago', { n: Math.round(m / 1440) });
 };
 
 export const KIND_INFO: { kind: ProviderKind; label: string; hint: string; baseUrl?: string; key?: string; keyOptional?: boolean }[] = [

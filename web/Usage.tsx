@@ -16,7 +16,8 @@ import { loc, money } from "./aicost.ts";
 const pct = (x: number) => `${Math.round(x * 100)} %`;
 const ago = (at: number) => {
   const h = (Date.now() - at) / 3_600_000;
-  return h < 1 ? t("less than an hour ago") : h < 48 ? t("{n} h ago", { n: Math.round(h) }) : t("{n} days ago", { n: Math.round(h / 24) });
+  // Hours rounded before the comparison: "2 days ago", never "48 h ago".
+  return h < 1 ? t("less than an hour ago") : Math.round(h) < 48 ? t("{n} h ago", { n: Math.round(h) }) : t("{n} days ago", { n: Math.round(h / 24) });
 };
 
 /** `YYYY-MM` of a date (UTC, like the ledger's days) and the month `by` steps away from it. */
