@@ -55,7 +55,8 @@ and its caps, so the UI hides what the engine cannot do.
   a child started in the background (`server &`) keeps running and does not hold the call; the process group is
   killed only on timeout or Stop), `Read`, `Write`, `Edit`
   (exact replacement, unique unless `replace_all`), `Glob` (`fs.globSync`), `Grep` (ripgrep, else grep -rnE). Output is
-  cut in the middle at 30k characters. Commands get the service's env without provider keys, plus `TASKDESK_TASK`.
+  cut in the middle at 30k characters; the note says how many are gone, also what a long output dropped while it
+  streamed and when the result is cut again on its way to the model. Commands get the service's env without provider keys, plus `TASKDESK_TASK`.
 - Taskdesk tools and the task's connectors: the same set as Codex and Antigravity (`engineServers`), called in process
   (`handleMcp`, `handleEngineMcp`), no HTTP. Function names `mcp__<server>__<tool>` (made valid and at most 64
   characters, `loopFunctionName`; two that come out the same get `_2`, `_3`). All connector tools while the total stays under 80, else only `connectors.call_tool`

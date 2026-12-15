@@ -329,7 +329,27 @@ const BUILTINS: { name: string; description: string; parameters: Record<string, 
   },
 ];
 
-const cut = (s: string, max = OUT_MAX) => (s.length <= max ? s : `${s.slice(0, max / 2)}\n… [${s.length - max} characters cut] …\n${s.slice(-max / 2)}`);
+/**
+ * Text cut in the middle to `max` characters, with a note of how many are gone. `dropped`: characters already left out
+ * before (a command's output trimmed while it streamed, `runCommand`). A note of an earlier cut in the part cut now is
+ * counted in, not lost: a result cut once and again on its way to the model (its "Error: " and exit code pushed it over
+ * the limit) still says how much the model does not see.
+ */
+export function cut(s: string, max = OUT_MAX, dropped = 0): string {
+  if (s.length <= max && !dropped) return s;
+  let from = Math.min(max / 2, Math.floor(s.length / 2));
+  let to = Math.max(s.length - max / 2, from);
+  let gone = dropped;
+  for (const m of s.matchAll(CUT_MARK)) {
+    const end = m.index + m[0].length;
+    if (m.index >= to || end <= from) continue;
+    from = Math.min(from, m.index);
+    to = Math.max(to, end);
+    gone += Number(m[1]) - m[0].length;
+  }
+  return `${s.slice(0, from)}\n… [${to - from + gone} characters cut] …\n${s.slice(to)}`;
+}
+const CUT_MARK = /\n… \[(\d+) characters cut\] …\n/g;
 const str = (v: unknown) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
 
 /** After the command's own process exits, output still in the pipes is read this long. A child it started in the
@@ -360,15 +380,20 @@ export function releasePipes(child: ChildProcess): void {
  * a child started in the background keeps running and is not waited for. At the timeout or the abort the whole process
  * group ends (background children too, since the command did not finish).
  */
-export function runCommand(cmd: string, args: string[], o: { cwd: string; env?: Record<string, string>; timeoutMs: number; signal?: AbortSignal; shell?: boolean }): Promise<{ out: string; code: number | null; timedOut: boolean; signal?: NodeJS.Signals }> {
-  if (o.signal?.aborted) return Promise.resolve({ out: '', code: null, timedOut: false });
+export function runCommand(cmd: string, args: string[], o: { cwd: string; env?: Record<string, string>; timeoutMs: number; signal?: AbortSignal; shell?: boolean }): Promise<{ out: string; code: number | null; timedOut: boolean; signal?: NodeJS.Signals; dropped: number }> {
+  if (o.signal?.aborted) return Promise.resolve({ out: '', code: null, timedOut: false, dropped: 0 });
   return new Promise((resolve) => {
     let out = '';
+    // Characters of the middle left out while the output streamed: `cut` counts them in its note.
+    let dropped = 0;
     let timedOut = false;
     const child = spawn(cmd, args, { cwd: o.cwd, env: o.env ?? (process.env as Record<string, string>), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const add = (d: string) => {
       out += d;
-      if (out.length > OUT_MAX * 4) out = `${out.slice(0, OUT_MAX)}${out.slice(-OUT_MAX * 2)}`;
+      if (out.length > OUT_MAX * 4) {
+        dropped += out.length - OUT_MAX * 3;
+        out = `${out.slice(0, OUT_MAX)}${out.slice(-OUT_MAX * 2)}`;
+      }
     };
     child.stdout.setEncoding('utf8').on('data', add);
     child.stderr.setEncoding('utf8').on('data', add);
@@ -390,7 +415,7 @@ export function runCommand(cmd: string, args: string[], o: { cwd: string; env?: 
       if (drain) clearTimeout(drain);
       o.signal?.removeEventListener('abort', kill);
       releasePipes(child);
-      resolve({ out, code, timedOut, ...(signal ? { signal } : {}) });
+      resolve({ out, code, timedOut, dropped, ...(signal ? { signal } : {}) });
     }
   });
 }
@@ -414,7 +439,7 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
       const timeoutMs = Math.min(Math.max(Number(a.timeout) || 120_000, 1000), 600_000);
       const r = await runCommand('bash', ['-c', command], { cwd: o.cwd, env: o.env, timeoutMs, signal: o.signal });
       const tail = r.timedOut ? `\n[timed out after ${timeoutMs} ms]` : r.code === null ? `\n[${r.signal ?? 'cancelled'}]` : r.code ? `\n[exit code ${r.code}]` : '';
-      return { text: cut(r.out.trimEnd()) + tail || '(no output)', isError: r.timedOut || r.code !== 0 };
+      return { text: cut(r.out.trimEnd(), OUT_MAX, r.dropped) + tail || '(no output)', isError: r.timedOut || r.code !== 0 };
     }
     case 'Read': {
       const file = abs(a.file_path);
@@ -471,9 +496,9 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
         ? ['-n', '--no-heading', '--max-columns', '400', ...(a.ignore_case ? ['-i'] : []), ...(a.glob ? ['--glob', str(a.glob)] : []), '-e', str(a.pattern), where]
         : ['-rnE', '--exclude-dir=node_modules', '--exclude-dir=.git', ...(a.ignore_case ? ['-i'] : []), ...(a.glob ? [`--include=${str(a.glob)}`] : []), '-e', str(a.pattern), where];
       const r = await runCommand(hasRg ? 'rg' : 'grep', args, { cwd: o.cwd, timeoutMs: 60_000, signal: o.signal });
-      if (r.timedOut || r.code === null) return { text: cut(r.out.trimEnd()) + `\n[${r.timedOut ? 'timed out' : r.signal ?? 'cancelled'}]`, isError: true };
+      if (r.timedOut || r.code === null) return { text: cut(r.out.trimEnd(), OUT_MAX, r.dropped) + `\n[${r.timedOut ? 'timed out' : r.signal ?? 'cancelled'}]`, isError: true };
       if (r.code === 1 && !r.out.trim()) return { text: 'No matches.' };
-      return { text: cut(r.out.trimEnd()) || 'No matches.', isError: r.code > 1 };
+      return { text: cut(r.out.trimEnd(), OUT_MAX, r.dropped) || 'No matches.', isError: r.code > 1 };
     }
   }
   return { text: `Unknown tool ${name}.`, isError: true };

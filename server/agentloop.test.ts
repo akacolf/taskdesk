@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { chatUrl, complete, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, type LoopUsage, type Msg } from './agentloop.ts';
+import { chatUrl, complete, cut, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, type LoopUsage, type Msg } from './agentloop.ts';
 import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, loopWindow, _resetLoopWindowCache, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
 import { loopGuard, matches, preToolHooks } from './loophooks.ts';
 import { until } from './testuntil.ts';
@@ -585,6 +585,31 @@ test('Edit refuses Latin-1 without changing the file', async () => {
   const result = await runBuiltin('Edit', { file_path: file, old_string: 'false', new_string: 'true' }, { cwd: dir });
   assert.equal(result.isError, true);
   assert.deepEqual(fs.readFileSync(file), before);
+});
+
+test('a long output says how much is cut, also what was left out while it streamed and after a second cut', async () => {
+  // 1.29 M characters: the stream is trimmed while it is read, the rest cut to 30k.
+  const total = Array.from({ length: 200_000 }, (_, i) => String(i + 1)).join('\n').length;
+  const r = await runBuiltin('Bash', { command: 'seq 1 200000; exit 1' }, { cwd: dir });
+  assert.equal(r.isError, true);
+  // What is shown plus what the note says is cut is the whole output: nothing goes missing without a word.
+  const counted = (text: string) => {
+    const notes = [...text.matchAll(/\n… \[(\d+) characters cut\] …\n/g)];
+    assert.equal(notes.length, 1, 'one note');
+    return text.length - notes[0][0].length + Number(notes[0][1]);
+  };
+  const tail = '\n[exit code 1]';
+  assert.equal(counted(r.text), total + tail.length);
+  assert.match(r.text, /^1\n2\n3\n/);
+  assert.match(r.text, /\n199999\n200000\n\[exit code 1\]$/);
+  // On its way to the model the error is cut again ("Error: " and the exit code push it over the limit): still one
+  // note, and it counts everything (it said "49 characters cut" before).
+  const toModel = cut(`Error: ${r.text}`);
+  assert.ok(toModel.length < 30_100);
+  assert.equal(counted(toModel), 'Error: '.length + total + tail.length);
+  // A short text is left as it is; a note of characters dropped before shows even when the rest fits.
+  assert.equal(cut('short'), 'short');
+  assert.equal(cut('abcdef', 30_000, 12), 'abc\n… [12 characters cut] …\ndef');
 });
 
 test('Read does not count a trailing newline as another line', async () => {
