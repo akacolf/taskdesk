@@ -430,3 +430,10 @@ test('changing only the assignee re-arms a reminder still ahead in their zone', 
   const { send } = dueFires(due, [], moved.fired ?? [], Date.parse('2026-12-12T18:00Z'), issues.issueZone(moved));
   assert.deepEqual(send.map((f) => f.before), [0]);
 });
+
+test('an issue\'s title cut at 500 and notes cut at 20,000 never end in half an emoji (a lone surrogate stops the phones\' to-do list)', () => {
+  const i = issues.addIssue(ann, { title: `${'t'.repeat(499)}😀 more`, notes: `${'n'.repeat(19_999)}😀` });
+  assert.equal(i.text, 't'.repeat(499));
+  assert.equal(i.notes, 'n'.repeat(19_999));
+  assert.match(rules.issueChangeText({ ...i, text: `${'q'.repeat(38)}😀 more` } as unknown as Parameters<typeof rules.issueChangeText>[0], { status: 'done' }), /“q{38}…”/);
+});
