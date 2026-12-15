@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { previewTabName, TAB_NAME_MAX } from './previews.ts';
+import { localBrowserTabName, TAB_NAME_MAX } from './localbrowser.ts';
 
-test('a Preview tab is named short, like a browser tab', () => {
-  const n = (url: string, label = '') => previewTabName({ url, label });
+test('a Local browser tab is named short, like a browser tab', () => {
+  const n = (url: string, label = '') => localBrowserTabName({ url, label });
   assert.equal(n('https://www.google.com/search?q=pizza'), 'Google');
   assert.equal(n('https://mail.google.com/'), 'Google');
   assert.equal(n('https://www.bbc.co.uk/news'), 'Bbc');
@@ -15,4 +15,9 @@ test('a Preview tab is named short, like a browser tab', () => {
   const long = n('/preview/abc/x.pdf', 'Taskdesk-Cloud-Status-2026-12-15.pdf');
   assert.equal(long.length, TAB_NAME_MAX);
   assert.ok(long.endsWith('…'));
+});
+
+test('a long Preview tab name is never cut through an emoji', () => {
+  const name = localBrowserTabName({ url: '/local-browser/abc/x.html', label: '📊'.repeat(20) });
+  assert.doesNotMatch(name, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
 });

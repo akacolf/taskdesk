@@ -22,7 +22,7 @@ import { caps, isServer } from './mode.ts';
 import { getPerson, isMultiplayer, listPeople } from './people.ts';
 import { ACCOUNT_ID, runAs, wrapperHasAccounts, wrapperHasAgentKeys, wrapperHasSharedFrom } from './runas.ts';
 import { providerShares, type ProviderAccountGrant } from './providersharing.ts';
-import { Acp, AGY_SYSTEM, NOT_SIGNED_IN, agyBin, agyLoginArgs, googleModels, googleUsage, isGoogleModel, parseModels, parseUsage, rejectPermission, type UsageWindow } from './antigravity.ts';
+import { Acp, AGY_SYSTEM, GOOGLE_VERIFICATION, NOT_SIGNED_IN, agyBin, agyLoginArgs, googleModels, googleUsage, isGoogleModel, parseModels, parseUsage, rejectPermission, type UsageWindow } from './antigravity.ts';
 import { deleteProviderKey } from './tokenstore.ts';
 import { setAside } from './setaside.ts';
 import { deleteSecret } from '../kit/lib/secrets.mjs';
@@ -89,6 +89,8 @@ export type ProviderStatus = Provider & {
   loginMethods: LoginMethod[];
   /** The provider's own docs (the wizard's "Open docs"). */
   docs?: string;
+  /** The ChatGPT rate-limit request succeeded with this Codex sign-in. */
+  codexSessionVerified?: boolean;
   usage?: UsageWindow[];
   limitedUntil?: number | null;
 };
@@ -726,10 +728,10 @@ export async function codexPlan(person: string | null | undefined, account?: str
 }
 
 /** Reads the signed-in ChatGPT plan's rate limits from Codex's own app-server over stdio (no model call, ~100 ms). */
-async function readCodexUsage(bin: string, person: string | null | undefined, timeout = 6_000, account?: string): Promise<UsageWindow[]> {
+async function readCodexUsage(bin: string, person: string | null | undefined, timeout = 6_000, account?: string): Promise<UsageWindow[] | null> {
   const raw = await readCodexLimits(bin, person, timeout, account);
   if (raw !== undefined) codexPlans.set(planKey(person, account), { plan: codexPlanOf(raw), at: Date.now() });
-  return raw ? parseCodexRateLimits(raw) : [];
+  return raw ? parseCodexRateLimits(raw) : null;
 }
 
 /** Codex app-server's `account/rateLimits/read` result; null when it answered with an error (no ChatGPT sign-in),
@@ -845,7 +847,15 @@ export async function tierModelsFor(p: Provider, person: string | null | undefin
       if (shared) cat = await agyCatalog(p, shared.source);
     }
     list = cat.models.map((m) => (m.id === cat.current ? { ...m, isDefault: true } : m));
-  } else list = p.models.filter(Boolean).map((id) => ({ id }));
+  } else if (p.kind === 'openrouter' && !p.models.some(Boolean)) {
+    // OpenRouter without a list of its own: the best and the cheap open coding model of the week (openmodels.ts).
+    return { strong: openModel('best'), fast: openModel('cheap') };
+  } else {
+    list = p.models.filter(Boolean).map((id) => ({ id }));
+    // An endpoint without a saved list (Ollama, LM Studio, a custom one): the models it serves, so Automatic and the
+    // orchestrator get a fast tier there too.
+    if (!list.length) list = await providerModels(p, person).then((ms) => ms.map((m) => ({ id: m.id })), () => []);
+  }
   const tiers = tierModels(p.kind, list);
   if (list.length) tierCache.set(key, { at: Date.now(), tiers });
   return tiers;
@@ -919,6 +929,28 @@ async function probeAgyCatalog(p: Provider, person?: string | null): Promise<Agy
   } catch {
     return { models: [], current: null };
   }
+}
+
+/** Runs `agy models` first and only then `agy -p /usage`, so two processes never race to refresh
+ *  `~/.gemini/antigravity-cli/antigravity-oauth-token` when the 1-hour access token is stale. */
+export async function probeAntigravity(
+  exec: (args: string[]) => Promise<{ ok: boolean; out: string }>,
+): Promise<{ ok: true; usage: UsageWindow[] } | { ok: false; out: string }> {
+  const r = await exec(['models']);
+  const models = googleModels(parseModels(r.out));
+  if (!r.ok || !models.length || GOOGLE_VERIFICATION.test(r.out)) return { ok: false, out: r.out };
+  const u = await exec(['-p', '/usage']);
+  if (GOOGLE_VERIFICATION.test(u.out) || NOT_SIGNED_IN.test(u.out)) return { ok: false, out: u.out };
+  return { ok: true, usage: u.ok ? googleUsage(parseUsage(u.out)) : [] };
+}
+
+/** Status text when `agy models` fails: only report "Not signed in" when agy actually says so (or printed nothing),
+ *  otherwise surface the first real error line (e.g. reauth/network/timeout). */
+export function antigravityErrorStatus(out: string): string {
+  const lines = out.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.length || NOT_SIGNED_IN.test(out)) return 'Not signed in: sign in with your Google account';
+  const meaningful = lines.find((l) => !/^fetching available models\b/i.test(l)) ?? lines[0];
+  return meaningful.slice(0, 160);
 }
 
 /** Runs a short agy command as the person (multiplayer: through the run-as wrapper, mode agy; else this user). */
@@ -1229,6 +1261,7 @@ export const dropModels = (id: string) => {
 };
 
 export function refreshSignInModels(p: Provider, person?: string | null) {
+  statusInFlight.delete(`${p.id}\0${p.kind}\0${person ?? ''}`);
   modelCache.delete(scopedModelKey(p, person));
   agyCatalogs.delete(scopedModelKey(p, person));
   tierCache.delete(`${person ?? ''}\0${p.id}`);
@@ -1412,7 +1445,7 @@ async function computeProviderStatus(p: Provider, person?: string | null): Promi
         codexRpc(bin, person, 'account/read', 6_000, account),
       ]);
       const email = providerEmail((identity as { account?: { email?: unknown } } | null)?.account?.email);
-      return { ...base, email, ready: true, status: r.out.split('\n')[0], loginCommand: login, ...(usage.length ? { usage } : {}) };
+      return { ...base, email, ready: true, status: r.out.split('\n')[0], loginCommand: login, ...(usage ? { codexSessionVerified: true } : {}), ...(usage?.length ? { usage } : {}) };
     }
     const shared = wrapperHasSharedFrom() ? sharedGrantFor(p, person) : null;
     if (shared) {
@@ -1423,7 +1456,7 @@ async function computeProviderStatus(p: Provider, person?: string | null): Promi
           codexRpc(bin, shared.source, 'account/read', 6_000, account),
         ]);
         const email = providerEmail((identity as { account?: { email?: unknown } } | null)?.account?.email);
-        return { ...base, email, ready: true, sharedFrom: shared.source, status: sr.out.split('\n')[0], loginCommand: login, ...(usage.length ? { usage } : {}) };
+        return { ...base, email, ready: true, sharedFrom: shared.source, status: sr.out.split('\n')[0], loginCommand: login, ...(usage ? { codexSessionVerified: true } : {}), ...(usage?.length ? { usage } : {}) };
       }
     }
     return { ...base, ready: false, status: 'Not signed in: sign in with ChatGPT, or enter an API key', loginCommand: login };
@@ -1443,25 +1476,20 @@ async function computeProviderStatus(p: Provider, person?: string | null): Promi
     // The plan's limits: agy's own read-only /usage (no model call, about a second). Another account: its own folder.
     const keyEnv = agentKeyEnv(p, person);
     const account = accountOf(p);
-    const [r, u] = await Promise.all([agyRun(['models'], person, 30_000, keyEnv, account), agyRun(['-p', '/usage'], person, 30_000, keyEnv, account)]);
-    // Only Google's models: Claude runs through Taskdesk's own Claude accounts (googleModels).
-    const models = googleModels(parseModels(r.out));
-    if (r.ok && models.length) {
-      const usage = u.ok ? googleUsage(parseUsage(u.out)) : [];
-      return { ...base, email: key ? undefined : await googleAccountEmail(person, account), ready: true, status: 'Signed in with Google', loginCommand: login, ...(usage.length ? { usage } : {}) };
+    const own = await probeAntigravity((args) => agyRun(args, person, 30_000, keyEnv, account));
+    if (own.ok) {
+      return { ...base, email: key ? undefined : await googleAccountEmail(person, account), ready: true, status: 'Signed in with Google', loginCommand: login, ...(own.usage.length ? { usage: own.usage } : {}) };
     }
     const shared = wrapperHasSharedFrom() ? sharedGrantFor(p, person) : null;
     if (shared) {
       const sKeyEnv = agentKeyEnv(p, shared.source);
-      const [sr, su] = await Promise.all([agyRun(['models'], shared.source, 30_000, sKeyEnv, account), agyRun(['-p', '/usage'], shared.source, 30_000, sKeyEnv, account)]);
-      const smodels = googleModels(parseModels(sr.out));
-      if (sr.ok && smodels.length) {
-        const usage = su.ok ? googleUsage(parseUsage(su.out)) : [];
-        return { ...base, email: sKeyEnv ? undefined : await googleAccountEmail(shared.source, account), ready: true, sharedFrom: shared.source, status: 'Signed in with Google', loginCommand: login, ...(usage.length ? { usage } : {}) };
+      const granted = await probeAntigravity((args) => agyRun(args, shared.source, 30_000, sKeyEnv, account));
+      if (granted.ok) {
+        return { ...base, email: sKeyEnv ? undefined : await googleAccountEmail(shared.source, account), ready: true, sharedFrom: shared.source, status: 'Signed in with Google', loginCommand: login, ...(granted.usage.length ? { usage: granted.usage } : {}) };
       }
     }
     refreshSignInModels(p, person);
-    return { ...base, ready: false, status: NOT_SIGNED_IN.test(r.out) || !r.ok ? 'Not signed in: sign in with your Google account' : r.out.split('\n')[0].slice(0, 160), loginCommand: login };
+    return { ...base, ready: false, status: antigravityErrorStatus(own.out), loginCommand: login };
   }
   // Local servers and custom endpoints: is the server up? A local server also needs a model: without one no task can start.
   const url = p.baseUrl ?? info.baseUrl ?? '';

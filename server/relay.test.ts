@@ -301,6 +301,26 @@ test('RelayChild: keeps the answer to initialize; a reattach answers its own ini
   assert.deepEqual(r.initResponse, { commands: [1] });
 });
 
+test('RelayChild: knows which user messages the SDK really wrote to Claude Code (a detach puts the rest back in the queue)', async () => {
+  const p = fakeProc();
+  const c = new RelayChild(p as never, { from: 0, stopUnit: () => {} });
+  lines(c);
+  const sent: string[] = [];
+  p.stdin.on('data', (d: Buffer) => sent.push(d.toString()));
+  c.stdin.write('{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}\n');
+  c.stdin.write('{"type":"user","message":{"role":"user","content":"first"},"parent_tool_use_id":null,"uuid":"u-1"}\n');
+  await until('both lines reached Claude Code', () => sent.join('').includes('u-1'), 5000);
+  assert.equal(c.gaveUser('u-1'), true);
+  // Taken from the inbox by the SDK but held (Claude Code has not answered initialize): never written, so not given.
+  assert.equal(c.gaveUser('u-2'), false);
+  // A tool result or a control line with "user" in its text is not a user message of the person.
+  c.stdin.write('{"type":"control_request","request_id":"r2","request":{"subtype":"x","note":"user"},"uuid":"u-3"}\n');
+  await until('the control line went out', () => sent.join('').includes('r2'), 5000);
+  assert.equal(c.gaveUser('u-3'), false);
+  // Codex and agy under the relay: nothing is known, so nothing is sent twice after a restart.
+  assert.equal(new RelayChild(fakeProc() as never, { proto: 'jsonrpc', from: 0, stopUnit: () => {} }).gaveUser('u-9'), true);
+});
+
 test('RelayChild jsonrpc (agy): requests of the agent stay open until the client answers them; no Claude init handling', async () => {
   const p = fakeProc();
   const c = new RelayChild(p as never, { from: 0, proto: 'jsonrpc', initResponse: { x: 1 }, stopUnit: () => {} });

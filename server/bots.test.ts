@@ -291,6 +291,25 @@ test('Hire a Bot names the folder botFrom gives the Bot, from its first message 
   }
 });
 
+test("a Bot's folder keeps accented words whole; a folder already set stays", () => {
+  const dirOf = (name: string) => {
+    const b = bots.botFrom({ name, job: 'x' }, null, 'abcdef12');
+    if ('error' in b) throw new Error(b.error);
+    return b.dir;
+  };
+  assert.equal(dirOf('Müller Bot'), '~/.taskdesk/bots/muller-bot-abcdef');
+  assert.equal(dirOf('Déjà Vu'), '~/.taskdesk/bots/deja-vu-abcdef');
+  assert.equal(dirOf('Größe Über Ärger'), '~/.taskdesk/bots/grosse-uber-arger-abcdef');
+  assert.equal(dirOf('Café Crème'), '~/.taskdesk/bots/cafe-creme-abcdef');
+  assert.equal(dirOf('CI Keeper!'), '~/.taskdesk/bots/ci-keeper-abcdef');
+  assert.equal(dirOf('Сервер'), '~/.taskdesk/bots/bot-abcdef');
+  const old = bots.botFrom({ name: 'Müller Bot', job: 'x' }, null, 'abcdef12');
+  if ('error' in old) throw new Error(old.error);
+  const renamed = bots.botFrom({ name: 'Größe' }, { ...old, dir: '~/.taskdesk/bots/mu-ller-bot-abcdef' }, 'abcdef12');
+  if ('error' in renamed) throw new Error(renamed.error);
+  assert.equal(renamed.dir, '~/.taskdesk/bots/mu-ller-bot-abcdef', 'an existing Bot keeps its folder');
+});
+
 test('Hire a Bot in words: its agent drafts the Bot, makes the task a Bot at once and settles how it runs in one card', async () => {
   const { builderPrompt } = await import('../web/botdir.ts');
   const p = builderPrompt('abcdef12', 'Watch our Stripe payouts\nand tell me when one fails', ['Acme'], undefined);

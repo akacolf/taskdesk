@@ -22,7 +22,7 @@ import { listAccounts } from '../accounts.ts';
 import { folders, gitInfoAs } from './system.ts';
 import { FileError, allFiles, changesOf, grepFiles, readPath, writePath } from '../taskfiles.ts';
 import { jobZone, personZone, timeLabel, zoneOrNull } from '../cronzone.ts';
-import { askSmall, nextCron, stateFileOf, cancelQueued, runJobNow, sendNow, setTaskRouteMode, forkAt, handoverNote, laterTitle, renameForLater, rewind, rewindPreview, retryVoiceMessage, cancelVoiceMessage, send, startHeld, stop, isRunning, summarize, transcript, HANDOVER_CHARS, backOf } from '../runner.ts';
+import { askSmall, nextCron, stateFileOf, cancelQueued, runJobNow, sendNow, setTaskRouteMode, forkAt, handoverNote, laterTitle, renameForLater, rewind, rewindPreview, retryVoiceMessage, cancelVoiceMessage, send, startHeld, stop, takeUnread, isRunning, summarize, transcript, HANDOVER_CHARS, backOf } from '../runner.ts';
 import { ownerName } from '../tools.ts';
 import { baseIdOf, elsewhereProblem, engineOf, getProvider, runsElsewhere, inferProvider, listProviders, providerModels, providerStatus, label as modelLabel } from '../providers.ts';
 import { hubName, isServer } from '../mode.ts';
@@ -729,8 +729,9 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
     }
     patchEvent(task.id, card.id, { answered: true });
     // This task hands over and is archived with its chat and side chats; the other one goes on with both.
-    const message = mergeMessage(task, into);
+    // Stop first: what its agent had not read yet waits in the task then, and goes along.
     stop(task.id);
+    const message = mergeMessage(task, into, undefined, takeUnread(task.id));
     activity(task.id, 'merge', 'Merged into', { ref: refOf(into.id) });
     updateTask(task.id, { status: 'archived', pending: null, remindAt: null, workflow: null });
     archiveSideChats(task);

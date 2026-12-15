@@ -512,3 +512,15 @@ test('the phone may check a connector and set its level (the route refuses agent
     ['GET', '/api/logins/redirect'],
   ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
 });
+
+test('Settings parity: Settings › GitHub on the phone reads and changes the GitHub App and signs out (the routes refuse agents)', () => {
+  assert.equal(ok('GET', '/api/github/app'), true);
+  assert.equal(ok('POST', '/api/github/app'), true);
+  assert.equal(ok('POST', '/api/github/logout'), true);
+  for (const [m, p] of [
+    ['GET', '/api/github/logout'],
+    ['DELETE', '/api/github/app'],
+    ['POST', '/api/github/app/x'],
+    ['POST', '/api/github/logout/x'],
+  ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
+});

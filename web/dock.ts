@@ -101,9 +101,10 @@ export const openCardOf = (dock: Dock): AskEv | DoneEv | null => dock.asks[0] ??
  * box and the next ↵ or letter went into it. Text the person already typed keeps the box as it is. ↵ or a click opens it.
  * Only a card that asks for an answer (text or options): a done card or a proposal only offers actions, and a person who
  * starts the next message as it arrives must not archive the task with the first "E" (the box stays as it is).
+ * `holding`: the box records a voice message or still writes one down: it holds the box like typed text (recorder.ts).
  */
-export const letGoOfBox = (before: AskEv | DoneEv | null, now: AskEv | DoneEv | null, draft: string): boolean =>
-  !!now && now.kind === 'ask' && !now.proposal && now.id !== before?.id && !draft.trim();
+export const letGoOfBox = (before: AskEv | DoneEv | null, now: AskEv | DoneEv | null, draft: string, holding = false): boolean =>
+  !!now && now.kind === 'ask' && !now.proposal && now.id !== before?.id && !draft.trim() && !holding;
 
 /** The person's messages after the open card while it stays open: an Explain click, a question the agent only answers (`wait`), a
  *  question the agent only answered on a done card. Then the open card folds to one line at the end of the chat, so the

@@ -198,7 +198,7 @@ struct SetupWizardView: View {
         case .agent?: agentScreen
         case .progress?: progressScreen
         case .invite?: inviteScreen
-        default: ProgressView().frame(maxWidth: .infinity)
+        default: VStack(alignment: .leading, spacing: 10) { SkeletonRows(count: 3) }
         }
     }
 
@@ -371,7 +371,7 @@ struct SetupWizardView: View {
                     Text(tr("{company} bills you {price} a month until you delete the server.", ["company": name, "price": price])).font(.caption).foregroundStyle(Palette.inkFaint)
                 }
             } else {
-                HStack(spacing: 10) { ProgressView(); Text(m?.busyShown ?? "").font(.footnote).foregroundStyle(Palette.inkMuted) }
+                ShimmerText((m?.busyShown).flatMap { $0.isEmpty ? nil : $0 } ?? tr("Loading…"), font: .footnote)
             }
             SetupPrimaryButton(title: label, disabled: !ready || !(m?.busy.isEmpty ?? true), busy: renting) {
                 guard let m = engine.model, m.step == "plan", m.busy.isEmpty else { return }
@@ -433,7 +433,7 @@ struct SetupWizardView: View {
         let pick = ids.contains(other) ? other : (ids.contains(flow.answers.other ?? "") ? flow.answers.other! : (ids.first ?? "agent"))
         return VStack(alignment: .leading, spacing: 14) {
             heading(tr(SetupFlow.screen(.hostOther).title), tr("You create the server there yourself, with a short setup text from Taskdesk. Or a coding agent does it for you."))
-            if list.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+            if list.isEmpty { SkeletonRows(count: 3) }
             ForEach(list) { p in
                 SetupChoiceRow(selected: pick == p.id, title: p.id == "other" ? tr("Any other hosting company") : p.name,
                                subtitle: p.id == "other" ? tr("Any server with Ubuntu 24.04.") : tr(p.place)) { other = p.id }
@@ -491,7 +491,7 @@ struct SetupWizardView: View {
                     }
                 }
             } else {
-                ProgressView().frame(maxWidth: .infinity)
+                SkeletonRows(count: 3)
             }
             SetupPrimaryButton(title: tr(SetupFlow.screen(.manual).primary), disabled: p == nil) { go(SetupFlow.Answers(useKey: false)) }
         }
@@ -507,7 +507,7 @@ struct SetupWizardView: View {
         return VStack(alignment: .leading, spacing: 14) {
             heading(tr(SetupFlow.screen(.command).title), tr("Sign in to your server (SSH, or the browser console of your hosting company) and run this as root. It installs Taskdesk; you watch the progress here."))
             if line.isEmpty {
-                ProgressView().frame(maxWidth: .infinity)
+                Skeleton(height: 56, radius: 10)
             } else {
                 paste(tr("The command"), line, copyLabel: copied == "line" ? tr("Copied") : tr("Copy command")) { copy(line, "line") }
             }
@@ -527,7 +527,7 @@ struct SetupWizardView: View {
         return VStack(alignment: .leading, spacing: 14) {
             heading(tr(SetupFlow.screen(.agent).title), tr("Paste this into Claude Code, Codex or another coding agent. It creates a server or uses one you have, and installs Taskdesk on it."))
             if prompt.isEmpty {
-                ProgressView().frame(maxWidth: .infinity)
+                Skeleton(height: 120, radius: 10)
             } else {
                 paste(tr("The prompt"), prompt, copyLabel: copied == "prompt" ? tr("Copied") : tr("Copy")) { copy(prompt, "prompt") }
             }
@@ -558,9 +558,8 @@ struct SetupWizardView: View {
                 WatchView(watch: w, copied: Binding(get: { copied == "help" }, set: { copied = $0 ? "help" : "" }))
             } else if let m, creatingNow || m.step == "done" {
                 HStack(spacing: 10) {
-                    ProgressView()
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(tr("Renting the server at {company}", ["company": m.providerName])).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                        Text(tr("Renting the server at {company}", ["company": m.providerName])).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).shimmer()
                         if !m.busy.isEmpty { Text(m.busyShown).font(.footnote).foregroundStyle(Palette.inkMuted) }
                     }
                 }
@@ -572,9 +571,8 @@ struct SetupWizardView: View {
                 }
             } else {
                 HStack(spacing: 10) {
-                    ProgressView()
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(tr("Waiting for your server")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                        Text(tr("Waiting for your server")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).shimmer()
                         Text(tr("It reports here a minute or two after it started.")).font(.footnote).foregroundStyle(Palette.inkMuted)
                     }
                 }
@@ -762,7 +760,7 @@ struct WatchView: View {
     @ViewBuilder private func icon(_ status: String) -> some View {
         switch status {
         case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.live)
-        case "running": ProgressView().controlSize(.small)
+        case "running": ShimmerMark()
         case "failed": Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.danger)
         default: Image(systemName: "circle").font(.caption2).foregroundStyle(Palette.inkFaint)
         }

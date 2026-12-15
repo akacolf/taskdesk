@@ -37,7 +37,7 @@ import {
 } from "./dialogs.tsx";
 import { AddServerDialog, SERVER_PICK_KEY, serverCommands, serverKeyLabel, useServers } from "./ServerSwitch.tsx";
 import { here, hubLabel, isServerMode, setMode } from "./mode.ts";
-import { VOICE_CANCEL, VOICE_RETRY, VOICE_SETTING } from "./Voice.tsx";
+import { RecordingPill, VOICE_CANCEL, VOICE_RETRY, VOICE_SETTING } from "./Voice.tsx";
 import { getCaps, has, setCaps, type Caps, type ServerCaps } from "./caps.ts";
 import { canNotify, newInNeedsInput, notifyNew, notifyTeammate } from "./notify.ts";
 import { chime, SOUND_OFF_KEY } from "./sound.ts";
@@ -73,12 +73,11 @@ import { LinkPicker, taskLinks } from "./LinkPicker.tsx";
 import { TerminalPane } from "./TerminalLazy.tsx";
 import type { TermSpec } from "./Terminal.tsx";
 import { ChangesView, FilesView, dropFiles, openFilesOf, openInFiles, useOpenFiles } from "./SidePane.tsx";
-import { PreviewList } from "./PreviewList.tsx";
-import { previewKind, previewName, previewTabName } from "./previews.ts";
+import { LocalBrowserList } from "./LocalBrowserList.tsx";
+import { localBrowserKind, localBrowserName, localBrowserTabName, pageToOpen } from "./localbrowser.ts";
 import { OPEN_FILE_EVENT, chatPath, type OpenFileDetail } from "./filetree.ts";
 import { baseName } from "./sidepane.ts";
 import { RightPanel, useChangeCounts, type LauncherItem, type PanelTab } from "./RightPanel.tsx";
-import { widgetToOpen } from "./previews.ts";
 import { CLOSED, activeTab, closeTab, keepOnly, filePath, hidePanel, instKey, instOf, instanceFor, instId, isNarrow, nextInstance, openTab, panelMode, readAll, restore, setOne, showPanel, splitKey, toggleTab, toolOf, visibleTabs, writeAll, type PanelTabs, type TabId, type Tool } from "./paneltabs.ts";
 import { providerCan, refreshModels, useModels } from "./Models.tsx";
 import { triggerDetail } from "./modeloptions.ts";
@@ -105,7 +104,9 @@ import { CHROME_BRIDGE_EVENT, MAC_EVENT, MacDialog, ComputerPlacement, YourChrom
 import { PeoplePage } from "./People.tsx";
 import { BugReport, type ReportOpen } from "./BugReport.tsx";
 import { clientInfo, statusText, takeScreenshot } from "./bugreport.ts";
-import type { BugReportRow, PairedMacRow, ServerUpdate, UpdateChannel, VersionInfo } from "./api.ts";
+import type { BugReportRow, PairedMacRow, PwComputer, ServerUpdate, UpdateChannel, VersionInfo } from "./api.ts";
+import { promptFor, switchNotice, type SwitchComputer } from "./bindswitch.ts";
+import { BIND_SWITCH, BIND_SWITCH_CLOSED, BindSwitchDialog } from "./BindSwitch.tsx";
 import { CHANNEL_CHOICES, channelName, failureState, kindLabel, nightlyLine, REPORT_CHOICES, trackWarning, updateLine, type CareReports, type CareStatus } from "./care.ts";
 import { behindNotice, UPDATE_COMMAND } from "./behind.ts";
 import { autoHideMs, ended, serverBefore, serverFeed, type ServerBefore, type UpdateFeed } from "./updateprogress.ts";
@@ -127,7 +128,7 @@ import { liveLine, liveName } from "./liveaccess.ts";
 import { SETUP_ITEMS_EVENT, progress, setupBoxShown, showSetup } from "./setupItems.ts";
 import { connectPrompt, type CatalogEntry } from "./connectorCatalog.ts";
 import { NEW_TODO, TODOS_EVENT, YourTodos } from "./Todos.tsx";
-import { DONE_WINDOWS, GROUPINGS, ORDER_FIELDS, WHO } from "./issues.ts";
+import { DONE_WINDOWS, GROUPINGS, ORDER_FIELDS, WHO, todoStyleOf, type TodoStyle } from "./issues.ts";
 import { FolderPick, SideSort } from "./SideSort.tsx";
 import { SessionMenu } from "./SessionMenu.tsx";
 import { boldRow, isUnread } from "./unread.ts";
@@ -157,6 +158,7 @@ import { parseRoute, routeHash, sameRoute, settingsSection, type Route } from ".
 import { catalogEntries, hitWhere, searchSettings, settingsRows } from "./settingssearch.ts";
 import { PRIVACY_URL, webSettingsSections } from "./settingstree.ts";
 import { BrowserNotify, WebPushRow, LinkWhere, NameField, ProfilePictureField, Settings, SetAdvanced, SetGroup, SetRow, SetSwitch, SetTitle, SubpageRow, type SettingsId, type SettingsSection } from "./Settings.tsx";
+import { closePageForTerm, reopenPageForTerm } from "./termsettings.ts";
 import { appendStream, clearStream } from "./streamstore.ts";
 import { watchDictationEdits } from "./dictlearn.ts";
 import { history as undoHistory, isMuted, quote, record, recordCant, undoLast } from "./undo.ts";
@@ -352,7 +354,7 @@ function rowStatus(t: Task, v: View, run: number | null | undefined): string {
 /** Whether a media query matches, following changes (window size, a mouse attached). */
 /** The right panel's tools: icon and name (RightPanel.tsx; the name goes through tr() where shown). */
 const TOOL_LOOK: Record<Tool, { label: string; icon: ReactNode }> = {
-  preview: { label: "Preview", icon: <I.artifact /> }, // i18n-ignore: translated where shown
+  "local-browser": { label: "Local browser", icon: <I.artifact /> }, // i18n-ignore: translated where shown
   browser: { label: "Server browser", icon: <I.globe /> }, // i18n-ignore: translated where shown
   changes: { label: "Changes", icon: <I.branch /> }, // i18n-ignore: translated where shown
   files: { label: "Files", icon: <I.folder /> }, // i18n-ignore: translated where shown
@@ -1030,6 +1032,8 @@ export function App() {
   const [namesInAppLang, setNamesInAppLang] = useState(false);
   // Compact at (Settings › Tasks and replies): the person's tasks compact at 400k (default) or only near Claude's 1M.
   const [fullContext, setFullContext] = useState(false);
+  // To-dos: simple checklist (default) or advanced (board, status, priority): the person's own (`todoStyle`).
+  const [todoStyle, setTodoStyle] = useState<TodoStyle>("simple");
   // "Open the next chat after a decision" (this device, off by default): when a task is put away (Archive, a
   // merge, a reminder) the session in Needs you that waits longest opens at once. A task that goes on (an option, a next
   // step, a reply) stays open.
@@ -1153,6 +1157,7 @@ export function App() {
         setFeaturesLoaded(true);
         setGitSeen(s.gitSeen === true);
         setFullContext(s.fullContext === true);
+        setTodoStyle(todoStyleOf(s.todoStyle));
         setBringToFront(s.bringToFront === true);
         setVoiceOn(s.voice !== false);
         setClipboardOn(s.clipboard !== false);
@@ -1174,6 +1179,9 @@ export function App() {
   const limitSeen = useRef<Set<string> | null>(null);
   const [term, setTerm] = useState<TermSpec | null>(null);
   const reopenAccounts = useRef(false);
+  /** The full-screen Settings page a terminal was started from (GitHub's sign-in): it comes back when the terminal
+   *  ends, one shot (see `startTermFromSettings`). Beside the chat the page never closes, so nothing is remembered. */
+  const reopenSettings = useRef<SettingsId | null>(null);
   const [taskModel, setTaskModel] = useState(false);
   const [placesOpen, setPlacesOpen] = useState(false);
   /** ⇧B: server mode the live view (url = where it opens), Mac mode the Taskdesk Chrome dialog. */
@@ -1319,7 +1327,7 @@ export function App() {
   const toggleSide = useCallback(() => setSideOff((v) => { store.set("sideOff", v ? "0" : "1"); return !v; }), []);
   // Artifact previews next to the chat: one per task, kept when the person switches to another task and back,
   // and kept over a reload. Other tasks' panes stay mounted (hidden), so scroll and page state survive.
-  // Closing one keeps its address (`closed`), so V, ⌘K "Artifact preview" or the header's Preview chip opens it again;
+  // Closing one keeps its address (`closed`), so V, ⌘K "Local browser" or the header's Local browser chip opens it again;
   // only the agent's next open_artifact replaces it.
   // The right panel's tabs per task (RightPanel.tsx, paneltabs.ts): which tools are open and which one shows. Kept over
   // a reload. A task without its own entry shows what it had before the tabs (`panelDefault`): its open preview, and
@@ -1332,12 +1340,13 @@ export function App() {
   const [shells, setShells] = useState<Record<string, TermSpec>>({});
   // Taskdesk's own Settings an agent opened for the person (`ui` open_artifact "#/settings/<section>", issue #1127),
   // per task: it waits in its task while another task (or none) is open and opens beside the chat when the person
-  // comes to it; `closed` once it was shown, so the Preview chip and V open it again. Never a page in the preview.
+  // comes to it; `closed` once it was shown, so the Local browser chip and V open it again. Never a page in the local browser.
   // A newer page in the task's preview takes its place (`setPreviewFor`).
   const [settingsAsks, setSettingsAsks] = useState<Record<string, Link & { closed?: boolean }>>({});
-  const [previews, setPreviews] = useState<Record<string, Link & { closed?: boolean }>>(() => {
+  // `rev`: the page's version (server/previewwatch.ts); a newer one reloads the open pane (ArtifactPane).
+  const [previews, setPreviews] = useState<Record<string, Link & { closed?: boolean; rev?: number }>>(() => {
     try {
-      return JSON.parse(store.get("previews") ?? "{}") as Record<string, Link & { closed?: boolean }>;
+      return JSON.parse(store.get("previews") ?? "{}") as Record<string, Link & { closed?: boolean; rev?: number }>;
     } catch {
       return {};
     }
@@ -1350,8 +1359,8 @@ export function App() {
   // Previews shown at least once since the app started (App's render below mounts only these).
   const shownPreviews = useRef(new Set<string>());
   const previewsRef = useRef(previews);
-  // The widgets this device opened beside the chat, per task (the newest one's time), and since when it has the rule
-  // (widgets from before it stay in the chat). `widgetToOpen` below.
+  // The pages this device opened beside the chat, per task (the newest one's time), and since when it has the rule
+  // (pages from before it stay where they are). `pageToOpen` below. The storage keys keep their first names.
   const widgetSeen = useRef<Record<string, number>>((() => {
     try {
       return JSON.parse(store.get("widgetSeen") ?? "{}") as Record<string, number>;
@@ -1392,19 +1401,19 @@ export function App() {
   }, [panelDefault]);
   // The task open now (the right panel's tools act on it). Set further down, where the open task is known.
   const openTaskRef = useRef<string | null>(null);
-  // The Preview tab's list of pages and dev servers (PreviewList.tsx), per Preview tab (`instKey`: the task's id for
+  // The Local browser tab's list of pages and dev servers (PreviewList.tsx), per Local browser tab (`instKey`: the task's id for
   // its first one, `<task>~n` for the n-th): on while it shows instead of the page.
   const [previewLists, setPreviewLists] = useState<Record<string, boolean>>({});
-  // Where a Preview tab's page went after it opened (a link, the address bar; the desktop app's webview), per Preview
+  // Where a Local browser tab's page went after it opened (a link, the address bar; the desktop app's webview), per Preview
   // tab, so the tab is named by the page it shows now (tabOf).
   const [previewWhere, setPreviewWhere] = useState<Record<string, string>>({});
   const setPreviewList = useCallback((key: string, on: boolean) => setPreviewLists((m) => (!!m[key] === on ? m : { ...m, [key]: on })), []);
-  /** A task's preview opens a page or closes. `tab`: which Preview tab (a task can have several, each with its own
+  /** A task's preview opens a page or closes. `tab`: which Local browser tab (a task can have several, each with its own
    *  page). Opening without a tab creates a new one, even when the link is already open. */
-  const setPreviewFor = useCallback((taskId: string, link: Link | null, tab?: TabId) => {
+  const setPreviewFor = useCallback((taskId: string, link: (Link & { rev?: number }) | null, tab?: TabId) => {
     const at = tab ?? (link
-      ? nextInstance(panelAllRef.current.get(taskId) ?? panelDefault(taskId), "preview")
-      : instanceOf(taskId, "preview"));
+      ? nextInstance(panelAllRef.current.get(taskId) ?? panelDefault(taskId), "local-browser")
+      : instanceOf(taskId, "local-browser"));
     const key = instKey(taskId, at);
     if (link) setPreviewList(key, false);
     if (link) setSettingsAsks((m) => (m[taskId] ? (({ [taskId]: _, ...rest }) => rest)(m) : m));
@@ -1414,8 +1423,8 @@ export function App() {
     changePanel(taskId, (s) => (link ? openTab(s, at) : here ? keepOnly(closeTab(s, at), toolThereRef.current) : closeTab(s, at)));
     setPreviews((p) => {
       const n = { ...p };
-      if (link) n[key] = { label: link.label, url: link.url };
-      // Only the task's first Preview tab keeps a closed page for V; another tab's page goes with its tab.
+      if (link) n[key] = { label: link.label, url: link.url, ...(link.rev ? { rev: link.rev } : {}) };
+      // Only the task's first Local browser tab keeps a closed page for V; another tab's page goes with its tab.
       else if (dead || instOf(at) > 1) delete n[key];
       else if (n[key]) n[key] = { ...n[key], closed: true };
       return n;
@@ -1493,6 +1502,9 @@ export function App() {
     const mark = (el: Field | null, cls: string | null) => {
       el?.classList.remove("dictating", "polishing");
       if (el && cls) el.classList.add(cls);
+      // The reply box paints its Listening pill from this. A class on the textarea alone is not enough:
+      // the composer re-renders on each live word and would drop it, and :has() restyles the box on every key.
+      window.dispatchEvent(new CustomEvent("taskdesk:hold-mark", { detail: { el, cls } }));
     };
     // Replace the live text with `next`; keeps the person's cursor when the person types somewhere else in the box.
     const put = (l: Live, next: string) => {
@@ -1640,6 +1652,49 @@ export function App() {
     const t = setInterval(loadSrvUpdate, 60_000);
     return () => clearInterval(t);
   }, [server, loadSrvUpdate]);
+  // Passwords: the one-time switch of a computer to the bound key (web/bindswitch.ts, BindSwitch.tsx). On that
+  // computer a dialog asks once per start of the app (Later: again next start); the sidebar keeps a notice until it is
+  // done. Read at the start, every 2 minutes and after the dialog closes.
+  const [pwSwitch, setPwSwitch] = useState<{ viewer: boolean; computers: PwComputer[] } | null>(null);
+  const loadPwSwitch = useCallback(() => {
+    if (!server) return;
+    api
+      .passwordSwitch()
+      .then((r) => setPwSwitch(r.available === false ? null : { viewer: !!r.viewer, computers: r.computers ?? [] }))
+      .catch(() => {});
+  }, [server]);
+  useEffect(() => {
+    if (!server) return;
+    loadPwSwitch();
+    const t = setInterval(loadPwSwitch, 120_000);
+    return () => clearInterval(t);
+  }, [server, loadPwSwitch]);
+  const [switchLater, setSwitchLater] = useState<string[]>([]);
+  const [switchOpen, setSwitchOpen] = useState<{ mac: string | null; host: string; flow: boolean } | null>(null);
+  const switchOpenRef = useRef(false);
+  switchOpenRef.current = !!switchOpen;
+  const switchPrompt = pwSwitch && !tour ? promptFor({ computers: pwSwitch.computers, viewerKnown: pwSwitch.viewer, desktopMac: inElectron && clientOs() === "mac", later: switchLater }) : null;
+  const switchNote = pwSwitch ? switchNotice(pwSwitch.computers, pwSwitch.viewer) : null;
+  useEffect(() => {
+    if (switchPrompt && !switchOpen) setSwitchOpen({ mac: switchPrompt.mac, host: switchPrompt.host, flow: false });
+  }, [switchPrompt?.mac, switchPrompt?.host]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Opens the switch (the sidebar notice, ⌘K): straight to the steps. */
+  const openSwitch = useCallback((c: SwitchComputer) => setSwitchOpen({ mac: c.mac, host: c.host, flow: true }), []);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ mac: string | null; host: string }>).detail;
+      if (d) setSwitchOpen({ mac: d.mac, host: d.host, flow: true });
+    };
+    window.addEventListener(BIND_SWITCH, on);
+    return () => window.removeEventListener(BIND_SWITCH, on);
+  }, []);
+  const closeSwitch = useCallback(() => {
+    // Closed for this start in any case (Later, Close, Done): the prompt asks again next start, the notice stays.
+    setSwitchLater((l) => (switchOpen ? [...new Set([...l, switchOpen.mac ?? switchOpen.host])] : l));
+    setSwitchOpen(null);
+    loadPwSwitch();
+    window.dispatchEvent(new Event(BIND_SWITCH_CLOSED));
+  }, [switchOpen, loadPwSwitch]);
   /** An admin's change of the server's updates; the timer picks it up within seconds, so look again soon. */
   // One track, SERVER = DESKTOP = MOBILE: the desktop app on a server follows the server's channel. Its own channel is
   // read here; a change of the server's channel changes the app's with it, and the two are never left apart.
@@ -2292,7 +2347,7 @@ export function App() {
       });
   }, [bringToFront, flash]);
 
-  // Voice input (the mic, ⌃⌥R, hold fn in the Mac app, the iPhone's mic): each person's own. Off for someone who
+  // Voice input (the mic, hold fn in the Mac app, the iPhone's mic): each person's own. Off for someone who
   // dictates with another tool; the caps and the mic ask again at once, the Mac app within a few seconds.
   const toggleVoice = useCallback(() => {
     const on = !voiceOn;
@@ -2305,7 +2360,7 @@ export function App() {
       .then(() => {
         window.dispatchEvent(new Event(VOICE_SETTING));
         window.dispatchEvent(new Event("taskdesk:connected"));
-        say(on ? tr("Voice input is on: the mic, ⌃⌥R and hold fn.") : tr("Voice input is off on all your devices. Turn it back on in Settings › Voice."));
+        say(on ? tr("Voice input is on: the mic and hold fn.") : tr("Voice input is off on all your devices. Turn it back on in Settings › Voice."));
       })
       .catch((e) => {
         setVoiceOn(!on);
@@ -2781,20 +2836,22 @@ export function App() {
           // another task's agent never takes the person to its task (that felt like a jump to a random task).
           // `from`: the task whose agent asked (server/tools.ts `ui`).
           const from = String(msg.from ?? "");
-          // A widget page (server/tools.ts `widget`) opens through the task's Preview list instead (`widgetToOpen`): beside
+          // A widget page (server/tools.ts `widget`) opens through the task's page list in the local browser instead (`pageToOpen`): beside
           // the chat as soon as the task's new list arrives, or when the person comes to the task, never with a note
           // (widgets come often and unasked, unlike the agent's open_artifact).
           if (msg.widget) return;
+          const isOpenLocalBrowser = msg.action === "open_local_browser" || msg.action === "open_artifact";
+          const isCloseLocalBrowser = msg.action === "close_local_browser" || msg.action === "close_artifact";
           if (from && from !== selectedRef.current) {
-            if (msg.action === "open_artifact" && msg.taskId && settingsSection(String(msg.url ?? ""))) {
+            if (isOpenLocalBrowser && msg.taskId && settingsSection(String(msg.url ?? ""))) {
               // Taskdesk's own Settings waits in its task and opens beside the chat when the person comes to it.
               const id = String(msg.taskId);
               setSettingsAsks((m) => ({ ...m, [id]: { label: msg.label ?? "", url: String(msg.url) } }));
-            } else if (msg.action === "open_artifact" && msg.taskId && msg.url) {
+            } else if (isOpenLocalBrowser && msg.taskId && msg.url) {
               const safe = safeHref(msg.url);
-              if (safe) setPreviewFor(msg.taskId, { label: msg.label ?? "", url: safe }, instanceOf(msg.taskId, "preview"));
-            } else if (msg.action === "close_artifact" && msg.taskId) setPreviewFor(msg.taskId, null);
-            if (["select_task", "open_artifact", "open_browser"].includes(msg.action)) {
+              if (safe) setPreviewFor(msg.taskId, { label: msg.label ?? "", url: safe, rev: typeof msg.rev === "number" ? msg.rev : undefined }, instanceOf(msg.taskId, "local-browser"));
+            } else if (isCloseLocalBrowser && msg.taskId) setPreviewFor(msg.taskId, null);
+            if (["select_task", "open_local_browser", "open_artifact", "open_browser"].includes(msg.action)) {
               const title = tasksRef.current.find((t) => t.id === from)?.title;
               flashRef.current(title ? tr("“{title}” wants to show you something: open it to see it", { title }) : tr("Another task wants to show you something: open it to see it"));
             }
@@ -2814,7 +2871,7 @@ export function App() {
             if (!other || agentTarget(target, selectedRef.current)) setSelected(target);
             else flashRef.current(tr("This task points you to “{title}”", { title: other.title }), { open: target });
           }
-          else if (msg.action === "open_artifact" && typeof msg.url === "string" && msg.url.startsWith("#/settings")) {
+          else if (isOpenLocalBrowser && typeof msg.url === "string" && msg.url.startsWith("#/settings")) {
             // Taskdesk's own Settings (`#/settings/<section>`): beside the chat, so the person reads the task while
             // they change it. Only for the open task (checked above). Kept as shown, so the chip and V open it again.
             const section = settingsSection(msg.url);
@@ -2827,17 +2884,17 @@ export function App() {
               }
             }
           }
-          else if (msg.action === "open_artifact" && msg.taskId && msg.url) {
-            // The preview's tab opens or gets the focus (other tabs, the docked browser too, stay open behind it).
-            // A preview for another task waits there: the open task stays open (web/stayput.ts).
+          else if (isOpenLocalBrowser && msg.taskId && msg.url) {
+            // The local browser's tab opens or gets the focus (other tabs, the docked browser too, stay open behind it).
+            // A page for another task waits there: the open task stays open (web/stayput.ts).
             const safe = safeHref(msg.url);
             if (!safe) return;
-            setPreviewFor(msg.taskId, { label: msg.label ?? "", url: safe }, instanceOf(msg.taskId, "preview"));
+            setPreviewFor(msg.taskId, { label: msg.label ?? "", url: safe, rev: typeof msg.rev === "number" ? msg.rev : undefined }, instanceOf(msg.taskId, "local-browser"));
             const show = agentTarget(String(msg.taskId), selectedRef.current);
             if (show) {
               setSelected(show);
-            } else flashRef.current(tr("A preview waits in “{title}”", { title: tasksRef.current.find((t) => t.id === msg.taskId)?.title ?? tr("another task") }), { open: String(msg.taskId) });
-          } else if (msg.action === "close_artifact" && msg.taskId) setPreviewFor(msg.taskId, null);
+            } else flashRef.current(tr("A page waits in the local browser of “{title}”", { title: tasksRef.current.find((t) => t.id === msg.taskId)?.title ?? tr("another task") }), { open: String(msg.taskId) });
+          } else if (isCloseLocalBrowser && msg.taskId) setPreviewFor(msg.taskId, null);
           else if (msg.action === "open_browser") {
             // The agent shows the server browser for its task (docked on a wide screen), on its address; never by
             // taking the person to another task.
@@ -3202,6 +3259,18 @@ export function App() {
     const t = tasks.find((x) => x.id === id) ?? made;
     if (t) setTab(viewOf(t, Date.now()));
     setSelected(id);
+    setPhoneChat(true);
+  };
+  // The recording pill's name (Voice.tsx RecordingPill): back to the box the recording is for.
+  const openRecordingBox = (box: string) => {
+    if (box === "new") return setCreating(true);
+    if (box === "hire") return setHire({});
+    const t = tasks.find((x) => x.id === box);
+    if (!t) return;
+    setCreating(false);
+    leaveListPage();
+    setTab(viewOf(t, Date.now()));
+    setSelected(t.id);
     setPhoneChat(true);
   };
   // Hire a Bot: the new task's agent drafts what the person left open, makes the task a Bot and sets it up.
@@ -3673,6 +3742,14 @@ export function App() {
     },
     [task, flash, denied],
   );
+  /** The page a terminal was started from comes back when it ends (or never started). One shot, and never over a
+   *  Settings the person opened meanwhile (their page wins, like `reopenAccounts`). */
+  const endTermFromSettings = useCallback(() => {
+    const back = reopenSettings.current;
+    reopenSettings.current = null;
+    const onSettings = routeRef.current.page === "settings";
+    if (reopenPageForTerm(back, onSettings)) setSettings(back);
+  }, [setSettings]);
   /** A terminal opens at once ("Starting…") and connects when the service has started it; a failure closes it with a note. */
   const startTerm = useCallback(
     async (label: string, call: () => Promise<{ terminalId: string }>, autoClose?: boolean) => {
@@ -3683,11 +3760,23 @@ export function App() {
         setTerm((t) => (t?.token === token ? { id: terminalId, label, autoClose } : t));
       } catch (e) {
         setTerm((t) => (t?.token === token ? null : t));
+        // The page the terminal was started from comes back first: a failed sign-in must not leave the person on a
+        // closed page with only a toast.
+        endTermFromSettings();
         flash((e as Error).message);
       }
     },
-    [flash],
+    [flash, endTermFromSettings],
   );
+  /** A sign-in terminal started from a full-screen Settings page: the page would cover the sheet that prints the
+   *  one-time code (and keep Tab inside itself), so it closes at once and comes back when the terminal ends, like the
+   *  account dialog (`reopenAccounts`). Beside the chat the sheet shows in the chat column: the page
+   *  stays (`closePageForTerm`). `besideSettings` is read when the sign-in is clicked (declared further down). */
+  const startTermFromSettings = (label: string, call: () => Promise<{ terminalId: string }>) => {
+    reopenSettings.current = closePageForTerm(settings, besideSettings);
+    if (reopenSettings.current) setSettings(null);
+    void startTerm(label, call, true);
+  };
   // T: the task's shell in a Terminal tab of the right panel. Open already: its tab gets the focus. It starts at once
   // ("Starting…") and connects when the service has started it; a failure closes the tab with a note.
   const shellsRef = useRef(shells);
@@ -4259,7 +4348,7 @@ export function App() {
   const toolThere = (id: TabId): boolean => {
     if (!task) return id === "browser" && browserDockMode;
     const tool = toolOf(id);
-    if (tool === "preview") {
+    if (tool === "local-browser") {
       const key = instKey(task.id, id);
       return (!!previews[key] && !previews[key].closed) || !!previewLists[key];
     }
@@ -4278,16 +4367,16 @@ export function App() {
   const todosShown = !!side && !phone && !creating && !setupTaskOpen && !taskThread;
   const panelOpen = (!!task || creating) && !taskThread && !besideSettings && !todosShown ? panelMode(panelState, panelVisible) : null;
   const panelActive = panelOpen === "tabs" ? activeTab(panelState, panelVisible) : null;
-  const showPreview = !!panelActive && toolOf(panelActive) === "preview";
+  const showPreview = !!panelActive && toolOf(panelActive) === "local-browser";
   // Remember the tool tab on screen (`instanceOf`: the agent's next page or a chat path goes to it).
   if (task && !creating && panelActive) (lastInst.current[task.id] ??= {})[toolOf(panelActive)] = panelActive;
-  // The open task's preview: the Preview tab on screen, else the one shown last, else the first.
-  const previewTab: TabId = showPreview && panelActive ? panelActive : instanceFor(panelState, "preview", task ? lastInst.current[task.id]?.preview : null);
+  // The open task's local browser: the Local browser tab on screen, else the one shown last, else the first.
+  const previewTab: TabId = showPreview && panelActive ? panelActive : instanceFor(panelState, "local-browser", task ? lastInst.current[task.id]?.["local-browser"] : null);
   const previewKey = task ? instKey(task.id, previewTab) : "";
   const kept = task ? previews[previewKey] : undefined;
   const preview = kept && !kept.closed ? kept : undefined;
   // An agent's Settings page for this task (issue #1127): opens beside the chat once the person is in the task, then
-  // waits as closed for the Preview chip and V.
+  // waits as closed for the Local browser chip and V.
   const settingsAsk = task && !creating ? settingsAsks[task.id] : undefined;
   useEffect(() => {
     const section = task && settingsAsk && !settingsAsk.closed ? settingsSection(settingsAsk.url) : null;
@@ -4318,23 +4407,25 @@ export function App() {
   // Changes in the launcher with its +N −M: read while the launcher shows.
   const changeCounts = useChangeCounts(task && !creating && devOn && !task.incognito ? task.id : null, launcher || panelOpen === "empty");
   openTaskRef.current = task && !creating ? task.id : null;
-  // The agent's newest widget page (server/tools.ts `widget`) opens beside the chat when the person is in its task and
-  // this device has not shown it yet: also when it came while another task was open, before a reload or on another
-  // device, so a card below it ("1 · …, 2 · …") never points to a page out of sight (web/previews.ts `widgetToOpen`,
-  // the phone apps' unseen page). Once per widget and device: a page the person closed stays closed until a newer one.
-  const newWidget = task && !creating && !task.incognito ? widgetToOpen(task.previews, widgetSeen.current[task.id], widgetSince) : null;
+  // The agent's newest page (a widget, a file, a web page) opens beside the chat when the person is in its task and
+  // this device has not shown that version yet: also when it came while another task was open, before a reload or on
+  // another device (web/localbrowser.ts `pageToOpen`, the phone apps' unseen page). A page the agent opens again or whose
+  // file it writes again comes first with a newer `at` and `rev` (server/previewwatch.ts): an open pane of it loads the
+  // new version (ArtifactPane), a closed one opens again. Nothing else opens or reloads a page by itself.
+  const newPage = task && !creating && !task.incognito ? pageToOpen(task.localBrowserPages, widgetSeen.current[task.id], widgetSince) : null;
   useEffect(() => {
-    if (!task || !newWidget) return;
-    widgetSeen.current = { ...widgetSeen.current, [task.id]: newWidget.at };
+    if (!task || !newPage) return;
+    widgetSeen.current = { ...widgetSeen.current, [task.id]: newPage.at };
     store.set("widgetSeen", JSON.stringify(widgetSeen.current));
-    const safe = safeHref(newWidget.url);
+    const safe = safeHref(newPage.url);
     if (!safe) return;
-    const tab = instanceOf(task.id, "preview");
+    const tab = instanceOf(task.id, "local-browser");
     const open = previewsRef.current[instKey(task.id, tab)];
-    if (open && !open.closed && open.url === safe && panelActiveRef.current === tab) return;
-    setPreviewFor(task.id, { label: newWidget.label, url: safe }, tab);
+    // Already showing this version (the agent's own message opened it a moment ago).
+    if (open && !open.closed && open.url === safe && panelActiveRef.current === tab && (open.rev ?? 0) >= (newPage.rev ?? 0)) return;
+    setPreviewFor(task.id, { label: newPage.label, url: safe, rev: newPage.rev }, tab);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [task?.id, newWidget?.url, newWidget?.at]);
+  }, [task?.id, newPage?.url, newPage?.at]);
   // Settings beside the chat shares the right column with the panel: the one opened last shows, so opening a tab (a
   // key, a button, the agent) closes Settings. New task closes it too (it would take the whole window over New task).
   const besideOn = useRef(false);
@@ -4432,10 +4523,10 @@ export function App() {
     // A number used before starts empty (its state went with its tab; this clears anything left over).
     if (instOf(id) > 1) {
       if (tool === "files") dropFiles(key);
-      if (tool === "preview") setPreviews((p) => (p[key] ? Object.fromEntries(Object.entries(p).filter(([k]) => k !== key)) : p));
+      if (tool === "local-browser") setPreviews((p) => (p[key] ? Object.fromEntries(Object.entries(p).filter(([k]) => k !== key)) : p));
     }
-    // A new Preview tab shows the task's pages and dev servers, to pick one.
-    if (tool === "preview") setPreviewList(key, true);
+    // A new Local browser tab shows the task's pages and dev servers, to pick one.
+    if (tool === "local-browser") setPreviewList(key, true);
     if (tool === "terminal") {
       openShell(id);
       return id;
@@ -4477,7 +4568,7 @@ export function App() {
   };
   const showPreviewRef = useRef(showPreview);
   showPreviewRef.current = showPreview;
-  // V: the Preview tab. Shows the page again when it is open behind another tab; a closed page opens again.
+  // V: the Local browser tab. Shows the page again when it is open behind another tab; a closed page opens again.
   const togglePreview = useCallback(() => {
     if (!task) return;
     if (showPreview) return setPreviewFor(task.id, null, previewTab);
@@ -4503,7 +4594,7 @@ export function App() {
     }
     if (!t) return;
     const tool = toolOf(id);
-    if (tool === "preview") {
+    if (tool === "local-browser") {
       setPreviewList(instKey(t, id), false);
       setPreviewFor(t, null, id);
     } else if (tool === "terminal") closeShell(t, id);
@@ -4615,7 +4706,7 @@ export function App() {
       // it when it shows already.
       ...WHO.map((w) => ({
         id: `todos-${w.id}`,
-        label: tr(w.id === "mine" ? "To-dos: only mine" : w.id === "all" ? "To-dos: everything" : "To-dos: what agents do"),
+        label: tr(w.id === "mine" ? "To-dos: only mine" : "To-dos: everyone's"),
         group: "Tasks",
         run: () => {
           store.set("issues:who", w.id);
@@ -4733,7 +4824,6 @@ export function App() {
         id: "voice",
         label: tr("Record a voice message"),
         group: "This task",
-        keys: "⌃⌥R",
         when: !!task && has("voice", caps),
         run: () => window.dispatchEvent(new Event("taskdesk:voice")),
       },
@@ -4962,7 +5052,7 @@ export function App() {
       },
       {
         id: "artifact",
-        label: tr("Preview"),
+        label: tr("Local browser"),
         group: "This task",
         keys: "V",
         when: !!task,
@@ -4997,7 +5087,7 @@ export function App() {
         id: "reset-widths",
         label: tr("Reset column widths"),
         group: "Taskdesk",
-        hint: tr("Sidebar, details panel and preview back to their default width"),
+        hint: tr("Sidebar, details panel and local browser back to their default width"),
         run: () => {
           resetWidths();
           flash(tr("Column widths reset."));
@@ -5005,7 +5095,7 @@ export function App() {
       },
       {
         id: "pick",
-        label: tr("Pick an element in the preview"),
+        label: tr("Pick an element in the local browser"),
         group: "This task",
         keys: "P",
         when: !!task && showPreview && (inElectron || !!(preview && (isFilePreview(preview.url) || routeLink(preview.url, { mesh: false, hosts: [location.hostname] }).kind === "share"))),
@@ -5013,7 +5103,7 @@ export function App() {
       },
       {
         id: "preview-shot",
-        label: tr("Screenshot of the preview"),
+        label: tr("Screenshot of the local browser"),
         group: "This task",
         keys: "⇧⌘S",
         when: !!task && showPreview && (inElectron || !!(window as Window & { taskdeskApp?: { capture?: unknown } }).taskdeskApp?.capture),
@@ -5021,10 +5111,10 @@ export function App() {
       },
       {
         id: "dev-restart",
-        label: tr("Restart the preview's dev server"),
+        label: tr("Restart the local browser's dev server"),
         group: "This task",
         keys: "⌥⇧R",
-        hint: tr("The project dev server this preview page belongs to"),
+        hint: tr("The project dev server this page belongs to"),
         when: !!task && showPreview && !task.incognito,
         run: () => window.dispatchEvent(new Event(DEV_RESTART)),
       },
@@ -5148,7 +5238,7 @@ export function App() {
         label: panelOpen ? tr("Hide the side panel") : tr("Show the side panel"),
         group: "View",
         keys: "⇧ ⌘ \\",
-        hint: tr("Preview, changes, files, terminal and more in tabs; Details shows while it is closed"),
+        hint: tr("Local browser, changes, files, terminal and more in tabs; Details shows while it is closed"),
         when: !!task && !creating,
         run: toggleSidePanel,
       },
@@ -5157,7 +5247,7 @@ export function App() {
         label: tr("Open a tool in the side panel…"),
         group: "View",
         keys: "+",
-        hint: tr("Preview, browser, changes, files, terminal"),
+        hint: tr("Local browser, server browser, changes, files, terminal"),
         when: !!task && !creating,
         run: openLauncher,
       },
@@ -5221,6 +5311,17 @@ export function App() {
               hint: tr("An export file of another password manager (Settings › Passwords and keys, I there)"),
               run: () => (setSettings("passwords"), vaultAction("import")),
             },
+            ...(switchNote
+              ? [
+                  {
+                    id: "vault-switch",
+                    label: tr("Security switch for {host}", { host: switchNote.computer.host }),
+                    group: "Taskdesk",
+                    hint: tr("The one-time switch of its passwords' key to the Secure Enclave, bound to Taskdesk's signed helper: Touch ID there, then pair your phone again"),
+                    run: () => openSwitch(switchNote.computer),
+                  },
+                ]
+              : []),
             {
               id: "vault-computer",
               label: tr("Set up this computer for passwords"),
@@ -5629,7 +5730,7 @@ export function App() {
         id: "voice-input",
         label: voiceOn ? tr("Voice input: off") : tr("Voice input: on"),
         group: "Taskdesk",
-        hint: tr("The mic, ⌃⌥R, hold fn and the phone's mic, for you"),
+        hint: tr("The mic, hold fn and the phone's mic, for you"),
         run: toggleVoice,
       },
       {
@@ -6041,6 +6142,9 @@ export function App() {
     // Groups stay English above (they order the list); the palette shows them in the person's language.
     return c.filter((x) => x.when !== false).map((x) => ({ ...x, group: tr(x.group) }));
   }, [
+    switchNote?.computer.mac,
+    switchNote?.computer.host,
+    openSwitch,
     liveNow,
     sidebarSort.projects,
     sidebarSort.sort,
@@ -6151,9 +6255,9 @@ export function App() {
   const linksToServer = linksInServerBrowser(server, task, !!task && isMine(task));
   const linksToServerRef = useRef(linksToServer);
   linksToServerRef.current = linksToServer;
-  // Mac app: a tailnet or claude.ai page, or localhost when the task runs on the Mac, opens in the preview next to the
+  // Mac app: a tailnet or claude.ai page, or localhost when the task runs on the Mac, opens in the local browser next to the
   // chat (links.ts `previewable`), before the server browser or Chrome. Taskdesk's own pages never do, except a task's
-  // files (/preview/…, server/preview.ts), which open in the preview in every client.
+  // files (/preview/…, server/preview.ts), which open in the local browser in every client.
   const previewHere = (label: string, href: string | null | undefined) => {
     if (!task || !href) return false;
     let u: URL;
@@ -6183,7 +6287,7 @@ export function App() {
   };
   const previewHereRef = useRef(previewHere);
   previewHereRef.current = previewHere;
-  // "Preview" (links.ts `openLinkAs` 'app'): the link opens in the preview next to the open task's chat. The desktop
+  // "Local browser (integrated)" (links.ts `openLinkAs` 'app'): the link opens in the local browser next to the open task's chat. The desktop
   // app's webview shows any site; a browser's iframe shows only sites that allow framing. Without an open task it is
   // not taken and the link opens in a new tab. Server mode in a browser: a site that refuses frames goes straight to
   // the server browser in the panel (server/framecheck.ts), so no empty preview is left behind.
@@ -6231,7 +6335,7 @@ export function App() {
       if (target) show(target);
       else openExternal(url);
     };
-    // A card's link chip or the link picker (links.ts `previewLink`): taken when it opens in the preview.
+    // A card's link chip or the link picker (links.ts `previewLink`): taken when it opens in the local browser.
     const onPreview = (e: Event) => {
       const l = (e as CustomEvent<Link>).detail;
       if (previewHereRef.current(l.label, l.url)) e.preventDefault();
@@ -6331,6 +6435,8 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (tourRef.current) return;
+      // The security switch (BindSwitch.tsx) is over everything and handles its own keys (↵, Esc).
+      if (switchOpenRef.current) return;
       // An open dropdown, menu or popover (a Radix part in a portal) owns its keys, Esc included (typing.ts).
       if (inOverlay(e)) return;
       if (e.key === "`" && e.ctrlKey && devOn) {
@@ -6386,7 +6492,7 @@ export function App() {
         toggleSettingsBeside();
         return;
       }
-      // ⇧⌘S: a screenshot of the preview (the server browser takes its own while the focus is in it).
+      // ⇧⌘S: a screenshot of the local browser (the server browser takes its own while the focus is in it).
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === "KeyS" && showPreviewRef.current && !(e.target as HTMLElement | null)?.closest?.(".browser-dock, .browser-page")) {
         e.preventDefault();
         window.dispatchEvent(new Event(PREVIEW_SHOT));
@@ -6605,7 +6711,7 @@ export function App() {
       else if (k === "d" && devOn && task && !creating && !pageView) act(() => toggleSidePane("changes"));
       else if (k === "f" && task && !creating && !pageView) act(() => toggleSidePane("files"));
       else if (k === "m" && kt && !creating && !LIST_PAGES.has(routeRef.current.page)) act(() => void exportMarkdown(kt));
-      else if (k === "p" && task && !creating) act(() => (showPreviewRef.current ? window.dispatchEvent(new Event(ELEMENT_PICK)) : flash(tr("Open a page in the preview first (V), then pick an element in it."))));
+      else if (k === "p" && task && !creating) act(() => (showPreviewRef.current ? window.dispatchEvent(new Event(ELEMENT_PICK)) : flash(tr("Open a page in the local browser first (V), then pick an element in it."))));
       // The right panel: + the launcher (every tool and its key), − closes the tab on screen.
       else if (e.key === "+" && task && !creating) act(openLauncher);
       else if (e.key === "-" && panelActiveRef.current) act(closeActiveTab);
@@ -6730,7 +6836,8 @@ export function App() {
       .catch((err) => flash((err as Error).message));
   };
   // GitHub's sign-in (device code in an app terminal): the GitHub row of Connectors, its detail page and the tour.
-  const githubSignIn = () => void startTerm(tr("GitHub: sign in"), () => api.githubLogin(starOnSignIn), true);
+  // Started from a full-screen Settings page, that page closes for the sheet with the code and returns when it ends.
+  const githubSignIn = () => startTermFromSettings(tr("GitHub: sign in"), () => api.githubLogin(starOnSignIn));
   const folderConnectors = (
         <Connectors
           server={server && !mp}
@@ -6738,6 +6845,8 @@ export function App() {
           onGithubSignIn={githubSignIn}
           onConnect={mp ? undefined : (e) => connectByAgent(e)}
           onTerminal={(id, label) => {
+            // The page closes for the terminal's sheet (it would cover it), like `startTermFromSettings` does;
+            // this one is a terminal that already exists, so there is nothing to bring back.
             setSettings(null);
             setTerm({ id, label, autoClose: true });
           }}
@@ -6995,6 +7104,24 @@ export function App() {
               <SetSwitch label={tr("Show Bots")} tip={tr("Bots: chats with a scheduled job that wake up on their own; off hides them for you, your Bots keep waking up")} on={showBots} onChange={toggleShowBots} />
               {mp && <SetSwitch label={tr("Only my chats")} keys="⇧O" tip={tr("Hides the Mine / Everyone switch; your own setting")} on={onlyMine} onChange={toggleOnlyMine} />}
             </SetGroup>
+            <SetGroup title={tr("To-dos")}>
+              <SetRow label={tr("To-do style")} tip={tr("Simple: a plain checklist by due date. Advanced: like Linear, with a board, status, priority and tags. Your own setting, on all your devices")}>
+                <Segmented
+                  as="span"
+                  label={tr("To-do style")}
+                  value={todoStyle}
+                  options={[{ value: "simple", label: tr("Simple") }, { value: "advanced", label: tr("Advanced") }]}
+                  onChange={(v) => {
+                    const was = todoStyle;
+                    setTodoStyle(v);
+                    api.saveSettings({ todoStyle: v }).then(
+                      () => window.dispatchEvent(new Event("taskdesk:settings")),
+                      (e: Error) => (setTodoStyle(was), flash(e.message)),
+                    );
+                  }}
+                />
+              </SetRow>
+            </SetGroup>
             <SetGroup title={tr("Needs you")}>
               <SetSwitch label={tr("Sort by urgency")} tip={tr("Quietly puts the most important chats in Needs you at the top")} on={smartOrder} onChange={(on: boolean) => { record(tr(on ? "{name} on" : "{name} off", { name: tr("Sort by urgency") }), () => (setSmartOrder(!on), api.saveSettings({ smartOrder: !on }))); setSmartOrder(on); void api.saveSettings({ smartOrder: on }); }} />
               <SetSwitch label={tr("Open the next chat after a decision")} tip={tr("After Archive, a merge or a reminder the chat in Needs you that waits longest opens at once; a chat that goes on stays open; this device")} on={autoNext} onChange={toggleAutoNext} />
@@ -7064,7 +7191,7 @@ export function App() {
       case "people":
         return <PeoplePage flash={flash} />;
       case "voice":
-        return <VoicePage flash={(t) => flash(t)} server={server} top={<SetSwitch label={tr("Voice input")} tip={tr("The mic and ⌃⌥R (voice messages), hold fn in the desktop app (dictation), the phone's mic; off when you dictate with another tool; all your devices")} on={voiceOn} onChange={toggleVoice} />} />;
+        return <VoicePage flash={(t) => flash(t)} server={server} top={<SetSwitch label={tr("Voice input")} tip={tr("The mic, hold fn in the desktop app (dictation), the phone's mic; off when you dictate with another tool; all your devices")} on={voiceOn} onChange={toggleVoice} />} />;
       case "care": {
         // Settings › Maintenance (docs/care.md): one place for how Taskdesk keeps itself healthy.
         if (allFailures && care)
@@ -7324,7 +7451,7 @@ export function App() {
               serverHost={location.hostname}
               onOpen={(what) => {
                 if (what === "accounts") setAccounts(true);
-                else if (what === "github") void startTerm(tr("GitHub: sign in"), () => api.githubLogin(starOnSignIn), true);
+                else if (what === "github") startTermFromSettings(tr("GitHub: sign in"), () => api.githubLogin(starOnSignIn));
                 else setSettings(what === "passwords" ? "passwords" : "mac");
               }}
             />
@@ -7459,6 +7586,7 @@ export function App() {
       onDiscardUnsent={(evId) => discardUnsent(task.id, evId)}
       onArchive={() => void archive()}
       onUndo={() => void undo()}
+      onCloseStack={(stackId) => patchNow(task.id, stackId, { closed: tr("Closed by you") }, () => api.stackClose(task.id, stackId))}
       onBack={phone ? () => setPhoneChat(false) : undefined}
       onNext={(i, note) => void pickNext(i, note)}
       onPick={pick}
@@ -7590,6 +7718,7 @@ export function App() {
       onDiscardUnsent={(evId) => discardUnsent(sideChat.id, evId)}
       onArchive={() => archiveSideChat(sideChat)}
       onUndo={() => void undo()}
+      onCloseStack={(stackId) => patchNow(sideChat.id, stackId, { closed: tr("Closed by you") }, () => api.stackClose(sideChat.id, stackId))}
       onNext={(i, note) => void pickNext(i, note, sideChat)}
       onPick={(r, askId, note) => pick(r, askId, note, sideChat)}
       onRemind={(until, from) => void setReminder(until, from, sideChat)}
@@ -7695,19 +7824,19 @@ export function App() {
     const look = TOOL_LOOK[tool];
     const n = instOf(id);
     const key = task ? instKey(task.id, id) : "";
-    // Its own name: the page a Preview tab shows, the file a Files tab shows.
-    // A Preview tab is named by the page it shows, short like a browser tab ("Google", "report"; previewTabName), with a
+    // Its own name: the page a Local browser tab shows, the file a Files tab shows.
+    // A Local browser tab is named by the page it shows, short like a browser tab ("Google", "report"; previewTabName), with a
     // globe for a web page; its list of pages keeps the tool's name.
-    const shown = tool === "preview" && previews[key] && !previews[key].closed && !previewLists[key] ? previews[key] : null;
+    const shown = tool === "local-browser" && previews[key] && !previews[key].closed && !previewLists[key] ? previews[key] : null;
     const moved = shown && previewWhere[key] && previewWhere[key].split("#")[0] !== shown.url.split("#")[0] ? previewWhere[key] : "";
-    const page = shown ? previewTabName(moved ? { url: moved, label: "" } : shown) : "";
+    const page = shown ? localBrowserTabName(moved ? { url: moved, label: "" } : shown) : "";
     const file = tool === "files" && key ? openFilesOf(key).active : null;
     // A Files tab open in several tabs: each is named by its file, else numbered ("Files 2"); one alone keeps the tool's name.
     const several = panelVisible.filter((x) => !x.startsWith("file:") && toolOf(x) === tool).length > 1;
     const numbered = n > 1 ? tr("{tool} {n}", { tool: tr(look.label), n: String(n) }) : tr(look.label);
     const label = page || (several ? (file ? baseName(file) : numbered) : tr(look.label));
-    const icon = shown ? (previewKind(shown.url) === "file" ? <I.artifact /> : <I.globe />) : look.icon;
-    return { id, label, icon, title: shown ? `${previewName(shown)} · ${shown.url}` : file || (n > 1 ? label : undefined) };
+    const icon = shown ? (localBrowserKind(shown.url) === "file" ? <I.artifact /> : <I.globe />) : look.icon;
+    return { id, label, icon, title: shown ? `${localBrowserName(shown)} · ${shown.url}` : file || (n > 1 ? label : undefined) };
   };
   const counts = changeCounts && changeCounts.files ? (
     <>
@@ -7717,7 +7846,7 @@ export function App() {
   const launcherItems: LauncherItem[] = !task || creating
     ? []
     : ([
-        { id: "preview", keys: "V", run: () => openNewTool("preview") },
+        { id: "local-browser", keys: "V", run: () => openNewTool("local-browser") },
         ...(server && has("browser", caps) ? [{ id: "browser" as const, keys: "⇧B", run: () => (browserDockMode ? openTool("browser") : setBrowserOpen({ url: isMine(task) ? openBrowserAsk(task, events) : undefined })) }] : []),
         ...(devOn && !task.incognito ? [{ id: "changes" as const, keys: "D", extra: counts, run: () => !denied(task, "terminal") && openNewTool("changes") }] : []),
         ...(!task.incognito ? [{ id: "files" as const, keys: "F", run: () => !denied(task, "terminal") && openNewTool("files") }] : []),
@@ -8784,13 +8913,13 @@ export function App() {
           <div className="sys-hosts">
             <button type="button" className="sys-line sys-off" onClick={() => retryNowRef.current()} data-tip={tr("Not reachable · click to reconnect")}>
               <Dot size="sm" className="sys-dot" label="offline" />
-              <span className="sys-host">{server ? "Server" : "Taskdesk"}</span>
+              <span className="sys-host">{server ? hubName || "Server" : "Taskdesk"}</span>
               <span className="bad">offline</span>
             </button>
           </div>
         )}
         {connected && sys && sysProblem(sys) && (
-          <SystemLine sys={sys} hosts={sidebarHosts(hosts, macPage)} fixing={fixing} onFix={fixSystem} server={server} fixTask={tasks.find((t) => t.systemFix && t.status !== "archived")} dev={devOn} />
+          <SystemLine sys={sys} hosts={sidebarHosts(hosts, macPage)} fixing={fixing} onFix={fixSystem} server={server} hub={hubName} fixTask={tasks.find((t) => t.systemFix && t.status !== "archived")} dev={devOn} />
         )}
         {behind && (
           <div className="disk-warn behind-warn" role="status" data-tip={behind.tip}>
@@ -8808,6 +8937,17 @@ export function App() {
                 data-tip={tr("Copy “{command}”", { command: UPDATE_COMMAND })}
               >
                 {tr("Copy")}
+              </Button>
+            )}
+          </div>
+        )}
+        {switchNote && (
+          <div className="disk-warn behind-warn" role="status" data-tip={tr("The key for your vaults moves into the Mac's Secure Enclave, bound to Taskdesk's signed helper: Touch ID once there, then pair your phone again")}>
+            <span className="disk-warn-title">{tr("{host} needs a one-time security switch", { host: switchNote.computer.host })}</span>
+            <span className="disk-warn-meta">{switchNote.act ? tr("Passwords: one Touch ID, then pair your phone again") : tr("Open Taskdesk on {host} to switch it", { host: switchNote.computer.host })}</span>
+            {switchNote.act && (
+              <Button variant="ghost" size="sm" className="disk-warn-fix" onClick={() => openSwitch(switchNote.computer)} data-tip={tr("Switch now · ⌘K “Security switch”")}>
+                {tr("Switch now")}
               </Button>
             )}
           </div>
@@ -8848,11 +8988,14 @@ export function App() {
           );
         })()}
         {/* In developer mode the machine list (one short line per machine) shows while the
-            pointer is on it or it has focus; a red notice shows for everyone when something is near its limit (`sysProblem`). */}
+            pointer is on it or it has focus; a red notice shows for everyone when something is near its limit (`sysProblem`).
+            While it asks, the GitHub star prompt sits above the account row: part of the sidebar, so it covers no page
+            (#1196); with the sidebar hidden it waits here until the sidebar shows again. */}
         <div className="side-bottom">
         {connected && sys && devOn && !sysProblem(sys) && (
-          <SystemLine dev quiet sys={sys} hosts={sidebarHosts(hosts, macPage)} fixing={fixing} onFix={fixSystem} server={server} />
+          <SystemLine dev quiet sys={sys} hosts={sidebarHosts(hosts, macPage)} fixing={fixing} onFix={fixSystem} server={server} hub={hubName} />
         )}
+        <StarPrompt />
         <div className="side-foot">
           <AccountRow
             person={mp && me ? me.person : null}
@@ -8982,6 +9125,7 @@ export function App() {
                 </Button>
               </header>
             )}
+            {!loaded ? <SkeletonRows rows={4} label={tr("Loading…")} className="center-skeleton" /> : <>
             <h2>{tr(EMPTY[listTab][0])}</h2>
             <p className="muted">{tr(EMPTY[tab][1])}</p>
             {(tab === "input" || tab === "working") && (
@@ -8991,6 +9135,7 @@ export function App() {
                kbd="C">
                 <I.plus /> {tr("New task")}</Button>
             )}
+            </>}
           </div>
         )}
         {term && (
@@ -9003,6 +9148,9 @@ export function App() {
                 void refreshModels();
                 setAccounts(true);
               }
+              // A sign-in started from a full-screen Settings page: the page comes back (manual Close, and the
+              // auto-close after a successful exit).
+              endTermFromSettings();
             }}
           />
         )}
@@ -9027,12 +9175,12 @@ export function App() {
         // since `panelFullHere` needs a tab, and left `panelFull` on for the next tool).
         onFull={panelHere === "tabs" ? () => setPanelFull((f) => !f) : undefined}
       >
-        {/* One page per Preview tab (`instKey`: a task can have several), each kept mounted while another shows.
+        {/* One page per Local browser tab (`instKey`: a task can have several), each kept mounted while another shows.
             A page loads only once it was shown since the app started: kept previews of other tasks do not all load
             (and play their sound) hidden at start. */}
         {Object.entries(previews).filter(([, link]) => !link.closed).map(([key, link]) => {
           const { taskId: id, n } = splitKey(key);
-          const tab = instId("preview", n);
+          const tab = instId("local-browser", n);
           const hidden = !(panelHere && panelActive === tab && task?.id === id && !previewLists[key]);
           if (!hidden) shownPreviews.current.add(key);
           if (!shownPreviews.current.has(key)) return null;
@@ -9054,7 +9202,7 @@ export function App() {
         })}
         {panelHere && task && !creating && showPreview && previewLists[previewKey] && (
           <div className="rp-pane" role="tabpanel">
-            <PreviewList
+            <LocalBrowserList
               key={previewKey}
               task={task}
               current={preview?.url ?? null}
@@ -9083,7 +9231,7 @@ export function App() {
           const tab = instId("terminal", n);
           return <TerminalPane key={key} spec={spec} docked hidden={!(panelHere && panelActive === tab && task?.id === id)} onClose={() => closeShell(id, tab)} />;
         })}
-        {panelHere && task && !creating && panelVisible.filter((id) => !["preview", "browser", "terminal"].includes(toolOf(id))).map((id) => (
+        {panelHere && task && !creating && panelVisible.filter((id) => !["local-browser", "browser", "terminal"].includes(toolOf(id))).map((id) => (
           <div key={`${task.id}:${id}`} className={`rp-pane${toolOf(id) === "chat" ? " rp-chat" : ""}`} hidden={id !== panelActive} role="tabpanel">
             {toolOf(id) === "changes" && <ChangesView taskId={task.id} onOpen={(f) => { const tab = instanceOf(task.id, "files"); openInFiles(instKey(task.id, tab), f); openTool(tab); }} />}
             {toolOf(id) === "files" && <FilesView taskId={task.id} store={instKey(task.id, id)} folder={folderName(task.cwd)} />}
@@ -9139,6 +9287,7 @@ export function App() {
           onGithub={openGithubTask}
         />
       )}
+      {switchOpen && <BindSwitchDialog key={switchOpen.mac ?? switchOpen.host} mac={switchOpen.mac} host={switchOpen.host} flow={switchOpen.flow} onClose={closeSwitch} flash={flash} />}
       {tour && startKnown && (
         <Onboarding
           firstRun={firstStart.current}
@@ -9230,8 +9379,8 @@ export function App() {
         />
       )}
       {reconnect && <ReconnectBanner key={reconnect.since} state={reconnect} onRetry={() => retryNowRef.current()} />}
-      <StarPrompt />
       <KeyHint below={!!toast} />
+      <RecordingPill onOpen={openRecordingBox} />
       <Peek
         tasks={filterTasks(tasks, who)}
         selected={selected}
@@ -9531,7 +9680,7 @@ const sysProblem = (sys: SystemStatus) => sys.low || !!sys.saveError || sys.memL
 
 /** `dev`: the machine list (this machine and the others, one short line each) shows only in developer mode; the red
  *  notice when something is near its limit shows for everyone. */
-function SystemLine({ sys, hosts, fixing, onFix, server = false, fixTask, quiet = false, dev = false }: { sys: SystemStatus; hosts: Place[]; fixing: boolean; onFix: () => void; server?: boolean; fixTask?: Task; quiet?: boolean; dev?: boolean }) {
+function SystemLine({ sys, hosts, fixing, onFix, server = false, hub = "", fixTask, quiet = false, dev = false }: { sys: SystemStatus; hosts: Place[]; fixing: boolean; onFix: () => void; server?: boolean; hub?: string; fixTask?: Task; quiet?: boolean; dev?: boolean }) {
   const diskBad = sys.low || !!sys.saveError;
   const problems = [
     sys.saveError ? tr("Disk full: cannot save") : sys.low ? tr("Disk almost full") : "",
@@ -9580,7 +9729,7 @@ function SystemLine({ sys, hosts, fixing, onFix, server = false, fixTask, quiet 
             data-tip={tr("{host} · CPU {cpu}% now, {avg}% over the last minute · Memory {used} of {total} used · Disk {free} free of {disk}", { host: server ? tr("This server") : tr("This computer"), cpu: sys.cpu, avg: sys.cpuAvg, used: gb(sys.memUsed), total: gb(sys.memTotal), free: gb(sys.free), disk: gb(sys.total) })}
           >
             <Dot size="sm" className="sys-dot" tone="ok" label="online" />
-            <span className="sys-host">{server ? tr("Server") : tr("This computer")}</span>
+            <span className="sys-host">{server ? hub || tr("Server") : tr("This computer")}</span>
             <span className="sys-state bad">{[sys.cpuHigh ? `CPU ${sys.cpuAvg}%` : "", sys.memLow ? `RAM ${memPct}%` : "", diskBad ? `${gbShort(sys.free)} ${tr("free")}` : ""].filter(Boolean).join(" · ")}</span>
           </div>
           {hosts.map((h) => (

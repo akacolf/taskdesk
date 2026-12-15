@@ -390,3 +390,65 @@ test('a turn that waits for room holds the task: Run now and a due scheduled run
   assert.ok(store.getTask(t.id)?.placeWait, 'still waiting for room');
   runner.stop(t.id);
 });
+
+test('memory pressure holds local starts including system turns, then releases the oldest per retry', async () => {
+  asPerson('ann', () => saveSettings({ useMac: 'off' }));
+  const load = placement.placementDeps.load;
+  let psi: number | null = 68;
+  placement.placementDeps.load = () => ({ ...load(), psiFull60: psi });
+  const first = newTask();
+  const second = newTask();
+  try {
+    await say(first.id, 'first message');
+    await say(first.id, 'second message');
+    await asPerson('ann', () => runner.send(second.id, 'wake up', 'continue', 'system'));
+    const held = store.getTask(first.id)!.placeWait!;
+    assert.equal(held.reason, placement.MEMORY_WAIT);
+    assert.equal(held.text, 'first message\n\nsecond message');
+    assert.equal(held.evIds!.length, 2);
+    assert.equal(store.getTask(second.id)!.placeWait?.by, 'system');
+    // A restart drops the in-memory start. Restore just what the task saved to disk.
+    const persisted = JSON.parse(JSON.stringify(held));
+    runner.dropHeld(first.id);
+    store.updateTask(first.id, { placeWait: { ...persisted, since: Date.now() - 3_600_000 } });
+    await say(first.id, 'third message after restart');
+    assert.equal(store.getTask(first.id)!.placeWait!.text, 'first message\n\nsecond message\n\nthird message after restart');
+    assert.equal(store.getTask(first.id)!.placeWait!.evIds!.length, 3);
+    psi = placement.LIMITS.psiFull;
+    await runner.retryPlaceWaits();
+    assert.equal(store.getTask(first.id)!.busy, false);
+    assert.ok(store.getTask(first.id)!.placeWait);
+    psi = placement.LIMITS.psiFull - 0.01;
+    await runner.retryPlaceWaits();
+    assert.equal(store.getTask(first.id)!.placeWait, null);
+    assert.ok(store.getTask(second.id)!.placeWait);
+    psi = null;
+    await runner.retryPlaceWaits();
+    assert.equal(store.getTask(second.id)!.placeWait, null);
+  } finally {
+    runner.stop(first.id);
+    runner.stop(second.id);
+    placement.placementDeps.load = load;
+  }
+});
+
+test('Start now overrides high pressure and stopping a waiting turn cancels its retry', async () => {
+  const load = placement.placementDeps.load;
+  placement.placementDeps.load = () => ({ ...load(), psiFull60: 68 });
+  const t = newTask();
+  const cancelled = newTask();
+  try {
+    await say(t.id, t.prompt);
+    assert.equal(runner.startHeld(t.id), true);
+    assert.equal(store.getTask(t.id)!.busy, true);
+    assert.equal(store.getTask(t.id)!.placeWait, null);
+    await say(cancelled.id, cancelled.prompt);
+    runner.stop(cancelled.id);
+    await runner.retryPlaceWaits();
+    assert.equal(store.getTask(cancelled.id)!.placeWait, null);
+    assert.equal(store.getTask(cancelled.id)!.busy, false);
+  } finally {
+    runner.stop(t.id);
+    placement.placementDeps.load = load;
+  }
+});

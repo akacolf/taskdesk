@@ -1,4 +1,5 @@
 // Settings › AI cost. Both cost measures come from the server ledger and share one set of report controls.
+// Per day can stack by person; Per person shows who worked when (tokens per person and day).
 import { keyAway } from "./surface.tsx";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type UsageBreakdown, type UsagePlanList, type UsageProvider, type UsageSummary, type UsageVendor } from "./api.ts";
@@ -6,7 +7,7 @@ import { SetGroup, SetTitle } from "./Settings.tsx";
 import { Progress, Select, Segmented, Badge, Button, IconButton, InfoTip, SkeletonRows } from "./ui.tsx";
 import { Logo } from "./Logo.tsx";
 import { Avatar } from "./Team.tsx";
-import { personName } from "./team.ts";
+import { personColor, personName } from "./team.ts";
 import { isTyping } from "./typing.ts";
 import { I } from "./icons.tsx";
 import { t, uiLocale, useT } from "./i18n.ts";
@@ -22,6 +23,9 @@ const ago = (at: number) => {
 const monthOf = (d: Date) => d.toISOString().slice(0, 7);
 const shiftMonth = (m: string, by: number) => monthOf(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1 + by, 1)));
 const monthName = (m: string) => new Date(`${m}-01T12:00:00Z`).toLocaleDateString(loc(), { month: "long", year: "numeric", timeZone: "UTC" });
+/** Tokens short: 950, 12K, 3.4M, 1.2B. */
+const tokens = (n: number) => (n < 1000 ? String(Math.round(n)) : n.toLocaleString(loc(), { notation: "compact", maximumFractionDigits: n < 10_000 || (n >= 1e6 && n < 1e7) || (n >= 1e9 && n < 1e10) ? 1 : 0 }));
+const weekDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(loc(), { weekday: "short", timeZone: "UTC" });
 const dayName = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(loc(), { day: "numeric", month: "short", timeZone: "UTC" });
 
 const VENDOR_NAME: Record<UsageVendor, string> = { claude: "Anthropic", openai: "OpenAI", google: "Google" };
@@ -127,20 +131,24 @@ function ProviderRow({ p, s, actual, onChange }: { p: UsageProvider; s: UsageSum
   );
 }
 
-/** One bar per day: the work of the day, stacked by provider in the providers' order (biggest at the bottom); the
- *  day's split on hover. The bars stand in a plot area of their own above the day numbers, with 10 % headroom, so the
- *  tallest day never touches the top and no bar reaches below the baseline. */
-function PerDay({ rows, providers }: { rows: UsageBreakdown["perDay"]; providers: UsageProvider[] }) {
+/** One bar per day: the work of the day, stacked by provider in the providers' order (biggest at the bottom), or by
+ *  person (`by: "person"`, each in their own colour, with their tokens in the tip); the day's split on hover. The bars
+ *  stand in a plot area of their own above the day numbers, with 10 % headroom, so the tallest day never touches the
+ *  top and no bar reaches below the baseline. */
+function PerDay({ rows, providers, people, by }: { rows: UsageBreakdown["perDay"]; providers: UsageProvider[]; people: UsageBreakdown["perPerson"]; by: "provider" | "person" }) {
   const tr = useT();
-  const order = providers.map((p) => p.kind);
-  const label = (k: string) => providers.find((p) => p.kind === k)?.label ?? k;
+  const byPerson = by === "person";
+  const order = byPerson ? people.map((p) => p.id) : providers.map((p) => p.kind);
+  const label = (k: string) => (byPerson ? people.find((p) => p.id === k)?.label : providers.find((p) => p.kind === k)?.label) ?? k;
+  const split = (d: UsageBreakdown["perDay"][number]) => (byPerson ? d.byPerson ?? {} : d.byProvider);
+  const color = (k: string) => (byPerson ? (k === "unknown" ? "var(--ink-faint)" : personColor(k)) : pvColor(k)); // design-lint: allow each person's own colour, as on Team
   const max = (Math.max(...rows.map((d) => d.cost), 0) || 1) * 1.1;
   const dense = rows.length > 14;
   return (
-    <div className={`aic-days ${dense ? "dense" : ""}`} role="img" aria-label={tr("Cost per day, by provider")}>
+    <div className={`aic-days ${dense ? "dense" : ""}`} role="img" aria-label={byPerson ? tr("The work per day, by person") : tr("The work per day, by provider")}>
       {rows.map((d, i) => {
-        const parts = order.filter((k) => (d.byProvider[k] ?? 0) > 0);
-        const tip = [`${dayName(d.day)}: ${money(d.cost)}`, ...parts.map((k) => `${label(k)} ${money(d.byProvider[k])}`)].join(" · ");
+        const parts = order.filter((k) => (split(d)[k] ?? 0) > 0);
+        const tip = [`${dayName(d.day)}: ${money(d.cost)}`, ...parts.map((k) => (byPerson ? tr("{person} {cost} ({tokens} tokens)", { person: label(k), cost: money(split(d)[k]), tokens: tokens(d.tokensByPerson?.[k] ?? 0) }) : `${label(k)} ${money(split(d)[k])}`))].join(" · ");
         const n = Number(d.day.slice(8));
         return (
           <div key={d.day} className="aic-day" data-tip={tip}>
@@ -148,7 +156,7 @@ function PerDay({ rows, providers }: { rows: UsageBreakdown["perDay"]; providers
               {d.cost > 0 && (
                 <span className="aic-stack" style={{ height: `${(d.cost / max) * 100}%` }}>
                   {parts.map((k) => (
-                    <span key={k} style={{ flexGrow: d.byProvider[k], background: pvColor(k) }} />
+                    <span key={k} style={{ flexGrow: split(d)[k], background: color(k) }} />
                   ))}
                 </span>
               )}
@@ -157,6 +165,63 @@ function PerDay({ rows, providers }: { rows: UsageBreakdown["perDay"]; providers
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Who worked when: one row per person with a cell per day of the period, the darker the more tokens that day (the
+ *  same scale for everyone, so rows compare by eye), and their tokens in the period on the right. A day's tokens and
+ *  work on hover. Under the rows the day numbers, as under Per day. */
+function PeopleDays({ rows, people, listPrice }: { rows: UsageBreakdown["perDay"]; people: UsageBreakdown["perPerson"]; /** costs at API prices, else as paid */ listPrice: boolean }) {
+  const tr = useT();
+  const max = Math.max(0, ...rows.flatMap((d) => Object.values(d.tokensByPerson ?? {}))) || 1;
+  const dense = rows.length > 14;
+  const today = new Date().toISOString().slice(0, 10);
+  return (
+    <div className={`aic-who ${dense ? "dense" : ""}`} role="table" aria-label={tr("Tokens per person and day")}>
+      {people.map((p) => {
+        const color = p.id === "unknown" ? "var(--ink-muted)" : personColor(p.id); // design-lint: allow each person's own colour, as on Team
+        const active = rows.filter((d) => (d.tokensByPerson?.[p.id] ?? 0) > 0).length;
+        return (
+          <div key={p.id} className="aic-who-row" role="row">
+            <span className="aic-who-name" role="rowheader">
+              <Avatar person={p.id === "unknown" ? null : p.id} size={20} />
+              <span>{p.label}</span>
+            </span>
+            <span className="aic-who-cells">
+              {rows.map((d) => {
+                const n = d.tokensByPerson?.[p.id] ?? 0;
+                const w = d.byPerson?.[p.id] ?? 0;
+                // A square root keeps small days visible next to a big one; a day with any use is at least 18 %.
+                const level = n ? 18 + 82 * Math.sqrt(n / max) : 0;
+                return (
+                  <span
+                    key={d.day}
+                    role="cell"
+                    className={`aic-who-cell ${n ? "on" : ""} ${d.day === today ? "today" : ""}`}
+                    style={n ? { background: `color-mix(in srgb, ${color} ${level.toFixed(0)}%, transparent)` } : undefined}
+                    data-tip={n ? tr(listPrice ? "{day} · {person}: {tokens} tokens · {cost} at API prices" : "{day} · {person}: {tokens} tokens · {cost}", { day: `${weekDay(d.day)} ${dayName(d.day)}`, person: p.label, tokens: tokens(n), cost: money(w) }) : tr("{day} · {person}: nothing", { day: `${weekDay(d.day)} ${dayName(d.day)}`, person: p.label })}
+                  />
+                );
+              })}
+            </span>
+            <span className="aic-who-total" data-tip={tr(listPrice ? "{tokens} tokens on {n} of {days} days · {cost} at API prices, {share} of the work" : "{tokens} tokens on {n} of {days} days · {cost}, {share} of the cost", { tokens: (p.tokens ?? 0).toLocaleString(loc()), n: active, days: rows.length, cost: money(p.cost), share: pct(p.share) })}>
+              <b>{tokens(p.tokens ?? 0)}</b>
+              <span className="aic-who-cost">{money(p.cost)}</span>
+            </span>
+          </div>
+        );
+      })}
+      <div className="aic-who-row aic-who-axis" aria-hidden>
+        <span className="aic-who-name" />
+        <span className="aic-who-cells">
+          {rows.map((d, i) => {
+            const n = Number(d.day.slice(8));
+            return <span key={d.day}>{!dense || n === 1 || n % 7 === 1 || i === rows.length - 1 ? n : ""}</span>;
+          })}
+        </span>
+        <span className="aic-who-total" />
+      </div>
     </div>
   );
 }
@@ -195,6 +260,12 @@ export function UsagePage({ onOpenTask, onLimits }: { onOpenTask?: (id: string) 
   const [actual, setActual] = useState(true);
   const [loading, setLoading] = useState(true);
   const [allTasks, setAllTasks] = useState(false);
+  // Per day split by provider or by person (only with 2+ people); kept across visits.
+  const [dayBy, setDayBy] = useState<"provider" | "person">(() => (localStorage.getItem("aic.dayBy") === "person" ? "person" : "provider"));
+  const pickDayBy = (v: "provider" | "person") => {
+    setDayBy(v);
+    localStorage.setItem("aic.dayBy", v);
+  };
   useEffect(() => {
     let live = true;
     setLoading(true);
@@ -252,6 +323,8 @@ export function UsagePage({ onOpenTask, onLimits }: { onOpenTask?: (id: string) 
   const workTip = !s?.actual || !actual
     ? tr("Plans count at API prices here, so each day shows how much was done; pay per use counts as paid.")
     : tr("Subscription fees are allocated by recorded usage. Fees without matching usage appear as unassigned.");
+  // Servers before the per-person days (tokensByPerson) send none: then the old rows.
+  const whoWhen = people.length > 0 && !!split?.perDay.some((d) => d.tokensByPerson);
   const read = s ? [...new Set(s.fees.map((f) => f.vendor ?? "claude"))].map((v) => (s.plans[v]?.fetched ? tr("{source} (read {ago})", { source: s.plans[v].source, ago: ago(s.plans[v].fetched!) }) : s.plans[v]?.source ?? "")).filter(Boolean).join(", ") : "";
   return (
     <div className="aic">
@@ -324,15 +397,34 @@ export function UsagePage({ onOpenTask, onLimits }: { onOpenTask?: (id: string) 
             </SetGroup>
           )}
           {split.perDay.some((d) => d.cost > 0) && (
-            <SetGroup title={tr("Per day")} tip={workTip}>
-              <PerDay rows={split.perDay} providers={providers} />
+            <SetGroup
+              title={tr("Per day")}
+              tip={workTip}
+              actions={
+                whoWhen ? (
+                  <Segmented
+                    as="span"
+                    label={tr("Split by")}
+                    value={dayBy}
+                    onChange={pickDayBy}
+                    options={[
+                      { value: "provider", label: tr("Provider"), tip: tr("Each day split by provider") },
+                      { value: "person", label: tr("Person"), tip: tr("Each day split by person") },
+                    ]}
+                  />
+                ) : undefined
+              }
+            >
+              <PerDay rows={split.perDay} providers={providers} people={people} by={whoWhen ? dayBy : "provider"} />
             </SetGroup>
           )}
           {people.length > 0 && (
-            <SetGroup title={tr("Per person")} tip={workTip}>
-              {people.map((p) => (
-                <ShareRow key={p.id} name={p.label} lead={<Avatar person={p.id === "unknown" ? null : p.id} size={20} />} share={p.share} cost={p.cost} color="var(--ink-muted)" />
-              ))}
+            <SetGroup title={tr("Per person")} tip={whoWhen ? (actual ? tr("Who worked when: the darker a day, the more tokens. On the right each person's tokens and their cost.") : tr("Who worked when: the darker a day, the more tokens. On the right each person's tokens and their work at API prices.")) : workTip}>
+              {whoWhen ? (
+                <PeopleDays rows={split.perDay} people={people} listPrice={!actual} />
+              ) : (
+                people.map((p) => <ShareRow key={p.id} name={p.label} lead={<Avatar person={p.id === "unknown" ? null : p.id} size={20} />} share={p.share} cost={p.cost} color="var(--ink-muted)" />)
+              )}
             </SetGroup>
           )}
           {tasks.length > 0 && (

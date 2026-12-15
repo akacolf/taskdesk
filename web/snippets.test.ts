@@ -100,3 +100,19 @@ test("cleanSnippet: a name and some text; too long is refused, never cut; no lin
   assert.match((cleanSnippet({ name: "x", body: 3 }, "s") as { error: string }).error, /text/);
   assert.match((cleanSnippet({ name: "x", body: "y", to: "a".repeat(2001) }, "s") as { error: string }).error, /too long/);
 });
+
+test("firstNameOf / fullNameOf: titles and degrees are not the name", () => {
+  for (const [who, first] of [
+    ["Dr. Jane Smith <jane@example.com>", "Jane"],
+    ["Prof. Dr. Hans Weber <hw@example.com>", "Hans"],
+    ["Mr John Doe <j@example.com>", "John"],
+    ["Frau Anna Berg <a@example.com>", "Anna"],
+    ["Drew Barry <d@example.com>", "Drew"],
+    ['"Jane Doe, PhD" <jane@example.com>', "Jane"],
+    ['"John Smith, MBA" <js@example.com>', "John"],
+    ['"Doe, Jane, PhD" <jane@example.com>', "Jane"],
+    ['"Doe, Dr. Jane" <jane@example.com>', "Jane"],
+  ]) assert.equal(firstNameOf(who), first, who);
+  assert.equal(fullNameOf('"Jane Doe, PhD" <jane@example.com>'), "Jane Doe");
+  assert.equal(fullNameOf('"Doe, Jane, PhD" <jane@example.com>'), "Jane Doe");
+});

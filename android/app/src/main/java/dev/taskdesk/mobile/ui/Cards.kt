@@ -75,6 +75,8 @@ class CardActions(
     val stackUndo: (stack: ChatEvent, card: dev.taskdesk.mobile.api.StackCard) -> Unit = { _, _ -> },
     /** A question on a stack card (`index` null: the whole card); `done` says whether the server took it. */
     val stackAsk: (stack: ChatEvent, card: dev.taskdesk.mobile.api.StackCard, text: String, index: Int?, done: (Boolean) -> Unit) -> Unit = { _, _, _, _, _ -> },
+    /** Close a decision stack without deciding the rest (optimistic, rolls back on refusal). */
+    val stackClose: (stack: ChatEvent) -> Unit = {},
 )
 
 /** The open card folded to one line (Cards.cardFolded): the person sent something while it stays open, so their

@@ -331,9 +331,10 @@ export function handover(t: Task, events: ChatEvent[] = getEvents(t.id)): string
   return lines.map((l) => `- ${l}`).join('\n');
 }
 
-/** The message the surviving task gets. */
-export function mergeMessage(gone: Task, survivor: Task, events?: ChatEvent[]): string {
-  return `[Taskdesk: the person merged the task “${gone.title}” (${gone.id}) into this one; that task is archived. Its state:\n${handover(gone, events)}\nYou own both work streams now. Check the branch and files above before you go on, finish its open work as part of yours, and ask the person if the two goals conflict.]`;
+/** The message the surviving task gets. `unread`: the messages the other task's agent had not read yet. */
+export function mergeMessage(gone: Task, survivor: Task, events?: ChatEvent[], unread: string[] = []): string {
+  const waiting = unread.length ? `\n\nThese messages were still waiting there; no agent has read them yet:\n\n${unread.join('\n\n')}` : '';
+  return `[Taskdesk: the person merged the task “${gone.title}” (${gone.id}) into this one; that task is archived. Its state:\n${handover(gone, events)}\nYou own both work streams now. Check the branch and files above before you go on, finish its open work as part of yours, and ask the person if the two goals conflict.]${waiting}`;
 }
 
 // ---- Split proposals ----

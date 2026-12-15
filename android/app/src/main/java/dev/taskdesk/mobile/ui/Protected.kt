@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -137,7 +136,7 @@ internal fun Ticker(): Long {
 private fun ApproveRow(busy: Boolean, enabled: Boolean = true, label: String = tr("Approve"), onApprove: () -> Unit, onDeny: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Button(onClick = onApprove, enabled = enabled && !busy, modifier = Modifier.weight(1f)) {
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(label)
+            Text(label, modifier = Modifier.busy(busy))
         }
         OutlinedButton(onClick = onDeny, enabled = !busy) { Text(tr("Deny"), color = LocalPalette.current.danger) }
     }
@@ -225,7 +224,7 @@ fun ProtectedScreen(vm: VaultModel, isServer: Boolean = false, offline: Boolean 
                 value = if (keysNeed > 0) tr("{n} need you", "n" to keysNeed) else tr("Keys for programs and connectors"),
             ) { keys = true }
         }
-        if (pg == null) { item { CircularProgressIndicator(Modifier.padding(24.dp)) }; return@Page }
+        if (pg == null) { if (error == null) item { SkeletonRows(4) }; return@Page }
         passwordsSection(passwords) { vault = it }
         val w = web?.takeIf { it.available }
         if (w != null) item { VaultActions(vm, w) { reloadWeb() } }
@@ -498,7 +497,7 @@ private fun ConnectedManagers(vm: VaultModel, page: LoginsPage, busy: String?) {
                 TextButton(onClick = { removing = v }) { Text(tr("Remove"), color = p.danger) }
             }
         }
-        if (!page.listTokens.isNullOrEmpty()) TextButton(onClick = vm::syncLists, enabled = busy == null) { if (busy == "lists") CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Read the lists from 1Password")) }
+        if (!page.listTokens.isNullOrEmpty()) TextButton(onClick = vm::syncLists, enabled = busy == null) { Text(tr("Read the lists from 1Password"), modifier = Modifier.busy(busy == "lists")) }
     }
     removing?.let { v ->
         AlertDialog(
@@ -526,7 +525,7 @@ private fun LoginsSetup(vm: VaultModel, page: LoginsPage, busy: String?) {
                 OutlinedButton(onClick = { vm.setUpLogins(replace = true) }, enabled = busy == null) { Text(tr("Use this phone (setup again on the computer)")) }
             } else Text(tr("This phone's key: {code}", "code" to Crypto.keyCode(mine)), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
         } else {
-            Button(onClick = { vm.setUpLogins(replace = false) }, enabled = busy == null) { if (busy == "key") CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Set up")) }
+            Button(onClick = { vm.setUpLogins(replace = false) }, enabled = busy == null) { Text(tr("Set up"), modifier = Modifier.busy(busy == "key")) }
         }
         if (page.key != null && page.mac == null && page.macToAdd != null) Text(tr("Open Settings › Your computer to let your computer approve too."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
         // Connect, as on the web: 1Password here without a paired computer (with one, the computer connects it), and
@@ -591,7 +590,7 @@ private fun OtherManagerDialog(vm: VaultModel, manager: String, onDone: () -> Un
             }
         },
         confirmButton = {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            if (busy) TextButton(onClick = {}, enabled = false) { Text(tr("Add"), modifier = Modifier.busy(true)) }
             else TextButton(onClick = {
                 val missing = fields.firstOrNull { !it.optional && v(it.key).isEmpty() }
                 if (missing != null) { error = tr("{field} is missing.", "field" to tr(missing.label)); return@TextButton }
@@ -644,7 +643,7 @@ private fun AddVaultDialog(vm: VaultModel, onDone: () -> Unit) {
             }
         },
         confirmButton = {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            if (busy) TextButton(onClick = {}, enabled = false) { Text(if (found == null) tr("Check") else tr("Add"), modifier = Modifier.busy(true)) }
             else if (found == null) TextButton(onClick = {
                 busy = true
                 scope.launch { try { found = vm.checkToken(token) } catch (e: Exception) { error = e.message } finally { busy = false } }
@@ -730,7 +729,8 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
             Panel {
                 val m = mac
                 Text(tr("Computer"), style = MaterialTheme.typography.labelMedium, color = p.inkFaint)
-                Text(if (m == null) "…" else if (m.paired == null) tr("Not set up") else "${m.host ?: m.paired.name.ifEmpty { tr("Computer") }} · ${if (m.online == true) tr("Connected") else tr("Offline")}")
+                if (m == null) Skeleton(width = 160.dp, height = 14.dp)
+                else Text(if (m.paired == null) tr("Not set up") else "${m.host ?: m.paired.name.ifEmpty { tr("Computer") }} · ${if (m.online == true) tr("Connected") else tr("Offline")}")
                 if (m != null && m.paired == null) Text(tr("Connect your computer in Taskdesk on the computer first (⇧D on the web)."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
             }
         } else {
@@ -771,7 +771,7 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
             val on = hasGuard && (g.on ?: g.paired)
             val pairButton: @Composable () -> Unit = {
                 Button(onClick = vm::pair, enabled = busy == null && g.connected, modifier = Modifier.fillMaxWidth()) {
-                    if (busy == "pair") CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(if (g.paired) tr("Approve on this phone instead") else if (on) tr("Approve on this phone too") else tr("Link with your computer"))
+                    Text(if (g.paired) tr("Approve on this phone instead") else if (on) tr("Approve on this phone too") else tr("Link with your computer"), modifier = Modifier.busy(busy == "pair"))
                 }
                 if (!g.connected) Text(tr("Your computer must be online for this."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
             }
@@ -927,7 +927,7 @@ internal fun WebsiteLoginsRow(vm: VaultModel) {
         }
         if (!hasGuard && !here) {
             Button(onClick = vm::pair, enabled = busy == null && g.connected, modifier = Modifier.fillMaxWidth()) {
-                if (busy == "pair") CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Link with your computer"))
+                Text(tr("Link with your computer"), modifier = Modifier.busy(busy == "pair"))
             }
             if (!g.connected) Text(tr("Your computer must be online for this."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
         }
@@ -1039,10 +1039,20 @@ fun ApprovalPopup(vm: VaultModel) {
                     is Pending.Login -> {
                         val s = item.g.shown
                         if (s != null && s.kind == "logins-change") Approve.changeLines(s).orEmpty().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        else if (s != null) s.items.orEmpty().forEach { i -> Text("${i.label} · ${i.itemHost ?: i.host} · ${s.vaultName(i.vault)}", style = MaterialTheme.typography.bodySmall) }
+                        else if (s != null) s.items.orEmpty().forEach { i ->
+                            val manager = item.page.vaults.firstOrNull { it.slug == i.vault }?.manager
+                            val title = if (Approve.repeatsSite(i.title, s.sites.orEmpty() + i.host)) null else i.label
+                            Text(listOfNotNull(title, s.vaultName(i.vault), Approve.managerName(manager)).joinToString(" · "), style = MaterialTheme.typography.bodySmall) // i18n-ignore: names joined
+                        }
                         Text(s?.reason ?: item.g.reason)
-                        Text(s?.task ?: item.g.taskTitle, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-                        if (item.g.opens.isNotEmpty()) Text(tr("Opens the vault token of {vaults} for this fetch", "vaults" to item.g.opens.joinToString(", ")), style = MaterialTheme.typography.bodySmall, color = p.info)
+                        val task = s?.task ?: item.g.taskTitle
+                        val submit = if (s != null) s.card?.submit else if (item.g.kind == "card") item.g.submit == true else null
+                        val detail = when (submit) {
+                            true -> tr("{task} · one payment, Taskdesk presses pay", "task" to task)
+                            false -> tr("{task} · one payment, the agent presses pay", "task" to task)
+                            null -> task
+                        }
+                        Text(detail, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                         if (Approve.loginCannotShow(item.g)) Text(tr("This change cannot be shown as it would be signed. Update Taskdesk on the server."), color = p.danger, style = MaterialTheme.typography.bodySmall)
                     }
                     is Pending.Connector -> {
@@ -1067,7 +1077,7 @@ fun ApprovalPopup(vm: VaultModel) {
                 Button(
                     onClick = { vm.approve(item, code, typed = !auto) },
                     enabled = armed && busy == null && !(item is Pending.Login && Approve.loginCannotShow(item.g)) && !(item is Pending.Sms && SmsCode.clean(code).length < 3),
-                ) { if (busy == item.id) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(if (item is Pending.Sms) tr("Send") else tr("Approve")) }
+                ) { Text(if (item is Pending.Sms) tr("Send") else tr("Approve"), modifier = Modifier.busy(busy == item.id)) }
             }
         },
     )

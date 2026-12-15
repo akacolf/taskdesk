@@ -430,6 +430,7 @@ struct SpeechKeySheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy == "check" ? tr("Checking…") : picking ? tr("Check and use") : tr("Check and save")) { submit() }
                         .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !busy.isEmpty)
+                        .shimmer(busy == "check")
                 }
             }
             .interactiveDismissDisabled(!busy.isEmpty)

@@ -218,7 +218,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
   const [emailFor, setEmailFor] = useState<string | null>(null);
   const [keyFor, setKeyFor] = useState<string | null>(null);
   const [keyValue, setKeyValue] = useState('');
-  const [edit, setEdit] = useState<{ id: string; name: string; baseUrl: string; key: string; keyless: boolean; models: string } | null>(null);
+  const [edit, setEdit] = useState<{ id: string; baseUrl: string; key: string; keyless: boolean; models: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<RouteMode>('balanced');
   // The vendor sections folded on this device (their title toggles them).
@@ -469,7 +469,6 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     setBusy(true);
     api
       .updateProvider(edit.id, {
-        name: edit.name.trim() || undefined,
         ...(p && urlEditable(p) ? { baseUrl: edit.baseUrl.trim() } : {}),
         // The key name only when it changed: the default one comes from the address and is not saved.
         ...(p?.kind === 'anthropic' ? { keyless: edit.keyless, ...(edit.keyless || edit.key.trim() === (p.key ?? '') ? {} : { key: edit.key.trim() }) } : {}),
@@ -483,7 +482,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
   const accountAgents = providers.filter((p) => accountKinds.includes(p.kind));
   const addAccountKind: ProviderKind | 'any' | null = accountAgents.length === 1 ? accountAgents[0].kind : accountAgents.length > 1 ? 'any' : null;
   const googleLogin = useAntigravitySignIn((provider) => {
-    setCheckingIds((ids) => (ids.includes(provider.id) ? ids : [...ids, provider.id]));
+    onSaved(tr('{name} connected.', { name: provider.email ?? provider.name }));
     providersChanged();
   });
   useKeys((e) => {
@@ -635,7 +634,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       ...(p.key && p.kind !== 'claude' ? [{ label: tr('Key {name}', { name: p.key }), run: () => openSecret(`taskdesk/${p.key}`) }] : []),
       // A provider with a sign-in of its own (Codex, Antigravity): sign in with the person's own subscription, no key.
       ...(canSignIn ? [{ label: p.ready ? tr('Sign in again') : p.signIn ? tr('Sign in with {with}', { with: p.signIn }) : tr('Sign in'), run: () => signIn(p) }] : []),
-      ...(admin ? [{ label: tr('Edit'), run: () => setEdit({ id: p.id, name: p.name, baseUrl: p.baseUrl ?? '', key: p.key ?? '', keyless: !!p.keyless, models: p.models.join(' ') }) }] : []),
+      ...(admin ? [{ label: tr('Edit'), run: () => setEdit({ id: p.id, baseUrl: p.baseUrl ?? '', key: p.key ?? '', keyless: !!p.keyless, models: p.models.join(' ') }) }] : []),
       ...(p.key ? [{ label: p.ready ? tr('Replace key') : tr('Enter key'), run: () => (setKeyFor(p.id), setKeyValue('')) }] : []),
       ...(admin && !folded ? [{ label: tr('Remove'), danger: true, confirm: true, run: () => removeProvider(p) }] : []),
     ];
@@ -690,10 +689,6 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         )}
         {editing && (
           <div className="mrow-form models-edit">
-            <Label htmlFor={`${uid}-name`}>
-              {tr('Name')}
-              <Input id={`${uid}-name`} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} spellCheck={false} />
-            </Label>
             {urlEditable(p) && (
               <Label htmlFor={`${uid}-url`}>
                 {tr('Address')}
@@ -915,6 +910,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
               setAddKind(null);
               if (result?.provider) {
                 const updated = result.provider;
+                if (result.connected) onSaved(result.message ?? tr('{name} connected.', { name: updated.email ?? updated.name }));
                 setProviders((l) => mergeProvider(l, updated));
                 if (result.checking && !updated.ready) {
                   setCheckingIds((ids) => (ids.includes(updated.id) ? ids : [...ids, updated.id]));

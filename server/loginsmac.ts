@@ -14,6 +14,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { slugOf } from './onepass.ts';
 import { type Sealed, SEALED_V, aadFor, seal } from './sealed.ts';
+import { cardLine, loginLine, secretLine, sourceOf } from './macprompt.ts';
 
 /** The signed helper of a release (install.sh fetches it: TaskdeskLogins.app, whose keychain group binds the key to
  *  it; docs/logins.md "Bound to the signed helper"), else the one built on this Mac. */
@@ -86,7 +87,7 @@ export async function loginsKeyForPairing(): Promise<string | null> {
   return typeof r.publicKey === 'string' ? r.publicKey : null;
 }
 
-export type LoginsAsk = { id: string; rev: number; person: string; taskTitle: string; reason: string; sites: string[]; items: { title: string; host: string; vault: string }[]; minutes: number; sealed: Record<string, Sealed>; vaultNames: Record<string, string>; kind?: 'card' | 'secret'; amount?: string; submit?: boolean };
+export type LoginsAsk = { id: string; rev: number; person: string; taskTitle: string; reason: string; sites: string[]; items: { title: string; host: string; vault: string }[]; minutes: number; sealed: Record<string, Sealed>; vaultNames: Record<string, string>; managers?: Record<string, string>; kind?: 'card' | 'secret'; amount?: string; submit?: boolean };
 export type LoginsAnswer = { id: string; rev: number; ok: boolean; tokens?: Record<string, string> };
 
 const ID = /^login_[a-f0-9]{12}$/;
@@ -114,25 +115,21 @@ export function readAsk(m: Record<string, unknown>): LoginsAsk | null {
     const n = str(names[slug], 100).replace(/[\r\n]+/g, ' ').trim();
     vaultNames[slug] = n && slugOf(n) === slug ? n : n ? `${n} (${slug})` : slug;
   }
+  // Which password manager reads each vault (only for the sheet's text; a name we do not know is left out).
+  const given2 = m.managers && typeof m.managers === 'object' ? (m.managers as Record<string, unknown>) : {};
+  const managers: Record<string, string> = {};
+  for (const slug of Object.keys(sealed)) if (typeof given2[slug] === 'string' && /^[a-z]{2,20}$/.test(given2[slug] as string)) managers[slug] = given2[slug] as string;
   const items = (Array.isArray(m.items) ? m.items : []).slice(0, 20).map((i) => ({ title: str((i as { title?: unknown }).title, 120), host: str((i as { host?: unknown }).host, 253), vault: str((i as { vault?: unknown }).vault, 100) }));
-  return { id: m.id, rev: m.rev, person: m.person, taskTitle: str(m.taskTitle, 120), reason: str(m.reason, 600), sites: (Array.isArray(m.sites) ? m.sites : []).slice(0, 10).map((x) => str(x, 253)), items, minutes: Math.max(1, Math.min(1440, Number(m.minutes) || 120)), sealed, vaultNames, ...(m.kind === 'secret' ? { kind: 'secret' as const } : {}), ...(m.kind === 'card' ? { kind: 'card' as const, submit: m.submit === true, ...(typeof m.amount === 'string' && m.amount ? { amount: str(m.amount, 40) } : {}) } : {}) };
+  return { id: m.id, rev: m.rev, person: m.person, taskTitle: str(m.taskTitle, 120), reason: str(m.reason, 600), sites: (Array.isArray(m.sites) ? m.sites : []).slice(0, 10).map((x) => str(x, 253)), items, minutes: Math.max(1, Math.min(1440, Number(m.minutes) || 120)), sealed, vaultNames, ...(Object.keys(managers).length ? { managers } : {}), ...(m.kind === 'secret' ? { kind: 'secret' as const } : {}), ...(m.kind === 'card' ? { kind: 'card' as const, submit: m.submit === true, ...(typeof m.amount === 'string' && m.amount ? { amount: str(m.amount, 40) } : {}) } : {}) };
 }
 
-/** The dialog's text: what the iPhone shows too. */
+/** The Touch ID sheet's text (macprompt.ts): the site first, then who asks, how long, from which vault. */
 export function askText(a: LoginsAsk): { title: string; info: string } {
-  if (a.kind === 'card') {
-    const card = a.items.map((i) => `• ${i.title} · ${i.vault}`).join('\n');
-    return {
-      title: `Taskdesk: pay with a card on ${a.sites.join(', ')}?`,
-      info: `${a.taskTitle}\n\n${card}${a.amount ? `\nAmount: ${a.amount}` : ''}\n\n${a.reason}\n\nOne payment only: Taskdesk types the card into the payment form on ${a.sites.join(', ')}${a.submit ? ' and presses its pay button' : '; the agent presses pay'}. The agent never sees the card. Opens: ${Object.values(a.vaultNames).join(', ')}.`,
-    };
-  }
-  const hours = a.minutes % 60 === 0 ? `${a.minutes / 60} h` : `${a.minutes} min`;
-  const opens = `Opens: ${Object.values(a.vaultNames).join(', ')}.`;
+  const source = sourceOf(Object.entries(a.vaultNames).map(([slug, name]) => ({ name, manager: a.managers?.[slug] })));
+  if (a.kind === 'card') return cardLine({ sites: a.sites, amount: a.amount, card: a.items.map((i) => i.title).join(', '), taskTitle: a.taskTitle, submit: a.submit, source });
   // A connector's sign-in or a key (connseal.ts, `taskdesk secret get`): no site, nothing typed into a page.
-  if (a.kind === 'secret') return { title: `Taskdesk: let an agent use ${a.sites.join(', ')}?`, info: `${a.taskTitle}\n\n${a.reason}\n\nFor this task, ${hours}. ${opens} The agent never sees the key.` };
-  const items = a.items.map((i) => `• ${i.title}`).join('\n');
-  return { title: `Taskdesk: login for ${a.sites.join(', ')}?`, info: `${a.taskTitle}\n\n${items}\n\n${a.reason}\n\nFor this task and ${a.sites.length === 1 ? 'this site' : 'these sites'}, ${hours}. ${opens} Taskdesk types the login in; the agent never sees it.` };
+  if (a.kind === 'secret') return secretLine({ sites: a.sites, taskTitle: a.taskTitle, minutes: a.minutes, source });
+  return loginLine({ sites: a.sites, items: a.items, taskTitle: a.taskTitle, minutes: a.minutes, source });
 }
 
 /** A macOS notification, so a request is seen when the dialog is behind other windows. */

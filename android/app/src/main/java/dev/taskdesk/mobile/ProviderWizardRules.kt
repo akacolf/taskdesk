@@ -125,8 +125,7 @@ object ProviderWizard {
         if (entry.kind == "claude") return listOf(Step.PROVIDER, Step.SIGNIN)
         return buildList {
             add(Step.PROVIDER)
-            add(Step.IDENTITY)
-            if (fieldsOf(entry.kind).isNotEmpty()) add(Step.CONFIG)
+            add(if (fieldsOf(entry.kind).isEmpty()) Step.IDENTITY else Step.CONFIG)
             add(Step.SIGNIN)
         }
     }
@@ -149,21 +148,16 @@ object ProviderWizard {
     fun reuses(entry: CatalogEntry, existing: List<ProviderStub>): Boolean =
         !entry.multi && entry.kind != "claude" && existingOf(entry, existing).isNotEmpty()
 
-    fun suggestedName(entry: CatalogEntry, existing: List<ProviderStub>): String {
-        val n = existingOf(entry, existing).size
-        return if (n > 0) "${entry.label} ${n + 1}" else entry.label
-    }
-
     fun parseModels(raw: String): List<String> =
         raw.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
 
-    fun addBody(entry: CatalogEntry, name: String, values: Map<String, String>): Map<String, Any?> {
+    fun addBody(entry: CatalogEntry, email: String, values: Map<String, String>): Map<String, Any?> {
         val fields = fieldsOf(entry.kind)
         fun has(id: String) = fields.any { it.id == id && fieldShown(it, values) }
         val out = mutableMapOf<String, Any?>("kind" to entry.kind)
         if (!entry.agent.isNullOrEmpty()) out["agent"] = entry.agent
-        val trimmed = name.trim()
-        if (trimmed.isNotEmpty() && trimmed != entry.label) out["name"] = trimmed
+        val trimmed = email.trim()
+        if (trimmed.isNotEmpty()) out["email"] = trimmed
         if (has("baseUrl")) out["baseUrl"] = (values["baseUrl"] ?: "").trim()
         if (entry.kind == "anthropic") {
             if (values["auth"] == "none") {
@@ -302,10 +296,8 @@ object ProviderMenu {
         Item.AddAccount -> tr("Add account")
     }
 
-    fun editBody(name: String, baseUrl: String, key: String, keyless: Boolean, models: String, provider: ProviderUsage): Map<String, Any?> {
+    fun editBody(baseUrl: String, key: String, keyless: Boolean, models: String, provider: ProviderUsage): Map<String, Any?> {
         val out = mutableMapOf<String, Any?>("models" to ProviderWizard.parseModels(models))
-        val trimmedName = name.trim()
-        if (trimmedName.isNotEmpty()) out["name"] = trimmedName
         if (provider.editableUrl == true) out["baseUrl"] = baseUrl.trim()
         if (provider.kind == "anthropic") {
             out["keyless"] = keyless

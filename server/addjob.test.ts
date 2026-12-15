@@ -25,6 +25,7 @@ test('a cron is valid, recurring and at most once an hour without a gate', () =>
   assert.deepEqual(checkCron('nope'), { ok: false, why: 'invalid' });
   assert.deepEqual(checkCron('0 9 24 12 *'), { ok: false, why: 'one-date' });
   assert.equal(isOneDateCron('0 9 24 12 *'), true);
+  assert.equal(checkCron('0 9 1 12 1', undefined, 'UTC').ok, true, 'December 1 and every Monday in December');
   const often = checkCron('*/20 * * * *');
   assert.equal(often.ok, false);
   if (!often.ok) assert.equal(often.why, 'often');

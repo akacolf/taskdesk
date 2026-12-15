@@ -93,6 +93,7 @@ if (a[0] !== 'exec') {
       b.stdin.end();
       out({ type: 'thread.started', thread_id: 'thread-there' });
       out({ type: 'turn.started' });
+      if (prompt.includes('fail there')) { out({ type: 'turn.failed', error: { message: 'Invalid input there.' } }); process.exitCode = 1; return; }
       out({ type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: 'Codex ran there with ' + tools + ' tools.' } });
       out({ type: 'turn.completed', usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } });
     });
@@ -142,6 +143,17 @@ test('Codex on an SSH place runs there, in the folder there, with its Taskdesk t
   assert.deepEqual(hits, [], "nothing reached the service's port");
   // The turn's sockets here (forward, broker) close with the turn.
   await until('sockets closed', () => !fs.readdirSync(path.join(data, 'fwd')).length, 5000);
+});
+
+test('a Codex turn that fails on an SSH place is not looked up there: its usage cannot be read from here', async () => {
+  const runs = () => fs.readFileSync(path.join(log, 'codex'), 'utf8').trim().split('\n').map((l) => (JSON.parse(l) as { argv: string[] }).argv[0]);
+  const before = fs.existsSync(path.join(log, 'codex')) ? runs().length : 0;
+  const t = store.createTask({ prompt: 'fix it', cwd: work, model: '', provider: 'codex', place: 'box' });
+  await send(t.id, 'fail there', 'continue', 'person');
+  await until('the turn failed', () => !store.getTask(t.id)?.busy && store.getEvents(t.id).some((e) => /Invalid input there/.test((e as { text?: string }).text ?? '')), 30_000, {
+    detail: () => JSON.stringify(store.getEvents(t.id).map((e) => [e.kind, (e as { text?: string }).text?.slice(0, 200)])),
+  });
+  assert.deepEqual(runs().slice(before), ['exec']);
 });
 
 test('a Bot below level 3 keeps Codex here: its level is checked by hooks that run only here', async () => {

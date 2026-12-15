@@ -69,6 +69,8 @@ export type DockProps = {
   onRemind: (until: number | null, from?: RemindFrom) => void;
   onArchive: () => void;
   onUndo: () => void;
+  /** Close a decision stack without deciding the rest: off the screen at once, the call behind (rejects on a refusal). */
+  onCloseStack: (stackId: string) => Promise<unknown>;
   onNext: (index: number, note: string) => void;
   onNextMany: (indices: number[], note: string) => void;
   onTodo: (index: number, done: boolean) => void;
@@ -97,7 +99,7 @@ export function OpenCards(p: DockProps) {
   if (dock.stack) {
     return (
       <section className="dock" aria-label={tr("Needs you")}>
-        <StackDock key={dock.stack.id} task={p.task} stack={dock.stack} onUndo={p.onUndo} />
+        <StackDock key={dock.stack.id} task={p.task} stack={dock.stack} onUndo={p.onUndo} onClose={p.onCloseStack} />
       </section>
     );
   }
@@ -328,8 +330,8 @@ function DockAsk({ p, ask }: { p: DockProps; ask: AskEv }) {
                   </span>
                   {k === 0 && modEnter && <Kbd className="dock-mod">⌘↵</Kbd>}
                 </button>
-                {multi && <PickBox on={picks.picked.includes(k)} n={cmds + k + 1} keys={on} onToggle={() => picks.toggle(k)} />}
-                <ExplainBtn n={cmds + k + 1} keys={on} what="option" asked={questionsFor(ask.qa, i).length > 0} onExplain={() => setAsking((a) => (a === i ? null : i))} />
+                {multi && <PickBox on={picks.picked.includes(k)} n={cmds + k + 1} keys={on} label={o.label} onToggle={() => picks.toggle(k)} />}
+                <ExplainBtn n={cmds + k + 1} keys={on} what="option" label={o.label} asked={questionsFor(ask.qa, i).length > 0} onExplain={() => setAsking((a) => (a === i ? null : i))} />
               </div>
               {asking === i && <AskField onSend={(text) => p.onExplain(ask.id, i, text)} onClose={() => setAsking(null)} />}
               <QuestionThread qa={ask.qa} option={i} />
@@ -338,7 +340,7 @@ function DockAsk({ p, ask }: { p: DockProps; ask: AskEv }) {
             {multi && <PicksBar count={picks.picked.length} keys={on} onSend={picks.send} onClear={picks.clear} what="options" />}
           </div>
         )}
-        {reminds.length > 0 && <RemindChips task={task} items={reminds.map(({ o, i }) => ({ at: o.at!, reply: o.reply, from: { askId: ask.id, option: i } }))} onRemind={p.onRemind} />}
+        {reminds.length > 0 && <RemindChips task={task} items={reminds.map(({ o, i }) => ({ at: o.at!, label: o.label, reply: o.reply, from: { askId: ask.id, option: i } }))} onRemind={p.onRemind} />}
         <LinkChips links={extraLinks(ask.links, ask.question, ask.context)} />
         {text && !ask.fields?.length && (
           <Button variant="ghost" size="sm" className="dock-write" onClick={p.onWrite} aria-keyshortcuts={ariaKeys("↵")}>
@@ -668,8 +670,9 @@ function DockSplit({ p, ask }: { p: DockProps; ask: AskEv }) {
   );
 }
 
-/** The agent's suggested reminders: small bell chips ("🔔 Fri 9:35"). */
-function RemindChips({ task, items, onRemind }: { task: Task; items: { at: string; reply?: string; from: RemindFrom }[]; onRemind: (until: number | null, from?: RemindFrom) => void }) {
+/** The agent's suggested reminders: small bell chips ("🔔 Fri 9:35"). The chip shows only the time, so its accessible
+ *  name also says what the reminder is (the option's or step's label). */
+function RemindChips({ task, items, onRemind }: { task: Task; items: { at: string; label: string; reply?: string; from: RemindFrom }[]; onRemind: (until: number | null, from?: RemindFrom) => void }) {
   const tr = useT();
   return (
     <div className="dock-reminds">
@@ -682,6 +685,7 @@ function RemindChips({ task, items, onRemind }: { task: Task; items: { at: strin
             disabled={until === null || !canDo(task, "remind")}
             onClick={() => until !== null && onRemind(until, r.from)}
             data-tip={tipFor(task, "remind", remindTip(r.at, r.reply))}
+            aria-label={tr("Remind me: {label}, {when}", { label: r.label, when: until === null ? tr("Passed") : whenAt(until) })}
           >
             <I.bell /> {until === null ? tr("Passed") : whenAt(until)}
           </Chip>
@@ -839,8 +843,8 @@ function DockDone({ p, done }: { p: DockProps; done: DoneEv }) {
                   {kindTag(steps[i].kind)}
                   {k === 0 && <Kbd className="dock-mod">⌘↵</Kbd>}
                 </button>
-                {s.keys.length > 1 && <PickBox on={picks.picked.includes(k)} n={k + 1} keys onToggle={() => picks.toggle(k)} />}
-                <ExplainBtn n={k + 1} keys what="next step" asked={questionsFor(done.qa, i).length > 0} onExplain={() => setAsking((a) => (a === i ? null : i))} />
+                {s.keys.length > 1 && <PickBox on={picks.picked.includes(k)} n={k + 1} keys label={steps[i].label} onToggle={() => picks.toggle(k)} />}
+                <ExplainBtn n={k + 1} keys what="next step" label={steps[i].label} asked={questionsFor(done.qa, i).length > 0} onExplain={() => setAsking((a) => (a === i ? null : i))} />
               </div>
               {asking === i && <AskField placeholder={tr("Your question on this next step. ↵ sends, empty ↵ asks for an explanation")} onSend={(text) => p.onExplain(done.id, i, text)} onClose={() => setAsking(null)} />}
               <QuestionThread qa={done.qa} option={i} />
@@ -881,7 +885,7 @@ function DockDone({ p, done }: { p: DockProps; done: DoneEv }) {
           </Button>
           {(() => {
             const chips = s.main === "remind" ? s.remind.slice(1) : s.remind;
-            return chips.length > 0 && <RemindChips task={task} items={chips.map((i) => ({ at: steps[i].at ?? "", reply: steps[i].reply, from: { step: i } }))} onRemind={p.onRemind} />;
+            return chips.length > 0 && <RemindChips task={task} items={chips.map((i) => ({ at: steps[i].at ?? "", label: steps[i].label, reply: steps[i].reply, from: { step: i } }))} onRemind={p.onRemind} />;
           })()}
           <LinkChips links={extraLinks(done.links, done.summary)} />
         </div>

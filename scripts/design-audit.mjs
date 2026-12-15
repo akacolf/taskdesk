@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // design-audit: the running app checked against the design system, page by page (docs/design-system.md).
 //
-// It starts a throwaway Taskdesk (its own data folder and port, never the service's sockets) on the built web UI
+// It starts a throwaway Taskdesk (its own data folder and port, never the service's sockets, with a few demo tasks
+// whose cards are open: DEMO_TASKS) on the built web UI
 // (`pnpm build` first), opens every page and state (STATES) in five views (desktop and phone width, light and dark, and a 760 px window) in headless Chrome
 // (scripts/headless.mjs) and reports per page and view:
 //
@@ -46,7 +47,9 @@ export const PAGES = [
 
 /**
  * States: a page after a few steps, for what only shows after a key or a click (dialogs, the palette, a search, an
- * open checklist item). Each step: { key, mods } a key press, { click } a CSS selector, { type } text into the focus.
+ * open checklist item). Each step: { key, mods } a key press, { click } a CSS selector, { type } text into the focus,
+ * { until } a CSS selector to wait for until it is visible (up to 8 s: the tasks load after the page). An optional
+ * fourth field is added to the page's query (`&task=<id>` opens on that task).
  */
 export const STATES = [
   ['palette', '#/', [{ key: 'k', mods: ['meta'] }]],
@@ -55,6 +58,14 @@ export const STATES = [
   ['places', '#/', [{ key: 'P', mods: ['shift'] }]],
   ['settings-search', '#/settings/app', [{ click: '.settings-search input' }, { type: 'language' }]],
   ['design-setup-open', '#/design', [{ click: '.dg-rail .sr-head' }]],
+  // The open cards of the demo tasks (DEMO_TASKS), each opened with ?task=: the tick boxes, "?" Explain buttons and
+  // reminder chips only show on a card (cards-web.md, issue #1108). On a phone ?task= only selects the row in the
+  // list, so a click on it opens the chat (on the desktop the same click keeps it open).
+  ...[
+    ['card-multi', 'audit-multi', '.dock [role="checkbox"]'],
+    ['card-remind', 'audit-remind', '.dock-reminds button'],
+    ['card-done', 'audit-done', '.dock .opt-explain'],
+  ].map(([id, task, sel]) => [id, '#/', [{ until: '.srow.sel' }, { click: '.srow.sel' }, { until: sel }], `&task=${task}`]),
 ]
 
 export const VIEWS = [
@@ -144,6 +155,43 @@ export function tokenNames(t = JSON.parse(fs.readFileSync(path.join(ROOT, 'desig
   }
 }
 
+/** Demo tasks with an open card, written into the throwaway instance's data before it starts (the same shape as
+ *  scripts/ios-shots.sh). Every ask carries `links` and `commands`, as the server always writes them. */
+export const DEMO_TASKS = [
+  {
+    id: 'audit-multi', title: 'Pick the launch channels', pending: 'ask',
+    events: [
+      { kind: 'user', by: 'person', text: 'Where should the launch post go?' },
+      { kind: 'ask', multi: true, question: 'Which channels should get the launch post?', context: 'The text is ready. Pick one, or tick several and send them together.', options: [{ label: 'Blog', reply: 'Post it on the blog', description: 'Long version with screenshots' }, { label: 'Newsletter', reply: 'Send it in the newsletter' }, { label: 'Social', reply: 'Post the short version on social', description: 'Three lines and the video' }], links: [], commands: [] },
+    ],
+  },
+  {
+    id: 'audit-remind', title: 'Stripe payout question', pending: 'ask',
+    events: [
+      { kind: 'user', by: 'person', text: 'Why is the payout on hold?' },
+      { kind: 'ask', question: 'Stripe asked for a bank statement. Did you upload it?', context: 'The payout is on hold until Stripe has it.', options: [{ label: 'Yes, uploaded', reply: 'Yes, I uploaded it.' }, { label: 'In 2 h, check Stripe', kind: 'remind', at: '+2h', reply: 'Check whether the payout hold is lifted.' }], links: [], commands: [] },
+    ],
+  },
+  {
+    id: 'audit-done', title: 'Telnyx number port', pending: 'done',
+    events: [
+      { kind: 'user', by: 'person', text: 'Telnyx answered the ticket. Check what they need.' },
+      { kind: 'done', summary: 'Re-sent the signed LOA to Telnyx support. Their review window ends **Monday**.', links: [], nextSteps: [{ label: 'Write to their sales contact', kind: 'here', reply: 'Write to the Telnyx sales contact.' }, { label: 'Update the port checklist', kind: 'here', reply: 'Update the port checklist.' }, { label: 'Check Telnyx again Monday', kind: 'remind', at: 'mon 9:00', reply: 'Check the Telnyx ticket again.', description: 'When their review ends, I look at the ticket and go on.' }] },
+    ],
+  },
+]
+
+/** Writes DEMO_TASKS into a data folder: tasks.json and one events/<id>.jsonl each. */
+export function seedDemoTasks(data, now = Date.now()) {
+  fs.mkdirSync(path.join(data, 'events'), { recursive: true })
+  const tasks = DEMO_TASKS.map((t, i) => ({ id: t.id, title: t.title, cwd: data, model: 'opus', status: 'input', busy: false, pending: t.pending, sessionId: null, autoTurns: 0, costUsd: 0, createdAt: now, updatedAt: now - i * 1000, queue: [], lastMode: 'wait' }))
+  fs.writeFileSync(path.join(data, 'tasks.json'), JSON.stringify(tasks))
+  for (const t of DEMO_TASKS) {
+    const lines = t.events.map((e, j) => JSON.stringify({ id: `${t.id}-${j}`, at: now - (t.events.length - 1 - j) * 60000, ...e }))
+    fs.writeFileSync(path.join(data, 'events', `${t.id}.jsonl`), lines.join('\n') + '\n')
+  }
+}
+
 const freePort = () => new Promise(res => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)) }) })
 
 /** A throwaway Taskdesk on the built UI. Returns { url, stop }. */
@@ -155,6 +203,7 @@ export async function startTaskdesk() {
   // and the same pages locally as in CI).
   const home = path.join(data, 'home')
   fs.mkdirSync(home, { recursive: true })
+  seedDemoTasks(data)
   const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TASKDESK_DATA: data, TASKDESK_PORT: String(port), TASKDESK_MODE: 'mac', TASKDESK_BROWSER: 'off', TASKDESK_WHATSAPP: 'off', TASKDESK_RETRO: 'off', TASKDESK_RELOGIN: 'off', TASKDESK_INBOX_SYNC: 'off', TASKDESK_PRICES: 'off', TASKDESK_VERSION_CHECK: 'off', TASKDESK_PUSH_RELAY: 'off', TASKDESK_REPORT_URL: 'off', TASKDESK_CLEANUP: 'off', TASKDESK_PRIVATE: '0' }
   delete env.TASKDESK_SOCKET
   for (const k of Object.keys(env)) if (/^(CLAUDE_|ANTHROPIC_|TASKDESK_ACCOUNT_|TASKDESK_SECRET_)/.test(k)) delete env[k]
@@ -193,15 +242,16 @@ export async function runAudit({ only = null, shots = null } = {}) {
   try {
     for (const view of VIEWS) {
       const page = await newPage(browser, { width: view.width, height: view.height, dark: view.dark })
-      for (const [id, hash, steps = []] of [...PAGES, ...STATES]) {
+      for (const [id, hash, steps = [], query = ''] of [...PAGES, ...STATES]) {
         if (only && !only.includes(id)) continue
         const at = (rule, el, detail) => findings.push({ page: id, view: view.id, rule, el, detail })
         page.errors.length = 0
         // A query per page: a full load each time (a hash change alone keeps the last page's state and fires no load).
-        await page.goto(`${td.url}/?audit=${id}${hash}`, { wait: 900 })
+        await page.goto(`${td.url}/?audit=${id}${query}${hash}`, { wait: 900 })
         for (const st of steps) {
           if (st.key) await page.key(st.key, st.mods)
           else if (st.type) await page.type(st.type)
+          else if (st.until && !(await page.eval(async sel => { const seen = () => !!document.querySelector(sel)?.getClientRects().length; for (let i = 0; i < 80 && !seen(); i++) await new Promise(r => setTimeout(r, 100)); return seen() }, st.until))) at('state-missing', st.until, 'never showed')
           else if (st.click && !(await page.eval(sel => { const el = document.querySelector(sel); el?.focus?.(); el?.click(); return !!el }, st.click))) at('state-missing', st.click, 'nothing to click')
           await new Promise(r => setTimeout(r, 350))
         }
@@ -218,6 +268,8 @@ export async function runAudit({ only = null, shots = null } = {}) {
           await page.screenshot(f)
           files.push(f)
         }
+        // ?task= is kept as the open task (localStorage, shared by every view): the next page opens without one.
+        await page.eval(() => localStorage.removeItem('selected'))
       }
       await page.close()
     }

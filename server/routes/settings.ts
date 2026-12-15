@@ -2,7 +2,7 @@ import { baseIdOf } from '../providers.ts';
 import { addProjectFile, projectFileList, PROJECT_FILE_BYTES, removeProjectFile } from '../projectfiles.ts';
 import { sidebarOf } from '../../web/sidesort.ts';
 // The person's settings: name, the welcome tour, keep awake.
-import { DONE_WINDOWS, doneWindowOf } from '../../web/issues.ts';
+import { DONE_WINDOWS, TODO_STYLES, doneWindowOf, todoStyleOf } from '../../web/issues.ts';
 import { featuresOf } from '../../web/features.ts';
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
@@ -75,6 +75,8 @@ const PERSONAL_SWITCHES = ['smartOrder', 'bots', 'onlyMine', 'sameTask', 'quietF
 function personalView(person: string | null) {
   const s = getSettings();
   return { smartOrder: s.smartOrder, bots: s.bots, onlyMine: s.onlyMine, sameTask: s.sameTask, quietFyi: s.quietFyi, fullContext: s.fullContext, defaultFolder: s.defaultFolder,
+    // Settings › Behavior › To-dos: simple checklist or advanced (web/issues.ts `todoStyle`).
+    todoStyle: s.todoStyle,
     // Settings › AI providers and Your computer on the phone (savePlacement).
     routeMode: s.routeMode, fallback: s.fallback, useMac: s.useMac, macTasks: s.macTasks, captchaOnComputer: s.captchaOnComputer,
     // Settings › Memory (how agents remember) and the feature switches on the phone: the person's own switches
@@ -249,6 +251,11 @@ export function register(router: Router) {
           saveSettings({ features: featuresOf({ ...getSettings().features, ...(body.features as object) }) });
           return json(res, 200, personalView(ctx.person));
         }
+        if (key === 'todoStyle') {
+          if (!TODO_STYLES.includes(body.todoStyle)) return json(res, 400, { error: 'todoStyle must be simple or advanced' });
+          saveSettings({ todoStyle: todoStyleOf(body.todoStyle) });
+          return json(res, 200, personalView(ctx.person));
+        }
         if (!(PERSONAL_SWITCHES as readonly string[]).includes(key)) return json(res, 400, { error: `${key} is not a setting the phone changes.` });
         if (typeof body[key] !== 'boolean') return json(res, 400, { error: `${key} must be true or false` });
         saveSettings({ [key]: body[key] } as Partial<Settings>);
@@ -313,6 +320,11 @@ export function register(router: Router) {
         if (typeof body.doneWindow === 'string' && Object.keys(body).length === 1) {
           if (!DONE_WINDOWS.some((w) => w.id === body.doneWindow)) return json(res, 400, { error: 'doneWindow must be 1d, 7d, 14d or all' });
           return json(res, 200, saveSettings({ doneWindow: doneWindowOf(body.doneWindow) }));
+        }
+        // The To-dos page's style (simple checklist or advanced) is each person's own too; their agents may change it.
+        if (typeof body.todoStyle === 'string' && Object.keys(body).length === 1) {
+          if (!TODO_STYLES.includes(body.todoStyle)) return json(res, 400, { error: 'todoStyle must be simple or advanced' });
+          return json(res, 200, saveSettings({ todoStyle: todoStyleOf(body.todoStyle) }));
         }
         // Closing the apps box is each person's own too.
         if (typeof body.appsBoxClosed === 'boolean' && Object.keys(body).length === 1) return json(res, 200, saveSettings({ appsBoxClosed: body.appsBoxClosed }));

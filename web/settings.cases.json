@@ -7,12 +7,12 @@
     { "id": "notifications", "label": "Notifications", "group": "Preferences", "on": ["web", "ios", "android"] },
     { "id": "voice", "label": "Voice", "group": "Preferences", "on": ["web", "ios", "android"] },
     { "id": "app", "label": "App", "group": "Preferences", "on": ["web", "ios", "android"] },
-    { "id": "keybindings", "label": "Keybindings", "group": "Preferences", "on": ["web"], "why": "keys on a keyboard" },
+    { "id": "keybindings", "label": "Keybindings", "group": "Preferences", "on": ["web", "ios", "android"] },
     { "id": "accounts", "label": "AI providers", "group": "AI agents", "on": ["web", "ios", "android"] },
     { "id": "memory", "label": "Memory", "group": "AI agents", "on": ["web", "ios", "android"] },
     { "id": "usage", "label": "AI cost", "group": "AI agents", "on": ["web", "ios", "android"] },
     { "id": "connectors", "label": "Connectors", "group": "Connections", "on": ["web", "ios", "android"] },
-    { "id": "connector-github", "label": "GitHub", "group": "Connections", "on": ["web"], "why": "GitHub's sign-in, the GitHub App and its repositories are set up on a computer; the phone apps show GitHub as a row of Connectors" },
+    { "id": "connector-github", "label": "GitHub", "group": "Connections", "on": ["web", "ios", "android"] },
     { "id": "passwords", "label": "Passwords and keys", "group": "Connections", "on": ["web", "ios", "android"] },
     { "id": "secrets", "label": "Keys", "group": "Connections", "parent": "passwords", "on": ["web", "ios", "android"] },
     { "id": "browser", "label": "Agent browser", "group": "Connections", "on": ["web", "ios", "android"] },
@@ -37,6 +37,7 @@
         { "label": "Show Bots" },
         { "label": "Only my chats" }
       ] },
+      { "title": "To-dos", "rows": [{ "label": "To-do style" }] },
       { "title": "Needs you", "rows": [
         { "label": "Sort by urgency" },
         { "label": "Open the next chat after a decision", "on": ["web", "ios", "android"] },
@@ -71,7 +72,7 @@
         { "label": "Languages" },
         { "label": "Live text", "on": ["ios", "android"], "why": "the phone's own quick preview while you speak" }
       ] },
-      { "title": "Shortcuts", "on": ["web"], "why": "keys on a keyboard: the desktop app and the browser", "rows": [{ "label": "Hold to talk" }, { "label": "Hands-free" }, { "label": "Voice message in a task" }] },
+      { "title": "Shortcuts", "on": ["web"], "why": "keys on a keyboard: the desktop app and the browser", "rows": [{ "label": "Hold to talk" }, { "label": "Hands-free" }] },
       { "title": "Microphone", "on": ["web"], "why": "the phone picks the connected headset or its own microphone by itself", "rows": [] },
       { "title": "Your dictionary", "rows": [] },
       { "title": "Your snippets", "rows": [] },
@@ -109,8 +110,8 @@
       ] }
     ],
     "keybindings": [
-      { "title": "", "on": ["web"], "why": "keys on a keyboard", "rows": [
-        { "label": "Shortcut hints", "on": ["web"], "why": "keys on a keyboard" }
+      { "title": "", "on": ["web", "ios", "android"], "rows": [
+        { "label": "Shortcut hints", "on": ["web", "ios", "android"] }
       ] }
     ],
     "accounts": [
@@ -171,7 +172,7 @@
       { "title": "Website logins now", "on": ["web", "ios", "android"], "rows": [] },
       { "title": "Asks for an SMS code", "on": ["ios", "android"], "why": "approvals happen on the phone", "rows": [] },
       { "title": "SMS codes", "on": ["ios", "android"], "why": "approvals happen on the phone", "rows": [] },
-      { "title": "Fill in other apps", "on": ["android"], "why": "the phone's own autofill service", "rows": [] }
+      { "title": "Fill in other apps", "on": ["ios", "android"], "why": "the phone's own autofill service", "rows": [] }
     ],
     "secrets": [
       { "title": "", "rows": [
@@ -201,6 +202,10 @@
         { "label": "Discord" },
         { "label": "Email" }
       ] }
+    ],
+    "connector-github": [
+      { "title": "", "rows": [{ "label": "Signed in" }, { "label": "GitHub App" }, { "label": "Repositories" }] },
+      { "title": "Use your own GitHub App", "rows": [{ "label": "Your own GitHub App" }, { "label": "App slug" }, { "label": "Client ID" }, { "label": "Back to Taskdesk Agents" }] }
     ],
     "webhooks": [
       { "title": "New webhook URL", "rows": [] },

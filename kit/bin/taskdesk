@@ -90,7 +90,7 @@ Connectors
   gateway serve [--port n] | login <name> | status [--json] [--person p] | check <name> [--json]
                              on the server: the gateway (systemd runs serve; port: --port, TASKDESK_KIT_GATEWAY_PORT,
                              gateway.json, 7391), a browser login it owns, the logins
-  gateway login <name> --start [--redirect url] | --finish <callback url>
+  gateway login <name> --start [--redirect url] [--client-id url] | --finish <callback url>
                              the same login without a terminal (for an app): --start prints the authorize link as
                              JSON (redirect: https, or http on localhost), --finish takes the address the browser
                              ended on and saves the login
@@ -403,8 +403,9 @@ async function main() {
         // Without a terminal (Taskdesk): JSON in, JSON out, errors too. No token in either.
         try {
           if (flag('--start')) {
-            if (!name) throw new Error('taskdesk gateway login <name> --start [--redirect url]')
-            console.log(JSON.stringify(await startLogin(name, opt('--redirect') ? { redirect: opt('--redirect') } : {})))
+            if (!name) throw new Error('taskdesk gateway login <name> --start [--redirect url] [--client-id url]')
+            const clientId = opt('--client-id')
+            console.log(JSON.stringify(await startLogin(name, { ...(opt('--redirect') ? { redirect: opt('--redirect') } : {}), ...(clientId ? { clientId } : {}) })))
           } else console.log(JSON.stringify(await finishLogin(opt('--finish'), { name })))
           return process.exit(0)
         } catch (e) {

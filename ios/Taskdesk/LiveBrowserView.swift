@@ -624,8 +624,9 @@ struct LiveBrowserView: View {
                         .position(x: rect.midX, y: rect.midY)
                 } else {
                     VStack(spacing: 10) {
-                        ProgressView()
+                        if browser.error == nil { Skeleton(width: 160, height: 100, radius: 10) }
                         Text(browser.error ?? tr(browser.status)).font(.footnote).foregroundStyle(browser.error == nil ? Palette.inkMuted : Palette.danger)
+                            .shimmer(browser.error == nil)
                             .multilineTextAlignment(.center)
                     }
                     .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -847,8 +848,7 @@ struct LiveBrowserView: View {
             if let e = browser.error {
                 Text(e).foregroundStyle(Palette.danger).lineLimit(2)
             } else if uploading {
-                ProgressView().controlSize(.mini)
-                Text(tr("Sending the file to the page…")).foregroundStyle(Palette.inkMuted)
+                Text(tr("Sending the file to the page…")).foregroundStyle(Palette.inkMuted).shimmer()
             } else if let s = browser.state, !s.running {
                 Text(tr("The server browser is not running.")).foregroundStyle(Palette.inkMuted)
             } else {

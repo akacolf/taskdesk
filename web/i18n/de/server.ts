@@ -59,6 +59,7 @@ export const DE_SERVER: Record<string, string> = {
   'Made a visual: {title}': 'Grafik erstellt: {title}',
   'Opened {host} in the browser': '{host} im Browser geöffnet',
   'Opened {host} in the preview': '{host} in der Vorschau geöffnet',
+  'Opened {host} in the local browser': '{host} im lokalen Browser geöffnet',
   'Closed “{question}”: {reason}': '„{question}“ geschlossen: {reason}',
 
   // Activity rows: places, accounts and providers (server/runner.ts, server/tools.ts)
@@ -360,6 +361,12 @@ export const DE_SERVER: Record<string, string> = {
   'Change in 1Password?': 'Änderung in 1Password?',
   'Pay on {sites}?': 'Auf {sites} bezahlen?',
   'Login for {sites}?': 'Login für {sites}?',
+  'Use {sites}?': '{sites} nutzen?',
+  // The push of a waiting decision stack (server/push.ts) and the end of a connector request's body (server/tools.ts)
+  '1 decision waits: {title}': '1 Entscheidung wartet: {title}',
+  '{n} decisions wait: {title}': '{n} Entscheidungen warten: {title}',
+  '{text} · read only, {n} min': '{text} · nur lesen, {n} Min.',
+  '{text} · read and write, {n} min': '{text} · lesen und schreiben, {n} Min.',
   'SMS code for {site}?': 'SMS-Code für {site}?',
   // The same approval again on the iPhone (routes/sitelogins.ts, ask-phone)
   'Connector access?': 'Zugriff auf Connector?',

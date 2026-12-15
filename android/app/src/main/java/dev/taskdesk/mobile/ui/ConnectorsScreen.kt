@@ -19,7 +19,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -95,6 +94,8 @@ fun ConnectorsScreen(
     onOpenTask: (String) -> Unit = {},
     /** Connectors that ask you (asksYouSection in Protected.kt); null: the demo. */
     vault: dev.taskdesk.mobile.vault.VaultModel? = null,
+    /** The GitHub row's detail: Settings › GitHub (the GitHub App and the repositories); null: not offered. */
+    onGithub: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val p = LocalPalette.current
@@ -366,7 +367,7 @@ fun ConnectorsScreen(
         githubCode?.let { (_, s) -> item { GithubCodePanel(s) } }
         val pg = page
         when {
-            pg == null -> if (error == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            pg == null -> if (error == null) item { SkeletonRows(4) }
             !pg.available -> item { Foot(tr("Connectors are per person on a shared server. This Taskdesk uses the computer's own sign-ins.")) }
             else -> {
                 // Needs you (the spec's blocks: Needs you, Connected, Connect a service): what does not work now, each with
@@ -383,7 +384,7 @@ fun ConnectorsScreen(
                                         Text(b.reason, style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                                     }
                                     val fix = ConnectorRules.fix(b, pg)
-                                    if (busy == b.name || busy == b.id) Spinner()
+                                    if (busy == b.name || busy == b.id) BusyMark()
                                     else if (fix != null) TextButton(onClick = { run(fix) }, enabled = !offline) { Text(fix.label, fontWeight = FontWeight.SemiBold) }
                                 }
                             }
@@ -428,10 +429,12 @@ fun ConnectorsScreen(
                                 Text(when (github) { true -> tr("Signed in"); false -> tr("Not signed in"); null -> "" }, style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                             }
                             when {
-                                busy == "github" -> Spinner()
+                                busy == "github" -> BusyMark()
                                 github == false -> TextButton(onClick = { githubSignIn() }, enabled = !offline && busy == null && githubCode == null) { Text(tr("Sign in to GitHub"), fontWeight = FontWeight.SemiBold) }
                             }
                         }
+                        // The GitHub row's detail (the web's "GitHub App and repositories"): Settings › GitHub.
+                        if (onGithub != null) TextButton(onClick = onGithub) { Text(tr("GitHub App and repositories"), fontWeight = FontWeight.SemiBold) }
                     }
                 }
                 item { Foot(tr("Every connector that works now, by name; each row says how it gets in")) }
@@ -448,7 +451,7 @@ fun ConnectorsScreen(
                                     }
                                     when {
                                         e.connected != null -> Text(tr("Connected"), color = p.live, style = MaterialTheme.typography.bodySmall)
-                                        busy == "connect:" + e.id -> Spinner()
+                                        busy == "connect:" + e.id -> BusyMark()
                                         else -> TextButton(onClick = { connect(e) }, enabled = !offline && busy == null) { Text(tr("Connect"), fontWeight = FontWeight.SemiBold) }
                                     }
                                 }
@@ -470,7 +473,7 @@ fun ConnectorsScreen(
                                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { searchAll() }),
                             )
-                            if (busy == "search" || busy?.startsWith("add:http") == true) Spinner()
+                            if (busy == "search" || busy?.startsWith("add:http") == true) BusyMark()
                             else TextButton(onClick = { searchAll() }, enabled = !offline && busy == null && query.isNotBlank()) {
                                 Text(if (ConnectorRules.isUrl(query)) tr("Add this URL") else tr("Search"), fontWeight = FontWeight.SemiBold)
                             }
@@ -487,7 +490,7 @@ fun ConnectorsScreen(
                                     }
                                     when {
                                         have -> Text(tr("Added"), color = p.live, style = MaterialTheme.typography.bodySmall)
-                                        busy == "add:" + h.id -> Spinner()
+                                        busy == "add:" + h.id -> BusyMark()
                                         else -> TextButton(onClick = { add(h.id) }, enabled = !offline && busy == null) { Text(tr("Add"), fontWeight = FontWeight.SemiBold) }
                                     }
                                 }
@@ -584,7 +587,7 @@ private fun ConnectorRow(c: LoginConnector, page: LoginsPage, busy: Boolean, off
             Text(c.name, color = p.ink, fontWeight = FontWeight.Medium)
             Text(ConnectorRules.sub(c, page, ago), style = MaterialTheme.typography.bodySmall, color = if (bad) p.danger else p.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (busy) Spinner()
+        if (busy) BusyMark()
         else {
             actions.primary?.let { a ->
                 TextButton(onClick = { run(a) }, enabled = !offline) { Text(a.label, fontWeight = FontWeight.SemiBold, color = if (bad) p.ink else p.inkMuted) }
@@ -614,7 +617,7 @@ private fun CodeSignInPanel(name: String, s: dev.taskdesk.mobile.api.CodeSignIn?
         Head(name)
         Panel {
             val code = s?.code
-            if (code == null) Row(verticalAlignment = Alignment.CenterVertically) { Spinner(); Text(tr("Getting a code from Microsoft…"), color = p.inkMuted) }
+            if (code == null) ShimmerText(tr("Getting a code from Microsoft…"))
             else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(tr("Enter this code at Microsoft:"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -622,7 +625,7 @@ private fun CodeSignInPanel(name: String, s: dev.taskdesk.mobile.api.CodeSignIn?
                     TextButton(onClick = { clip.setText(AnnotatedString(code)); copied = true }) { Text(if (copied) tr("Copied") else tr("Copy")) }
                 }
                 TextButton(onClick = { dev.taskdesk.mobile.setup.openUrl(ctx, url) }) { Text(tr("Open Microsoft"), fontWeight = FontWeight.SemiBold) }
-                Row(verticalAlignment = Alignment.CenterVertically) { Spinner(); Text(tr("Waiting for Microsoft…"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
+                ShimmerText(tr("Waiting for Microsoft…"), style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -630,7 +633,7 @@ private fun CodeSignInPanel(name: String, s: dev.taskdesk.mobile.api.CodeSignIn?
 
 /** GitHub's sign-in: the one-time code (copy) and GitHub's device page, until it ends (the phones' first start too). */
 @Composable
-private fun GithubCodePanel(s: dev.taskdesk.mobile.api.GithubDevice?) {
+internal fun GithubCodePanel(s: dev.taskdesk.mobile.api.GithubDevice?) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
     val clip = LocalClipboardManager.current
@@ -639,7 +642,7 @@ private fun GithubCodePanel(s: dev.taskdesk.mobile.api.GithubDevice?) {
         Head("GitHub") // i18n-ignore: a name
         Panel {
             val code = s?.code
-            if (code == null) Row(verticalAlignment = Alignment.CenterVertically) { Spinner(); Text(tr("Starting…"), color = p.inkMuted) }
+            if (code == null) ShimmerText(tr("Starting…"))
             else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(tr("Type this code on GitHub:"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -647,7 +650,7 @@ private fun GithubCodePanel(s: dev.taskdesk.mobile.api.GithubDevice?) {
                     TextButton(onClick = { clip.setText(AnnotatedString(code)); copied = true }) { Text(if (copied) tr("Copied") else tr("Copy")) }
                 }
                 TextButton(onClick = { dev.taskdesk.mobile.setup.openUrl(ctx, s.url.ifEmpty { "https://github.com/login/device" }) }) { Text(tr("Open github.com/login/device"), fontWeight = FontWeight.SemiBold) }
-                Row(verticalAlignment = Alignment.CenterVertically) { Spinner(); Text(tr("Waiting for GitHub…"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
+                ShimmerText(tr("Waiting for GitHub…"), style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -665,7 +668,7 @@ private fun SecretRow(s: LoginSecret, page: LoginsPage, busy: Boolean, offline: 
             Text(if (gateway) tr("Taskdesk's own key to your connectors") else ConnectorRules.sub(s, ago),
                 style = MaterialTheme.typography.bodySmall, color = if (bad) p.danger else p.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (busy) Spinner()
+        if (busy) BusyMark()
         else if (!gateway) TextButton(onClick = onReplace, enabled = !offline) { Text(tr("Replace key"), fontWeight = FontWeight.SemiBold, color = p.inkMuted) }
     }
 }
@@ -677,7 +680,7 @@ private fun StatusDot(tone: DotTone) {
 }
 
 @Composable
-private fun Spinner() = CircularProgressIndicator(Modifier.padding(horizontal = 12.dp).size(18.dp), strokeWidth = 2.dp)
+private fun BusyMark() = ShimmerMark(Modifier.padding(horizontal = 12.dp), size = 18.dp)
 
 /**
  * A page in an in-app browser tab (a Custom Tab, through the browser's own protocol, no extra library): the sign-in

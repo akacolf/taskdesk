@@ -123,6 +123,19 @@ test('Excel preview shows AM and PM for 12-hour clocks', () => {
   assert.equal(formatNumber(0.75, 'h:mm'), '18:00');
 });
 
+test('Excel preview: a clock without hours starts at the minutes (built-in mm:ss and mm:ss.0)', () => {
+  const sec = (n: number) => n / 86400;
+  assert.equal(formatNumber(sec(65), 'mm:ss'), '01:05');
+  assert.equal(formatNumber(sec(65), 'm:ss'), '1:05');
+  assert.equal(formatNumber(sec(3599), 'mm:ss'), '59:59');
+  assert.equal(formatNumber(sec(65.25), 'mm:ss.0'), '01:05.3');
+  assert.equal(formatNumber(sec(65.96), 'mm:ss.0'), '01:06.0', 'tenths round up into the next second');
+  assert.equal(formatNumber(sec(83.456), 'mm:ss.00'), '01:23.46');
+  assert.equal(formatNumber(sec(9), 'ss'), '09');
+  assert.equal(formatNumber(sec(3725.5), 'hh:mm:ss.0'), '01:02:05.5');
+  assert.equal(formatNumber(sec(3725), 'h:mm:ss'), '01:02:05', 'a clock with hours is as before');
+});
+
 test('number formats: a comma after the last digit shows thousands or millions (a report "in thousands")', () => {
   // Each comma that ends the digits divides by 1,000; one between digits stays the thousands separator.
   assert.equal(formatNumber(1234567, '#,##0,'), '1,235');

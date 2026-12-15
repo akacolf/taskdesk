@@ -203,7 +203,7 @@ test('script suffixes count, watchers do not', () => {
 const sh = (cmd: string, env: Record<string, string> = {}) =>
   new Promise<{ code: number | null; out: string; err: string; ms: number }>((resolve) => {
     const t = Date.now();
-    const c = spawn('bash', ['-c', cmd], { env: { ...process.env, ...env } });
+    const c = spawn('bash', ['--norc', '-c', cmd], { env: { ...process.env, ...env } });
     let out = '';
     let err = '';
     c.stdout.on('data', (d) => (out += d));
@@ -246,7 +246,7 @@ test('slot script: two slots run two at once; a killed holder frees its slot', {
   const [ra, rb] = await Promise.all([a, b]);
   assert.ok(ra.ms < 2500 && rb.ms < 2500, `both ran at once (${ra.ms}, ${rb.ms} ms)`);
   // Its children hold the slot too (a command it started in the background); Bash's own kill ends the whole group.
-  const c = spawn('bash', ['-c', wrapHeavy('sleep 30', 1, 10, SCRIPT)], { detached: true });
+  const c = spawn('bash', ['--norc', '-c', wrapHeavy('sleep 30', 1, 10, SCRIPT)], { detached: true });
   await new Promise((r) => setTimeout(r, 300));
   process.kill(-c.pid!, 'SIGKILL');
   await new Promise((r) => setTimeout(r, 100));

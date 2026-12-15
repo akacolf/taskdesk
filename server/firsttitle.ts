@@ -6,8 +6,8 @@
 import { cutLine } from '../web/imagerefs.ts';
 
 const IMAGE_REF = /\[image[ \u00A0]#\d+\]/gi;
-const ATTACHED_MARKERS = ['\n\nAttached files (open them with the Read tool):', '\n\nElements picked in the preview'];
-const LEADING_MARKERS = ['Attached files (open them with the Read tool):', 'Elements picked in the preview'];
+const ATTACHED_MARKERS = ['\n\nAttached files (open them with the Read tool):', '\n\nElements picked in the local browser', '\n\nElements picked in the preview'];
+const LEADING_MARKERS = ['Attached files (open them with the Read tool):', 'Elements picked in the local browser', 'Elements picked in the preview'];
 
 /** Strips attached-file footers and inline `[image #n]` markers from a prompt before deriving a display title. */
 export function cleanPromptText(prompt: string): string {

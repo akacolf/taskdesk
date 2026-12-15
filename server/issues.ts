@@ -930,9 +930,12 @@ export function importIssues(person: string | null, list: ImportedIssue[]): { ad
   let added = 0;
   let skipped = 0;
   const groups = new Set<string>();
+  const f = load();
+  // Looked up, not searched: thousands at once must not hold up the service.
+  const here = new Set(f.issues.map((i) => i.ext?.linear));
+  const keys = new Set(f.issues.map((i) => i.key));
   for (const x of list) {
-    const f = load();
-    if (f.issues.some((i) => i.ext?.linear === x.ext.linear)) {
+    if (here.has(x.ext.linear)) {
       skipped++;
       continue;
     }
@@ -941,7 +944,7 @@ export function importIssues(person: string | null, list: ImportedIssue[]): { ad
     const num = Number(x.key.split('-').pop());
     // Its Linear key when the group has that key and the number is free; else the group's next one.
     let key = `${g.key}-${num}`;
-    if (!Number.isFinite(num) || f.issues.some((i) => i.key === key)) key = nextKey(f, g.id);
+    if (!Number.isFinite(num) || keys.has(key)) key = nextKey(f, g.id);
     else f.seq[g.key] = Math.max(f.seq[g.key] ?? 0, num);
     ensureLabels(f, x.labels);
     const now = Date.now();
@@ -955,9 +958,11 @@ export function importIssues(person: string | null, list: ImportedIssue[]): { ad
     }
     if (x.status === 'done') Object.assign(i, { done: true, doneAt: now });
     f.issues.push(i);
+    here.add(x.ext.linear);
+    keys.add(key);
     added++;
   }
-  save(load());
+  save(f);
   return { added, skipped, groups: [...groups] };
 }
 

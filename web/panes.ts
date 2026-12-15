@@ -10,7 +10,7 @@ export const PANES: Record<PaneId, { cssVar: string; key: string; min: number; m
   // The details panel: its left edge.
   panel: { cssVar: "--panel-w", key: "paneW:panel", min: 220, max: 560, edge: "left", label: "Details panel width" }, // i18n-ignore: translated where shown
   // Preview, side pane or docked browser: its left edge.
-  pane: { cssVar: "--pane-w", key: "paneW:pane", min: 320, max: 4000, edge: "left", label: "Preview width" }, // i18n-ignore: translated where shown
+  pane: { cssVar: "--pane-w", key: "paneW:pane", min: 320, max: 4000, edge: "left", label: "Local browser width" }, // i18n-ignore: translated where shown
 };
 
 /** The chat never gets narrower than this by a drag. */

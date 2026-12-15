@@ -73,7 +73,10 @@ export async function importLinear(person: string | null, teams?: string[]): Pro
   };
   const nodes: LinearNode[] = [];
   let after: string | null = null;
-  for (let page = 0; page < 30; page++) {
+  // To the last page, however many: a run that stopped early would stop at the same issue every time.
+  const read = new Set<string | null>();
+  for (;;) {
+    read.add(after);
     const res = await fetch('https://api.linear.app/graphql', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: k },
@@ -86,6 +89,8 @@ export async function importLinear(person: string | null, teams?: string[]): Pro
     nodes.push(...body.data.issues.nodes);
     if (!body.data.issues.pageInfo.hasNextPage) break;
     after = body.data.issues.pageInfo.endCursor;
+    // More to come, but from no new place: never ask for the same page forever.
+    if (read.has(after)) throw new Error('Linear stopped sending the list of issues partway. Nothing was imported; try again.');
   }
   return importIssues(person, nodes.map((n) => fromLinear(n, personOf)));
 }

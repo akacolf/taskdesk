@@ -12,7 +12,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,7 +78,7 @@ internal fun FolderConnectorsPage(api: Api, offline: Boolean, onBack: () -> Unit
         note?.let { n -> item { NoteRow(n) } }
         error?.let { e -> item { Text(e, color = p.danger, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp)) } }
         if (data == null) {
-            if (error == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            if (error == null) item { SkeletonRows(3) }
             return@Page
         }
         rules.forEachIndexed { i, r ->
@@ -118,7 +117,7 @@ internal fun FolderConnectorsPage(api: Api, offline: Boolean, onBack: () -> Unit
         item { Foot(tr("Give a folder only the connectors it needs; the longest matching folder wins")) }
         item {
             Button(onClick = { save() }, enabled = changed && !saving && !offline, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()) {
-                if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Save"))
+                Text(tr("Save"), Modifier.busy(saving))
             }
         }
     }

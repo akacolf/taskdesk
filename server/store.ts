@@ -37,9 +37,24 @@ export type Status = 'working' | 'input' | 'archived';
 // Why a task in "Needs input" waits: a question, finished work, a stop, an error or a plain reply.
 export type Pending = 'ask' | 'done' | 'reply' | 'stopped' | 'error' | 'limit' | null;
 
-/** `path`: the file or folder on the server a file preview shows (`ui` open_artifact `path`), so the phone apps can
- *  open the preview when the person taps that path as a link (#1413). */
-export type TaskPreview = { url: string; label: string; at: number; path?: string };
+/** `path`: the file or folder on the server a local browser page shows (`ui` open_local_browser `path`), so the phone apps can
+ *  open it in the local browser when the person taps that path as a link (#1413).
+ *  `rev`: the version of what the address shows (a file's mtime, else the time the agent opened it again). It grows when
+ *  the agent opens the same address again or its file changes (server/previewwatch.ts), so every client shows the newest
+ *  version: the address stays the same, so without it a page kept showing the version it loaded first. */
+export type LocalBrowserPage = { url: string; label: string; at: number; path?: string; rev?: number };
+
+export type HeldPrompt = { text: string; evIds: string[]; keep?: HeldPrompt[]; note?: boolean };
+export type HeldTurn = {
+  by?: UserBy;
+  who?: string;
+  redelivered?: boolean;
+  explain?: boolean;
+  parts?: HeldPrompt[];
+  after?: HeldPrompt[];
+  jobId?: string;
+  runModel?: string;
+};
 
 export type Task = {
   id: string;
@@ -47,13 +62,15 @@ export type Task = {
   prompt: string;
   /** One sentence on what the task is, for the details panel. */
   brief?: string;
-  /** Pages the agent opened in the preview next to the chat (`ui` open_artifact), newest first, at most 30 (`MAX_PREVIEWS`; the lists show 8 and
+  /** Pages the agent opened in the local browser next to the chat (`ui` open_local_browser), newest first, at most 30 (`MAX_LOCAL_BROWSER_PAGES`; the lists show 8 and
    *  "Show more"): the Artifacts tab at the top of the details panel opens them again (web/Artifacts.tsx). */
-  previews?: TaskPreview[];
+  localBrowserPages?: LocalBrowserPage[];
   cwd: string;
   model: string;
   /** Provider id (providers.ts); missing = Claude. */
   provider?: string;
+  /** Codex login folders this recovery task is repairing. The default folder is identified by "codex". */
+  codexReloginTargets?: string[];
   /** The provider the current session (sessionId) belongs to; another provider starts a new session. */
   sessionProvider?: string | null;
   /** An incognito task (incognito.ts): its agent runs in a box of its own and knows nothing of the person or this server. */
@@ -168,7 +185,7 @@ export type Task = {
   macWait?: number | null;
   /** Server first, then the person's computer (placement.ts): the turn a person's message started waits for room on
    *  the server or their computer; `text` etc. are that turn (for a restart). Null or absent: not waiting. */
-  placeWait?: { since: number; reason: string; text: string; mode: 'wait' | 'continue'; askId?: string | null; evIds?: string[] } | null;
+  placeWait?: (HeldTurn & { since: number; reason: string; text: string; mode: 'wait' | 'continue'; askId?: string | null; evIds?: string[] }) | null;
   /** A command of its agent waits for one of the server's heavy-job slots (heavy.ts); null or absent: none waits. */
   heavyWait?: { since: number; label: string; inUse: number; slots: number } | null;
   /** Hidden until this time (Remind), then back in Needs input. */
@@ -345,7 +362,7 @@ export type ChatEvent = { id: string; at: number; hidden?: 'rewound' | 'cancelle
   | { kind: 'compact'; summary?: string; before: number; after?: number; trigger: 'manual' | 'auto' }
   /** Something done to the task without a chat message (activity.ts): a quiet one-line row. `ref`: the other task it
    *  names (a split, a merge, the task whose agent did it); `who`: who did it, when it was not the task's own agent. */
-  | { kind: 'activity'; act: Act; text: string; ref?: { id: string; title: string }; who?: string; url?: string; label?: string; where?: 'preview' | 'browser'; title?: string; html?: string; folded?: boolean; /** widget: the shape a whole page shows in (web/widget.ts) */ aspect?: '16:9' | '4:3' | '2:1' | '1:1' }
+  | { kind: 'activity'; act: Act; text: string; ref?: { id: string; title: string }; who?: string; url?: string; label?: string; where?: 'local-browser' | 'preview' | 'browser'; title?: string; html?: string; folded?: boolean; /** widget: the shape a whole page shows in (web/widget.ts) */ aspect?: '16:9' | '4:3' | '2:1' | '1:1' }
   | { kind: 'error'; text: string }
   /** The printed result of a slash command Taskdesk answers itself (/context, /status, /usage, /todos, /agents; server/slashout.ts). */
   | { kind: 'slash'; name: string; text: string }
@@ -412,7 +429,15 @@ function load(): Task[] {
   const out = fromDisk(list as (Task & { commandsRef?: string })[], commands);
   // freshCards was a single FreshRun before #1812; a tasks.json from before that still has one as an object. Read
   // as a one-item list so its card still resolves instead of silently never matching again.
-  for (const t of out) if (t.freshCards && !Array.isArray(t.freshCards)) t.freshCards = [t.freshCards as unknown as FreshRun];
+  for (const t of out) {
+    if (t.freshCards && !Array.isArray(t.freshCards)) t.freshCards = [t.freshCards as unknown as FreshRun];
+    // Migrate legacy `previews` field to `localBrowserPages` on load.
+    const legacy = (t as Task & { previews?: LocalBrowserPage[] }).previews;
+    if (legacy && !t.localBrowserPages) {
+      t.localBrowserPages = legacy;
+      delete (t as Task & { previews?: LocalBrowserPage[] }).previews;
+    }
+  }
   return out;
 }
 
@@ -1284,12 +1309,23 @@ export function normalizeEvent(ev: ChatEvent, owner?: string): ChatEvent {
 /** A message a person typed (of getEvents, where an old 'tim' already reads as 'person'). */
 export const isPersonMessage = (ev: ChatEvent) => ev.kind === 'user' && ev.by === 'person';
 
-/** How many pages a task keeps. The lists show the newest 8 and "Show more" (web/PreviewList.tsx, the phone apps). */
-export const MAX_PREVIEWS = 30;
+/** How many pages a task keeps. The lists show the newest 8 and "Show more" (web/LocalBrowserList.tsx, the phone apps). */
+export const MAX_LOCAL_BROWSER_PAGES = 30;
 
-/** A page the agent showed in the preview: newest first, one entry per address, at most `MAX_PREVIEWS`. */
-export function addPreview(list: TaskPreview[] | undefined, url: string, label: string, at = Date.now(), file?: string): TaskPreview[] {
+/** A page the agent showed in the local browser: newest first, one entry per address, at most `MAX_LOCAL_BROWSER_PAGES`. */
+export function addLocalBrowserPage(list: LocalBrowserPage[] | undefined, url: string, label: string, at = Date.now(), file?: string, rev?: number): LocalBrowserPage[] {
   const old = (list ?? []).find((p) => p.url === url);
   const where = file ?? old?.path;
-  return [{ url, label: label || old?.label || '', at, ...(where ? { path: where } : {}) }, ...(list ?? []).filter((p) => p.url !== url)].slice(0, MAX_PREVIEWS);
+  // Never lower: the clients reload a page whose rev grew, and the same address opened again is always news.
+  const r = Math.max(rev ?? at, (old?.rev ?? 0) + (old ? 1 : 0));
+  return [{ url, label: label || old?.label || '', at, ...(where ? { path: where } : {}), rev: r }, ...(list ?? []).filter((p) => p.url !== url)].slice(0, MAX_LOCAL_BROWSER_PAGES);
+}
+
+/** A shown file changed (server/previewwatch.ts): its entry gets the new `rev` and comes first again (newest), so the
+ *  open local browser reloads and the phone apps offer it again. Unchanged (the same list) when the address is not there or
+ *  the rev is not newer. */
+export function bumpLocalBrowserPage(list: LocalBrowserPage[] | undefined, url: string, rev: number, at = Date.now()): LocalBrowserPage[] | undefined {
+  const old = list?.find((p) => p.url === url);
+  if (!list || !old || (old.rev ?? 0) >= rev) return list;
+  return [{ ...old, at, rev }, ...list.filter((p) => p !== old)];
 }

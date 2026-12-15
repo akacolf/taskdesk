@@ -33,27 +33,30 @@ import { getPerson, isMultiplayer } from './people.ts';
 import { DATA_DIR, getEvents, getTask } from './store.ts';
 import { WIDGET_CSP, widgetDoc, type WidgetTheme } from '../web/widget.ts';
 
-export const PREVIEW_PREFIX = '/preview/';
-const FILE = () => path.join(DATA_DIR, 'previews.json');
+export const LOCAL_BROWSER_PREFIX = '/local-browser/';
+export const LEGACY_PREVIEW_PREFIX = '/preview/';
+export const isLocalBrowserPath = (p: string) => p.startsWith(LOCAL_BROWSER_PREFIX) || p.startsWith(LEGACY_PREVIEW_PREFIX);
+const FILE = () => path.join(DATA_DIR, 'local-browser.json');
+const LEGACY_FILE = () => path.join(DATA_DIR, 'previews.json');
 
-/** The file or folder an open_artifact call names: `path`, a `file://` url, or a bare absolute path given as the url
- *  ("/home/me/x.html"; agents often pass that). An address of Taskdesk's own (`/preview/…`), `//host` or a web url is no file. */
+/** The file or folder an open_local_browser call names: `path`, a `file://` url, or a bare absolute path given as the url
+ *  ("/home/me/x.html"; agents often pass that). An address of Taskdesk's own (`/local-browser/…` or legacy `/preview/…`), `//host` or a web url is no file. */
 export function fileTarget(url?: string, p?: string): string | undefined {
   if (p) return p;
   if (!url) return undefined;
   if (url.startsWith('file://')) return url;
-  if (url.startsWith('/') && !url.startsWith('//') && !url.startsWith(PREVIEW_PREFIX)) return url;
+  if (url.startsWith('/') && !url.startsWith('//') && !isLocalBrowserPath(url)) return url;
   return undefined;
 }
 
 /** `widget`: the root is not a folder but the task's `widget` pages (chat events); its files are `<event id>.widget.html`.
  *  `opened`: the paths under the root the agent opened (`''` the root itself), all a teammate may see of it. */
-export type PreviewRoot = { token: string; task: string; owner?: string; root: string; at: number; widget?: true; opened?: string[] };
+export type LocalBrowserRoot = { token: string; task: string; owner?: string; root: string; at: number; widget?: true; opened?: string[] };
 
 /** What the asker may see of a root: everything (the task's owner, or single-user), only the opened files (a teammate
  *  who may read the task; the folder's other files are the owner's, like Files), or nothing. */
-export type PreviewAccess = boolean | 'opened';
-export function previewAccess(ctx: Ctx, root: PreviewRoot): PreviewAccess {
+export type LocalBrowserAccess = boolean | 'opened';
+export function localBrowserAccess(ctx: Ctx, root: LocalBrowserRoot): LocalBrowserAccess {
   const t = getTask(root.task);
   if (!t || !can(ctx, t, 'read')) return false;
   return can(ctx, t, 'terminal') ? true : 'opened';
@@ -92,18 +95,22 @@ export function tooWide(dir: string, homes: string[]): boolean {
   return d === path.parse(d).root || homes.some((h) => path.resolve(h) === d) || d === path.resolve(DATA_DIR) || d.startsWith(path.resolve(DATA_DIR) + path.sep);
 }
 
-let cache: PreviewRoot[] | null = null;
-function load(): PreviewRoot[] {
+let cache: LocalBrowserRoot[] | null = null;
+function load(): LocalBrowserRoot[] {
   if (cache) return cache;
-  try {
-    const raw = JSON.parse(fs.readFileSync(FILE(), 'utf8')) as unknown;
-    cache = Array.isArray(raw) ? (raw as PreviewRoot[]).filter((r) => r && typeof r.token === 'string' && typeof r.root === 'string') : [];
-  } catch {
-    cache = [];
+  for (const p of [FILE(), LEGACY_FILE()]) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(p, 'utf8')) as unknown;
+      cache = Array.isArray(raw) ? (raw as LocalBrowserRoot[]).filter((r) => r && typeof r.token === 'string' && typeof r.root === 'string') : [];
+      return cache;
+    } catch {
+      // try next
+    }
   }
+  cache = [];
   return cache;
 }
-function save(list: PreviewRoot[]) {
+function save(list: LocalBrowserRoot[]) {
   cache = list;
   fs.mkdirSync(path.dirname(FILE()), { recursive: true });
   const tmp = `${FILE()}.${process.pid}.tmp`;
@@ -111,7 +118,7 @@ function save(list: PreviewRoot[]) {
   fs.renameSync(tmp, FILE());
 }
 /** Tests: forget the cached list (another data folder). */
-export function resetPreviews() {
+export function resetLocalBrowser() {
   cache = null;
 }
 
@@ -119,11 +126,11 @@ const MAX_ROOTS = 500;
 const MAX_OPENED = 100;
 
 /**
- * The preview address of a file or folder for a task: `/preview/<token>/<path>`. A file's folder becomes the root,
+ * The local browser address of a file or folder for a task: `/local-browser/<token>/<path>`. A file's folder becomes the root,
  * so its pictures, styles and scripts load too; a folder opens its index.html (or a list of its files).
  * Throws with a sentence for the agent when the path cannot be shown.
  */
-export function previewUrlFor(task: { id: string; owner?: string; cwd: string; home?: string }, file: string, homes: string[] = []): string {
+export function localBrowserUrlFor(task: { id: string; owner?: string; cwd: string; home?: string }, file: string, homes: string[] = []): string {
   // `~/…` is the task owner's home, as in a shell (not a folder named `~` in the task's folder).
   const local = file.replace(/^file:\/\//, '');
   const abs = path.resolve(task.cwd || '/', task.home ? local.replace(/^~(?=\/|$)/, task.home) : local);
@@ -145,7 +152,7 @@ export function previewUrlFor(task: { id: string; owner?: string; cwd: string; h
     entry = path.basename(real);
   }
   const rel = entry;
-  if (rel && secretName(rel)) throw new Error(`${path.basename(real)} looks like a hidden or secret file; it is not shown in the preview.`);
+  if (rel && secretName(rel)) throw new Error(`${path.basename(real)} looks like a hidden or secret file; it is not shown in the local browser.`);
   const list = load();
   let hit = list.find((r) => r.task === task.id && r.root === root);
   if (!hit) {
@@ -156,12 +163,12 @@ export function previewUrlFor(task: { id: string; owner?: string; cwd: string; h
   const opened = root === real && !st.isDirectory() ? '' : rel;
   hit.opened = [opened, ...(hit.opened ?? []).filter((o) => o !== opened)].slice(0, MAX_OPENED);
   save(list.sort((a, b) => b.at - a.at).slice(0, MAX_ROOTS));
-  return `${PREVIEW_PREFIX}${hit.token}/${tail}`;
+  return `${LOCAL_BROWSER_PREFIX}${hit.token}/${tail}`;
 }
 
-/** The preview address of one `widget` page of a task (a chat event of act `widget`): `/preview/<token>/<id>.widget.html`,
- *  one token per task, so the page shows in the side panel and the Preview list like a file the agent opened. */
-export function widgetPreviewUrl(task: { id: string; owner?: string }, eventId: string): string {
+/** The local browser address of one `widget` page of a task (a chat event of act `widget`): `/local-browser/<token>/<id>.widget.html`,
+ *  one token per task, so the page shows in the side panel and the local browser's page list like a file the agent opened. */
+export function widgetLocalBrowserUrl(task: { id: string; owner?: string }, eventId: string): string {
   const list = load();
   const root = `widget:${task.id}`;
   let hit = list.find((r) => r.task === task.id && r.widget && r.root === root);
@@ -170,15 +177,15 @@ export function widgetPreviewUrl(task: { id: string; owner?: string }, eventId: 
     list.push(hit);
   } else hit.at = Date.now();
   save(list.sort((a, b) => b.at - a.at).slice(0, MAX_ROOTS));
-  return `${PREVIEW_PREFIX}${hit.token}/${encodeURIComponent(eventId)}.widget.html`;
+  return `${LOCAL_BROWSER_PREFIX}${hit.token}/${encodeURIComponent(eventId)}.widget.html`;
 }
 
 /** A widget page has no app around it to read colors from: the light theme's values (web/Widget.tsx `theme`). */
 const WIDGET_THEME: WidgetTheme = { ink: '#1c1917', muted: '#5c554f', line: '#e7e4de', surface: '#fff', soft: '#f4f3ef', accent: '#4a5f7a', add: '#15803d', del: '#b42318', font: '-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif', dark: false };
 
 /** The page of a widget root's `<event id>.html`: the widget's own document (its CSP blocks every request) with the
- *  preview's shim (title, picker). Null when the event is not a widget of that task (or is rewound). */
-export function widgetPage(root: PreviewRoot, rel: string): string | null {
+ *  local browser's shim (title, picker). Null when the event is not a widget of that task (or is rewound). */
+export function widgetPage(root: LocalBrowserRoot, rel: string): string | null {
   const m = /^([\w-]{1,64})\.widget\.html$/.exec(rel);
   if (!root.widget || !m) return null;
   const ev = getEvents(root.task).find((e) => e.id === m[1]) as { kind: string; act?: string; html?: string } | undefined;
@@ -187,7 +194,7 @@ export function widgetPage(root: PreviewRoot, rel: string): string | null {
 }
 
 /** Drops the tokens of tasks that are gone (deleted). */
-export function forgetPreviews(taskId: string) {
+export function forgetLocalBrowser(taskId: string) {
   const list = load();
   const rest = list.filter((r) => r.task !== taskId);
   if (rest.length !== list.length) save(rest);
@@ -195,16 +202,16 @@ export function forgetPreviews(taskId: string) {
 
 export type Resolved =
   /** `fd`: the file opened once, checked as opened; read only through it (the caller closes it). */
-  | { kind: 'file'; file: string; fd: number; size: number; root: PreviewRoot; rel: string }
-  | { kind: 'dir'; dir: string; root: PreviewRoot; rel: string }
+  | { kind: 'file'; file: string; fd: number; size: number; root: LocalBrowserRoot; rel: string }
+  | { kind: 'dir'; dir: string; root: LocalBrowserRoot; rel: string }
   | { kind: 'missing' };
 
-/** The file a /preview/ address names, after every check, or missing (one answer for all refusals: 404). */
-export function resolvePreview(pathname: string): Resolved {
-  const m = /^\/preview\/([\w-]{16,40})(?:\/(.*))?$/.exec(pathname);
+/** The file a /local-browser/ (or legacy /preview/) address names, after every check, or missing (one answer for all refusals: 404). */
+export function resolveLocalBrowser(pathname: string): Resolved {
+  const m = /^\/(?:local-browser|preview)\/([\w-]{16,40})(?:\/(.*))?$/.exec(pathname);
   if (!m) return { kind: 'missing' };
   const root = load().find((r) => r.token === m[1]);
-  // A widget root has no folder behind it (servePreview answers its pages itself).
+  // A widget root has no folder behind it (serveLocalBrowser answers its pages itself).
   if (!root || root.widget) return { kind: 'missing' };
   let rel: string;
   try {
@@ -375,19 +382,19 @@ function headers(type: string, active: boolean): Record<string, string> {
 const MAX_RENDER = 2 * 1024 * 1024;
 
 function documentPageTooBig(name: string, shim: string): string {
-  return page(name, `<p>${esc(name)} is too big to preview here. <a href="?raw=1" download="${esc(name)}">Download</a></p>`, shim);
+  return page(name, `<p>${esc(name)} is too big to show here. <a href="?raw=1" download="${esc(name)}">Download</a></p>`, shim);
 }
 
-/** Answers a /preview/ request. The caller has checked the Host; `allow` says whether the asker may see the
+/** Answers a /local-browser/ (or legacy /preview/) request. The caller has checked the Host; `allow` says whether the asker may see the
  *  task's files (the web: whoever may read the task; the phone listener checks its own way). */
-export function servePreview(req: http.IncomingMessage, res: http.ServerResponse, url: URL, allow: (root: PreviewRoot) => PreviewAccess = () => true) {
+export function serveLocalBrowser(req: http.IncomingMessage, res: http.ServerResponse, url: URL, allow: (root: LocalBrowserRoot) => LocalBrowserAccess = () => true) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { allow: 'GET, HEAD' }).end();
     return;
   }
   const notFound = () => res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff' }).end('Not found');
-  // The document viewers' own files (pdf.js, docx-preview), under the preview's token so every client loads them its own way.
-  const lib = /^\/preview\/([\w-]{16,40})\/_taskdesk\/(.+)$/.exec(url.pathname);
+  // The document viewers' own files (pdf.js, docx-preview), under the local browser's token so every client loads them its own way.
+  const lib = /^\/(?:local-browser|preview)\/([\w-]{16,40})\/_taskdesk\/(.+)$/.exec(url.pathname);
   if (lib) {
     const root = load().find((x) => x.token === lib[1]);
     const file = root && allow(root) ? libFile(lib[2]!) : null;
@@ -399,7 +406,7 @@ export function servePreview(req: http.IncomingMessage, res: http.ServerResponse
     return;
   }
   // A widget page (no file behind it): only scripts in the sandbox, and the widget's CSP, so it sends nothing out.
-  const w = /^\/preview\/([\w-]{16,40})\/(.*)$/.exec(url.pathname);
+  const w = /^\/(?:local-browser|preview)\/([\w-]{16,40})\/(.*)$/.exec(url.pathname);
   const wroot = w ? load().find((x) => x.token === w[1] && x.widget) : undefined;
   if (wroot) {
     let rel = '';
@@ -415,7 +422,7 @@ export function servePreview(req: http.IncomingMessage, res: http.ServerResponse
     res.end(req.method === 'HEAD' ? undefined : buf);
     return;
   }
-  let r = resolvePreview(url.pathname);
+  let r = resolveLocalBrowser(url.pathname);
   const access = r.kind === 'missing' ? false : allow(r.root);
   // A teammate: only what the agent opened (a folder's index page, never its list), nothing next to it.
   if (r.kind !== 'missing' && (!access || (access === 'opened' && !(r.root.opened ?? []).includes(r.rel.replace(/\/$/, ''))))) {
@@ -437,7 +444,7 @@ export function servePreview(req: http.IncomingMessage, res: http.ServerResponse
     }
     // Its index page goes through every check of a file of its own.
     for (const n of ['index.html', 'index.htm']) {
-      const index = resolvePreview(url.pathname + n);
+      const index = resolveLocalBrowser(url.pathname + n);
       if (index.kind === 'file') return sendFile(req, res, index, shim);
     }
     if (access === 'opened') return void notFound();
@@ -462,7 +469,7 @@ export function servePreview(req: http.IncomingMessage, res: http.ServerResponse
     const token = r.root.token;
     if (doc === 'pdf' || doc === 'docx') {
       fs.closeSync(r.fd);
-      const lib = `${PREVIEW_PREFIX}${token}/${LIB_SEGMENT}`;
+      const lib = `${LOCAL_BROWSER_PREFIX}${token}/${LIB_SEGMENT}`;
       return send('text/html', doc === 'pdf' ? pdfPage(name, lib, shim, r.size) : docxPage(name, lib, shim, r.size));
     }
     if (r.size > MAX_DOC) {

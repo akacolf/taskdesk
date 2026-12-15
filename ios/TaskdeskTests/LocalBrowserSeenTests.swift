@@ -44,7 +44,7 @@ final class PreviewSeenTests: XCTestCase {
             XCTAssertEqual(PreviewTap.of(u, previews: all), .other, u)
         }
         XCTAssertEqual(PreviewTap.serverPath("file://localhost/tmp/a%20b.html"), "/tmp/a b.html")
-        XCTAssertEqual(PreviewTap.note, "This file is on the server; ask the agent to open it in the preview.")
+        XCTAssertEqual(PreviewTap.note, "This file is on the server; ask the agent to open it in the local browser.")
     }
 
     func testTaskListReadsThePath() throws {

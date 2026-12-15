@@ -17,8 +17,8 @@ object NetLinks {
     sealed interface Link {
         /** A share link (`taskdesk://netshare/<id>`, the older `taskdesk://share/<id>`, `/s/<id>/…`, `http://<id>.share.<host>/…`). */
         data class Share(val id: String, val path: String) : Link
-        /** A task's files on the server (`/preview/<token>/…`). */
-        data class Preview(val path: String) : Link
+        /** A task's files on the server (`/local-browser/<token>/…` or legacy `/preview/<token>/…`). */
+        data class LocalBrowser(val path: String) : Link
         /** Taskdesk network only: a page of the server on another port; the app shares the port first (`POST /api/mesh/shares`). */
         data class Port(val port: Int, val path: String) : Link
         /** Taskdesk network only: any other page of the server; only the desktop app or a browser on the server's network opens it. */
@@ -78,7 +78,7 @@ object NetLinks {
             val search = m?.groupValues?.get(2).orEmpty()
             val hash = m?.groupValues?.get(3).orEmpty()
             sharePathOf(path, search, hash)?.let { return it }
-            if (path.startsWith("/preview/")) return Link.Preview(pageOf(path, search, hash))
+            if (path.startsWith("/local-browser/") || path.startsWith("/preview/")) return Link.LocalBrowser(pageOf(path, search, hash))
             return Link.Web
         }
         val u = runCatching { URI(s) }.getOrNull() ?: return Link.Web
@@ -94,7 +94,7 @@ object NetLinks {
         val isServer = host in known || (ctx.mesh && host.endsWith(".ts.net"))
         if (!isServer) return Link.Web
         sharePathOf(path, search, hash)?.let { return it }
-        if (path.startsWith("/preview/")) return Link.Preview(pageOf(path, search, hash))
+        if (path.startsWith("/local-browser/") || path.startsWith("/preview/")) return Link.LocalBrowser(pageOf(path, search, hash))
         if (!ctx.mesh) return Link.Web
         val port = if (u.port > 0) u.port else 0
         if (port != 0 && port != 443 && port != 80) return Link.Port(port, pageOf(path, search, hash))

@@ -483,5 +483,13 @@
  "Open a prefilled GitHub issue in my browser": "Vorausgefülltes GitHub-Issue in meinem Browser öffnen",
  "A bug or an idea: report it via GitHub, where an agent writes the issue (no code change), or via Email to support@taskdesk.dev. You see what leaves before it does.": "Ein Fehler oder eine Idee: melde es über GitHub, wo ein Agent das Issue schreibt (ohne Codeänderung), oder per E-Mail an support@taskdesk.dev. Du siehst, was rausgeht, bevor es rausgeht.",
  "Via GitHub, an agent writes a public issue in {repo} with steps to reproduce the problem and changes no code. You see the text before it posts.": "Über GitHub schreibt ein Agent ein öffentliches Issue in {repo} mit Schritten, um das Problem nachzustellen, und ändert keinen Code. Du siehst den Text, bevor er gepostet wird.",
- "Via GitHub, an agent writes a public issue in the Taskdesk repository with steps to reproduce the problem and changes no code. You see the text before it posts.": "Über GitHub schreibt ein Agent ein öffentliches Issue im Taskdesk-Repository mit Schritten, um das Problem nachzustellen, und ändert keinen Code. Du siehst den Text, bevor er gepostet wird."
+ "Via GitHub, an agent writes a public issue in the Taskdesk repository with steps to reproduce the problem and changes no code. You see the text before it posts.": "Über GitHub schreibt ein Agent ein öffentliches Issue im Taskdesk-Repository mit Schritten, um das Problem nachzustellen, und ändert keinen Code. Du siehst den Text, bevor er gepostet wird.",
+ "Tokens per person and day": "Tokens pro Person und Tag",
+ "{day} · {person}: {tokens} tokens · {cost} at API prices": "{day} · {person}: {tokens} Tokens · {cost} zu API-Preisen",
+ "{day} · {person}: nothing": "{day} · {person}: nichts",
+ "{tokens} tokens on {n} of {days} days · {cost} at API prices, {share} of the work": "{tokens} Tokens an {n} von {days} Tagen · {cost} zu API-Preisen, {share} der Arbeit",
+ "Who worked when: the darker a day, the more tokens. On the right each person's tokens and their work at API prices.": "Wer wann gearbeitet hat: je dunkler ein Tag, desto mehr Tokens. Rechts die Tokens jeder Person und ihre Arbeit zu API-Preisen.",
+  "{day} · {person}: {tokens} tokens · {cost}": "{day} · {person}: {tokens} Tokens · {cost}",
+  "{tokens} tokens on {n} of {days} days · {cost}, {share} of the cost": "{tokens} Tokens an {n} von {days} Tagen · {cost}, {share} der Kosten",
+  "Who worked when: the darker a day, the more tokens. On the right each person's tokens and their cost.": "Wer wann gearbeitet hat: je dunkler ein Tag, desto mehr Tokens. Rechts die Tokens jeder Person und ihre Kosten."
 }

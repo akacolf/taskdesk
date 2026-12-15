@@ -137,12 +137,17 @@ enum ApproveActions {
             if !afterChange.isEmpty { _ = await syncLists(api: api, page: page, only: afterChange, ctx: ctx) }
             let result = body["result"] as? [String: Any]
             body.removeAll()
-            let state = ((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["grant"] as? [String: Any])?["state"] as? String
-            if g.kind == "change" {
-                if let r = result { return r["ok"] as? Bool == true ? (true, tr("Done in 1Password.")) : (false, tr("1Password refused the change: {error}", ["error": r["error"] as? String ?? tr("unknown")])) }
-                return state == "approving" || state == "ended" ? (true, tr("Approved. Your computer makes the change.")) : (false, tr("The change could not be handed to the computer."))
+            guard let reply = try? JSONDecoder().decode(LoginApprovalResult.self, from: data) else {
+                return (false, tr("Approval not confirmed."))
             }
-            return state == "active" ? (true, g.kind == "card" ? tr("Approved for one payment.") : tr("Approved for {n} hours.", ["n": g.minutes / 60])) : (false, g.kind == "card" ? tr("Approved, but the card could not be read.") : tr("Approved, but no login could be fetched."))
+            if g.kind == "change" {
+                if let r = result, r["ok"] as? Bool != true {
+                    return (false, tr("1Password refused the change: {error}", ["error": r["error"] as? String ?? tr("unknown")]))
+                }
+                if reply.used { return (true, tr("Done in 1Password.")) }
+                return reply.grant.state == "approving" ? (true, tr("Approved. Your computer makes the change.")) : (false, tr("The change could not be handed to the computer."))
+            }
+            return reply.note(kind: g.kind, minutes: g.minutes)
         } catch { return await failed(api: api, path: "/api/vault/logins/\(g.id)", error) }
     }
 

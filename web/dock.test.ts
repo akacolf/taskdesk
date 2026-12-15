@@ -85,6 +85,9 @@ test('a new card lets go of the empty reply box, also after a send kept it open 
   // Text the person typed while the agent worked stays where it is.
   assert.equal(letGoOfBox(open(sent), open(next), 'half a sentence'), false);
   assert.equal(letGoOfBox(open(sent), open(next), '  \n'), true, 'blank text is no text');
+  // A voice message being recorded (or still written down) holds the box like typed text: the card never takes it.
+  assert.equal(letGoOfBox(open(sent), open(next), '', true), false, 'a card must never close the box of a recording');
+  assert.equal(letGoOfBox(open([first]), open(next), '', true), false, 'nor a card that replaces the open one');
   // The same card staying open (an Explain, a question the agent only answers) or a card going away: nothing to do.
   assert.equal(letGoOfBox(open(next), open(next), ''), false);
   assert.equal(letGoOfBox(open(next), open(sent), ''), false);

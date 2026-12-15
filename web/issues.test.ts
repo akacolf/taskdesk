@@ -1,8 +1,8 @@
-// The To-dos page's filter (web/issues.ts): Mine · All · Agents, the columns each shows, the quick add under Mine and
-// the sidebar's count.
+// The To-dos page's filter (web/issues.ts): Mine · Everyone (only with several people), never what agents do, the
+// columns each shows, the quick add, the simple checklist's sections and the sidebar's count.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanWho, lanesFor, myOpenCount, nextWho, quickAddHow, shownFor, WHO } from './issues.ts';
+import { cleanWho, dueSections, forPeople, lanesFor, myOpenCount, nextWho, othersShown, quickAddHow, shownFor, visibleGroupIds, todoStyleOf, whoShown, WHO } from './issues.ts';
 
 const items = [
   { status: 'todo', assignee: 'me' },
@@ -13,31 +13,62 @@ const items = [
   { status: 'todo', assignee: 'bob' },
 ];
 
-test('Mine is the default; a saved filter reads back; the old "only mine" switch maps over', () => {
+test('Mine is the default; a saved filter reads back; the old Agents filter and "only mine" switch map over', () => {
   assert.equal(cleanWho(null), 'mine');
   assert.equal(cleanWho('junk'), 'mine');
   assert.equal(cleanWho('all'), 'all');
-  assert.equal(cleanWho('agents'), 'agents');
+  assert.equal(cleanWho('agents'), 'mine', 'there is no Agents filter any more');
   assert.equal(cleanWho(null, '1'), 'mine');
   assert.equal(cleanWho(null, '0'), 'all', 'the old switch off was everything');
-  assert.deepEqual(WHO.map((w) => w.id), ['mine', 'all', 'agents']);
-  assert.deepEqual([nextWho('mine'), nextWho('all'), nextWho('agents')], ['all', 'agents', 'mine']);
+  assert.deepEqual(WHO.map((w) => [w.id, w.name]), [['mine', 'Mine'], ['all', 'Everyone']]);
+  assert.deepEqual([nextWho('mine'), nextWho('all')], ['all', 'mine']);
+  assert.equal(whoShown([{ id: 'me' }]), false, 'alone: no Mine · Everyone');
+  assert.equal(whoShown([{ id: 'me' }, { id: 'bob' }]), true);
 });
 
-test('what each filter shows', () => {
-  const ids = (who: Parameters<typeof shownFor>[1]) => items.filter((i) => shownFor(i, who, 'me')).map((i) => `${i.status}:${i.assignee}`);
+test('Mine offers only groups with visible rows, including ungrouped and recent done items', () => {
+  const rows = items.map((i, index) => ({
+    ...i, group: ['work', 'agent', undefined, 'recent', 'old', 'team'][index], updatedAt: index === 4 ? 0 : 99,
+  }));
+  const mine = (simple: boolean) => rows.filter((i) => shownFor(i, 'mine', 'me', true, simple));
+  assert.deepEqual([...visibleGroupIds(mine(false), 100, 10)], ['work', 'recent']);
+  assert.deepEqual([...visibleGroupIds(mine(true), 100, 10)], ['work', 'none', 'recent']);
+  assert.deepEqual([...visibleGroupIds(mine(false), 100, Infinity)], ['work', 'recent', 'old']);
+  assert.equal(visibleGroupIds([], 100, 10).size, 0);
+});
+
+test('what each filter shows; what agents do never shows', () => {
+  const ids = (who: Parameters<typeof shownFor>[1], team = true, simple = false) => items.filter((i) => shownFor(i, who, 'me', team, simple)).map((i) => `${i.status}:${i.assignee}`);
   assert.deepEqual(ids('mine'), ['todo:me', 'done:me', 'canceled:me']);
-  assert.deepEqual(ids('agents'), ['progress:agent']);
-  assert.equal(ids('all').length, items.length);
+  assert.deepEqual(ids('mine', true, true), ['todo:me', 'backlog:null', 'done:me', 'canceled:me'], 'simple: what nobody does yet counts as mine');
+  assert.equal(ids('all').length, items.length - 1);
+  assert.ok(!ids('all').includes('progress:agent'));
+  assert.deepEqual(ids('mine', false), ids('all'), 'alone: everything (but the agents\' issues) is mine');
+  assert.equal(forPeople({ assignee: 'agent' }), false);
 });
 
-test('the board columns per filter; the quick add under Mine goes to me', () => {
+test('the board columns per filter (no agents\' column); the quick add', () => {
   assert.deepEqual(lanesFor('mine'), ['people', 'done']);
-  assert.deepEqual(lanesFor('agents'), ['agents', 'done']);
-  assert.deepEqual(lanesFor('all'), ['backlog', 'people', 'agents', 'done']);
+  assert.deepEqual(lanesFor('all'), ['backlog', 'people', 'done']);
   assert.equal(quickAddHow('mine', 'backlog'), 'me');
   assert.equal(quickAddHow('all', 'backlog'), 'backlog');
-  assert.equal(quickAddHow('mine', 'agent'), 'agent');
+  assert.equal(quickAddHow('all', 'backlog', true), 'me', 'simple: a new to-do is always mine');
+});
+
+test('the style: simple by default, advanced only when picked', () => {
+  assert.equal(todoStyleOf(undefined), 'simple');
+  assert.equal(todoStyleOf('junk'), 'simple');
+  assert.equal(todoStyleOf('advanced'), 'advanced');
+});
+
+test('simple sections: open ones by due date, soonest first, empty sections left out; who shows only for others', () => {
+  const now = new Date(2026, 11, 15, 12, 0).getTime();
+  const t = (n: string, due: string | undefined, status = 'todo', at = 1) => ({ n, due, status, at });
+  const secs = dueSections([t('late', '2026-12-10'), t('today', '2026-12-15'), t('fri', '2026-12-18'), t('wed', '2026-12-16'), t('jan', '2027-01-20'), t('none', undefined), t('done', '2026-12-15', 'done')], now);
+  assert.deepEqual(secs.map((s) => [s.bucket, s.items.map((i) => i.n)]), [['Overdue', ['late']], ['Today', ['today']], ['Next 7 days', ['wed', 'fri']], ['Later', ['jan']], ['No date', ['none']]]);
+  assert.deepEqual(dueSections([t('x', undefined)], now).map((s) => s.bucket), ['No date']);
+  assert.equal(othersShown([{ assignee: 'me' }, { assignee: null }], 'me'), false);
+  assert.equal(othersShown([{ assignee: 'me' }, { assignee: 'bob' }], 'me'), true);
 });
 
 test('the sidebar count: my open ones only', () => {

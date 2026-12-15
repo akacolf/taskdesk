@@ -127,6 +127,13 @@ is then the provider's account, so it is the one to keep in a vault:
 - 1Password's own "Sign in with" records (saved by its browser extension) hold no password and are not shown to the
   CLI as such: they are not used. Save the provider's login itself instead.
 
+### Sites that lock accounts on server sign-in
+
+> **Warning:** Do not sign in to personal **Facebook / Meta** accounts (`facebook.com`, `business.facebook.com`,
+> `instagram.com`, `meta.com`) from the server browser. Meta treats sign-ins from a datacenter IP and new browser
+> profile as a suspected hijack and locks the personal account immediately, requiring recovery from a previously trusted
+> device. Use your own computer's browser instead (or Meta API tokens / system users where supported).
+
 ## On-request vaults
 
 - At setup the token is sealed to the iPhone's key for the purpose `release` ("Sealed tokens" below). The server
@@ -504,10 +511,19 @@ it, also not one that runs as the same person (an agent with a shell there):
   it, `setMacKey`). `server/loginsonmac.ts` asks the computer and takes its approval when the Computer guard is on
   or the key is bound (`macTrusted`). Item vaults (one item per approval) still need the guard: there the computer
   acts with its own 1Password token, not with the bound key.
-- A key made before (v 1): Settings › Passwords and keys › Your devices › Computers › Bind key (C; the hello says `logins-bind` once the
-  helper there can bind) makes a new bound key (`key --rebind`, `setUpComputer(replace)`). The new key cannot open the
-  old key's copies, so Bind waits until no vault lives only on this computer (give them to the phone first), and the
-  phone links again with a new pairing (it seals its vaults to the key the pairing covers).
+- A key made before (v 1): once the helper there can bind (the hello says `logins-bind`), Taskdesk asks the person
+  on that computer to switch, in one go, so no old key lingers (web/bindswitch.ts the rules, web/BindSwitch.tsx the
+  dialog): a dialog when the app starts (the desktop app or a browser on that computer: the server tells the device by
+  `tailscale whois` of the request, `callerComputer` in macchannel.ts, `here` per computer in GET /api/passwords and
+  GET /api/passwords/switch; where it cannot tell, the desktop app on a Mac stands in), "Later" asks again at the next
+  start (no dismiss for good), and a sidebar notice stays until it is done (elsewhere it says to open Taskdesk on that
+  computer). "Switch now" runs the steps one after the other and shows each: the vaults only that computer holds go to
+  the phone first (Give phone N vaults, approved there with Touch ID; no phone or not linked: the dialog says what is
+  needed, since the old key's copies would be lost), then the new bound key (`key --rebind`,
+  `setUpComputer(replace)`, Touch ID), then the phone pairs again (it seals its vaults to the key the pairing covers);
+  the dialog follows the pairing and says when it is done. Settings › Passwords and keys › Your devices › Computers ›
+  Bind key (C; on the web only) opens the same dialog. The phone apps only say it on Your devices (`switchKey`: "needs a
+  one-time security switch; open Taskdesk on it"), with no button: the switch needs Touch ID on that computer.
 - Left open: the dialog's text comes from whoever starts the helper, so an agent could show a request that reads
   like another one; the person still has to give the finger for it. A Mac without the profile's team (a fork's own
   build) has no group: its key stays in the file.

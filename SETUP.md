@@ -196,7 +196,7 @@ changes on master (`.github/workflows/desktop-release.yml`); the app takes the f
 rolling `desktop-edge`, or the beta or stable release `vX.Y.Z…` itself (`electron/updater.cjs`).
 
 The app starts at sign-in, links and sign-ins open in your default browser, and the menu keys use Ctrl instead of ⌘. Mac only: private sessions, the
-claude.ai sign-in copy for the preview, and fn dictation (Ctrl+Alt+D works; for another app the text is left on the
+claude.ai sign-in copy for the local browser, and fn dictation (Ctrl+Alt+D works; for another app the text is left on the
 clipboard).
 
 **Computer use (Cua Driver):** while the app shows a server, it installs [Cua Driver](https://github.com/trycua/cua)

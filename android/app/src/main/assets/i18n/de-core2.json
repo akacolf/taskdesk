@@ -357,7 +357,6 @@
  "Link copied. It opens in the Taskdesk apps.": "Link kopiert. Er öffnet sich in den Taskdesk-Apps.",
  "This page could not be shared with your phone ({why}).": "Diese Seite konnte nicht mit deinem Handy geteilt werden ({why}).",
  "Sharing this page with your phone…": "Diese Seite wird mit deinem Handy geteilt …",
- "The preview in the phone app can only load pages, not send forms.": "Die Vorschau in der Handy-App kann nur Seiten laden, keine Formulare senden.",
  "This page is on your Taskdesk server. Open it in the desktop app or in a browser on the server's network.": "Diese Seite ist auf deinem Taskdesk-Server. Öffne sie in der Desktop-App oder in einem Browser im Netzwerk des Servers.",
  "Not a Taskdesk network invite link.": "Kein Einladungslink des Taskdesk-Netzwerks.",
  "Cannot connect to the Taskdesk network: {error}": "Verbindung zum Taskdesk-Netzwerk nicht möglich: {error}",
@@ -555,5 +554,14 @@
  "local": "lokal",
  "gone": "weg",
  "Per folder": "Pro Ordner",
- "Which connectors the sessions in a folder get": "Welche Konnektoren die Sitzungen in einem Ordner bekommen"
+ "Which connectors the sessions in a folder get": "Welche Konnektoren die Sitzungen in einem Ordner bekommen",
+ "Tokens per person and day": "Tokens pro Person und Tag",
+ "{day} · {person}: {tokens} tokens · {cost} at API prices": "{day} · {person}: {tokens} Tokens · {cost} zu API-Preisen",
+ "{day} · {person}: nothing": "{day} · {person}: nichts",
+ "{tokens} tokens on {n} of {days} days · {cost} at API prices, {share} of the work": "{tokens} Tokens an {n} von {days} Tagen · {cost} zu API-Preisen, {share} der Arbeit",
+ "Who worked when: the darker a day, the more tokens. On the right each person's tokens and their work at API prices.": "Wer wann gearbeitet hat: je dunkler ein Tag, desto mehr Tokens. Rechts die Tokens jeder Person und ihre Arbeit zu API-Preisen.",
+ "{day} · {person}: {tokens} tokens · {cost}": "{day} · {person}: {tokens} Tokens · {cost}",
+ "{tokens} tokens on {n} of {days} days · {cost}, {share} of the cost": "{tokens} Tokens an {n} von {days} Tagen · {cost}, {share} der Kosten",
+ "Who worked when: the darker a day, the more tokens. On the right each person's tokens and their cost.": "Wer wann gearbeitet hat: je dunkler ein Tag, desto mehr Tokens. Rechts die Tokens jeder Person und ihre Kosten.",
+ "The local browser in the phone app can only load pages, not send forms.": "Der lokale Browser in der Handy-App kann nur Seiten laden, keine Formulare senden."
 }

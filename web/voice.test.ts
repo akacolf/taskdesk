@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { askSpeechAgain, cancelableVoice, clock, dbfs, encodeWav, Recorder, retryableVoice, voiceBubble } from './voice.ts';
+import { askSpeechAgain, cancelableVoice, clock, dbfs, encodeWav, isVoiceCancelKey, isVoiceRetryKey, Recorder, retryableVoice, voiceBubble } from './voice.ts';
 
 test('the mic asks again soon while speech to text is missing, rarely once it works', () => {
   assert.equal(askSpeechAgain(0, 10_000, false), false);
@@ -27,6 +27,19 @@ test('Cancel (⌃⌥X) means the newest voice message still transcribing (#1238)
   assert.equal(cancelableVoice([ev('a', 'user', 'pending'), ev('b', 'user', 'pending'), ev('c', 'agent')])?.id, 'b');
   // Still uploading (no id yet): nothing runs on the service to stop.
   assert.equal(cancelableVoice([ev('a', 'user', 'pending'), ev('b', 'user', 'pending', 'local')])?.id, 'a');
+});
+
+test('voice keys: Ctrl+Alt+T/X, never AltGr characters Windows reports as Ctrl+Alt', () => {
+  const k = (key: string, code: string, mods: Partial<{ ctrlKey: boolean; altKey: boolean; metaKey: boolean }> = {}) => ({ key, code, ctrlKey: true, altKey: true, metaKey: false, ...mods });
+  assert.equal(isVoiceRetryKey(k('t', 'KeyT')), true);
+  assert.equal(isVoiceCancelKey(k('x', 'KeyX')), true);
+  // Polish AltGr+X ("ź") and AltGr+T ("ŧ") are typing, not these shortcuts.
+  assert.equal(isVoiceCancelKey(k('ź', 'KeyX')), false);
+  assert.equal(isVoiceRetryKey(k('ŧ', 'KeyT')), false);
+  assert.equal(isVoiceCancelKey({ ...k('x', 'KeyX'), getModifierState: (s: string) => s === 'AltGraph' }), false);
+  // Other modifiers or keys stay as they were.
+  assert.equal(isVoiceRetryKey(k('t', 'KeyT', { ctrlKey: false })), false);
+  assert.equal(isVoiceRetryKey(k('t', 'KeyX')), false);
 });
 
 test('a microphone that does not start: a plain sentence, never the browser text (#1180)', async () => {

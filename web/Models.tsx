@@ -127,7 +127,10 @@ export function refreshModels() {
       notify();
     })
     .catch(() => {
-      if (seq === refreshSeq) loading = null;
+      if (seq !== refreshSeq) return;
+      loading = null;
+      // A failed load ends the shimmer too (docs/ui.md, "Loading and motion"): the pickers show what they have.
+      if (!cache.loaded) { cache = { ...cache, loaded: true }; notify(); }
     });
   return loading;
 }

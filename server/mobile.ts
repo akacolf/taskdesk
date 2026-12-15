@@ -21,7 +21,7 @@ import { archivePage, archiveQuery, listOf, slimTask } from './tasklist.ts';
 import { can } from './authz.ts';
 import { LOCAL_CTX, byAgent, type Ctx } from './ctx.ts';
 import { getPerson, isMultiplayer, listPeople, personByLogin } from './people.ts';
-import { PREVIEW_PREFIX, previewAccess, servePreview } from './preview.ts';
+import { isLocalBrowserPath, localBrowserAccess, serveLocalBrowser } from './localbrowser.ts';
 import { AVATAR_PATH, serveAvatar } from './avatars.ts';
 import { isServer } from './mode.ts';
 import { meshConfig } from './mesh.ts';
@@ -33,7 +33,7 @@ import { idempotent, IDEMPOTENT_SERVER_HEADER, tapBody } from './idempotency.ts'
 import { notePhoneOpen } from './clipboard.ts';
 import { forgetPhoneSeen, notePhoneSeen, notifyTest, previewOf, registerPhone, removeDevice } from './push.ts';
 import { quietAway, viewOf } from '../web/view.ts';
-import { allAccountsOf, approve, deny, end, fail as failGrant, grantsOf, providers, removeAccount, retry as retryGrant } from './vault.ts';
+import { allAccountsOf, approve, connectorResults, deny, end, fail as failGrant, grantsOf, providers, removeAccount, retry as retryGrant } from './vault.ts';
 import { readableConnectorError } from './vaulterrors.ts';
 import { kitText } from './kit.ts';
 import { isSealed } from './sealed.ts';
@@ -550,7 +550,10 @@ export function allowed(method: string, parts: string[]): boolean {
   if (parts[1] === 'onboarding' && parts.length === 2) return method === 'GET' || method === 'POST';
   if (parts[1] === 'setup-items') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && method === 'POST');
   if (parts[1] === 'github' && parts[2] === 'login') return (parts.length === 3 && method === 'POST') || (parts.length === 4 && method === 'GET');
-  if (parts[1] === 'github' && parts[2] === 'app' && parts.length === 3) return method === 'GET';
+  // Settings › GitHub on the phone (the web's connector-github page): which GitHub App the sign-in goes through (read,
+  // the person's own app or back to Taskdesk Agents) and Sign out. Both changes refuse agents in routes/setup.ts.
+  if (parts[1] === 'github' && parts[2] === 'app' && parts.length === 3) return method === 'GET' || method === 'POST';
+  if (parts[1] === 'github' && parts[2] === 'logout' && parts.length === 3) return method === 'POST';
   // Settings › Memory (routes/memory.ts): the notes and the trash, one note, saving one (new or edited), forgetting one
   // (to the trash) and bringing it back, and the import of Claude Code's own memory. The mode goes through
   // /api/settings/personal. The route lets only the person (or their own agents) at their memory.
@@ -766,7 +769,10 @@ export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.
         if (ok && typeof body.vault === 'string') forgetOnMac(person, [body.vault]);
         return json(res, 200, { ok });
       }
-      if (parts.length === 5 && parts[4] === 'approve') return json(res, 200, { grant: await approveOnPhone(person, parts[3], body as Record<string, unknown>) });
+      if (parts.length === 5 && parts[4] === 'approve') {
+        const grant = await approveOnPhone(person, parts[3], body as Record<string, unknown>);
+        return json(res, 200, { grant, connectors: grant.kind === 'secret' ? connectorResults(person, grant.id) : [] });
+      }
       if (parts.length === 5 && parts[4] === 'deny') return json(res, 200, { grant: denyLogin(person, parts[3]) });
       // Face ID passed but the phone could not do it (1Password, the network, the app): ended with why, never denied.
       if (parts.length === 5 && parts[4] === 'fail') {
@@ -806,14 +812,14 @@ export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.
   }
 }
 
-/** Who opens this /preview/ address on the phone listener (the person whose task's files these are, or a person who
+/** Who opens this /local-browser/ (or legacy /preview/) address on the phone listener (the person whose task's files these are, or a person who
  *  may read that task, like the web: `can(ctx, task, 'read')` in index.ts).
  *  - With the bearer token (the app's own requests: its web view's scheme handler on iOS, `shouldInterceptRequest` on
  *    Android, also over the Taskdesk network's proxy): that person, the same check as the API.
  *  - Without it (a web view that loads the tailnet address straight): single-user the local person; multiplayer the
- *    person whois names. No whois here (no Tailscale): `'token'`, the preview's own token alone, as before.
+ *    person whois names. No whois here (no Tailscale): `'token'`, the page's own token alone, as before.
  *  null: refused (a wrong bearer token, a login that is no person of this server). */
-export async function previewCtx(req: http.IncomingMessage, whois: Whois): Promise<Ctx | 'token' | null> {
+export async function localBrowserCtx(req: http.IncomingMessage, whois: Whois): Promise<Ctx | 'token' | null> {
   if (req.headers.authorization) return mobileCtxFor(req, whois);
   if (!isMultiplayer()) return LOCAL_CTX;
   const ip = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
@@ -832,15 +838,15 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
     if (req.headers['idempotency-key']) tapBody(req);
     const url = requestUrl(req);
     if (!url) return void res.writeHead(400).end();
-    // A task's files in the phone's web view (preview.ts): a web view cannot send the bearer token with a page's
-    // pictures and scripts, so the preview's own token is the key here, as on the web. On a shared server the phone's
+    // A task's files in the phone's web view (localbrowser.ts): a web view cannot send the bearer token with a page's
+    // pictures and scripts, so the page's own token is the key here, as on the web. On a shared server the phone's
     // Tailscale login must be a person of this server, when whois knows it.
-    if (url.pathname.startsWith(PREVIEW_PREFIX)) {
-      void previewCtx(req, whois).then((ctx) => {
+    if (isLocalBrowserPath(url.pathname)) {
+      void localBrowserCtx(req, whois).then((ctx) => {
         if (!ctx) return json(res, 404, { error: 'Not found' });
         // Another person's task (or their WhatsApp chat) answers like a missing token: nothing to probe.
         // No login known (loopback, no whois): the token alone shows only what the agent opened, never the folder.
-        servePreview(req, res, url, (root) => (ctx === 'token' ? 'opened' : ctx.person === null ? true : previewAccess(ctx, root)));
+        serveLocalBrowser(req, res, url, (root) => (ctx === 'token' ? 'opened' : ctx.person === null ? true : localBrowserAccess(ctx, root)));
       });
       return;
     }

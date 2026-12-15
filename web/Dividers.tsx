@@ -25,7 +25,10 @@ export function applyKeptWidths(store: Storage = localStorage) {
   if (old) store.removeItem(OLD_DOCK_KEY);
   for (const id of ORDER) {
     const w = readWidth(id, store.getItem(PANES[id].key));
-    if (w) root().style.setProperty(PANES[id].cssVar, `${w}px`);
+    if (w) {
+      root().style.setProperty(PANES[id].cssVar, `${w}px`);
+      if (id === "pane") root().style.setProperty("--pane-w-zero", "0px");
+    }
   }
 }
 
@@ -72,9 +75,11 @@ function giveFor(id: PaneId): number {
 function setWidth(id: PaneId, w: number | null) {
   if (w === null) {
     root().style.removeProperty(PANES[id].cssVar);
+    if (id === "pane") root().style.removeProperty("--pane-w-zero");
     localStorage.removeItem(PANES[id].key);
   } else {
     root().style.setProperty(PANES[id].cssVar, `${w}px`);
+    if (id === "pane") root().style.setProperty("--pane-w-zero", "0px");
     localStorage.setItem(PANES[id].key, String(w));
   }
 }
