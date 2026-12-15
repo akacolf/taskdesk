@@ -354,6 +354,23 @@ const BRACKETS = /\[[^\][]*\]/g;
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 
+/** A section's condition: `[>=1000]`, `[<0]`, `[=1]`, `[<>0]`. */
+const COND = /\[(<=|>=|<>|<|>|=)\s*(-?\d+(?:\.\d+)?(?:E[+-]?\d+)?)\]/i;
+const meets = (v: number, part: string) => {
+  const m = COND.exec(part);
+  if (!m) return false;
+  const k = Number(m[2]);
+  return m[1] === '<' ? v < k : m[1] === '<=' ? v <= k : m[1] === '>' ? v > k : m[1] === '>=' ? v >= k : m[1] === '=' ? v === k : v !== k;
+};
+/** The section a format with conditions picks, as Excel does ("[>=1000000]0.0,,\"M\";[>=1000]0.0,\"K\";0"): the first
+ *  whose condition holds; else the second when it has none, else the third. Undefined when none fits (General). */
+function condSection(v: number, sec: string[]): string | undefined {
+  if (meets(v, sec[0]!)) return sec[0];
+  if (sec[1] === undefined) return undefined;
+  if (!COND.test(sec[1])) return sec[1];
+  return meets(v, sec[1]) ? sec[1] : sec[2];
+}
+
 /** `n` (0 or more) rounded to `dec` decimals as Excel shows it: the number read to 15 significant digits, a half
  *  rounded up. `toFixed` rounds the binary number instead: 1.005 is 1.00499999999999989… there, so it gave 1.00 (Excel
  *  1.01), 2.675 gave 2.67 (2.68), 0.285 as 0% gave 28% (29%). */
@@ -369,7 +386,9 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
   const general = () => (Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(11))));
   if (!code || /^general$/i.test(code) || code === '@') return general();
   const sec = code.split(';');
-  const pick = v < 0 && sec[1] ? sec[1] : v === 0 && sec[2] ? sec[2] : sec[0]!;
+  const cond = sec.slice(0, 2).some((x) => COND.test(x));
+  const pick = cond ? condSection(v, sec) : v < 0 && sec[1] ? sec[1] : v === 0 && sec[2] ? sec[2] : sec[0]!;
+  if (pick === undefined) return general();
   const bare = pick.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(BRACKETS, '');
   // An elapsed time counts on past a day: `[h]:mm` (also `[hh]`, or after `[Red]` or `[$-409]`) is 36:00 for 1.5 days,
   // `[mm]:ss` 2160:00, `[ss]` 129600; the unit in brackets has no limit, the ones after it wrap as on a clock.
@@ -440,6 +459,8 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
   const cur = /\[\$([^\]-]+)/.exec(pick)?.[1] ?? /["]?([€$£¥₹])["]?/.exec(pick.replace(BRACKETS, ''))?.[1];
   if (cur) s = pick.indexOf(cur) < pick.search(/[#0]/) ? `${cur}${s}` : `${s} ${cur}`;
   if (pct) s += '%';
+  // A section picked by its condition shows a negative number with a minus, or in brackets when it has them ("(0)").
+  if (cond) return v < 0 ? (/\(/.test(bare) ? `(${s})` : `-${s}`) : s;
   const neg = v < 0 && !sec[1];
   const paren = v < 0 && sec[1] && /\(/.test(sec[1]);
   return paren ? `(${s})` : neg || (v < 0 && sec[1] && !paren && /-/.test(sec[1])) ? `-${s}` : s;
