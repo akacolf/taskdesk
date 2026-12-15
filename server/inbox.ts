@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { DATA_DIR, broadcast } from './store.ts';
 import { setAside } from './setaside.ts';
 import { AUTO_DEFAULT, cleanLevel, cleanState, keptThreads, lastOther, MAX_MESSAGES, MAX_THREADS, type AutoDraft, type InboxData, type InboxMessage, type InboxSource, type InboxThread, type SourceSync, type ThreadState } from '../web/inbox-rules.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export type { InboxData, InboxMessage, InboxSource, InboxThread } from '../web/inbox-rules.ts';
 
@@ -62,7 +63,7 @@ function save(person: string | null, data: InboxData) {
   broadcast({ type: 'inbox', person });
 }
 
-const str = (v: unknown, max = 400): string | undefined => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+const str = (v: unknown, max = 400): string | undefined => (typeof v === 'string' && v.trim() ? clip(v.trim(), max) : undefined);
 const num = (v: unknown): number | undefined => {
   if (typeof v === 'number' && Number.isFinite(v)) return v < 1e12 ? v * 1000 : v; // seconds (Slack, Telegram) or ms
   if (typeof v === 'string' && v.trim()) {
@@ -122,7 +123,7 @@ export function rulesOf(person: string | null): string {
 export function setRules(person: string | null, text: unknown): string {
   if (typeof text !== 'string') throw new Error('rules must be text');
   const data = readInbox(person);
-  const v = text.replace(/\r\n/g, '\n').trim().slice(0, RULES_MAX);
+  const v = clip(text.replace(/\r\n/g, '\n').trim(), RULES_MAX);
   data.rules = v || undefined;
   save(person, data);
   return v;
@@ -249,7 +250,7 @@ export function removeSource(person: string | null, id: string) {
 }
 
 function applyStyle(s: InboxSource, text: unknown, samples: unknown, by: 'agent' | 'person') {
-  const t = typeof text === 'string' ? text.trim().slice(0, 8000) : '';
+  const t = typeof text === 'string' ? clip(text.trim(), 8000) : '';
   if (!t) throw new Error('style is empty');
   s.style = { text: t, samples: typeof samples === 'number' && samples >= 0 ? Math.round(samples) : s.style?.samples ?? 0, at: Date.now(), by };
   s.styleState = 'ready';
@@ -291,7 +292,7 @@ export function setSourceSync(person: string | null, id: string, sync: SourceSyn
 // ---- Threads ----
 
 function cleanMessage(m: Record<string, unknown>, i: number): InboxMessage | null {
-  const text = typeof m.text === 'string' ? m.text.slice(0, 20000) : '';
+  const text = typeof m.text === 'string' ? clip(m.text, 20000) : '';
   const at = num(m.at) ?? Date.now();
   if (!text.trim() && !Array.isArray(m.files)) return null;
   return {
@@ -337,7 +338,7 @@ export function upsertThread(person: string | null, body: Record<string, unknown
   if (body.title !== undefined) t.subject = str(body.title, 300);
   if (body.url !== undefined) t.url = str(body.url, 1000);
   if (body.summary !== undefined) t.summary = str(body.summary, 300);
-  if (Array.isArray(body.people)) t.people = body.people.filter((p): p is string => typeof p === 'string').map((p) => p.slice(0, 200)).slice(0, 30);
+  if (Array.isArray(body.people)) t.people = body.people.filter((p): p is string => typeof p === 'string').map((p) => clip(p, 200)).slice(0, 30);
   const known = new Set(t.messages.map((m) => m.id));
   if (Array.isArray(body.messages)) {
     const byId = new Map(t.messages.map((m) => [m.id, m]));
@@ -401,7 +402,7 @@ function setDraftOn(t: InboxThread, draft: unknown, by: 'agent' | 'person') {
     return;
   }
   const d = typeof draft === 'string' ? { text: draft } : (draft as Record<string, unknown>);
-  const text = (d.text as string).slice(0, 20000);
+  const text = clip(d.text as string, 20000);
   // A draft the person edited is never overwritten by the agent's next sync, unless the agent says `replace`.
   if (by === 'agent' && t.draft?.by === 'person' && t.draft.state === 'ready' && d.replace !== true) return;
   t.draft = { text, at: Date.now(), by, state: 'ready', note: str(d.note, 300), to: str(d.to, 400) ?? t.draft?.to };
@@ -466,7 +467,7 @@ export function markSent(person: string | null, id: string, body: Record<string,
   if (!t.draft) {
     // A message the thread's agent sent itself (the person told it to, or the channel's level lets it): it shows at once;
     // the sync later reads the channel's own copy and keeps one of them (isSentCopy, or the same id).
-    const text = typeof body.text === 'string' ? body.text.slice(0, 20000) : '';
+    const text = typeof body.text === 'string' ? clip(body.text, 20000) : '';
     if (!text.trim()) throw new Error('This thread has no draft: give the sent message as "text"');
     const at = Date.now();
     const id = str(body.messageId, 200) ?? `sent-${at}`;
@@ -502,7 +503,7 @@ export function recordSent(person: string | null, id: string, body: { messageId?
   if (!t) throw new Error('No such thread');
   const at = Date.now();
   const mid = str(body.messageId, 200) ?? `sent-${at}`;
-  if (!t.messages.some((m) => m.id === mid)) t.messages = [...t.messages, { id: mid, from: 'Me', fromMe: true, at, text: body.text.slice(0, 20000), to: str(body.to, 400), url: str(body.url, 1000) }].slice(-MAX_MESSAGES);
+  if (!t.messages.some((m) => m.id === mid)) t.messages = [...t.messages, { id: mid, from: 'Me', fromMe: true, at, text: clip(body.text, 20000), to: str(body.to, 400), url: str(body.url, 1000) }].slice(-MAX_MESSAGES);
   t.lastAt = at;
   t.updatedAt = at;
   save(person, data);

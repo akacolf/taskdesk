@@ -165,3 +165,8 @@ test('the API: status with the defaults, settings by person or own agent, failur
   assert.equal(n.status, 200);
   assert.equal(care.loadCare(null).nightly?.summary, 'Up to date; 1 repaired.');
 });
+
+test('careRepairPrompt: a failure text cut at 1500 never ends in half an emoji', () => {
+  const r = careRepairPrompt({ n: 'Alice', id: 'f_1', kind: 'run-failed', text: `${'x'.repeat(1499)}😀`, paused: false });
+  assert.doesNotMatch(r, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+});

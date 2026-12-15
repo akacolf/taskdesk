@@ -690,3 +690,13 @@ test('a thread write refused for its draft changes nothing (the person pressed S
   assert.throws(() => inbox.upsertThread(null, { source: src.id, ext: 'r2', messages: [{ id: 'r2a', from: 'Eve', at: 3000, text: 'Hi' }], draft: { text: ' ' } }), /draft text is empty/);
   assert.equal(inbox.readInbox(null).threads.length, count);
 });
+
+test('a style, rules or message text cut at its limit never ends in half an emoji (lone surrogates break the phones and model requests)', () => {
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/;
+  const { source } = inbox.addSource(null, { channel: 'email', account: 'emoji-cut@example.com' });
+  const style = inbox.setStyle(null, source.id, { style: `${'s'.repeat(7999)}😀 more`, samples: 3 }).style!.text;
+  assert.equal(style, 's'.repeat(7999));
+  assert.doesNotMatch(inbox.setRules(null, `${'r'.repeat(19999)}😀`), lone);
+  const t = inbox.upsertThread(null, { source: source.id, ext: 'emoji-cut', messages: [{ id: 'm1', from: 'Ann', at: 1, text: `${'m'.repeat(19999)}😀` }] });
+  assert.doesNotMatch(t.messages[0].text, lone);
+});
