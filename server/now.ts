@@ -2,6 +2,7 @@
 // or else its last step. Shown in the task lists and the header on the web and the iPhone. Pure, tested in now.test.ts.
 import type { ChatEvent } from './store.ts';
 import { applyPlan, isPlanTool, planOf, type PlanItem } from '../web/plan.ts';
+import { splitMcp } from '../web/toolitem.ts';
 
 export { applyPlan, isPlanTool, planOf, type PlanItem };
 
@@ -38,8 +39,10 @@ export function stepLabel(ev: ToolEv): string {
     case 'Task':
       return desc ? `Subagent: ${desc}` : 'Running a subagent';
     default: {
-      const m = ev.name.match(/^mcp__([^_]+(?:-[^_]+)*)__(.+)$/);
-      if (m) return `${m[2].replace(/[_-]/g, ' ')} (${m[1].replace(/^browser.*$/, 'browser')})`;
+      // A server name may hold "_" (claude.ai connectors "claude_ai_Gmail", plugins "plugin_vercel_vercel"): split as the
+      // chat's steps do, and name the connector without those prefixes (prettyServer in web/toolitem.ts does the same).
+      const m = splitMcp(ev.name);
+      if (m) return `${m.tool.replace(/[_-]/g, ' ')} (${m.server.replace(/^claude_ai_/i, '').replace(/^plugin_[^_]+_/i, '').replace(/^browser.*$/, 'browser').replace(/_/g, ' ')})`;
       return ev.name;
     }
   }
