@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# Update channel of a Taskdesk install, shared by update-mac.sh and update-server.sh (sourced, not run).
+# Update channel of a Taskdesk install, shared by update-mac.sh and update-server.sh (sourced, not run), and what counts
+# as a change of the service (td_service_same, td_service_files; install.sh and install-server.sh use them too).
 #
 #   stable  the newest release tag vX.Y.Z (the default for a new install from the public repository)
 #   beta    the newest beta tag vX.Y.Z-beta.N, or the newest vX.Y.Z when that is newer (beta gets every release too)
@@ -152,4 +153,43 @@ td_update_target() {
   fi
   if [ -n "$cur" ] && [ "$new" != "$cur" ] && ! td_update_is_forward "$git" "$cur" "$new"; then new="$cur"; fi
   printf '%s %s\n' "$new" "$tag"
+}
+
+# td_install_target <git function> <channel> <running commit or ""> <trunk commit>: what a (re)install checks out,
+# "<commit> <label>" like td_update_target. Only a repository without any tag for the channel (4) installs the trunk;
+# any other failure (5: the newest tag is off the trunk and its release branch) returns it, and the installer stops:
+# a stable or beta install never ends on unreleased trunk code (#2955).
+td_install_target() {
+  local rc=0 out
+  out="$(td_update_target "$@")" || rc=$?
+  case "$rc" in
+    0) printf '%s\n' "$out" ;;
+    4) printf '%s %s (no release yet)\n' "$4" trunk ;;
+    *) return "$rc" ;;
+  esac
+}
+
+# td_service_files <checkout>: the web/ and kit/ files the service imports (scripts/service-files.mjs) into the array
+# TD_SERVICE_FILES, one path per entry. Fails, with the array empty, when the list cannot be made (no node, a checkout
+# from before the script, no output): the callers then count the update as a change of the service and restart.
+# NODE picks the node binary (default: node on the PATH).
+td_service_files() {
+  local out line
+  TD_SERVICE_FILES=()
+  out="$("${NODE:-node}" "$1/scripts/service-files.mjs" "$1" 2>/dev/null)" && [ -n "$out" ] || return 1
+  while IFS= read -r line; do
+    if [ -n "$line" ]; then TD_SERVICE_FILES+=("$line"); fi
+  done <<<"$out"
+  [ "${#TD_SERVICE_FILES[@]}" -gt 0 ]
+}
+
+# td_service_same <git function> <checkout> <from commit> <to commit> <path>...: returns 0 only when the service's code
+# is the same in both commits: the paths given plus the web/ and kit/ files it imports (listed from <checkout>'s files).
+# Anything else returns non-zero, also a list that cannot be made (and a shell without this function, where the call
+# fails too): a needed restart is never skipped.
+td_service_same() {
+  local git="$1" checkout="$2" from="$3" to="$4"
+  shift 4
+  td_service_files "$checkout" || return 1
+  "$git" diff --quiet "$from" "$to" -- "$@" "${TD_SERVICE_FILES[@]}"
 }

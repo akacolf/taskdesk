@@ -124,6 +124,13 @@ test('days and parts of the day', () => {
   assert.equal(parseWhen('next month', NOW), d(2026, 12, 1));
   assert.equal(parseWhen('day after tomorrow', NOW), d(2026, 11, 22));
   assert.equal(parseWhen('übermorgen 10', NOW), d(2026, 11, 22, 10));
+  // "end of day" and "end of the day" are "eod": 18:00.
+  for (const s of ['eod', 'end of day', 'end of the day', 'at end of day']) assert.equal(parseWhen(s, NOW), d(2026, 11, 20, 18), s);
+  for (const s of ['tomorrow eod', 'tomorrow end of day', 'end of the day tomorrow']) assert.equal(parseWhen(s, NOW), d(2026, 11, 21, 18), s);
+  // Midnight ends the day it names: tonight's is 0:00 on Saturday, tomorrow's 0:00 on Sunday.
+  for (const s of ['midnight', 'at midnight', 'tonight at midnight', 'midnight tonight', 'mitternacht']) assert.equal(parseWhen(s, NOW), d(2026, 11, 21, 0), s);
+  for (const s of ['tomorrow midnight', 'tomorrow at midnight', 'midnight tomorrow']) assert.equal(parseWhen(s, NOW), d(2026, 11, 22, 0), s);
+  assert.equal(parseWhen('midnight', d(2026, 11, 20, 23, 30)), d(2026, 11, 21, 0));
 });
 
 test('a named day, part of day and clock have the same meaning in either order', () => {
@@ -215,6 +222,24 @@ test('12 after tonight is the midnight that ends it, not noon', () => {
   for (const now of [d(2026, 11, 20, 8), d(2026, 11, 20, 21)]) assert.equal(parseWhen('tonight at 12', now), d(2026, 11, 21, 0));
   assert.deepEqual(suggestWhen('tonight 12', d(2026, 11, 20, 8)).map((s) => s.label), ['Tonight 12 AM']);
   assert.equal(parseWhen('tonight 12pm', d(2026, 11, 20, 8)), d(2026, 11, 20, 12));
+});
+
+test('a bare hour before a night starts is the small hours after it, not the afternoon', () => {
+  for (const now of [d(2026, 11, 20, 9), d(2026, 11, 20, 21)]) {
+    assert.equal(parseWhen('tonight 1', now), d(2026, 11, 21, 1));
+    assert.equal(parseWhen('tonight at 2', now), d(2026, 11, 21, 2));
+    assert.equal(parseWhen('this evening 1:30', now), d(2026, 11, 21, 1, 30));
+    assert.equal(parseWhen('tomorrow night 1', now), d(2026, 11, 22, 1));
+    assert.equal(parseWhen('tomorrow night 7', now), d(2026, 11, 21, 19));
+  }
+  assert.deepEqual(suggestWhen('tonight 1', d(2026, 11, 20, 9)).map((s) => s.label), ['Tonight 1 AM']);
+  assert.equal(parseWhen('tonight 1pm', d(2026, 11, 20, 9)), d(2026, 11, 20, 13));
+  assert.equal(parseWhen('tomorrow evening at 8am', d(2026, 11, 20, 9)), d(2026, 11, 21, 8));
+});
+
+test('midnight at the end of a named evening falls on the next day even without a year', () => {
+  assert.equal(parseWhen('Dec 20 night at 12', d(2026, 12, 13, 18)), d(2026, 12, 21, 0));
+  assert.equal(parseWhen('Dec 13 night at 12', d(2026, 12, 13, 18)), d(2026, 12, 14, 0));
 });
 
 test('a yearless February 29 reminder uses the next leap day', () => {

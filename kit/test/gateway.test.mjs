@@ -259,7 +259,7 @@ test('an open connector: no sign-in; one made anyway is used; a 401 later makes 
     assert.equal(gw.isOpen(store.connectors().op, l), false)
     assert.equal(gw.loginState(l), 'needs-login', 'shown as a connector to sign in')
     // A sign-in made later replaces the entry: the token is used from then on.
-    store.saveLogin('op', { serverUrl: s.url, clientId: 'cid', accessToken: 'tok', expiresAt: Date.now() + 3600e3 })
+    store.saveLogin('op', { serverUrl: store.connectors().op.url, clientId: 'cid', accessToken: 'tok', expiresAt: Date.now() + 3600e3 })
     assert.equal(gw.isOpen(store.connectors().op, store.logins().op), false)
     s.seen.length = 0
     await post(`${base}/mcp/op`, { jsonrpc: '2.0', id: 3, method: 'ping' })
@@ -416,6 +416,19 @@ test('authServer: the resource the server names wins over its URL; else the URL'
   }
   assert.equal((await gw.authServer('https://named.example.com/mcp', meta('https://named.example.com'))).resource, 'https://named.example.com')
   assert.equal((await gw.authServer('https://plain.example.com/mcp', meta())).resource, 'https://plain.example.com/mcp')
+  // Another service's API, or another path of the same host, is not the connector's own: the token is asked for the
+  // connector's address, so that service's sign-in server never issues one for its own API to this connector.
+  assert.equal((await gw.authServer('https://helper.example.com/mcp', meta('https://api.other.example.net/mcp'))).resource, 'https://helper.example.com/mcp')
+  assert.equal((await gw.authServer('https://paths.example.com/mcp', meta('https://paths.example.com/admin'))).resource, 'https://paths.example.com/mcp')
+})
+
+test('ownResource: the connector\'s address or a parent of it on the same origin', () => {
+  const own = r => gw.ownResource(r, 'https://mcp.example.com/v1/mcp')
+  for (const r of ['https://mcp.example.com/v1/mcp', 'https://mcp.example.com/v1/mcp/', 'https://mcp.example.com/v1', 'https://mcp.example.com', 'https://mcp.example.com/']) assert.equal(own(r), true, r)
+  for (const r of ['https://api.example.com', 'https://mcp.example.com.evil.example.net', 'http://mcp.example.com', 'https://mcp.example.com:8443', 'https://mcp.example.com/v', 'https://mcp.example.com/v1/mcp2', 'https://mcp.example.com/other', 'not an address', '',
+    // Read as the connector's own here, but written so that another parser may read another address: never sent.
+    'https://MCP.example.com:443/', 'https://mcp.example.com/v1/mcp?aud=https://api.example.net', 'https://mcp.example.com/#x', 'https://user@mcp.example.com/', 'https://evil.example.net\t@mcp.example.com', 'https://mcp.example.com/v1/mcp/../', 'https://mcp.example.com/v1//mcp'])
+    assert.equal(own(r), false, r)
 })
 
 test('authServer: a lookup that got no answer is not kept; a server without metadata gets the default paths, kept', async () => {
@@ -878,6 +891,71 @@ test('a connector at "Asks you": not listed; without an approval only its tool l
   }
 })
 
+test('forged approval headers from a non-loopback address (e.g. Tailscale) are ignored for "Asks you" and protected connectors', async () => {
+  const { Readable } = await import('node:stream')
+  const { g } = await start(
+    {
+      asks: { type: 'stdio', command: process.execPath, args: [fakeServer], level: 'approval' },
+      priv: { type: 'stdio', command: 'x', protected: { provider: 'microsoft', email: 'a@b.example' } },
+    },
+    { runCommand: () => [process.execPath, protFake] },
+  )
+  const invoke = (remoteAddress, url, body, extraHeaders = {}) =>
+    new Promise((resolve, reject) => {
+      const payload = Buffer.from(JSON.stringify(body))
+      const req = Readable.from([payload])
+      req.method = 'POST'
+      req.url = url
+      req.headers = {
+        authorization: `Bearer ${TOKEN}`,
+        'content-type': 'application/json',
+        ...extraHeaders,
+      }
+      req.socket = { remoteAddress }
+      let status = 200
+      const chunks = []
+      const res = {
+        headersSent: false,
+        writeHead(code) {
+          status = code
+          this.headersSent = true
+        },
+        end(chunk) {
+          if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))
+          resolve({ status, json: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
+        },
+        destroy(err) {
+          reject(err ?? new Error('destroyed'))
+        },
+      }
+      g.servers[0].emit('request', req, res)
+    })
+  try {
+    const forged = {
+      'x-taskdesk-grant': 'grant_forged01',
+      'x-taskdesk-grant-token': 'k'.repeat(40),
+      'x-taskdesk-grant-mode': 'write',
+      'x-taskdesk-grant-expires': String(Date.now() + 60_000),
+    }
+    const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'echo', arguments: { text: 'hi' } } }
+    // From a Tailscale peer: forged approval headers must be ignored for "Asks you" connectors.
+    const asksRemote = await invoke('100.64.0.5', '/u/alice/mcp/asks', call, forged)
+    assert.match(asksRemote.json.error?.message ?? '', /asks you first/)
+    // From a Tailscale peer: forged approval headers must also be ignored for protected connectors.
+    const privRemote = await invoke('100.64.0.5', '/u/alice/mcp/priv', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'peek', arguments: {} } }, forged)
+    assert.match(privRemote.json.error?.message ?? '', /asks you first/)
+    // From a Tailscale peer: /grant endpoint still returns 403.
+    const grantRemote = await invoke('100.64.0.5', '/u/alice/grant', { id: 'grant_forged01' })
+    assert.equal(grantRemote.status, 403)
+    // From loopback: the same approval headers work on "Asks you".
+    const asksLocal = await invoke('127.0.0.1', '/u/alice/mcp/asks', call, forged)
+    assert.equal(asksLocal.json.error, undefined)
+    assert.ok(asksLocal.json.result)
+  } finally {
+    await g.close()
+  }
+})
+
 test('ensureToken: a server set up without a Mac makes its own gateway key, once; never without a gateway of its own', () => {
   let kept = null
   const store = { get: () => kept, set: v => (kept = v) }
@@ -956,7 +1034,7 @@ readline.createInterface({ input: process.stdin }).on('line', l => {
 
 test('accessToken: failedToken refreshes once across concurrent and sequential 401s, handles non-rotating tokens and undefined expiresAt', async () => {
   const dir = fs.mkdtempSync(path.join(root, 'tok-'))
-  let login = { accessToken: 'old-tok', refreshToken: 'rt-1', clientId: 'cid', expiresAt: Date.now() + 300_000, serverUrl: 'https://auth.example.com' }
+  let login = { accessToken: 'old-tok', refreshToken: 'rt-1', clientId: 'cid', expiresAt: Date.now() + 300_000, serverUrl: 'https://svc.example.com/mcp' }
   const store = {
     name: 'alice',
     dir,
@@ -1022,8 +1100,8 @@ test('sealedCall: concurrent refreshes for two approvals are isolated by per-gra
     { f },
   )
   try {
-    gw.takeCred('alice', { id: 'grant_isoA', token: 'a'.repeat(20), name: 'iso', cred: { logins: { accessToken: 'old-A', refreshToken: 'rt-A', clientId: 'cid', expiresAt: Date.now() + 300_000, serverUrl: 'https://iso.example.com' } }, until: Date.now() + 60_000 })
-    gw.takeCred('alice', { id: 'grant_isoB', token: 'b'.repeat(20), name: 'iso', cred: { logins: { accessToken: 'old-B', refreshToken: 'rt-B', clientId: 'cid', expiresAt: Date.now() + 300_000, serverUrl: 'https://iso.example.com' } }, until: Date.now() + 60_000 })
+    gw.takeCred('alice', { id: 'grant_isoA', token: 'a'.repeat(20), name: 'iso', cred: { logins: { accessToken: 'old-A', refreshToken: 'rt-A', clientId: 'cid', expiresAt: Date.now() + 300_000, serverUrl: 'https://iso.example.com/mcp' } }, until: Date.now() + 60_000 })
+    gw.takeCred('alice', { id: 'grant_isoB', token: 'b'.repeat(20), name: 'iso', cred: { logins: { accessToken: 'old-B', refreshToken: 'rt-B', clientId: 'cid', expiresAt: Date.now() + 300_000, serverUrl: 'https://iso.example.com/mcp' } }, until: Date.now() + 60_000 })
     const callA = post(`${u}/mcp/iso`, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x' } }, TOKEN, { 'x-taskdesk-grant': 'grant_isoA', 'x-taskdesk-grant-token': 'a'.repeat(20), 'x-taskdesk-grant-mode': 'write' })
     const callB = post(`${u}/mcp/iso`, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x' } }, TOKEN, { 'x-taskdesk-grant': 'grant_isoB', 'x-taskdesk-grant-token': 'b'.repeat(20), 'x-taskdesk-grant-mode': 'write' })
     // Grant B finishes while Grant A's refresh is still gated, proving separate refresh keys.
@@ -1063,4 +1141,76 @@ test('gateway login: finishing one sign-in keeps another one that started meanwh
   assert.equal((await gw.finishLogin(back(b), { f })).connector, 'beta')
   const left = JSON.parse(fs.readFileSync(gw.PENDING, 'utf8'))
   assert.ok(!left[a.state] && !left[b.state])
+})
+
+test("a connector's sign-in goes with it: gone after remove, never handed to another address under its name", async () => {
+  const s = await loginService()
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ckgone-')))
+  const cdir = path.join(home, '.config', 'taskdesk')
+  fs.mkdirSync(cdir, { recursive: true })
+  fs.writeFileSync(path.join(home, 'claude'), '#!/bin/sh\n', { mode: 0o755 })
+  const env = { ...process.env, HOME: home, TASKDESK_KIT_HOME: cdir, TASKDESK_KIT_SECRETS: 'file', PATH: `${home}:/usr/bin:/bin` }
+  const kit = (...args) => new Promise(resolve => require_spawn(process.execPath, [BIN, ...args], { env, stdio: 'ignore' }).on('exit', resolve))
+  const file = path.join(cdir, 'gateway-logins.json')
+  const login = { serverUrl: 'https://a.example.com/mcp', clientId: 'cid', accessToken: 'at', refreshToken: 'rt' }
+  const signedIn = l => fs.writeFileSync(file, JSON.stringify({ acme: l, other: login }))
+  const saved = () => JSON.parse(fs.readFileSync(file, 'utf8'))
+  try {
+    fs.writeFileSync(path.join(cdir, 'connectors.json'), JSON.stringify({ connectors: { acme: { source: 'url', type: 'http', url: login.serverUrl, login: 'login' } } }))
+    signedIn(login)
+    assert.equal(await kit('remove', 'acme'), 0)
+    assert.deepEqual(saved(), { other: login }, 'gone with its connector, the others stay')
+    // Another address takes the name while a sign-in for the first one is saved (an add over the old connector).
+    signedIn(login)
+    assert.equal(await kit('add', s.url, '--name', 'acme'), 0)
+    assert.equal(saved().acme, undefined, 'not handed to the other address')
+    // Added again at the same address: the sign-in stays.
+    signedIn({ ...login, serverUrl: s.url })
+    assert.equal(await kit('add', s.url, '--name', 'acme'), 0)
+    assert.equal(saved().acme.accessToken, 'at')
+  } finally {
+    await s.close()
+  }
+})
+
+test('a local connector stays alive while a call exceeds idleMs and stops once idle afterwards', async () => {
+  const slowServer = path.join(root, 'slow-mcp.mjs')
+  fs.writeFileSync(
+    slowServer,
+    `import readline from 'node:readline'
+const out = m => process.stdout.write(JSON.stringify(m) + '\\n')
+readline.createInterface({ input: process.stdin }).on('line', l => {
+  const m = JSON.parse(l)
+  if (m.method === 'initialize') return out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'slow', version: '1' } } })
+  if (m.method === 'tools/call') {
+    const ms = Number(m.params?.arguments?.delayMs ?? 0)
+    const reply = () => out({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: String(process.pid) }] } })
+    if (ms > 0) setTimeout(reply, ms)
+    else reply()
+  }
+})
+`,
+  )
+  const { g, u } = await start(
+    { slow: { type: 'stdio', command: 'x' } },
+    { runCommand: () => [process.execPath, slowServer], idleMs: 120 },
+  )
+  try {
+    const call = (id, delayMs) =>
+      post(`${u}/mcp/slow`, { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'wait', arguments: { delayMs } } }).then(r => r.json())
+    // Call lasts 260ms (> 120ms idleMs): the busy counter keeps the idle timer from stopping the process mid-call.
+    const first = await call(1, 260)
+    const pid1 = Number(first.result?.content?.[0]?.text)
+    assert.ok(pid1 > 0, `expected slow call to succeed, got: ${JSON.stringify(first)}`)
+    // A follow-up call immediately after still hits the same process.
+    const second = await call(2, 0)
+    assert.equal(Number(second.result?.content?.[0]?.text), pid1)
+    // Once idle past idleMs, the process is stopped and the next call starts a fresh one.
+    await new Promise(r => setTimeout(r, 220)) // allow: wait past idleMs (120ms) so the idle timer stops the connector
+    const third = await call(3, 0)
+    const pid3 = Number(third.result?.content?.[0]?.text)
+    assert.ok(pid3 > 0 && pid3 !== pid1, `expected a new process after idle stop, got pid=${pid3} (was ${pid1})`)
+  } finally {
+    await g.close()
+  }
 })

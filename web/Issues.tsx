@@ -12,6 +12,7 @@ import { DatePick, TimePick } from "./DatePick.tsx";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { agoText } from "./ago.ts";
 import { api, type Issue, type IssueFields, type IssueGroup, type IssueList, type IssueStatus, type Task } from "./api.ts";
+import { fold, hasFolded } from "./find.ts";
 import { I } from "./icons.tsx";
 import { Badge, Button, Chip, Dot, Empty, IconButton, Segmented, Select, Kbd, SkeletonRows } from "./ui.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
@@ -105,9 +106,10 @@ function TagPick({ value, onChange, tags, onPick }: { value: string; onChange: (
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const field = useRef<HTMLInputElement>(null);
-  const q = value.trim().toLowerCase();
-  const shown = tags.filter((t) => t.name.toLowerCase().includes(q)).slice(0, 12);
-  const fresh = q && !tags.some((t) => t.name.toLowerCase() === q) ? value.trim() : null;
+  const cancelled = useRef(false);
+  const q = fold(value.trim());
+  const shown = tags.filter((t) => hasFolded(t.name, q)).slice(0, 12);
+  const fresh = q && !tags.some((t) => fold(t.name) === q) ? value.trim() : null;
   const rows: { name: string; color?: string; fresh?: boolean }[] = [...shown, ...(fresh ? [{ name: fresh, fresh: true }] : [])];
   const pick = (n: string) => {
     onPick(n);
@@ -131,14 +133,19 @@ function TagPick({ value, onChange, tags, onPick }: { value: string; onChange: (
             aria-activedescendant={listOpen && rows[hi] ? `${listId}-${hi}` : undefined}
             aria-autocomplete="list"
             aria-label={tr("Add a tag")}
-            onFocus={() => setOpen(true)}
-            onBlur={() => (setOpen(false), value.trim() && pick(value.trim()))}
+            onFocus={() => { cancelled.current = false; setOpen(true); }}
+            onBlur={() => {
+              const skip = cancelled.current;
+              cancelled.current = false;
+              setOpen(false);
+              if (!skip && value.trim()) pick(value.trim());
+            }}
             onChange={(e) => (onChange(e.target.value), setHi(0), setOpen(true))}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") (e.preventDefault(), setHi((h) => Math.min(rows.length - 1, h + 1)));
               else if (e.key === "ArrowUp") (e.preventDefault(), setHi((h) => Math.max(0, h - 1)));
               else if (e.key === "Enter") (e.preventDefault(), rows[hi] ? pick(rows[hi].name) : value.trim() && pick(value.trim()));
-              else if (e.key === "Escape") (e.stopPropagation(), onChange(""), (e.target as HTMLInputElement).blur());
+              else if (e.key === "Escape") { e.stopPropagation(); cancelled.current = true; onChange(""); (e.target as HTMLInputElement).blur(); }
             }}
           />
         </span>
@@ -610,7 +617,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       if (k === "/") return take(), searchRef.current?.focus();
       if (k === "v") return take(), setView((v) => (v === "board" ? "list" : "board"));
       if (k === "f") return take(), setWho(nextWho);
-      if (k === "d" || k === "o") return take(), setOrderOpen((o) => !o);
+      if (k === "d") return take(), setOrderOpen((o) => !o);
       if (!i) return;
       if (k === "Enter") return take(), setOpen(i.id);
       if (k === "s") return take(), void edit(i, { status: STATUS_ORDER[(STATUS_ORDER.indexOf(i.status) + 1) % 5] });
@@ -1097,6 +1104,8 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
               disabled={importing}
               onSelect={() => {
                 setImporting(true);
+                // The menu closes on the click: the toast says it runs (Linear can take a few seconds).
+                flash(tr("Importing from Linear…"));
                 api.importLinear().then(
                   (r) => {
                     setImporting(false);
@@ -1628,12 +1637,12 @@ function Detail({
             <>
               <div className="is-session-head">
                 <Avatar who="agent" people={data.people} task={task} />
-                {tr("Agent session")}
+                {tr("Agent chat")}
                 <AgentState task={task} />
               </div>
               <p>{task.now?.text && (task.busy || task.status === "working") ? serverText(task.now.text) : serverText(task.title)}</p>
               <Button size="sm" onClick={() => onOpenTask(task)}>
-                {tr("Open the session")}
+                {tr("Open the chat")}
               </Button>
             </>
           ) : i.status === "done" || i.status === "canceled" ? (
@@ -1641,7 +1650,7 @@ function Detail({
               <div className="is-session-head">{tr(STATUS_NAMES[i.status])}</div>
               {task && (
                 <Button size="sm" onClick={() => onOpenTask(task)}>
-                  {tr("Open its session")}
+                  {tr("Open its chat")}
                 </Button>
               )}
             </>

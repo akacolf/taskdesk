@@ -600,7 +600,7 @@ private fun StepRow(status: String, label: String, text: String?) {
     }
 }
 
-/** J1: the invite link, pasted or scanned (the phone has a camera: PHONE_WHY "invite:scan"). */
+/** J1: the invite link, pasted or scanned (the phone has a camera: PHONE_WHY "invite:scan"), or the short code typed by hand (TypeCode). */
 @Composable
 private fun InviteScreen(joining: Boolean, joinError: String?, onPair: (String) -> Boolean) {
     val p = LocalPalette.current
@@ -637,8 +637,12 @@ private fun InviteScreen(joining: Boolean, joinError: String?, onPair: (String) 
             }
             TextButton(onClick = { scanning = false }) { Text(tr("Hide")) }
         } else OutlinedButton(onClick = { scanning = true; if (!allowed) ask.launch(Manifest.permission.CAMERA) }, enabled = !joining) { Text(tr("Scan the QR code")) }
-        if (denied) Note(tr("Taskdesk may not use the camera, so it cannot scan the code. Allow it, or paste the code below."))
+        if (denied) Note(tr("Taskdesk may not use the camera, so it cannot scan the code. Allow it, or type the code below."))
     }
+    // The server's address and the short code under the QR code (Add phone), when neither scan nor paste works.
+    var typing by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { typing = !typing }, enabled = !joining) { Text(if (typing) tr("Hide") else tr("Type the code instead")) }
+    if (typing) dev.taskdesk.mobile.ui.TypeCode(enabled = !joining, onPair = onPair)
     Note(tr("Where to find it: on a computer that already uses this server, open Settings › Environments › Taskdesk network › Add a computer. Or ask the person who set it up. On the server itself, {cmd} makes a new one.", "cmd" to "sudo taskdesk-join"))
     Primary(if (joining) tr("Connecting…") else tr(SetupFlow.screen("invite").primary), enabled = code.isNotBlank(), busy = joining) { connect(code) }
 }

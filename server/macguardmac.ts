@@ -71,10 +71,10 @@ export const trustedPhoneKey = (): string | null => load().key ?? null;
 const guardOn = (s: Saved) => s.on ?? !!s.key;
 /** Whether the guard is on (this Mac's setting), whether an iPhone is paired (and its public key, so the phone can
  *  tell whether it is the one), this Mac's guard id and its live grants, for the hello. */
-export function guardInfo(): { on: boolean; paired: boolean; phone?: string; mac: string; grants: string[] } {
+export function guardInfo(): { on: boolean; paired: boolean; phone?: string; mac: string; grants: string[]; window: number } {
   const s = load();
   const on = guardOn(s);
-  return { on, paired: !!s.key, ...(s.key ? { phone: s.key } : {}), mac: s.mac, grants: on ? [...live().keys()] : [] };
+  return { on, paired: !!s.key, ...(s.key ? { phone: s.key } : {}), mac: s.mac, grants: on ? [...live().keys()] : [], window: macWindow() };
 }
 
 let grants: Map<string, GrantPayload> | null = null;
@@ -261,22 +261,32 @@ export const _grants = () => live();
 // ---------- approval on this Mac (Touch ID) ----------
 //
 // Besides the iPhone, the person can approve a request right here: the server sends the open request ("guard-ask"),
-// the helper native/macguard.swift (built by install.sh into ~/.taskdesk/bin/taskdesk-guard) shows it with "Approval
-// lasts" (the last choice, 2 hours at first) and asks for Touch ID. The grant is made here and kept like a signed
+// the helper native/macguard.swift (built by install.sh into ~/.taskdesk/bin/taskdesk-guard) asks for Touch ID at once
+// (macOS's own sheet), for as long as this computer's setting says (2 hours at first; ⇧D › Approve commands first). The grant is made here and kept like a signed
 // one; the server only hears the answer. One dialog at a time; a request the iPhone answered first closes it.
 
 export const helperPath = () => process.env.TASKDESK_GUARD_HELPER || path.join(os.homedir(), '.taskdesk', 'bin', 'taskdesk-guard');
 export const hasHelper = () => fs.existsSync(helperPath());
+export const WINDOWS = [0, 15, 60, 120, 240, 480, 1440];
 export const macWindow = () => {
   const w = load().window;
-  return typeof w === 'number' && [0, 15, 60, 120, 240, 480, 1440].includes(w) ? w : 120;
+  return typeof w === 'number' && WINDOWS.includes(w) ? w : 120;
 };
+/**
+ * How long one approval here lasts (0 = this step only): the computer's own setting, picked in the app (⇧D › Approve
+ * commands first). The Touch ID sheet names it, so a longer one set from the server is never approved unseen.
+ */
+export function setWindowHere(minutes: unknown): { ok: boolean; error?: string } {
+  if (typeof minutes !== 'number' || !WINDOWS.includes(minutes)) return { ok: false, error: `minutes must be one of ${WINDOWS.join(', ')}.` };
+  save({ ...load(), window: minutes });
+  return { ok: true };
+}
 
 /** Shows one dialog: resolves {ok, minutes}. Tests replace it. */
 export type Ask = (o: { title: string; info: string; window?: number; button?: string }, started: (p: ChildProcess) => void) => Promise<{ ok: boolean; minutes?: number }>;
 let ask: Ask = (o, started) =>
   new Promise((resolve) => {
-    // button: a plain yes/no step of the person (the guard on or off, forget the iPhone), no "Approval lasts".
+    // button: a plain yes/no step of the person (the guard on or off, forget the iPhone), no time.
     const args = o.button ? ['--title', o.title, '--info', o.info, '--confirm', o.button] : ['--title', o.title, '--info', o.info, '--window', String(o.window ?? 120)];
     let out = '';
     let p: ChildProcess;

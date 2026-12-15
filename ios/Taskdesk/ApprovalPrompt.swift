@@ -27,6 +27,10 @@ final class ApprovalCenter: ObservableObject {
     /// Its ETag (an unchanged answer is a 304, server mobile.ts) and when it was last asked.
     private var vaultEtag: String?
     private var loadedAt: Date?
+    /// The server `items` came from: a decision goes only there. `round` counts `reset()`s, so an answer that was under
+    /// way during a server switch (also there and back) never shows.
+    private var source: Pairing?
+    private var round = 0
 
     var shown: [PendingApproval] { items.filter { !later.contains($0.id) } }
 
@@ -36,6 +40,7 @@ final class ApprovalCenter: ObservableObject {
         // Simulator shots: `-demoApproval login|card|mac|sms|connector` shows that request with demo data.
         if let k = UserDefaults.standard.string(forKey: "demoApproval") {
             items = Self.demo(k)
+            source = Pairing.load()
             update()
             return
         }
@@ -51,6 +56,8 @@ final class ApprovalCenter: ObservableObject {
 
     /// Another server became current (Store.connect), or the last one went: nothing of the old server's requests stays.
     func reset() {
+        round += 1
+        source = nil
         vaultEtag = nil
         loadedAt = nil
         if vault != nil { vault = nil }
@@ -71,7 +78,10 @@ final class ApprovalCenter: ObservableObject {
         loading = true
         defer { loading = false }
         // A forced read takes the whole answer: a request put off with Later comes back even when nothing changed.
+        let asked = round
         guard let r = try? await API(pairing: pairing).exchange("/api/vault", timeout: 10, ifNoneMatch: force ? nil : vaultEtag) else { return }
+        // Another server became current while this read ran (Store.connect → reset): its requests are not this server's.
+        guard Self.fits(asked: pairing, round: asked, current: Pairing.load(), now: round) else { return }
         loadedAt = Date()
         vaultEtag = r.etag
         if r.notModified { return }
@@ -89,7 +99,23 @@ final class ApprovalCenter: ObservableObject {
         later.formIntersection(list.map(\.id))
         // A request on screen keeps its object while the person looks at it (only its decided state ends it).
         items = list
+        source = pairing
         update()
+    }
+
+    /// May an answer read from `asked` in `round` show? Only while that server is still current and no reset ran since.
+    nonisolated static func fits(asked: Pairing, round: Int, current: Pairing?, now: Int) -> Bool {
+        round == now && asked == current
+    }
+
+    /// The server a request on screen came from, which its decision goes to; nil when the request is gone (a server
+    /// switch reset the list), so nothing is opened with Face ID or sent to another server.
+    nonisolated static func server(of id: String, items: [String], failed: String?, source: Pairing?) -> Pairing? {
+        items.contains(id) || failed == id ? source : nil
+    }
+
+    func server(of id: String) -> Pairing? {
+        Self.server(of: id, items: items.map(\.id), failed: result?.failed?.id, source: source)
     }
 
     /// For a reader that polls too (ApprovalsCard): reads again only when the copy here is older than `age` seconds.
@@ -113,28 +139,29 @@ final class ApprovalCenter: ObservableObject {
 
     func finished(_ id: String, _ note: ApproveActions.Note?, denied: Bool = false, failed: PendingApproval? = nil) {
         items.removeAll { $0.id == id }
-        if let note {
-            result = (id, note, denied, failed)
-            // A failure waits for the person (Try again or Later); it never turns into a request whose only way out is Deny.
-            if failed != nil {
-                update()
-                Task { await refresh() }
-                return
-            }
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(note.ok ? 1.4 : 3.5))
-                guard let self, self.result?.id == id else { return }
-                self.result = nil
-                self.update()
-            }
-        }
+        if let note { showResult(id, note, denied: denied, failed: failed) }
         update()
         Task { await refresh() }
     }
 
-    /// After a failure: Later closes it (a request that is still open on Taskdesk, an SMS code or the Mac, waits under
-    /// Later; a login or an account request ended with the failure, and the agent was told it may ask again).
-    func dismissFailure() {
+    /// Shows the outcome. A failure with Try again waits for the person (Try again, Later or a tap outside); it never
+    /// turns into a request whose only way out is Deny. Every other outcome closes by itself.
+    private func showResult(_ id: String, _ note: ApproveActions.Note, denied: Bool = false, failed: PendingApproval? = nil) {
+        result = (id, note, denied, failed)
+        update()
+        guard failed == nil else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(note.ok ? 1.4 : 3.5))
+            guard let self, self.result?.id == id, self.result?.failed == nil else { return }
+            self.result = nil
+            self.update()
+        }
+    }
+
+    /// Closes the outcome now: Later, a tap outside or a swipe down (a request that is still open on Taskdesk, an SMS
+    /// code or the Mac, waits under Later; a login or an account request ended with the failure, and the agent was
+    /// told it may ask again).
+    func dismissResult() {
         guard let r = result else { return }
         if let a = r.failed { later.insert(a.id) }
         result = nil
@@ -147,15 +174,15 @@ final class ApprovalCenter: ObservableObject {
         guard let r = result, let a = r.failed else { return }
         switch a {
         case .login, .connector:
-            guard let pairing = Pairing.load() else { return }
+            guard let pairing = server(of: a.id) else { return }
             switch await ApproveActions.retry(api: API(pairing: pairing), path: a.path) {
             case .success(let id):
                 result = nil
                 await refresh(force: true)
                 await show(a.isConnector ? "c:\(id)" : "l:\(id)")
             case .failure(let e):
-                result = (r.id, (false, e.localizedDescription), false, nil)
-                update()
+                // Closes by itself like every outcome without Try again (it used to stay with no way out).
+                showResult(r.id, (false, e.localizedDescription))
             }
         case .sms, .mac:
             later.remove(a.id)
@@ -324,12 +351,35 @@ struct ApprovalPrompt: View {
     @State private var auto: (code: String, sender: String?)?
     @State private var appeared = false
     @FocusState private var codeFocus: Bool
+    @State private var drag: CGFloat = 0
+
+    /// Tap outside or swipe down: always closes, also while a call is under way (an approval that finishes after it
+    /// still shows its outcome, which closes the same way).
+    private func close() {
+        if center.result != nil { center.dismissResult() }
+        else if let a = center.shown.first { center.putOff(a.id) }
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
+            // A tap outside the card closes it: an outcome at once, a request goes to Later (like its Later button).
             Color.black.opacity(appeared ? 0.45 : 0).ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { close() }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(tr("Close"))
             if appeared {
                 card
+                    .offset(y: drag)
+                    .simultaneousGesture(
+                        DragGesture()
+                            .onChanged { v in drag = max(0, v.translation.height) }
+                            .onEnded { v in
+                                // A swipe down closes it the same way; a short pull springs back.
+                                if v.translation.height > 80 || v.predictedEndTranslation.height > 200 { close() }
+                                withAnimation(.spring(duration: 0.3)) { drag = 0 }
+                            }
+                    )
                     .transition(.move(edge: .bottom))
             }
         }
@@ -380,7 +430,7 @@ struct ApprovalPrompt: View {
                         }
                         .disabled(busy)
                     }
-                    Button { center.dismissFailure() } label: {
+                    Button { center.dismissResult() } label: {
                         Text(tr("Later")).font(.headline).frame(maxWidth: .infinity, minHeight: 48)
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Palette.line, lineWidth: 1))
                     }
@@ -500,7 +550,7 @@ struct ApprovalPrompt: View {
     }
 
     private func approve(_ a: PendingApproval) async {
-        guard let pairing = Pairing.load() else { return }
+        guard let pairing = center.server(of: a.id) else { return }
         let api = API(pairing: pairing)
         busy = true
         defer { busy = false }
@@ -518,7 +568,7 @@ struct ApprovalPrompt: View {
     }
 
     private func deny(_ a: PendingApproval) async {
-        guard let pairing = Pairing.load() else { return }
+        guard let pairing = center.server(of: a.id) else { return }
         busy = true
         defer { busy = false }
         let failed = await ApproveActions.deny(api: API(pairing: pairing), path: a.path)

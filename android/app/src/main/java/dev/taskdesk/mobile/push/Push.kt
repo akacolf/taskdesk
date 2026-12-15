@@ -86,11 +86,14 @@ object Push {
                 sending += sid
             }
             try {
+                // This server's own sealing key (PushSeal): no server can seal notifications of another.
+                val sealKey = PushSeal.keyBase64(ctx, sid)
                 val r = Api(pairing).registerPush(
                     t, Build.MODEL ?: "Android", muted = muted, off = off,
-                    key = PushSeal.keyBase64(ctx), bundle = BuildConfig.APPLICATION_ID, project = BuildConfig.FCM_PROJECT_ID, sid = sid,
+                    key = sealKey, bundle = BuildConfig.APPLICATION_ID, project = BuildConfig.FCM_PROJECT_ID, sid = sid,
                 )
                 synchronized(sending) { sent[sid] = what to now }
+                if (sealKey != null) PushSeal.told(ctx, sid)
                 if (current) _configured.value = r
             } finally {
                 synchronized(sending) { sending -= sid }
@@ -142,8 +145,9 @@ object Push {
             .addOnFailureListener { c.resume(null) }
     }
 
-    /** A removed server stops pushing to this phone; the seal key stays for the other servers. */
+    /** A removed server stops pushing to this phone, and its own seal key goes (each server has its own). */
     suspend fun stop(ctx: Context, pairing: Pairing) {
+        PushSeal.forget(ctx, dev.taskdesk.mobile.Servers.idOf(pairing))
         if (!TaskdeskApp.pushBuilt) return
         fcmToken()?.let { t -> runCatching { Api(pairing).removePush(t) } }
         synchronized(sending) { sent.remove(dev.taskdesk.mobile.Servers.idOf(pairing)) }

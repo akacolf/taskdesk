@@ -8,6 +8,9 @@ test("firstNameOf / fullNameOf: from how a mail names a person", () => {
   assert.equal(firstNameOf("jane.doe@example.com"), "Jane");
   assert.equal(firstNameOf("info@example.com"), "");
   assert.equal(firstNameOf("noreply@example.com"), "");
+  assert.equal(firstNameOf("no-reply@example.com"), "");
+  assert.equal(firstNameOf("do-not-reply@example.com"), "");
+  assert.equal(firstNameOf("nora.smith@example.com"), "Nora");
   assert.equal(firstNameOf("Bob"), "Bob");
   assert.equal(firstNameOf("Ana Lima"), "Ana");
   assert.equal(fullNameOf("Ana Lima"), "Ana Lima");
@@ -64,6 +67,18 @@ test("matchSnippets: name start, word start, fuzzy letters, then the text", () =
   assert.deepEqual(matchSnippets(all, "fup").map((s) => s.name), ["Follow-up"]);
   assert.deepEqual(matchSnippets(all, "plans").map((s) => s.name), ["Pricing"]);
   assert.deepEqual(matchSnippets(all, "zzz"), []);
+});
+
+test("matchSnippets: accents do not count, in the name, the subject and the text", () => {
+  const all = [
+    { name: "Cotización", body: "Adjunto el precio" },
+    { name: "Intro", subject: "Reunión", body: "Hola" },
+    { name: "Thanks", body: "À bientôt" },
+  ];
+  assert.deepEqual(matchSnippets(all, "cotizacion").map((s) => s.name), ["Cotización"]);
+  assert.deepEqual(matchSnippets(all, "cotización").map((s) => s.name), ["Cotización"]);
+  assert.deepEqual(matchSnippets(all, "reunion").map((s) => s.name), ["Intro"]);
+  assert.deepEqual(matchSnippets(all, "bientot").map((s) => s.name), ["Thanks"]);
 });
 
 test("addRecipients: each address once, the field's own first", () => {

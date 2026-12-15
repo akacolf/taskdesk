@@ -133,6 +133,10 @@ final class ChatModel: ObservableObject {
         var createdAt: Double?
         var updatedAt: Double?
         var owner: String?
+        /// "Steps in the chat" and whether the agent works now (since when): the fold of finished turns.
+        var steps: String?
+        var live: Bool
+        var liveSince: Double?
     }
 
     init(taskId: String, store: Store) {
@@ -221,8 +225,12 @@ final class ChatModel: ObservableObject {
     private func key() -> DeriveKey {
         let t = store.task(taskId)
         return DeriveKey(me: store.me?.person, multiplayer: store.multiplayer, people: store.multiplayer ? store.people : [:],
-                         prompt: t?.prompt, createdAt: t?.createdAt, updatedAt: t?.createdAt == nil ? t?.updatedAt : nil, owner: t?.owner)
+                         prompt: t?.prompt, createdAt: t?.createdAt, updatedAt: t?.createdAt == nil ? t?.updatedAt : nil, owner: t?.owner,
+                         steps: store.me?.chatSteps, live: Self.live(t), liveSince: Self.live(t) ? t?.turnStartedAt : nil)
     }
+
+    /// The agent works on this task now: its turn never folds.
+    nonisolated static func live(_ t: TaskItem?) -> Bool { t?.busy == true || t?.status == "working" }
 
     // MARK: Events
 
@@ -306,6 +314,7 @@ final class ChatModel: ObservableObject {
         }
         do {
             // Only once the model has the server's chat: an etag of its own (a copy from the cache has none).
+            let cacheRound = ChatCache.round
             let got = try await api.events(taskId, etag: loaded && !events.isEmpty ? etag : nil)
             // A newer load started meanwhile: its answer counts, not this older one.
             guard gen == generation else { return }
@@ -335,7 +344,8 @@ final class ChatModel: ObservableObject {
                 live.settle(list, loadStarted: started)
             }
             VoiceOutbox.shared.settle(taskId: taskId, events: list)
-            ChatCache.set(taskId, list, updatedAt: store.task(taskId)?.updatedAt)
+            // A server switch or Disconnect (ChatCache.clear) ran meanwhile: the old server's chat is not cached again.
+            if ChatCache.current(cacheRound) { ChatCache.set(taskId, list, updatedAt: store.task(taskId)?.updatedAt) }
             if error != nil { error = nil }
             if loadError != nil { loadError = nil }
         } catch {
@@ -540,6 +550,8 @@ final class ChatModel: ObservableObject {
         }
         quotableCache = cache
         out.quotable = quotable
+        // The person's "Steps in the chat" (TurnFold.swift): finished turns fold into one line, or steps leave the chat.
+        out.rows = TurnFold.rows(rows, mode: ChatSteps(rawValue: store.me?.chatSteps ?? "") ?? .fold, live: Self.live(task), liveSince: task?.turnStartedAt)
 
         out.replyCount = events.filter { $0.kind == "user" && $0.by != "orchestrator" && $0.by != "system" }.count
         out.steps = Plan.of(events)
@@ -563,6 +575,8 @@ final class ChatLayout {
     var cardTop: CGFloat = 0
     var bottomY: CGFloat = 0
     var spinnerNear = false
+    /// The chat is scrolled to its very bottom (ChatScroll.atBottom; TaskDetailView.setAtEnd keeps it).
+    var atEnd = true
     /// Earlier pages load only after the chat first scrolled to its newest part (not while it lays out at the top).
     var pagingReady = false
     /// While earlier messages load: the row that was at the top, so the chat stays on it.
@@ -571,11 +585,9 @@ final class ChatLayout {
     /// Where the visible chat ends (the top of the reply box).
     var sightLine: CGFloat { viewHeight - insetHeight - 4 }
 
-    /// The person is at the newest part of the chat (its end, or the open card's top is in sight): new messages
-    /// scroll into view. Scrolled up to read older ones, the chat stays where it is.
-    func atNewest(card: Bool) -> Bool {
-        bottomY < sightLine + 160 || (card && cardTop < sightLine)
-    }
+    /// The person is at the very bottom of the chat: new messages scroll into view. Scrolled up even a little (to
+    /// read an older message, or the open card), the chat stays where it is (web/chatscroll.ts).
+    func atNewest(card: Bool) -> Bool { atEnd }
 }
 
 /// Builds its content again when `object` changes, and only that part of the screen (the composer observes the

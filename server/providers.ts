@@ -26,8 +26,8 @@ import { Acp, AGY_SYSTEM, NOT_SIGNED_IN, agyBin, agyLoginArgs, googleModels, goo
 import { deleteProviderKey } from './tokenstore.ts';
 import { setAside } from './setaside.ts';
 import { deleteSecret } from '../kit/lib/secrets.mjs';
-import { noteSecretCheck, putSecret, pw, removeSecret, secretKnown, serverSecret } from './secrets.ts';
-import { accountLoginCommand, activeAccount, accountOf as claudeAccountOf, claudeConfigured } from './accounts.ts';
+import { findSecret, noteSecretCheck, putSecret, pw, removeSecret, secretKnown, serverSecret } from './secrets.ts';
+import { accountLoginCommand, activeAccount, accountOf as claudeAccountOf, claudeConfigured, claudeSignedInQuiet } from './accounts.ts';
 import { agentEnvOf, agentKeyNames, agentStoreKey, loginMethodsOf, type LoginMethod, type MethodCommands } from './loginmethods.ts';
 import { tierModels, type TierModel } from './fallback.ts';
 import { openModel } from './openmodels.ts';
@@ -73,6 +73,9 @@ export type ProviderStatus = Provider & {
   signIn?: string;
   /** The person may set the address (local servers, custom endpoints); fixed for OpenRouter, Codex, Antigravity. */
   editableUrl: boolean;
+  /** Places where its agent cannot run now, with the reason in words (the person's computer: not installed or signed
+   *  in there, agentready.ts). Missing: it can run wherever its engine may (`caps`). */
+  places?: Record<string, string>;
   ready: boolean;
   status: string;
   keyCommand?: string;
@@ -399,7 +402,7 @@ export function removeProvider(id: string) {
 const KIT_LINK = path.join(os.homedir(), '.local/bin/taskdesk');
 const KIT = fs.existsSync(KIT_LINK) ? KIT_LINK : undefined;
 
-/** A provider key on a computer or a one-person server: from the person's vaults (secrets.ts, Settings › Keys),
+/** A provider key on a computer or a one-person server: from the person's vaults (secrets.ts, Settings › Passwords and keys › Keys),
  *  else where it was kept before (the Keychain, the kit's store, the env file) while those are still read. Never logged,
  *  never sent to the app. */
 export function readKey(name: string | undefined): string | null {
@@ -427,7 +430,7 @@ export function keyHelperCommand(o: { platform: NodeJS.Platform; key: string; no
 
 export const keyCommand = (name: string) => {
   if (!KEY_NAME.test(name)) throw new Error('Bad key name.');
-  // Into the person's vaults (Settings › Keys) through the kit, on every platform.
+  // Into the person's vaults (Settings › Passwords and keys › Keys) through the kit, on every platform.
   if (process.platform !== 'darwin' || !caps.keychain) return `${kitCommand()} secret set ${name}`;
   return KIT ? `taskdesk secret set ${name}` : `security add-generic-password -U -s taskdesk -a ${name} -w`;
 };
@@ -557,6 +560,12 @@ export const CODEX_SYSTEM = '/usr/local/bin/codex';
 const codexSystemCheck = () => process.env.TASKDESK_CODEX_SYSTEM_CHECK || CODEX_SYSTEM;
 /** The Codex CLI this machine runs: the shared one on a shared server, else the bundled or installed one. */
 export const codexCli = (): string | null => (perPerson() ? (fs.existsSync(codexSystemCheck()) ? CODEX_SYSTEM : null) : codexBin());
+
+/** On a shared server every person without a Claude Code of their own runs the root-owned one (scripts/install-claude.sh,
+ *  the run-as wrapper's mode claude); their sign-in is their own ~/.claude. */
+export const CLAUDE_SYSTEM = '/usr/local/bin/claude';
+/** Is the shared one there (tests point the check at a stand-in)? */
+export const claudeSystemInstalled = (): boolean => fs.existsSync(process.env.TASKDESK_CLAUDE_SYSTEM_CHECK || CLAUDE_SYSTEM);
 
 /**
  * Another sign-in of Codex or Antigravity, like Claude's accounts: every provider of the kind but the first (id
@@ -1249,8 +1258,47 @@ function commandsOf(p: Provider, spec: AcpAgentSpec | undefined, person: string 
   return {};
 }
 
+/** A provider's sign-in commands here, from its static methods (nothing run, nothing probed): a card watch matches a
+ *  card's command against them (cardwatch.ts). */
+export function loginCommandsOf(p: Provider, person: string | null | undefined): string[] {
+  const spec = p.kind === 'acp' ? agentSpec(p.agent) : undefined;
+  try {
+    return loginMethodsOf(p, place(), commandsOf(p, spec, person)).flatMap((m) => (m.command ? [m.command] : []));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether a provider is signed in for this person, for a card watch (cardwatch.ts): from what Taskdesk keeps only, no
+ * key value read, no network, no agent run, and never through another member's grant. null: cannot tell (a ChatGPT or
+ * Google sign-in of Codex, Antigravity, an ACP agent, a local server): such a card needs the agent's own `watch`.
+ */
+export function signedInQuiet(p: Provider, person: string | null): boolean | null {
+  if (p.kind === 'claude') return claudeSignedInQuiet(person);
+  const own = (name: string) => !!findSecret(pw(person), name);
+  // Signs in with an account of its own; its key is only one way in: a key there says yes, none says nothing.
+  if (p.kind === 'codex' || p.kind === 'antigravity' || p.kind === 'acp') return p.key && own(p.key) ? true : null;
+  if (!needsKey(p) || !p.key) return null;
+  return own(p.key);
+}
+
+/** Deduplicates concurrent live status checks for the same provider and person (e.g. several tasks hitting a limit at once). */
+const statusInFlight = new Map<string, Promise<ProviderStatus>>();
+
 /** Whether the provider can run now, in one line for the switch dialog. */
-export async function providerStatus(p: Provider, person?: string | null): Promise<ProviderStatus> {
+export function providerStatus(p: Provider, person?: string | null): Promise<ProviderStatus> {
+  const key = `${p.id}\0${p.kind}\0${person ?? ''}`;
+  const pending = statusInFlight.get(key);
+  if (pending) return pending;
+  const run = computeProviderStatus(p, person).finally(() => {
+    if (statusInFlight.get(key) === run) statusInFlight.delete(key);
+  });
+  statusInFlight.set(key, run);
+  return run;
+}
+
+async function computeProviderStatus(p: Provider, person?: string | null): Promise<ProviderStatus> {
   const info = KINDS[p.kind];
   const engine = engineOf(p);
   const signIn = p.kind === 'acp' ? agentSpec(p.agent)?.label : info.signIn;
@@ -1295,7 +1343,7 @@ export async function providerStatus(p: Provider, person?: string | null): Promi
         ...(usage.length ? { usage } : {}),
       };
     } catch (e) {
-      // Refused (401/403): the key's check on Settings › Keys says so too; a network error says nothing about it.
+      // Refused (401/403): the key's check on Settings › Passwords and keys › Keys says so too; a network error says nothing about it.
       const msg = (e as Error).message;
       if (!keySharedFrom && p.key && /\b40[13]\b/.test(msg)) noteSecretCheck(perPerson() ? person ?? '' : '', p.key, 'taskdesk', { ok: false, detail: `OpenRouter refused it (${msg})` });
       return { ...base, ready: false, status: `Key does not work (${msg})` };
@@ -1436,8 +1484,10 @@ export function providerCatalog(): CatalogEntry[] {
   const demoMissing = new Set(['muse-code', 'goose']);
   const kinds: CatalogEntry[] = (['claude', 'codex', 'antigravity', 'openrouter', 'ollama', 'lmstudio', 'anthropic'] as Kind[]).map((kind) => {
     const info = KINDS[kind];
-    const installed = kind === 'codex' ? DEMO || !!codexCli() : kind === 'antigravity' ? DEMO || !!agyBin() : undefined;
-    const script = kind === 'codex' ? 'install-codex.sh' : kind === 'antigravity' ? 'install-agy.sh' : null;
+    // Claude Code: on a shared server the one every new person runs (scripts/install-claude.sh); elsewhere the
+    // welcome tour installs it, so no admin command there.
+    const installed = kind === 'codex' ? DEMO || !!codexCli() : kind === 'antigravity' ? DEMO || !!agyBin() : kind === 'claude' && perPerson() ? DEMO || claudeSystemInstalled() : undefined;
+    const script = kind === 'codex' ? 'install-codex.sh' : kind === 'antigravity' ? 'install-agy.sh' : kind === 'claude' ? 'install-claude.sh' : null;
     return {
       kind,
       label: info.label,

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const SCRIPT = fileURLToPath(new URL('./server/taskdesk-backup', import.meta.url));
 
-function runBackup({ secretsExists, customPaths }) {
+function runBackup({ secretsExists, customPaths, stateDirs = [] }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-backup-test-'));
   try {
     const bin = path.join(tmp, 'bin');
@@ -26,6 +26,8 @@ function runBackup({ secretsExists, customPaths }) {
     );
     const secretsDir = path.join(tmp, 'secrets');
     if (secretsExists) fs.mkdirSync(secretsDir, { mode: 0o700 });
+    const stateRoot = path.join(tmp, 'root');
+    for (const dir of stateDirs) fs.mkdirSync(path.join(stateRoot, dir), { recursive: true });
     const envFile = path.join(tmp, 'backup.env');
     fs.writeFileSync(
       envFile,
@@ -41,13 +43,14 @@ function runBackup({ secretsExists, customPaths }) {
         PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
         TASKDESK_BACKUP_ENV: envFile,
         TASKDESK_SECRETS_DIR: secretsDir,
+        TASKDESK_STATE_ROOT: stateRoot,
         BACKUP_LAST_OK: lastOk,
       },
       encoding: 'utf8',
     });
     const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
     const backupLine = calls.find((l) => l.startsWith('backup ')) ?? '';
-    return { backupLine, secretsDir, lastOkExists: fs.existsSync(lastOk) };
+    return { backupLine, secretsDir, stateRoot, lastOkExists: fs.existsSync(lastOk) };
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -70,6 +73,20 @@ test('taskdesk-backup: explicit BACKUP_PATHS overrides the default list verbatim
   const custom = runBackup({ secretsExists: true, customPaths: '/srv/custom-a /srv/custom-b' });
   assert.ok(custom.backupLine.endsWith('/srv/custom-a /srv/custom-b'), custom.backupLine);
   assert.ok(!custom.backupLine.includes(custom.secretsDir), custom.backupLine);
+});
+
+// Without Headscale's database and keys a restored server is a new network: every computer and phone has to join again.
+test('taskdesk-backup: default BACKUP_PATHS includes the state kept under /var/lib when present', () => {
+  const dirs = ['/var/lib/headscale', '/var/lib/taskdesk-mesh', '/var/lib/taskdesk-accounts'];
+  const all = runBackup({ secretsExists: false, stateDirs: dirs });
+  const paths = all.backupLine.split(' ');
+  for (const dir of dirs) assert.ok(paths.includes(all.stateRoot + dir), `expected ${dir} in: ${all.backupLine}`);
+
+  const none = runBackup({ secretsExists: false });
+  assert.ok(!none.backupLine.includes(none.stateRoot), `should omit missing state folders: ${none.backupLine}`);
+
+  const custom = runBackup({ secretsExists: false, stateDirs: dirs, customPaths: '/srv/custom-a' });
+  assert.ok(!custom.backupLine.includes(custom.stateRoot), custom.backupLine);
 });
 
 // `restic backup` ends with `code` and writes `stderr`; every other restic call works. What the run did.
@@ -122,4 +139,174 @@ test('taskdesk-backup: files deleted while restic ran do not fail the backup, ot
   const fatal = runWithBackupResult(1, 'Fatal: unable to open repository\n');
   assert.equal(fatal.status, 1);
   assert.ok(!fatal.lastOk && !fatal.forgot);
+});
+
+// restic restores files with the old server's numeric ids. A restore to / gives each restored tree the ids its owner
+// has on this server (scripts/server/taskdesk-backup, owners_here). Stubs: `id` knows this server's users, `stat`
+// tells the restored folders' owners (the old server's ids), `chown` only records.
+function runRestore(target, { here, old }) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-restore-test-'));
+  try {
+    const bin = path.join(tmp, 'bin');
+    const root = path.join(tmp, 'root');
+    const log = path.join(tmp, 'chown.log');
+    fs.mkdirSync(bin);
+    for (const dir of Object.keys(old)) fs.mkdirSync(path.join(root, dir), { recursive: true });
+    const stub = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+    const users = Object.entries(here).map(([u, [uid, gid]]) => `${u}) [ "$1" = -g ] && echo ${gid} || echo ${uid} ;;`).join('\n');
+    stub('id', `[ $# -le 1 ] && { echo 0; exit 0; }\ncase "$2" in\n${users}\n*) exit 1 ;;\nesac`);
+    const owners = Object.entries(old).map(([dir, [uid, gid]]) => `${JSON.stringify(path.join(root, dir))}) [ "$2" = %g ] && echo ${gid} || echo ${uid} ;;`).join('\n');
+    stub('stat', `case "\${!#}" in\n${owners}\n*) echo 0 ;;\nesac`);
+    stub('chown', `printf '%s\\n' "$*" >> ${JSON.stringify(log)}`);
+    stub('restic', 'exit 0');
+    const envFile = path.join(tmp, 'backup.env');
+    fs.writeFileSync(envFile, 'RESTIC_REPOSITORY=/tmp/fake-repo\n');
+    const where = target === '/' ? '/' : path.join(tmp, target);
+    const res = spawnSync('bash', [SCRIPT, 'restore', 'latest', where], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TASKDESK_BACKUP_ENV: envFile, TASKDESK_STATE_ROOT: root, TASKDESK_SECRETS_DIR: '/srv/taskdesk/secrets' },
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => l.replaceAll(root, '')) : [];
+    const modes = Object.fromEntries(Object.keys(old).map((dir) => [dir, fs.statSync(path.join(root, dir)).mode & 0o777]));
+    const targetMode = target === '/' ? null : fs.statSync(where).mode & 0o777;
+    return { calls, modes, targetMode, stderr: res.stderr };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test('taskdesk-backup: a restore to / gives each home and the service folders the ids of this server', () => {
+  // Old server: alice 1002, bob 1003, taskdesk 1001, carol 1004. Here: alice and bob swapped, taskdesk 1005, no carol.
+  const here = { 'td-alice': [1003, 1003], 'td-bob': [1002, 1002], taskdesk: [1005, 1005], ubuntu: [1000, 1000] };
+  const old = {
+    'home/td-alice': [1002, 1002],
+    'home/td-bob': [1003, 1003],
+    'home/td-carol': [1004, 1004],
+    'home/ubuntu': [1000, 1000],
+    'home/lost+found': [0, 0],
+    'var/lib/taskdesk-accounts/alice': [1002, 1002],
+    'srv/taskdesk': [1001, 1001],
+    'srv/taskdesk/data': [1001, 1001],
+    'srv/taskdesk/secrets': [1001, 1001],
+  };
+  const { calls, modes, stderr } = runRestore('/', { here, old });
+  assert.deepEqual(calls, [
+    '-R -h -P --from=1002 1003 /home/td-alice',
+    '-R -h -P --from=:1002 :1003 /home/td-alice',
+    '-R -h -P --from=1002 1003 /var/lib/taskdesk-accounts/alice',
+    '-R -h -P --from=:1002 :1003 /var/lib/taskdesk-accounts/alice',
+    '-R -h -P --from=1003 1002 /home/td-bob',
+    '-R -h -P --from=:1003 :1002 /home/td-bob',
+    '-h root:root /home/td-carol',
+    '-h -P --from=1001 1005 /srv/taskdesk',
+    '-h -P --from=:1001 :1005 /srv/taskdesk',
+    '-R -h -P --from=1001 1005 /srv/taskdesk/data',
+    '-R -h -P --from=:1001 :1005 /srv/taskdesk/data',
+    '-R -h -P --from=1001 1005 /srv/taskdesk/secrets',
+    '-R -h -P --from=:1001 :1005 /srv/taskdesk/secrets',
+  ]);
+  // carol is not on this server: her home is root's only until she is added and the restore runs again.
+  assert.equal(modes['home/td-carol'], 0o700);
+  assert.match(stderr, /no user td-carol here/);
+});
+
+test('taskdesk-backup: a restore elsewhere changes no owners and the new target folder is root only', () => {
+  const { calls, targetMode } = runRestore('elsewhere', { here: { 'td-alice': [1003, 1003] }, old: { 'home/td-alice': [1002, 1002] } });
+  assert.deepEqual(calls, []);
+  assert.equal(targetMode, 0o700);
+});
+
+// Headscale writes its SQLite database while the backup runs: restic gets a consistent `sqlite3 .backup` dump in
+// /var/backups/taskdesk/headscale, never the live file. Here a writer commits rows the whole time.
+function runNetworkBackup({ brokenSqlite = false } = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-backup-hs-'));
+  const root = path.join(tmp, 'root');
+  const hs = path.join(root, 'var/lib/headscale');
+  fs.mkdirSync(hs, { recursive: true });
+  const db = path.join(hs, 'db.sqlite');
+  const writer = spawnSync('python3', ['-I', '-c', `
+import sqlite3, os, sys, time
+c = sqlite3.connect(sys.argv[1]); c.execute('pragma journal_mode=wal'); c.execute('create table n (id integer primary key, k blob)'); c.commit(); c.close()
+if os.fork() == 0:
+    os.setsid()
+    nul = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2): os.dup2(nul, fd)
+    # A connection of its own: one carried across fork() loses its file locks when the parent exits, and the
+    # dump then copies pages mid-write (a malformed copy about one run in three).
+    c = sqlite3.connect(sys.argv[1])
+    end = time.time() + 1.5
+    while time.time() < end:
+        c.execute('insert into n (k) values (randomblob(4096))'); c.commit()
+    os._exit(0)
+time.sleep(0.3)
+`, db], { encoding: 'utf8' });
+  assert.equal(writer.status, 0, writer.stderr);
+  try {
+    const bin = path.join(tmp, 'bin');
+    fs.mkdirSync(bin);
+    const log = path.join(tmp, 'restic.log');
+    fs.writeFileSync(path.join(bin, 'id'), '#!/usr/bin/env bash\necho 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'restic'), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nexit 0\n`, { mode: 0o755 });
+    if (brokenSqlite) fs.writeFileSync(path.join(bin, 'sqlite3'), '#!/usr/bin/env bash\necho "database is locked" >&2; exit 5\n', { mode: 0o755 });
+    const envFile = path.join(tmp, 'backup.env');
+    fs.writeFileSync(envFile, 'RESTIC_REPOSITORY=/tmp/fake-repo\n');
+    const lastOk = path.join(tmp, 'last-ok');
+    const r = spawnSync('bash', [SCRIPT, 'run'], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TASKDESK_BACKUP_ENV: envFile, TASKDESK_SECRETS_DIR: path.join(tmp, 'none'), TASKDESK_STATE_ROOT: root, BACKUP_LAST_OK: lastOk },
+      encoding: 'utf8',
+    });
+    const backupLine = fs.readFileSync(log, 'utf8').split('\n').find((l) => l.startsWith('backup ')) ?? '';
+    const dump = path.join(root, 'var/backups/taskdesk/headscale/db.sqlite');
+    const check = fs.existsSync(dump) ? execFileSync('sqlite3', [dump, 'pragma quick_check; select count(*) > 0 from n;'], { encoding: 'utf8' }).trim() : '';
+    return { status: r.status, stderr: r.stderr, backupLine, root, check, lastOk: fs.existsSync(lastOk) };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test('taskdesk-backup: Headscale\'s live database goes into the backup as a consistent dump', () => {
+  const r = runNetworkBackup();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.check, 'ok\n1');
+  const args = r.backupLine.split(' ');
+  assert.ok(args.includes(`${r.root}/var/backups/taskdesk/headscale`), r.backupLine);
+  for (const f of ['db.sqlite', 'db.sqlite-wal', 'db.sqlite-shm']) assert.ok(r.backupLine.includes(`--exclude ${r.root}/var/lib/headscale/${f}`), r.backupLine);
+
+  // No dump: everything else is still backed up, and the run fails with a message.
+  const bad = runNetworkBackup({ brokenSqlite: true });
+  assert.equal(bad.status, 1);
+  assert.ok(bad.lastOk && bad.backupLine.includes(`${bad.root}/var/lib/headscale`), bad.backupLine);
+  assert.ok(!bad.backupLine.includes('/var/backups/taskdesk/headscale'), bad.backupLine);
+  assert.match(bad.stderr, /not the Taskdesk network's database/);
+});
+
+test('taskdesk-backup: a restore to / puts the dump back as Headscale\'s database', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-restore-hs-'));
+  try {
+    const root = path.join(tmp, 'root');
+    const hs = path.join(root, 'var/lib/headscale');
+    const dumpDir = path.join(root, 'var/backups/taskdesk/headscale');
+    fs.mkdirSync(hs, { recursive: true });
+    fs.mkdirSync(dumpDir, { recursive: true });
+    fs.writeFileSync(path.join(dumpDir, 'db.sqlite'), 'dump');
+    fs.writeFileSync(path.join(hs, 'db.sqlite-wal'), 'stale');
+    const bin = path.join(tmp, 'bin');
+    fs.mkdirSync(bin);
+    const me = [process.getuid(), process.getgid()];
+    fs.writeFileSync(path.join(bin, 'id'), `#!/usr/bin/env bash\ncase "$*" in "-u headscale") echo ${me[0]} ;; "-g headscale") echo ${me[1]} ;; -u|"") echo 0 ;; *) exit 1 ;; esac\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'restic'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+    const envFile = path.join(tmp, 'backup.env');
+    fs.writeFileSync(envFile, 'RESTIC_REPOSITORY=/tmp/fake-repo\n');
+    const r = spawnSync('bash', [SCRIPT, 'restore', 'latest', '/'], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TASKDESK_BACKUP_ENV: envFile, TASKDESK_STATE_ROOT: root, TASKDESK_SECRETS_DIR: '/srv/taskdesk/secrets' },
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.readFileSync(path.join(hs, 'db.sqlite'), 'utf8'), 'dump');
+    assert.equal(fs.statSync(path.join(hs, 'db.sqlite')).mode & 0o777, 0o600);
+    assert.ok(!fs.existsSync(path.join(hs, 'db.sqlite-wal')));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

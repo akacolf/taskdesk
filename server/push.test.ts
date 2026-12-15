@@ -6,7 +6,7 @@ import path from 'node:path';
 import { generateKeyPairSync, verify } from 'node:crypto';
 
 process.env.TASKDESK_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'td-push-'));
-const { apnsConfig, cardOf, categoryOf, devicesFor, forDevice, groupId, kindOf, message, providerToken, registerDevice, removeDevice, shouldNotify, shouldRetract, sid8, sidOf, viewOf, wants, withSid } = await import('./push.ts');
+const { apnsConfig, approvalBody, cardOf, categoryOf, devicesFor, forDevice, groupId, kindOf, message, providerToken, registerDevice, removeDevice, shouldNotify, shouldRetract, sid8, sidOf, viewOf, wants, withSid } = await import('./push.ts');
 
 const base = { status: 'input' as const, busy: false, pending: 'ask' as const, remindAt: null, workflow: null };
 
@@ -238,4 +238,12 @@ test('forDevice: a phone that sums its servers gets the count inside the payload
   // Without badgeSum: unchanged apart from sid.
   assert.deepEqual(forDevice({ sid }, { aps: { badge: 3 } }, 'alert'), { type: 'alert', payload: { aps: { badge: 3 }, sid } });
   assert.deepEqual(forDevice({}, alert, 'alert'), { type: 'alert', payload: alert });
+});
+
+test('approvalBody: at most 220 characters, never half an emoji (the notification extension could not open it)', () => {
+  assert.equal(approvalBody('Shop', 'Sign in'), 'Shop: Sign in');
+  const b = approvalBody('T', `${'a'.repeat(216)}🚀 then more`);
+  assert.equal(b, `T: ${'a'.repeat(216)}`);
+  assert.doesNotMatch(b, /[\ud800-\udbff]$/);
+  assert.equal(approvalBody('T', 'x'.repeat(400)).length, 220);
 });

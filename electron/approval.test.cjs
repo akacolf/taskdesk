@@ -9,6 +9,14 @@ test('approvalUrl: https pages only', () => {
   assert.equal(approvalUrl('http://guard.example/'), null);
   assert.equal(approvalUrl('javascript:alert(1)'), null);
   assert.equal(approvalUrl('https://localhost/'), null);
+  assert.equal(approvalUrl('https://localhost./'), null);
+  assert.equal(approvalUrl('https://taskdesk.localhost/'), null);
+  assert.equal(approvalUrl('https://127.0.0.1/'), null);
+  assert.equal(approvalUrl('https://0.0.0.0/'), null);
+  assert.equal(approvalUrl('https://[::1]/'), null);
+  assert.equal(approvalUrl('https://[::ffff:127.0.0.1]/'), null);
+  assert.equal(approvalUrl('https://[::ffff:0.0.0.0]/'), null);
+  assert.equal(approvalUrl('https://localhosting.example/approve'), 'https://localhosting.example/approve');
   assert.equal(approvalUrl('not a url'), null);
 });
 

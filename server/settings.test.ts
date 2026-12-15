@@ -91,6 +91,19 @@ test('doneWindow: 14 days by default, each person their own, unknown values fall
   assert.equal(back.doneWindow, '14d');
 });
 
+test('chatSteps: unset by default (the Developer switch decides), each person their own, unknown values unset', async () => {
+  const { chatStepsMode } = await import('../web/turnfold.ts');
+  assert.equal(settings.getSettings('ana').chatSteps, null);
+  settings.saveSettings({ chatSteps: 'all' }, 'ana');
+  assert.equal(settings.getSettings('ana').chatSteps, 'all');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'people', 'ana', 'settings.json'), 'utf8')).chatSteps, 'all');
+  assert.equal(settings.adoptSettings({ chatSteps: 'loud' }, 'ana').chatSteps, null);
+  settings.saveSettings({ chatSteps: null }, 'ana');
+  settings.saveSettings({ features: { developer: false } } as never, 'ana');
+  const s = settings.getSettings('ana');
+  assert.equal(chatStepsMode(s.chatSteps, s.features.developer), 'hide', 'not a developer and no choice: Hide steps');
+});
+
 test('captchaOnComputer: on by default, each person their own', () => {
   assert.equal(settings.getSettings('ana').captchaOnComputer, true);
   settings.saveSettings({ captchaOnComputer: false }, 'ana');
@@ -114,4 +127,25 @@ test('the time zone report updates only the caller’s time zone', async () => {
   assert.equal(settings.getSettings(null).timeZone, serverZone);
   assert.equal((await callApi(caller, 'POST', '/api/settings', { timeZone: 'Asia/Tokyo' })).status, 200);
   assert.equal(settings.getSettings('ana').timeZone, 'Asia/Tokyo');
+});
+
+test("keybindingsOf keeps only well-formed keys of the person (Settings › Keybindings)", async () => {
+  const { keybindingsOf } = await import("./settings.ts");
+  assert.deepEqual(keybindingsOf({ "task.archive": "⇧E", "tasks.palette": "", bad: "X", "Task.Up": "X", "task.long": "x".repeat(41), "task.num": 3 }), { "task.archive": "⇧E", "tasks.palette": "" });
+  assert.deepEqual(keybindingsOf(null), {});
+  assert.deepEqual(keybindingsOf(["task.archive"]), {});
+});
+
+test("botsShown reads the person's own Show Bots, not the one of the scope it runs in", () => {
+  delete process.env.TASKDESK_BOTS;
+  settings.saveSettings({ bots: false }, 'ana');
+  settings.saveSettings({ bots: true }, null);
+  // Outside Ana's scope (a check for her from server code): her switch, not the server's.
+  assert.equal(settings.botsShown('ana'), false);
+  assert.equal(settings.botsShown(null), true);
+  // Inside her scope: the server's own flag stays the server's.
+  assert.equal(settings.asPerson('ana', () => settings.botsShown(null)), true);
+  assert.equal(settings.asPerson('ana', () => settings.botsShown('ana')), false);
+  settings.saveSettings({ bots: true }, 'ana');
+  assert.equal(settings.botsShown('ana'), true);
 });

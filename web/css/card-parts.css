@@ -34,7 +34,7 @@
 /* Facts: hairline rows in a rounded box. */
 .md table.card-facts { width: 100%; font-size: var(--fs-sm); border-collapse: separate; border-spacing: 0; border: 0.5px solid var(--line-soft); border-radius: var(--radius-lg); overflow: hidden; }
 .md table.card-facts th, .md table.card-facts td { border: 0; padding: 7px 12px; text-align: left; vertical-align: top; color: var(--ink); }
-.md table.card-facts tr + tr > td, .md table.card-facts thead + tbody tr:first-child > td { border-top: 0.5px solid var(--line-soft); }
+.md table.card-facts tr:not(:first-child) > td, .md table.card-facts tbody tr:first-child > td { border-top: 0.5px solid var(--line-soft); }
 .md table.card-facts th { background: var(--surface-hover); color: var(--ink-muted); font-weight: 500; }
 .md table.card-facts td:first-child { width: 1%; color: var(--ink-muted); white-space: nowrap; }
 .dock-text .md ol.card-steps > li { color: var(--ink); }
@@ -60,7 +60,6 @@
 .dock-card .dock-opts .dock-opt:hover, .dock-card .dock-opts .dock-opt.first:hover { background: transparent; }
 .dock-card .dock-opts .dock-opt kbd, .dock-card .dock-opts .dock-opt.first kbd { background: transparent; color: var(--ink-faint); border-color: var(--line-soft); }
 .dock-card .dock-opts .dock-opt.first .step-kind { background: var(--surface-hover); color: var(--ink-muted); }
-.dock-card .dock-opts .dock-rec { opacity: 1; color: var(--ink-faint); font-size: var(--fs-xs); }
 .dock-card .dock-opts > .dock-opt-wrap.picked { background: var(--surface-hover); }
 .dock-card .dock-opts > .dock-opt-wrap.picked > .dock-opt { box-shadow: inset 2px 0 0 var(--ink); }
 .dock-card .dock-opts > .dock-opt-wrap > .opt-explain { box-shadow: none; background: transparent; }
@@ -72,8 +71,8 @@
 /* The recommended (first) option stays the black one, as a full row at the top of the list. */
 .dock-card .dock-opts > .dock-opt-wrap:has(> .dock-opt.first) { background: var(--action); }
 .dock-card .dock-opts > .dock-opt-wrap:has(> .dock-opt.first):hover { background: color-mix(in srgb, var(--action) 90%, var(--surface)); }
-.dock-card .dock-opts .dock-opt.first, .dock-card .dock-opts .dock-opt.first .opt-desc, .dock-card .dock-opts .dock-opt.first .dock-rec { color: var(--on-action); }
-.dock-card .dock-opts .dock-opt.first .opt-desc, .dock-card .dock-opts .dock-opt.first .dock-rec { opacity: 0.72; }
+.dock-card .dock-opts .dock-opt.first, .dock-card .dock-opts .dock-opt.first .opt-desc { color: var(--on-action); }
+.dock-card .dock-opts .dock-opt.first .opt-desc { opacity: 0.72; }
 .dock-card .dock-opts .dock-opt.first kbd { color: inherit; border-color: color-mix(in srgb, var(--on-action) 30%, transparent); }
 .dock-card .dock-opts > .dock-opt-wrap:has(> .dock-opt.first) > .opt-explain { color: var(--on-action); }
 .dock-card .dock-opts > .dock-opt-wrap:has(> .dock-opt.first) + .dock-opt-wrap { border-top-color: transparent; }

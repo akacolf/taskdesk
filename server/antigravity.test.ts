@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { Acp, BRIDGE, Updates, allowPermission, rejectPermission, bridgeServer, parseModels, parseUsage, toolEvent, type AcpPromptResult, type ToolEv } from './antigravity.ts';
+import { until } from './testuntil.ts';
+import { Acp, BRIDGE, Updates, allowPermission, guardedPermission, permissionCall, rejectPermission, bridgeServer, parseModels, parseUsage, toolEvent, type AcpPromptResult, type ToolEv } from './antigravity.ts';
 
 test('parseModels reads the id and label lines of agy models', () => {
   const out = 'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n';
@@ -188,6 +189,43 @@ test('the bridge forwards MCP lines to the Taskdesk endpoint with the token, and
   assert.equal(lines.length, 2);
 });
 
+test('the bridge answers an interrupted response once without replaying the tool call', async (t) => {
+  const seen: (number | undefined)[] = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const m = JSON.parse(body);
+      seen.push(m.id);
+      if (m.method === 'broken') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.write('{"jsonrpc":"2.0","result":', () => setImmediate(() => res.destroy()));
+      } else {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { ok: true } }));
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const port = (server.address() as { port: number }).port;
+  const def = bridgeServer(process.execPath, `http://127.0.0.1:${port}/mcp/task1`, null);
+  const child = spawn(def.command, def.args, { stdio: ['pipe', 'pipe', 'pipe'] });
+  t.after(() => child.kill());
+  const exited = new Promise((r) => child.once('exit', r));
+  let out = '';
+  child.stdout.setEncoding('utf8').on('data', (d) => (out += d));
+  child.stdin.write('{"jsonrpc":"2.0","id":0,"method":"broken"}\n');
+  await until('an error for the interrupted response', () => out.includes('\n'), 3000);
+  assert.deepEqual(JSON.parse(out), { jsonrpc: '2.0', id: 0, error: { code: -32000, message: 'Taskdesk: aborted' } });
+  child.stdin.write('{"jsonrpc":"2.0","method":"broken"}\n');
+  child.stdin.end('{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n');
+  assert.equal(await exited, 0);
+  const lines = out.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(lines.length, 2, 'one error, one success, and no notification answer');
+  assert.deepEqual(lines[1], { jsonrpc: '2.0', id: 2, result: { ok: true } });
+  assert.deepEqual(seen, [0, undefined, 2], 'a partial response must never replay a tool');
+});
+
 test('parseUsage turns agy /usage into used windows; a window that has not started has no reset time', () => {
   const out = 'Gemini Models\tWeekly Limit Remaining\t99%\t2026-12-11T22:49:16Z\nGemini Models\tFive Hour Limit Remaining\t70%\t2026-12-05T03:49:16Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\nsomething else\n';
   assert.deepEqual(parseUsage(out), [
@@ -293,4 +331,40 @@ test('Grok Build: partial tool updates keep the name and input of the row (a rea
   const [, edit] = last('c2');
   assert.equal(edit.name, 'Edit');
   assert.equal(edit.file, '/w/a.txt');
+});
+
+test('permissionCall names the call as Claude Code would; guardedPermission rejects what the guard refuses', async () => {
+  const opts = [{ optionId: 'no', kind: 'reject_once' }, { optionId: 'yes', kind: 'allow_once' }];
+  const bash = { toolCall: { toolCallId: 't1', kind: 'execute', title: 'Run', rawInput: { CommandLine: 'gh pr merge 4' } }, options: opts };
+  assert.deepEqual(permissionCall(bash), { tool: 'Bash', input: { command: 'gh pr merge 4' } });
+  assert.deepEqual(permissionCall({ toolCall: { kind: 'edit', locations: [{ path: '/r/a.ts' }], rawInput: {} } }), { tool: 'Edit', input: { file_path: '/r/a.ts' } });
+  assert.equal(permissionCall({ toolCall: { name: 'mcp_taskdesk_ask_user', rawInput: {} } }), null);
+  const blocked: string[] = [];
+  const guard = async (tool: string, input: Record<string, unknown>) => (tool === 'Bash' && /merge/.test(String(input.command)) ? { block: 'level 1' } : null);
+  assert.deepEqual(await guardedPermission(bash, guard, [], (t, why) => blocked.push(`${t}: ${why}`)), { outcome: { outcome: 'selected', optionId: 'no' } });
+  assert.deepEqual(blocked, ['Bash: level 1']);
+  const ls = { toolCall: { kind: 'execute', rawInput: { command: 'ls' } }, options: opts };
+  assert.deepEqual(await guardedPermission(ls, guard), { outcome: { outcome: 'selected', optionId: 'yes' } });
+  // A guard that fails lets the call run (as a failing hook does in Claude Code).
+  assert.deepEqual(await guardedPermission(bash, async () => { throw new Error('x'); }), { outcome: { outcome: 'selected', optionId: 'yes' } });
+});
+
+test('Updates ignores pi-acp extension notifications tagged with _meta.piAcp.notify', () => {
+  const texts: string[] = [];
+  const u = new Updates({ text: (t) => texts.push(t), tool: () => {}, context: () => {} });
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Extension toast' }, _meta: { piAcp: { notify: { level: 'info' } } } });
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Extension error' }, _meta: { piAcp: { notify: { level: 'error' } } } });
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Real reply.' } });
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ' Still real.' }, _meta: { other: true } });
+  u.flush();
+  assert.deepEqual(texts, ['Real reply. Still real.']);
+  assert.equal(u.last, 'Real reply. Still real.');
+});
+
+test('guardedPermission allows a checked call once, so the next one is asked (and checked) again', async () => {
+  const opts = [{ optionId: 'always', kind: 'allow_always' }, { optionId: 'once', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }];
+  const bash = { options: opts, toolCall: { kind: 'execute', title: 'gh pr view 1', rawInput: { CommandLine: 'gh pr view 1' } } };
+  assert.deepEqual(await guardedPermission(bash, async () => null), { outcome: { outcome: 'selected', optionId: 'once' } });
+  // Only "always" offered: it is taken, the call is allowed.
+  assert.deepEqual(await guardedPermission({ ...bash, options: [{ optionId: 'always', kind: 'allow_always' }] }, async () => null), { outcome: { outcome: 'selected', optionId: 'always' } });
 });

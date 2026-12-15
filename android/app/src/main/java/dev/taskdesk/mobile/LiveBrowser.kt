@@ -99,7 +99,6 @@ class LiveBrowser(private val api: Api, startUrl: String?, private val demo: Boo
         scope.launch {
             try {
                 val path = api.browserTicket(startUrl)
-                startUrl = null // only the first connection opens the page; a reconnect shows what is there
                 if (closed || gen != generation) return@launch
                 socket?.cancel()
                 socket = client.newWebSocket(api.liveSocketRequest(path), Listener(gen))
@@ -122,6 +121,11 @@ class LiveBrowser(private val api: Api, startUrl: String?, private val demo: Boo
     }
 
     private inner class Listener(private val gen: Int) : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            // A ticket alone doesn't open the page. Keep the URL through failed upgrades.
+            scope.launch { if (gen == generation) startUrl = null }
+        }
+
         override fun onMessage(webSocket: WebSocket, text: String) {
             // Parse and decode here (OkHttp's thread): a frame is a large base64 JPEG.
             val m = Live.parse(text) ?: return

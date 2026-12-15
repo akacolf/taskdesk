@@ -23,7 +23,7 @@ What a phone leaves out, and why (`PHONE_WHY` in `web/setupflow.ts`):
 - **P4 Bring your work, P5 computer use, P6 the macOS permissions**: they are about a computer. The setup checklist
   shows their reason and a join code for the desktop app.
 - **ChatGPT and Google Gemini on P2**: their sign-in runs in a terminal on the server, which the phone has not. The
-  phone says to sign in there from the desktop app or a browser (Settings › AI models) and goes on by itself once a
+  phone says to sign in there from the desktop app or a browser (Settings › AI providers) and goes on by itself once a
   model is connected. Claude (its sign-in page and code) and OpenRouter (a key) connect right on the phone.
 
 What only a phone has: **Try the demo** below S1, and on J1 the invite link can be **scanned as a QR code**.
@@ -79,11 +79,35 @@ web UI, where the network names the person), asks for its own token with `POST /
 (`phoneTokenReply` in `server/mobile.ts`: the person only, never an agent; `{token, target}`), then talks to the phone
 listener on `target` (5272) with that token. The node's state folder is per control host, so the node keeps its keys.
 
+## Type the code
+
+When the phone cannot scan (no camera, camera denied, a blurry screen), Add phone (Settings › Environments ›
+Taskdesk network, ⇧I) also shows the server's address and a short one-time code under its QR code, each with Copy:
+`192.0.2.10` and `ABCD-EFGH-JKMN`. On the pairing screen and the setup's J1, "Type the code instead" takes both.
+
+- The code is 12 signs of Crockford's base32 (no I, L, O or U; typed any case, with or without dashes or spaces,
+  O read as 0 and I or L as 1): 60 random bits. The address is the server's public network name (the bare IP for the
+  default `<ip>.sslip.io`, which the phone adds back) and its port when it is not 8444. Shared rules:
+  `web/paircode.ts` with `web/paircode.cases.json` (web test and Android `PairCodeTest`).
+- The server keeps the code in memory next to the phone's invite link and its one-time network key
+  (`server/paircodes.ts`): valid at most as long as the link (30 minutes), used once, and gone once that key was used
+  (the QR code was scanned; checked before every answer), when the same person makes a new phone code (one open code
+  per person) and when the box or dialog that shows it closes (`DELETE /api/mesh/join`). `POST /api/mesh/join` with
+  kind phone returns `short` {address, code} only while the server's own sign-in address (`server/signinreturn.ts`,
+  `TASKDESK_SIGNIN_PORT`, 8444 by default) listens and was reached from outside; listening but never reached, it
+  returns `shortPort` and the page asks to open that port instead.
+- The phone asks `GET https://<address>/pair/<code>` there (no redirects followed) and gets `{link}` (404 JSON: wrong,
+  used or expired; 429 with Retry-After: 10 wrong tries from one address, IPv6 counted per /64, in 10 minutes; there
+  is no limit for all addresses together, so nobody can lock typed codes for others). It uses the link only when its
+  control host is the address typed, then pairs as with a scanned code. A server without the route answers a plain
+  404: the app says to scan or paste the link instead.
+- The iPhone app does not take a typed code yet (it scans or pastes the link).
+
 ## The tour and the checklist
 
 After the join the app runs the server's welcome tour (`GET`/`POST /api/onboarding`, above): it registers its steps
 (hello, use, model, github, intro), the model step adds a Claude account or an OpenRouter key with the same flow as
-Settings › AI models, and
+Settings › AI providers, and
 GitHub signs in by device code (`POST /api/github/login`, then `GET /api/github/login/<id>` for the one-time code,
 `server/ghdevice.ts`). Finishing starts the setup session (`then: "agent"`), and its chat has the checklist
 (`GET /api/setup-items`) as a sheet: per item I did it, Later and No; an item with `phone` (`server/setupitems.ts`)

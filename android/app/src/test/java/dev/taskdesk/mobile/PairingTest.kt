@@ -86,6 +86,20 @@ class PairingTest {
     }
 
     @Test
+    fun aLinkFromOutsideNamesItsTaskdeskBeforeConnecting() {
+        // A taskdesk://join or pair link another app or a web page opens never pairs by itself: the phone asks first,
+        // naming the Taskdesk the link would connect to (like the iPhone's "Connect to this Taskdesk?").
+        val join = "taskdesk://join?control=https%3A%2F%2Fother.example.com&target=taskdesk%3A5272&key=abc123def456&token=$token"
+        assertEquals("other.example.com (Taskdesk network)", Pairing.offer(join))
+        assertEquals("other.example.com (Taskdesk network)", Pairing.offer("taskdesk://join?control=https%3A%2F%2Fother.example.com&target=taskdesk%3A80&key=kkkkkkkkkkkk"))
+        assertEquals("100.64.0.7:5272", Pairing.offer("taskdesk://pair?host=100.64.0.7&token=$token"))
+        // Not a link that could pair: nothing to ask.
+        assertNull(Pairing.offer("taskdesk://join?control=http%3A%2F%2Fother.example.com&target=taskdesk%3A5272&key=k&token=$token"))
+        assertNull(Pairing.offer("taskdesk://pair?host=192.0.2.1&token=$token"))
+        assertNull(Pairing.offer("https://example.com"))
+    }
+
+    @Test
     fun theTokenReplyMakesThePairing() {
         val control = "https://mesh.example.com"
         val p = Pairing.fromTokenReply(control, 200, """{"token":"$token","target":"taskdesk:5272"}""")

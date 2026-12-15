@@ -1,15 +1,13 @@
 // Several servers, one switch (docs: .claude/rules/multi-server.md). The desktop app keeps the saved servers in
 // server.json (preload `servers()`, electron/servers.cjs) and starts again on the one picked; a plain browser keeps
 // them in this origin's localStorage and goes to the other origin, the list handed over in the URL fragment
-// (serverswitch.ts). The same `Servers` feeds the sidebar's switcher, Settings › Updates and system › Server, ⌘K and G S.
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Button, Dialog, Kbd } from "./ui.tsx";
-import { ariaKeys } from "./keys.ts";
+// (serverswitch.ts). The same `Servers` feeds Settings › Environments › Connection (the only list on screen), ⌘K and G S.
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Button, Dialog } from "./ui.tsx";
 import { CloseButton } from "./surface.tsx";
 import { Input } from "./components/ui/input.tsx";
-import { I } from "./icons.tsx";
 import { useT } from "./i18n.ts";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./components/ui/dropdown-menu.tsx";
+import { useConfirm } from "./ConfirmDialog.tsx";
 import { STORE_KEY, browserView, forget, mergeStores, normalizeAddress, readStore, switchHref, takeHandover, handoverTrust, withHere, type ServerItem, type ServerList, type StoredServer } from "./serverswitch.ts";
 import { serverKey } from "./servers.ts";
 
@@ -44,6 +42,8 @@ export type Servers = ServerList & {
   adding: boolean;
   closeAdd: () => void;
   addAddress: (address: string) => string | null;
+  /** The confirm dialog of these calls (App renders it once). */
+  confirmUi: ReactNode;
 };
 
 function readLocal(): StoredServer[] {
@@ -66,6 +66,7 @@ function saveLocal(list: StoredServer[]) {
  */
 export function useServers(name: string): Servers {
   const tr = useT();
+  const [confirmUi, ask] = useConfirm();
   const app = desktopApp();
   // Inside the desktop app the page never switches by itself (no localStorage list, no navigation to another origin):
   // without the app's calls (a window that has none, like the private one) there is simply no switcher.
@@ -97,13 +98,16 @@ export function useServers(name: string): Servers {
     if (!offer) return;
     setOffer(null);
     const hosts = offer.map((s) => s.host).join(", ");
-    if (!window.confirm(tr("Keep these servers in this browser's list, to switch between them? {hosts}", { hosts }))) return;
-    setLocal((l) => {
-      const next = withHere(mergeStores(l, offer), origin);
-      saveLocal(next);
-      return next;
-    });
-  }, [offer, origin, tr]);
+    void ask({ title: tr("Keep these servers in this browser's list?"), body: tr("To switch between them: {hosts}", { hosts }), action: tr("Keep"), danger: false }).then(
+      (yes) =>
+        yes &&
+        setLocal((l) => {
+          const next = withHere(mergeStores(l, offer), origin);
+          saveLocal(next);
+          return next;
+        }),
+    );
+  }, [offer, origin, tr, ask]);
   const [fromApp, setFromApp] = useState<ServerList>({ list: [], current: null });
   const [adding, setAdding] = useState(false);
 
@@ -154,13 +158,13 @@ export function useServers(name: string): Servers {
     (id: string) => {
       if (app?.removeServer) return void app.removeServer(id).then(reload, () => {});
       const s = local.find((x) => x.id === id);
+      // The caller asked first (Settings › Environments' Remove).
       if (!s || id === here) return;
-      if (!window.confirm(tr("Remove {name} from this browser's servers? Nothing on the server is deleted.", { name: s.name || s.host }))) return;
       const next = forget(local, origin, id);
       saveLocal(next);
       setLocal(next);
     },
-    [app, local, here, origin, reload, tr],
+    [app, local, here, origin, reload],
   );
   const add = useCallback(() => {
     if (app?.addServer) return void app.addServer();
@@ -201,60 +205,7 @@ export function useServers(name: string): Servers {
   }, [app, switchTo]);
 
   const closeAdd = useCallback(() => setAdding(false), []);
-  return useMemo(() => ({ ...view, desktop: !!app, available: !inert, switchTo, remove, canRemove, add, adding, closeAdd, addAddress }), [view, app, inert, switchTo, remove, canRemove, add, adding, closeAdd, addAddress]);
-}
-
-/** The sidebar's top: the current server's name with a menu of the others. Only with two or more saved servers. */
-export function ServerSwitcher({ servers, onManage }: { servers: Servers; onManage: () => void }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const cur = servers.list.find((s) => s.current);
-  // Tasks that need the person on the other servers (the desktop app's watchers): a count on the button.
-  const elsewhere = servers.list.reduce((n, s) => n + (s.current ? 0 : s.needs ?? 0), 0);
-  if (servers.list.length < 2) return null;
-  return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className={`srv-switch ${open ? "on" : ""}`} tip={open ? undefined : elsewhere ? t("{n} need you on your other servers · {key}", { n: elsewhere, key: SERVER_PICK_KEY }) : t("Switch server · {key}", { key: SERVER_PICK_KEY })} aria-label={t("Switch server")}>
-          <span className="srv-switch-icon" aria-hidden>
-            <I.server />
-          </span>
-          <span className="srv-switch-name">{cur?.name ?? t("Choose a server")}</span>
-          {elsewhere > 0 && <span className="srv-needs">{elsewhere}</span>}
-          <span className="srv-switch-chev" aria-hidden>
-            <I.chevron />
-          </span>
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="bottom" align="start" className="srv-menu" aria-label={t("Your servers")}>
-        <DropdownMenuRadioGroup value={servers.current ?? ""} onValueChange={(id) => servers.switchTo(id)}>
-          {servers.list.map((s, i) => (
-            <DropdownMenuRadioItem key={s.id} value={s.id} aria-keyshortcuts={ariaKeys(serverKeyLabel(i + 1))}>
-              <span className="srv-menu-text">
-                <span className="srv-menu-name">{s.name}</span>
-                {s.host && s.host !== s.name && !s.name.endsWith(`(${s.host})`) && <span className="srv-menu-host">{s.host}</span>}
-              </span>
-              {!!s.needs && !s.current && (
-                <span className="srv-needs" data-tip={t("{n} need you there", { n: s.needs })}>
-                  {s.needs}
-                </span>
-              )}
-              {serverKeyLabel(i + 1) && <Kbd hint>{serverKeyLabel(i + 1)}</Kbd>}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={servers.add}>
-          <I.plus />
-          <span className="srv-menu-name">{t("Add server…")}</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onManage}>
-          <I.gear />
-          <span className="srv-menu-name">{t("Manage servers…")}</span>
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+  return useMemo(() => ({ ...view, desktop: !!app, available: !inert, switchTo, remove, canRemove, add, adding, closeAdd, addAddress, confirmUi }), [view, app, inert, switchTo, remove, canRemove, add, adding, closeAdd, addAddress, confirmUi]);
 }
 
 /** The browser's "Add server…": the address of another Taskdesk server; the page then goes there. */

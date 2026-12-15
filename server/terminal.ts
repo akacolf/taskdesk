@@ -150,6 +150,15 @@ export function terminalOutput(id: string): { output: string; exitCode: number |
   return { output: term.buffer, exitCode: term.exitCode };
 }
 
+/** Types into a running terminal, for a reader without a WebSocket (the phone apps' provider sign-in sends the code
+ *  Google shows, routes/accounts.ts; the caller checks who may). false: no such terminal, or it ended. */
+export function writeTerminal(id: string, data: string): boolean {
+  const term = terms.get(id);
+  if (!term || term.exitCode !== null) return false;
+  term.proc.write(data);
+  return true;
+}
+
 export function killTerminal(id: string) {
   const term = terms.get(id);
   if (!term || term.exitCode !== null) return;
@@ -204,8 +213,8 @@ export function plainTail(output: string, maxChars = 2000): string {
   const plain = output
     // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI escapes
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip OSC sequences
-    .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip OSC sequences, each up to its own end (BEL or ESC \)
+    .replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '')
     .replace(/\r/g, '');
   return plain.length > maxChars ? plain.slice(-maxChars) : plain;
 }

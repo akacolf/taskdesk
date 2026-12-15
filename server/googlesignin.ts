@@ -234,20 +234,28 @@ export async function runJob(p: KitPerson, j: Job): Promise<void> {
         if (!url || run.driving) return;
         console.log(`${tag} Google's page opens in the server browser`);
         run.driving = io.browser(j.person).then((conn) => io.drive(conn, url, j.email, stopDrive.signal, (s) => console.log(`${tag} ${s}`)));
-        void run.driving.then((d) => {
-          if (d === 'done' || d === 'stopped') return;
-          driveFailed = driveError(d, j.email);
-          stopKit.abort();
-        });
+        void run.driving.then(
+          (d) => {
+            if (d === 'done' || d === 'stopped') return;
+            driveFailed = driveError(d, j.email);
+            stopKit.abort();
+          },
+          (err: unknown) => {
+            const msg = err instanceof Error ? err.message : String(err);
+            driveFailed = msg || 'The server browser stopped.';
+            stopKit.abort();
+          },
+        );
       },
       stopKit.signal,
     );
     stopDrive.abort();
-    if (run.driving) await run.driving;
+    if (run.driving) await run.driving.catch(() => {});
     j.state = r.ok ? 'ok' : 'error';
     if (!r.ok) j.error = driveFailed ?? r.error ?? 'The sign-in did not finish.';
   } catch (e) {
     stopDrive.abort();
+    if (run.driving) await run.driving.catch(() => {});
     j.state = 'error';
     j.error = driveFailed ?? (e as Error).message;
   }
@@ -302,8 +310,14 @@ export function ownAddressEnd(j: Pick<Job, 'state' | 'error' | 'to' | 'app' | 'b
  * page's script runs only with the CSP nonce given in `head`).
  */
 export function googleRoute(p: KitPerson, res: http.ServerResponse, url: URL, own?: { nonce: string; head: Record<string, string> }): void {
-  const [, , , connector, sub] = url.pathname.split('/'); // '', oauth, google, connector, status?
-  const j = ticketJob(url.searchParams.get('t') ?? '', p.id, decodeURIComponent(connector ?? ''));
+  const [, , , rawConnector, sub] = url.pathname.split('/'); // '', oauth, google, connector, status?
+  let connector = '';
+  try {
+    connector = decodeURIComponent(rawConnector ?? '');
+  } catch {
+    connector = '';
+  }
+  const j = connector ? ticketJob(url.searchParams.get('t') ?? '', p.id, connector) : null;
   const head = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', ...own?.head };
   if (sub === 'status') {
     res.writeHead(j ? 200 : 403, { 'content-type': 'application/json', ...head });

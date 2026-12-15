@@ -346,10 +346,54 @@ test('a renewal right after the approval ended is still sealed; an unseal that c
   assert.equal(s.findSecret('ann', 'GMAIL_EXTRA_KEY')!.vault.level, 'approval');
 });
 
-test('a seal the kit no longer has (removed, renamed, level set in a terminal) is forgotten on the next read', async () => {
+test('a seal the kit no longer has (removed, level set in a terminal) is forgotten on the next read', async () => {
   assert.equal(cs.sealOf('ann', 'drive'), 'sealed');
   assert.equal(await cs.sealWaiting(kp('ann'), [{ name: 'gmail', level: 'approval', sealed: true }, { name: 'linear', level: 'approval', sealed: true }]), true);
   assert.equal(cs.sealOf('ann', 'drive'), 'none');
   assert.equal(cs.credItem('ann', 'drive'), null);
   assert.equal(cs.sealOf('ann', 'gmail'), 'sealed', 'the others stay');
+});
+
+test('a connector renamed while sealed stays sealed and signed in under its new name: the same vault item, renamed', async () => {
+  const item = cs.credItem('ann', 'gmail')!.item.id;
+  assert.equal(await cs.sealWaiting(kp('ann'), [{ name: 'gmail-work', level: 'approval', sealed: true, was: ['gmail'] }, { name: 'linear', level: 'approval', sealed: true }]), true);
+  assert.equal(cs.sealOf('ann', 'gmail-work'), 'sealed');
+  assert.equal(cs.credItem('ann', 'gmail-work')!.item.id, item, 'kept, not sealed again or deleted');
+  assert.equal(cs.credItem('ann', 'gmail'), null);
+  assert.equal(cs.sealOf('ann', 'gmail'), 'none');
+  assert.equal(s.findSecret('ann', 'GMAIL_EXTRA_KEY')!.vault.level, 'approval', 'its keys stay at "Asks you"');
+});
+
+test('unsealable "Asks you" connector (e.g. github) approves on the computer (Touch ID) as well as the phone', async () => {
+  v.syncKitAsks('ann', ['gmail', 'linear', 'github']);
+  assert.equal(cs.sealOf('ann', 'github'), 'none');
+  const acc = v.accountOfConnector('ann', 'github')!;
+  const g = v.request({ person: 'ann', taskId: 't-gh-1', taskTitle: 'Open PR', account: acc, mode: 'read', reason: 'list PRs', minutes: 10 });
+  assert.ok(g.linked, 'linked to a device-approvable secret grant instead of phone-only');
+  const lg = sl.getLoginGrant(g.linked!)!;
+  assert.equal(lg.kind, 'secret');
+  const ask = sl.macAskOf(lg)!;
+  assert.ok(ask, 'computer can open the vault release copy');
+  assert.equal(ask.items[0].title, 'github (read only)');
+
+  // Wrong token is rejected even though no secret item value is read.
+  await sl.approveLogin('ann', lg.id, { [lg.vaults[0]]: 'not-the-real-vault-token-at-all' }, lg.rev);
+  assert.equal(v.getGrant(g.id)!.state, 'ended');
+  assert.equal(v.getGrant(g.id)!.endedBy, 'error');
+
+  // Real Mac Touch ID release token approves the grant and mints a gateway token without a sealed cred.
+  const g2 = v.request({ person: 'ann', taskId: 't-gh-2', taskTitle: 'Open PR', account: acc, mode: 'write', reason: 'merge PR', minutes: 10 });
+  const lg2 = sl.getLoginGrant(g2.linked!)!;
+  assert.equal(sl.macAskOf(lg2)!.items[0].title, 'github (read and write)');
+  await sl.approveLogin('ann', lg2.id, { [lg2.vaults[0]]: release('ann', lg2.vaults[0], 'computer') }, lg2.rev);
+  assert.equal(v.getGrant(g2.id)!.state, 'active');
+  const access = v.accessOf(g2.id)!;
+  assert.ok(access.token);
+  assert.equal(access.cred, undefined);
+  assert.equal(sl.getLoginGrant(lg2.id)!.endedBy, 'used');
+
+  // Denial on the device denies the task grant.
+  const g3 = v.request({ person: 'ann', taskId: 't-gh-3', taskTitle: 'Open PR', account: acc, mode: 'read', reason: 'list PRs', minutes: 10 });
+  sl.denyLogin('ann', g3.linked!, 'mac');
+  assert.equal(v.getGrant(g3.id)!.state, 'denied');
 });

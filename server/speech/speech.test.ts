@@ -13,7 +13,7 @@ process.env.TASKDESK_SPEECH_MODELS = path.join(tmp, 'models');
 process.env.HF_HOME = path.join(tmp, 'hf');
 
 const { SPEECH_MODELS, effectiveLanguage, recommend, setupModel, speechModel } = await import('./catalog.ts');
-const { prefsOf } = await import('./prefs.ts');
+const { prefsOf, automaticEngines } = await import('./prefs.ts');
 const { cloudRequest, customUrl } = await import('./cloud.ts');
 const { removeSpeechFillerWords, makeSpeechTextCorrector } = await import('./words.ts');
 const store = await import('./store.ts');
@@ -49,6 +49,11 @@ test('effectiveLanguage: the only language, the pick, auto when it detects, else
   assert.equal(effectiveLanguage({ languages: ['en', 'de'], supportsLanguageDetection: false }, 'de'), 'de');
   assert.equal(effectiveLanguage({ languages: ['en', 'de'], supportsLanguageDetection: true }, 'auto'), 'auto');
   assert.equal(effectiveLanguage({ languages: ['de', 'en'], supportsLanguageDetection: false }, 'auto'), 'en');
+});
+
+test('automaticEngines: Apple Speech first where it runs (a Mac on macOS 26), else the local model, then the old path', () => {
+  assert.deepEqual(automaticEngines({ apple: true }), ['apple', 'local', 'legacy']);
+  assert.deepEqual(automaticEngines({ apple: false }), ['local', 'legacy']);
 });
 
 test('prefsOf: defaults, unknown values dropped, a custom address only with http(s)', () => {
@@ -242,7 +247,7 @@ test('fitsMachine: large models are not offered on a computer without a GPU', as
 });
 
 test('prefsOf: snippets and learned words are normalized and deduplicated', async () => {
-  const { prefsOf } = await import('./prefs.ts');
+  const { prefsOf, automaticEngines } = await import('./prefs.ts');
   const p = prefsOf({
     words: [
       { term: 'AcmeCorp', aliases: [], learned: true },

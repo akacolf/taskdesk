@@ -149,6 +149,7 @@ function readAsk(m) {
     minutes: Math.max(1, Math.min(1440, Number(m.minutes) || 120)),
     sealed,
     vaultNames,
+    ...(m.kind === 'secret' ? { kind: 'secret' } : {}),
     ...(m.kind === 'card' ? { kind: 'card', submit: m.submit === true, ...(typeof m.amount === 'string' && m.amount ? { amount: str(m.amount, 40) } : {}) } : {}),
   };
 }
@@ -157,8 +158,8 @@ function readAsk(m) {
 function askText(a) {
   const opens = Object.values(a.vaultNames).join(', ');
   const sites = a.sites.join(', ');
-  const items = a.items.map((i) => `• ${i.title} (${i.vault})`).join('\n');
   if (a.kind === 'card') {
+    const items = a.items.map((i) => `• ${i.title} · ${i.vault}`).join('\n');
     const how = a.submit ? L('Taskdesk types the card into the payment form on {sites} and presses its pay button.', { sites }) : L('Taskdesk types the card into the payment form on {sites}; the agent presses pay.', { sites });
     return {
       title: L('Taskdesk: pay with a card on {sites}?', { sites }),
@@ -166,9 +167,12 @@ function askText(a) {
     };
   }
   const time = a.minutes % 60 === 0 ? L('{n} h', { n: a.minutes / 60 }) : L('{n} min', { n: a.minutes });
+  // A connector's sign-in or a key: no site, nothing typed into a page.
+  if (a.kind === 'secret') return { title: L('Taskdesk: let an agent use {sites}?', { sites }), info: `${a.taskTitle}\n\n${a.reason}\n\n${L('For this task, {time}.', { time })} ${L('Opens: {vaults}.', { vaults: opens })} ${L('The agent never sees the key.')}` };
+  const items = a.items.map((i) => `• ${i.title}`).join('\n');
   return {
     title: L('Taskdesk: login for {sites}?', { sites }),
-    info: `${a.taskTitle}\n\n${items}\n\n${a.reason}\n\n${L('Opens: {vaults}.', { vaults: opens })} ${L('One approval covers this task and these sites for {time}. Taskdesk types the login into the server browser; the agent never sees it.', { time })}`,
+    info: `${a.taskTitle}\n\n${items}\n\n${a.reason}\n\n${L(a.sites.length === 1 ? 'For this task and this site, {time}.' : 'For this task and these sites, {time}.', { time })} ${L('Opens: {vaults}.', { vaults: opens })} ${L('Taskdesk types the login in; the agent never sees it.')}`,
   };
 }
 

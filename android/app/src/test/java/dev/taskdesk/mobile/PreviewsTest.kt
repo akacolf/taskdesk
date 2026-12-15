@@ -103,6 +103,15 @@ class PreviewsTest {
         assertNull(PreviewSeen.unseen(emptyList(), seen = null, since = 0.0))
     }
 
+    @Test
+    fun aPreviewOpenedBetweenAppStartAndFirstChatIsUnseen() {
+        val beforeStartup = TaskItem.PreviewRef("/preview/t/old.html", "Old", 90.0)
+        val afterStartup = TaskItem.PreviewRef("/preview/t/new.html", "New", 110.0)
+        val appStartedAt = 100.0
+        assertEquals(afterStartup, PreviewSeen.unseen(listOf(afterStartup, beforeStartup), seen = null, since = appStartedAt))
+        assertNull(PreviewSeen.unseen(listOf(beforeStartup), seen = null, since = appStartedAt))
+    }
+
     // #1413: a tapped server path opens the task's preview of it, else a note; other links go the usual way.
     @Test
     fun aTappedServerPath() {

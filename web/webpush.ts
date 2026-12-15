@@ -25,7 +25,7 @@ const keyBytes = (b64url: string) => {
 
 const sameKey = (a: ArrayBuffer | null, b: Uint8Array) => !!a && a.byteLength === b.length && new Uint8Array(a).every((x, i) => x === b[i]);
 
-/** The person turned Web Push off in this browser (Settings › Profile › Notifications): the app's start does not turn it on again. */
+/** The person turned Web Push off in this browser (Settings › Notifications): the app's start does not turn it on again. */
 const OFF = 'taskdesk-webpush-off';
 const turnedOff = () => {
   try {
@@ -58,13 +58,16 @@ export async function ensureWebPush(force = false): Promise<string | null> {
   await navigator.serviceWorker.ready;
   const key = keyBytes(publicKey);
   let sub = await reg.pushManager.getSubscription();
-  // The server has a new VAPID key: the old subscription cannot be used any more.
+  // The server has a new VAPID key: the old subscription cannot be used any more. Its kinds turned off (What reaches
+  // this device) go along to the new one.
+  let off: string[] | undefined;
   if (sub && !sameKey(sub.options.applicationServerKey, key)) {
+    off = (await api.webPush(sub.endpoint).catch(() => null))?.off;
     await sub.unsubscribe().catch(() => {});
     sub = null;
   }
   sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-  await api.webPushSubscribe(sub.toJSON(), browserName());
+  await api.webPushSubscribe(sub.toJSON(), browserName(), off);
   return sub.endpoint;
 }
 

@@ -118,7 +118,7 @@ export function suggestWhen(text: string, nowMs = Date.now(), max = 8): Suggesti
         // and "tonight 12" is "Tonight 12 AM" (the midnight that ends tonight), not noon.
         const hour = Number(m[2]);
         const shown = candidate.part && candidate.time?.[0];
-        const half = shown === 24 && hour === 12 ? 'am' : shown === hour + 12 ? 'pm' : null;
+        const half = (shown === 24 && hour === 12) || shown === hour + 24 ? 'am' : shown === hour + 12 ? 'pm' : null;
         add(half ? `${name} ${hourLabel(hour, half)}` : label, resolveReminder(candidate, nowMs));
       }
     }

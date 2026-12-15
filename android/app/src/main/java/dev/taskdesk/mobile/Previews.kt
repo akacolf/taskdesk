@@ -199,14 +199,14 @@ object PreviewSeen {
 
     private fun prefs(ctx: android.content.Context) = ctx.applicationContext.getSharedPreferences("previewSeen", 0)
 
-    /** When this phone first tracked previews (set once). */
-    fun since(ctx: android.content.Context): Double {
+    /** Start tracking once, without resetting the baseline on later launches. */
+    fun initialize(ctx: android.content.Context) {
         val pr = prefs(ctx)
-        if (pr.contains("since")) return pr.getLong("since", 0L).toDouble()
-        val now = System.currentTimeMillis()
-        pr.edit().putLong("since", now).apply()
-        return now.toDouble()
+        if (!pr.contains("since")) pr.edit().putLong("since", System.currentTimeMillis()).apply()
     }
+
+    /** Read the baseline that TaskdeskApp sets before any chat opens. */
+    fun since(ctx: android.content.Context): Double = prefs(ctx).getLong("since", 0L).toDouble()
 
     fun seen(ctx: android.content.Context, task: String): Double? = prefs(ctx).let { if (it.contains("t.$task")) it.getLong("t.$task", 0L).toDouble() else null }
 

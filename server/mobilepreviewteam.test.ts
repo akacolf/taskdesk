@@ -17,6 +17,10 @@ fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify({ people: [perso
 const work = path.join(homes, 'td-ann', 'work');
 fs.mkdirSync(work);
 fs.writeFileSync(path.join(work, 'page.html'), '<html><body>hi</body></html>');
+fs.writeFileSync(path.join(work, 'server.ts'), 'const internal = 1;');
+fs.mkdirSync(path.join(work, 'site'));
+fs.writeFileSync(path.join(work, 'site', 'index.html'), '<html><body>site</body></html>');
+fs.writeFileSync(path.join(work, 'site', 'notes.txt'), 'private notes');
 
 const { reloadPeople } = await import('./people.ts');
 const orig = console.error;
@@ -62,4 +66,30 @@ test('shared server, no bearer token: the Tailscale login decides; no login know
   assert.equal(await previewCtx(req('100.64.0.6'), whois), null);
   assert.equal(await previewCtx(req('100.64.0.7'), whois), 'token');
   assert.equal(await previewCtx(req('127.0.0.1'), whois), 'token');
+});
+
+test("a teammate sees only the files the agent opened, never the rest of the owner's folder (Files is owner-only)", async () => {
+  const task = createTask({ prompt: 'p', cwd: work, model: 'sonnet', owner: 'ann' });
+  const url = previewUrlFor(task, 'page.html');
+  const dir = previewUrlFor(task, 'site');
+  const whois = async (ip: string) => (ip === '127.0.0.1' ? undefined : null);
+  const server = http.createServer(mobileHandler(async () => {}, () => {}, whois));
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const get = (u: string, token: string) => fetch(base + u, { headers: { authorization: `Bearer ${token}` }, redirect: 'manual' }).then(async (r) => ({ status: r.status, body: await r.text() }));
+  const folder = url.replace(/page\.html$/, '');
+  try {
+    // The owner: the whole folder, as before.
+    assert.equal((await get(folder + 'server.ts', mobileTokenFor('ann'))).status, 200);
+    assert.match((await get(folder, mobileTokenFor('ann'))).body, /server\.ts/);
+    assert.equal((await get(dir + 'notes.txt', mobileTokenFor('ann'))).status, 200);
+    // A teammate: the opened page and the opened folder's index, nothing else, no listing.
+    assert.equal((await get(url, mobileTokenFor('bob'))).status, 200);
+    assert.match((await get(dir, mobileTokenFor('bob'))).body, /site/);
+    assert.equal((await get(folder + 'server.ts', mobileTokenFor('bob'))).status, 404);
+    assert.equal((await get(folder, mobileTokenFor('bob'))).status, 404);
+    assert.equal((await get(dir + 'notes.txt', mobileTokenFor('bob'))).status, 404);
+  } finally {
+    server.close();
+  }
 });

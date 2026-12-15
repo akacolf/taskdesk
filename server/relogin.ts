@@ -6,12 +6,13 @@
 // The person hears of it only when it fails or needs a 2FA code from their own device. At most one run per account per
 // RETRY_MS (relogin.json), so a sign-in that keeps failing does not loop. TASKDESK_RELOGIN=off turns it off.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DATA_DIR, addEvent, createTask, getTask, updateTask } from './store.ts';
 import { getPerson, isMultiplayer, listPeople } from './people.ts';
 import { personHome } from './authz.ts';
 import { isServer } from './mode.ts';
-import { reloginIntro, reloginRunPrompt } from './prompts.ts';
+import { codexReloginIntro, codexReloginRunPrompt, reloginIntro, reloginRunPrompt } from './prompts.ts';
 
 const FILE = path.join(DATA_DIR, 'relogin.json');
 export const RETRY_MS = 6 * 3600_000;
@@ -77,4 +78,45 @@ export function requestRelogin(account: { id: string; email: string; owner: stri
   console.warn(`taskdesk: signing account ${account.id} in again by itself (task ${taskId})`);
   void Promise.resolve(deliver(taskId, reloginRunPrompt(account.email))).catch((e) => console.error('taskdesk: re-login run:', e));
   return taskId;
+}
+
+/**
+ * Codex (ChatGPT sign-in) the same way: when a turn finds a person's Codex signed out (codexSignedOut in runner.ts; the
+ * task has already moved on like at a limit), that person's "Codex re-login" task gets a run: `codex login --device-auth`
+ * in the agent's own shell (it runs as the person, so the sign-in lands in their own Codex folder), the device page in the
+ * server browser, the email code from their mailboxes. Only on a server (the server browser), only for the person's own
+ * ChatGPT sign-in: never for an API key (a refused key is not a sign-in) or a sign-in shared from someone else. At most
+ * one run per person and provider per RETRY_MS. `person`: the task's owner (null on a single-user server).
+ */
+export function requestCodexRelogin(provider: { id: string; name: string; account?: string }, person: string | null, deliver: Deliver, opts: { force?: boolean; now?: number } = {}): string | null {
+  if (process.env.TASKDESK_RELOGIN === 'off' || !isServer()) return null;
+  if (isMultiplayer() ? !person || !getPerson(person) : false) return null;
+  const now = opts.now ?? Date.now();
+  const state = load();
+  const key = `codex:${provider.id}:${person ?? ''}`;
+  if (!opts.force && now - (state.last[key] ?? 0) < RETRY_MS) return null;
+  const known = state.tasks[`codex:${person ?? ''}`];
+  let taskId = known && getTask(known) ? known : null;
+  if (!taskId) {
+    const p = person ? getPerson(person) : null;
+    const name = p?.name ?? 'you';
+    const task = createTask({
+      prompt: codexReloginIntro(name),
+      cwd: p ? personHome(p) : os.homedir(),
+      model: 'sonnet',
+      provider: 'claude',
+      title: 'Codex re-login',
+      ...(person ? { owner: person, createdBy: { kind: 'person' as const, person } } : {}),
+    });
+    updateTask(task.id, { status: 'input', pending: 'done' });
+    addEvent(task.id, { kind: 'done', summary: task.prompt, links: [] });
+    taskId = task.id;
+    state.tasks[`codex:${person ?? ''}`] = taskId;
+  }
+  state.last[key] = now;
+  save(state);
+  console.warn(`taskdesk: signing ${provider.id} in again by itself (task ${taskId})`);
+  const id = taskId;
+  void Promise.resolve(deliver(id, codexReloginRunPrompt(provider))).catch((e) => console.error('taskdesk: codex re-login run:', e));
+  return id;
 }

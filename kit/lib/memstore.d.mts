@@ -32,7 +32,7 @@ export class Store {
   indexText(): string;
   tombstones(): Record<string, number>;
   reindex(): string;
-  save(input: SaveInput, opts?: { now?: number }): { name: string; created: boolean; updated: boolean };
+  save(input: SaveInput, opts?: { now?: number; tz?: string | null }): { name: string; created: boolean; updated: boolean };
   forget(name: string, opts?: { now?: number }): { name: string; forgotten: true };
   restore(name: string): { name: string; restored: true };
   trash(): { name: string; at: number }[];
@@ -41,7 +41,7 @@ export class Store {
   lint(opts?: { home?: string }): Lint;
 }
 export function claudeFolders(home?: string, store?: string): string[];
-export function importClaude(opts?: { home?: string; store?: Store; folders?: string[]; now?: number }): { imported: string[]; updated: string[]; skipped: number; secrets: string[]; renamed: string[]; from: string[]; adopt?: unknown };
+export function importClaude(opts?: { home?: string; store?: Store; folders?: string[]; now?: number; tz?: string | null }): { imported: string[]; updated: string[]; skipped: number; secrets: string[]; renamed: string[]; from: string[]; adopt?: unknown };
 export function adoptClaude(opts?: { home?: string; store?: string }): { changed: boolean; from: string | null; why?: string };
 export function runOp(op: string, input?: Record<string, unknown>, opts?: { home?: string; dir?: string | null }): unknown;
 export const LIKELY_DUPLICATE: number;

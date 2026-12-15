@@ -56,7 +56,7 @@ test('the address that starts with the input completes inline; titles never do',
 });
 
 test('an address opens, words search', () => {
-  for (const u of ['example.com', 'https://x.y', 'localhost:5173', 'a.b.c/d?e', '10.0.0.1:80']) assert.ok(looksLikeUrl(u), u);
+  for (const u of ['example.com', 'https://x.y', 'localhost:5173', 'a.b.c/d?e', '10.0.0.1:80', '[::1]:5173', '[::1]/a']) assert.ok(looksLikeUrl(u), u);
   for (const w of ['hello world', 'taskdesk', 'what is 1.5']) assert.ok(!looksLikeUrl(w), w);
 });
 

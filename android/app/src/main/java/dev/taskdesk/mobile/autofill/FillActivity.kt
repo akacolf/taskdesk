@@ -215,7 +215,7 @@ class FillActivity : ComponentActivity() {
             if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Passwords and keys and set up website logins first."), color = p.inkMuted); return@Column }
             OutlinedTextField(query, { query = it }, singleLine = true, label = { Text(tr("Search")) }, modifier = Modifier.fillMaxWidth())
             if (all.isEmpty()) Text(tr("No Taskdesk logins on this phone yet. Open Taskdesk › Settings › Passwords and keys once while your server is reachable."), color = p.inkMuted)
-            if (domain == null && pkg != null && pkg !in PwMatch.BROWSERS) Text(tr("Pick only a login that belongs to {target}: Taskdesk cannot check which site an app is for.", "target" to target), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+            if (domain == null && pkg != null) Text(tr("Pick only a login that belongs to {target}: Taskdesk cannot check which site an app is for.", "target" to target), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
             LazyColumn(Modifier.fillMaxSize()) {
                 items(shown, key = { it.vault.slug + "/" + it.item.id }) { r ->
                     Column(Modifier.fillMaxWidth().clickable { go(r.vault.slug, r.item.id) }.padding(vertical = 10.dp)) {

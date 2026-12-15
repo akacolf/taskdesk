@@ -1,5 +1,5 @@
 // The desktop app's own words (menus, dialogs, notifications, the start and setup pages) in the person's language.
-// The page decides the language (web/i18n.ts: Settings › Language) and tells it through preload's setLanguage; main.cjs
+// The page decides the language (web/i18n.ts: Settings › App › Language) and tells it through preload's setLanguage; main.cjs
 // keeps it in prefs.json, so the start page shown before any server answers speaks it too. English source strings are
 // the keys, as in web/i18n.ts; a key without German shows the English text. {name} marks are filled from `vars`.
 // The German words follow the web's dictionary (web/i18n/de.ts): Aufgabe, Braucht dich, Arbeitet, Archiv, Später, …
@@ -18,7 +18,7 @@ const DE = {
   'New Task': 'Neue Aufgabe',
   'Command Palette…': 'Befehlspalette …',
   'Settings…': 'Einstellungen …',
-  'AI Models and Providers…': 'KI-Modelle und Anbieter …',
+  'AI Providers…': 'KI-Anbieter …',
   'Connectors…': 'Konnektoren …',
   'Your Computer…': 'Dein Computer …',
   "I'm Closing My Computer…": 'Ich klappe meinen Computer zu …',
@@ -86,7 +86,7 @@ const DE = {
   'To-dos': 'To-dos',
   'Details Panel': 'Detailbereich',
   Preview: 'Vorschau',
-  'Private Sessions (Only This Computer)': 'Private Sitzungen (nur dieser Computer)',
+  'Private Chats (Only This Computer)': 'Private Chats (nur dieser Computer)',
   'Report a Bug…': 'Fehler melden …',
   'Taskdesk · Private': 'Taskdesk · Privat',
   // Electron's own items, named only outside English (role() in main.cjs)
@@ -132,7 +132,7 @@ const DE = {
   'Automatic (built-in, not AirPods)': 'Automatisch (eingebautes, nicht AirPods)',
   'System Default': 'Systemstandard',
   '(not connected)': '(nicht verbunden)',
-  'Voice input is off (Settings › Tasks and replies)': 'Spracheingabe ist aus (Einstellungen › Aufgaben und Antworten)',
+  'Voice input is off (Settings › Voice)': 'Spracheingabe ist aus (Einstellungen › Spracheingabe)',
   'Hold fn to dictate: allow Input Monitoring…': 'fn halten zum Diktieren: Eingabeüberwachung erlauben …',
   'Start / Stop Dictation': 'Diktieren starten / stoppen',
 
@@ -189,8 +189,12 @@ const DE = {
   'Opens: {vaults}.': 'Öffnet: {vaults}.',
   '{n} h': '{n} Std.',
   '{n} min': '{n} Min.',
-  'One approval covers this task and these sites for {time}. Taskdesk types the login into the server browser; the agent never sees it.':
-    'Eine Freigabe gilt für diese Aufgabe und diese Seiten für {time}. Taskdesk trägt den Login im Server-Browser ein; der Agent sieht ihn nie.',
+  'Taskdesk: let an agent use {sites}?': 'Taskdesk: einen Agenten {sites} nutzen lassen?',
+  'For this task, {time}.': 'Für diese Aufgabe, {time}.',
+  'For this task and this site, {time}.': 'Für diese Aufgabe und diese Seite, {time}.',
+  'For this task and these sites, {time}.': 'Für diese Aufgabe und diese Seiten, {time}.',
+  'The agent never sees the key.': 'Der Agent sieht den Schlüssel nie.',
+  'Taskdesk types the login in; the agent never sees it.': 'Taskdesk trägt den Login ein; der Agent sieht ihn nie.',
   Approve: 'Freigeben',
   Deny: 'Ablehnen',
   'This computer could not keep a key: {why}': 'Dieser Computer konnte keinen Schlüssel aufbewahren: {why}',
@@ -205,7 +209,7 @@ const DE = {
   Give: 'Geben',
   'Allow for this task': 'Für diese Aufgabe erlauben',
   'Don’t allow': 'Nicht erlauben',
-  'A Taskdesk agent wants to start an agent session on this computer.': 'Ein Taskdesk-Agent möchte auf diesem Computer eine Agent-Sitzung starten.',
+  'A Taskdesk agent wants to start an agent chat on this computer.': 'Ein Taskdesk-Agent möchte auf diesem Computer einen Agent-Chat starten.',
   'A Taskdesk agent wants to use the apps on this computer in the background (Cua Driver) on this computer.':
     'Ein Taskdesk-Agent möchte die Apps auf diesem Computer im Hintergrund nutzen (Cua Driver).',
   'A Taskdesk agent wants to run a step on this computer.': 'Ein Taskdesk-Agent möchte auf diesem Computer einen Schritt ausführen.',
@@ -240,11 +244,11 @@ const DE = {
     'Dieser Computer verbindet sich mit dem Taskdesk-Netzwerk dieses Servers, und Taskdesk öffnet sich dort statt auf {current}.',
   "This computer connects to that server's Taskdesk network, and Taskdesk opens on it.":
     'Dieser Computer verbindet sich mit dem Taskdesk-Netzwerk dieses Servers, und Taskdesk öffnet sich dort.',
-  'Only connect to a server you set up yourself, with an invite link you made in Settings › Taskdesk network or a setup you started.':
-    'Verbinde dich nur mit einem Server, den du selbst eingerichtet hast, mit einem Einladungslink aus Einstellungen › Taskdesk-Netzwerk oder einer Einrichtung, die du gestartet hast.',
+  'Only connect to a server you set up yourself, with an invite link you made in Settings › Environments › Taskdesk network or a setup you started.':
+    'Verbinde dich nur mit einem Server, den du selbst eingerichtet hast, mit einem Einladungslink aus Einstellungen › Umgebungen › Taskdesk-Netzwerk oder einer Einrichtung, die du gestartet hast.',
   'Connect to {host}': 'Mit {host} verbinden',
-  'Paste the invite link of your Taskdesk server (taskdesk://join?…): the one its setup gave you, or a new one from Settings › Taskdesk network. Taskdesk starts again on it.':
-    'Füge den Einladungslink deines Taskdesk-Servers ein (taskdesk://join?…): den aus seiner Einrichtung oder einen neuen aus Einstellungen › Taskdesk-Netzwerk. Taskdesk startet dann neu darauf.',
+  'Paste the invite link of your Taskdesk server (taskdesk://join?…): the one its setup gave you, or a new one from Settings › Environments › Taskdesk network. Taskdesk starts again on it.':
+    'Füge den Einladungslink deines Taskdesk-Servers ein (taskdesk://join?…): den aus seiner Einrichtung oder einen neuen aus Einstellungen › Umgebungen › Taskdesk-Netzwerk. Taskdesk startet dann neu darauf.',
   // Install Taskdesk (install.cjs)
   'Install Taskdesk': 'Taskdesk installieren',
   'Taskdesk goes into your Applications folder, starts at login and updates itself.':
@@ -270,8 +274,8 @@ const DE = {
   'Its automatic update did not run. Taskdesk › Update Now (⇧U) fetches the newest version.':
     'Sein automatisches Update ist nicht gelaufen. Taskdesk › Jetzt aktualisieren (⇧U) holt die neueste Version.',
   'This server runs an older Taskdesk than this app.': 'Dieser Server läuft mit einem älteren Taskdesk als diese App.',
-  'The app shows what the server runs, so new features and texts appear only after the server is updated. Admins: Settings › Updates and system › Server updates › Update now (⇧U). A server without that section updates once with this command as root (it also sets up automatic updates):':
-    'Die App zeigt, was auf dem Server läuft, also erscheinen neue Funktionen und Texte erst nach dem Update des Servers. Admins: Einstellungen › Updates und System › Server-Updates › Jetzt aktualisieren (⇧U). Ein Server ohne diesen Bereich aktualisiert sich einmal mit diesem Befehl als root (er richtet auch automatische Updates ein):',
+  'The app shows what the server runs, so new features and texts appear only after the server is updated. Admins: Settings › Maintenance › Server updates › Update now (⇧U). A server without that section updates once with this command as root (it also sets up automatic updates):':
+    'Die App zeigt, was auf dem Server läuft, also erscheinen neue Funktionen und Texte erst nach dem Update des Servers. Admins: Einstellungen › Wartung › Server-Updates › Jetzt aktualisieren (⇧U). Ein Server ohne diesen Bereich aktualisiert sich einmal mit diesem Befehl als root (er richtet auch automatische Updates ein):',
 
   // The start page (connect.cjs)
   'Connecting to Taskdesk…': 'Verbinde mit Taskdesk …',
@@ -279,8 +283,8 @@ const DE = {
   'The Taskdesk service on this computer is not up yet. This is normal right after you log in or on the first start.':
     'Der Taskdesk-Dienst auf diesem Computer läuft noch nicht. Das ist direkt nach der Anmeldung oder beim ersten Start normal.',
   'Connect to your Taskdesk server': 'Mit deinem Taskdesk-Server verbinden',
-  'Paste the invite link your server’s setup gave you (taskdesk://join?…). A new one: Settings › Taskdesk network on a device that is in already, or sudo taskdesk-join on the server. No server yet? Set one up below.':
-    'Füge den Einladungslink aus der Einrichtung deines Servers ein (taskdesk://join?…). Einen neuen gibt es unter Einstellungen › Taskdesk-Netzwerk auf einem Gerät, das schon drin ist, oder mit sudo taskdesk-join auf dem Server. Noch kein Server? Richte unten einen ein.',
+  'Paste the invite link your server’s setup gave you (taskdesk://join?…). A new one: Settings › Environments › Taskdesk network on a device that is in already, or sudo taskdesk-join on the server. No server yet? Set one up below.':
+    'Füge den Einladungslink aus der Einrichtung deines Servers ein (taskdesk://join?…). Einen neuen gibt es unter Einstellungen › Umgebungen › Taskdesk-Netzwerk auf einem Gerät, das schon drin ist, oder mit sudo taskdesk-join auf dem Server. Noch kein Server? Richte unten einen ein.',
   'Can’t reach the Taskdesk server': 'Taskdesk-Server nicht erreichbar',
   'Your network is on, but the server does not answer over the Taskdesk network. Your tasks keep running on the server.':
     'Dein Netzwerk ist an, aber der Server antwortet nicht über das Taskdesk-Netzwerk. Deine Aufgaben laufen auf dem Server weiter.',
@@ -378,6 +382,59 @@ const DE = {
   'US, Europe, Asia and Australia': 'USA, Europa, Asien und Australien',
   'US, Europe, Asia and South America': 'USA, Europa, Asien und Südamerika',
   'Any Ubuntu 24.04 machine': 'Jeder Rechner mit Ubuntu 24.04',
+  // Taskdesk Cloud, the hosted version (cloudpage.cjs, cloudsignin.cjs, the start page and File menu in main.cjs)
+  'Taskdesk Cloud': 'Taskdesk Cloud',
+  'Taskdesk Cloud (hosted)': 'Taskdesk Cloud (gehostet)',
+  'Taskdesk Cloud (Hosted)…': 'Taskdesk Cloud (gehostet) …',
+  'Sign Out of Taskdesk Cloud': 'Von Taskdesk Cloud abmelden',
+  'Or let Taskdesk run the server for you, with a Taskdesk Cloud plan.': 'Oder lass Taskdesk den Server für dich betreiben, mit einem Taskdesk-Cloud-Tarif.',
+  'Sign in to Taskdesk Cloud, the hosted version, and connect to the server it runs for you (C)': 'Bei Taskdesk Cloud, der gehosteten Version, anmelden und mit dem Server verbinden, den sie für dich betreibt (C)',
+  'Back to where you were (Esc)': 'Zurück dahin, wo du warst (Esc)',
+  'Open my account': 'Mein Konto öffnen',
+  'Opens your Taskdesk Cloud account in your browser (A)': 'Öffnet dein Taskdesk-Cloud-Konto im Browser (A)',
+  'Check again': 'Erneut prüfen',
+  'Ask Taskdesk Cloud again now (R)': 'Taskdesk Cloud jetzt erneut fragen (R)',
+  'Finish the sign-in in your browser': 'Schließe die Anmeldung im Browser ab',
+  'Sign in, confirm your second factor, then click “Connect the app”. Your browser hands you back to Taskdesk.': 'Melde dich an, bestätige deinen zweiten Faktor und klicke dann auf „Connect the app“. Dein Browser gibt dich an Taskdesk zurück.',
+  'Open the browser again': 'Browser erneut öffnen',
+  'Opens the sign-in page again (O)': 'Öffnet die Anmeldeseite erneut (O)',
+  'Signing in…': 'Anmelden …',
+  'Preparing your server…': 'Dein Server wird vorbereitet …',
+  'A new server is being ordered for you. This takes 25 minutes to 3 hours. Taskdesk connects by itself once it is ready.': 'Für dich wird ein neuer Server bestellt. Das dauert 25 Minuten bis 3 Stunden. Taskdesk verbindet sich von selbst, sobald er bereit ist.',
+  'Taskdesk Cloud is getting your server ready. This takes a few minutes. Taskdesk connects by itself once it is ready.': 'Taskdesk Cloud macht deinen Server bereit. Das dauert ein paar Minuten. Taskdesk verbindet sich von selbst, sobald er bereit ist.',
+  'Installing Taskdesk on your server…': 'Taskdesk wird auf deinem Server installiert …',
+  'This takes a few minutes. Taskdesk connects by itself once it is ready.': 'Das dauert ein paar Minuten. Taskdesk verbindet sich von selbst, sobald er bereit ist.',
+  'Your server is almost ready…': 'Dein Server ist fast bereit …',
+  'Taskdesk connects by itself once it is ready.': 'Taskdesk verbindet sich von selbst, sobald er bereit ist.',
+  'You have no Taskdesk Cloud plan yet': 'Du hast noch keinen Taskdesk-Cloud-Tarif',
+  'Pick a plan on your account page in your browser. Taskdesk goes on here by itself once your server is ordered.': 'Wähle auf deiner Kontoseite im Browser einen Tarif. Taskdesk macht hier von selbst weiter, sobald dein Server bestellt ist.',
+  'Your server has a problem': 'Dein Server hat ein Problem',
+  'Taskdesk Cloud could not set it up. Your account page says more, and support can help.': 'Taskdesk Cloud konnte ihn nicht einrichten. Deine Kontoseite sagt mehr, und der Support kann helfen.',
+  'Your server is connected already': 'Dein Server ist schon verbunden',
+  'Another device joined it first. On that device, make an invite link in Settings › Environments › Taskdesk network and open it here.': 'Ein anderes Gerät ist zuerst beigetreten. Erstelle auf diesem Gerät unter Einstellungen › Umgebungen › Taskdesk-Netzwerk einen Einladungslink und öffne ihn hier.',
+  'Connecting to your server…': 'Verbinde mit deinem Server …',
+  'Your server is ready': 'Dein Server ist bereit',
+  'Connect this computer to it to start.': 'Verbinde diesen Computer damit, um loszulegen.',
+  'Connect to my server': 'Mit meinem Server verbinden',
+  'Connect this computer to your server (↵)': 'Diesen Computer mit deinem Server verbinden (↵)',
+  'Sign in to Taskdesk': 'Bei Taskdesk anmelden',
+  'Taskdesk Cloud runs your server for you. Sign in with your Taskdesk account in your browser, and this computer connects to your server.': 'Taskdesk Cloud betreibt deinen Server für dich. Melde dich im Browser mit deinem Taskdesk-Konto an, und dieser Computer verbindet sich mit deinem Server.',
+  'Opens the sign-in in your browser (↵)': 'Öffnet die Anmeldung im Browser (↵)',
+  'Signed in to Taskdesk Cloud': 'Bei Taskdesk Cloud angemeldet',
+  'Sign out': 'Abmelden',
+  'Signs this computer out of Taskdesk Cloud (X)': 'Meldet diesen Computer von Taskdesk Cloud ab (X)',
+  'This is not a Taskdesk sign-in link.': 'Das ist kein Taskdesk-Anmeldelink.',
+  'No sign-in is waiting in this app. Start “Sign in to Taskdesk” here again.': 'In dieser App wartet keine Anmeldung. Starte „Bei Taskdesk anmelden“ hier erneut.',
+  'The sign-in took too long. Sign in again.': 'Die Anmeldung hat zu lange gedauert. Melde dich erneut an.',
+  'This sign-in link is broken. Sign in again.': 'Dieser Anmeldelink ist kaputt. Melde dich erneut an.',
+  'This sign-in link is not from the sign-in this app started. Sign in again.': 'Dieser Anmeldelink stammt nicht von der Anmeldung, die diese App gestartet hat. Melde dich erneut an.',
+  'This sign-in link has no code. Sign in again.': 'Dieser Anmeldelink hat keinen Code. Melde dich erneut an.',
+  'Taskdesk Cloud does not answer. Check your internet connection.': 'Taskdesk Cloud antwortet nicht. Prüfe deine Internetverbindung.',
+  'Taskdesk Cloud has a problem right now. Try again in a minute.': 'Taskdesk Cloud hat gerade ein Problem. Versuch es in einer Minute erneut.',
+  'The sign-in did not work (the code ran out or was used). Sign in again.': 'Die Anmeldung hat nicht geklappt (der Code ist abgelaufen oder wurde schon benutzt). Melde dich erneut an.',
+  'Taskdesk Cloud answered with something this app does not know. Update the app.': 'Taskdesk Cloud hat etwas geantwortet, das diese App nicht kennt. Aktualisiere die App.',
+  'You were signed out of Taskdesk Cloud. Sign in again.': 'Du wurdest von Taskdesk Cloud abgemeldet. Melde dich erneut an.',
+  'Taskdesk Cloud has a problem right now. Taskdesk tries again by itself.': 'Taskdesk Cloud hat gerade ein Problem. Taskdesk versucht es von selbst erneut.',
 };
 
 const DICTS = { en: {}, de: DE };

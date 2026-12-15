@@ -22,7 +22,9 @@ export type InboxSearch = {
   unread?: boolean;
   starred?: boolean;
   attachment?: boolean;
-  in?: "inbox" | "done" | "snoozed" | "not_snoozed";
+  in?: "inbox" | "done" | "snoozed";
+  /** -in:later can accompany a view such as in:done in either order. */
+  excludeLater?: boolean;
   /** The tokens as typed (the channels' own search gets them). */
   tokens: Token[];
 };
@@ -75,7 +77,10 @@ export function parseSearch(q: string): InboxSearch {
     else if (t.key === "has" && (v === "attachment" || v === "attachments")) s.attachment = !t.neg;
     else if (t.key === "in" && v === "inbox") s.in = t.neg ? "done" : "inbox";
     else if (t.key === "in" && (v === "done" || v === "archive" || v === "archived")) s.in = t.neg ? "inbox" : "done";
-    else if (t.key === "in" && (v === "later" || v === "snoozed")) s.in = t.neg ? "not_snoozed" : "snoozed";
+    else if (t.key === "in" && (v === "later" || v === "snoozed")) {
+      if (t.neg) s.excludeLater = true;
+      else s.in = "snoozed";
+    }
     // Anything else (after:, label:, in:anywhere, …) only Gmail's own search reads.
   }
   return s;
@@ -83,17 +88,23 @@ export function parseSearch(q: string): InboxSearch {
 
 /** Whether the query asks for anything the Inbox can check itself. */
 export const searchesLocally = (s: InboxSearch) =>
-  !!(s.terms.length || s.not.length || s.from.length || s.notFrom.length || s.to.length || s.notTo.length || s.subject.length || s.notSubject.length || s.unread !== undefined || s.starred !== undefined || s.attachment !== undefined || s.in);
+  !!(s.terms.length || s.not.length || s.from.length || s.notFrom.length || s.to.length || s.notTo.length || s.subject.length || s.notSubject.length || s.unread !== undefined || s.starred !== undefined || s.attachment !== undefined || s.in || s.excludeLater);
 
 const has = (hay: string, v: string) => norm(hay).includes(v);
-const textOf = (m: InboxMessage) => [m.from, m.text, m.to ?? "", ...(m.files ?? [])].join("\n");
+/** A from:/to: value. A bare domain matches only an address's own domain or a subdomain of it (not
+ *  evil-example.com or example.com.attacker.net); anything else matches as text. */
+const personHas = (hay: string, v: string) =>
+  /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(v)
+    ? (norm(hay).match(/@[a-z0-9.-]+/g) ?? []).some((a) => { const d = a.slice(1).replace(/\.+$/, ""); return d === v || d.endsWith(`.${v}`); })
+    : has(hay, v);
+const textOf = (m: InboxMessage) => [m.from, m.addr ?? "", m.text, m.to ?? "", ...(m.files ?? [])].join("\n");
 
 /** Whether one conversation matches. `t.starred` counts where the caller knows it (the Inbox does not keep it). Pure. */
 export function matchThread(t: InboxThread & { starred?: boolean }, s: InboxSearch, now: number): boolean {
   if (!searchesLocally(s)) return false;
   const snoozed = !!t.snoozeUntil && t.snoozeUntil > now;
   if (s.in === "snoozed" && !snoozed) return false;
-  if (s.in === "not_snoozed" && snoozed) return false;
+  if (s.excludeLater && snoozed) return false;
   if (s.in === "done" && (t.state !== "done" || snoozed)) return false;
   if (s.in === "inbox" && (t.state === "done" || snoozed)) return false;
   if (s.unread !== undefined && !!t.unread !== s.unread) return false;
@@ -105,14 +116,14 @@ export function matchThread(t: InboxThread & { starred?: boolean }, s: InboxSear
   if (s.from.length || s.notFrom.length) {
     const senders = [...t.people, ...t.messages.filter((m) => !m.fromMe).flatMap((m) => [m.from, m.addr ?? ""])].join("\n");
     const mine = t.messages.some((m) => m.fromMe);
-    if (!s.from.every((v) => (v === "me" ? mine : has(senders, v)))) return false;
-    if (s.notFrom.some((v) => (v === "me" ? mine : has(senders, v)))) return false;
+    if (!s.from.every((v) => (v === "me" ? mine : personHas(senders, v)))) return false;
+    if (s.notFrom.some((v) => (v === "me" ? mine : personHas(senders, v)))) return false;
   }
   if (s.to.length || s.notTo.length) {
     const to = t.messages.map((m) => m.to ?? "").join("\n");
     const toMe = t.messages.some((m) => !m.fromMe);
-    if (!s.to.every((v) => (v === "me" ? toMe : has(to, v)))) return false;
-    if (s.notTo.some((v) => (v === "me" ? toMe : has(to, v)))) return false;
+    if (!s.to.every((v) => (v === "me" ? toMe : personHas(to, v)))) return false;
+    if (s.notTo.some((v) => (v === "me" ? toMe : personHas(to, v)))) return false;
   }
   if (s.terms.length || s.not.length) {
     const hay = norm([subject, t.people.join("\n"), t.summary ?? "", ...t.messages.map(textOf)].join("\n"));
@@ -143,7 +154,7 @@ export function highlight(text: string, words: string[]): { text: string; hit: b
     const ch = String.fromCodePoint(cp);
     for (const c of norm(ch)) {
       flat += c;
-      from.push(i);
+      for (let k = 0; k < c.length; k++) from.push(i);
     }
     i += ch.length;
   }

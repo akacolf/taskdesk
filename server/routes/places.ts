@@ -8,6 +8,7 @@ import { AUTO } from '../auto.ts';
 import { isServer } from '../mode.ts';
 import { MAC_PLACE } from '../macplace.ts';
 import { isAdmin } from '../authz.ts';
+import { serverLabel } from '../servername.ts';
 
 export function register(router: Router) {
   router.add(async (ctx, req, res, url) => {
@@ -17,7 +18,7 @@ export function register(router: Router) {
         const fresh = url.searchParams.get('fresh') === '1';
         const auto = getSettings().place === AUTO;
         const def = auto ? AUTO : getPlace(getSettings().place).id;
-        const list = await Promise.all(listPlaces().map(async (p) => ({ ...p, default: p.id === def, tasks: listTasks().filter((t) => t.status !== 'archived' && (t.place ?? 'mac') === p.id).length, status: await placeStatus(p, fresh) })));
+        const list = await Promise.all(listPlaces().map(async (p) => ({ ...p, ...(p.id === 'mac' ? { name: serverLabel(getSettings().language) } : {}), default: p.id === def, tasks: listTasks().filter((t) => t.status !== 'archived' && (t.place ?? 'mac') === p.id).length, status: await placeStatus(p, fresh) })));
         // "Auto" (Taskdesk picks per task) when there is another place to pick (never the person's Mac).
         if (list.filter((p) => !p.mac).length > 1) list.unshift({ id: AUTO, name: 'Auto', default: auto, tasks: 0, status: { ok: true, checkedAt: Date.now() } } as (typeof list)[number]);
         return json(res, 200, list);

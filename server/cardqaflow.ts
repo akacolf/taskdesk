@@ -89,14 +89,17 @@ export function openQuestionsOf(taskId: string): { question: CardQuestion; card:
 
 /** A turn ended: an open question whose message the agent read and answered in the chat instead of with card_answer
  *  gets that text as its answer, so the card does not wait forever. Only text after the question's own message and
- *  before the person's next one. */
+ *  before the person's next one, skipping questions and messages still queued for a later turn. */
 export function fillFromChat(taskId: string, now = Date.now()) {
   const events = getEvents(taskId);
   for (const o of openQuestionsOf(taskId)) {
     const i = events.findIndex((e) => e.kind === 'user' && e.cardQ?.q === o.question.id);
     if (i < 0) continue;
+    const askEv = events[i];
+    if (askEv.kind === 'user' && askEv.queued) continue;
     const texts: string[] = [];
     for (const e of events.slice(i + 1)) {
+      if (e.kind === 'user' && e.queued) continue;
       if (e.kind === 'user' && e.by === 'person') break;
       if (e.kind === 'assistant') texts.push(e.text);
     }

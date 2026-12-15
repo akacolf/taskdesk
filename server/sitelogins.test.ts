@@ -670,6 +670,21 @@ test('review fixes: tier changes need a remove first; at most a few requests per
   assert.throws(() => sl.requestLogin({ person: 'alice', taskId: 't30', taskTitle: 'x', reason: 'again', site: 'x.de', host: 'x.de', vaults: ['privat-auf-anfrage'] }, base + 9 * 60_000 - 1), /times in 10 minutes/);
 });
 
+test('approved requests never count against the limit; denied ones do, and the error says when to ask again', async () => {
+  await setup();
+  const base = Date.now();
+  const ask = (i: number, at: number) => sl.requestLogin({ person: 'alice', taskId: 't31', taskTitle: 'x', reason: `reason ${i}`, site: `a${i}.de`, host: `a${i}.de`, vaults: ['privat-auf-anfrage'] }, at);
+  // A workflow that asks on every run and the person says yes each time (Touch ID): the approval ends with the run.
+  for (let i = 0; i < sl.MAX_REQUESTS_10MIN + 2; i++) {
+    const g = sl.getLoginGrant(ask(i, base + i * (sl.BUNDLE_MS + 1)).grant.id)!;
+    Object.assign(g, { by: 'mac', state: 'ended', endedBy: 'used', decidedAt: base });
+  }
+  assert.equal(sl.recentAsks('t31', base + 9 * 60_000), 0);
+  // Denied ones count: after the limit the task waits, and is told for how long when nothing is open.
+  for (let i = 0; i < sl.MAX_REQUESTS_10MIN; i++) sl.denyLogin('alice', ask(10 + i, base + 20 * 60_000 + i * (sl.BUNDLE_MS + 1)).grant.id);
+  assert.throws(() => ask(99, base + 29 * 60_000 + 1), /without an approval\. Ask again in 1 minute\./);
+});
+
 test('a vault whose name gives the id of another (Cyrillic, Japanese, …) is refused, never replaces it', async () => {
   await setup();
   const first = `ops_${'C'.repeat(60)}`;
@@ -863,4 +878,16 @@ test('archived, deleted or handed over: the task\'s open requests close and its 
   assert.equal(sl.getLoginGrant(open.id)!.endedBy, 'task');
   await assert.rejects(sl.approveLogin('alice', open.id, {}, open.rev, fakeOp), /expired already/);
   assert.equal(sl.getLoginGrant(other.id)!.state, 'pending', 'another task keeps its request');
+});
+
+test('free-vault fill history survives a service restart and subsequent saves', async () => {
+  await setup();
+  sl.logFreeFill('alice', 't9', 'Sign in to GitHub', 'work', { item: 'GitHub', site: 'github.com', kind: 'login', status: 'ok' });
+  sl.logFreeFill('alice', 't9', 'Sign in to GitHub', 'work', { item: 'GitHub', site: 'github.com', kind: 'otp', status: 'ok' });
+  assert.equal(sl.freeFillsOf('alice').length, 2);
+  sl._restart();
+  // A later save (e.g. updating a person setting) must not drop the reloaded fills.
+  sl.setPhoneKey('alice', phone.pub, undefined);
+  sl._restart();
+  assert.equal(sl.freeFillsOf('alice').length, 2);
 });

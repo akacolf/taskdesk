@@ -17,6 +17,8 @@ import { placeGhToken } from './accounts.ts';
 import { hubName, isServer } from './mode.ts';
 import { privateMode } from './private.ts';
 import { currentPerson, personDir } from './settings.ts';
+import { serverLabel } from './servername.ts';
+import { writeUnique } from './routes/media.ts';
 
 export type Place = {
   id: string;
@@ -49,8 +51,14 @@ export type PlaceStatus = {
   checkedAt: number;
 };
 
-/** The machine the service runs on (id 'mac' also in server mode, so stored tasks keep working). */
-export const MAC: Place = { id: 'mac', name: hubName() };
+/** The machine the service runs on (id 'mac' also in server mode, so stored tasks keep working). Its name is read each
+ *  time: "This computer", or on a server "Server by <name>" (servername.ts; GET /api/places gives it in the person's language). */
+export const MAC: Place = {
+  id: 'mac',
+  get name() {
+    return serverLabel();
+  },
+};
 
 /** The machine Taskdesk runs on as the owner inside a sentence: "this computer's" outside server mode, "<host>'s" on a server. */
 const hubOwns = () => (isServer() ? `${hubName()}'s` : "this computer's");
@@ -149,8 +157,8 @@ export function sshRun(p: Place, script: string, timeoutMs = 20_000, input?: str
     let out = '';
     let err = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
-    child.stdout.on('data', (d: Buffer) => (out.length < 4 << 20 ? (out += d.toString()) : undefined));
-    child.stderr.on('data', (d: Buffer) => (err.length < 1 << 20 ? (err += d.toString()) : undefined));
+    child.stdout.setEncoding('utf8').on('data', (d: string) => (out.length < 4 << 20 ? (out += d) : undefined));
+    child.stderr.setEncoding('utf8').on('data', (d: string) => (err.length < 1 << 20 ? (err += d) : undefined));
     child.on('error', (e) => {
       clearTimeout(timer);
       resolve({ code: 255, out, err: err || e.message });
@@ -226,14 +234,14 @@ export async function prepareFolder(p: Place, localCwd: string, log: (text: stri
     `${placeGhToken() ?? ''}\n`,
   );
   if (r.code !== 0) {
-    throw new Error(`Could not clone ${origin} on ${p.name}: ${r.err.trim().slice(0, 300)}\nCheck that ${hubOwns()} GitHub login (\`gh auth status\`) can read it, or move this task back to ${hubName()}.`);
+    throw new Error(`Could not clone ${origin} on ${p.name}: ${r.err.trim().slice(0, 300)}\nCheck that ${hubOwns()} GitHub login (\`gh auth status\`) can read it, or move this task back to ${serverLabel()}.`);
   }
   return dir;
 }
 
 // Environment of a Claude Code process on the place: only what the SDK and Taskdesk set, never the Mac's own
 // environment (paths, keys). The Claude and GitHub logins of this Mac come through stdin (see remoteSpawner).
-const FORWARD = /^(CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING|CLAUDE_AGENT_SDK_VERSION|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|CLAUDE_CODE_AUTO_COMPACT_WINDOW|CLAUDE_CODE_ENABLE_TODO_TOOLS|CLAUDE_CODE_SDK_READS_SESSION_STATE|CLAUDE_CODE_MAX_OUTPUT_TOKENS|MAX_THINKING_TOKENS|TASKDESK_SESSION|TASKDESK_BOT_LEVEL)$/;
+const FORWARD = /^(CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING|CLAUDE_AGENT_SDK_VERSION|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|CLAUDE_CODE_AUTO_COMPACT_WINDOW|CLAUDE_CODE_ENABLE_TODO_TOOLS|CLAUDE_CODE_SDK_READS_SESSION_STATE|CLAUDE_CODE_MAX_OUTPUT_TOKENS|MAX_THINKING_TOKENS|TASKDESK_SESSION|TASKDESK_BOT_LEVEL|TZ)$/;
 
 /** Claude Code on the place reads this config folder: a copy of this Mac's ~/.claude (syncMirror), so it works the same. */
 export const MIRROR = '.taskdesk-mirror/claude';
@@ -449,8 +457,17 @@ export async function fetchFiles(p: Place, files: string[], taskId: string, pers
       (f) =>
         new Promise<string>((resolve) => {
           if (fs.existsSync(f)) return resolve(f);
-          const to = path.join(dir, `${Date.now().toString(36)}-${path.basename(f)}`);
-          execFile('scp', ['-q', '-o', 'BatchMode=yes', `${p.ssh}:${f}`, to], { timeout: 120_000 }, (e) => resolve(e ? f : to));
+          // The name is taken before the copy starts: files of one name are copied at the same time.
+          let to: string;
+          try {
+            to = writeUnique(dir, `${Date.now().toString(36)}-${path.basename(f)}`, Buffer.alloc(0));
+          } catch {
+            return resolve(f); // A name too long or a full disk: this file keeps its path, the others still come.
+          }
+          execFile('scp', ['-q', '-o', 'BatchMode=yes', `${p.ssh}:${f}`, to], { timeout: 120_000 }, (e) => {
+            if (e) fs.rmSync(to, { force: true });
+            resolve(e ? f : to);
+          });
         }),
     ),
   );

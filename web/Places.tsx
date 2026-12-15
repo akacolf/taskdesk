@@ -26,7 +26,7 @@ export function placeSub(p: Place): string {
     return isServerMode() ? t('Taskdesk picks per task: this server when it has room, else another place') : t('Taskdesk picks per task: this computer when it needs your screen, browser or local files, else another place');
   const s = p.status;
   if (!s.ok) return s.error ?? t('Not reachable');
-  const parts = [p.id === 'mac' ? t('Runs here') : p.mac ? t('Your computer: its files, apps, Chrome and Claude setup') : t('Same account and connectors as {where}', { where: t(here()) }), t('{free} of {total} GB free', { free: gb(s.memAvailableMb), total: gb(s.memTotalMb) })];
+  const parts = [p.id === 'mac' ? t('Runs here') : p.mac ? t('Your computer: its files, apps, Chrome and agent setup') : t('Same account and connectors as {where}', { where: t(here()) }), t('{free} of {total} GB free', { free: gb(s.memAvailableMb), total: gb(s.memTotalMb) })];
   if (s.cpus) parts.push(t('{n} CPUs', { n: s.cpus }));
   return parts.join(' · ');
 }
@@ -102,9 +102,16 @@ export function PlacePicker({ places, current, onPick, onClose }: { places: Plac
  * ⇧P: where this task runs (with a task), or the places and the default for new tasks (without one).
  * Also adds and removes places.
  */
-export function PlacesDialog({ task, onClose, onDone, title, startAdding = false }: { task?: Task | null; onClose: () => void; onDone: (message: string) => void; /** the heading on Settings › Environments (its Map/List switch) */ title?: ReactNode; /** open with the form to add one (Add environment on the map) */ startAdding?: boolean }) {
+export function PlacesDialog({ task, onClose, onDone, title, startAdding = false }: { task?: Task | null; onClose: () => void; onDone: (message: string) => void; /** the heading on Settings › Environments */ title?: ReactNode; /** open with the form to add one */ startAdding?: boolean }) {
   const tr = useT();
-  const { places: all, reload, setPlaces } = usePlaces();
+  const { places: all, reload: load, setPlaces } = usePlaces();
+  // Refresh (R) checks every place again, which takes a moment: the button shimmers until the list is back.
+  const [checking, setChecking] = useState(false);
+  const reload = (fresh = false) => {
+    if (!fresh) return load();
+    setChecking(true);
+    return load(true).finally(() => setChecking(false));
+  };
   // A task runs on one place; Auto is for new tasks only.
   const places = task && all ? all.filter((p) => p.id !== AUTO) : all;
   // Settings (no task): the server, then My devices: the Taskdesk network's devices and the computers and SSH machines that run
@@ -241,12 +248,12 @@ export function PlacesDialog({ task, onClose, onDone, title, startAdding = false
         <div className="mpage-head">
           <h2>{task ? tr('Where this task runs') : (title ?? tr('Where agents run'))}</h2>
           <span className="mrow-fill" />
-          <Button variant="ghost" size="sm" onClick={() => void reload(true)} tip={tr("Check the places again · R")}>
+          <Button variant="ghost" size="sm" busy={checking} onClick={() => void reload(true)} tip={tr("Check the places again · R")}>
             <I.refresh /> {tr("Refresh")}
           </Button>
           {admin && !adding && (
             <Button variant="primary" size="sm" onClick={() => setAdding(true)} tip={tr("A machine you reach with SSH (key login), with an AI CLI installed and signed in · A")}>
-              <I.plus /> {tr("Add")}
+              <I.plus /> {task ? tr("Add") : tr("Add environment")}
             </Button>
           )}
         </div>
@@ -258,8 +265,8 @@ export function PlacesDialog({ task, onClose, onDone, title, startAdding = false
               {group === 'server' && <div className="mgroup-head">{isServerMode() ? tr("Server") : tr("This computer")}</div>}
               {group === 'devices' && <div className="mgroup-head">{tr("My devices")}</div>}
               {task && (
-                <div className="mgroup-head" data-tip={tr("A move starts a new session there with a handover of the chat; only pushed work is there")}>
-                  {tr("A move starts a new session with a handover of the chat")}
+                <div className="mgroup-head" data-tip={tr("A move starts a new chat there with a handover of the chat; only pushed work is there")}>
+                  {tr("A move starts a new chat with a handover of the chat")}
                 </div>
               )}
               {places === null && group !== 'devices' && <SkeletonRows rows={2} label={tr("Checking the places…")} className="set-skel" />}
@@ -269,8 +276,8 @@ export function PlacesDialog({ task, onClose, onDone, title, startAdding = false
                 const i = p ? list.indexOf(p) : -1;
                 const items: Item[] = [
                   ...(p && task && !p.default && !p.mac && admin ? [{ label: tr('Default for new tasks'), keys: 'D', run: () => void makeDefault(p) }] : []),
-                  ...(p?.ssh && p.tasks === 0 && admin ? [{ label: tr('Remove'), danger: true, confirm: tr('Click again to remove'), run: () => void remove(p) }] : []),
-                  ...(d ? [{ label: tr('Remove from the network'), danger: true, confirm: tr('Click again to remove'), run: () => void removeDevice(d) }] : []),
+                  ...(p?.ssh && p.tasks === 0 && admin ? [{ label: tr('Remove'), danger: true, confirm: true, run: () => void remove(p) }] : []),
+                  ...(d ? [{ label: tr('Remove from the network'), danger: true, confirm: true, run: () => void removeDevice(d) }] : []),
                 ];
                 const sub = p?.ssh ? `ssh ${p.ssh}` : p?.mac ? tr('Your computer') : '';
                 const ok = p ? p.status.ok : !!d?.online;

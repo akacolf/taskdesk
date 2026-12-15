@@ -139,16 +139,6 @@ export function providerCan(id: string | undefined, cap: Exclude<keyof EngineCap
   return p.caps ? p.caps[cap] : p.engine === 'claude';
 }
 
-/** Interactive CLI name for "Open in …" (null when the engine has no interactive terminal resume). */
-export function providerCliName(id: string | undefined): string | null {
-  const p = cache.providers.find((x) => x.id === (id || 'claude'));
-  const eng = p?.engine ?? ((id || 'claude') === 'claude' ? 'claude' : null);
-  if (eng === 'claude') return 'Claude Code';
-  if (eng === 'codex') return 'Codex';
-  if (eng === 'antigravity') return 'Antigravity';
-  return null;
-}
-
 /** The cached models, providers, label helpers, and the default for new tasks (null only before first load). */
 export function useModels() {
   const [, tick] = useState(0);
@@ -185,11 +175,11 @@ export function ModelLabel({ task, button }: { task: Task; button?: boolean }) {
   const text = taskLabel(task);
   // The provider's small logo in front of the name, so Claude, Codex, Gemini … tell apart at a glance.
   const logo = <Logo kind={providerKind(task.provider) ?? (task.provider || 'claude')} size={12} />;
-  if (!button) return <span className="model-label">{logo}{text}</span>;
+  if (!button) return <span className="model-label">{logo}<span className="model-text">{text}</span></span>;
   return (
-    <Button variant="ghost" size="sm" className="link-btn model-btn" data-tip={tr('Change the model of this task · ⌘K → Model')} onClick={() => window.dispatchEvent(new CustomEvent('taskdesk:cmd', { detail: 'model' }))}>
+    <Button variant="ghost" size="sm" className="link-btn model-btn" data-tip={`${text} · ${tr('Change the model of this task · ⌘K → Model')}`} onClick={() => window.dispatchEvent(new CustomEvent('taskdesk:cmd', { detail: 'model' }))}>
       {logo}
-      {text}
+      <span className="model-text">{text}</span>
     </Button>
   );
 }

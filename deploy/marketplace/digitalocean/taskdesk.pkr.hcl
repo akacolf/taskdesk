@@ -42,7 +42,7 @@ locals {
 source "digitalocean" "taskdesk" {
   image         = "ubuntu-24-04-x64"
   region        = var.region
-  size          = "s-4vcpu-8gb"
+  size          = "s-2vcpu-4gb"
   ssh_username  = "root"
   snapshot_name = "taskdesk-${local.stamp}"
 }
@@ -65,7 +65,7 @@ build {
       "cloud-init status --wait || true",
       "curl -fsSL https://taskdesk.dev/install.sh | bash",
       "chmod 0644 /etc/profile.d/taskdesk-first-login.sh",
-      "printf '%s\\n' 'Taskdesk is installed. Log in as root over SSH once: it puts the server on your tailnet.' > /etc/taskdesk/motd",
+      "printf '%s\\n' 'Taskdesk is installed. Log in as root over SSH once to set up its private network and get your invite link.' > /etc/taskdesk/motd",
       # Nothing of the build machine stays in the image: no tasks, people, sign-ins or tokens.
       "systemctl stop taskdesk taskdesk-browser || true",
       "rm -rf /srv/taskdesk/data/* /home/taskdesk/.claude/.credentials.json",

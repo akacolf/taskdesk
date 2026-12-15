@@ -2,17 +2,18 @@
 // keys, labels, the board's lanes and the list's order. Tested in server/issues.test.ts.
 
 import type { Issue, IssueFields } from './api.ts';
-import { DAY_TIME, hasTime } from './todos.ts';
+import { clip } from './imagerefs.ts';
+import { cleanGroupName, DAY_TIME, hasTime } from './todos.ts';
 export const ISSUE_STATUSES = ['backlog', 'todo', 'progress', 'review', 'done', 'canceled'] as const;
 export type IssueStatus = (typeof ISSUE_STATUSES)[number];
 // The names stay English here (the server uses them); the web translates them where it shows them.
 export const STATUS_NAMES: Record<IssueStatus, string> = { backlog: 'Backlog', todo: 'To do', progress: 'Doing', review: 'To check', done: 'Done', canceled: "Won't do" };
 export const PRIORITY_NAMES = ['No priority', 'Urgent', 'High', 'Medium', 'Low'];
 
-/** A label's name: one line, at most 30 characters. */
+/** A label's name: one line, at most 30 characters, never half an emoji (clip). */
 export function cleanLabel(v: unknown): string | null {
   if (typeof v !== 'string') return null;
-  const s = v.replace(/\s+/g, ' ').trim().slice(0, 30);
+  const s = clip(v.replace(/\s+/g, ' ').trim(), 30);
   return s || null;
 }
 
@@ -283,10 +284,13 @@ export function groupIssues<T extends Groupable & { doneAt?: number; updatedAt: 
     .filter((g) => g.items.length || empty || by === 'none');
 }
 
-/** The group of that name (any case), if there is one: making it again would only hand it back (`addGroup`). */
+/** The group of that name (any case), if there is one: making it again would only hand it back (`addGroup`).
+ * The name is cleaned the server's way (`cleanGroupName`: whitespace collapsed, 40 characters), so a typed
+ * name that only becomes the group's name after cleaning ("Side  project", a name over 40 characters) is
+ * recognised here — otherwise the undoable add hands back the existing group and Undo deletes it. */
 export function existingGroup<T extends { name: string }>(groups: T[], name: string): T | undefined {
-  const key = name.trim().toLowerCase();
-  return key ? groups.find((g) => g.name.toLowerCase() === key) : undefined;
+  const key = cleanGroupName(name)?.toLowerCase();
+  return key ? groups.find((g) => cleanGroupName(g.name)?.toLowerCase() === key) : undefined;
 }
 
 /** What a drop into another board column changes: its status, priority or group, or for labels the label it came from

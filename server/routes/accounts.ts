@@ -1,12 +1,12 @@
 // Claude accounts, other providers and their models, the default for new tasks.
-import { isAdmin, personHome, trackTerminal } from '../authz.ts';
+import { canAttachTerminal, isAdmin, personHome, trackTerminal } from '../authz.ts';
 import { openModel, openState, refreshOpenModels } from '../openmodels.ts';
 import { AUTO_MODEL, AUTO_PROVIDER, isAuto } from '../modelroute.ts';
 import os from 'node:os';
 import type { Router } from './router.ts';
 import { serverAccountsHere } from '../privatelogin.ts';
 import { DEMO, DEMO_CONNECTIONS, DEMO_LOGIN, allowedOrigin, json, readBody, route } from './router.ts';
-import { providerLimitedUntil, resumeLimited, resumeOnServerAccount } from '../runner.ts';
+import { noteProviderStatus, providerLimitedUntil, resumeLimited, resumeOnServerAccount } from '../runner.ts';
 import { agentSpec } from '../acpagents.ts';
 import { type Provider, type ProviderStatus, KINDS, accountOf as providerAccount, addProvider, allModels, catalogExisting, demoPending, demoSignIn, getProvider, providerCatalog, providerModels, keyCommand, listProviders, providerEmail, providerStatus, refreshSignInModels, removeProvider, updateProvider } from '../providers.ts';
 import { forgetProbe, openAgent } from '../acpprobe.ts';
@@ -48,10 +48,12 @@ import { mayUse } from '../serveraccounts.ts';
 import { providerShares } from '../providersharing.ts';
 import { getPerson, isMultiplayer, listPeople } from '../people.ts';
 import { dropModels, setLocalKey, storeKeyFor } from '../providers.ts';
-import { openTerminal } from '../terminal.ts';
+import { openTerminal, terminalOutput, writeTerminal } from '../terminal.ts';
+import { PASTE_CODE, providerSignInOf } from '../providersignin.ts';
 import { autoStart, invalidateClaudeLogin, subscriptionsFor } from '../modelready.ts';
 import { asPerson, getSettings, saveSettings } from '../settings.ts';
 import { caps, isServer } from '../mode.ts';
+import { MAC_PLACE, macAgentProblem } from '../macplace.ts';
 import { forwardedHost } from '../identity.ts';
 import { exchangeOpenRouterCode, openRouterLogin, takeOpenRouterLogin } from '../openrouterlogin.ts';
 import { signinReturnOrigin, startLink } from '../signinreturn.ts';
@@ -76,11 +78,15 @@ const addsDefault = (body: Record<string, unknown>) => {
 };
 
 const withLimit = (st: ProviderStatus, person: string | null | undefined): ProviderStatus => {
+  noteProviderStatus(person, st);
   const limitedUntil = providerLimitedUntil(person, st.id);
   const email = st.email ?? providerEmail(getSettings(person).providerEmails?.[st.id]);
   const viewer = person && mp() && st.kind !== 'claude' ? getPerson(person) : undefined;
   if (viewer && st.ready && !st.sharedFrom) providerShares.observe(st.id, viewer.id, email);
-  return { ...st, ...(viewer ? { accountGrants: providerShares.list(st.id, viewer, listPeople()), accountOrder: getSettings(viewer.id).providerAccountOrder?.[st.id] ?? [] } : {}), ...(email ? { email, emailReported: !!st.email } : {}), ...(limitedUntil ? { limitedUntil } : {}) };
+  // The person's own computer as a place: why this provider's agent cannot run there now (not installed or signed in
+  // there, agentready.ts). The pickers show it for a task on that computer (web/modelpicker.ts forPlace).
+  const notThere = isServer() ? macAgentProblem(st, person ?? null) : null;
+  return { ...st, ...(notThere ? { places: { [MAC_PLACE]: notThere } } : {}), ...(viewer ? { accountGrants: providerShares.list(st.id, viewer, listPeople()), accountOrder: getSettings(viewer.id).providerAccountOrder?.[st.id] ?? [] } : {}), ...(email ? { email, emailReported: !!st.email } : {}), ...(limitedUntil ? { limitedUntil } : {}) };
 };
 
 /** Multiplayer account routes (people.json): owners, sharing, a person's order, adding an account with setup-token.
@@ -188,6 +194,10 @@ export async function finishOpenRouter(person: string | null, flow: { provider: 
     return [400, 'Taskdesk could not connect OpenRouter. Return to Taskdesk to try again or use an API key.'];
   }
 }
+
+/** The provider sign-ins POST /api/providers/<id>/login started: terminal id → whose and which provider. Only these
+ *  answer on GET /api/providers/<id>/login/<terminal> (the phone apps follow them there), and only to that person. */
+const providerLogins = new Map<string, { person: string | null; provider: string; kind: string }>();
 
 /** Register the requester before returning the id so their terminal socket can attach. */
 export function openAccountTerminal(ctx: Ctx, options: Parameters<typeof openTerminal>[0]): string {
@@ -357,6 +367,27 @@ export function register(router: Router) {
         shared: mp(),
       });
     }
+    // A provider's sign-in for an app without a terminal view (the phone apps): its page, Codex's one-time code and
+    // whether Antigravity waits for the code Google shows (providersignin.ts), and that code typed in. Only the person
+    // whose sign-in it is, never an agent.
+    if (parts[1] === 'providers' && parts[3] === 'login' && (parts.length === 5 || (parts.length === 6 && parts[5] === 'code'))) {
+      if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'The sign-in is the person’s own.' });
+      const started = providerLogins.get(parts[4]);
+      if (!started || started.provider !== parts[2] || started.person !== (ctx.person ?? null) || !canAttachTerminal(ctx, parts[4])) return json(res, 404, { error: 'No such sign-in.' });
+      res.setHeader('cache-control', 'no-store');
+      if (parts.length === 5 && method === 'GET') {
+        const out = terminalOutput(parts[4]);
+        if (!out) return json(res, 404, { error: 'No such sign-in.' });
+        return json(res, 200, providerSignInOf(started.kind, out.output, out.exitCode));
+      }
+      if (parts.length === 6 && method === 'POST') {
+        const code = String((await readBody(req)).code ?? '').trim();
+        if (!PASTE_CODE.test(code)) return json(res, 400, { error: 'Paste the code from the sign-in page.' });
+        if (!writeTerminal(parts[4], `${code}\r`)) return json(res, 409, { error: 'The sign-in has ended. Start it again.' });
+        return json(res, 200, { ok: true });
+      }
+      return false;
+    }
     if (parts[1] === 'providers' && parts[2] && method === 'POST') {
       const p = listProviders().find((x) => x.id === parts[2]);
       if (!p || p.id === 'claude') return json(res, 404, { error: 'No such provider' });
@@ -473,12 +504,16 @@ export function register(router: Router) {
           // Another Codex or Antigravity account (accountOf): the wrapper gives the terminal that account's folder.
           const account = who ? providerAccount(p) : undefined;
           if (who) providerShares.forget(p.id, who.id);
-          return json(res, 200, { terminalId: openAccountTerminal(ctx, {
+          const terminalId = openAccountTerminal(ctx, {
             cwd: who ? personHome(who) : os.homedir(),
             command,
             ...(account ? { account } : {}),
             onExit: (code) => { if (code === 0) refreshSignInModels(p, ctx.person); },
-          }) });
+          });
+          // The phone apps follow it on GET …/login/<terminalId>; long past any sign-in, it is forgotten.
+          providerLogins.set(terminalId, { person: ctx.person ?? null, provider: p.id, kind: p.kind });
+          setTimeout(() => providerLogins.delete(terminalId), 2 * 60 * 60_000).unref();
+          return json(res, 200, { terminalId });
         }
         if (parts[3] !== undefined) return json(res, 404, { error: 'Not found' });
         if (!editsProviders(ctx)) return json(res, 403, { error: PROVIDERS_ADMIN });

@@ -1,21 +1,19 @@
 name: Chrome extension
 
-# The Chrome extension's step of a promotion (docs/RELEASING.md, "The Chrome extension"). promote.yml calls it when the
-# promoted commit's chrome-extension/extension/manifest.json has a version newer than the last chrome-v<version> tag:
-#   - beta: the package goes to the Chrome Web Store's review as STAGED_PUBLISH. Once approved it waits there, so the
-#     stable can make it live at once. A beta with the same package as an earlier one leaves a running review alone.
-#   - stable: the approved (staged) version goes live; one still in review goes live once approved. The commit gets the
-#     tag chrome-v<version>.
-# Both put chrome-extension-<version>.zip on the service release (the store's package of that version, with Taskdesk's
-# version as its version_name; scripts/build-chrome-extension.mjs). A promotion without a new extension version only
-# attaches the file (promote.yml's job "Chrome extension file"), so every beta and stable release carries it. By hand (Actions › Chrome extension) the same step
-# runs for one commit, for example to make a version live that was still in review at the stable.
+# The Chrome extension's step of a promotion (docs/RELEASING.md, "The Chrome extension"). The extension carries
+# Taskdesk's version (store version X.Y.Z-beta.N -> X.Y.Z.N, X.Y.Z -> X.Y.Z.999). promote.yml calls it with the store
+# items that get a new package (Plan's chrome_items: the beta item on a beta, both items on a stable, each only when the
+# extension changed since its last tag chrome-<item>-v<store version>). Each item gets its package uploaded and submitted
+# (live once approved), the commit its tag, and the release the file chrome-extension-<taskdesk version>.zip. A
+# promotion that sends no item a package only attaches the file (promote.yml's job "Chrome extension file"). By hand
+# (Actions › Chrome extension) the same step runs for one commit, for example to send again after a rejection.
 # Sign-in: the environment chrome-web-store signs in to Google through GitHub's OIDC token (no key), as the service
 # account added in the Chrome Web Store developer dashboard (Account); CWS_PUBLISHER_ID names the publisher.
 on:
   workflow_call:
     inputs:
-      channel:
+      items:
+        description: 'The store items that get it: stable, beta or stable,beta'
         type: string
         required: true
       sha:
@@ -23,7 +21,7 @@ on:
         type: string
         required: true
       version:
-        description: 'The extension version (manifest.json at the commit)'
+        description: 'The Taskdesk version or its release tag (X.Y.Z, vX.Y.Z-beta.N)'
         type: string
         required: true
       release:
@@ -32,16 +30,16 @@ on:
         default: ''
   workflow_dispatch:
     inputs:
-      channel:
-        description: 'Channel'
+      items:
+        description: 'Store items'
         type: choice
-        options: [beta, stable]
+        options: [beta, stable, 'stable,beta']
         required: true
       sha:
-        description: 'The commit (stable: the commit of the stable release)'
+        description: 'The commit of the release'
         required: true
       version:
-        description: 'The extension version (manifest.json at the commit)'
+        description: 'The Taskdesk version of the release (X.Y.Z or X.Y.Z-beta.N)'
         required: true
       release:
         description: 'The service release that gets the file (empty: none)'
@@ -65,7 +63,7 @@ jobs:
     environment: chrome-web-store
     timeout-minutes: 15
     permissions:
-      contents: write # the file on the release and the tag chrome-v<version>
+      contents: write # the file on the release and the tags chrome-<item>-v<version>
       id-token: write # the GitHub OIDC token Google exchanges for the service account
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -80,13 +78,13 @@ jobs:
           WIF_PROVIDER: ${{ vars.CWS_WIF_PROVIDER }}
           SERVICE_ACCOUNT: ${{ vars.CWS_SERVICE_ACCOUNT }}
           PUBLISHER: ${{ vars.CWS_PUBLISHER_ID }}
-          CHANNEL: ${{ inputs.channel }}
+          ITEMS: ${{ inputs.items }}
         run: |
           if [ -n "$WIF_PROVIDER" ] && [ -n "$SERVICE_ACCOUNT" ] && [ -n "$PUBLISHER" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           msg="CWS_WIF_PROVIDER, CWS_SERVICE_ACCOUNT and CWS_PUBLISHER_ID are not all set in the environment chrome-web-store (docs/RELEASING.md, \"The Chrome extension\")."
-          # A beta goes on without the store (the file still lands on the release); a stable must not skip it quietly.
-          if [ "$CHANNEL" = stable ]; then echo "::error::$msg"; exit 1; fi
-          echo "::warning::$msg The extension stays out of the store for this beta, and server features that need it (EXT_NEEDS in server/chromestore.ts) stay off until a later beta or stable sends it."
+          # The beta item goes on without the store (the file still lands on the release); the stable must not skip it quietly.
+          case ",$ITEMS," in *,stable,*) echo "::error::$msg"; exit 1;; esac
+          echo "::warning::$msg The extension stays out of the store for this beta."
           echo "ok=false" >> "$GITHUB_OUTPUT"
       - name: Sign in to Google (no key)
         id: gauth
@@ -98,7 +96,7 @@ jobs:
           token_format: access_token
           access_token_scopes: https://www.googleapis.com/auth/chromewebstore
       - name: Release app token
-        # The tag chrome-v<version> on a commit whose workflow files differ from master's needs the release app (#524).
+        # The tag chrome-<item>-v<version> on a commit whose workflow files differ from master's needs the release app (#524).
         id: app-token
         if: vars.RELEASE_APP_CLIENT_ID != ''
         continue-on-error: true
@@ -108,18 +106,18 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
-      - name: Send ${{ inputs.version }} (${{ inputs.channel }})
+      - name: Send ${{ inputs.version }} (${{ inputs.items }})
         if: steps.setup.outputs.ok == 'true'
         env:
           CWS_TOKEN: ${{ steps.gauth.outputs.access_token }}
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_TOKEN || github.token }}
-          CHANNEL: ${{ inputs.channel }}
+          ITEMS: ${{ inputs.items }}
           VERSION: ${{ inputs.version }}
           SHA: ${{ inputs.sha }}
           RELEASE: ${{ inputs.release }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
-        run: node scripts/chrome-store.mjs send --channel "$CHANNEL" --version "$VERSION" --sha "$SHA" ${RELEASE:+--release "$RELEASE"} $DRY_RUN
+        run: node scripts/chrome-store.mjs send --items "$ITEMS" --taskdesk-version "$VERSION" --sha "$SHA" ${RELEASE:+--release "$RELEASE"} $DRY_RUN
       - name: File on the release only
         # Without the store sign-in a beta still carries the package, for a developer install.
         if: steps.setup.outputs.ok != 'true' && inputs.release != ''

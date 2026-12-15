@@ -71,7 +71,7 @@ struct BotSheet: View {
                         LabeledContent(tr("State"), value: b.stateText)
                         if let m = b.bot.metric?.text { LabeledContent(tr("Outcome"), value: m) }
                         LabeledContent(tr("Spend"), value: b.spendText)
-                        if let c = b.aiCost { LabeledContent(tr("Claude use this week"), value: BotStats.money(c)) }
+                        if let c = b.aiCost { LabeledContent(tr("AI use this week"), value: BotStats.money(c)) }
                     }
                     if offeredToMe { takeOverSection }
                     Section {
@@ -128,7 +128,7 @@ struct BotSheet: View {
                             ForEach(BotStats.levels.indices, id: \.self) { i in Text("\(i) · \(BotStats.levels[i])").tag(i) }
                         }
                     } footer: {
-                        Text(tr("Budget: company spend it may decide on (domains, tools), not Claude use; 0 = every payment is a card first. Level: what it may do without asking; everything above it becomes a card."))
+                        Text(tr("Budget: company spend it may decide on (domains, tools), not AI use; 0 = every payment is a card first. Level: what it may do without asking; everything above it becomes a card."))
                     }
                     if iOwnIt { ownerSection }
                     if store.multiplayer { teamSection }

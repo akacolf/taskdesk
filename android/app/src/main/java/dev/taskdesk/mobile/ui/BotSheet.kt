@@ -155,7 +155,7 @@ fun BotSheet(
                         Fact(tr("State"), Bots.state(stats))
                         b.metric?.text?.takeIf { it.isNotBlank() }?.let { Fact(tr("Outcome"), it) }
                         Fact(tr("Spend"), BotRules.spendText(stats.spent, stats.budget))
-                        stats.aiCost?.let { Fact(tr("Claude use this week"), BotRules.money(it)) }
+                        stats.aiCost?.let { Fact(tr("AI use this week"), BotRules.money(it)) }
                     }
                     SheetHead(tr("Work"))
                     val all = WorkRules.sorted(task.work)
@@ -216,7 +216,7 @@ fun BotSheet(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                         LevelPicker(e.level) { edit = e.copy(level = it) }
                     }
-                    SheetFoot(tr("Budget: company spend it may decide on (domains, tools), not Claude use; 0 = every payment is a card first. Level: what it may do without asking; everything above it becomes a card."))
+                    SheetFoot(tr("Budget: company spend it may decide on (domains, tools), not AI use; 0 = every payment is a card first. Level: what it may do without asking; everything above it becomes a card."))
                     // A shared Taskdesk: who works with it and who it asks; the owner hands it over (web `Team`, `Owner`).
                     if (shared) {
                         SheetHead(tr("People"))

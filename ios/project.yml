@@ -216,7 +216,15 @@ targets:
       - path: ../web/picker.cases.json  # elements picked in the preview, the same cases as web/picker.test.ts
         buildPhase: resources
       - path: ../web/plan.cases.json  # the step list's cases (web/plan.test.ts)
+      - path: ../web/toolgroup.cases.json  # the chat's step groups, the same cases as web/toolgroup.test.ts
+        buildPhase: resources
+      - path: ../web/toolargs.cases.json  # the lines of an opened step, the same cases as web/toolitem.test.ts
+        buildPhase: resources
+      - path: ../web/turnfold.cases.json  # the fold of finished turns, the same cases as web/turnfold.test.ts
+        buildPhase: resources
       - path: ../web/quote.cases.json  # reply quotes, the same cases as web/quote.test.ts
+        buildPhase: resources
+      - path: ../web/chatscroll.cases.json  # the chat holds still while scrolled up, the same cases as web/chatscroll.test.ts
         buildPhase: resources
       - path: ../web/stack.cases.json  # the decision stack, the same cases as web/stack.test.ts
         buildPhase: resources
@@ -250,7 +258,7 @@ targets:
         buildPhase: resources
       - path: ../web/devicegroups.cases.json  # the server and My devices on Settings › Environments, the same cases as web/devicegroups.test.ts
         buildPhase: resources
-      - path: ../web/envmap.cases.json  # the map on Settings › Environments (graph, layout, fit, zoom, search), the same cases as web/envmap.test.ts
+      - path: ../web/envmap.cases.json
         buildPhase: resources
       - path: ../web/servers.cases.json  # the saved servers (key, add, remove, labels), the same cases as web/servers.test.ts
         buildPhase: resources

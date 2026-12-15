@@ -148,6 +148,28 @@ test('turn end: an answer written in the chat goes into the card; text before th
   assert.equal(ev?.kind === 'ask' && ev.qa?.[0].fromChat, true);
 });
 
+test('turn end: queued questions wait and do not block an earlier question', () => {
+  const t = task();
+  const a = ask(t.id);
+  const q1 = askOnCard(t.id, { cardId: a.id, index: 0 }, 'Postgres hosted?', 'Ann')!;
+  store.addEvent(t.id, { kind: 'user', text: q1.chat, by: 'person', mode: 'wait', explain: true, cardQ: q1.ref });
+  const q2 = askOnCard(t.id, { cardId: a.id, index: 1 }, 'SQLite synced?', 'Ann')!;
+  store.addEvent(t.id, { kind: 'user', text: q2.chat, by: 'person', mode: 'wait', explain: true, cardQ: q2.ref, queued: true });
+  store.addEvent(t.id, { kind: 'assistant', text: 'Postgres is managed.' });
+  fillFromChat(t.id);
+  const ev = store.getEvents(t.id).find((e) => e.id === a.id);
+  assert.equal(ev?.kind === 'ask' && ev.qa?.[0].a, 'Postgres is managed.');
+  assert.equal(ev?.kind === 'ask' && ev.qa?.[1].a, undefined);
+
+  const q3 = askOnCard(t.id, { cardId: a.id, index: 1 }, 'Redis persisted?', 'Ann')!;
+  const u3 = store.addEvent(t.id, { kind: 'user', text: q3.chat, by: 'person', mode: 'wait', explain: true, cardQ: q3.ref, queued: true });
+  store.patchEvent(t.id, u3.id, { queued: false });
+  store.addEvent(t.id, { kind: 'assistant', text: 'Snapshots every minute.' });
+  fillFromChat(t.id);
+  const ev2 = store.getEvents(t.id).find((e) => e.id === a.id);
+  assert.equal(ev2?.kind === 'ask' && ev2.qa?.[2].a, 'Snapshots every minute.');
+});
+
 test('the tools and the prompt: card_answer, stack media, before and after', async () => {
   const { taskdeskTools } = await import('./tools.ts');
   const tools = taskdeskTools('t1', () => ({ ask: null, done: null }));

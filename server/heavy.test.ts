@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-heavy-'));
 process.env.TASKDESK_HEAVY_DIR = path.join(dir, 'slots');
@@ -302,4 +303,57 @@ test('slot script in a folder of another owner (like the server one, made by roo
   // / is not ours to write: nothing gets made, the command runs at once.
   const r = await sh(wrapHeavy('echo ok', 1, 5, SCRIPT), { TASKDESK_HEAVY_DIR: '/' });
   assert.equal(r.out.trim(), 'ok');
+});
+
+// Codex and the ACP agents (agy): no hook can change their command, so their shell reads kit/bin/heavy-env (BASH_ENV).
+const ENVFILE = path.join(import.meta.dirname, '..', 'kit', 'bin', 'heavy-env');
+const engineEnv = (task: string, slots = '1') => ({ BASH_ENV: ENVFILE, TASKDESK_HEAVY_SLOTS: slots, TASKDESK_TASK: task, TD_HEAVY_HELD: '' });
+
+test('heavy-env (BASH_ENV): a heavy bash -c waits for a slot, keeps its exit code, light ones and nested shells run at once', { skip: !hasFlock }, async () => {
+  const first = sh('vitest() { sleep 1.5; echo first; }; vitest run', engineEnv('cccccccc'));
+  await until('the first holds the slot', () => heavyMarks().some((m) => m.kind === 'run' && m.task === 'cccccccc'), 3000);
+  // A light command does not wait; a shell inside the heavy command (TD_HEAVY_HELD) does not take a second slot.
+  const light = await sh('echo light', engineEnv('dddddddd'));
+  assert.ok(light.ms < 1000, `light waited ${light.ms} ms`);
+  const second = sh('tsc() { echo second; return 4; }; tsc --noEmit', engineEnv('eeeeeeee'));
+  await until('the second waits', () => heavyWaits(heavyMarks(), 1).get('eeeeeeee')?.inUse === 1, 3000);
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.out.trim(), 'first');
+  assert.equal(b.out.trim(), 'second');
+  assert.equal(b.code, 4);
+  assert.match(b.err, /got a heavy-job slot/);
+  const nested = await sh("vitest() { bash -c 'jest() { echo inner; }; jest'; }; vitest run", engineEnv('ffffffff'));
+  assert.equal(nested.out.trim(), 'inner');
+  assert.deepEqual(heavyMarks(), [], 'markers are gone afterwards');
+});
+
+test("heavy-env: Codex's shell snapshot and the wrapper around each command take no slot; slots 0 is off", { skip: !hasFlock }, async () => {
+  const hold = sh('vitest() { sleep 1.5; }; vitest run', engineEnv('gggggggg'));
+  await until('the slot is held', () => heavyMarks().some((m) => m.task === 'gggggggg'), 3000);
+  for (const cmd of ['__CODEX_SNAPSHOT_OVERRIDE_0=x; : vitest run', '. "/home/x/.codex/shell_snapshots/a.tmp"; : tsc']) {
+    const r = await sh(cmd, engineEnv('hhhhhhhh'));
+    assert.ok(r.ms < 1000, `${cmd} waited ${r.ms} ms`);
+  }
+  const off = await sh(': vitest run', engineEnv('iiiiiiii', '0'));
+  assert.ok(off.ms < 1000);
+  await hold;
+});
+
+test('heavyEngineEnv: BASH_ENV, the slots and the task on Linux, nothing when off', async () => {
+  const { heavyEngineEnv } = await import('./heavy.ts');
+  const old = process.env.TASKDESK_HEAVY_SLOTS;
+  try {
+    process.env.TASKDESK_HEAVY_SLOTS = '3';
+    const env = heavyEngineEnv('t1');
+    if (process.platform === 'linux') {
+      assert.equal(env.TASKDESK_HEAVY_SLOTS, '3');
+      assert.equal(env.TASKDESK_TASK, 't1');
+      assert.match(env.BASH_ENV, /kit\/bin\/heavy-env$/);
+    } else assert.deepEqual(env, {});
+    process.env.TASKDESK_HEAVY_SLOTS = 'off';
+    assert.deepEqual(heavyEngineEnv('t1'), {});
+  } finally {
+    if (old === undefined) delete process.env.TASKDESK_HEAVY_SLOTS;
+    else process.env.TASKDESK_HEAVY_SLOTS = old;
+  }
 });

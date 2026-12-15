@@ -21,7 +21,7 @@
 # FORCE=1 installs again also when nothing changed.
 #
 # --auto: what the timer runs (deploy/taskdesk-update.{service,timer,path}, set up by install-server.sh): every 5
-# minutes, and at once when an admin asks in the app (⇧U, Settings › Updates and system, POST /api/server-update; the service
+# minutes, and at once when an admin asks in the app (⇧U, Settings › Maintenance, POST /api/server-update; the service
 # leaves a request in /srv/taskdesk/data/update/, server/serverupdate.ts). It is quiet when nothing changed, and applies the
 # channel and on/off switch asked for in the app. An update that restarts the service (also one run by hand) is bundled:
 # while tasks work, at most one restart every 45 min (TASKDESK_UPDATE_GAP seconds), unless someone asked for it now
@@ -156,6 +156,15 @@ if [ "$AUTO" = 1 ] && [ -d "$REQ" ]; then
   esac
 fi
 
+# One install or update of the deploy checkout at a time (scripts/bootstrap.sh takes the same lock): the timer's run
+# skips while another runs, a run by hand waits for it. Children get the lock's fd closed (8>&-).
+DEPLOY_LOCK="${TASKDESK_DEPLOY_LOCK:-/run/lock/taskdesk-deploy.lock}"
+if { exec 8>"$DEPLOY_LOCK"; } 2>/dev/null && ! flock -n 8; then
+  if [ "$AUTO" = 1 ]; then echo "Another Taskdesk install or update runs: skipping this check."; exit 0; fi
+  echo "Another Taskdesk install or update runs: waiting for it."
+  flock 8
+fi
+
 # git as the checkout's owner (root needs safe.directory only for a checkout it does not own).
 git_root() { if [ "$OWNER" = root ]; then git -c safe.directory="$ROOT" -C "$ROOT" "$@"; else sudo -u "$OWNER" -H git -C "$ROOT" "$@"; fi; }
 
@@ -238,6 +247,14 @@ if [ "$CHANNEL" = stable ] || [ "$CHANNEL" = beta ]; then
   # server back: see td_update_target and install-server.sh).
   if ! fetch '+refs/tags/v*:refs/tags/v*'; then echo "Could not fetch the release tags from $SRC." >&2; exit 1; fi
   fetch '+refs/heads/release/*:refs/remotes/origin/release/*' 2>/dev/null || true
+  # The fetched trunk's update-channel.sh picks the release: this checkout's copy may be too old to know newer kinds
+  # of release tags (hotfix tags on release/X.Y) (#2955).
+  CH_HELPER="$(mktemp)"
+  if git_root show "$NEW:scripts/update-channel.sh" >"$CH_HELPER" 2>/dev/null && [ -s "$CH_HELPER" ]; then
+    # shellcheck disable=SC1090
+    . "$CH_HELPER"
+  fi
+  rm -f "$CH_HELPER"
   STATUS=0
   TARGET="$(td_update_target git_root "$CHANNEL" "$(git_root rev-parse HEAD)" "$NEW")" || STATUS=$?
   case "$STATUS" in
@@ -292,8 +309,9 @@ fi
 # and for a deploy an agent runs after a merge alike; Update now in the app (NOW) or RESTART_NOW=1 (a hotfix the person
 # asked for) skips it. A change without server code (web only) never waits: it restarts nothing.
 RESTARTS=0
+# Server code includes the web/ and kit/ files the service imports; when that list cannot be made it restarts.
 if git_root cat-file -e "$NEW^{commit}" 2>/dev/null \
-  && ! git_root diff --quiet HEAD "$NEW" -- server native deploy/taskdesk.service package.json pnpm-lock.yaml; then
+  && ! td_service_same git_root "$ROOT" HEAD "$NEW" server native deploy/taskdesk.service package.json pnpm-lock.yaml; then
   RESTARTS=1
 fi
 if [ "$RESTARTS" = 1 ] && [ "$NOW" = 0 ] && [ "${RESTART_NOW:-0}" != 1 ]; then
@@ -324,7 +342,7 @@ AFTER="$(git_root rev-parse --short HEAD)"
 echo "$(date '+%F %T') Updating $BEFORE → $AFTER ($WHAT from $SRC${CHANNEL:+, channel $CHANNEL})"
 status updating "Installing $AFTER."
 [ -d "$STATE_DIR" ] && date +%s >"$STATE_DIR/failed-at"
-"$ROOT/scripts/install-server.sh"
+"$ROOT/scripts/install-server.sh" 8>&-
 rm -f "$STATE_DIR/failed-at"
 if [ "$RESTARTS" = 1 ] && [ -d "$STATE_DIR" ]; then date +%s >"$STATE_DIR/restarted-at"; fi
 status updated "Updated $BEFORE → $AFTER." updated

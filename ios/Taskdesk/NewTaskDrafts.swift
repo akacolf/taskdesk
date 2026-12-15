@@ -14,4 +14,13 @@ struct WaitingDraft: Equatable {
         guard let i = list.firstIndex(where: { project == nil || $0.projectId == project }) else { return nil }
         return list.remove(at: i)
     }
+
+    /// New task closed without Start (Cancel, a swipe down) after it took this draft: what waits again, first in the
+    /// list, with the text the box holds now (#3123). A cleared box drops it. Changed text gets `newId`: the old id is
+    /// the old text's, and the same id with another text would be a different request (#984).
+    func back(text: String, newId: String) -> WaitingDraft? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return nil }
+        return WaitingDraft(text: t, id: t == self.text ? id : newId, projectId: projectId, error: error)
+    }
 }

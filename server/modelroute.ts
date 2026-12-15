@@ -17,7 +17,7 @@ export const isAuto = (v: { provider?: unknown; model?: unknown } | null | undef
 /** `turns`: turns done on Sonnet (the early check runs after EARLY_CHECK_TURN of them); `checked`: the early check ran. */
 export type Route = { pick: 'pending' | 'opus' | 'sonnet'; reason?: string; up?: boolean; errors?: number; turns?: number; checked?: boolean };
 
-/** How much Automatic leans to the strong model (Settings › AI models, each person's own). Economy: one start call, doubt →
+/** How much Automatic leans to the strong model (Settings › AI providers, each person's own). Economy: one start call, doubt →
  *  fast. Balanced (default): two start calls, fast only when both agree, doubt → strong. Quality: every task on the strong
  *  model, no call. */
 export type RouteMode = 'economy' | 'balanced' | 'quality';
@@ -176,11 +176,27 @@ export function runModelOf(job: { model?: string; fresh?: boolean }, _routed: bo
   return job.fresh ? 'sonnet' : null;
 }
 
-/** The orchestrator's model: Sonnet on Claude (never the task's Opus or Fable). Other providers: the task's model. */
-export const judgeModel = (kind: string, taskModel: string) => (kind === 'claude' ? 'sonnet' : taskModel);
+/** The orchestrator's model: Sonnet on Claude (never the task's Opus or Fable); other providers their fast model
+ *  (`fast`, tierModelsFor), else the task's model. */
+export const judgeModel = (kind: string, taskModel: string, fast = '') => (kind === 'claude' ? 'sonnet' : fast || taskModel);
+
+/** A scheduled run's model on the task's provider: Claude takes it as it is; another provider takes Claude's "sonnet"
+ *  (the fast tier, runModelOf) as its own fast model (`fast`). Null: the task's model. */
+export const runModelFor = (kind: string, runModel: string | null | undefined, fast = ''): string | null =>
+  !runModel ? null : kind === 'claude' ? runModel : runModel === 'sonnet' ? fast || null : null;
 
 /** How a model shows in an activity row: Claude's by name, others by id ('' = the provider's default model). */
 export const modelWords = (model: string) => ({ opus: 'Opus 5.5', sonnet: 'Sonnet 5.5', haiku: 'Haiku 5.5' })[model] ?? (model || 'default model');
 /** The activity row of a pick: the subscription and its model. */
 export const pickText = (provider: string, model: string, reason: string) => `Automatic: ${provider} · ${modelWords(model)} · ${reason.replace(/\.?$/, '.')}`;
 export const upText = (provider: string, model: string, why: string) => `Automatic: moved up to ${provider} · ${modelWords(model)} · ${why.replace(/^./, (c) => c.toUpperCase()).replace(/\.?$/, '.')}`;
+
+/**
+ * How the SDK hands MCP servers and inline settings to Claude Code (SDK 0.3.333 / 0.3.345). The default (initialize
+ * request) needs Claude Code 2.1.326+ / 2.1.327+. A server's own Claude Code is pinned (deploy/claude-code-version);
+ * the person's Mac and SSH places run their own (a Mac had 2.1.278): there the command-line flags, which every version
+ * reads. A local Claude Code that is older anyway (a person's own on a shared server) ends with "Claude Code is too old"
+ * (runner.ts ENGINE_MISSING).
+ */
+export const deliveryOptions = (ownBinary: boolean) =>
+  ownBinary ? { mcpServersDelivery: 'argv' as const, settingsDelivery: 'argv' as const } : { mcpServersDelivery: 'initialize' as const, settingsDelivery: 'initialize' as const };

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SpeechModelRow } from "./api.ts";
-import { browserLanguages, downloadPercent, filterModels, formatSize, languageName, meanError, modelLanguages, sortModels, waitOf } from "./speech.ts";
+import { browserLanguages, downloadPercent, filterModels, formatSize, languageName, meanError, modelLanguages, shownRole, sortModels, waitOf } from "./speech.ts";
 
 const row = (id: string, o: Partial<SpeechModelRow> = {}): SpeechModelRow =>
   ({
@@ -72,4 +72,12 @@ test("speechLanguageChoices: common and model languages, without the picked ones
   const { speechLanguageChoices } = await import("./speech.ts");
   const out = speechLanguageChoices([{ languages: ["de", "yue"] }], ["de"]);
   assert.ok(out.includes("en") && out.includes("yue") && !out.includes("de"));
+});
+
+test("shownRole: where Apple Speech runs, no local model is Recommended; other roles stay", () => {
+  assert.equal(shownRole("recommended", true), null);
+  assert.equal(shownRole("faster", true), "faster");
+  assert.equal(shownRole("accurate", true), "accurate");
+  assert.equal(shownRole("recommended", false), "recommended");
+  assert.equal(shownRole(undefined, false), null);
 });

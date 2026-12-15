@@ -126,8 +126,12 @@ test('AUTH_ERROR matches what Claude Code says for a bad token, not ordinary tex
   assert.match('OAuth token has expired. Please obtain a new token or refresh your existing token.', AUTH_ERROR);
   assert.match('Invalid API key · Please run /login', AUTH_ERROR);
   assert.match('Failed to authenticate: OAuth session expired and could not be refreshed', AUTH_ERROR);
+  assert.match('Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs', AUTH_ERROR);
+  assert.match('Failed to authenticate: this login reached its time limit · Sign in again to continue', AUTH_ERROR);
+  assert.match('Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator.', AUTH_ERROR);
   assert.match('API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}', AUTH_ERROR);
   assert.doesNotMatch('Fixed the 401 handling in the login page.', AUTH_ERROR);
+  assert.doesNotMatch('The job reached its time limit, so I split the login tests.', AUTH_ERROR);
 });
 
 // ---- Multiplayer registry ----

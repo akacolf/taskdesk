@@ -16,12 +16,14 @@ import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sd
 import { DATA_DIR } from './store.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { personHome } from './authz.ts';
-import { uploadMayGo } from './routes/media.ts';
+import { uploadMayGo, writeUnique } from './routes/media.ts';
 import { runAs } from './runas.ts';
 import { type Place, type PlaceStatus, httpsOrigin, setMacPlaces, sq } from './places.ts';
 import { execOnMac, macCanSpawn, macStatus, sameComputer, spawnOnMac } from './macchannel.ts';
 import { uploadCopyName, uploadPaths } from './uploadpaths.ts';
 import { taskVoiceFiles } from './voice.ts';
+import { type Provider, engineOf } from './providers.ts';
+import { notReadyOn } from './agentready.ts';
 
 /** The id of "my Mac" in every person's list of places (each person sees only their own). */
 export const MAC_PLACE = 'my-mac';
@@ -32,6 +34,14 @@ export function macPlace(person: string | null): Place | null {
   // A computer that runs commands only (Windows) is no place for task sessions.
   if (st.online && !macCanSpawn(person)) return null;
   return { id: MAC_PLACE, name: st.host ?? st.paired.name, mac: true };
+}
+
+/** Why `p`'s agent cannot run on the person's computer now (not installed or signed in there, as the computer said in
+ *  its stats, agentready.ts), in one line; null when it can, or the computer is offline or did not say. */
+export function macAgentProblem(p: Provider, person: string | null): string | null {
+  const st = macStatus(person);
+  if (!st.online) return null;
+  return notReadyOn(engineOf(p), p.agent, p.name, st.host ?? st.paired?.name ?? 'your computer', st.info);
 }
 
 /** The place a device of the Taskdesk network is, when it is the person's own computer that runs tasks (the same machine
@@ -158,9 +168,7 @@ export async function fetchMacFiles(person: string | null, files: string[], task
       if (!f.startsWith('/')) return f;
       const r = await execOnMac(person, { script: `cat -- ${sq(f)}`, cwd: '~', taskId, label: `copy ${f} for a card`, timeoutMs: 120_000, maxBytes: 300 << 20 });
       if (r.code !== 0) return f;
-      const to = path.join(dir, `${Date.now().toString(36)}-${path.basename(f)}`);
-      fs.writeFileSync(to, r.out);
-      return to;
+      return writeUnique(dir, `${Date.now().toString(36)}-${path.basename(f)}`, r.out);
     }),
   );
 }

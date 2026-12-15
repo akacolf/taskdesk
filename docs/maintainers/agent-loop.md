@@ -26,8 +26,9 @@ and its caps, so the UI hides what the engine cannot do.
 
 | cap | loop | why |
 | --- | --- | --- |
-| rewind, forkSession | no | no file checkpoints; a fork starts a new session with a handover |
-| compact | yes | `/compact` and the ⤡ button summarize the session |
+| rewind | yes | conversation only (no file checkpoints): the next turn starts a new session with a handover of the chat before that message |
+| forkSession | yes | the fork copies the session file, cut before the chosen message (`forkAt` in `runner.ts`) |
+| compact | yes | `/compact` and ⇧C summarize the session |
 | liveMessages | no | messages that come while it works start the next turn |
 | incognito | no | |
 | elsewhere | no | runs in the service's process, only on this computer or server |
@@ -39,8 +40,9 @@ and its caps, so the UI hides what the engine cannot do.
 - One OpenAI-compatible `POST …/v1/chat/completions` per step, `stream: true` with `stream_options.include_usage`,
   `tools` as functions. OpenRouter, Ollama, LM Studio and most gateways speak it (the Anthropic API too, through its
   OpenAI-compatible endpoint). Key as `Authorization: Bearer`; custom endpoints also get `x-api-key`. Only OpenRouter
-  gets `usage: {include: true}` (`extraBody`; other servers may refuse a field they do not know). Network errors and
-  5xx are tried 3 times.
+  gets `usage: {include: true}` (`extraBody`; other servers may refuse a field they do not know). Network errors (also a
+  connection that drops while the answer streams) and 5xx are tried 3 times; an error the API sends inside the stream is
+  not.
 - An answer without text and tool calls is not saved (APIs refuse an assistant message without content; `repair`
   drops such messages from older sessions). An answer cut at the output limit (`finish_reason: length`) says so in the
   chat. OpenRouter's `reasoning_details` (thought signatures; streamed pieces merged, `mergeDetail`) go back with the
@@ -67,11 +69,20 @@ Claude Code runs the PreToolUse hooks of the settings before each tool call; the
 levels (merge-needs-green), no AI attribution, pinned installs and the private-data scan there. The loop does the same
 before each of its tool calls (`guard` in `LoopOptions`, `loopGuard`):
 
-- The command hooks of `~/.claude/settings.json` and the project's `.claude/settings.json` / `settings.local.json` (from
-  the repository root up to the task folder), in order, matched like Claude Code (`^(?:matcher)$` on the name Claude
-  Code would see: `Bash`, `Edit`, `mcp__server__tool`). Each gets the call as JSON on stdin (`tool_name`,
-  `tool_input`, `cwd`, `session_id`, `hook_event_name`). Exit 2, or a JSON answer with `permissionDecision: deny` or
-  `decision: block`, refuses the call; the model gets the hook's text as the tool's error. Other failures let it run.
+- The command hooks of `~/.taskdesk/settings.json` and `~/.claude/settings.json`, then for each folder from the task
+  folder up to the repository root (the first folder with `.git`; without one, up to the home folder or the filesystem
+  root; the home folder is not read again) its `.taskdesk/settings.json`, `.taskdesk/settings.local.json`,
+  `.claude/settings.json` and `.claude/settings.local.json`, in that order. A hook with the same matcher and command in
+  two files runs once. Matched like Claude Code on the name Claude Code would see
+  (`Bash`, `Edit`, `mcp__server__tool`): a matcher of only letters, digits, `_`, `-`, spaces, `,` and `|` is a name or
+  a list of names (`Edit|Write`, `Edit, Write`), any other one a regular expression tested anywhere in the name
+  (`^mcp__github`). Each gets the call as JSON on stdin (`tool_name`, `tool_input`, `cwd`, `session_id`,
+  `hook_event_name`). Exit 2, or a JSON answer with `permissionDecision: deny` or `decision: block`, refuses the call;
+  the model gets the hook's text as the tool's error. `permissionDecision: ask` or `defer` refuses it too, since nobody
+  can answer during a loop turn. A JSON answer with `hookSpecificOutput.updatedInput` changes the call: the next hooks
+  get the new input, the Bot level is checked on it again, and it is what runs. Other failures let it run. A hook runs up to its `timeout` (seconds; without one 600, Claude Code's default, so a test gate
+  before a commit can finish); the timeout and Stop end its whole process group, children too, and a timed-out hook lets
+  the call run. Stop starts no hook after it.
 - A Bot's level always, also without the team profile: `levelBlock` from `kit/hooks/merge-needs-green.mjs` (below level
   2 no PR merge, below 3 no deploy or publish command).
 - On a Linux server the heavy-job slots wrap a heavy Bash command (`heavyInput`), as for Claude Code.
@@ -105,10 +116,11 @@ a cut file says so and names the file to read for the rest.
 - The window: `TASKDESK_LOOP_CONTEXT`, else OpenRouter's model list (`context_length`), else for Ollama the `num_ctx` it
   runs the model with (`/api/show` parameters; else 8192, `OLLAMA_DEFAULT_WINDOW`; never above the trained length:
   Ollama's OpenAI endpoint takes no `num_ctx` per request and cuts a longer prompt silently), else 32k for LM Studio and
-  128k for others.
+  128k for others. A looked-up window is kept 12 h; a fallback after a failed lookup (no answer, an error answer) only a
+  minute.
 - Before a step, when the last call used more than 75 % of it and the messages (the call minus the system prompt and
   the tools) are what fills it (over 20 % of the window), at most once per step and again only after the messages grew a
-  tenth of the window: the older part (up to the current turn's person message)
+  tenth of the window (also after a summary that came back empty): the older part (up to the current turn's person message)
   is summarized by one call without tools; the session becomes the summary note + the current turn. When the current
   turn alone is the bulk, all is summarized and the agent is told to go on. A `compact` chat row with both sizes and the
   summary; a manual `/compact` is only that.
@@ -123,7 +135,7 @@ OpenRouter counts as paid per use. OpenRouter's own cost (`usage.include`) also 
 
 - Shared servers: tools would need to run as the task's owner (the run-as wrapper has no plain shell mode for this; a
   `bash` mode plus file tools through it is the next step). Until then `ownLoop` is off in multiplayer.
-- Live messages during a turn, rewind, fork of a session, images in tool results (they become `[image]`), web search,
+- Live messages during a turn, code rewind (file checkpoints), images in tool results (they become `[image]`), web search,
   subagents, skills, a step list (TaskCreate).
 - Hooks: only PreToolUse command hooks (no PostToolUse, UserPromptSubmit, SessionStart, prompt hooks).
 - A turn does not survive a restart of the service in the middle: the next turn resumes the saved session.

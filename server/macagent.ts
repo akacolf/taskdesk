@@ -13,24 +13,25 @@
 // its result. Run here, those scripts only leave a mark ($TASKDESK_RESTART_MARK); the restart follows once the server
 // acknowledged the result, in a one-shot launchd job of its own (scripts/restart-service.sh --detached).
 import { claudeHere } from './claudethere.ts';
+import { agentsCheck } from './agentready.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
-import { relayPasskey } from './macbrowser.ts';
+import { getConf as macBrowserConf, listSites, macBrowserStatus, openChrome, preview as previewLogin, relayPasskey, sendTarget, sendToServer, startShare, stopShare } from './macbrowser.ts';
 import { hasLoginsHelper, loginsAskHere, loginsDismissHere, loginsKeyFile, loginsKeyForPairing, registerHere, shareHere, canBindHere, refreshBind } from './loginsmac.ts';
 import { dismissAsk, onAsk, onChange, onRead, doneFile, onRun, setConfig, startItems, syncNow, tokensFile, shareWithPhone, configDue, trustedLoginsKey, forgetVault, changeable } from './macitemlogins.ts';
-import { channelServer, meshHeaders, refusePrivatePath } from './private.ts';
-import { ACTIONS, actionArgv, checkAction } from './macactions.ts';
+import { channelServer, meshChromePort, meshHeaders, refusePrivatePath } from './private.ts';
+import { ACTIONS, OUTPUT_MAX, actionArgv, checkAction, outputMaxOf } from './macactions.ts';
 import { availableMb } from './places.ts';
 import { setChannelBusy } from './awake.ts';
 import { isToolSpawn, Leases } from './awakelease.ts';
 import { lastSystem } from './system.ts';
 import { pkgVersion, running } from './serverversion.ts';
-import { computerChannel } from './serverupdate.ts';
-import { addGrant, allowed, askHere, dismissHere, forgetPhoneHere, guardFile, guardInfo, hasHelper, pair, pairBegin, revokeGrant, setGuardHere, unpair } from './macguardmac.ts';
+import { channelOf, computerChannel, setComputerChannel } from './serverupdate.ts';
+import { addGrant, allowed, askHere, dismissHere, forgetPhoneHere, guardFile, guardInfo, hasHelper, pair, pairBegin, revokeGrant, setGuardHere, setWindowHere, unpair } from './macguardmac.ts';
 
 /** The same file: real paths (links resolved, also of a file not there yet), case-insensitive like APFS on the Mac. */
 export function samePath(a: string, b: string): boolean {
@@ -50,10 +51,18 @@ export function samePath(a: string, b: string): boolean {
   return process.platform === 'darwin' ? x.toLowerCase() === y.toLowerCase() : x === y;
 }
 
-const OUTPUT_MAX = 20_000;
 const FILE_MAX = 200_000;
 const REPO = path.resolve(import.meta.dirname, '..');
 const KIT_BIN = path.join(REPO, 'kit', 'bin');
+
+/** Sets this computer's update channel (asked over the channel); a checkout run by hand has none and keeps it so. */
+export function channelHere(input: unknown): { ok: true; channel: string } | { ok: false; error: string } {
+  const channel = channelOf(input);
+  if (!channel) return { ok: false, error: 'channel must be stable, beta or edge' };
+  if (!computerChannel()) return { ok: false, error: 'This computer does not update itself (no update channel): it runs a checkout by hand.' };
+  setComputerChannel(channel);
+  return { ok: true, channel: computerChannel() ?? channel };
+}
 
 /** ws(s)://host/macchannel for the server address. */
 export { channelServer };
@@ -246,7 +255,55 @@ export function stopMacAgent() {
   status.state = 'off';
 }
 
+/** The agent CLIs ready on this computer (electron/agentsready.cjs), for the hello and stats once the server named them. */
+const agents = agentsCheck();
+const agentsNow = () => {
+  const a = agents.now();
+  return a ? { agents: a } : {};
+};
+
+/** The Mac app's Chrome relay port on the Taskdesk network, for the hello and stats (private.ts meshChromePort). */
+const chromePortHere = (server: string) => {
+  const port = meshChromePort(server);
+  return port ? { chromePort: port } : {};
+};
+
+/** The server this channel is connected to now: a login the phone app sends (macBrowserOp) goes there. */
+let connectedServer = '';
+
+/**
+ * The Taskdesk Chrome for the phone app (Settings › Agent browser, through the server: routes/browser.ts and
+ * macchannel.ts macBrowserOnMac): the same calls as this computer's own Settings (routes/browser.ts `macbrowser`), run
+ * here. A login goes to the server the channel is connected to, never to an address the server names. Changing the
+ * server or SSH address stays on this computer. Exported for the tests.
+ */
+export async function macBrowserOp(m: { op?: unknown; site?: unknown; on?: unknown }, server = connectedServer): Promise<unknown> {
+  const state = async () => ({ ...(await macBrowserStatus()), appServer: true });
+  switch (m.op) {
+    case 'status':
+      return state();
+    case 'sites':
+      return listSites();
+    case 'preview':
+      return previewLogin(typeof m.site === 'string' ? m.site : '');
+    case 'open':
+      await openChrome();
+      return state();
+    case 'send': {
+      if (!server) throw new Error('This computer is not connected to a Taskdesk server.');
+      return sendToServer(typeof m.site === 'string' ? m.site : '', 'default', fetch, sendTarget({ ...macBrowserConf(), server: '' }, server, meshHeaders));
+    }
+    case 'share':
+      if (m.on === true) await startShare();
+      else stopShare();
+      return state();
+    default:
+      throw new Error('Unknown Taskdesk Chrome call. Update Taskdesk on this computer.');
+  }
+}
+
 function connect(server: string) {
+  connectedServer = server;
   status.state = 'connecting';
   // A server on the Taskdesk network: through the Mac app's proxy, with its secret (private.ts meshHeaders).
   const sock = new WebSocket(channelUrl(server), { headers: { 'x-taskdesk': '1', ...meshHeaders(server) }, handshakeTimeout: 15_000, maxPayload: 4 * 1024 * 1024 });
@@ -271,8 +328,8 @@ function connect(server: string) {
     status.error = null;
     // caps "spawn": this Mac runs whole task sessions for the server (procs below). "logins-bind": the logins helper
     // here is the signed bundle (asked first, at most 3 s).
-    void Promise.race([refreshBind().catch(() => false), new Promise((r) => setTimeout(r, 3_000))]).then(() => send({ t: 'hello', host: process.env.TASKDESK_MAC_NAME || os.hostname().replace(/\.local$/, ''), version: process.env.npm_package_version || pkgVersion() || '', commit: running()?.commit.slice(0, 7), channel: computerChannel() ?? 'edge', agent: AGENT, platform: process.platform, caps: ['spawn', 'resume', 'mcp-relay', 'passkey', 'guard', 'guard-ask', 'guard-pair2', 'logins-ask', 'items', ...(hasHelper() ? ['guard-set'] : []), ...(hasLoginsHelper() ? ['logins-key', 'logins-share'] : []), ...(canBindHere() ? ['logins-bind'] : [])], guard: guardInfo(), home: os.homedir(), port: Number(process.env.TASKDESK_PORT ?? 5270), node: process.execPath, ...machine(), claude: claudeHere() }));
-    stats = setInterval(() => send({ t: 'stats', ...machine(), claude: claudeHere() }), 60_000);
+    void Promise.race([refreshBind().catch(() => false), new Promise((r) => setTimeout(r, 3_000))]).then(() => send({ t: 'hello', host: process.env.TASKDESK_MAC_NAME || os.hostname().replace(/\.local$/, ''), version: process.env.npm_package_version || pkgVersion() || '', commit: running()?.commit.slice(0, 7), channel: computerChannel() ?? 'edge', agent: AGENT, platform: process.platform, caps: ['spawn', 'resume', 'mcp-relay', 'passkey', 'guard', 'guard-ask', 'guard-pair2', 'guard-window', 'logins-ask', 'items', 'update-channel', 'macbrowser', ...(hasHelper() ? ['guard-set'] : []), ...(hasLoginsHelper() ? ['logins-key', 'logins-share'] : []), ...(canBindHere() ? ['logins-bind'] : [])], guard: guardInfo(), home: os.homedir(), port: Number(process.env.TASKDESK_PORT ?? 5270), node: process.execPath, ...machine(), claude: claudeHere(), ...agentsNow(), ...chromePortHere(server) }));
+    stats = setInterval(() => send({ t: 'stats', ...machine(), channel: computerChannel() ?? 'edge', claude: claudeHere(), ...agentsNow(), ...chromePortHere(server) }), 60_000);
     stats.unref();
   });
   sock.on('message', (raw) => {
@@ -293,9 +350,12 @@ function connect(server: string) {
       // Results that finished while the channel was down (the server acknowledges each).
       pruneJobs();
       for (const [id, j] of jobs) if (j.state === 'done') send({ t: 'result', id, ...j.result });
+      // The agent commands the server may start here (agentready.ts): checked now, the answer goes out at once.
+      const named = (m as { agents?: unknown }).agents;
+      if (Array.isArray(named)) void agents.setBins(named).then(() => send({ t: 'stats', ...machine(), channel: computerChannel() ?? 'edge', claude: claudeHere(), ...agentsNow(), ...chromePortHere(server) }), () => {});
       // Item vaults (macitemlogins.ts): the phone key from the server, then the sync.
       startItems(sendNow);
-    } else if ((m.t === 'run' || m.t === 'action' || m.t === 'passkey' || m.t === 'chrome-install') && typeof m.id === 'string') onJob(m as Parameters<typeof onJob>[0]);
+    } else if ((m.t === 'run' || m.t === 'action' || m.t === 'passkey' || m.t === 'chrome-install' || m.t === 'macbrowser') && typeof m.id === 'string') onJob(m as Parameters<typeof onJob>[0]);
     // Mac guard (macguardmac.ts): pairing with the iPhone (confirmed here), and the grants it signed.
     // Pairing (v2): first the phone's commitment, answered with this Mac's logins key (made now if there is none) and
     // a nonce; then the pairing itself, whose one code covers both keys (macguardmac.ts).
@@ -318,6 +378,13 @@ function connect(server: string) {
       const id = m.id;
       void (m.t === 'guard-set' ? setGuardHere((m as { on?: unknown }).on) : forgetPhoneHere()).then((r) => send({ t: 'guard-result', id, ...r, guard: guardInfo() }));
     }
+    // How long one approval here lasts (⇧D): the computer's own setting. No Touch ID for it: the sheet of each approval
+    // names the time, so the person sees what they approve.
+    else if (m.t === 'guard-window' && typeof m.id === 'string') send({ t: 'guard-result', id: m.id, ...setWindowHere((m as { minutes?: unknown }).minutes), guard: guardInfo() });
+    // The person picked this computer's own update channel on their phone or the web (POST /api/mac/update-channel):
+    // the file update-mac.sh follows, like POST /api/update-channel here. Not a job: no command runs, it only picks
+    // which of the releases of this install's own origin comes next.
+    else if (m.t === 'update-channel' && typeof m.id === 'string') send({ t: 'guard-result', id: m.id, ...channelHere((m as { channel?: unknown }).channel) });
     // Asked here too (Touch ID): the open request, and its end when the iPhone answered first.
     else if (m.t === 'guard-ask') {
       askHere(m as Parameters<typeof askHere>[0], (a) => sendNow({ t: 'guard-local', ...a }));
@@ -496,6 +563,8 @@ export async function execute(m: { t?: string; command?: string; cwd?: string; n
   try {
     // A passkey request of the server browser: confirmed in the Taskdesk Chrome here (macbrowser.ts, passkey.ts).
     if (m.t === 'passkey') return { exitCode: 0, output: await relayPasskey(m, timeoutMs), ms: Date.now() - started };
+    // The Taskdesk Chrome from the phone app (macBrowserOp; the guard asked first for send and share, scopeOf).
+    if (m.t === 'macbrowser') return { exitCode: 0, output: JSON.stringify(await macBrowserOp(m as { op?: unknown; site?: unknown; on?: unknown })), ms: Date.now() - started };
     // One-click Chrome bridge extension install/update (triggered by the person in Settings › Your computer).
     if (m.t === 'chrome-install') {
       const res = installChromeExtension(m.files, m.openChrome === true);
@@ -530,7 +599,7 @@ export async function execute(m: { t?: string; command?: string; cwd?: string; n
     }
     const argv = actionArgv(a);
     if (!argv || !ACTIONS[a.name]) return { exitCode: null, output: '', ms: 0, error: 'unknown action' };
-    return await run(path.join(KIT_BIN, 'taskdesk'), argv, os.homedir(), timeoutMs, started);
+    return await run(path.join(KIT_BIN, 'taskdesk'), argv, os.homedir(), timeoutMs, started, outputMaxOf(a.name));
   } catch (e) {
     return { exitCode: 1, output: '', ms: Date.now() - started, error: (e as Error).message };
   }
@@ -551,7 +620,7 @@ function cwdOf(cwd?: string): string {
   }
 }
 
-function run(bin: string, args: string[], cwd: string, timeoutMs: number, started: number): Promise<RunResult> {
+function run(bin: string, args: string[], cwd: string, timeoutMs: number, started: number, max = OUTPUT_MAX): Promise<RunResult> {
   return new Promise((resolve) => {
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: [KIT_BIN, '/opt/homebrew/bin', '/usr/local/bin', process.env.PATH ?? '/usr/bin:/bin'].join(':'), TASKDESK_MAC_CHANNEL_RUN: '1', TASKDESK_RESTART_MARK: restartMark() };
     // Never the service's own sockets: a test instance started here must not bind them (env.ts).
@@ -561,19 +630,19 @@ function run(bin: string, args: string[], cwd: string, timeoutMs: number, starte
     // not killed with it and can finish; a timeout stops the whole group.
     const p = spawn(bin, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     let out = '';
-    const add = (d: Buffer) => {
-      out = (out + d.toString()).slice(-OUTPUT_MAX * 2);
+    const add = (d: string) => {
+      out = (out + d).slice(-max * 2);
     };
-    p.stdout.on('data', add);
-    p.stderr.on('data', add);
+    p.stdout.setEncoding('utf8').on('data', add);
+    p.stderr.setEncoding('utf8').on('data', add);
     const t = setTimeout(() => killGroup(p, 'SIGTERM'), timeoutMs);
     p.on('error', (e) => {
       clearTimeout(t);
-      resolve({ exitCode: null, output: out.slice(-OUTPUT_MAX), ms: Date.now() - started, error: e.message });
+      resolve({ exitCode: null, output: out.slice(-max), ms: Date.now() - started, error: e.message });
     });
     p.on('close', (code, signal) => {
       clearTimeout(t);
-      resolve({ exitCode: code ?? null, output: out.slice(-OUTPUT_MAX), ms: Date.now() - started, ...(signal ? { error: `stopped (${signal})${Date.now() - started >= timeoutMs ? ' after the time limit' : ''}` } : {}) });
+      resolve({ exitCode: code ?? null, output: out.slice(-max), ms: Date.now() - started, ...(signal ? { error: `stopped (${signal})${Date.now() - started >= timeoutMs ? ' after the time limit' : ''}` } : {}) });
     });
   });
 }

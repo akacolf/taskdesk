@@ -6,9 +6,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { chatUrl, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, type LoopUsage, type Msg } from './agentloop.ts';
-import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
+import { chatUrl, complete, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, type LoopUsage, type Msg } from './agentloop.ts';
+import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, loopWindow, _resetLoopWindowCache, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
 import { loopGuard, matches, preToolHooks } from './loophooks.ts';
+import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loop-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -107,6 +108,7 @@ test('a turn with tool calls: writes a file, streams text, reports usage, saves 
   assert.equal(fs.readFileSync(path.join(dir, 'hello.txt'), 'utf8'), 'hi\n');
   assert.deepEqual(titles, ['Hello']);
   assert.deepEqual(tools.map((t) => t.name), ['Write', 'mcp__taskdesk__set_title', 'Bash']);
+  assert.match(tools[0].result!, /\(1 lines\)\.$/); // 'hi\n' is one line, as git counts
   assert.match(tools[2].result!, /hi\nok/);
   assert.equal(usage.length, 3);
   assert.deepEqual({ prompt: usage[0].prompt, cached: usage[0].cached, cost: usage[0].cost, model: usage[0].model }, { prompt: 100, cached: 40, cost: 0.0001, model: 'fake/model' });
@@ -251,10 +253,21 @@ test('guard: a PreToolUse hook that exits 2 refuses the call; the Bot level is c
   assert.equal(await g('Bash', { command: 'ls' }), null);
   assert.equal(await g('mcp__x__y', {}), null); // a hook that fails (exit 1) lets the call run
   assert.equal((await g('Edit', { file_path: 'a' }))!.block, 'no writes here');
+  // "ask" and "defer" refuse the call too: nobody can answer during a loop turn.
+  const asks = (d: string) => loopGuard({ cwd: work, env, sessionId: 'loop-g', hooks: [{ matcher: 'Write', command: `echo '{"hookSpecificOutput":{"permissionDecision":"${d}","permissionDecisionReason":"look first"}}'`, timeoutMs: 5000, source: 'test' }] });
+  assert.match((await asks('ask')('Write', { file_path: 'a' }))!.block!, /person's OK first \(look first\)/);
+  assert.match((await asks('defer')('Write', { file_path: 'a' }))!.block!, /nobody can answer/);
   // A Bot at level 1: no merge, no deploy, whatever hooks there are; level 2 may merge.
   const bot = loopGuard({ cwd: work, env, sessionId: 'loop-g', hooks: [], botLevel: '1' });
   assert.match((await bot('Bash', { command: 'gh pr merge 12 --squash' }))!.block!, /level 1: merging needs level 2/);
   assert.match((await bot('mcp__github__merge_pull_request', { owner: 'o', repo: 'r', pullNumber: 3 }))!.block!, /merging needs level 2/);
+  // Calling the same tool through connectors.call_tool must still hit levelBlock and PreToolUse hooks (CWE-863).
+  assert.match((await bot('mcp__connectors__call_tool', { server: 'github', tool: 'merge_pull_request', arguments: { owner: 'o', repo: 'r', pullNumber: 3 } }))!.block!, /merging needs level 2/);
+  assert.match((await bot('call_tool', { server: 'github', tool: 'merge_pull_request', arguments: { owner: 'o', repo: 'r', pullNumber: 3 } }))!.block!, /merging needs level 2/);
+  assert.equal(await bot('mcp__connectors__call_tool', { server: 'github' }), null); // listing tools without `tool` still allowed
+  const ghHook = { matcher: 'mcp__github__merge_pull_request', command: 'in=$(cat); grep -q \'"pullNumber":7\' <<<"$in" && { echo "hook saw unwrapped merge" >&2; exit 2; }; exit 0', timeoutMs: 5000, source: 'test' };
+  const ghGuard = loopGuard({ cwd: work, env, sessionId: 'loop-g', hooks: [ghHook] });
+  assert.match((await ghGuard('mcp__connectors__call_tool', { server: 'github', tool: 'merge_pull_request', arguments: { owner: 'o', repo: 'r', pullNumber: 7 } }))!.block!, /hook saw unwrapped merge/);
   assert.equal(await loopGuard({ cwd: work, env, sessionId: 's', hooks: [], botLevel: '2' })('Bash', { command: 'gh pr merge 12' }), null);
   assert.match((await loopGuard({ cwd: work, env, sessionId: 's', hooks: [], botLevel: '2' })('Bash', { command: './scripts/update-server.sh' }))!.block!, /deploying/);
   // In a turn: the refused command never runs, the model gets the hook's text as the error; a rewrite changes the input.
@@ -266,6 +279,94 @@ test('guard: a PreToolUse hook that exits 2 refuses the call; the Bot level is c
   assert.ok(fs.existsSync(path.join(work, 'keep')));
   assert.match(results[0], /no rm -rf/);
   assert.equal(results[1], 'two');
+});
+
+test('guard: Stop during one hook does not run the hooks after it (#3247)', async () => {
+  const started = path.join(dir, 'hook-started');
+  const second = path.join(dir, 'hook-second-ran');
+  const ac = new AbortController();
+  const guard = loopGuard({
+    cwd: dir,
+    env: process.env as Record<string, string>,
+    sessionId: 'loop-stop',
+    hooks: [
+      { matcher: '', command: `: > '${started}'; exec sleep 60`, timeoutMs: 600_000, source: 'test' },
+      { matcher: '', command: `: > '${second}'`, timeoutMs: 600_000, source: 'test' },
+    ],
+    signal: ac.signal,
+  });
+  const answer = guard('Bash', { command: 'true' });
+  await until('the first hook to start', () => fs.existsSync(started));
+  ac.abort();
+  assert.ok((await answer)?.block);
+  assert.equal(fs.existsSync(second), false);
+});
+
+test('guard: a PreToolUse hook that answers updatedInput changes the call, as in Claude Code', async () => {
+  const work = fs.mkdtempSync(path.join(dir, 'work-'));
+  const env = process.env as Record<string, string>;
+  // A hook that wraps every Bash command (like a token saver or the heavy-job slots), and one after it that sees the
+  // changed command and leaves it.
+  const wrap = path.join(work, 'wrap.cjs');
+  fs.writeFileSync(wrap, "const c = JSON.parse(require('fs').readFileSync(0, 'utf8'));\nprocess.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: { ...c.tool_input, command: c.tool_input.command.replace('one', 'wrapped') } } }));\n");
+  const seen = path.join(work, 'seen.txt');
+  const hooks = [
+    { matcher: 'Bash', command: `"${process.execPath}" '${wrap}'`, timeoutMs: 10_000, source: 'test' },
+    { matcher: 'Bash', command: `cat > '${seen}'`, timeoutMs: 10_000, source: 'test' },
+  ];
+  const g = loopGuard({ cwd: work, env, sessionId: 'loop-u', hooks });
+  assert.deepEqual(await g('Bash', { command: 'echo one', description: 'say' }), { input: { command: 'echo wrapped', description: 'say' } });
+  assert.match(fs.readFileSync(seen, 'utf8'), /echo wrapped/);
+  // The heavy-job rewrite gets the changed command, and a command a hook turned into a merge is held to the Bot level.
+  const r = loopGuard({ cwd: work, env, sessionId: 'loop-u', hooks, rewrite: (_t, i) => ({ command: `slot ${i.command}` }) });
+  assert.deepEqual(await r('Bash', { command: 'echo one' }), { input: { command: 'slot echo wrapped' } });
+  const toMerge = { matcher: 'Bash', command: `echo '{"hookSpecificOutput":{"updatedInput":{"command":"gh pr merge 12 --squash"}}}'`, timeoutMs: 10_000, source: 'test' };
+  assert.match((await loopGuard({ cwd: work, env, sessionId: 'loop-u', hooks: [toMerge], botLevel: '1' })('Bash', { command: 'ls' }))!.block!, /merging needs level 2/);
+});
+
+test('guard: hook matchers as in Claude Code: "Edit, Write" is a list of names, any other matcher a regex tested anywhere in the name', async () => {
+  assert.ok(matches('Edit, Write', 'Write') && matches('Write | Edit', 'Edit') && matches('Edit|Write', 'Edit'));
+  assert.ok(!matches('Edit, Write', 'NotebookEdit') && !matches('Bash', 'BashOutput') && matches('*', 'Read'));
+  assert.ok(matches('^mcp__github', 'mcp__github__merge_pull_request') && matches('mcp__.*__merge', 'mcp__github__merge_pull_request'));
+  assert.ok(matches('Edit.*', 'NotebookEdit') && !matches('^Edit$', 'NotebookEdit'));
+  // A hook that refuses writes, with a list matcher, refuses a Write in the loop.
+  const work = fs.mkdtempSync(path.join(dir, 'work-'));
+  const g = loopGuard({ cwd: work, env: process.env as Record<string, string>, sessionId: 'loop-m', hooks: [{ matcher: 'Write, Edit', command: 'echo "no writes here" >&2; exit 2', timeoutMs: 5000, source: 'test' }] });
+  assert.deepEqual(await g('Write', { file_path: 'a.txt', content: 'x' }), { block: 'no writes here' });
+});
+
+test('guard: a hook without "timeout" may run 600 s, as in Claude Code; its timeout and Stop end it with its children', async () => {
+  const home = fs.mkdtempSync(path.join(dir, 'home-'));
+  const work = fs.mkdtempSync(path.join(dir, 'work-'));
+  fs.mkdirSync(path.join(work, '.git'));
+  fs.mkdirSync(path.join(home, '.claude'));
+  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'npm test >&2 || exit 2' }, { type: 'command', command: 'exit 0', timeout: 5 }] }] } }));
+  assert.deepEqual(preToolHooks(work, home).map((h) => h.timeoutMs), [600_000, 5000]);
+  // A hook that started a child (a test run) and outlasts its timeout or Stop: the child ends too, the guard answers at once.
+  const env = process.env as Record<string, string>;
+  const pidFile = path.join(work, 'child.pid');
+  const slow = (timeoutMs: number) => [{ matcher: 'Bash', command: `sleep 30 & echo $! > '${pidFile}'; wait; exit 2`, timeoutMs, source: 'test' }];
+  const childGone = () => {
+    try {
+      process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 0);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  let t0 = Date.now();
+  assert.equal(await loopGuard({ cwd: work, env, sessionId: 'loop-t', hooks: slow(1000) })('Bash', { command: 'git commit -m x' }), null);
+  assert.ok(Date.now() - t0 < 5000, `the guard took ${Date.now() - t0} ms with a 1 s hook timeout`);
+  await until("the timed-out hook's child to end", childGone);
+  fs.rmSync(pidFile);
+  const ac = new AbortController();
+  t0 = Date.now();
+  const stopped = loopGuard({ cwd: work, env, sessionId: 'loop-t', hooks: slow(600_000), signal: ac.signal })('Bash', { command: 'git commit -m x' });
+  await until('the hook to run', () => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim() !== '');
+  ac.abort();
+  await stopped;
+  assert.ok(Date.now() - t0 < 5000, `the guard took ${Date.now() - t0} ms after Stop`);
+  await until("the stopped hook's child to end", childGone);
 });
 
 test('a tool output cut through an emoji still goes out as valid JSON', async () => {
@@ -336,6 +437,13 @@ test('answers: an empty one is not saved, a cut one says so, reasoning_details g
   const c = await runLoop(base(cut.url, 'cut'), 'long', 'loop-cut');
   await cut.close();
   assert.match(c.lastText, /^Half an ans\n\n\[Taskdesk: this answer was cut/);
+  // A cut answer with a tool call ends the turn too: the call may be incomplete, so it never runs (#2388).
+  const cutCall = await fakeServer([{ text: 'Half', calls: [{ name: 'Bash', args: { command: 'true' } }], finish: 'length' }]);
+  let ran = 0;
+  const cc = await runLoop({ ...base(cutCall.url, 'cut-call'), onTool: () => void ran++ }, 'long', 'loop-cut-call');
+  await cutCall.close();
+  assert.equal(ran, 0);
+  assert.match(cc.lastText, /^Half\n\n\[Taskdesk: this answer was cut/);
 });
 
 test('compaction: never because the system prompt and tools alone are big, at most once per step', async () => {
@@ -345,6 +453,18 @@ test('compaction: never because the system prompt and tools alone are big, at mo
   await s.close();
   assert.equal(n, 0);
   assert.equal(s.seen.length, 2); // no summary calls
+});
+
+test('compaction: an empty summary is not asked for again at every later step (#3252)', async () => {
+  const big = { prompt: 16000, completion: 5 };
+  const bash = { calls: [{ name: 'Bash', args: { command: 'true' } }], usage: big };
+  // The first summary comes back empty (only reasoning, cut at the output limit); every step stays over the window.
+  const s = await fakeServer([bash, { text: '', finish: 'length' }, bash, bash, { text: 'done', usage: big }]);
+  const r = await runLoop({ ...base(s.url, 'empty-summary'), contextWindow: 8000 }, 'x'.repeat(60000), 'loop-es');
+  await s.close();
+  const summaries = s.seen.filter((x) => x.req.messages.some((m) => typeof m.content === 'string' && m.content.includes('The conversation so far'))).length;
+  assert.equal(summaries, 1);
+  assert.equal(r.lastText, 'done');
 });
 
 test('extraBody goes into every request (OpenRouter usage)', async () => {
@@ -359,6 +479,38 @@ test('Ollama: the window it runs the model with, not the trained length', () => 
   assert.equal(ollamaWindow({ model_info: { 'llama.context_length': 131072 }, parameters: 'stop "<|eot|>"\nnum_ctx                        32768' }), 32768);
   assert.equal(ollamaWindow({ model_info: { 'qwen.context_length': 4096 }, parameters: 'num_ctx 32768' }), 4096);
   assert.equal(ollamaWindow({}), OLLAMA_DEFAULT_WINDOW);
+});
+
+test('loopWindow does not keep a failed OpenRouter lookup for 12 hours (#3253)', async (t) => {
+  const prevEnv = process.env.TASKDESK_LOOP_CONTEXT;
+  delete process.env.TASKDESK_LOOP_CONTEXT;
+  _resetLoopWindowCache();
+  t.after(_resetLoopWindowCache);
+  const MIN = 60_000;
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-01T00:00:00Z') });
+  try {
+    const model = 'acme/only-in-the-good-list';
+    const or = { id: 'or-window-3253', kind: 'openrouter' } as never;
+    let orCalls = 0;
+    let orAnswer = () => json({ error: { message: 'rate limited', code: 429 } }, 500);
+    const orFetch = (async () => (++orCalls, orAnswer())) as unknown as typeof fetch;
+
+    assert.equal(await loopWindow(or, model, 'k', orFetch), 128_000, 'falls back to 128k while the list fails');
+    assert.equal(orCalls, 1);
+    t.mock.timers.tick(MIN - 1);
+    assert.equal(await loopWindow(or, model, 'k', orFetch), 128_000, 'brief 60 s cooldown avoids hammering immediately');
+    assert.equal(orCalls, 1);
+
+    // Once OpenRouter answers again, the real window is fetched after the short cooldown.
+    t.mock.timers.tick(1);
+    orAnswer = () => json({ data: [{ id: model, context_length: 200_000 }] });
+    assert.equal(await loopWindow(or, model, 'k', orFetch), 200_000);
+    assert.equal(orCalls, 2);
+  } finally {
+    if (prevEnv === undefined) delete process.env.TASKDESK_LOOP_CONTEXT;
+    else process.env.TASKDESK_LOOP_CONTEXT = prevEnv;
+  }
 });
 
 test('the loop prompt names today where the person is, not the UTC date', () => {
@@ -426,8 +578,116 @@ test('Bash reports a signal exit as a failed tool call, keeping partial output',
   assert.match(r.text, /partial.*SIGTERM/s);
 });
 
+test('Edit refuses Latin-1 without changing the file', async () => {
+  const file = path.join(dir, 'legacy.ini');
+  const before = Buffer.from('name=café\nenabled=false', 'latin1');
+  fs.writeFileSync(file, before);
+  const result = await runBuiltin('Edit', { file_path: file, old_string: 'false', new_string: 'true' }, { cwd: dir });
+  assert.equal(result.isError, true);
+  assert.deepEqual(fs.readFileSync(file), before);
+});
+
+test('Read does not count a trailing newline as another line', async () => {
+  const f = path.join(dir, 'read.txt');
+  fs.writeFileSync(f, 'a\nb\n');
+  const result = await runBuiltin('Read', { file_path: f, limit: 2 }, { cwd: dir });
+  assert.equal(result.text, '     1\ta\n     2\tb');
+});
+
+test('Read: an empty file says so, and an offset past the end is an error with the line count, not "(empty file)"', async () => {
+  const empty = path.join(dir, 'empty.txt');
+  fs.writeFileSync(empty, '');
+  assert.deepEqual(await runBuiltin('Read', { file_path: empty }, { cwd: dir }), { text: '(empty file)' });
+  const f = path.join(dir, 'three.txt');
+  fs.writeFileSync(f, 'a\nb\nc\n');
+  const past = await runBuiltin('Read', { file_path: f, offset: 4 }, { cwd: dir });
+  assert.equal(past.isError, true);
+  assert.match(past.text, /past the end .* it has 3 lines\./);
+  assert.equal((await runBuiltin('Read', { file_path: f, offset: 3 }, { cwd: dir })).text, '     3\tc');
+});
+
+test('a CRLF file: Read shows plain line ends, a multi-line Edit written with \\n applies and the file keeps CRLF', async () => {
+  const f = path.join(dir, 'crlf.ini');
+  fs.writeFileSync(f, '[server]\r\nport=80\r\nhost=a\r\n');
+  assert.equal((await runBuiltin('Read', { file_path: f }, { cwd: dir })).text, '     1\t[server]\n     2\tport=80\n     3\thost=a');
+  const r = await runBuiltin('Edit', { file_path: f, old_string: 'port=80\nhost=a', new_string: 'port=8080\nhost=b\ntls=on' }, { cwd: dir });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(fs.readFileSync(f, 'utf8'), '[server]\r\nport=8080\r\nhost=b\r\ntls=on\r\n');
+  // An old_string the model copied with \r\n matches too.
+  await runBuiltin('Edit', { file_path: f, old_string: 'host=b\r\ntls=on', new_string: 'host=c' }, { cwd: dir });
+  assert.equal(fs.readFileSync(f, 'utf8'), '[server]\r\nport=8080\r\nhost=c\r\n');
+  // A file with mixed line ends is edited as it is: no line end of it changes.
+  fs.writeFileSync(f, 'a\r\nb\nc\r\n');
+  await runBuiltin('Edit', { file_path: f, old_string: 'b', new_string: 'B' }, { cwd: dir });
+  assert.equal(fs.readFileSync(f, 'utf8'), 'a\r\nB\nc\r\n');
+});
+
 test('a cancelled Grep is not an empty successful search', async () => {
   const r = await runBuiltin('Grep', { pattern: 'example', path: dir }, { cwd: dir, signal: AbortSignal.abort() });
   assert.equal(r.isError, true);
   assert.match(r.text, /cancelled/);
+});
+
+test('Glob: an absolute pattern lists the files where they are, not under the folder a second time', async () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(dir, 'glob-')));
+  fs.mkdirSync(path.join(base, 'src'));
+  fs.writeFileSync(path.join(base, 'src', 'a.ts'), '');
+  const want = path.join(base, 'src', 'a.ts');
+  assert.equal((await runBuiltin('Glob', { pattern: 'src/*.ts' }, { cwd: base })).text, want);
+  assert.equal((await runBuiltin('Glob', { pattern: path.join(base, 'src', '*.ts') }, { cwd: base })).text, want);
+  assert.equal((await runBuiltin('Glob', { pattern: path.join(base, 'src', '*.ts'), path: os.tmpdir() }, { cwd: base })).text, want);
+});
+
+test('complete tries again when the connection drops mid-stream (#3251)', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const run = <T,>(p: Promise<T>) => {
+    let done = false;
+    p.finally(() => (done = true)).catch(() => {});
+    return (async () => {
+      while (!done) {
+        await new Promise((r) => setImmediate(r));
+        t.mock.timers.tick(1000);
+      }
+      return p;
+    })();
+  };
+  const enc = new TextEncoder();
+  const sse = (parts: string[]) =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          for (const p of parts) c.enqueue(enc.encode(p));
+          c.close();
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    );
+  const broken = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n'));
+          c.error(new TypeError('terminated'));
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    );
+
+  // Mid-stream drop on the first try succeeds on retry without keeping partial text from the failed stream.
+  let calls = 0;
+  const ans = await run(
+    complete(
+      {
+        baseUrl: 'http://127.0.0.1:1/v1',
+        model: 'fake/model',
+        fetch: (async () => (++calls === 1 ? broken() : sse(['data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n', 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n', 'data: [DONE]\n\n']))) as unknown as typeof fetch,
+      },
+      [{ role: 'user', content: 'hi' }],
+      [],
+    ),
+  );
+  assert.equal(ans.content, 'Hello');
+  assert.equal(ans.finish, 'stop');
+  assert.equal(calls, 2);
+
 });

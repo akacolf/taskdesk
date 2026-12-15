@@ -3,6 +3,7 @@
 // Pure functions over one stack event; stackflow.ts stores them and sends the answers. Tested in stack.test.ts.
 import type { Link, Option } from './store.ts';
 import type { CardQuestion } from './cardqa.ts';
+import { clip } from '../web/imagerefs.ts';
 
 /** open: waits for the person. back: the agent brought it back (it needs the person again, `note` says why).
  *  decided: the person picked (sent to the agent once `decision.sent`). running / done / failed: what the agent did with
@@ -89,7 +90,7 @@ export type CardInput = {
   items?: StackItem[];
 };
 
-const clean = (s: string | undefined, max: number) => (s ?? '').trim().slice(0, max);
+const clean = (s: string | undefined, max: number) => clip((s ?? '').trim(), max);
 
 function checkCard(c: CardInput): string | null {
   if (!/^[\w.#-]{1,40}$/.test(c.id)) return `Card id "${c.id}": use 1-40 letters, digits, - _ . # (e.g. "pr-2059").`;
@@ -175,8 +176,9 @@ export function applyChange(stack: Stack, ch: Change, now = Date.now()): ChangeR
     }
     Object.assign(c, next, { state, ...(decision ? { decision } : {}), ...(asked ? { changed: { at: now, ...(u.why ? { why: clean(u.why, 300) } : {}) } } : {}) });
     if (!decision) delete c.decision;
-    if (!next.media) delete c.media;
-    if (!next.captions) delete c.captions;
+    // fromInput leaves out an empty field, and Object.assign keeps what `next` does not name: an update that sends
+    // `after: []` or `explain: ""` clears it.
+    for (const k of ['context', 'explain', 'risks', 'media', 'captions', 'after', 'items'] as const) if (!(k in next)) delete c[k];
     if (c.note && waiting(c) && c.state === 'open') delete c.note;
   }
   for (const w of ch.withdraw ?? []) {
@@ -270,15 +272,28 @@ export function flushAt(s: Stack): number | null {
 
 /** The cards' decisions as the agent reads them, one block per card. */
 export function decisionsText(s: Stack, cards: StackCard[], who: string): string {
+  return `${decidedText(s, cards, who)}\n\n${actText(s, who)}`;
+}
+
+/** Picks by several people in one message: a block under each person's name, one closing line for the stack. */
+export function decisionsTextMany(s: Stack, groups: { cards: StackCard[]; who: string }[]): string {
+  return `${groups.map((g) => decidedText(s, g.cards, g.who)).join('\n')}\n\n${actText(s, 'the person')}`;
+}
+
+function decidedText(s: Stack, cards: StackCard[], who: string): string {
   const lines = cards.map((c) => {
     const d = c.decision!;
     const left = d.skip?.length && c.items ? `\n  Left out: ${d.skip.map((i) => c.items![i]?.label).filter(Boolean).join('; ')}` : '';
     const note = d.note ? `\n  ${who}'s note: ${d.note.replace(/\n/g, '\n  ')}` : '';
     return `- [${c.id}] ${c.question}\n  → ${d.reply}${d.reply !== d.label ? ` (${d.label})` : ''}${left}${note}`;
   });
+  return `[Decision stack "${s.title}"] ${who} decided ${cards.length === 1 ? 'a card' : `${cards.length} cards`}:\n${lines.join('\n')}`;
+}
+
+function actText(s: Stack, who: string): string {
   const left = openCards(s).length;
   const tail = left ? `${left} card${left === 1 ? '' : 's'} still wait${left === 1 ? 's' : ''} for ${who}.` : `Every card of the stack is decided now.`;
-  return `[Decision stack "${s.title}"] ${who} decided ${cards.length === 1 ? 'a card' : `${cards.length} cards`}:\n${lines.join('\n')}\n\nAct on them now (start workers for independent ones), and report each card's progress with the decisions tool (status running, then done or failed; back when it needs ${who} again). ${tail}`;
+  return `Act on them now (start workers for independent ones), and report each card's progress with the decisions tool (status running, then done or failed; back when it needs ${who} again). ${tail}`;
 }
 
 /** One line for the chat (what the person sees of the message to the agent). */

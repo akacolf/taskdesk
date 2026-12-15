@@ -54,6 +54,18 @@ test('a new explain keeps the rev; a new question voids a decision not started y
   assert.match(r.notes!.join(), /voided/);
 });
 
+test('an update with an empty list or text clears that field', () => {
+  let s = made(['pr-1']);
+  s = applyChange(s, { add: [card('pr-2', { after: ['pr-1'], risks: ['Breaks CI'], explain: 'Plain words', context: 'Rebased on master', items: [{ label: 'a' }, { label: 'b' }] })] }).stack!;
+  s = applyChange(s, { update: [{ id: 'pr-2', after: [], risks: [], explain: '', context: '', items: [] }] }).stack!;
+  const c = s.cards[1];
+  assert.deepEqual([c.after, c.risks, c.explain, c.context, c.items], [undefined, undefined, undefined, undefined, undefined]);
+  // a field the update leaves out stays
+  s = applyChange(s, { update: [{ id: 'pr-2', risks: ['Slow build'] }] }).stack!;
+  s = applyChange(s, { update: [{ id: 'pr-2', explain: 'New words' }] }).stack!;
+  assert.deepEqual(s.cards[1].risks, ['Slow build']);
+});
+
 test('withdraw, status and back', () => {
   let s = made(['pr-1', 'pr-2', 'pr-3']);
   s = applyChange(s, { withdraw: [{ id: 'pr-3', why: 'covered by #2010' }] }).stack!;
@@ -123,4 +135,13 @@ test('unfinished: waiting, running and unsent picks keep the task from done', ()
   s = applyChange(s, { withdraw: [{ id: 'b', why: 'gone' }] }).stack!;
   assert.equal(unfinished(s).length, 0);
   assert.equal(unfinished({ ...made(['x']), closed: 'Archived' }).length, 0);
+});
+
+test('a card text cut at its limit never ends in half an emoji (the iPhone cannot read a lone surrogate)', () => {
+  const label = `${'a'.repeat(59)}🚀 now`;
+  const r = applyChange(empty, { add: [card('e', { question: `${'q'.repeat(399)}🚀?`, options: [{ label }, { label: 'Later' }] })] });
+  assert.ok(r.stack, r.error);
+  const c = r.stack.cards[0];
+  assert.equal(c.options[0].label, 'a'.repeat(59));
+  assert.equal(c.question, 'q'.repeat(399));
 });

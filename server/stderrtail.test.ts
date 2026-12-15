@@ -12,6 +12,12 @@ test('a bare exit of a session Taskdesk spawned gets its stderr, in the SDK form
   assert.equal(withStderrTail('Claude Code process terminated by signal SIGKILL', 'Killed'), 'Claude Code process terminated by signal SIGKILL. stderr: Killed');
 });
 
+test('the reason between two window titles stays, the titles go', () => {
+  const t = stderrTail();
+  t.add('\x1b]0;claude\x1b\\Error: no space left on device\n\x1b]0;shell\x1b\\');
+  assert.equal(t.text(), 'Error: no space left on device');
+});
+
 test('nothing changes without stderr or when the error already names its cause', () => {
   assert.equal(withStderrTail('Claude Code process exited with code 1', ''), 'Claude Code process exited with code 1');
   assert.equal(withStderrTail('Claude Code process exited with code 1', undefined), 'Claude Code process exited with code 1');

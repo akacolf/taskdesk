@@ -4,27 +4,53 @@
 // the store has made that version live; an extension that is already connected and newer (a developer install, or a
 // store update that came early) gets it at once.
 //
+// Two store items (the store has no beta track): "Taskdesk" (stable) and the unlisted "Taskdesk Beta", which gets every
+// version first (docs/RELEASING.md, "The Chrome extension"). A beta or edge server points people to the beta item once
+// that item has a version live; a stable server, and every server before then, to the stable one. The beta item always
+// has at least the stable item's version, so its live version counts as the higher of the two.
+//
 // The live version comes from the Chrome Web Store's public update check (the same request Chrome makes to update an
-// extension; no account, only the extension id), checked at most every 6 hours. TASKDESK_CHROME_STORE_VERSION sets it
-// instead and turns the check off (offline servers, forks, tests).
+// extension; no account, only the extension id), checked at most every 6 hours per item. TASKDESK_CHROME_STORE_VERSION
+// sets it instead and turns the check off (offline servers, forks, tests).
 
 /** The extension version each gated bridge feature needs. Everything older is live in the store and needs no gate. */
 export const EXT_NEEDS = {
   /** The desktop app's loopback relay on the Taskdesk network (ws://127.0.0.1:<port>/chromebridge/v2, HMAC challenge). */
-  relayV2: '1.2.0',
+  relayV2: '0.5.0',
 } as const;
 export type ExtFeature = keyof typeof EXT_NEEDS;
 
-/** The newest version known to be live in the store (the newest chrome-v<version> tag). Used until the check answered. */
-export const STORE_BASELINE = '1.1.1';
+/**
+ * The store version known to be live on the stable item (four numbers, from Taskdesk's version: X.Y.Z-beta.N -> X.Y.Z.N,
+ * X.Y.Z -> X.Y.Z.999; the newest chrome-stable-v<version> tag). Used until the check answered.
+ */
+export const STORE_BASELINE = '0.5.0.4';
+
+/**
+ * The two store items. TASKDESK_CHROME_EXTENSION_ID (chromebridge.ts) replaces the stable one on a fork. A server points
+ * people to the beta item only once the store answers a version for it (`betaLive`); '' would mean no beta item (the
+ * release train then skips it and every server points to the stable item).
+ */
+export const CHROME_STORE_ID: string = 'ljjadddbmdjmcoiiekinpfhlcpadgmeh';
+export const CHROME_BETA_ID: string = 'dfeojnioajkkdadpppibnlepejjamhia';
+/**
+ * The first store item (versions 1.x, before the extension carried Taskdesk's version). It is gone from the store; a
+ * Chrome that still runs it works on, but the app asks the person to install the new one (`legacyExtension`).
+ */
+export const LEGACY_STORE_ID: string = 'jpkmdhkhpgpjgnnbnnfinhlchanjhpho';
+export type StoreChannel = 'stable' | 'beta';
 
 const CHECK_MS = 6 * 60 * 60_000;
 const FAIL_RETRY_MS = 10 * 60_000;
 const TIMEOUT_MS = 4000;
 
-let live: string | null = null;
-let checkedAt = 0;
-let pending: Promise<void> | null = null;
+type Check = { live: string | null; checkedAt: number; pending: Promise<void> | null };
+const checks = new Map<string, Check>();
+const checkOf = (id: string): Check => {
+  let c = checks.get(id);
+  if (!c) checks.set(id, (c = { live: null, checkedAt: 0, pending: null }));
+  return c;
+};
 
 /** -1, 0 or 1 for dotted versions ("1.2.0" vs "1.10"); anything not a number counts as 0. */
 export function cmpVersion(a: string, b: string): number {
@@ -48,54 +74,77 @@ function override(): string | null {
   return /^\d+(\.\d+){0,3}$/.test(v) ? v : null;
 }
 
-/** The version live in the store as far as Taskdesk knows (never older than STORE_BASELINE). */
-export function storeVersion(): string {
-  const v = override() ?? live;
-  return v && cmpVersion(v, STORE_BASELINE) > 0 ? v : STORE_BASELINE;
+/** The beta item has a version live (a beta server can point people to it). */
+export function betaLive(): boolean {
+  return !!CHROME_BETA_ID && !!checks.get(CHROME_BETA_ID)?.live;
+}
+
+/**
+ * The version live in the store as far as Taskdesk knows (never older than STORE_BASELINE). For the beta item: the
+ * higher of its own and the stable item's, as the beta item never lags behind.
+ */
+export function storeVersion(storeId = CHROME_STORE_ID): string {
+  const o = override();
+  if (o) return cmpVersion(o, STORE_BASELINE) > 0 ? o : STORE_BASELINE;
+  let v = STORE_BASELINE;
+  const ids = CHROME_BETA_ID && storeId === CHROME_BETA_ID ? [CHROME_BETA_ID, ...[...checks.keys()].filter((k) => k !== CHROME_BETA_ID)] : [storeId];
+  for (const id of ids) {
+    const live = checks.get(id)?.live;
+    if (live && cmpVersion(live, v) > 0) v = live;
+  }
+  return v;
 }
 
 /** Asks the store again when the last answer is older than 6 hours (10 minutes after a failure). Never throws. */
 export async function refreshStoreVersion(storeId: string, now = Date.now(), fetchImpl: typeof fetch = fetch): Promise<string> {
-  if (override() || !/^[a-p]{32}$/.test(storeId)) return storeVersion();
-  if (now - checkedAt < (live ? CHECK_MS : FAIL_RETRY_MS) && checkedAt) return storeVersion();
-  if (!pending) {
-    pending = (async () => {
+  if (override() || !/^[a-p]{32}$/.test(storeId)) return storeVersion(storeId);
+  const c = checkOf(storeId);
+  if (now - c.checkedAt < (c.live ? CHECK_MS : FAIL_RETRY_MS) && c.checkedAt) return storeVersion(storeId);
+  if (!c.pending) {
+    c.pending = (async () => {
       try {
         const url = `https://clients2.google.com/service/update2/crx?response=updatecheck&acceptformat=crx3&prodversion=140.0&x=${encodeURIComponent(`id=${storeId}&uc`)}`;
         const res = await fetchImpl(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
         const v = res.ok ? parseUpdateCheck(await res.text()) : null;
-        if (v) live = v;
+        if (v) c.live = v;
       } catch {
         // Offline or blocked: keep the last answer (or the baseline).
       } finally {
-        checkedAt = now;
-        pending = null;
+        c.checkedAt = now;
+        c.pending = null;
       }
     })();
   }
-  await pending;
-  return storeVersion();
+  await c.pending;
+  return storeVersion(storeId);
+}
+
+/**
+ * The store item this server points people to: the beta item on a beta or edge server once it has a version live,
+ * else the stable one. `serverChannel` is the server's update channel (serverupdate.ts; undefined counts as edge, like
+ * the update settings do).
+ */
+export function storeChannel(serverChannel: string | undefined): StoreChannel {
+  return (serverChannel ?? 'edge') !== 'stable' && betaLive() ? 'beta' : 'stable';
 }
 
 /**
  * Whether Taskdesk may use `feature` with the person's extension: the store has a version live that has it, or the
- * connected extension (`installed`, from its hello) is new enough itself.
+ * connected extension (`installed`, from its hello) is new enough itself. `storeId`: the item the server points to.
  */
-export function extFeatureOn(feature: ExtFeature, installed = ''): boolean {
+export function extFeatureOn(feature: ExtFeature, installed = '', storeId = CHROME_STORE_ID): boolean {
   const need = EXT_NEEDS[feature];
-  return cmpVersion(storeVersion(), need) >= 0 || (!!installed && cmpVersion(installed, need) >= 0);
+  return cmpVersion(storeVersion(storeId), need) >= 0 || (!!installed && cmpVersion(installed, need) >= 0);
 }
 
 /** What the person reads when the store extension cannot do `feature` yet. */
-export function notInStoreText(feature: ExtFeature): string {
+export function notInStoreText(feature: ExtFeature, storeId = CHROME_STORE_ID): string {
   const need = EXT_NEEDS[feature];
   const what = feature === 'relayV2' ? 'Connecting Chrome over the Taskdesk network' : 'This';
-  return `${what} needs Taskdesk for Chrome ${need}. The Chrome Web Store still has ${storeVersion()}; ${need} comes as an update once the store has approved it. Until then, use Developer install on your computer (⋯ in the Your Chrome row).`;
+  return `${what} needs Taskdesk for Chrome ${need}. The Chrome Web Store still has ${storeVersion(storeId)}; ${need} comes as an update once the store has approved it. Until then, use Developer install on your computer (⋯ in the Your Chrome row).`;
 }
 
 /** Forgets the store's answer (tests only). */
 export function _resetStoreVersion() {
-  live = null;
-  checkedAt = 0;
-  pending = null;
+  checks.clear();
 }

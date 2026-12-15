@@ -29,6 +29,8 @@ export const NUMBERS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, th
 const PARTS: Record<string, [number, number]> = {
   morning: [9, 0], morgens: [9, 0], noon: [12, 0], mittag: [12, 0], lunch: [12, 0], afternoon: [14, 0], nachmittag: [14, 0],
   evening: [18, 0], eod: [18, 0], abend: [18, 0], abends: [18, 0], tonight: [18, 0], night: [20, 0],
+  // Midnight ends the day it names, like "tonight at 12": hour 24 is 0:00 of the next day.
+  midnight: [24, 0], mitternacht: [24, 0],
 };
 
 const lookup = (table: [RegExp, number][], word: string) => table.find(([re]) => re.test(word))?.[1];
@@ -179,7 +181,9 @@ export function readReminder(text: string): Reminder | null {
     if (iso[8]) return { kind: 'instant', at: Date.parse(s) };
     return { kind: 'wall', day: date.day, time, seconds, milliseconds };
   }
-  s = s.toLowerCase().replace(decimalComma, '$1.$2').replace(/[,\s]+/g, ' ').trim().replace(/^(?:at|um|on|am|in(?! the )) /, '');
+  s = s.toLowerCase().replace(decimalComma, '$1.$2').replace(/[,\s]+/g, ' ').trim()
+    .replace(/(^| )end of (?:the )?day(?= |$)/g, '$1eod')
+    .replace(/(^| )(?:tonight (?:at )?midnight|midnight tonight)(?= |$)/g, '$1midnight').replace(/^(?:at|um|on|am|in(?! the )) /, '');
   if (!s) return null;
   if (/^half (an )?hour$/.test(s)) return relativeReminder({ amount: 30, unit: 'minute' });
   const hm = s.match(hoursAndMinutes);
@@ -224,6 +228,10 @@ export function readReminder(text: string): Reminder | null {
   // Midnight after an evening ends that evening: "tonight at 12", "tonight 12am" and "tomorrow night 0:30" are the 0:00
   // or 0:30 that follows, not noon or the small hours before. Hour 24 is 0:00 of the next day, as in ISO times.
   if (time && clock && part && part[0] >= 18 && (time[0] === 0 || (time[0] === 12 && clock.inferHalfDay))) time[0] = 24;
+  // A bare hour that still falls before the evening (18:00) is the small hours after that night's midnight: "tonight 1"
+  // is 1:00 after tonight (hour 25), not 13:00; "tomorrow night 7" stays 19:00. An explicit am/pm or a leading 0
+  // ("tonight 01:00") keeps its meaning.
+  if (time && clock?.inferHalfDay && part && part[0] >= 18 && time[0] < 18) time[0] += 12;
   const intent: Reminder | null = relative ? relativeReminder(relative, time) : { kind: 'wall', day, time: time ?? [9, 0] };
   if (intent?.kind === 'wall') {
     if (anchoredToday && intent.day?.kind === 'offset' && intent.day.days !== 0) return null;
@@ -294,10 +302,12 @@ export function resolveReminder(intent: Reminder | null, nowMs: number, context:
   if (time) date.setUTCHours(...time, intent.seconds ?? 0, intent.milliseconds ?? 0);
   if (!Number.isFinite(date.getTime())) return null;
   // A yearless date can skip a non-leap year. Never silently turn Feb 29 into March 1.
+  // Last year stays a candidate: the midnight after its December 31 is in this year.
   if (day?.kind === 'date' && day.year === undefined && !anchoredToday) {
-    for (let year = today.getUTCFullYear(); year <= today.getUTCFullYear() + 8; year++) {
+    for (let year = today.getUTCFullYear() - 1; year <= today.getUTCFullYear() + 8; year++) {
       date.setUTCFullYear(year, day.month, day.date);
       if (date.getUTCMonth() !== day.month) continue;
+      if (time) date.setUTCHours(...time); // Hour 24 rolls the newly set date into the next day.
       const hit = instantOf(date.getTime(), nowMs, zone);
       if (hit !== null) return hit;
     }

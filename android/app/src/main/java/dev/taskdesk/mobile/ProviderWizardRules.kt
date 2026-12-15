@@ -1,0 +1,271 @@
+package dev.taskdesk.mobile
+
+import dev.taskdesk.mobile.api.CatalogEntry
+import dev.taskdesk.mobile.api.ProviderStub
+import dev.taskdesk.mobile.api.ProviderUsage
+import java.text.Normalizer
+
+/**
+ * Pure rules of the add-provider wizard (web/providerwizard.ts) and a provider card's ⋯ menu (web/ModelsPage.tsx),
+ * tested in ProviderWizardRulesTest.kt.
+ */
+object ProviderWizard {
+    enum class Step { PROVIDER, IDENTITY, CONFIG, SIGNIN }
+
+    enum class FieldType { URL, KEY_NAME, LIST, SELECT }
+
+    data class FieldOption(val value: String, val label: String)
+
+    data class Field(
+        val id: String,
+        val label: String,
+        val type: FieldType,
+        val placeholder: String = "",
+        val optional: Boolean = false,
+        val initial: String? = null,
+        val hint: String? = null,
+        val options: List<FieldOption> = emptyList(),
+        val showIfField: String? = null,
+        val showIfValue: String? = null,
+    )
+
+    val MAIN_KINDS = listOf("claude", "codex", "antigravity", "openrouter", "ollama", "lmstudio", "anthropic")
+
+    fun followsSignIn(kind: String): Boolean = kind == "codex" || kind == "antigravity"
+
+    private fun fold(s: String): String =
+        Normalizer.normalize(s.lowercase(), Normalizer.Form.NFKD).replace(Regex("[\\u0300-\\u036f]"), "")
+
+    fun visibleEntries(entries: List<CatalogEntry>, more: Boolean, query: String): List<CatalogEntry> {
+        val words = fold(query).split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isNotEmpty()) {
+            val hits = entries.filter { e ->
+                val hay = fold(listOf(e.label, e.hint, e.vendor.orEmpty(), e.agent ?: e.kind).joinToString(" "))
+                words.all { hay.contains(it) }
+            }
+            return hits.sortedByDescending { fold(it.label).startsWith(words[0]) }
+        }
+        return entries.filter { more || it.kind in MAIN_KINDS }
+    }
+
+    fun moreCount(entries: List<CatalogEntry>): Int = entries.count { it.kind !in MAIN_KINDS }
+
+    fun fieldsOf(kind: String): List<Field> {
+        fun models(placeholder: String, local: Boolean = false) = Field(
+            id = "models",
+            label = tr("Favourite models"),
+            type = FieldType.LIST,
+            placeholder = placeholder,
+            optional = true,
+            hint = if (local) tr("Installed models show by themselves.") else tr("You can also type any id in the model picker."),
+        )
+        return when (kind) {
+            "openrouter" -> listOf(models("qwen/qwen3-coder moonshotai/kimi-k2"))
+            "ollama" -> listOf(
+                Field("baseUrl", tr("Address"), FieldType.URL, placeholder = "http://127.0.0.1:11434", initial = "http://127.0.0.1:11434"), // i18n-ignore: field id
+                models("qwen3:8b", local = true),
+            )
+            "lmstudio" -> listOf(
+                Field("baseUrl", tr("Address"), FieldType.URL, placeholder = "http://127.0.0.1:1234", initial = "http://127.0.0.1:1234"), // i18n-ignore: field id
+                models("qwen/qwen3-8b", local = true),
+            )
+            "anthropic" -> listOf(
+                Field("baseUrl", tr("Address"), FieldType.URL, placeholder = "https://…", hint = tr("An Anthropic-compatible API: a LiteLLM proxy, a gateway, the Anthropic API.")), // i18n-ignore: field id
+                Field(
+                    "auth",
+                    tr("Key"),
+                    FieldType.SELECT,
+                    initial = "key",
+                    options = listOf(FieldOption("key", tr("API key")), FieldOption("none", tr("No key (keyless server)"))),
+                ),
+                Field("key", tr("Key name"), FieldType.KEY_NAME, placeholder = "MY_GATEWAY_KEY", optional = true, hint = tr("Empty: a name from the address."), showIfField = "auth", showIfValue = "key"), // i18n-ignore: placeholder
+                models("model-id"),
+            )
+            else -> emptyList()
+        }
+    }
+
+    fun initialValues(kind: String): Map<String, String> =
+        fieldsOf(kind).mapNotNull { f -> f.initial?.let { f.id to it } }.toMap()
+
+    fun fieldShown(f: Field, values: Map<String, String>): Boolean =
+        f.showIfField == null || (values[f.showIfField] ?: "") == (f.showIfValue ?: "")
+
+    private val LOCAL_URL = Regex("""^http://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/.*)?$""")
+    private val HTTPS_URL = Regex("""^https://[^\s/]+(/\S*)?$""")
+    private val KEY_NAME = Regex("""^[A-Z][A-Z0-9_]{1,63}$""")
+
+    fun fieldProblem(kind: String, field: Field, values: Map<String, String>): String? {
+        if (!fieldShown(field, values)) return null
+        val v = (values[field.id] ?: "").trim()
+        if (v.isEmpty()) {
+            if (field.optional) return null
+            return if (field.type == FieldType.URL) tr("Give the address.") else tr("Fill this in.")
+        }
+        if (field.type == FieldType.URL) {
+            val isLocal = LOCAL_URL.matches(v)
+            val isHttps = HTTPS_URL.matches(v)
+            if ((kind == "ollama" || kind == "lmstudio") && !isLocal) {
+                return tr("Local models need an address on this computer (http://127.0.0.1:port).")
+            }
+            if (!isHttps && !isLocal) {
+                return tr("Give the address: https://… (or http://127.0.0.1:port for a proxy on this computer).")
+            }
+        }
+        if (field.type == FieldType.KEY_NAME && !KEY_NAME.matches(v)) {
+            return tr("A key name is upper case: letters, digits and _.")
+        }
+        return null
+    }
+
+    fun configProblems(kind: String, values: Map<String, String>): List<String> =
+        fieldsOf(kind).mapNotNull { fieldProblem(kind, it, values) }
+
+    fun stepsOf(entry: CatalogEntry): List<Step> {
+        if (entry.kind == "claude") return listOf(Step.PROVIDER, Step.SIGNIN)
+        return buildList {
+            add(Step.PROVIDER)
+            add(Step.IDENTITY)
+            if (fieldsOf(entry.kind).isNotEmpty()) add(Step.CONFIG)
+            add(Step.SIGNIN)
+        }
+    }
+
+    fun nextStep(entry: CatalogEntry, at: Step): Step? {
+        val s = stepsOf(entry)
+        val i = s.indexOf(at)
+        return if (i >= 0 && i + 1 < s.size) s[i + 1] else null
+    }
+
+    fun prevStep(entry: CatalogEntry, at: Step): Step? {
+        val s = stepsOf(entry)
+        val i = s.indexOf(at)
+        return if (i > 0) s[i - 1] else null
+    }
+
+    fun existingOf(entry: CatalogEntry, existing: List<ProviderStub>): List<ProviderStub> =
+        existing.filter { p -> p.kind == entry.kind && (entry.kind != "acp" || p.agent == entry.agent) && p.id != "claude" }
+
+    fun reuses(entry: CatalogEntry, existing: List<ProviderStub>): Boolean =
+        !entry.multi && entry.kind != "claude" && existingOf(entry, existing).isNotEmpty()
+
+    fun suggestedName(entry: CatalogEntry, existing: List<ProviderStub>): String {
+        val n = existingOf(entry, existing).size
+        return if (n > 0) "${entry.label} ${n + 1}" else entry.label
+    }
+
+    fun parseModels(raw: String): List<String> =
+        raw.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
+
+    fun addBody(entry: CatalogEntry, name: String, values: Map<String, String>): Map<String, Any?> {
+        val fields = fieldsOf(entry.kind)
+        fun has(id: String) = fields.any { it.id == id && fieldShown(it, values) }
+        val out = mutableMapOf<String, Any?>("kind" to entry.kind)
+        if (!entry.agent.isNullOrEmpty()) out["agent"] = entry.agent
+        val trimmed = name.trim()
+        if (trimmed.isNotEmpty() && trimmed != entry.label) out["name"] = trimmed
+        if (has("baseUrl")) out["baseUrl"] = (values["baseUrl"] ?: "").trim()
+        if (entry.kind == "anthropic") {
+            if (values["auth"] == "none") {
+                out["keyless"] = true
+            } else {
+                val k = (values["key"] ?: "").trim()
+                if (k.isNotEmpty()) out["key"] = k
+            }
+        }
+        if (has("models")) {
+            val list = parseModels(values["models"] ?: "")
+            if (list.isNotEmpty()) out["models"] = list
+        }
+        return out
+    }
+}
+
+object ProviderMenu {
+    sealed class Item {
+        data object Sharing : Item()
+        data class MoveUp(val disabled: Boolean) : Item()
+        data class MoveDown(val disabled: Boolean) : Item()
+        data class Email(val current: String?, val editable: Boolean) : Item()
+        data class PreferGrant(val grantId: String, val label: String) : Item()
+        data class SignIn(val label: String) : Item()
+        data object Edit : Item()
+        data class Key(val replace: Boolean) : Item()
+        data object Remove : Item()
+    }
+
+    fun canEdit(v: AccountMenu.Viewer): Boolean = !v.multiplayer || v.admin
+
+    fun eligible(g: ProviderUsage.AccountGrant, me: String?): Boolean =
+        (me != null && g.owner == me) || "*" in g.sharedWith || (me != null && me in g.sharedWith)
+
+    fun preferOrder(p: ProviderUsage, grantId: String, me: String?): List<String> {
+        val granted = p.accountGrants.orEmpty().filter { eligible(it, me) }.map { it.id }.toSet()
+        val others = p.accountOrder.orEmpty().filter { it != grantId && it in granted }
+        return listOf(grantId) + others
+    }
+
+    fun items(
+        p: ProviderUsage,
+        vendorSubs: List<String>,
+        viewer: AccountMenu.Viewer,
+        personName: (String) -> String,
+    ): List<Item> {
+        val out = mutableListOf<Item>()
+        val grants = p.accountGrants.orEmpty()
+        if (viewer.admin && grants.isNotEmpty()) out += Item.Sharing
+        val pos = vendorSubs.indexOf(p.id)
+        if (pos >= 0 && vendorSubs.size > 1) {
+            out += Item.MoveUp(disabled = pos == 0)
+            out += Item.MoveDown(disabled = pos == vendorSubs.lastIndex)
+        }
+        val emailEditable = p.emailReported != true && p.sharedFrom == null
+        if (!p.email.isNullOrEmpty()) {
+            out += Item.Email(p.email, emailEditable)
+        } else if (emailEditable) {
+            out += Item.Email(null, true)
+        }
+        if (grants.size > 1) {
+            val first = p.accountOrder?.firstOrNull()
+            for (g in grants) {
+                if (eligible(g, viewer.me) && g.id != first) {
+                    val who = g.email?.takeIf { it.isNotEmpty() } ?: personName(g.source)
+                    out += Item.PreferGrant(g.id, who)
+                }
+            }
+        }
+        if (ProviderWizard.followsSignIn(p.kind) && p.signIn != null) {
+            val text = if (p.ready) tr("Sign in again") else tr("Sign in with {with}", "with" to p.signIn)
+            out += Item.SignIn(text)
+        }
+        if (canEdit(viewer)) out += Item.Edit
+        if (p.key != null) out += Item.Key(replace = p.ready)
+        if (canEdit(viewer)) out += Item.Remove
+        return out
+    }
+
+    fun label(item: Item): String = when (item) {
+        Item.Sharing -> tr("Sharing")
+        is Item.MoveUp -> tr("Move up")
+        is Item.MoveDown -> tr("Move down")
+        is Item.Email -> if (!item.current.isNullOrEmpty()) tr("Account: {email}", "email" to item.current) else tr("Account email")
+        is Item.PreferGrant -> tr("Use {name} first", "name" to item.label)
+        is Item.SignIn -> item.label
+        Item.Edit -> tr("Edit")
+        is Item.Key -> if (item.replace) tr("Replace key") else tr("Enter key")
+        Item.Remove -> tr("Remove")
+    }
+
+    fun editBody(name: String, baseUrl: String, key: String, keyless: Boolean, models: String, provider: ProviderUsage): Map<String, Any?> {
+        val out = mutableMapOf<String, Any?>("models" to ProviderWizard.parseModels(models))
+        val trimmedName = name.trim()
+        if (trimmedName.isNotEmpty()) out["name"] = trimmedName
+        if (provider.editableUrl == true) out["baseUrl"] = baseUrl.trim()
+        if (provider.kind == "anthropic") {
+            out["keyless"] = keyless
+            val trimmedKey = key.trim()
+            if (!keyless && trimmedKey != (provider.key ?: "")) out["key"] = trimmedKey
+        }
+        return out
+    }
+}

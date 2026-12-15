@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // taskdesk merge-needs-green: a PreToolUse hook that stops a PR merge while its checks fail or still run.
 // Branch protection needs a paid GitHub plan for private repos; this guards every agent's merge for free.
-// Checked: `gh pr merge [<number|url|branch>] [-R owner/repo]` as a command, and the GitHub MCP tools
+// Checked: `gh pr merge [<number|url|branch>] [-R owner/repo]` as a command (also `gh pr -R owner/repo merge`, gh by a
+// full path or as `\gh`, and the REST call `gh api`/`curl` …/repos/<owner>/<repo>/pulls/<n>/merge), and the GitHub MCP tools
 // `mcp__github*__merge_pull_request` (owner, repo, pullNumber). It asks `gh pr checks --json name,bucket`, only the
 // required checks when the branch has any (`--required`; in taskdeskdev/taskdesk the CI core, while iOS, Android,
 // the design audit and the desktop builds run after the merge), else all of them:
@@ -27,8 +28,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const AT = String.raw`(?:^|[;&|(\n]|\b(?:then|do|else)\s)\s*(?:(?:sudo|command|exec|nohup|env|timeout\s+\S+|\w+=\S*)\s+)*`
-const MERGE = new RegExp(AT + String.raw`gh\s+pr\s+merge\b([^;&|\n]*)`)
+const AT = String.raw`(?:^|[;&|(\n]|\b(?:then|do|else|xargs(?:\s+-\S+)*)\s|\b(?:ba|z|da)?sh\s+-\w*c\s+['"])\s*(?:(?:sudo|command|exec|nohup|env|timeout\s+\S+|\w+=\S*)\s+)*`
+// gh also by a full path or with a leading backslash (`/usr/bin/gh`, `\\gh`), and with -R/--repo between pr and merge.
+const GH = String.raw`(?:\\|[^\s;&|()'"]*/)?gh`
+const MERGE = new RegExp(AT + GH + String.raw`\s+pr\s+((?:(?:-R|--repo)(?:\s+|=)\S+\s+)*)merge\b([^;&|\n]*)`)
+/** The REST merge call (`gh api …/pulls/<n>/merge`, `curl …/pulls/<n>/merge`): repos/<owner>/<repo>/pulls/<n>/merge. */
+const MERGE_API = new RegExp(AT + String.raw`(?:` + GH + String.raw`\s+api|(?:\\|[^\s;&|()'"]*/)?curl)\b[^;&|\n]*?repos/([^/\s'"]+/[^/\s'"]+)/pulls/(\d+)/merge\b`)
 
 /** The PR a tool call merges: { target, repo } (target '' = the current branch's PR), or null. */
 export function mergeTarget(call) {
@@ -39,15 +44,19 @@ export function mergeTarget(call) {
     return { target: String(input.pullNumber), repo: `${input.owner}/${input.repo}` }
   }
   if (name !== 'Bash') return null
-  const m = MERGE.exec(String(input.command ?? ''))
-  if (!m) return null
-  const words = (m[1].match(/"[^"]*"|'[^']*'|\S+/g) ?? [])
+  const cmd = String(input.command ?? '')
+  const api = MERGE_API.exec(cmd)
+  const m = MERGE.exec(cmd)
+  // The REST merge is a PUT; a GET on the same address only asks whether the PR is merged.
+  const put = api && /(?:-X|--method|--request)(?:\s+|=)?['"]?PUT\b/i.test(api[0] + cmd.slice(api.index + api[0].length).split(/[;&|\n]/)[0])
+  if (!m) return put ? { target: api[2], repo: api[1] } : null
+  const words = (`${m[1]} ${m[2]}`.match(/"[^"]*"|'[^']*'|\S+/g) ?? [])
   let target = ''
   let repo = null
   for (let i = 0; i < words.length; i++) {
     const w = words[i]
-    if (w === '-R' || w === '--repo') { repo = words[++i] ?? null; continue }
-    if (w.startsWith('--repo=')) { repo = w.slice(7); continue }
+    if (w === '-R' || w === '--repo') { repo = words[++i]?.replace(/^['"]|['"]$/g, '') ?? null; continue }
+    if (w.startsWith('--repo=')) { repo = w.slice(7).replace(/^['"]|['"]$/g, ''); continue }
     if (/^-(t|b|F|A|-subject|-body|-body-file|-author-email|-match-head-commit)$/.test(w)) { i++; continue }
     if (w.startsWith('-')) continue
     if (!target) target = w.replace(/^['"]|['"]$/g, '')

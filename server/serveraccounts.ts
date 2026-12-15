@@ -151,7 +151,7 @@ export function saveState(s: ServerState) {
 }
 
 /** A token was rejected by Claude: the text Claude Code shows for a bad or expired login. */
-export const AUTH_ERROR = /OAuth (token|session) (has )?expired|invalid (api key|bearer token|x-api-key|authentication)|authentication_error|\b401\b.*(unauthori[sz]ed|auth)|Please run \/login|^Not logged in\b/i;
+export const AUTH_ERROR = /OAuth (token|session) (has )?expired|OAuth token (has been )?revoked|\blogin reached its time limit|invalid (api key|bearer token|x-api-key|authentication)|authentication_error|\b401\b.*(unauthori[sz]ed|auth)|Please run \/login|^Not logged in\b/i;
 
 /** What Claude Code says, as its last words of a failed turn, when the account itself cannot be used. Each only counts
  * as the whole short message Claude Code ends with (see accountProblem), never as text inside the work. */

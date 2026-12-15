@@ -84,7 +84,7 @@ function helperCall(cmd: string, input: Record<string, unknown>): Promise<Record
       return resolve({ ok: false, error: 'The logins helper is missing (scripts/install.sh builds it).' });
     }
     let out = '';
-    p.stdout?.on('data', (d: Buffer) => (out += d.toString('utf8')));
+    p.stdout?.setEncoding('utf8').on('data', (d: string) => (out += d));
     p.on('error', () => resolve({ ok: false, error: 'The logins helper did not start.' }));
     p.on('close', () => {
       try {
@@ -556,10 +556,10 @@ export const _setConfirm = (fn: typeof confirm) => void (confirmer = fn);
 export function askText(a: AskShown): { title: string; info: string } {
   if (a.kind === 'change') return { title: 'Taskdesk: change your 1Password?', info: `${a.taskTitle}\n\n${(a.lines ?? []).join('\n')}\n\n${a.reason}\n\nThis Mac makes exactly this change; the agent never sees a password.` };
   const sites = [...new Set(a.items.flatMap((i) => i.hosts.map((h) => siteOf(h))))];
-  const items = a.items.map((i) => `• ${i.title}${i.last4 ? ` •••• ${i.last4}` : ''} (${i.vaultName})${i.hosts.length ? ` · ${i.hosts.join(', ')}` : ''}`).join('\n');
+  const items = a.items.map((i) => `• ${i.title}${i.last4 ? ` •••• ${i.last4}` : ''} · ${i.vaultName}${i.hosts.length ? ` · ${i.hosts.join(', ')}` : ''}`).join('\n');
   if (a.kind === 'card') return { title: 'Taskdesk: pay with a card?', info: `${a.taskTitle}\n\n${items}${a.amount ? `\nAmount (as the agent says): ${a.amount}` : ''}\n\n${a.reason}\n\nOne payment only; this card only.` };
   const hours = a.minutes % 60 === 0 ? `${a.minutes / 60} h` : `${a.minutes} min`;
-  return { title: `Taskdesk: login for ${sites.join(', ')}?`, info: `${a.taskTitle}\n\n${items}\n\n${a.reason}\n\nOnly ${a.items.length === 1 ? 'this login goes' : 'these logins go'} to the server, for this task and these sites for ${hours}. The agent never sees them.` };
+  return { title: `Taskdesk: login for ${sites.join(', ')}?`, info: `${a.taskTitle}\n\n${items}\n\n${a.reason}\n\nFor this task and ${sites.length === 1 ? 'this site' : 'these sites'}, ${hours}. The agent never sees ${a.items.length === 1 ? 'it' : 'them'}.` };
 }
 
 /** Changes approved here with Touch ID, by request id: run only when the server says this approval came first

@@ -5,7 +5,7 @@
 // and web/where.tsx (the desktop app's own page while it has no server) own the flow and the shell; this part draws
 // the server screens, does their desktop calls and handles their keys. Every desktop call is feature-detected.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Dialog, Select, Skeleton, Switch } from './ui.tsx';
+import { Button, Dialog, Select, Shimmer, Skeleton, Switch } from './ui.tsx';
 import { I } from './icons.tsx';
 import { Input } from './components/ui/input.tsx';
 import { Label } from './components/ui/label.tsx';
@@ -107,6 +107,16 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
   const [showLog, setShowLog] = useState(false);
   const [showText, setShowText] = useState(false);
   const [startErr, setStartErr] = useState('');
+  // Taskdesk Cloud, the hosted version: the desktop app offers it only on the edge channel (electron/cloudsignin.cjs).
+  const [cloudOn, setCloudOn] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void app?.cloudAvailable?.().then((on) => live && setCloudOn(!!on)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [app]);
+  const openCloud = useCallback(() => void app?.openCloud?.().catch(() => {}), [app]);
 
   const say = (t: string) => {
     setFlash(t);
@@ -340,6 +350,11 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
               ))}
             </div>
           </TourMore>
+          {cloudOn && (
+            <Button variant="ghost" size="sm" className="tw-local" onClick={openCloud} tip={tr('Taskdesk runs the server for you: sign in to Taskdesk Cloud (C)')}>
+              {tr('Taskdesk Cloud (hosted)')}
+            </Button>
+          )}
           {ctx.canLocal && (
             <Button variant="ghost" size="sm" className="tw-local" onClick={() => setWarn(true)} tip={tr('Agents run only while this computer is on (H)')}>
               {tr('Only on this computer (not recommended)')}
@@ -358,6 +373,11 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
         if (ownOpen && (e.key === '1' || e.key === '2')) {
           e.preventDefault();
           go({ where: own[Number(e.key) - 1].id });
+          return true;
+        }
+        if (cloudOn && k === 'c') {
+          e.preventDefault();
+          openCloud();
           return true;
         }
         if (ctx.canLocal && k === 'h') {
@@ -816,7 +836,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
             </div>
           )}
           {showLog && v && v.log.length > 0 && v.phase !== 'failed' && <pre className="ti-log">{v.log.join('\n')}</pre>}
-          {model?.joining && <p className="tour-note">{tr('Connecting… The desktop app asks once, then opens your server.')}</p>}
+          {model?.joining && <p className="tour-note"><Shimmer>{tr('Connecting… The desktop app asks once, then opens your server.')}</Shimmer></p>}
         </>
       ),
       keys: (e) => {
@@ -913,7 +933,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
             <li>{tr('Agents use this computer’s memory and battery.')}</li>
             <li>{tr('No team, and no scheduled Bots while it is off.')}</li>
           </ul>
-          <p className="dialog-lede">{tr('Your tasks are not lost when you move later: once you connect to a server they stay on this computer as private sessions (Window › Private Sessions).')}</p>
+          <p className="dialog-lede">{tr('Your tasks are not lost when you move later: once you connect to a server they stay on this computer as private chats (Window › Private Chats).')}</p>
           <div className="dialog-bar">
             <Button
               data-anyway="1"

@@ -53,9 +53,9 @@ object ChatMenu {
      *  busy=false; #1357). The iPhone's `t.busy || t.status == "working"`. */
     fun stops(t: TaskItem): Boolean = t.busy || t.status == "working"
 
-    /** "Compact session": a Claude session (Codex and Antigravity cannot), not incognito, while the agent is idle. */
+    /** "Compact session": every engine can (server/engines.ts), not incognito, while the agent is idle. */
     fun compacts(t: TaskItem): Boolean =
-        (t.provider == null || t.provider == "claude") && t.incognito != true && !t.busy && t.status != "working" && t.status != "archived"
+        t.incognito != true && !t.busy && t.status != "working" && t.status != "archived"
 
     /** "Runs on": the places but Auto, when there is a choice, never for an incognito task. */
     fun placesFor(t: TaskItem, places: List<Place>): List<Place> {

@@ -40,6 +40,8 @@ export type RunAsOpts = { cwd: string; env?: Record<string, string>; secrets?: R
 export type IncognitoEngine = 'claude' | 'agy' | 'codex' | `acp-${string}`;
 /** An account id the wrapper takes (`--account`). */
 export const ACCOUNT_ID = /^(?=.{1,40}$)[a-z0-9]+(-[a-z0-9]+)*$/;
+// A Codex history read can use the owner's existing shared home. Its name combines a user and an account id.
+const SHARED_CODEX_HOME = /^shared-td-[a-z][a-z0-9-]{0,30}(?:-codex-[0-9]{1,34})?$/;
 /** The sudo process; `unit` is the systemd unit the command runs in (generated when opts.unit was not given). */
 export type RunAsChild = ChildProcess & { unit: string };
 
@@ -56,7 +58,9 @@ const USER = /^td-[a-z0-9-]{1,30}$/;
 /** A task's /tmp key: the wrapper's valid_tmp. */
 const TMP_KEY = /^task-[a-z0-9-]{1,55}$/;
 /** Env keys the wrapper lets through (it sets HOME, USER, PATH, TMPDIR, LANG itself; TERM, COLUMNS, LINES for terminals). */
-export const ENV_KEY = /^(ANTHROPIC_MODEL|CLAUDE_CODE_[A-Z_]+|TASKDESK_[A-Z_]+|FORCE_COLOR|NO_COLOR|TERM|COLUMNS|LINES)$/;
+export const ENV_KEY = /^(ANTHROPIC_MODEL|CLAUDE_CODE_[A-Z_]+|TASKDESK_[A-Z_]+|FORCE_COLOR|NO_COLOR|TERM|COLUMNS|LINES|TZ|BASH_ENV)$/;
+/** A TZ value the wrapper takes (its valid_tz): a zone name, never a path (":/etc/…", "/…") or "..". */
+export const TZ_NAME = /^[A-Za-z0-9_+-]+(\/[A-Za-z0-9_+-]+)*$/;
 /** Keys that only travel as secrets on stdin. */
 export const SECRET_KEYS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'GH_TOKEN', 'CODEX_API_KEY', 'TASKDESK_MCP_TOKEN'] as const;
 const SECRET_KEY = new Set<string>(SECRET_KEYS);
@@ -86,17 +90,28 @@ export function tmpKeyOfUnit(unit: string): string | null {
   return m && TMP_KEY.test(m[1]) ? m[1] : null;
 }
 
-/** The wrapper on this server knows `--tmp` (an older one refuses it: then every unit keeps a fresh private /tmp). */
-let tmpProbe: { file: string; mtime: number; has: boolean } | null = null;
-export function wrapperHasTaskTmp(file = wrapperPath()): boolean {
+/** The wrapper's text, read again only when the file changes (a deploy): runAsCommand asks on every start. */
+let wrapperProbe: { file: string; mtime: number; text: string } | null = null;
+function wrapperKnows(file: string, mark: string): boolean {
   try {
     const mtime = fs.statSync(file).mtimeMs;
-    if (tmpProbe?.file !== file || tmpProbe.mtime !== mtime) tmpProbe = { file, mtime, has: fs.readFileSync(file, 'utf8').includes('--tmp)') };
-    return tmpProbe.has;
+    if (wrapperProbe?.file !== file || wrapperProbe.mtime !== mtime) wrapperProbe = { file, mtime, text: fs.readFileSync(file, 'utf8') };
+    return wrapperProbe.text.includes(mark);
   } catch {
     return false;
   }
 }
+
+/** The wrapper on this server knows `--tmp` (an older one refuses it: then every unit keeps a fresh private /tmp). */
+export const wrapperHasTaskTmp = (file = wrapperPath()) => wrapperKnows(file, '--tmp)');
+
+/** The wrapper on this server takes `--env TZ` (#2864; an older one refuses the key: then sessions keep its zone). */
+export const wrapperHasTz = (file = wrapperPath()) => wrapperKnows(file, 'valid_tz');
+
+/** The wrapper on this server takes `--env BASH_ENV` with the kit's heavy-env (an older one refuses the key). */
+export const wrapperHasHeavyEnv = (file = wrapperPath()) => wrapperKnows(file, 'kit/bin/heavy-env');
+/** The one BASH_ENV the wrapper passes (same path as heavy.ts HEAVY_ENV; the wrapper checks it too). */
+const HEAVY_ENV = '/opt/taskdesk/kit/bin/heavy-env';
 
 /** The sudo command line and the stdin prefix for runAs (also for callers that spawn through node-pty). */
 export function runAsCommand(person: RunAsPerson, mode: RunAsMode, argv: string[], opts: RunAsOpts) {
@@ -115,11 +130,17 @@ export function runAsCommand(person: RunAsPerson, mode: RunAsMode, argv: string[
   const engine = opts.engine ?? 'claude';
   if (opts.engine !== undefined && (mode !== 'incognito' || !(['claude', 'agy', 'codex'].includes(engine) || (WRAPPER_MODES as string[]).includes(engine)))) throw new Error(`runAs: bad engine ${opts.engine} for mode ${mode}`);
   const accountOk = ['codex', 'agy', 'pty'].includes(mode) || (mode === 'incognito' && engine === 'agy');
-  if (opts.account !== undefined && (!accountOk || !ACCOUNT_ID.test(opts.account))) throw new Error(`runAs: bad account ${opts.account} for mode ${mode}`);
+  if (opts.account !== undefined && (!accountOk || !(ACCOUNT_ID.test(opts.account) || (mode === 'codex' && SHARED_CODEX_HOME.test(opts.account))))) throw new Error(`runAs: bad account ${opts.account} for mode ${mode}`);
   if (opts.sharedFrom !== undefined && (!['codex', 'agy'].includes(mode) || !USER.test(opts.sharedFrom))) throw new Error(`runAs: bad sharedFrom ${opts.sharedFrom} for mode ${mode}`);
   const envArgs: string[] = [];
   for (const [k, v] of Object.entries(opts.env ?? {})) {
     if (SECRET_KEY.has(k) || SECRET_LIKE.test(k)) throw new Error(`runAs: ${k} is a secret: pass it in opts.secrets`);
+    // The person's zone (#2864): dropped, never an error, when it is no zone name, in a box (it knows nothing of the
+    // person) or with an older wrapper that refuses the key (the session then keeps the server's zone).
+    if (k === 'TZ' && (boxed || !TZ_NAME.test(v) || v.length > 64 || !wrapperHasTz())) continue;
+    // The heavy-job slots' shell file (heavy.ts heavyEngineEnv): only the kit's fixed root-owned copy, never in a box
+    // (no /opt there), and dropped for an older wrapper that refuses the key (the turn then runs without slots).
+    if (k === 'BASH_ENV' && (boxed || v !== HEAVY_ENV || !wrapperHasHeavyEnv())) continue;
     if (!ENV_KEY.test(k)) throw new Error(`runAs: env key not allowed: ${k}`);
     if (/[\0\n]/.test(v)) throw new Error(`runAs: env value of ${k} has a newline`);
     envArgs.push('--env', `${k}=${v}`);
@@ -324,7 +345,7 @@ export function attachCommand(unit: string, offset: number) {
 export type RelayStart = { attach: boolean; from: number; replay?: string[]; initResponse?: unknown; onChild?: (c: RelayChild) => void };
 
 /** Env of a Claude Code session that may go along as plain env; everything else of the SDK's env stays here. */
-const CLAUDE_ENV = /^(ANTHROPIC_MODEL|CLAUDE_CODE_[A-Z_]+|TASKDESK_SESSION|TASKDESK_TASK|TASKDESK_TASK_KEY|TASKDESK_BOT_LEVEL|FORCE_COLOR|NO_COLOR)$/;
+const CLAUDE_ENV = /^(ANTHROPIC_MODEL|CLAUDE_CODE_[A-Z_]+|TASKDESK_SESSION|TASKDESK_TASK|TASKDESK_BOT_LEVEL|FORCE_COLOR|NO_COLOR|TZ)$/;
 
 type SdkSpawnOptions = { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined>; signal: AbortSignal };
 
@@ -343,6 +364,7 @@ export function claudeSpawnerFor(
     // An incognito box gets nothing of the service's env but the Claude Code switches, and no GitHub token.
     if (opts.box) {
       delete secrets.GH_TOKEN;
+      delete secrets.TASKDESK_MCP_TOKEN;
       delete env.TASKDESK_SESSION;
     }
     const child = runAs(person, opts.box ? 'incognito' : 'claude', o.args, { cwd: opts.cwd, env, secrets, unit: opts.unit, box: opts.box });
@@ -367,6 +389,10 @@ function splitEnv(o: SdkSpawnOptions, extra: Record<string, string>) {
   for (const [k, v] of Object.entries(o.env)) {
     if (v == null) continue;
     if (SECRET_KEY.has(k)) secrets[k] = v;
+    // The task's own key (runner.ts; an "Asks you" secret needs it, secrets.ts) is a secret, so never argv. It is the
+    // value of TASKDESK_MCP_TOKEN (authz.ts mcpTokenFor) and goes under that name, which every wrapper lets through;
+    // the kit reads either name (kit/lib/secrets.mjs).
+    else if (k === 'TASKDESK_TASK_KEY') secrets.TASKDESK_MCP_TOKEN = v;
     else if (CLAUDE_ENV.test(k) && !SECRET_LIKE.test(k) && !/[\0\n]/.test(v)) env[k] = v;
   }
   Object.assign(secrets, extra);
@@ -413,14 +439,14 @@ export function engineRelay(
   person: RunAsPerson,
   mode: 'codex' | 'agy' | `acp-${string}`,
   argv: string[],
-  opts: { cwd: string; unit: string; secrets?: Record<string, string>; account?: string; sharedFrom?: string; onStderr?: (d: string) => void; attach?: { from: number; replay?: string[] } },
+  opts: { cwd: string; unit: string; env?: Record<string, string>; secrets?: Record<string, string>; account?: string; sharedFrom?: string; onStderr?: (d: string) => void; attach?: { from: number; replay?: string[] } },
 ): RelayChild {
   let proc: ChildProcess;
   if (opts.attach) {
     const cmd = attachCommand(opts.unit, opts.attach.from);
     proc = spawn(cmd.file, cmd.args, { stdio: ['pipe', 'pipe', 'pipe'], env: sudoEnv() });
   } else {
-    const cmd = runAsCommand(person, mode, argv, { cwd: opts.cwd, secrets: opts.secrets, unit: opts.unit, relay: true, ...(opts.account ? { account: opts.account } : {}), ...(opts.sharedFrom ? { sharedFrom: opts.sharedFrom } : {}) });
+    const cmd = runAsCommand(person, mode, argv, { cwd: opts.cwd, env: opts.env, secrets: opts.secrets, unit: opts.unit, relay: true, ...(opts.account ? { account: opts.account } : {}), ...(opts.sharedFrom ? { sharedFrom: opts.sharedFrom } : {}) });
     proc = spawn(cmd.file, cmd.args, { stdio: ['pipe', 'pipe', 'pipe'], env: sudoEnv() });
     if (cmd.stdinPrefix) proc.stdin!.write(cmd.stdinPrefix);
   }

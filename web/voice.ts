@@ -65,6 +65,7 @@ export class Recorder {
   private ctx: AudioContext | null = null;
   private stream: MediaStream | null = null;
   private node: ScriptProcessorNode | null = null;
+  private closed = false;
   private chunks: Float32Array[] = [];
   private pcmPending: Float32Array[] = [];
   private pcmSamples = 0;
@@ -79,17 +80,24 @@ export class Recorder {
     this.onPcm = onPcm;
   }
 
+  /** The microphone's track while recording (live text listens to the same microphone, web/livetext.ts). */
+  get track(): MediaStreamTrack | undefined {
+    return this.stream?.getAudioTracks()[0];
+  }
+
   static supported(): boolean {
     return typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof AudioContext !== 'undefined';
   }
 
   async start(): Promise<void> {
-    // Settings › Dictation › Microphone: the first connected microphone of this device's order (web/mics.ts).
+    // Settings › Voice › Microphone: the first connected microphone of this device's order (web/mics.ts).
     const order = loadOrder();
     this.stream = await openMicStream(async () => {
       const chosen = order.length ? firstMic(order, await navigator.mediaDevices.enumerateDevices().catch(() => [])).deviceId : null;
       return navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(chosen ? { deviceId: { ideal: chosen } } : {}) } });
     });
+    // Cancelled or stopped while it opened (a headset takes a second, the browser may still ask): it must not stay on.
+    if (this.closed) return this.close();
     this.ctx = new AudioContext();
     const src = this.ctx.createMediaStreamSource(this.stream);
     // ScriptProcessor: deprecated but everywhere, and no worklet file to serve.
@@ -151,6 +159,7 @@ export class Recorder {
   }
 
   private close() {
+    this.closed = true;
     this.node?.disconnect();
     if (this.node) this.node.onaudioprocess = null;
     this.stream?.getTracks().forEach((t) => t.stop());

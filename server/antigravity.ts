@@ -81,7 +81,7 @@ export const NOT_SIGNED_IN = /sign in|authentication required|not (logged|signed
 export const BRIDGE = `const http=require('node:http');const u=new URL(process.argv[1]);const t=process.env.TASKDESK_MCP_TOKEN||'';const k=process.env.TASKDESK_MCP_SOCKET;let b='',n=0,end=false;
 const out=(o)=>process.stdout.write((typeof o==='string'?o:JSON.stringify(o)).replace(/\\n/g,' ')+'\\n');
 const done=()=>{if(end&&!n)process.exit(0)};
-function post(s){n++;const t0=Date.now();const again=(f)=>{if(Date.now()-t0>=60000)return false;setTimeout(f,1000);return true};const go=()=>{const r=http.request(u,{method:'POST',...(k?{socketPath:k}:{}),headers:{'content-type':'application/json',accept:'application/json','x-taskdesk':'1',...(t?{'x-taskdesk-token':t}:{})}},(res)=>{let d='';res.setEncoding('utf8');res.on('data',(c)=>{d+=c});res.on('end',()=>{const x=d.trim();if([404,502,503].includes(res.statusCode)&&again(go))return;n--;if(x&&res.statusCode===200)out(x);else if(res.statusCode!==202)fail(s,'HTTP '+res.statusCode+' '+x.slice(0,200));done()})});r.on('error',(e)=>{if(e.code==='ECONNREFUSED'&&again(go))return;n--;fail(s,e.message);done()});r.end(s)};go()}
+function post(s){n++;const t0=Date.now();const again=(f)=>{if(Date.now()-t0>=60000)return false;setTimeout(f,1000);return true};const go=()=>{let finished=false;const finish=(e)=>{if(finished)return;finished=true;n--;if(e)fail(s,e.message);done()};const r=http.request(u,{method:'POST',...(k?{socketPath:k}:{}),headers:{'content-type':'application/json',accept:'application/json','x-taskdesk':'1',...(t?{'x-taskdesk-token':t}:{})}},(res)=>{let d='';res.setEncoding('utf8');res.on('data',(c)=>{d+=c});res.on('error',finish);res.on('end',()=>{if(finished)return;const x=d.trim();if([404,502,503].includes(res.statusCode)&&again(go)){finished=true;return}if(x&&res.statusCode===200)out(x);else if(res.statusCode!==202)fail(s,'HTTP '+res.statusCode+' '+x.slice(0,200));finish()})});r.on('error',(e)=>{if(finished)return;if(e.code==='ECONNREFUSED'&&again(go)){finished=true;return}finish(e)});r.end(s)};go()}
 function fail(s,m){try{const j=JSON.parse(s);if(j.id!==undefined&&j.id!==null)out({jsonrpc:'2.0',id:j.id,error:{code:-32000,message:'Taskdesk: '+m}})}catch{}}
 process.stdin.setEncoding('utf8');process.stdin.on('data',(c)=>{b+=c;let i;while((i=b.indexOf('\\n'))>=0){const l=b.slice(0,i).trim();b=b.slice(i+1);if(l)post(l)}});process.stdin.on('end',()=>{end=true;done()});`;
 
@@ -92,7 +92,9 @@ export function bridgeServer(node: string, url: string, token: string | null, na
   return { name, command: node, args: ['-e', BRIDGE, url], env };
 }
 
+import { lineCount } from './agentloop.ts';
 import { splitMcpTool } from './enginemcp.ts';
+import { toolItem } from '../web/toolitem.ts';
 
 // ---- ACP client ----
 
@@ -222,6 +224,42 @@ export function allowPermission(params: Record<string, unknown>) {
   return pick?.optionId ? { outcome: { outcome: 'selected', optionId: pick.optionId } } : { outcome: { outcome: 'cancelled' } };
 }
 
+/** The call an ACP permission request asks for, as Claude Code would name it (Bash with its command, Edit/Write with
+ *  the file, mcp__server__tool with its arguments), for the guard (loophooks.ts); null for the taskdesk tools (pure). */
+export function permissionCall(params: Record<string, unknown>, servers: string[] = []): { tool: string; input: Record<string, unknown> } | null {
+  const tc = (params.toolCall ?? {}) as Record<string, unknown>;
+  const ev = toolEvent(tc, servers);
+  if (!ev) return null;
+  const raw = ((tc.rawInput ?? tc.args ?? {}) as Record<string, unknown>) || {};
+  if (ev.name === 'Bash') return { tool: 'Bash', input: { command: str(raw.CommandLine) || str(raw.command) || str(tc.title) } };
+  if (ev.name === 'Edit' || ev.name === 'Write') return { tool: ev.name, input: { ...raw, file_path: ev.file ?? '' } };
+  return { tool: ev.name, input: raw };
+}
+
+/** A turn's answer to a permission request with Taskdesk's checks (the Bot's level, the PreToolUse hooks): reject with
+ *  the reason (`onBlock` tells the chat; ACP's answer carries no text) when the guard refuses, else allow. */
+export async function guardedPermission(params: Record<string, unknown>, guard: (tool: string, input: Record<string, unknown>) => Promise<{ block?: string } | null>, servers: string[] = [], onBlock: (tool: string, why: string) => void = () => {}) {
+  const call = permissionCall(params, servers);
+  if (call) {
+    const answer = await guard(call.tool, call.input).catch(() => null);
+    if (answer?.block) {
+      onBlock(call.tool, answer.block);
+      return rejectPermission(params);
+    }
+    // Allow this call only: an "allow always" would stop the agent from asking again for calls of the same kind, and
+    // the next one (a merge after a harmless gh call) would then skip the guard.
+    return allowOncePermission(params);
+  }
+  return allowPermission(params);
+}
+
+/** Allow one call: allow_once, else allow_always when the agent offers nothing else (pure). */
+export function allowOncePermission(params: Record<string, unknown>) {
+  const options = (Array.isArray(params.options) ? params.options : []) as { optionId?: string; kind?: string }[];
+  const pick = options.find((o) => o.kind === 'allow_once') ?? options.find((o) => o.kind === 'allow_always');
+  return pick?.optionId ? { outcome: { outcome: 'selected', optionId: pick.optionId } } : allowPermission(params);
+}
+
 /** A read-only session's answer to a permission request (the orchestrator, summaries, the status probe): reject once,
  *  else reject always, else cancelled; never an allow option (pure, tested). */
 export function rejectPermission(params: Record<string, unknown>) {
@@ -245,7 +283,6 @@ export type Sink = {
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const oneLine = (s: string) => s.split('\n')[0].slice(0, 160);
-const lines = (t?: string) => (t ? t.replace(/\n$/, '').split('\n').length : 0);
 
 /** The steps of agy's update_steps tool as Taskdesk's TodoWrite (the plan checklist). */
 function todos(input: Record<string, unknown>) {
@@ -260,7 +297,7 @@ function resultText(u: Record<string, unknown>): string {
   if (raw && typeof raw.output === 'string') return raw.output;
   const content = (Array.isArray(u.content) ? u.content : []) as { type?: string; content?: { text?: string }; path?: string; newText?: string; oldText?: string }[];
   return content
-    .map((c) => (c.type === 'content' ? str(c.content?.text) : c.type === 'diff' ? `${c.path ?? ''}: ${lines(c.oldText)} → ${lines(c.newText)} lines` : ''))
+    .map((c) => (c.type === 'content' ? str(c.content?.text) : c.type === 'diff' ? `${c.path ?? ''}: ${lineCount(c.oldText)} → ${lineCount(c.newText)} lines` : ''))
     .filter(Boolean)
     .join('\n');
 }
@@ -298,7 +335,7 @@ export function toolEvent(u: Record<string, unknown>, servers: string[] = []): T
     const args = (input.tool_input ?? {}) as Record<string, unknown>;
     const cut = tool.indexOf('__');
     const full = cut > 0 ? `mcp__${tool.slice(0, cut)}__${tool.slice(cut + 2)}` : tool;
-    return finish({ kind: 'tool', name: full, summary: oneLine(JSON.stringify(args).slice(0, 160)), input: json(args) });
+    return finish({ kind: 'tool', name: full, summary: toolItem({ name: full, input: args }).label, input: json(args) });
   }
   if (name === 'update_steps') return { kind: 'tool', name: 'TodoWrite', summary: `${todos(input).filter((t) => t.status === 'completed').length}/${todos(input).length} done`, input: json({ todos: todos(input) }, 20000) };
   if (kind === 'execute' || name === 'run_command') {
@@ -311,7 +348,7 @@ export function toolEvent(u: Record<string, unknown>, servers: string[] = []): T
     return finish({ kind: 'tool', name: name === 'write_file' ? 'Write' : 'Edit', summary: file, input: json(input), ...(file ? { file } : {}) });
   }
   const mcp = splitMcpTool(name, servers);
-  if (mcp) return finish({ kind: 'tool', name: `mcp__${mcp.server}__${mcp.tool}`, summary: oneLine(str(input.toolSummary) || JSON.stringify(input).slice(0, 160)), input: json(input) });
+  if (mcp) return finish({ kind: 'tool', name: `mcp__${mcp.server}__${mcp.tool}`, summary: oneLine(str(input.toolSummary)) || toolItem({ name: `mcp__${mcp.server}__${mcp.tool}`, input }).label, input: json(input) });
   const label = name || str(u.title) || 'tool';
   return finish({ kind: 'tool', name: label, summary: oneLine(str(input.toolSummary) || str(u.title) || ''), input: json(input) });
 }
@@ -354,6 +391,9 @@ export class Updates {
   on(u: Record<string, unknown>) {
     switch (u.sessionUpdate) {
       case 'agent_message_chunk': {
+        // pi-acp tags extension notifications (`ctx.ui.notify`, extension errors) with `_meta.piAcp.notify`
+        // so ACP clients do not concatenate them into the assistant's reply text.
+        if ((u._meta as { piAcp?: { notify?: unknown } } | undefined)?.piAcp?.notify) return;
         const c = u.content as { type?: string; text?: string } | undefined;
         if (c?.type === 'text' && c.text) this.text += c.text;
         return;

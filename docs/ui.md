@@ -17,8 +17,15 @@ Android (`android/…/Theme.kt`) apps use the same tokens and button kinds. Wher
    them the keys (arrows, typeahead, Enter, Esc), focus handling and ARIA. Only file pickers, sliders and colour wells
    stay native. A label names its control with `htmlFor`; never put a `Select` or a button inside a `<label>` (a
    click anywhere on its row would open it).
+   No Radix part is modal for the browser: a modal one puts `pointer-events: none`, a scroll lock (an inherited CSS
+   variable on `<body>`) and `aria-hidden` on the app, and the browser restyles every node of the page on open and on
+   close (~250 ms each with a long chat). Dialogs (`web/surface.tsx`, `components/ui/dialog.tsx`, the confirm dialog)
+   pass `modal={false}`, draw their own scrim, keep Tab inside (`web/focustrap.ts`) and say `aria-modal`; `Select` is
+   built on the menu's radio items, since Radix's Select is always modal; menus pass `modal={false}`.
 2a. **Keys.** An open Radix overlay (dropdown, menu, popover) owns its keys: window key handlers return early on
    `inOverlay(e)` (web/typing.ts). A dialog keeps the app's Esc order (App.tsx): Radix does not close it by itself.
+   A key the input method is composing with never reaches a handler (`guardComposing`, web/typing.ts): a new
+   handler needs no `isComposing` check of its own.
 3. **Short text.** A group shows its title and at most one short line. Longer help goes behind an ⓘ (`InfoTip` in
    `web/ui.tsx`); `SetGroup`'s `note` does this by itself when the note is longer than one line.
    The iPhone app does not use an ⓘ: its settings keep the full footer text (iOS convention).
@@ -30,13 +37,16 @@ Android (`android/…/Theme.kt`) apps use the same tokens and button kinds. Wher
    `--fs-md`, meta `--fs-sm`.
 
 7. **Loading and motion.** One system (`web/css/motion.css`, tokens `--dur-fast`, `--dur`, `--dur-slow`, `--ease`):
-   - Waiting is a shimmer, never a spinner or bouncing dots: `Skeleton` / `SkeletonRows` while content loads (the
-     shape of what comes), `Shimmer` for a line that waits ("Checking the code…"), `<Button busy>` while a click is
+   - **Every loading state must be animated with a shimmer** — never a blank area, an empty `Suspense` fallback
+     (`fallback={null}` or an empty `<div />`), plain static "Loading…" / "Checking…" / "Connecting…" / "Searching…" /
+     "Starting…" text, a spinner, or bouncing dots.
+   - Use `Skeleton` / `SkeletonRows` / `PageSkeleton` while content or a lazy-loaded page loads (the shape of what
+     comes), `Shimmer` for a line or badge that waits ("Checking the code…"), and `<Button busy>` while a click is
      answered (its label shimmers, its size stays). A running step's label shimmers (tool rows, the working line).
    - Coming in: `td-enter` (fade and a 4 px rise) for what appears (toasts, banners, cards, new rows); `td-pop` (fade
      and scale from 95 %) for what opens over the page, the same as the shadcn overlays. Going: a short fade.
    - Hover and press change colour only. `prefers-reduced-motion` stops all of it. Determinate progress stays a
-     `Progress` bar. Lint: `spinner`.
+     `Progress` bar. Lint: `spinner`, `loading-static`.
 8. **Keycaps.** `<Kbd>`: on the Mac the modifiers are drawn glyphs (⇧ ⌘ ⌥ ⌃ ↵ ⌫ ⇥ and the arrows,
    `web/ui/keycap.ts`), elsewhere the words ("Ctrl+Shift+K"). Never a raw `<kbd>`.
    Use `<Button kbd="E">` to keep the shortcut out of the accessible name. For other controls, use `<Kbd hint>`

@@ -12,7 +12,7 @@ fs.mkdirSync(process.env.TASKDESK_DATA, { recursive: true });
 
 const { addJob, checkCron, isOneDateCron } = await import('./addjob.ts');
 const store = await import('./store.ts');
-const { callApi } = await import('./tools.ts');
+const { callApi, taskdeskTools } = await import('./tools.ts');
 const { LOCAL_CTX } = await import('./ctx.ts');
 
 test('a cron is valid, recurring and at most once an hour without a gate', () => {
@@ -80,6 +80,17 @@ test('a person’s job: fresh runs with every connector; the same cron again rep
   assert.equal(again[0].id, j[0].id);
   assert.deepEqual(again[0].connectors, []);
   assert.ok(store.getEvents(t.id).some((e) => e.kind === 'activity' && e.text.startsWith('Scheduled 0 9 * * 1-5')));
+});
+
+test('schedule tool: the same cron adds a connector to a frequent gated job and keeps its gate', async () => {
+  const f = store.createTask({ prompt: 'p', cwd: dir, model: 'sonnet' });
+  addJob(f.id, { cron: '*/15 * * * *', prompt: 'Watch', gate: 'echo TASKDESK_SKIP', fresh: true, connectors: ['slack'], title: 'Watch' });
+  const schedule = taskdeskTools(f.id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'schedule')!;
+  const added = await schedule.handler({ cron: '*/15 * * * *', prompt: 'Watch', connectors: ['slack', 'github'] });
+  assert.notEqual((added as { isError?: boolean }).isError, true, JSON.stringify(added));
+  const job = store.getTask(f.id)!.workflow!.jobs[0];
+  assert.equal(job.gate, 'echo TASKDESK_SKIP');
+  assert.deepEqual(job.connectors, ['slack', 'github']);
 });
 
 // Day of week in a cron: 0 and 7 are both Sunday (crontab(5)). From Monday 7 Dec 2026, 10:00 local time.

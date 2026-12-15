@@ -333,3 +333,18 @@ test('the app\'s own starting service is looked at every second, a server never 
   assert.equal(c.watchesStart({ kind: 'error', status: 502 }), false);
   assert.equal(c.watchesStart(null), false);
 });
+
+test('start page actions: setting, changing the server and the local window only from the app’s own page', () => {
+  const set = `${c.SERVER_URL}?url=${encodeURIComponent('https://other.example')}`;
+  const join = `${c.SERVER_URL}?url=${encodeURIComponent('taskdesk://join?c=x')}`;
+  assert.equal(c.pageAction(set, true), 'server');
+  assert.equal(c.pageAction(c.CHANGE_URL, true), 'change');
+  assert.equal(c.pageAction(c.LOCAL_URL, true), 'local');
+  assert.equal(c.pageAction(c.SETUP_URL, true), 'setup');
+  // A server's page (or a script on it) navigating the main window there does nothing.
+  for (const url of [set, join, c.CHANGE_URL, c.LOCAL_URL, c.SETUP_URL, 'taskdesk-setup://other']) assert.equal(c.pageAction(url, false), 'ignore', url);
+  // Retry is harmless from any page; other links are not these actions.
+  assert.equal(c.pageAction(c.RETRY_URL, false), 'retry');
+  assert.equal(c.pageAction('https://example.com/', false), null);
+  assert.equal(c.pageAction('https://example.com/', true), null);
+});

@@ -14,6 +14,8 @@
 //   GET /oauth/google/<connector>?t=<ticket>[ /status]     a Google account's sign-in again (the ticket is the proof)
 //   GET /oauth/cb/openrouter?state&code                    OpenRouter (its flow found by its state, single use)
 //   GET /oauth/start/<nonce>                               the start of each of them (below)
+//   GET /pair/<code>                                       a phone code typed by hand (paircodes.ts): the invite
+//                                                          link behind it as JSON, once; wrong tries are limited
 // Everything else is 404: no web UI, no API, and no identity header counts (Tailscale-* headers are dropped).
 // Bound to the browser that started it: Taskdesk hands out https://<name>:<port>/oauth/start/<nonce> instead of the
 // provider's address. That link (single use, 15 min) sets an HttpOnly, Secure, SameSite=Lax cookie for /oauth/ with a
@@ -35,6 +37,7 @@ import tls from 'node:tls';
 import { splitPem } from './pagesd.ts';
 import { gatewayCallback, takeSignin } from './oauthcallback.ts';
 import { takeOpenRouterByState } from './openrouterlogin.ts';
+import { takePairCode } from './paircodes.ts';
 
 export const DEFAULT_SIGNIN_PORT = 8444;
 export const DEFAULT_SIGNIN_CERT = '/var/lib/taskdesk-signin/cert.pem';
@@ -207,6 +210,8 @@ type Io = {
   googleRoute: (p: Person, res: http.ServerResponse, url: URL, own: { nonce: string; head: Record<string, string> }) => Promise<void>;
   openRouterFinish: (person: string | null, flow: { provider: string; verifier: string }, code: string) => Promise<[number, string]>;
   resultPage: (connector: string, ok: boolean, error?: string) => Promise<string>;
+  /** A typed phone code's network key was used already (mesh.ts). */
+  keyUsed: (keyId: string) => Promise<boolean>;
 };
 const defaultIo: Io = {
   getPerson: async (id) => (await import('./people.ts')).getPerson(id) ?? null,
@@ -223,6 +228,7 @@ const defaultIo: Io = {
   googleRoute: async (p, res, url, own) => (await import('./googlesignin.ts')).googleRoute(p as never, res, url, own),
   openRouterFinish: async (person, flow, code) => (await import('./routes/accounts.ts')).finishOpenRouter(person, flow, code),
   resultPage: async (c, ok, e) => (await import('./routes/connectors.ts')).signinResultPage(c, ok, e),
+  keyUsed: async (k) => (await import('./mesh.ts')).keyUsed(k),
 };
 let io: Io = defaultIo;
 /** For tests. */
@@ -274,6 +280,12 @@ export function signinHandler(cfg: { host: string; port: number }, limit = new R
 
 async function route(cfg: { host: string; port: number }, ownHost: string, url: URL, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const p = url.pathname;
+  const pair = /^\/pair\/([A-Za-z0-9-]{12,20})$/.exec(p);
+  if (pair) {
+    const r = await takePairCode(pair[1], req.socket.remoteAddress ?? '', io.keyUsed);
+    const body = JSON.stringify(r.ok ? { link: r.link } : { error: r.error });
+    return send(res, r.ok ? 200 : r.status, body, 'application/json; charset=utf-8', !r.ok && r.retryAfter ? { 'retry-after': String(r.retryAfter) } : {});
+  }
   const start = /^\/oauth\/start\/([A-Za-z0-9_-]{32})$/.exec(p);
   if (start) {
     const s = starts.get(start[1]);
@@ -516,8 +528,9 @@ export function signinReturnStatus(): { url: string | null; reachedAt: number | 
   return { url, reachedAt: url ? reachedAt : null, problem: signinReturnProblem() };
 }
 
-/** For tests: as if started with this listener (or none). */
-export function setSigninReturn(next: { cfg: SigninConfig; l: SigninListener } | null, problem: string | null = null): void {
+/** For tests: as if started with this listener (or none), reached from outside at `reached`. */
+export function setSigninReturn(next: { cfg: SigninConfig; l: SigninListener } | null, problem: string | null = null, reached: number | null = null): void {
   active = next;
   configProblem = problem;
+  reachedAt = reached;
 }

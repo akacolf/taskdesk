@@ -54,12 +54,12 @@ function runKit(person: KitPerson, args: string[], opts: RunOpts = {}): Promise<
       clearTimeout(timer);
       opts.signal?.removeEventListener('abort', stop);
     };
-    child.stdout!.on('data', (d: Buffer) => {
-      if (stdout.length < MAX_OUT) stdout += d.toString();
-      opts.onStdout?.(d.toString());
+    child.stdout!.setEncoding('utf8').on('data', (d: string) => {
+      if (stdout.length < MAX_OUT) stdout += d;
+      opts.onStdout?.(d);
     });
-    child.stderr!.on('data', (d: Buffer) => {
-      if (stderr.length < 64 * 1024) stderr += d.toString();
+    child.stderr!.setEncoding('utf8').on('data', (d: string) => {
+      if (stderr.length < 64 * 1024) stderr += d;
     });
     child.on('error', (e) => {
       cleanup();
@@ -161,6 +161,8 @@ export type GatewayStatus = {
     sealed?: boolean;
     /** A sign-in in the clear at "Asks you": Taskdesk seals it next (connseal.ts sealWaiting). */
     clear?: boolean;
+    /** Its names before a rename while sealed, newest last: Taskdesk moves the seal to this name (connseal.ts). */
+    was?: string[];
     /** Set by Taskdesk (logins.ts withSeal): sealed to devices of which none is linked now. */
     locked?: boolean;
     /** Set by Taskdesk (logins.ts withSeal): its unseal to "Fills at once" waits for an approval on a device. */
@@ -171,8 +173,11 @@ export type GatewayStatus = {
 export type SecretItem = { service: string; name: string; level?: 'free' | 'approval' | 'never'; updatedAt?: string; checkable?: boolean; check?: { ok: boolean | null; at: string; detail?: string } };
 export type SearchHit = { id: string; trust: string; how: string; title: string; description: string };
 
-/** A connector name as the kit makes them (slugs, `notion-work`). */
+/** A connector name as the kit makes them (slugs, `notion-work`). Kept loose for connectors named before
+ *  NEW_CONNECTOR_NAME; a new one is held to that. */
 export const CONNECTOR_NAME = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
+/** The name of a new connector: what the kit takes (kit/lib/connectors.mjs NAME_RULE) and the gateway's path serves. */
+export const NEW_CONNECTOR_NAME = /^[a-z0-9][a-z0-9-]{0,79}$/;
 /** A key name: upper case, digits, underscore. */
 export const KEY_NAME = /^[A-Z][A-Z0-9_]{0,99}$/;
 /** The person's gateway key: their Mac and their agents use it; Taskdesk never changes or deletes it. */
@@ -207,6 +212,9 @@ export async function gatewayStatus(person: KitPerson): Promise<GatewayStatus> {
       ...(c.loginable === true ? { loginable: true } : {}),
       ...(str(c.signedInAt) ? { signedInAt: str(c.signedInAt) } : {}),
       ...(typeof c.maxAgeDays === 'number' && c.maxAgeDays > 0 ? { maxAgeDays: c.maxAgeDays } : {}),
+      ...(c.sealed === true ? { sealed: true } : {}),
+      ...(c.clear === true ? { clear: true } : {}),
+      ...(Array.isArray(c.was) ? { was: c.was.filter((n): n is string => typeof n === 'string' && CONNECTOR_NAME.test(n)).slice(-5) } : {}),
     })),
   };
 }
@@ -299,7 +307,7 @@ export function addInput(input: string): string | null {
 export async function addConnector(person: KitPerson, input: string, opts: { name?: string } = {}): Promise<string> {
   const what = addInput(input);
   if (!what) throw new KitError('Pick a connector from the search, or give an https address of an MCP server.', null);
-  if (opts.name !== undefined && !CONNECTOR_NAME.test(opts.name)) throw new KitError('A name has letters, digits, dots, dashes and underscores only.', null);
+  if (opts.name !== undefined && !NEW_CONNECTOR_NAME.test(opts.name)) throw new KitError('A name has lower-case letters, digits and dashes only.', null);
   // No terminal: the kit does not ask for keys; the connector waits for them (set them in Keys, it is applied then).
   return kitText(person, ['add', what, ...(opts.name ? ['--name', opts.name] : [])], { timeoutMs: SLOW_TIMEOUT });
 }

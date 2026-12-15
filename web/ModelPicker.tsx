@@ -11,7 +11,7 @@ import { I } from './icons.tsx';
 import { useT } from './i18n.ts';
 import { Logo } from './Logo.tsx';
 import { barOptions, claudeOptions, columnOptions, currentValue, nextTraits, reasoningOf, triggerDetail, validTraits, type OptionDescriptor, type Traits } from './modeloptions.ts';
-import { FAV, favKey, foldAccounts, foldPicks, initialTab, kindTags, readRecents, rowsFor, saveRecent, stickyTraits, saveSticky, type Fav, type PickRow } from './modelpicker.ts';
+import { FAV, favKey, foldAccounts, foldPicks, forPlace, initialTab, kindTags, readRecents, rowsFor, saveRecent, stickyTraits, saveSticky, type Fav, type PickRow } from './modelpicker.ts';
 import { AUTO_PICK, isAutoPick, useModels, type Pick } from './Models.tsx';
 import { Badge, Chip, Segmented, Kbd } from './ui.tsx';
 import { Button as UiButton } from './components/ui/button.tsx';
@@ -83,12 +83,13 @@ const OPEN_KEY = isMac ? OPEN_KEY_MAC : 'Ctrl+Shift+M'; // i18n-ignore: key name
 
 export function ModelPicker({
   models,
-  providers,
+  providers: allProviders,
   current,
   onPick,
   onClose,
   only,
   incognito,
+  place,
   auto,
   className = 'pick right',
   docked,
@@ -105,6 +106,8 @@ export function ModelPicker({
   only?: string;
   /** An incognito task: only providers whose engine has an incognito box (caps.incognito), and no Automatic. */
   incognito?: boolean;
+  /** The task's place: a provider whose agent cannot run there shows as not ready, with the reason (forPlace). */
+  place?: string;
   /** Offer "Automatic" first (New task, New tasks use). */
   auto?: boolean;
   className?: string;
@@ -116,6 +119,7 @@ export function ModelPicker({
   focusEffort?: boolean;
 }) {
   const tr = useT();
+  const providers = useMemo(() => forPlace(allProviders, place), [allProviders, place]);
   const [allFavs, toggleFav] = useFavorites();
   const [q, setQ] = useState('');
   const [allRecents] = useState(readRecents);
@@ -425,8 +429,14 @@ export function ModelTrigger({ task, align = 'end' }: { task: Task; align?: 'sta
   const real: Pick = { provider: task.provider || 'claude', model: task.model };
   const opts = optionsOf(models, providers, real);
   const detail = triggerDetail(opts, task.traits);
+  const detailParts = detail?.split(' · ') ?? [];
+  const iconOnlyDetails = new Set(['Fast', 'Ultracode']);
+  const visibleDetail = detailParts.filter((w) => !iconOnlyDetails.has(w)).map((w) => tr(w)).join(' · ');
+  const iconDetail = detailParts.filter((w) => iconOnlyDetails.has(w)).map((w) => tr(w)).join(' · ');
   // The model's own name (T3: the icon says the provider); Automatic keeps its "· Auto".
   const shortName = task.route && !task.provider ? taskLabel(task) : (models.find((m) => m.provider === real.provider && m.id === real.model)?.label ?? taskLabel(task));
+
+  const triggerLabel = [shortName, visibleDetail, iconDetail].filter(Boolean).join(' ');
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -449,15 +459,15 @@ export function ModelTrigger({ task, align = 'end' }: { task: Task; align?: 'sta
       <Popover open={!!open} onOpenChange={(o) => setOpen(o ? 'models' : false)}>
         <PopoverAnchor virtualRef={frame} />
         <PopoverTrigger asChild>
-        <Btn ref={btn} className={`mp-trigger${open ? ' open' : ''}`} aria-label={`${taskLabel(task)}${detail ? `, ${detail}` : ''}`}
+        <Btn ref={btn} className={`mp-trigger${open ? ' open' : ''}`} aria-label={triggerLabel}
           data-tip={`${taskLabel(task)}${detail ? ` · ${tr(detail)}` : ''} · ${OPEN_KEY}`}>
           <Logo kind={providerKind(task.provider) ?? (task.provider || 'claude')} size={16} />
-          <span className="mp-trigger-name">{shortName}</span>
+          <span className="mp-trigger-name">{shortName}</span>{' '}
           {detail && (
             <span className="mp-trigger-detail">
               {task.traits?.fastMode === true || (task.traits?.serviceTier && task.traits.serviceTier !== 'default') ? <Bolt /> : null}
               {task.traits?.ultracode === true ? <Flow /> : null}
-              {detail.split(' · ').filter((w) => w !== 'Fast' && w !== 'Ultracode').map((w) => tr(w)).join(' · ')}
+              {visibleDetail}
             </span>
           )}
         </Btn>
@@ -468,6 +478,7 @@ export function ModelTrigger({ task, align = 'end' }: { task: Task; align?: 'sta
               docked
               auto={!task.incognito}
               incognito={task.incognito}
+              place={task.place}
               focusEffort={open === 'effort'}
               models={models}
               providers={providers}

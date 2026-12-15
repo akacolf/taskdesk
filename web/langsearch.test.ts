@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { langList, scoreLang, suggestLangs, type LangRow } from "./langsearch.ts";
+import { langCursor, langList, scoreLang, suggestLangs, type LangRow } from "./langsearch.ts";
 
 const rows: LangRow[] = [
   { code: "de", name: "German", native: "Deutsch" },
@@ -28,6 +28,27 @@ test("langList: no query shows the suggested ones first", () => {
   const l = langList(rows, "", ["fr", "en"]);
   assert.deepEqual(l.suggested.map((r) => r.code), ["fr", "en"]);
   assert.deepEqual(l.rest.map((r) => r.code), ["de", "ms", "ml", "mi"]);
+});
+
+test("languages marked Added stay visible and the first available match is highlighted", () => {
+  const { rest } = langList([
+    { code: "pl", name: "Polish", native: "polski" },
+    { code: "pt", name: "Portuguese", native: "português" },
+  ], "po", []);
+  assert.deepEqual(rest.map((r) => r.code), ["pl", "pt"]);
+  assert.equal(langCursor(rest, ["pl"]).current?.code, "pt");
+  assert.equal(langCursor(rest, ["pl"], "pl").current?.code, "pt");
+  assert.equal(langCursor(rest, ["pl", "pt"]).current, undefined);
+  assert.equal(langCursor([], []).current, undefined);
+});
+
+test("the language cursor skips Added rows in both directions and stops at the ends", () => {
+  const added = ["mi", "fr"];
+  const first = langCursor(rows, added);
+  assert.equal(first.previous?.code, "de");
+  assert.equal(first.next?.code, "ms");
+  assert.equal(langCursor(rows, added, "ms").previous?.code, "de");
+  assert.equal(langCursor(rows, added, "en").next?.code, "en");
 });
 
 test("suggestLangs: browser languages first, only offered ones", () => {
