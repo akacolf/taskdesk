@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chatUrl, complete, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, STOP_HOOK_MAX, type LoopUsage, type Msg } from './agentloop.ts';
 import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, loopWindow, _resetLoopWindowCache, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
-import { eventHooks, loopAfter, loopGuard, loopPreCompact, loopPrompt, loopStop, matches, postToolHooks, preToolHooks } from './loophooks.ts';
+import { eventHooks, loopAfter, loopFailed, loopGuard, loopPreCompact, loopPrompt, loopStop, matches, postToolHooks, preToolHooks } from './loophooks.ts';
 import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loop-'));
@@ -322,6 +322,52 @@ test('PostToolUse hooks run after a call that worked and tell the model what the
   const toModel = s.seen[1].req.messages.filter((m) => m.role === 'tool').map((m) => m.content as string);
   assert.match(toModel[0], /lint: missing semicolon/);
   assert.doesNotMatch(toModel[1], /PostToolUse/);
+});
+
+test('PostToolUseFailure hooks tell the model about a failed call, as in Claude Code', async () => {
+  const home = fs.mkdtempSync(path.join(dir, 'home-'));
+  const work = fs.mkdtempSync(path.join(dir, 'work-'));
+  fs.mkdirSync(path.join(work, '.git'));
+  fs.mkdirSync(path.join(work, '.claude'));
+  const seenBy = path.join(work, 'seen.json');
+  fs.writeFileSync(path.join(work, '.claude', 'settings.json'), JSON.stringify({ hooks: {
+    PostToolUseFailure: [
+      { matcher: 'Bash', hooks: [{ type: 'command', command: `cat > '${seenBy}'; echo 'run pnpm install first' >&2; exit 2` }] },
+      { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo \'{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"see docs/testing.md"}}\'' }] },
+      { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo plain stdout is not context' }] },
+      { matcher: 'Edit', hooks: [{ type: 'command', command: 'echo never >&2; exit 2' }] },
+    ],
+    // A refused call is no failure: a PreToolUse refusal runs no PostToolUseFailure hook.
+    PreToolUse: [{ matcher: 'Write', hooks: [{ type: 'command', command: 'echo no writes >&2; exit 2' }] }],
+  } }));
+  const hooks = eventHooks('PostToolUseFailure', work, home);
+  assert.deepEqual(hooks.map((h) => h.matcher), ['Bash', 'Bash', 'Bash', 'Edit']);
+  const env = { PATH: process.env.PATH ?? '', HOME: home };
+  const failed = loopFailed({ cwd: work, env, sessionId: 'loop-fail', hooks });
+  assert.equal(await failed('Bash', { command: 'npm test' }, 'boom\n[exit code 1]', 42), 'run pnpm install first\nsee docs/testing.md');
+  assert.deepEqual(JSON.parse(fs.readFileSync(seenBy, 'utf8')), { session_id: 'loop-fail', cwd: work, hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'npm test' }, error: 'boom\n[exit code 1]', is_interrupt: false, duration_ms: 42 });
+  assert.equal(await failed('Read', { file_path: 'x' }, 'no such file', 1), null, 'no hook matches Read');
+  // In a turn: a call that ran and failed gets the hooks' words; one that worked, one a hook refused and an unknown
+  // tool get none.
+  fs.rmSync(seenBy, { force: true });
+  const s = await fakeServer([{ calls: [
+    { name: 'Bash', args: { command: 'echo out; exit 3' } },
+    { name: 'Bash', args: { command: 'true' } },
+    { name: 'Write', args: { file_path: path.join(work, 'b.ts'), content: 'x' } },
+    { name: 'Nope', args: {} },
+  ] }, { text: 'ok' }]);
+  const results: string[] = [];
+  const guard = loopGuard({ cwd: work, env, sessionId: 'loop-fail', hooks: preToolHooks(work, home) });
+  await runLoop({ ...base(s.url, 'post-failure'), cwd: work, guard, failed, onTool: (_i, _n, _a, r) => r && results.push(r.text) }, 'test it', 'loop-fail');
+  await s.close();
+  assert.match(results[0], /\[exit code 3\]\n\n\[PostToolUseFailure hook\]\nrun pnpm install first\nsee docs\/testing\.md$/);
+  assert.equal(JSON.parse(fs.readFileSync(seenBy, 'utf8')).error, 'out\n[exit code 3]');
+  assert.equal(typeof JSON.parse(fs.readFileSync(seenBy, 'utf8')).duration_ms, 'number');
+  for (const r of results.slice(1)) assert.doesNotMatch(r, /PostToolUseFailure/);
+  assert.match(results[2], /no writes/);
+  const toModel = s.seen[1].req.messages.filter((m) => m.role === 'tool').map((m) => m.content as string);
+  assert.match(toModel[0], /^Error: out\n\[exit code 3\]\n\n\[PostToolUseFailure hook\]\nrun pnpm install first/);
+  assert.equal(fs.existsSync(path.join(work, 'b.ts')), false);
 });
 
 test('UserPromptSubmit hooks add context to the message or refuse it, as in Claude Code', async () => {

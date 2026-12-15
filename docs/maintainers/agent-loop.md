@@ -65,7 +65,8 @@ and its caps, so the UI hides what the engine cannot do.
 
 ## Hooks and Bot levels (`server/loophooks.ts`)
 
-Claude Code runs the PreToolUse hooks of the settings before each tool call, and the PostToolUse hooks after it; the
+Claude Code runs the PreToolUse hooks of the settings before each tool call, and the PostToolUse (or, when it failed,
+PostToolUseFailure) hooks after it; the
 team profile's kit hooks enforce Bot levels (merge-needs-green), no AI attribution, pinned installs and the
 private-data scan there. The loop does the same
 before each of its tool calls (`guard` in `LoopOptions`, `loopGuard`):
@@ -95,6 +96,14 @@ before each of its tool calls (`guard` in `LoopOptions`, `loopGuard`):
   `decision: block` and its `hookSpecificOutput.additionalContext`. Plain output, another exit or a timeout says nothing.
   The tool already ran, so nothing is undone; the same timeout applies, and Stop starts no hook after it. A
   `connectors.call_tool` call is matched by that name only (the guard before it also checks the tool it forwards to).
+- After a tool call that started and failed (an error result, such as a Bash exit code other than 0, or a tool that
+  threw; not one a PreToolUse hook or the Bot level refused, an unknown tool, invalid JSON arguments or Stop), the
+  PostToolUseFailure command hooks of the same files, in the same order and with the same matcher rules (`failed` in
+  `LoopOptions`, `loopFailed`): a hint for a known error, a log of failures. Each gets the JSON of a PostToolUse hook
+  without `tool_response`, plus `error` (the error's text), `is_interrupt` (always false: Stop runs no hook) and
+  `duration_ms`. What a hook says goes to the model with the error, under `[PostToolUseFailure hook]`, as in Claude
+  Code: exit 2's stderr, a JSON answer's `reason` with `decision: block` and its `hookSpecificOutput.additionalContext`.
+  Plain output, another exit or a timeout says nothing.
 - Before a turn's message goes to the model, the UserPromptSubmit command hooks of the same files, in the same order
   (`prompt` in `LoopOptions`, `loopPrompt`; no matcher, as in Claude Code): the kit's status-reminder and
   leftovers-reminder, a hook that adds the branch or refuses secrets. Each gets the JSON of a PreToolUse hook without
@@ -167,7 +176,7 @@ OpenRouter counts as paid per use. OpenRouter's own cost (`usage.include`) also 
   `bash` mode plus file tools through it is the next step). Until then `ownLoop` is off in multiplayer.
 - Live messages during a turn, images in tool results (they become `[image]`), web search,
   subagents, skills (the step list is TodoWrite).
-- Hooks: only PreToolUse, PostToolUse, UserPromptSubmit, Stop and PreCompact command hooks (no PostToolUseFailure,
+- Hooks: only PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit, Stop and PreCompact command hooks (no
   SessionStart, prompt hooks).
 - A turn does not survive a restart of the service in the middle: the next turn resumes the saved session.
 - No UI switch yet: the setting is the API (`loop` on the provider) or `TASKDESK_OWN_LOOP`.

@@ -6,7 +6,8 @@
 // always checked in process (`levelBlock`, the rule merge-needs-green runs as a hook), so a Bot below level 2 or 3
 // never merges or deploys, also without the team profile. And on a server the heavy-job slots wrap a heavy Bash
 // command (heavy.ts), as for Claude Code. After a tool call that worked, the PostToolUse hooks run (`loopAfter`: a
-// formatter after Edit, a linter that tells the model what broke), and before each turn's message the UserPromptSubmit
+// formatter after Edit, a linter that tells the model what broke), after one that failed the PostToolUseFailure hooks
+// (`loopFailed`: a hint for the error, a log), and before each turn's message the UserPromptSubmit
 // hooks (`loopPrompt`: context for the model, or a refusal of the message), and when the model ends its turn the Stop
 // hooks (`loopStop`: a reason to go on), and before a compaction the PreCompact hooks (`loopPreCompact`: instructions
 // for the summary). Tests: agentloop.test.ts, loophooks.test.ts.
@@ -87,6 +88,27 @@ export function loopAfter(o: { cwd: string; env: Record<string, string>; session
       if (!matches(h.matcher, tool)) continue;
       if (o.signal?.aborted) break;
       const text = await runPostHook(h, { session_id: o.sessionId, cwd: o.cwd, hook_event_name: 'PostToolUse', tool_name: tool, tool_input: input, tool_response: result }, o);
+      if (text) said.push(text);
+    }
+    return said.length ? said.join('\n') : null;
+  };
+}
+
+/**
+ * The loop's PostToolUseFailure hooks for one session: after a tool call that started and failed (an error result or a
+ * throw), every hook whose matcher matches the tool, in order, as Claude Code runs them: the call as JSON on stdin with
+ * `error` (the error's text), `is_interrupt` (always false: Stop runs no hook) and `duration_ms`. What the hooks tell
+ * the model (exit 2's stderr, `decision: "block"`'s reason, `additionalContext`) comes back as one text, or null; plain
+ * output says nothing, as in Claude Code. Stop runs no hook after it.
+ */
+export function loopFailed(o: { cwd: string; env: Record<string, string>; sessionId: string; hooks?: HookEntry[]; signal?: AbortSignal }) {
+  const hooks = o.hooks ?? eventHooks('PostToolUseFailure', o.cwd);
+  return async (tool: string, input: Record<string, unknown>, error: string, ms: number): Promise<string | null> => {
+    const said: string[] = [];
+    for (const h of hooks) {
+      if (!matches(h.matcher, tool)) continue;
+      if (o.signal?.aborted) break;
+      const text = await runPostHook(h, { session_id: o.sessionId, cwd: o.cwd, hook_event_name: 'PostToolUseFailure', tool_name: tool, tool_input: input, error, is_interrupt: false, duration_ms: ms }, o);
       if (text) said.push(text);
     }
     return said.length ? said.join('\n') : null;

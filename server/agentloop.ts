@@ -72,6 +72,10 @@ export type LoopOptions = LoopHooks & {
   /** After a tool call that worked (not refused, not failed, not stopped): what to tell the model about it, added to
    *  the result (loophooks.ts `loopAfter`: the person's PostToolUse hooks). */
   after?: (tool: string, input: Record<string, unknown>, result: string) => Promise<string | null>;
+  /** After a tool call that ran and failed (an error result or a throw; not refused, unknown, invalid JSON or stopped):
+   *  what to tell the model about it, added to the error (loophooks.ts `loopFailed`: the person's PostToolUseFailure
+   *  hooks). `ms`: how long the tool ran. */
+  failed?: (tool: string, input: Record<string, unknown>, error: string, ms: number) => Promise<string | null>;
   /** Before the turn's message goes to the model: `block` refuses it (the model never sees it), `context` goes to the
    *  model with it (loophooks.ts `loopPrompt`: the person's UserPromptSubmit hooks). Not for `/compact`. */
   prompt?: (message: string) => Promise<{ block?: string; context?: string } | null>;
@@ -654,6 +658,8 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
     for (const c of toolCalls) {
       let args: Record<string, unknown> = {};
       let result: ToolResult;
+      // When the tool itself started (after the guard): the PostToolUse and PostToolUseFailure hooks run only then.
+      let began: number | null = null;
       const name = c.function.name;
       const display = ext.has(name) ? (ext.get(name) as ExternalTool & { display?: string }).display ?? name : name;
       try {
@@ -666,17 +672,23 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
         if (g?.input) args = g.input;
         if (o.signal?.aborted) result = stopped;
         else if (g?.block) result = { text: g.block, isError: true };
-        else if (builtinNames.has(name)) result = await runBuiltin(name, args, { cwd: o.cwd, env: o.env, signal: o.signal });
-        else if (ext.has(name)) result = await orAbort(ext.get(name)!.call(args), o.signal, stopped);
+        else if (builtinNames.has(name)) (began = Date.now()), (result = await runBuiltin(name, args, { cwd: o.cwd, env: o.env, signal: o.signal }));
+        else if (ext.has(name)) (began = Date.now()), (result = await orAbort(ext.get(name)!.call(args), o.signal, stopped));
         else result = { text: `There is no tool "${name}". Use one of: ${[...builtinNames, ...ext.keys()].join(', ')}.`, isError: true };
         // PostToolUse, as in Claude Code: only after a call that worked; what a hook says goes to the model with it.
-        if (known && !result.isError && o.after && !o.signal?.aborted) {
+        if (began !== null && !result.isError && o.after && !o.signal?.aborted) {
           const said = await o.after(display, args, result.text);
           if (said) result = { ...result, text: `${cut(result.text)}\n\n[PostToolUse hook]\n${said}` };
         }
       } catch (e) {
         if (!(e instanceof SyntaxError)) o.onTool?.(c.id, display, args);
         result = { text: e instanceof SyntaxError ? `The arguments are not valid JSON (${e.message}). Call the tool again with a JSON object.` : `Error: ${(e as Error).message}`, isError: true };
+      }
+      // PostToolUseFailure, as in Claude Code: only after a call that started and failed (an error result or a throw),
+      // not one a hook refused, an unknown tool, invalid JSON or Stop; what a hook says goes to the model with the error.
+      if (began !== null && result.isError && o.failed && !o.signal?.aborted) {
+        const said = await o.failed(display, args, result.text, Date.now() - began).catch(() => null);
+        if (said) result = { ...result, text: `${cut(result.text)}\n\n[PostToolUseFailure hook]\n${said}` };
       }
       o.onTool?.(c.id, display, args, result);
       s.messages.push({ role: 'tool', tool_call_id: c.id, content: cut(result.isError ? `Error: ${result.text}` : result.text) });
