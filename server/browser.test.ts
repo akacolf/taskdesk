@@ -277,6 +277,12 @@ async function extensionNavigation(agent: Awaited<ReturnType<typeof cdpClient>>,
   assert.ok(result?.sessionId);
   const sid = result.sessionId as string;
   assert.ok((await agent.call('Runtime.evaluate', { expression: '1+1', returnByValue: true }, sid)).result);
+  // The new tab first finishes loading its own page: a navigation started while that first load still runs
+  // can be cancelled by it, and the tab then stays on its page (a flaky "still runs code" on CI).
+  assert.ok(await until(async () => {
+    const r = await agent.call('Runtime.evaluate', { expression: 'location.href + " " + document.readyState', returnByValue: true }, sid);
+    return r.result?.result?.value === `${pageUrl} complete`;
+  }), 'the tab did not load its page');
   await agent.call('Runtime.evaluate', { expression: `location.href=${JSON.stringify(war)}` }, sid);
   let last: any = null;
   assert.ok(await until(async () => {
