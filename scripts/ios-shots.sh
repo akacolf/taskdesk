@@ -538,7 +538,7 @@ issue_shots() { # the Issues tab (Issues.swift), on the in-app demo (Demo.swift)
   shot 80-issues-lanes 10 -demoInApp 1 -demoTab issues -issueView lanes -issueLane agents -issueMine 0 -issueGroupFilter all
   shot 81-issues-you 10 -demoInApp 1 -demoTab issues -issueView lanes -issueLane people -issueMine 0 -issueGroupFilter all
   shot 82-issues-list 10 -demoInApp 1 -demoTab issues -issueView list -issueMine 0 -issueGroupFilter all
-  shot 83-issue-page 10 -demoInApp 1 -demoTab issues -issueView lanes -issueLane people -demoIssue CO-3
+  shot 83-issue-page 10 -demoInApp 1 -demoTab issues -issueView lanes -issueLane people -demoIssue CO-11
 }
 if [ "${SHOTS_ONLY:-}" = issues ]; then issue_shots; kill %1 2>/dev/null || true; exit 0; fi
 # SHOTS_ONLY=quote: a sent reply with its quote, and a quote above the reply box.

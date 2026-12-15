@@ -50,6 +50,8 @@ export type AcpAgentSpec = {
   docs?: string;
   /** An API key the agent reads from this environment variable instead of a sign-in (KIRO_API_KEY, CURSOR_API_KEY, …). */
   keyEnv?: string;
+  /** Sign-in files under the home. The run-as wrapper copies only these for `--shared-from` (deploy/taskdesk-as). */
+  authFiles?: string[];
   /** `_meta` of a turn's session/new, session/load and session/resume (Grok: `yoloMode`, full access without asking for
    *  each tool). Never sent by a one-shot, which stays read only. */
   turnMeta?: Record<string, unknown>;
@@ -116,6 +118,7 @@ export const AGENTS: AcpAgentSpec[] = [
     login: ['auth', 'login'],
     hint: 'The open-source OpenCode agent with the providers you connect in it (opencode auth login).',
     docs: 'https://opencode.ai/docs/',
+    authFiles: ['.local/share/opencode/auth.json'],
   },
   {
     id: 'cursor',
@@ -143,6 +146,7 @@ export const AGENTS: AcpAgentSpec[] = [
     hint: 'Google\'s Gemini CLI: sign in with your Google account or a Gemini API key.',
     docs: 'https://geminicli.com',
     keyEnv: 'GEMINI_API_KEY',
+    authFiles: ['.gemini/oauth_creds.json'],
   },
   {
     id: 'github-copilot-cli',
@@ -173,6 +177,7 @@ export const AGENTS: AcpAgentSpec[] = [
     hint: 'xAI\'s Grok Build agent with your SuperGrok or X Premium plan (grok login), or an xAI API key.',
     docs: 'https://x.ai/cli',
     keyEnv: 'XAI_API_KEY',
+    authFiles: ['.grok/auth.json'],
   },
   {
     id: 'pi-acp',
@@ -226,6 +231,7 @@ export const AGENTS: AcpAgentSpec[] = [
     fullAccessModes: ['yolo'],
     hint: 'Alibaba\'s Qwen Code agent: sign in with Qwen OAuth or an API key (start qwen).',
     docs: 'https://qwenlm.github.io/qwen-code-docs/en/users/overview',
+    authFiles: ['.qwen/oauth_creds.json'],
   },
 ];
 

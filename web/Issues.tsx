@@ -378,7 +378,8 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   // Mine · Everyone only with several people on this server; alone everything is mine.
   const team = whoShown(people);
   const groups = data?.groups ?? [];
-  const taskOf = useCallback((id?: string) => (id ? tasks.find((t) => t.id === id) : undefined), [tasks]);
+  const byTaskId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  const taskOf = useCallback((id?: string) => (id ? byTaskId.get(id) : undefined), [byTaskId]);
 
   /** Change an issue at once on screen, then on the server; on an error load the truth again. */
   const edit = useCallback(
@@ -426,6 +427,37 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     },
     [flash, load, open, tr],
   );
+
+  // Let an agent do it (▷ on a row, A, the details pane): a new task does the to-do and ticks it when done; its chat opens
+  // at once. The to-do stays on the list with the agent's state.
+  const [handing, setHanding] = useState<string | null>(null);
+  const handOff = useCallback(
+    (i: Issue) => {
+      if (handing) return;
+      setHanding(i.id);
+      undoable(
+        tr("Handed “{text}” to an agent", { text: i.text.slice(0, 40) }),
+        () => api.todoTask({ id: i.id }),
+        async (t) => {
+          await api.action(t.id, "stop").catch(() => {});
+          await api.action(t.id, "delete");
+          reloadTodos();
+        },
+      )
+        .then((t) => {
+          load();
+          onOpenTask(t);
+        })
+        .catch((e: Error) => flash(e.message))
+        .finally(() => setHanding(null));
+    },
+    [handing, flash, load, onOpenTask, tr],
+  );
+  /** The agent's task of a to-do while it still runs (not archived). */
+  const liveAgent = (i: Issue) => {
+    const t = i.agentTask ? taskOf(i.agentTask) : undefined;
+    return t && t.status !== "archived" ? t : undefined;
+  };
 
   // Build Mine's tabs before applying the group filter so sibling groups stay reachable.
   const scoped = useMemo(() => (data?.issues ?? []).filter((i) => shownFor(i, who, me, team, simple) && matches(i, q)), [data, who, me, team, simple, q]);
@@ -564,8 +596,8 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   };
 
   // Page keys: before the app's own (capture), only when not typing and no dialog is open.
-  const keyState = useRef({ order, sel, open, view, data, orderBy, layout, simple, team });
-  keyState.current = { order, sel, open, view, data, orderBy, layout, simple, team };
+  const keyState = useRef({ order, sel, open, view, data, orderBy, layout, simple, team, handOff, liveAgent });
+  keyState.current = { order, sel, open, view, data, orderBy, layout, simple, team, handOff, liveAgent };
   useEffect(() => {
     const typing = () => isTyping();
     const on = (e: KeyboardEvent) => {
@@ -634,6 +666,11 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       if (!i) return;
       if (k === "Enter") return take(), setOpen(i.id);
       if (k === "x") return take(), check(i);
+      if (k === "a" && i.status !== "done" && i.status !== "canceled") {
+        take();
+        const t = keyState.current.liveAgent(i);
+        return t ? onOpenTask(t) : keyState.current.handOff(i);
+      }
       if (s.simple && (k === "s" || k === "p")) return;
       if (k === "s") return take(), void edit(i, { status: STATUS_ORDER[(STATUS_ORDER.indexOf(i.status) + 1) % 5] });
       if (k === "p") return take(), void edit(i, { priority: (i.priority + 1) % 5 });
@@ -1040,13 +1077,14 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     </div>
   );
 
-  // Simple's rows: a circle to tick, the title (struck through when done), the group (while all groups show), the due
-  // date, and who does it only when a to-do on screen is someone else's.
+  // Simple's rows, a table: a circle to tick, the title (struck through when done), the group column (while all groups
+  // show), the due date column, and who does it only when a to-do on screen is someone else's.
   const others = othersShown(shown, me);
   const simpleRow = (x: Issue) => {
     const i = byId(x.id) ?? x;
     const closed = closedOf(i);
     const g = groupOf(i.group);
+    const agent = liveAgent(i);
     return (
       <div
         key={i.id}
@@ -1073,26 +1111,66 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
           <I.check />
         </button>
         <span className="is-row-title">{i.text}</span>
-        <span className="is-row-meta">
-          {g && group === "all" && (
-            <span className="is-gchip">
-              <span className="is-gdot" style={{ background: g.color }} />
-              {g.name}
-            </span>
-          )}
+        {agent && !closed && <AgentState task={agent} />}
+        {group === "all" && (
+          <span className="is-col-group">
+            {g && (
+              <span className="is-gchip">
+                <span className="is-gdot" style={{ background: g.color }} />
+                <span className="is-gname">{g.name}</span>
+              </span>
+            )}
+          </span>
+        )}
+        <span className="is-col-due">
           <Due due={i.due} done={closed} />
-          {i.card && taskOf(i.taskId) && (
-            <span className="is-from" title={tr("From this task's done card")}>
-              {taskOf(i.taskId)!.title}
-            </span>
-          )}
+        </span>
+        <span className="is-col-act">
+          {!closed &&
+            (agent ? (
+              <IconButton
+                size="sm"
+                label={tr("Open the agent's chat")}
+                tip={tr("Open the agent's chat · A")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenTask(agent);
+                }}
+              >
+                <I.forward />
+              </IconButton>
+            ) : (
+              <IconButton
+                size="sm"
+                disabled={handing === i.id}
+                label={tr("Let an agent do it")}
+                tip={tr("Let an agent do it: a new task does this to-do and ticks it · A")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handOff(i);
+                }}
+              >
+                <I.play />
+              </IconButton>
+            ))}
         </span>
         {others && <Avatar who={i.assignee} people={people} />}
       </div>
     );
   };
+  // One table: the column names once on top, every row's group and due date under them.
   const simpleList = (
     <div className="is-list is-simple">
+      {simpleSecs.length > 0 && (
+        <div className="is-simple-cols" aria-hidden="true">
+          <span className="is-check-gap" />
+          <span className="is-row-title">{tr("To-do")}</span>
+          {group === "all" && <span className="is-col-group">{tr("Group")}</span>}
+          <span className="is-col-due">{tr("Due")}</span>
+          <span className="is-col-act" />
+          {others && <span className="is-av-gap" />}
+        </div>
+      )}
       {simpleSecs.map((x) => (
         <section key={x.bucket} className="is-sec">
           <div className={`is-simple-head ${x.bucket === "Overdue" ? "late" : ""}`}>
@@ -1227,6 +1305,8 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
             team={team}
             onOpenTask={onOpenTask}
             onDelete={() => remove(current)}
+            onHandOff={() => handOff(current)}
+            handing={handing === current.id}
             onClose={() => setOpen(null)}
             onReload={load}
             flash={flash}
@@ -1529,6 +1609,8 @@ function Detail({
   team,
   onOpenTask,
   onDelete,
+  onHandOff,
+  handing,
   onClose,
   onReload,
   flash,
@@ -1544,6 +1626,9 @@ function Detail({
   team: boolean;
   onOpenTask: (t: Task) => void;
   onDelete: () => void;
+  /** Let an agent do it: a new task does this to-do and ticks it. */
+  onHandOff: () => void;
+  handing: boolean;
   onClose: () => void;
   onReload: () => void;
   flash: (m: string, o?: { undo?: boolean }) => void;
@@ -1729,6 +1814,10 @@ function Detail({
                 {tr("Open the chat")}
               </Button>
             </>
+          ) : i.status !== "done" && i.status !== "canceled" ? (
+            <Button size="sm" icon={<I.play />} disabled={handing} onClick={onHandOff} tip={tr("A new task does this to-do and ticks it · A")}>
+              {tr("Let an agent do it")}
+            </Button>
           ) : i.status === "done" || i.status === "canceled" ? (
             <>
               <div className="is-session-head">{tr(STATUS_NAMES[i.status])}</div>

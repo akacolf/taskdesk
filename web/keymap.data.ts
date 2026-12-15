@@ -32,8 +32,8 @@ export const KEY_GROUPS: KeyGroup[] = ['Tasks', 'Inbox', 'Scheduled page', 'Proj
 
 /** The help's conditions besides the caps features. `server`: Taskdesk in server mode (Help's `server`);
  *  `not-server`: on a computer's own install; `server-mode`: isServerMode() (mode.ts); `electron-server`: the desktop
- *  app showing a server. */
-export type KeyWhen = 'server' | 'not-server' | 'multiplayer' | 'bots' | 'whatsapp' | 'electron-server' | 'server-mode' | 'incognito';
+ *  app showing a server; `demo`: the demo page (web/demo.html). */
+export type KeyWhen = 'server' | 'not-server' | 'multiplayer' | 'bots' | 'whatsapp' | 'electron-server' | 'server-mode' | 'incognito' | 'demo';
 
 /** A runtime value a label names: `{where}` = mode.ts linkTarget(), `{here}` = mode.ts here() (both tr'd). */
 export type KeyParam = 'linkTarget' | 'here';
@@ -284,6 +284,7 @@ export const KEYMAP: KeyAction[] = [
 
   // ---------- Taskdesk ----------
   { id: 'taskdesk.help', group: 'Taskdesk', label: 'Keyboard shortcuts (this list)', keys: ['?'] },
+  { id: 'taskdesk.leave-demo', group: 'Taskdesk', label: 'Leave the demo', keys: [], fixed: '⇧⌘L', note: 'in the demo', when: 'demo' },
   { id: 'taskdesk.settings', group: 'Taskdesk', label: 'Settings', keys: ['⌘,'] },
   { id: 'taskdesk.settings-beside', group: 'Taskdesk', label: 'Settings beside the chat, or full screen', keys: ['⇧⌘,'] },
   { id: 'taskdesk.clipboard-copy', group: 'Taskdesk', label: 'Copy the text an agent sent to your clipboard', keys: [], fixed: '⌥⇧C', note: 'the Copy offer at the top, in a browser' },

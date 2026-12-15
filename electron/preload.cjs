@@ -41,6 +41,9 @@ const calls = {
   useChromeSignIn: (dir) => ipcRenderer.invoke('claude-session:import', String(dir)),
   // Start or stop dictation (the mic button in the reply box); the text goes where the cursor is.
   dictate: () => ipcRenderer.invoke('dictation:toggle'),
+  // The reply box's hold-to-talk pill: ✓ puts the text in the box, × deletes the recording.
+  dictateStop: () => ipcRenderer.invoke('dictation:stop'),
+  dictateCancel: () => ipcRenderer.invoke('dictation:cancel'),
   // Settings › Voice: Apple Speech on this Mac ({available, why, locales, on}), and choosing it for this Mac.
   appleSpeech: () => ipcRenderer.invoke('speech:apple'),
   setAppleSpeech: (on) => ipcRenderer.invoke('speech:apple-set', on === true),

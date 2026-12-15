@@ -58,7 +58,7 @@ problem fails; a fixed one asks you to lower the baseline (`--update`), so it ca
 | --- | --- | --- | --- |
 | Tokens: web, iOS and Android match `design/tokens.json` | `node scripts/tokens.mjs --check` | none (must match) | CI, `pnpm design:check` |
 | Design lint: raw colors, sizes, radii, z-index, inline styles, raw buttons and dialogs, unknown tokens (web, Swift, Kotlin); one-off parts: buttons with their own class, hand-written part classes, `all: unset`, selectors defined twice, new rules in `web/styles.css` | `node scripts/design-lint.mjs` | `design/lint-baseline.json` | CI, `pnpm design:check` |
-| Design audit: every main page and the main dialogs in headless Chrome, desktop, 760 px and phone width, light and dark: axe-core (WCAG 2.2 AA), colors, sizes and radii on screen that are no token, sideways overflow, page errors | `pnpm build && pnpm design:audit` | `design/audit-baseline.json` | workflow "Design audit" on PRs that touch the web UI |
+| Design audit: every main page and the main dialogs in headless Chrome, desktop, 760 px and phone width, light and dark: axe-core (WCAG 2.2 AA), colors, sizes and radii on screen that are no token, sideways overflow, page errors | `pnpm build && pnpm design:audit` | `design/audit-baseline.json` | workflow "Design audit" after merges that touch the web UI |
 | Screenshots: each page compared with master's newest ones | `pnpm design:audit --shots <dir> --compare <old dir>` | none (for the reviewer) | the same workflow: changed screens in the job summary, images in the artifact |
 
 `--list` on the lint and the audit prints every finding with its place. Details: [ui.md](ui.md), "Design lint" and

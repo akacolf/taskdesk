@@ -100,12 +100,14 @@ enum SettingsTree {
         ]
     }
 
-    /// Settings › Notifications (`NotificationsView`): push to this phone, then the kinds that reach it.
+    /// Settings › Notifications (`NotificationsView`): push to this phone, its sound when a task needs you, then the kinds
+    /// that reach it.
     enum Notifications {
         static let notifications = "Notifications" // i18n-ignore
+        static let sound = "Sound when a task needs you" // i18n-ignore
         static let reaches = "What reaches this device" // i18n-ignore
         static let groups = [
-            Group(title: "", rows: [notifications]),
+            Group(title: "", rows: [notifications, sound]),
             Group(title: reaches, rows: []),
         ]
     }
@@ -132,11 +134,16 @@ enum SettingsTree {
         ]
     }
 
-    /// Settings › App (`AppView`): the app itself: its language, Developer tools, links, how this phone feels, help.
+    /// Settings › App (`AppView`): the app itself: its language, Developer tools, visible sections, links, how this phone feels, help.
     enum App {
         static let language = "Language" // i18n-ignore
         static let developer = "Developer tools" // i18n-ignore
         static let clipboard = "Agents may use the clipboard" // i18n-ignore
+        static let sidebar = "Sidebar" // i18n-ignore
+        static let later = "Later" // i18n-ignore
+        static let scheduled = "Scheduled" // i18n-ignore
+        static let todos = "To-dos" // i18n-ignore
+        static let bots = "Bots" // i18n-ignore
         static let links = "Links" // i18n-ignore
         static let openLinks = "Open links in" // i18n-ignore
         static let thisDevice = "This device" // i18n-ignore
@@ -148,6 +155,7 @@ enum SettingsTree {
         static let privacy = "Privacy policy" // i18n-ignore
         static let groups = [
             Group(title: "", rows: [language, developer, clipboard]),
+            Group(title: sidebar, rows: [later, scheduled, todos, bots]),
             Group(title: links, rows: [openLinks]),
             Group(title: thisDevice, rows: [fullWidth, haptics, quickLink]),
             Group(title: help, rows: [welcomeTour, privacy]),

@@ -1,9 +1,10 @@
-// The practice of the welcome tour: a safe demo inbox in the app's own layout, cleared to zero with the keys.
+// The welcome tour's demo: the demo's sample tasks (web/demo.json) in the app's own layout, cleared to zero with the keys.
 // Every demo task needs one thing: E archives a done task, 1 answers a question, H puts a task away for later,
 // ↵ opens the reply box for a question that needs a few words. Each step waits for its key; Z undoes the last
 // step at any time. The practice ends when nothing needs you. Pure rules here (tested in practice.test.ts); the
 // screen is web/Practice.tsx.
 import { t } from './i18n.ts';
+import { practiceSamples } from './demo.ts';
 
 export type Need = 'archive' | 'option' | 'later' | 'reply';
 export type Where = 'input' | 'working' | 'later' | 'archived';
@@ -23,54 +24,9 @@ export type DemoTask = {
   answer?: string;
 };
 
-export const DEMO: DemoTask[] = [
-  {
-    id: 'report',
-    // i18n-ignore (English keys, translated where they show)
-    title: 'Weekly bug report from Linear',
-    folder: 'ops',
-    need: 'archive',
-    ask: 'Write the weekly bug report.',
-    // i18n-ignore (English keys, translated where they show)
-    text: 'Done. 14 new bugs this week, 3 urgent. The report is in docs/reports/week-46.md, and I posted the summary to the issue.',
-    where: 'input',
-  },
-  {
-    id: 'signup',
-    // i18n-ignore (English keys, translated where they show)
-    title: 'Fix the signup button on phones',
-    folder: 'webshop',
-    need: 'option',
-    ask: 'The signup button breaks on small phones, fix it.',
-    // i18n-ignore (English keys, translated where they show)
-    text: 'The button is cut off below 380 px. Should it take the full width on phones?',
-    options: ['Yes, full width (Recommended)', 'No, keep it small and wrap the text'],
-    where: 'input',
-  },
-  {
-    id: 'offsite',
-    // i18n-ignore (English keys, translated where they show)
-    title: 'Plan the team offsite',
-    folder: 'team',
-    need: 'later',
-    ask: 'Find venues for our team offsite in May.',
-    // i18n-ignore (English keys, translated where they show)
-    text: 'I found three venues near Lisbon for 12 people. Pick one now, or when you know the dates?',
-    options: ['Casa do Mar, $3,400', 'Quinta Verde, $2,900', 'Hotel Baixa, $4,100'],
-    where: 'input',
-  },
-  {
-    id: 'pricing',
-    // i18n-ignore (English keys, translated where they show)
-    title: 'Update the pricing page copy',
-    folder: 'website',
-    need: 'reply',
-    ask: 'Rewrite the pricing page.',
-    // i18n-ignore (English keys, translated where they show)
-    text: 'I rewrote the three plan cards. What price should the Pro plan show per month?',
-    where: 'input',
-  },
-];
+/** The demo's tasks (web/demo.json, the same sample tasks as the demo on every app; practiceSamples in demo.ts),
+ *  each with the one key it teaches. */
+export const DEMO: DemoTask[] = practiceSamples().map((d) => ({ ...d, need: d.need as Need, where: 'input' }));
 
 /** What the screen shows on top of the list: nothing, the remind dialog (after H), or the reply box (after ↵). */
 export type Mode = 'list' | 'remind' | 'reply';
@@ -111,7 +67,7 @@ export function sayFor(p: Practice): { say: string; why: string } {
   // i18n-ignore (English keys, translated where they show)
   if (p.mode === 'remind') return { say: 'Bring it back tomorrow morning.', why: 'Type a time like “tom”, “eve” or “week”, then ↵. The task waits in Later and comes back by itself.' };
   // i18n-ignore (English keys, translated where they show)
-  if (p.mode === 'reply') return { say: 'Write the price, then send it.', why: 'While the reply box is open, letters are text. ↵ sends, esc closes the box.' };
+  if (p.mode === 'reply') return { say: 'Write a short answer, then send it.', why: 'While the reply box is open, letters are text. ↵ sends, esc closes the box.' };
   switch (t.need) {
     case 'archive':
       // i18n-ignore (English keys, translated where they show)

@@ -298,18 +298,27 @@ class MainActivity : ComponentActivity() {
                 val needs = TeamRule.needsMe(listTasks, Viewer.of(listMe)).size
                 // To-dos: the board (IssuesScreen) when this Taskdesk has it for the phone (GET /api/issues answers), else the plain list.
                 val todosTab = if (issues != null) Store.Tab.ISSUES else Store.Tab.TODOS
-                // Bots for the person (Show Bots and the server's flag): the Bots tab shows, else idle Bots list under Scheduled.
+                // Bots for the person (Show Bots and the server's flag): the Bots tab shows unless hidden on this device.
                 val botsOn = personal.botsOn(me?.caps?.bots)
-                LaunchedEffect(botsOn) { if (!botsOn && tab == Store.Tab.BOTS) store.setTab(Store.Tab.TASKS) }
+                val hiddenSections by SideHide.hidden.collectAsState()
+                val showBotsTab = botsOn && SideHide.isShown(hiddenSections, SideRow.BOTS)
+                val showTodosTab = SideHide.isShown(hiddenSections, SideRow.TODOS)
+                val showLaterTile = SideHide.isShown(hiddenSections, SideRow.LATER)
+                val showScheduledTile = SideHide.isShown(hiddenSections, SideRow.SCHEDULED)
+                LaunchedEffect(showBotsTab) { if (!showBotsTab && tab == Store.Tab.BOTS) store.setTab(Store.Tab.TASKS) }
+                LaunchedEffect(showTodosTab) { if (!showTodosTab && (tab == Store.Tab.TODOS || tab == Store.Tab.ISSUES)) store.setTab(Store.Tab.TASKS) }
+                LaunchedEffect(showLaterTile, showScheduledTile, segment) {
+                    if ((segment == Segment.LATER && !showLaterTile) || (segment == Segment.FLOWS && !showScheduledTile)) store.setSegment(Segment.ACTIVE)
+                }
                 // Chats · Bots · To-dos · Settings (the desktop sidebar's). The server browser is no tab: the Chats
                 // screen's globe, a card's sign-in button and Settings open its live view over everything (`liveUrl`).
                 val navTabs = listOfNotNull(
                     NavTab(tr("Chats"), dev.taskdesk.mobile.ui.Glyphs.ChatTab, tab == Store.Tab.TASKS, needs) { store.setTab(Store.Tab.TASKS) },
-                    if (botsOn) NavTab(tr("Bots"), dev.taskdesk.mobile.ui.Glyphs.BotTab, tab == Store.Tab.BOTS,
+                    if (showBotsTab) NavTab(tr("Bots"), dev.taskdesk.mobile.ui.Glyphs.BotTab, tab == Store.Tab.BOTS,
                         bots.count { it.needsYou && it.channel == null }) { store.setTab(Store.Tab.BOTS) } else null,
                     // The plain list counts its open to-dos (the iPhone's badge); the board has none.
-                    NavTab(tr("To-dos"), dev.taskdesk.mobile.ui.Glyphs.TodosTab, tab == Store.Tab.TODOS || tab == Store.Tab.ISSUES,
-                        if (issues != null) 0 else TodoRules.entries(todos.todos, tasks, me?.person).size) { store.setTab(todosTab) },
+                    if (showTodosTab) NavTab(tr("To-dos"), dev.taskdesk.mobile.ui.Glyphs.TodosTab, tab == Store.Tab.TODOS || tab == Store.Tab.ISSUES,
+                        if (issues != null) 0 else TodoRules.entries(todos.todos, tasks, me?.person).size) { store.setTab(todosTab) } else null,
                     NavTab(tr("Settings"), dev.taskdesk.mobile.ui.Glyphs.SettingsTab, tab == Store.Tab.SETTINGS, alert = brokenLogins > 0) { store.setTab(Store.Tab.SETTINGS) },
                 )
                 // A hardware keyboard (Wide.kt `Shortcuts`; the iPad's keys with Ctrl for ⌘).
@@ -383,6 +392,8 @@ class MainActivity : ComponentActivity() {
                         onOpenProject = { pid -> newTask = false; store.open(null); projectPage = pid },
                         onNewInProject = { pid -> store.loadNewTask(pid); newTaskProject = pid; newTask = true },
                         onBrowser = if (pick == null && hasBrowser) ({ liveUrl = "" }) else null,
+                        showLater = showLaterTile,
+                        showScheduled = showScheduledTile,
                     )
                 }
                 val taskList: @Composable () -> Unit = { taskListFor(null) }

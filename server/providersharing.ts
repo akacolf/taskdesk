@@ -106,3 +106,13 @@ export class ProviderAccountSharing {
 }
 
 export const providerShares = new ProviderAccountSharing(path.join(DATA_DIR, 'provider-account-grants.json'));
+
+/**
+ * The one credential a member uses for a provider: the first grant that is not blocked, else the first grant
+ * (so a full window still has a record to show). A stub sign-in is not a grant, so it cannot come first.
+ * An own sign-in and a shared sign-in stay two records; a block on one does not drop the other.
+ */
+export function pickCredential<T extends { source: string }>(grants: T[], blocked: (grant: T) => boolean = () => false): T | null {
+  if (!grants.length) return null;
+  return grants.find((g) => !blocked(g)) ?? grants[0];
+}

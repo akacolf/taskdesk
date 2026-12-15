@@ -1,4 +1,5 @@
-// The welcome tour's practice: the app's own layout (sidebar, chat, card, reply box) with demo tasks, nothing real.
+// The welcome tour's demo: the app's own layout (sidebar, chat, card, reply box) with the demo's sample tasks
+// (web/demo.json, the same on every app), nothing real.
 // A coach card names one key at a time and waits for it; the mouse does nothing here but point at the key. Every
 // step clears a task (E archive, 1 answer, H later, ↵ reply) until nothing needs you. Rules: web/practice.ts.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -101,7 +102,7 @@ export function Practice({ name, onDone, onEnd }: { name: string; onDone: () => 
   const step = total - left(p);
 
   return (
-    <div className="pr" onMouseDownCapture={onMouseDown} aria-label={tr('Practice with demo tasks')}>
+    <div className="pr" onMouseDownCapture={onMouseDown} aria-label={tr('The demo, with sample tasks')}>
       <aside className="pr-side" aria-label={tr('Demo sidebar')}>
         <div className="pr-side-top">
           <I.sidebar />
@@ -188,7 +189,7 @@ export function Practice({ name, onDone, onEnd }: { name: string; onDone: () => 
                 }}
                 rows={1}
                 value={p.text}
-                placeholder={tr('Type the price, e.g. $29')}
+                placeholder={tr('Type a short answer')}
                 onChange={(e) => setP((x) => typed(x, e.target.value))}
               />
             ) : (
@@ -237,8 +238,8 @@ export function Practice({ name, onDone, onEnd }: { name: string; onDone: () => 
         {!zero && (
           <div className={`pr-coach ${p.miss || nudge ? 'shake' : ''}`} key={`${stepKey}-${p.miss}-${nudge}`} role="status">
             <div className="pr-coach-head">
-              <span>{tr('Practice · {n} of {total}', { n: step, total })}</span>
-              <Button variant="ghost" size="sm" kbd="S" onClick={onDone} tip={tr('Skip the practice (S)')}>
+              <span>{tr('Demo · {n} of {total}', { n: step, total })}</span>
+              <Button variant="ghost" size="sm" kbd="S" onClick={onDone} tip={tr('Skip the demo (S)')}>
                 {tr('Skip')}
               </Button>
             </div>
@@ -296,7 +297,7 @@ function Chat({ t }: { t: DemoTask }) {
               <div className="pr-card-k">{tr('Question')}</div>
               <p>{tr(t.text)}</p>
               <div className="pr-opts">
-                {t.options!.map((o, i) => (
+                {(t.options ?? []).map((o, i) => (
                   <div key={o} className={`pr-opt ${t.need === 'option' && i === 0 ? 'hot' : ''}`}>
                     <Kbd>{String(i + 1)}</Kbd> {tr(o)}
                   </div>

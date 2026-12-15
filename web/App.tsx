@@ -1,3 +1,4 @@
+import { PHONE_QUERY, useMedia } from "./useMedia.ts";
 import { ariaKeys, keyText, isPanelKey, modKey } from "./keys.ts";
 import { environmentsAction } from "./envaction.ts";
 import { setCustomKeys, type KeyAction } from "./keymap.ts";
@@ -24,10 +25,10 @@ import { chatOf as storedChat, hasChat, liveEvent, loadedChats, olderOf, partSta
 import { applyDelta, chatLoadError, chatsToTrim, newerVersion, openChatToLoad, prependPage, reloadOnReconnect, trimChat } from "./chatload.ts";
 import { CHAT_CAP, CHAT_PAGE, CHAT_TAIL } from "./chattail.ts";
 import { reportError } from "./errors.ts";
-import { OPEN_FIND, fold, hasFolded } from "./find.ts";
+import { OPEN_FIND, fold } from "./find.ts";
 import { TO_NEWEST } from "./ChatScroll.tsx";
 import { hasPr, prQuery } from "./prs.ts";
-import { askArchive, foundInArchive, type ArchiveFound } from "./tasksearch.ts";
+import { askArchive, foundInArchive, taskMatches, type ArchiveFound } from "./tasksearch.ts";
 import {
   AccountSwitch,
   TaskModel,
@@ -74,11 +75,11 @@ import { TerminalPane } from "./TerminalLazy.tsx";
 import type { TermSpec } from "./Terminal.tsx";
 import { ChangesView, FilesView, dropFiles, openFilesOf, openInFiles, useOpenFiles } from "./SidePane.tsx";
 import { LocalBrowserList } from "./LocalBrowserList.tsx";
-import { localBrowserKind, localBrowserName, localBrowserTabName, pageToOpen } from "./localbrowser.ts";
+import { localBrowserKind, localBrowserName, localBrowserTabName, mergeSeen, pageToOpen } from "./localbrowser.ts";
 import { OPEN_FILE_EVENT, chatPath, type OpenFileDetail } from "./filetree.ts";
 import { baseName } from "./sidepane.ts";
 import { RightPanel, useChangeCounts, type LauncherItem, type PanelTab } from "./RightPanel.tsx";
-import { CLOSED, activeTab, closeTab, keepOnly, filePath, hidePanel, instKey, instOf, instanceFor, instId, isNarrow, nextInstance, openTab, panelMode, readAll, restore, setOne, showPanel, splitKey, toggleTab, toolOf, visibleTabs, writeAll, type PanelTabs, type TabId, type Tool } from "./paneltabs.ts";
+import { CLOSED, activeTab, closeTab, keepOnly, filePath, hidePanel, instKey, instOf, instanceFor, instId, isNarrow, nextInstance, openTab, panelMode, readAll, setOne, showPanel, splitKey, toggleTab, toolOf, visibleTabs, writeAll, type PanelTabs, type TabId, type Tool } from "./paneltabs.ts";
 import { providerCan, refreshModels, useModels } from "./Models.tsx";
 import { triggerDetail } from "./modeloptions.ts";
 import { OPEN_MODEL_EFFORT, OPEN_MODEL_PICKER, optionsOf } from "./ModelPicker.tsx";
@@ -87,7 +88,7 @@ import { isPriority, priorityFirst, rankFirst, priorityLeft, PRIORITY_CHOICES } 
 import { isPinned, pinsAfter, pinSections, PINNED_HEAD, REST_HEAD, withPins } from "./pins.ts";
 // Whose pins the sidebar shows (web/pins.ts): mine; '' in single-user mode.
 const pinWho = () => myId() ?? "";
-import { forLists, linkTarget, mainOf, readSidePicks, shownSide, sideChatsOf, sideRedirect, stepChat, stepSide } from "./sidechats.ts";
+import { forLists, linkTarget, mainOf, readSidePicks, shownSide, sideChatCounts, sideChatsOf, sideRedirect, stepChat, stepSide } from "./sidechats.ts";
 import { giveSideInput, setSideRoot, sideOwns } from "./chatowner.ts";
 import { SideTabs } from "./SideTabs.tsx";
 import { Peek } from "./Peek.tsx";
@@ -220,6 +221,7 @@ import { clientOs, computerName } from "./device.ts";
 import { isTyping, inOverlay } from "./typing.ts";
 import { badgeClass } from "./ui/classes.ts";
 import { lazyPage } from "./lazypage.tsx";
+import { inDemo, LEAVE_DEMO_EVENT } from "./demolink.ts";
 
 // Opened on demand (web/lazypage.tsx): not part of the start bundle.
 const DesignGallery = lazyPage(() => import("./DesignGallery.tsx").then((m) => m.DesignGallery));
@@ -364,18 +366,6 @@ const TOOL_LOOK: Record<Tool, { label: string; icon: ReactNode }> = {
   chat: { label: "Side chat", icon: <I.message /> }, // i18n-ignore: translated where shown
 };
 
-function useMedia(q: string) {
-  const [on, setOn] = useState(() => matchMedia(q).matches);
-  useEffect(() => {
-    const m = matchMedia(q);
-    const f = () => setOn(m.matches);
-    f();
-    m.addEventListener("change", f);
-    return () => m.removeEventListener("change", f);
-  }, [q]);
-  return on;
-}
-
 const store = {
   get: (k: string) => {
     try {
@@ -431,16 +421,18 @@ export function App() {
       }),
     );
   }, [tasksAll, bots]);
+  const countSides = useMemo(() => sideChatCounts(tasksAll), [tasksAll]);
+  const allById = useMemo(() => new Map(tasksAll.map((t) => [t.id, t])), [tasksAll]);
   // An Inbox row's mark (InboxList `markOf`): the session's own row mark once the person wrote to it (`listed`), the same
   // as in the task lists (the wave while it works, "?" when it is their turn); none for an untouched or archived session.
   const inboxMark = useCallback(
     (id: string) => {
-      const t = tasksAll.find((x) => x.id === id);
+      const t = allById.get(id);
       if (!t?.listed || t.status === "archived") return null;
       const m = rowMark(t, viewOf(t, Date.now()), needsYou(t));
       return m === "archived" || m === "idle" ? null : m;
     },
-    [tasksAll],
+    [allById],
   );
   const [loaded, setLoaded] = useState(false);
   // Tab and open task survive a reload (a new UI build reloads the page): the person stays where they were.
@@ -1197,7 +1189,7 @@ export function App() {
   const dockable = useMedia("(min-width: 900px) and (pointer: fine)");
   // Phone width: one page at a time, like the iPhone app. The list (Tasks or To-dos) with a bottom bar, or the open
   // task's chat with a back chevron. `phoneChat`: the chat (or New task) is the page on screen.
-  const phone = useMedia("(max-width: 700px)");
+  const phone = useMedia(PHONE_QUERY);
   const [phoneChat, setPhoneChat] = useState(() => openedTaskUrl.current);
   const [phoneTab, setPhoneTab] = useState<"tasks" | "todos" | "bots">("tasks");
   const [sideMode, setSideModeState] = useState<"chats" | "bots">(() => {
@@ -1330,8 +1322,8 @@ export function App() {
   // Closing one keeps its address (`closed`), so V, ⌘K "Local browser" or the header's Local browser chip opens it again;
   // only the agent's next open_artifact replaces it.
   // The right panel's tabs per task (RightPanel.tsx, paneltabs.ts): which tools are open and which one shows. Kept over
-  // a reload. A task without its own entry shows what it had before the tabs (`panelDefault`): its open preview, and
-  // the details panel when the person keeps it on (`panel`, per device).
+  // a reload. A task without its own entry (never opened here, or no longer among the kept ones) starts closed
+  // (`panelDefault`): a page the person once hid never comes back by itself; only a new page of the agent opens it.
   const [panelTabs, setPanelTabs] = useState<Map<string, PanelTabs>>(() => readAll(store.get("panelTabs")));
   useEffect(() => store.set("panelTabs", writeAll(panelTabs)), [panelTabs]);
   // The launcher ("+" at the end of the tab strip, the + key).
@@ -1376,11 +1368,9 @@ export function App() {
   previewsRef.current = previews;
   const panelRef = useRef(panel);
   panelRef.current = panel;
-  /** A task's panel before it has an entry of its own: what it had open before the tabs (paneltabs.ts `restore`). */
-  const panelDefault = useCallback((taskId: string): PanelTabs => {
-    const p = previewsRef.current[taskId];
-    return restore({ preview: !!p && !p.closed });
-  }, []);
+  /** A task's panel before it has an entry of its own: closed. Its kept preview address stays for V and the chip, but
+   *  it does not open the panel (it did, and a page hidden with the panel's × kept coming back). */
+  const panelDefault = useCallback((_taskId: string): PanelTabs => CLOSED, []);
   // The tab strip names a Files tab by its file (`tabOf`): redraw when a Files tab opens another one.
   useOpenFiles("");
   const panelAllRef = useRef(panelTabs);
@@ -1502,7 +1492,7 @@ export function App() {
     const mark = (el: Field | null, cls: string | null) => {
       el?.classList.remove("dictating", "polishing");
       if (el && cls) el.classList.add(cls);
-      // The reply box paints its Listening pill from this. A class on the textarea alone is not enough:
+      // The reply box paints its recording pill from this. A class on the textarea alone is not enough:
       // the composer re-renders on each live word and would drop it, and :has() restyles the box on every key.
       window.dispatchEvent(new CustomEvent("taskdesk:hold-mark", { detail: { el, cls } }));
     };
@@ -1585,11 +1575,11 @@ export function App() {
       const l: Live = { el: null, start: 0, sep: "", text: "", pending: null, off: false };
       live = l;
       if (id) byId.set(id, l);
+      // Hold to talk and hands-free type only into the reply box. Another field (New task, Settings, search) is left alone.
+      const composer = composerRef.current;
       const a = document.activeElement;
-      if (isField(a)) return void (attach(l, a), report(`field:${a.tagName}`));
-      // The New task form is open: its text box, not the reply box of the task behind it.
-      const fresh = document.querySelector<HTMLTextAreaElement>(".new-inner textarea");
-      if (fresh) return void (fresh.focus(), attach(l, fresh), report("new-task"));
+      if (document.querySelector(".new-inner") || (isField(a) && a !== composer)) return void (done(l), report("not-chat"));
+      if (composer) return void (a !== composer && composer.focus(), attach(l, composer), report("composer"));
       if (!selected) return void (done(l), report("no-task"));
       openComposer();
       report("opening");
@@ -2951,9 +2941,7 @@ export function App() {
     const match = (t: Task) =>
       !q ||
       foundInArchive(t, query, archiveFound) ||
-      hasFolded(t.title, q) ||
-      hasFolded(t.cwd, q) ||
-      hasFolded(t.prompt, q) ||
+      taskMatches(t, q) ||
       (!!pr && hasPr(t.prs, pr));
     // Newest in its list on top; a task keeps its place while it stays in a list (viewAt, server store.ts).
     const sort = (a: Task, b: Task) => (b.viewAt ?? b.updatedAt) - (a.viewAt ?? a.updatedAt);
@@ -2999,9 +2987,9 @@ export function App() {
       return n;
     });
   const inboxSessionId = inboxThread ? inbox?.threads.find((t) => t.id === inboxThread)?.task : undefined;
-  const inboxSession = inboxSessionId ? tasksAll.find((t) => t.id === inboxSessionId) ?? null : null;
+  const inboxSession = inboxSessionId ? allById.get(inboxSessionId) ?? null : null;
   // An open conversation never borrows the last selected task: without a session of its own it shows InboxNoSession.
-  const taskOpen = inboxThread ? inboxSession : tasksAll.find((t) => t.id === selected) ?? null;
+  const taskOpen = inboxThread ? inboxSession : (selected ? allById.get(selected) ?? null : null);
   // On a wide screen a side chat never takes the main chat's place (sidechats.ts sideRedirect): a side chat opened
   // there (an old link, a notification, J/K, the palette) shows its main task, with the side chat in the side panel's
   // Side chat tab (the effect further down moves the selection). On a phone it stays a chat of its own with tabs on top.
@@ -3200,15 +3188,14 @@ export function App() {
   // Taskdesk's fixed Bots (the Personal Assistant, the Inbox manager): their chats are not in the lists (`tasks`), so the
   // Bots view takes them from all tasks, with the name and face All Bots shows; they lead the Personal project.
   const fixedBotTasks = useMemo(() => {
-    const byId = new Map(tasksAll.map((t) => [t.id, t]));
     return bots
       .filter((b) => b.channel)
       .sort((a, b) => (a.channel === "whatsapp" ? -1 : 0) - (b.channel === "whatsapp" ? -1 : 0))
       .flatMap((b) => {
-        const t = byId.get(b.id);
+        const t = allById.get(b.id);
         return t && t.status !== "archived" ? [{ ...t, bot: { ...b.bot, company: PERSONAL_PROJECT, unit: "" } }] : [];
       });
-  }, [bots, tasksAll]);
+  }, [bots, allById]);
   // Ended Bots: the same rule and the same people as All Bots' "Ended Bots" (web/botlist.ts), so both list the same.
   const archivedBotTasks = useMemo(
     () => archivedBots(tasks, botPool, mp && who === "mine" ? myBot : undefined),
@@ -3783,10 +3770,10 @@ export function App() {
   shellsRef.current = shells;
   // A deleted (or archived) task's shell ends with it.
   useEffect(() => {
-    if (!tasksAll.length) return; // not loaded (yet, or again)
-    const gone = Object.keys(shellsRef.current).filter((key) => !tasksAll.some((t) => t.id === splitKey(key).taskId));
+    if (!allById.size) return; // not loaded (yet, or again)
+    const gone = Object.keys(shellsRef.current).filter((key) => !allById.has(splitKey(key).taskId));
     if (gone.length) setShells((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !gone.includes(id))));
-  }, [tasksAll]);
+  }, [allById]);
   // Shells are kept per Terminal tab (`instKey`): a task can have several, each its own shell.
   const closeShell = useCallback((taskId: string, tab: TabId = "terminal") => {
     const key = instKey(taskId, tab);
@@ -4415,7 +4402,9 @@ export function App() {
   const newPage = task && !creating && !task.incognito ? pageToOpen(task.localBrowserPages, widgetSeen.current[task.id], widgetSince) : null;
   useEffect(() => {
     if (!task || !newPage) return;
-    widgetSeen.current = { ...widgetSeen.current, [task.id]: newPage.at };
+    // Merged with what other windows of this app wrote meanwhile: a whole-object write of this window's copy would
+    // drop their entries, and their pages would open again after the next reload.
+    widgetSeen.current = mergeSeen(widgetSeen.current, store.get("widgetSeen"), task.id, newPage.at);
     store.set("widgetSeen", JSON.stringify(widgetSeen.current));
     const safe = safeHref(newPage.url);
     if (!safe) return;
@@ -6130,6 +6119,14 @@ export function App() {
         hint: undefined,
         run: () => setTour(true),
       },
+      // The demo (web/demo.html): the app with sample tasks, answered in the page. Its own page leaves it (⇧⌘L). In a
+      // browser it opens in a new tab, so someone can try Taskdesk next to the real tasks; the desktop app has it on its
+      // start page and the welcome tour's first screen (its own copy of the page, electron/main.cjs openDemo).
+      ...(inDemo()
+        ? [{ id: "leave-demo", label: tr("Leave the demo"), group: "Taskdesk", hint: "⇧⌘L", run: () => window.dispatchEvent(new Event(LEAVE_DEMO_EVENT)) }]
+        : inElectron
+          ? []
+          : [{ id: "try-demo", label: tr("Try the demo"), group: "Taskdesk", hint: undefined, run: () => void window.open("/demo.html", "_blank", "noopener") }]),
       // End now for each live access (protected accounts, website logins, the computer): ending only takes rights away.
       ...liveNow.map((a) => ({
         id: `live-end-${a.id}`,
@@ -6413,6 +6410,8 @@ export function App() {
           return isServerMode();
         case "incognito":
           return has("incognito", caps);
+        case "demo":
+          return inDemo();
         default:
           return true;
       }
@@ -8082,7 +8081,7 @@ export function App() {
             </span>
           )}
           {(() => {
-            const n = sideChatsOf(t, tasksAll).length;
+            const n = countSides(t);
             return n > 0 ? <span className="srow-sides" title={tr("{n} chats: open one with ⇧← / ⇧→", { n: n + 1 })}>{tr("{n} chats", { n: n + 1 })}</span> : null;
           })()}
           {drawer && v === "reminders" && t.remindAt && (

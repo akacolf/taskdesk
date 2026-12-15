@@ -590,4 +590,8 @@ export const DE_TODOS: Record<string, string> = {
   "New to-do in {group}…": "Neues To-do in {group} …",
   "New to-do…": "Neues To-do …",
   "Add · ↵": "Hinzufügen · ↵",
+  "Open the agent's chat": "Chat des Agenten öffnen",
+  "Open the agent's chat · A": "Chat des Agenten öffnen · A",
+  "Let an agent do it: a new task does this to-do and ticks it · A": "Einen Agenten machen lassen: Eine neue Aufgabe erledigt dieses To-do und hakt es ab · A",
+  "A new task does this to-do and ticks it · A": "Eine neue Aufgabe erledigt dieses To-do und hakt es ab · A",
 };

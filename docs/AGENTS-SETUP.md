@@ -146,7 +146,7 @@ posts `{"step":"install",…}` gets `200` with the tour unchanged and a `note` s
 lists it reads without it.
 
 The tour is the AI setup only. On a computer: model, GitHub (skippable), and on a Mac computer use. On a server (after the
-desktop app connected to it): model, GitHub (skippable), computer use on the person's Mac, and `intro`, the launch screen. Before them the app shows a keyboard practice (no step here: only the person can do it).
+desktop app connected to it): model, GitHub (skippable), computer use on the person's Mac, and `intro`, the launch screen. Before them the app shows the keyboard demo (no step here: only the person can do it).
 The name, how the person uses Taskdesk, connectors and the phone are the setup agent's, after the tour. The older steps
 (`hello`, `use`) still take a do or skip from older apps, but no new tour shows them.
 

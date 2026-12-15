@@ -1,7 +1,8 @@
 # The iPhone and iPad app: build it with your own Apple team
 
 Get the app from the [App Store](https://apps.apple.com/app/id6838464799) (Taskdesk: AI Agents), or try the newest builds in the [beta on TestFlight](https://testflight.apple.com/join/5MjGPRa6). Its first
-screen has Try the demo (sample tasks, nothing leaves the phone) next to the pairing. Paired with your own Taskdesk, it
+screen has Try the demo (the same sample tasks as the other apps, from `web/demo.json`; nothing leaves the phone; Leave the demo
+in Settings) next to the pairing. Paired with your own Taskdesk, it
 gets push notifications through the Taskdesk push relay. They are end-to-end encrypted: the relay and Apple only see
 "A task needs you", and the app decrypts the real text on the phone ([push-relay/README.md](../push-relay/README.md);
 `TASKDESK_PUSH_RELAY=off` turns it off). The app itself reaches only the Taskdesk you pair it with, over Tailscale or the Taskdesk network ([mesh.md](mesh.md)).

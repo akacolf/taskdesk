@@ -59,8 +59,8 @@
         { "label": "This browser", "on": ["web"], "why": "the browser's own notifications" },
         { "label": "With no tab open", "on": ["web"], "why": "the browser's own notifications" },
         { "label": "Bring Taskdesk to the front when a task needs you", "on": ["web"], "why": "a window on the computer" },
-        { "label": "Sound when a task needs you", "on": ["web"], "why": "a phone uses its own notification sound" },
-        { "label": "Notifications", "on": ["ios", "android"], "why": "push to this phone" }
+        { "label": "Notifications", "on": ["ios", "android"], "why": "push to this phone" },
+        { "label": "Sound when a task needs you" }
       ] },
       { "title": "What reaches this device", "on": ["ios", "android"], "why": "the kinds of push for this phone", "rows": [] }
     ],
@@ -89,12 +89,12 @@
         { "label": "Developer tools" },
         { "label": "Agents may use the clipboard", "on": ["web", "ios", "android"] }
       ] },
-      { "title": "Sidebar", "on": ["web"], "why": "the desktop sidebar and its device-local visibility settings only exist in the web and desktop apps", "rows": [
-        { "label": "Later", "on": ["web"] },
-        { "label": "Scheduled", "on": ["web"] },
-        { "label": "Inbox", "on": ["web"] },
-        { "label": "To-dos", "on": ["web"] },
-        { "label": "Bots", "on": ["web"] }
+      { "title": "Sidebar", "rows": [
+        { "label": "Later" },
+        { "label": "Scheduled" },
+        { "label": "Inbox", "on": ["web"], "why": "the Inbox is on the computer only" },
+        { "label": "To-dos" },
+        { "label": "Bots" }
       ] },
       { "title": "Links", "rows": [
         { "label": "Open links in", "on": ["web", "ios", "android"] }

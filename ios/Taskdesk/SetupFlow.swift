@@ -156,7 +156,7 @@ enum SetupFlow {
         ScreenDef(id: .invite, code: "J1", phase: .server, title: "Connect to your server", primary: "Connect", shown: serverShown, next: [ // i18n-ignore: a key of tr
             Edge(to: .practice, commit: true, connect: true),
         ]),
-        ScreenDef(id: .practice, code: "P0", phase: .you, title: "Practice the keys", primary: "Next", optional: true, shown: { c, _ in c.keys }, next: [ // i18n-ignore: a key of tr
+        ScreenDef(id: .practice, code: "P0", phase: .you, title: "Try the keys in the demo", primary: "Next", optional: true, shown: { c, _ in c.keys }, next: [ // i18n-ignore: a key of tr
             Edge(to: .hello),
         ]),
         ScreenDef(id: .hello, code: "P1", phase: .you, title: "What should your agents call you?", primary: "Continue", next: [ // i18n-ignore: a key of tr

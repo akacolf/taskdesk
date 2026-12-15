@@ -286,6 +286,13 @@ export function noteSecretCheck(person: string, name: string, service: string, c
   if (found) noteSecret(person, found.vault.slug, found.item.id, { check: { ok: check.ok, detail: check.detail.slice(0, 200), at: check.at ?? Date.now() } });
 }
 
+/** The last check of this key: true, false, or null when it has not been checked. */
+export function secretCheckState(person: string | null | undefined, name: string | undefined): boolean | null {
+  if (!name || !SECRET_NAME.test(name)) return null;
+  const ok = findSecret(pw(person), name)?.item.secret?.check?.ok;
+  return ok === true || ok === false ? ok : null;
+}
+
 /** Whether the person has this key at all (any level, or an older copy): a program may ask for it (an "Asks you" key
  *  through the kit, in a task). */
 export function secretKnown(person: string | null | undefined, name: string | undefined): boolean {

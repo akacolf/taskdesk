@@ -300,6 +300,10 @@ const DE = {
   Connect: 'Verbinden',
   'No server yet? One with any cloud provider sets itself up, no SSH needed.': 'Noch kein Server? Einer bei einem beliebigen Cloud-Anbieter richtet sich selbst ein, ganz ohne SSH.',
   'Set up a new server': 'Neuen Server einrichten',
+  // The start page's demo (connect.cjs; web/demo.html)
+  'Just looking? Try Taskdesk with sample tasks first, no server needed.': 'Erst mal schauen? Probier Taskdesk mit Beispielaufgaben aus, ganz ohne Server.',
+  'Try Taskdesk with sample tasks. Nothing leaves this computer (D)': 'Probier Taskdesk mit Beispielaufgaben aus. Nichts verlässt diesen Computer (D)',
+  'Try the demo': 'Demo ausprobieren',
   'Back to your server setup': 'Zurück zur Einrichtung deines Servers',
   'Connect to another server with its invite link or address': 'Mit einem anderen Server verbinden, per Einladungslink oder Adresse',
   'Change server': 'Server wechseln',

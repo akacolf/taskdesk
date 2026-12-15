@@ -92,3 +92,29 @@ test('no git checkout, a gone snapshot, and pruning', () => {
   assert.deepEqual(parseSnapshot(`Welcome!\r\nTDSNAP ok ${'b'.repeat(40)} /x y\r\n`), { commit: 'b'.repeat(40), top: '/x y' });
   assert.deepEqual(parseRestore('TDSNAP n a.txt\r\nTDSNAP stat 1 2\r\nTDSNAP done\r\n'), { canRewind: true, filesChanged: ['a.txt'], insertions: 1, deletions: 2 });
 });
+
+test('restore: only the task\'s own folder; another task\'s files and the person\'s own stay', () => {
+  const dir = repo();
+  fs.mkdirSync(path.join(dir, 'pkg-a'));
+  fs.mkdirSync(path.join(dir, 'pkg-b'));
+  fs.writeFileSync(path.join(dir, 'pkg-a', 'a.txt'), 'a1\n');
+  fs.writeFileSync(path.join(dir, 'pkg-b', 'b.txt'), 'b1\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'packages');
+  // Task A takes its snapshot, then task B and the person work in the same checkout, and A edits its own file.
+  const snap = parseSnapshot(sh(snapshotScript(path.join(dir, 'pkg-a'), 'task-a', 1)))!;
+  fs.writeFileSync(path.join(dir, 'pkg-b', 'b.txt'), 'b2\n');
+  fs.writeFileSync(path.join(dir, 'pkg-b', 'new-feature.txt'), 'b feature\n');
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'mine\n');
+  fs.writeFileSync(path.join(dir, 'pkg-a', 'a.txt'), 'a2\n');
+  fs.writeFileSync(path.join(dir, 'pkg-a', 'made-by-a.txt'), 'x\n');
+
+  const preview = parseRestore(sh(restoreScript(snap.top, snap.commit, true, path.join(dir, 'pkg-a'))));
+  assert.deepEqual(preview.filesChanged!.sort(), ['pkg-a/a.txt', 'pkg-a/made-by-a.txt']);
+  assert.equal(parseRestore(sh(restoreScript(snap.top, snap.commit, false, path.join(dir, 'pkg-a')))).canRewind, true);
+  assert.equal(fs.readFileSync(path.join(dir, 'pkg-a', 'a.txt'), 'utf8'), 'a1\n');
+  assert.equal(fs.existsSync(path.join(dir, 'pkg-a', 'made-by-a.txt')), false);
+  assert.equal(fs.readFileSync(path.join(dir, 'pkg-b', 'b.txt'), 'utf8'), 'b2\n', 'task B\'s edit stays');
+  assert.equal(fs.readFileSync(path.join(dir, 'pkg-b', 'new-feature.txt'), 'utf8'), 'b feature\n', 'task B\'s new file stays');
+  assert.equal(fs.readFileSync(path.join(dir, 'notes.txt'), 'utf8'), 'mine\n', 'a file of the person stays');
+});

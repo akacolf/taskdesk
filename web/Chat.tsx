@@ -4,7 +4,7 @@ import { withFace } from "./botface.ts";
 import { BotFace, parseFace } from "./BotFace.tsx";
 import { deferSend, keptKey, RefChips, useAttachments } from "./Attach.tsx";
 import { dropRef, goneRefs, imageRef, insertRef, refParts, splitAttachments } from "./imagerefs.ts";
-import { DictationState, HoldLive, useDictationBox, useHoldMark, useVoice, VoiceBar, VoiceError, VoiceHead, VoiceLive, VoiceMic, VOICE_CANCEL, VOICE_RETRY, isVoiceCancelKey, isVoiceRetryKey } from "./Voice.tsx";
+import { DictationState, HoldBar, useDictationBox, useHoldMark, useVoice, VoiceBar, VoiceError, VoiceHead, VoiceLive, VoiceMic, VOICE_CANCEL, VOICE_RETRY, isVoiceCancelKey, isVoiceRetryKey } from "./Voice.tsx";
 import { around, dictate, takeWorking, type Dictated } from "./voicetext.ts";
 import { cancelableVoice, retryableVoice, type Recording } from "./voice.ts";
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -1035,13 +1035,26 @@ function PageCard({ ev }: { ev: Ev<"activity"> }) {
 
 function ActivityRow({ ev, onOpenTask, taskId, events }: { ev: Ev<"activity">; onOpenTask?: (id: string) => boolean | void; taskId: string; events?: ChatEvent[] }) {
   const tr = useT();
+  // A clipped activity line shows its whole text in a tip; a line that fits needs none.
+  const [clipped, setClipped] = useState(false);
+  const textRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    const check = () => setClipped(el.scrollWidth > el.clientWidth + 1);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ev.text, ev.ref?.title, ev.who]);
   if (ev.act === "page" && ev.url) return <PageCard ev={ev} />;
   if (ev.act === "widget" && ev.html) return <WidgetCard id={ev.id} taskId={taskId} title={ev.title ?? tr("Visual")} html={ev.html} folded={ev.folded} aspect={ev.aspect} at={ev.at} versions={widgetVersions(events ?? [], ev.title ?? "Visual")} url={ev.url} />;
   const Icon = ACT_ICON[ev.act] ?? I.clock;
+  const full = [serverText(ev.text), ev.who ? serverText(ev.who) : "", ev.ref ? serverText(ev.ref.title) : ""].filter(Boolean).join(" ");
   return (
     <div className="act-row" data-act={ev.act}>
       <span className="act-ico"><Icon /></span>
-      <span className="act-text">
+      <span className="act-text" ref={textRef} data-tip={clipped ? full : undefined}>
         {serverText(ev.text)}
         {ev.ref && (
           <>
@@ -3033,7 +3046,7 @@ export function Chat(props: {
         {composing && strip}
         {composing && (
           // Its state as classes, not `:has()` in the CSS (the box changes on every key; styles.css).
-          <div className={`composer${voice.recording ? " voicing" : ""}${canSend || dictation.working ? " can-send" : ""}${hold === "dictating" ? " holding" : ""}${hold === "polishing" ? " hold-polish" : ""}`}>
+          <div className={`composer${voice.recording || hold.phase === "dictating" ? " voicing" : ""}${canSend || dictation.working ? " can-send" : ""}`}>
             {quote && (
               <QuoteBlock
                 quote={quote}
@@ -3059,7 +3072,7 @@ export function Chat(props: {
             <Textarea
               bare
               ref={composerRef}
-              className={[liveText && !draft ? "has-live" : "", hold === "dictating" ? "dictating" : "", hold === "polishing" ? "polishing" : ""].filter(Boolean).join(" ") || undefined}
+              className={[liveText && !draft ? "has-live" : "", hold.phase === "dictating" ? "dictating" : "", hold.phase === "polishing" ? "polishing" : ""].filter(Boolean).join(" ") || undefined}
               // On a phone the box is always there: no keyboard until it is tapped.
               autoFocus={!props.onBack}
               // A reopened draft continues at its end, not before the old text.
@@ -3160,8 +3173,13 @@ export function Chat(props: {
               <span className="composer-btns">
                 {/* Dictation as one pill next to the send button: recording (× · time · wave · ✓), then
                     "Transcribing…" until the text is in the box; ↵ meanwhile sends it once it is ready. */}
-                {voice.recording ? <VoiceBar voice={voice} /> : <DictationState box={task.id} />}
-                {!voice.recording && <HoldLive phase={hold} />}
+                {voice.recording ? <VoiceBar voice={voice} /> : hold.phase === "dictating" ? <HoldBar started={hold.started} levels={hold.levels} /> : hold.phase === "polishing" ? (
+                  <div className="voice-pill" role="status" aria-label={tr("Transcribing…")}>
+                    <span className="voice-pill-text td-shimmer-text">{tr("Transcribing…")}</span>
+                  </div>
+                ) : (
+                  <DictationState box={task.id} />
+                )}
                 {/* The mic sits next to the send button; while its text is written down the pill takes its place. */}
                 {!dictation.working && <VoiceMic voice={voice} />}
                 {voice.recording ? null : task.busy && !draft.trim() && !files.items.length && !dictation.working ? (

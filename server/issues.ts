@@ -1,3 +1,4 @@
+import { applyDueFields } from './duefields.ts';
 // Issues (docs/todos.md): the person's to-dos grown into an issue tracker like Linear, shared with the team.
 // One file for the whole server, <data>/issues.json: every issue, the groups and the labels. Before it each person had
 // their own to-do file (<data>/todos.json, <data>/people/<id>/todos.json); `migrate` moves them in once and keeps the old
@@ -14,7 +15,7 @@ import { DATA_DIR, broadcast, eventsLoaded, getEvents, getTask, listTasks, onCha
 import { setAside } from './setaside.ts';
 import { isMultiplayer, listPeople } from './people.ts';
 import { dueZone, personZone } from './cronzone.ts';
-import { cleanDue, cleanGroupName, cleanRemind, nextColor, pastFires, type Zone } from '../web/todos.ts';
+import { cleanDue, cleanGroupName, nextColor, pastFires, type Zone } from '../web/todos.ts';
 import { cleanLabel, groupKeyFor, ISSUE_STATUSES, type IssueStatus } from '../web/issues.ts';
 
 export type { IssueStatus } from '../web/issues.ts';
@@ -235,11 +236,13 @@ function ensureLabels(f: File, names: string[]) {
 
 export type IssueList = { issues: Issue[]; groups: Group[]; labels: Label[]; people: { id: string; name: string }[]; me: string };
 
-export function listIssues(person: string | null, opts: { task?: string } = {}): IssueList {
+export function listIssues(person: string | null, opts: { task?: string; open?: 'mine' } = {}): IssueList {
   const f = load();
   const me = meOf(person);
   let issues = f.issues.filter((i) => sees(f, me, i));
   if (opts.task) issues = issues.filter((i) => i.agentTask === opts.task || i.taskId === opts.task);
+  // `open=mine`: the person's own open to-dos (what an agent checks before it ticks one it finished).
+  if (opts.open === 'mine') issues = issues.filter((i) => i.assignee === me && !closed(i.status));
   const people = isMultiplayer() ? listPeople().map((p) => ({ id: p.id, name: p.name })) : [{ id: 'me', name: 'You' }];
   const used = new Set(issues.flatMap((i) => i.labels));
   return { issues, groups: f.groups.filter((g) => seesGroup(me, g)), labels: f.labels.filter((l) => used.has(l.name)), people, me };
@@ -308,15 +311,8 @@ function fieldsOf(f: File, me: string, body: Record<string, unknown>): { error?:
       set.assignee = p.id;
     }
   }
-  if ('due' in body) {
-    if (body.due === null || body.due === '') set.due = null;
-    else {
-      const d = cleanDue(body.due);
-      if (!d) return { error: 'due must be "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" (local time).', set };
-      set.due = d;
-    }
-  }
-  if ('remind' in body) set.remind = cleanRemind(body.remind);
+  const error = applyDueFields(body, set);
+  if (error) return { error, set };
   if ('taskId' in body) set.taskId = isTaskId(body.taskId) ? (body.taskId as string) : null;
   if ('agentTask' in body) set.agentTask = isTaskId(body.agentTask) ? (body.agentTask as string) : null;
   if ('order' in body && Number.isFinite(Number(body.order))) set.order = Number(body.order);
@@ -621,7 +617,8 @@ export function startedByAgent(person: string | null, ref: string, taskId: strin
   const f = load();
   const i = findIssue(person, ref);
   if (!i) return;
-  apply(f, i, { agentTask: taskId, assignee: 'agent', status: 'progress' }, meOf(person));
+  // The to-do stays the person's (on their list, with the agent's state): the agent does it and ticks it.
+  apply(f, i, { agentTask: taskId, assignee: i.assignee && i.assignee !== 'agent' ? i.assignee : meOf(person), status: 'progress' }, meOf(person));
   save(f);
   pushToCard(i);
 }

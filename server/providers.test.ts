@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountOf, antigravityErrorStatus, cannotRunText, catalogExisting, claudeCannotRun, defaultKeyName, inferProvider, probeAntigravity, refusedModel, nearAddress, needsKey, parseCodexRateLimits, parseOpenRouterUsage, withCustomKey, type Provider } from './providers.ts';
+import { accountOf, antigravityErrorStatus, cannotRunText, catalogExisting, claudeCannotRun, defaultKeyName, firstWorking, inferProvider, pickKey, probeAntigravity, refusedModel, nearAddress, needsKey, parseCodexRateLimits, parseOpenRouterUsage, withCustomKey, type Provider } from './providers.ts';
 
 const claude: Provider = { id: 'claude', kind: 'claude', name: 'Claude', models: ['opus', 'sonnet'] };
 const openrouter: Provider = { id: 'openrouter', kind: 'openrouter', name: 'OpenRouter', models: ['moonshotai/kimi-k3.1-pro', 'shared/model'] };
@@ -269,4 +269,57 @@ test('antigravityErrorStatus only says Not signed in for auth errors or empty ou
   );
   assert.equal(antigravityErrorStatus('ETIMEDOUT contacting cloudcode-pa.googleapis.com'), 'ETIMEDOUT contacting cloudcode-pa.googleapis.com');
   assert.equal(antigravityErrorStatus('x'.repeat(200)).length, 160);
+});
+
+test('pickKey: a working own key stays private; a missing or refused own key uses a shared key', () => {
+  const shared = [{ key: 'shared-key', source: 'tim', refused: false }];
+  assert.deepEqual(pickKey('own-key', false, shared), { key: 'own-key' });
+  assert.deepEqual(pickKey('own-key', true, shared), { key: 'shared-key', sharedFrom: 'tim' });
+  assert.deepEqual(pickKey(null, false, shared), { key: 'shared-key', sharedFrom: 'tim' });
+  assert.deepEqual(pickKey('own-key', true, [{ key: 'shared-key', source: 'tim', refused: true }]), { key: 'own-key' });
+  assert.deepEqual(pickKey('own-key', true, []), { key: 'own-key' });
+  assert.deepEqual(pickKey(null, false, []), { key: null });
+  assert.deepEqual(
+    pickKey(null, false, [{ key: 'bad', source: 'a', refused: true }, { key: 'ok', source: 'b', refused: false }]),
+    { key: 'ok', sharedFrom: 'b' },
+  );
+});
+
+test('firstWorking: a viewer with no grant is checked; a grant is not hidden by a dead or full own sign-in', async () => {
+  const none = await firstWorking([], 'janik', async (source) => ({ ok: source === 'janik' }));
+  assert.equal(none.source, 'janik');
+  assert.equal(none.shared, false);
+  assert.deepEqual(none.hits, []);
+
+  const seen: (string | null | undefined)[] = [];
+  const onlyShared = await firstWorking([{ source: 'tim' }], 'janik', async (source) => {
+    seen.push(source);
+    return { ok: true, usage: [{ pct: 10 }] };
+  });
+  assert.deepEqual(seen, ['tim']);
+  assert.equal(onlyShared.source, 'tim');
+  assert.equal(onlyShared.shared, true);
+
+  const ownDead = await firstWorking([{ source: 'janik' }, { source: 'tim' }], 'janik', async (source) => (
+    source === 'janik' ? { ok: false } : { ok: true, usage: [{ pct: 40 }] }
+  ));
+  assert.equal(ownDead.source, 'tim');
+  assert.equal(ownDead.shared, true);
+
+  const soon = Date.now() + 3_600_000;
+  const ownFull = await firstWorking([{ source: 'janik' }, { source: 'tim' }], 'janik', async (source) => (
+    source === 'janik' ? { ok: true, usage: [{ pct: 100, resetsAt: soon }] } : { ok: true, usage: [{ pct: 10 }] }
+  ));
+  assert.equal(ownFull.source, 'tim');
+  assert.deepEqual(ownFull.hits.map((h) => h.person), ['janik']);
+
+  const allFull = await firstWorking([{ source: 'janik' }, { source: 'tim' }], 'janik', async () => ({ ok: true, usage: [{ pct: 100, resetsAt: soon }] }));
+  assert.equal(allFull.source, 'janik');
+  assert.equal(allFull.shared, false);
+  assert.deepEqual(allFull.hits.map((h) => h.person), ['tim']);
+
+  const allFail = await firstWorking([{ source: 'janik' }, { source: 'tim' }], 'janik', async (source) => ({ ok: false, out: source }));
+  assert.equal(allFail.source, 'janik');
+  assert.equal(allFail.result.ok, false);
+  assert.deepEqual(allFail.hits, []);
 });

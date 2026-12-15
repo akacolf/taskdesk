@@ -98,12 +98,13 @@ object SettingsTree {
         )
     }
 
-    /** Settings › Notifications (NotificationsPage): this phone's push and the kinds that reach it. */
+    /** Settings › Notifications (NotificationsPage): this phone's push, its sound when a task needs you, and the kinds that reach it. */
     object Notifications {
         const val NOTIFICATIONS = "Notifications"
+        const val SOUND = "Sound when a task needs you"
         const val REACHES = "What reaches this device"
         val groups = listOf(
-            Group("", listOf(NOTIFICATIONS)),
+            Group("", listOf(NOTIFICATIONS, SOUND)),
             Group(REACHES, emptyList()),
         )
     }
@@ -130,11 +131,16 @@ object SettingsTree {
         )
     }
 
-    /** Settings › App (AppPage): the app's language, Developer tools, links, this device and help. */
+    /** Settings › App (AppPage): the app's language, Developer tools, visible sections, links, this device and help. */
     object App {
         const val LANGUAGE = "Language"
         const val DEVELOPER = "Developer tools"
         const val CLIPBOARD = "Agents may use the clipboard"
+        const val SIDEBAR = "Sidebar"
+        const val LATER = "Later"
+        const val SCHEDULED = "Scheduled"
+        const val TODOS = "To-dos"
+        const val BOTS = "Bots"
         const val LINKS = "Links"
         const val OPEN_LINKS = "Open links in"
         const val THIS_DEVICE = "This device"
@@ -146,6 +152,7 @@ object SettingsTree {
         const val PRIVACY = "Privacy policy"
         val groups = listOf(
             Group("", listOf(LANGUAGE, DEVELOPER, CLIPBOARD)),
+            Group(SIDEBAR, listOf(LATER, SCHEDULED, TODOS, BOTS)),
             Group(LINKS, listOf(OPEN_LINKS)),
             Group(THIS_DEVICE, listOf(FULL_WIDTH, HAPTICS, QUICK_LINK)),
             Group(HELP, listOf(WELCOME_TOUR, PRIVACY)),

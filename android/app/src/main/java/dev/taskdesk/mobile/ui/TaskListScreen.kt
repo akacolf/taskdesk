@@ -212,6 +212,9 @@ fun TaskListScreen(
     onNewInProject: ((String) -> Unit)? = null,
     /** The server browser's live view (the globe in the top bar); null: this server has none for me. */
     onBrowser: (() -> Unit)? = null,
+    /** Settings › App › Sidebar: whether the Later and Scheduled tiles show under Chats on this device. */
+    showLater: Boolean = true,
+    showScheduled: Boolean = true,
 ) {
     val p = LocalPalette.current
     // Chats: Active (with the working chip, Needs you · Working as two segments); Later, Scheduled and Archived open
@@ -385,13 +388,13 @@ fun TaskListScreen(
                         if (archiveMore) SkeletonRows(if (rows.isEmpty()) 5 else 2)
                     }
                     botsSection(botRows, botFolds, onOpen)
-                    // Under the chats: Later, Scheduled and Archived as one row of three tiles, each opening its list.
+                    // Under the chats: Later, Scheduled and Archived as one row of tiles (respecting Settings › App › Sidebar).
                     if (!sub && loaded && want.isEmpty()) item(key = "view-tiles") {
                         val count = { s: Segment -> listFor(shown, s, workingChip = workingChip, botsOn = botsOn).count { it.second.id !in hidden } }
                         ViewTiles(
-                            listOf(
-                                ViewTile(Segment.LATER, Glyphs.Schedule, count(Segment.LATER)),
-                                ViewTile(Segment.FLOWS, Glyphs.Event, count(Segment.FLOWS)),
+                            listOfNotNull(
+                                if (showLater) ViewTile(Segment.LATER, Glyphs.Schedule, count(Segment.LATER)) else null,
+                                if (showScheduled) ViewTile(Segment.FLOWS, Glyphs.Event, count(Segment.FLOWS)) else null,
                                 ViewTile(Segment.ARCHIVE, Glyphs.Archive, count(Segment.ARCHIVE)),
                             ),
                             onSegment,

@@ -111,7 +111,7 @@ object SetupFlow {
         Screen("invite", "J1", "server", "Connect to your server", "Connect", shown = noServer, next = listOf(
             Edge("practice", commit = true, connect = true),
         )),
-        Screen("practice", "P0", "you", "Practice the keys", "Next", optional = true, shown = { c, _ -> c.keys }, next = listOf(Edge("hello"))),
+        Screen("practice", "P0", "you", "Try the keys in the demo", "Next", optional = true, shown = { c, _ -> c.keys }, next = listOf(Edge("hello"))),
         Screen("hello", "P1", "you", "What should your agents call you?", "Continue", next = listOf(Edge("model"))),
         Screen("model", "P2", "ai", "Connect your AI account", "Sign in with Claude", optional = true, next = listOf(Edge("github"))),
         Screen("github", "P3", "extras", "Connect GitHub", "Continue", optional = true, shown = { _, a -> a.dev == true }, next = listOf(Edge("bring"))),
