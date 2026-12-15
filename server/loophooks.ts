@@ -10,7 +10,8 @@
 // (`loopFailed`: a hint for the error, a log), and before each turn's message the UserPromptSubmit
 // hooks (`loopPrompt`: context for the model, or a refusal of the message), and when the model ends its turn the Stop
 // hooks (`loopStop`: a reason to go on), and before a compaction the PreCompact hooks (`loopPreCompact`: instructions
-// for the summary). Tests: agentloop.test.ts, loophooks.test.ts.
+// for the summary), and when a turn starts or resumes the session and after a compaction the SessionStart hooks
+// (`loopSessionStart`: context such as the branch or open issues). Tests: agentloop.test.ts, loophooks.test.ts.
 import { levelBlock } from '../kit/hooks/merge-needs-green.mjs';
 import { eventHooks, matches, postToolHooks, preToolHooks, runEventHook, runHook, runPostHook, type GuardAnswer, type HookEntry } from '../kit/lib/pretool.mjs';
 
@@ -202,5 +203,35 @@ export function loopPreCompact(o: { cwd: string; env: Record<string, string>; se
       if (r?.code === 0 && r.out.trim()) said.push(r.out.trim());
     }
     return said.length ? said.join('\n\n') : null;
+  };
+}
+
+/**
+ * The loop's SessionStart hooks for one session: when a turn starts the session (`startup`), resumes it (`resume`: as
+ * Claude Code, which Taskdesk resumes for every turn) and after a compaction (`compact`), every hook whose matcher
+ * matches the source, in order, as Claude Code runs them, with `source` and `model` in the JSON on stdin. Exit 0's plain
+ * stdout and a JSON answer's `hookSpecificOutput.additionalContext` are context for the model; exit 2 (its stderr goes
+ * only to the person in Claude Code), another exit or a timeout says nothing, and a hook never stops the turn. Stop runs
+ * no hook after it.
+ */
+export function loopSessionStart(o: { cwd: string; env: Record<string, string>; sessionId: string; hooks?: HookEntry[]; signal?: AbortSignal }) {
+  const hooks = o.hooks ?? eventHooks('SessionStart', o.cwd);
+  return async (source: 'startup' | 'resume' | 'compact', model: string): Promise<string | null> => {
+    const said: string[] = [];
+    for (const h of hooks) {
+      if (!matches(h.matcher, source)) continue;
+      if (o.signal?.aborted) break;
+      const r = await runEventHook(h, { session_id: o.sessionId, cwd: o.cwd, hook_event_name: 'SessionStart', source, model }, o);
+      if (r?.code !== 0) continue;
+      const out = r.out.trim();
+      const j = jsonAnswer(out);
+      if (!j) {
+        if (out) said.push(out);
+        continue;
+      }
+      const extra = j.hookSpecificOutput?.additionalContext;
+      if (typeof extra === 'string' && extra.trim()) said.push(extra.trim());
+    }
+    return said.length ? said.join('\n') : null;
   };
 }

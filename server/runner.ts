@@ -88,7 +88,7 @@ import { accountsOf } from './vault.ts';
 import { CALLER, dropEngineServers, handleEngineMcp, registerEngineServers, setTaskdeskHandler, type SdkServer } from './enginemcp.ts';
 import { LoopHttpError, askOnce, lineCount, runLoop, type ExternalTool, type LoopOptions, type LoopUsage } from './agentloop.ts';
 import { loopFunctionName, loopEndpoint, loopInstructions, loopWindow, LOOP_NOTE, loopIntro } from './loopturn.ts';
-import { loopAfter, loopFailed, loopGuard, loopPreCompact, loopPrompt, loopStop } from './loophooks.ts';
+import { loopAfter, loopFailed, loopGuard, loopPreCompact, loopPrompt, loopSessionStart, loopStop } from './loophooks.ts';
 import { codexHooks } from './codexhooks.ts';
 import { kitDir } from './github.ts';
 import { limitIsAccountWide, limitStops, noteRateLimit } from './accounts.ts';
@@ -3246,6 +3246,8 @@ async function runLoopTurn(task: Task, run: Run, provider: Provider, message: st
       stop: loopStop({ cwd: task.cwd, env, sessionId, signal: run.abort.signal }),
       // Before a compaction: the PreCompact hooks (instructions for the summary).
       preCompact: loopPreCompact({ cwd: task.cwd, env, sessionId, signal: run.abort.signal }),
+      // When a turn starts or resumes the session, and after a compaction: the SessionStart hooks (context).
+      sessionStart: loopSessionStart({ cwd: task.cwd, env, sessionId, signal: run.abort.signal }),
       contextWindow: window,
       onText: (text) => addEvent(task.id, { kind: 'assistant', text }),
       onTool: (id, display, input, result) => {

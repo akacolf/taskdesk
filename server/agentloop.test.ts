@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chatUrl, complete, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, STOP_HOOK_MAX, type LoopUsage, type Msg } from './agentloop.ts';
 import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, loopWindow, _resetLoopWindowCache, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
-import { eventHooks, loopAfter, loopFailed, loopGuard, loopPreCompact, loopPrompt, loopStop, matches, postToolHooks, preToolHooks } from './loophooks.ts';
+import { eventHooks, loopAfter, loopFailed, loopGuard, loopPreCompact, loopPrompt, loopSessionStart, loopStop, matches, postToolHooks, preToolHooks } from './loophooks.ts';
 import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loop-'));
@@ -368,6 +368,43 @@ test('PostToolUseFailure hooks tell the model about a failed call, as in Claude 
   const toModel = s.seen[1].req.messages.filter((m) => m.role === 'tool').map((m) => m.content as string);
   assert.match(toModel[0], /^Error: out\n\[exit code 3\]\n\n\[PostToolUseFailure hook\]\nrun pnpm install first/);
   assert.equal(fs.existsSync(path.join(work, 'b.ts')), false);
+});
+
+test('SessionStart hooks add context when a turn starts or resumes the session and after a compaction, as in Claude Code', async () => {
+  const home = fs.mkdtempSync(path.join(dir, 'home-'));
+  const work = fs.mkdtempSync(path.join(dir, 'work-'));
+  fs.mkdirSync(path.join(work, '.git'));
+  fs.mkdirSync(path.join(work, '.claude'));
+  const seenBy = path.join(work, 'seen.json');
+  fs.writeFileSync(path.join(work, '.claude', 'settings.json'), JSON.stringify({ hooks: { SessionStart: [
+    { hooks: [{ type: 'command', command: `cat > '${seenBy}'; echo 'branch: feat/x'` }] },
+    { matcher: 'startup', hooks: [{ type: 'command', command: 'echo \'{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"open issue #12"}}\'' }] },
+    { matcher: 'compact', hooks: [{ type: 'command', command: 'echo threads came back' }] },
+    { matcher: '*', hooks: [{ type: 'command', command: 'echo only for the person >&2; exit 2' }] },
+  ] } }));
+  const hooks = eventHooks('SessionStart', work, home);
+  assert.deepEqual(hooks.map((h) => h.matcher ?? ''), ['', 'startup', 'compact', '*']);
+  const env = { PATH: process.env.PATH ?? '', HOME: home };
+  const started = loopSessionStart({ cwd: work, env, sessionId: 'loop-start', hooks });
+  assert.equal(await started('startup', 'fake/model'), 'branch: feat/x\nopen issue #12');
+  assert.deepEqual(JSON.parse(fs.readFileSync(seenBy, 'utf8')), { session_id: 'loop-start', cwd: work, hook_event_name: 'SessionStart', source: 'startup', model: 'fake/model' });
+  assert.equal(await started('resume', 'fake/model'), 'branch: feat/x', 'the startup hook does not run on resume; exit 2 says nothing to the model');
+  assert.equal(await started('compact', 'fake/model'), 'branch: feat/x\nthreads came back');
+  // In turns: the first turn starts the session, the next resumes it; the context goes with the message, before the
+  // UserPromptSubmit hooks' context.
+  const s = await fakeServer([{ text: 'one' }, { text: 'two' }, { text: 'summary of it all' }]);
+  const sources: string[] = [];
+  const o = { ...base(s.url, 'session-start'), cwd: work, sessionStart: async (src: 'startup' | 'resume' | 'compact', model: string) => (sources.push(src), started(src, model)), prompt: async () => ({ context: 'from the prompt hook' }) };
+  await runLoop(o, 'first', 'loop-start');
+  await runLoop(o, 'second', 'loop-start');
+  assert.equal(s.seen[0].req.messages.at(-1)?.content, 'first\n\n[SessionStart hook]\nbranch: feat/x\nopen issue #12\n\n[UserPromptSubmit hook]\nfrom the prompt hook');
+  assert.equal(s.seen[1].req.messages.at(-1)?.content, 'second\n\n[SessionStart hook]\nbranch: feat/x\n\n[UserPromptSubmit hook]\nfrom the prompt hook');
+  // /compact runs only the compact source, and its context comes back with the summary.
+  await runLoop(o, '/compact', 'loop-start');
+  await s.close();
+  assert.deepEqual(sources, ['startup', 'resume', 'compact']);
+  const saved = JSON.parse(fs.readFileSync(o.sessionFile, 'utf8')) as { messages: { content: string }[] };
+  assert.match(saved.messages[0].content, /summary of it all\n\]\n\n\[SessionStart hook\]\nbranch: feat\/x\nthreads came back/);
 });
 
 test('UserPromptSubmit hooks add context to the message or refuse it, as in Claude Code', async () => {

@@ -85,6 +85,10 @@ export type LoopOptions = LoopHooks & {
   /** Before a compaction (`manual`: `/compact`, `auto`: near the window; `instructions`: what follows `/compact`): more
    *  instructions for the summary (loophooks.ts `loopPreCompact`: the person's PreCompact hooks). */
   preCompact?: (trigger: 'manual' | 'auto', instructions: string) => Promise<string | null>;
+  /** When a turn starts a session (`startup`: a new one, `resume`: a saved one, as Claude Code resumes it every turn)
+   *  and after a compaction (`compact`): context for the model (loophooks.ts `loopSessionStart`: the person's
+   *  SessionStart hooks). A `/compact` turn runs only `compact`. */
+  sessionStart?: (source: 'startup' | 'resume' | 'compact', model: string) => Promise<string | null>;
   fetch?: typeof fetch;
 };
 
@@ -545,7 +549,10 @@ export async function compactSession(o: LoopOptions, s: Session, instructions = 
   if (ans.usage) o.onUsage?.(uniqueUsage(ans.usage, `${s.id}:compact:${Date.now().toString(36)}`));
   const summary = ans.content.trim();
   if (!summary) return null;
-  const note: Msg = { role: 'user', content: `[Taskdesk: the earlier part of this conversation was compacted. Its summary:\n${summary}\n]${keepTail ? '' : '\n\nGo on with the task from where the summary ends.'}` };
+  // SessionStart with source "compact", as in Claude Code: what a hook says comes back with the summary.
+  const started = o.sessionStart && !o.signal?.aborted ? await o.sessionStart('compact', o.model).catch(() => null) : null;
+  const context = started ? `\n\n[SessionStart hook]\n${started}` : '';
+  const note: Msg = { role: 'user', content: `[Taskdesk: the earlier part of this conversation was compacted. Its summary:\n${summary}\n]${context}${keepTail ? '' : '\n\nGo on with the task from where the summary ends.'}` };
   s.messages = keepTail ? [note, { role: 'assistant', content: 'Understood.' }, ...tail] : [note];
   const after = estimate(s.messages) + fixed;
   o.onCompact?.(before, after, summary);
@@ -590,11 +597,15 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
     save();
     return { lastText: '', steps: 0, stopped: 'end', sessionId: s.id };
   }
+  // SessionStart, as in Claude Code, which Taskdesk starts (or resumes) for every turn: context for the model, before
+  // the UserPromptSubmit hooks; it goes with the message.
+  const started = o.sessionStart && !o.signal?.aborted ? await o.sessionStart(s.messages.length ? 'resume' : 'startup', o.model).catch(() => null) : null;
   // UserPromptSubmit, as in Claude Code: a hook may refuse the message, or add context the model gets with it.
   const hook = o.prompt && !o.signal?.aborted ? await o.prompt(message) : null;
   if (o.signal?.aborted) return { lastText: '', steps: 0, stopped: 'aborted', sessionId: s.id };
   if (hook?.block) return { lastText: '', steps: 0, stopped: 'blocked', sessionId: s.id, blocked: hook.block };
-  s.messages.push({ role: 'user', content: hook?.context ? `${message}\n\n[UserPromptSubmit hook]\n${hook.context}` : message });
+  const extra = [started && `[SessionStart hook]\n${started}`, hook?.context && `[UserPromptSubmit hook]\n${hook.context}`].filter(Boolean);
+  s.messages.push({ role: 'user', content: [message, ...extra].join('\n\n') });
   save();
   const ext = new Map((o.tools ?? []).map((t) => [t.name, t]));
   const builtins = o.builtins === false ? [] : BUILTINS;
