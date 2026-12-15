@@ -306,7 +306,7 @@ object Demo {
                     mapOf("id" to "b2", "title" to t["title"], "bot" to s.ledger, "spent" to 3.0, "budget" to s.ledger["budget"], "budgetState" to "ok", "shipped" to 14,
                         "lastWake" to now - 6 * 60_000, "nextWake" to now + 5 * 3_600_000, "needsYou" to (t["ownerOffer"] != null))
                 }))
-                // The server browser: a profile, so the Browser tab shows; the live view itself is DemoLive.
+                // The server browser: a profile, so the Chats screen's globe shows; the live view itself is DemoLive.
                 url == "/api/browser" -> encode(mapOf("enabled" to true, "profiles" to listOf(mapOf("name" to "demo", "state" to "running"))))
                 url == "/api/bug-reports" -> encode(mapOf("sending" to false, "offers" to s.bugOffers, "reports" to s.reports, "repo" to "taskdeskdev/taskdesk", "github" to null))
                 url == "/api/accounts" -> encode(listOf(

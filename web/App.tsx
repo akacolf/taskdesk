@@ -7990,13 +7990,22 @@ export function App() {
             </span>
           )}
         </div>
+        {phone && phoneTab === "tasks" && (tab === "reminders" || tab === "workflows" || tab === "archived") && (
+          // Later, Scheduled or Archived opened from the tiles below the chats: a page with a way back.
+          <header className="phone-new-head phone-view-head">
+            <Button variant="ghost" size="sm" className="phone-back" onClick={() => switchTab("input")} aria-label={tr("Back to the chats")}>
+              <I.back />
+              <span>{tr("Chats")}</span>
+            </Button>
+          </header>
+        )}
         {phone && (
           <div className="phone-head">
-            <h1>{tr(phoneTab === "todos" ? "To-dos" : phoneTab === "bots" ? "Bots" : "Chats")}</h1>
+            <h1>{tr(phoneTab === "todos" ? "To-dos" : phoneTab === "bots" ? "Bots" : tab === "reminders" || tab === "workflows" || tab === "archived" ? tabName(tab) : "Chats")}</h1>
             {(phoneTab === "tasks" || phoneTab === "bots") && (phoneTab === "bots" ? <SideSort sidebar={{ ...sidebarSort, sort: botSort }} onChange={(x) => setBotSort(x.sort)} who={who} onWho={setWho} showWho={mp && !onlyMine} bots /> : <SideSort sidebar={sidebarSort} onChange={saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} />)}
           </div>
         )}
-        {phone && phoneTab === "tasks" && (
+        {phone && phoneTab === "tasks" && workingTab && (tab === "input" || tab === "working") && (
           <Segmented
             tabs
             as="nav"
@@ -8004,13 +8013,12 @@ export function App() {
             label={tr("Views")}
             value={tab}
             onChange={switchTab}
-            options={TABS.filter((t) => (t.id !== "workflows" || byTab.workflows.length > 0 || tab === "workflows") && (t.id !== "working" || workingTab)).map((t) => ({
+            options={TABS.filter((t) => t.id === "input" || t.id === "working").map((t) => ({
               value: t.id,
               label: (
                 <>
-                  {TAB_ICON[t.id] && (() => { const Ic = I[TAB_ICON[t.id]!]; return <Ic />; })()}
                   {tr(tabName(t.id))}
-                  {t.id !== "archived" && byTab[t.id].length > 0 && <span className="n">{byTab[t.id].length}</span>}
+                  {byTab[t.id].length > 0 && <span className="n">{byTab[t.id].length}</span>}
                 </>
               ),
             }))}
@@ -8525,6 +8533,26 @@ export function App() {
           )}
           {loaded && phone && !botsMode && tab === "archived" && archiveNext && !query.trim() && <ArchiveMore key={archiveNext} onMore={() => loadArchive(archiveNext)} />}
         </div>
+        {phone && phoneTab === "tasks" && loaded && !query.trim() && (tab === "input" || tab === "working") && (
+          // The phone's Chats: Later, Scheduled and Archived as one row of tiles under the list; each opens its list.
+          <nav className="phone-tiles" aria-label={tr("More lists")}>
+            {([
+              ["reminders", "Later", "clock", byTab.reminders.length], // i18n-ignore
+              ["workflows", "Scheduled", "calendar", byTab.workflows.length], // i18n-ignore
+              ["archived", "Archived", "archive", Math.max(archiveTotal, byTab.archived.length)], // i18n-ignore
+            ] as const).map(([id, label, icon, n]) => {
+              const Ic = I[icon];
+              return (
+                // design-lint: allow one third of the tile row, styled as a Settings-card cell (css/phone-tiles.css)
+                <button key={id} type="button" className="phone-tile" onClick={() => switchTab(id)}>
+                  <Ic />
+                  <span className="phone-tile-label">{tr(label)}</span>
+                  {n > 0 && <span className="phone-tile-n">{n}</span>}
+                </button>
+              );
+            })}
+          </nav>
+        )}
         {!loaded && (botsMode || !phone) && (
           <div className="side-drawers skeleton-drawers" aria-hidden="true">
             <div className="skeleton-drawer" />
@@ -8680,22 +8708,22 @@ export function App() {
               </span>
               {tr("Chats")}
             </button>
-            <button type="button" className={phoneTab === "todos" ? "on" : ""} onClick={() => setPhoneTab("todos")}>
-              <span className="pt-icon">
-                <I.check />
-                {todoCount > 0 && <span className="pt-badge">{todoCount}</span>}
-              </span>
-              To-dos
-            </button>
-            <button type="button" className="pt-new" onClick={() => setCreating(true)} aria-label={tr("New chat")}>
-              <span><I.plus /></span>
-            </button>
             <button type="button" className={phoneTab === "bots" ? "on" : ""} onClick={() => setPhoneTab("bots")}>
               <span className="pt-icon">
                 <I.bot />
                 {loaded && botsNeedCount > 0 && <span className="pt-badge">{botsNeedCount}</span>}
               </span>
               {tr("Bots")}
+            </button>
+            <button type="button" className="pt-new" onClick={() => setCreating(true)} aria-label={tr("New chat")}>
+              <span><I.plus /></span>
+            </button>
+            <button type="button" className={phoneTab === "todos" ? "on" : ""} onClick={() => setPhoneTab("todos")}>
+              <span className="pt-icon">
+                <I.check />
+                {todoCount > 0 && <span className="pt-badge">{todoCount}</span>}
+              </span>
+              To-dos
             </button>
             <button type="button" onClick={() => setSettings("general")}>
               <span className="pt-icon">

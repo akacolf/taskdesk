@@ -21,6 +21,8 @@ struct ModelItem: Codable, Identifiable, Equatable {
 struct ArchivePage: Decodable {
     var tasks: [TaskItem]
     var next: String?
+    /// How many tasks the archive holds (newer servers; the Archived tile's count).
+    var total: Int?
 }
 
 struct TaskItem: Codable, Identifiable, Equatable {

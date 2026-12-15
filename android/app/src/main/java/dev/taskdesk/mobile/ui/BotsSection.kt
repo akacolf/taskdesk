@@ -36,23 +36,24 @@ import androidx.compose.ui.unit.dp
 import dev.taskdesk.mobile.Bots
 import dev.taskdesk.mobile.api.BotStats
 
-/** The folded groups of the Bots section, kept on this device (the iPhone's `botFoldedGroups`). */
-class BotFolds(private val prefs: android.content.SharedPreferences) {
-    var folded by mutableStateOf(prefs.getStringSet("folded", emptySet()).orEmpty().toSet())
+/** The folded groups of the Bots section (the iPhone's `botFoldedGroups`), or with `key` "tree" the folded folders
+ *  of the Bots screen; kept on this device. */
+class BotFolds(private val prefs: android.content.SharedPreferences, private val key: String = "folded") {
+    var folded by mutableStateOf(prefs.getStringSet(key, emptySet()).orEmpty().toSet())
         private set
     fun toggle(name: String) {
         folded = if (name in folded) folded - name else folded + name
-        prefs.edit().putStringSet("folded", folded).apply()
+        prefs.edit().putStringSet(key, folded).apply()
     }
 }
 
 @Composable
-fun rememberBotFolds(): BotFolds {
+fun rememberBotFolds(key: String = "folded"): BotFolds {
     val ctx = LocalContext.current
-    return remember { BotFolds(ctx.getSharedPreferences("bots", android.content.Context.MODE_PRIVATE)) }
+    return remember(key) { BotFolds(ctx.getSharedPreferences("bots", android.content.Context.MODE_PRIVATE), key) }
 }
 
-/** The Bots section under Active (read only, GET /api/bots); a tap opens the Bot's chat. A tap on a company's head
+/** The Bots section of "Share to…" (read only, GET /api/bots); a tap picks the Bot's chat. A tap on a company's head
  *  (or on "Bots" while there are no companies) folds that group. */
 fun LazyListScope.botsSection(bots: List<BotStats>, folds: BotFolds, onOpen: (String) -> Unit) {
     if (bots.isEmpty()) return
@@ -93,11 +94,11 @@ private fun FoldHead(text: String, n: Int, shut: Boolean, big: Boolean, onClick:
 }
 
 @Composable
-private fun BotRow(b: BotStats, onClick: () -> Unit) {
+internal fun BotRow(b: BotStats, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val p = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().background(if (LocalOpenTask.current == b.id) p.bubble else androidx.compose.ui.graphics.Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+            .clickable(onClick = onClick).then(modifier).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // A drawn glyph face (the web's BotFace.tsx) shows as the name's initial in its color, without a tile.

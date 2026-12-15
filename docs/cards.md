@@ -305,11 +305,12 @@ alert (iPhone) or a toast (web).
 ## 6. Lists
 
 - Web sidebar: **Needs you · Working · Later · Archive · Scheduled** (+ the To-dos row).
-- iPhone: the standard tab bar **Tasks · To-dos · Browser · Settings** (a SwiftUI `TabView`, so the system places it:
+- iPhone: the standard tab bar **Chats · Bots · To-dos · Settings** (a SwiftUI `TabView`, so the system places it:
   at the bottom of an iPhone, in the side strip at the right edge of the iPhone Duo, together with the navigation bar's
   buttons; Apple's Duo guidelines adapt only standard bars). New task is the compose button in the Tasks page's bar
-  (with the quick link), as in Mail and Notes. On Tasks, a segmented control **Active · Later · Archive · Flows** over
-  grouped rows (swipe: Archive, Remind 1h). Active is Needs you with Working below it (a section head over each when both have
+  (with the quick link), as in Mail and Notes. On Chats, the list of
+  grouped rows with one row of three tiles below it, **Later · Scheduled · Archived**, each opening its list with a
+  way back (swipe: Archive, Remind 1h). Active is Needs you with Working below it (a section head over each when both have
   tasks), so nobody switches between two tabs; its count is what needs the person. Settings › "Working tasks in their own tab"
   (each person's own, `workingChip` in settings.ts, off by default) shows **Needs you · Working** as two segments
   instead of Active. An open task: back chevron, Later (clock) and Archive as small buttons in the top bar, and at the

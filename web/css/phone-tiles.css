@@ -1,0 +1,9 @@
+/* Phone (web/App.tsx) Chats: Later, Scheduled and Archived as one row of tiles under the list, like a Settings card split in three. */
+.phone .phone-tiles { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); margin: 6px 16px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border: 0.5px solid var(--line); border-radius: var(--radius-bubble); overflow: hidden; }
+.phone .phone-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 64px; padding: 8px 4px; border: 0; background: none; font: inherit; color: var(--ink); }
+.phone .phone-tile + .phone-tile { border-left: 0.5px solid var(--line); }
+.phone .phone-tile:active { background: var(--sidebar-hover); }
+.phone .phone-tile svg { width: 20px; height: 20px; color: var(--ink-muted); }
+.phone .phone-tile-label { font-size: var(--fs-sm); font-weight: 500; }
+.phone .phone-tile-n { font-size: var(--fs-xs); color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.phone .phone-view-head { border-bottom: 0; }

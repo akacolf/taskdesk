@@ -819,4 +819,6 @@ export const DE_APP: Record<string, string> = {
   'All chats in one list': 'Alle Chats in einer Liste',
   'Each Bot in its project and subfolder': 'Jeder Bot in seinem Projekt und Unterordner',
   'Your projects and companies; drag a chat onto a project': 'Deine Projekte und Firmen; zieh einen Chat auf ein Projekt',
+  'Back to the chats': 'Zurück zu den Chats',
+  'More lists': 'Weitere Listen',
 };

@@ -184,6 +184,8 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
   // The default for new tasks (⇧A, "New tasks use"; Automatic unless the person picked another). A model picked here is
   // for this task only: a pick of OpenRouter at a usage limit must not stay the default after the limit is over.
   const { models, providers, use: defaultModel, label: modelLabelOf } = useModels();
+  // The set-up providers in the app's order (Claude first): where an incognito task goes when its pick cannot run there.
+  const readyOrder = providers.filter((p) => p.ready).map((p) => p.id);
   const [picked, setPicked] = useState<Pick | null>(null);
   // Reasoning and the other options of the model (T3's picker; web/modeloptions.ts). null = this model's last picks.
   const [traits, setTraits] = useState<Traits | null>(null);
@@ -347,8 +349,10 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
       // Files are uploaded to the server; a private task must not take that way.
       if (files.items.length > 0) return setPrivateError(tr('A private task cannot take attachments yet: remove them, or turn Private off.'));
       // The Mac app starts it in the Mac's own Taskdesk (a folder of the same name under ~/Source there) and opens the private window.
+      // The private side has only Claude accounts (server/privatelogin.ts): a Claude pick stays, any other one runs on
+      // Automatic there, the normal order's first choice, not one fixed model.
       const pm = picked ?? defaultModel;
-      const task = { prompt: text, cwd, model: pm ? (pm.provider === 'claude' || isAutoPick(pm) ? pm.model : 'opus') : '' };
+      const task = { prompt: text, cwd, model: pm ? (pm.provider === 'claude' || isAutoPick(pm) ? pm.model : 'auto') : '' };
       const app = (window as Window & { taskdeskApp?: { privateTask?: (t: typeof task) => Promise<boolean> } }).taskdeskApp;
       // The desktop app's own call; an app from before it still takes the link.
       if (app?.privateTask) void app.privateTask(task);
@@ -363,7 +367,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
     if (cron && said) return setPrivateError(tr('A task that repeats needs written words: wait for the dictated text, or turn Repeat off.'));
     const take = takeWorking('new');
     // Incognito runs on a provider whose engine has a box (caps.incognito).
-    const useModel = resolveSessionModel(picked, defaultModel, incognito, incognitoOk);
+    const useModel = resolveSessionModel(picked, defaultModel, incognito, incognitoOk, readyOrder);
     const id = newTaskId();
     const compose = files.settled();
     const now = Date.now();
@@ -388,7 +392,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
       updatedAt: now,
       queue: [],
     };
-    const modelFields = createModelFields(picked, defaultModel, incognito, incognitoOk);
+    const modelFields = createModelFields(picked, defaultModel, incognito, incognitoOk, readyOrder);
     const pickedTraits = shownModel && !isAutoPick(shownModel) ? validTraits(optionsOf(models, providers, shownModel), traits ?? stickyTraits(shownModel)) : {};
     if (Object.keys(pickedTraits).length) Object.assign(modelFields, { traits: pickedTraits });
     const about = cutLine(firstLine, 120);
@@ -446,7 +450,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
     ...(getCaps().bots && !incognito && !privateOn ? [{ id: 'bot', icon: I.user, title: tr('Hire a Bot'), sub: tr('A teammate with a job and its own schedule · ⇧N'), run: () => { location.hash = '#/bots/new'; } }] : []),
   ];
 
-  const shownModel = resolveSessionModel(picked, defaultModel, incognito, incognitoOk);
+  const shownModel = resolveSessionModel(picked, defaultModel, incognito, incognitoOk, readyOrder);
   const shownTraits = shownModel && !isAutoPick(shownModel) ? traits ?? stickyTraits(shownModel) : {};
   const shownDetail = shownModel ? triggerDetail(optionsOf(models, providers, shownModel), shownTraits) : '';
   const modelLabel = shownModel ? `${modelLabelOf(shownModel)}${shownDetail ? ` · ${tr(shownDetail)}` : ''}` : tr('Model');

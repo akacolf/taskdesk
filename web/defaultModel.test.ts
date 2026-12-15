@@ -88,16 +88,22 @@ test('resolveSessionModel and createModelFields never fall back to Automatic whi
   assert.deepEqual(resolveSessionModel(sonnet, neon, false), sonnet);
   assert.deepEqual(createModelFields(sonnet, neon, false), { provider: 'claude', model: 'sonnet' });
 
-  // Incognito restricts non-Claude defaults to Claude Opus, keeps Automatic and Claude picks.
-  assert.deepEqual(resolveSessionModel(null, neon, true), { provider: 'claude', model: 'opus' });
-  assert.deepEqual(createModelFields(null, neon, true), { provider: 'claude', model: 'opus' });
+  // Incognito: a pick that cannot run there takes the normal order's first fitting provider (Claude: Automatic);
+  // Automatic and Claude picks stay.
+  assert.deepEqual(resolveSessionModel(null, neon, true), AUTO_PICK);
+  assert.deepEqual(createModelFields(null, neon, true), { provider: 'auto', model: 'auto' });
   assert.deepEqual(createModelFields(null, AUTO_PICK, true), { provider: 'auto', model: 'auto' });
   assert.deepEqual(createModelFields(sonnet, neon, true), { provider: 'claude', model: 'sonnet' });
   // A provider whose engine has a box (caps.incognito) stays.
   const boxed = (p: string) => p === 'claude' || p === 'antigravity';
   assert.deepEqual(resolveSessionModel(null, neon, true, boxed), neon);
   assert.deepEqual(createModelFields(null, neon, true, boxed), { provider: 'antigravity', model: 'gemini-4-neon' });
-  assert.deepEqual(createModelFields(null, { provider: 'openrouter', model: 'x' }, true, boxed), { provider: 'claude', model: 'opus' });
+  assert.deepEqual(createModelFields(null, { provider: 'openrouter', model: 'x' }, true, boxed), { provider: 'auto', model: 'auto' });
+  // Without Claude set up, the first set-up provider with a box, on its default model.
+  assert.deepEqual(resolveSessionModel(null, { provider: 'loop', model: 'x' }, true, boxed, ['openrouter', 'antigravity']), { provider: 'antigravity', model: '' });
+  assert.deepEqual(createModelFields(null, { provider: 'loop', model: 'x' }, true, boxed, ['openrouter', 'antigravity']), { provider: 'antigravity', model: '' });
+  // Claude set up first in the order: Automatic.
+  assert.deepEqual(resolveSessionModel(null, { provider: 'loop', model: 'x' }, true, boxed, ['claude', 'antigravity']), AUTO_PICK);
   assert.equal(isAutoPick(null), false);
 });
 

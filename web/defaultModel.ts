@@ -78,17 +78,25 @@ export function formatModelName(
 }
 
 /** Effective model for NewSession: explicit pick wins, else default; incognito constrains to providers with a box
- *  (`incognitoOk`, the provider's caps.incognito; Claude by default). Null while unknown. */
-export function resolveSessionModel(picked: ModelPick | null, defaultModel: ModelPick | null, incognito: boolean, incognitoOk: (provider: string) => boolean = (p) => p === 'claude'): ModelPick | null {
+ *  (`incognitoOk`, the provider's caps.incognito; Claude by default). When the pick cannot run there, the task takes the
+ *  first provider of the normal order (`ready`: the set-up providers in the app's order, Claude first) that can, on its
+ *  default model (Claude: Automatic); with none of them, Automatic. Null while unknown. */
+export function resolveSessionModel(picked: ModelPick | null, defaultModel: ModelPick | null, incognito: boolean, incognitoOk: (provider: string) => boolean = (p) => p === 'claude', ready: string[] = ['claude']): ModelPick | null {
   const base = picked ?? defaultModel;
   if (!base) return null;
-  if (incognito && base.provider !== 'claude' && !isAutoPick(base) && !incognitoOk(base.provider)) return { provider: 'claude', model: 'opus' };
+  if (incognito && base.provider !== 'claude' && !isAutoPick(base) && !incognitoOk(base.provider)) return fallbackPick(ready, incognitoOk);
   return base;
 }
 
+/** The first provider of the normal order that `ok` allows, on its default model (Claude: Automatic). None: Automatic. */
+export function fallbackPick(ready: string[], ok: (provider: string) => boolean): ModelPick {
+  const id = ready.find((p) => p === 'claude' || ok(p));
+  return !id || id === 'claude' ? AUTO_PICK : { provider: id, model: '' };
+}
+
 /** Fields for POST /api/tasks: when neither picked nor loaded yet, omit provider/model so the server uses getSettings().use. */
-export function createModelFields(picked: ModelPick | null, defaultModel: ModelPick | null, incognito: boolean, incognitoOk?: (provider: string) => boolean): { model: string; provider?: string } {
-  const m = resolveSessionModel(picked, defaultModel, incognito, incognitoOk);
+export function createModelFields(picked: ModelPick | null, defaultModel: ModelPick | null, incognito: boolean, incognitoOk?: (provider: string) => boolean, ready?: string[]): { model: string; provider?: string } {
+  const m = resolveSessionModel(picked, defaultModel, incognito, incognitoOk, ready);
   if (!m) return { model: '' };
   if (incognito) return { model: m.model, provider: isAutoPick(m) ? 'auto' : m.provider || 'claude' };
   return { model: m.model, provider: m.provider };

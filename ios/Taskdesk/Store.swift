@@ -25,6 +25,8 @@ final class Store: ObservableObject {
     private var badgeDue = true
     /// The archive comes in pages as the person scrolls (GET /api/tasks/archive); the list leaves it out.
     @Published private(set) var archiveMore = true
+    /// How many tasks the whole archive holds, from its first page (nil: not loaded, or an older server).
+    @Published private(set) var archiveTotal: Int?
     private var archiveCursor: String?
     private var archiveStarted = false
     private var archiveLoading = false
@@ -752,6 +754,7 @@ final class Store: ObservableObject {
         server = Store.mergeSome(server, page.tasks)
         archiveCursor = page.next
         archiveMore = page.next != nil
+        if let total = page.total { archiveTotal = total }
         withAnimation(.snappy) { publish() }
     }
 
@@ -764,6 +767,7 @@ final class Store: ObservableObject {
         archiveCursor = nil
         archiveStarted = false
         archiveMore = true
+        archiveTotal = nil
     }
 
     /// The lists the views read, worked out once per change instead of on every read (a list redraw read them about

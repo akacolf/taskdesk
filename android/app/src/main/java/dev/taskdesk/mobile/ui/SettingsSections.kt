@@ -1261,7 +1261,7 @@ internal fun siteOf(text: String): String {
 }
 
 /**
- * Settings › Agent browser (web AgentBrowserPage): on a server the live view (the app's own, the Browser tab), one row
+ * Settings › Agent browser (web AgentBrowserPage): on a server the live view (the app's own, also behind the Chats screen's globe), one row
  * that opens Network exit per site (its own page, like the web's `browser-sites`) and the sites signed out after each
  * task (only an admin changes the two lists); with a paired computer, Your Chrome there (the Taskdesk extension, and
  * retrying failed browser steps on the computer). `server` false: a single computer, only Your Chrome.

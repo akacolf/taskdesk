@@ -8,8 +8,9 @@ OUT="$ROOT/ios-shots"; DATA="$(mktemp -d)"; IP="${SHOTS_IP:-100.64.0.11}"; PORT=
 # SHOTS_ONLY=remind for only the Remind me shots.
 # SHOTS_ONLY=dark for only the dark mode shots.
 # SHOTS_ONLY=approval for only the approval popup shots.
-# SHOTS_ONLY=bots for the Bots section and a Bot's tiles, then (on the in-app demo's shared server, -demoTeam) Bot
-# settings with company, team, people and owner, and a Bot takeover card offered to the person.
+# SHOTS_ONLY=bots for the Chats tab's Later · Scheduled · Archived tiles and a tile's page, the Bots tab (its folder tree,
+# also on the in-app demo's projects and teams) and a Bot's tiles, then (on the in-app demo's shared server, -demoTeam)
+# Bot settings with company, team, people and owner, and a Bot takeover card offered to the person.
 # SHOTS_ONLY=addbutton for New task / New to-do in the bars.
 # SHOTS_ONLY=workingchip for the list with Working as its own chip (the person's setting `workingChip`).
 # SHOTS_ONLY=issues for the Issues tab (on the in-app demo: the Agents and You lanes, the list, and one issue's page).
@@ -378,6 +379,7 @@ cards_shots() { # the cards (docs/cards.md): dock, Up next, the list's chips and
   shot 38-up-next 8 -demoOpen demo-dock -demoUpNext 1
   shot 39-list-needs-you 8
   shot 40-list-working-now 8 -demoSection working
+  shot 40b-list-tiles 8 -demoScrollTiles 1  # Later · Scheduled · Archived at the end of Chats
   steps_shots
   stream_shots
   shot 41-list-todos 8 -demoSection todos
@@ -424,9 +426,12 @@ share_shots() {
 }
 if [ "${SHOTS_ONLY:-}" = share ]; then share_shots; kill %1 2>/dev/null || true; exit 0; fi
 if [ "${SHOTS_ONLY:-}" = dark ]; then dark_shots; kill %1 2>/dev/null || true; exit 0; fi
-# SHOTS_ONLY=bots: the Bots section of the list and a Bot's stat tiles.
+# SHOTS_ONLY=bots: the Chats tab's tiles and the Scheduled page, the Bots tab's tree and a Bot's stat tiles.
 bot_shots() {
-  shot 80-bots-list 10 -demoScrollBots 1
+  shot 78-chats-tiles 10 -demoScrollTiles 1
+  shot 79-chats-scheduled-page 8 -demoSection workflows
+  shot 80-bots-tab 10 -demoTab bots
+  shot 80b-bots-tab-tree 12 -demoInApp 1 -demoTeam 1 -demoTab bots
   shot 81-bot-tiles 10 -demoOpen demo-bot
   shot 82-bot-sheet 12 -demoOpen demo-bot -demoBotSheet 1
 }
@@ -439,7 +444,7 @@ bot_team_shots() {
   shot 85-bot-takeover-settings 12 -demoInApp 1 -demoTeam 1 -demoOpen b2 -demoBotSheet 1
 }
 if [ "${SHOTS_ONLY:-}" = bots ]; then bot_shots; bot_team_shots; kill %1 2>/dev/null || true; exit 0; fi
-# SHOTS_ONLY=addbutton: New task / New to-do, top right in the Tasks and To-dos bars.
+# SHOTS_ONLY=addbutton: New task / New to-do, top right in the Chats and To-dos bars.
 if [ "${SHOTS_ONLY:-}" = addbutton ]; then
   shot 90-add-bar-tasks 8
   shot 91-add-bar-todos 8 -demoSection todos
@@ -464,7 +469,7 @@ if [ "${SHOTS_ONLY:-}" = store ]; then
   shot store-05-multi 10 -demoInApp 1 -demoOpen t3
   shot store-06-working 10 -demoInApp 1 -demoOpen t4
   shot store-07-live 12 -demoInApp 1 -demoBrowser "https://stats.example.com"
-  shot store-08-bots 12 -demoInApp 1 -demoTeam 1 -demoScrollBots 1
+  shot store-08-bots 12 -demoInApp 1 -demoTeam 1 -demoTab bots
   shot store-09-bot 12 -demoInApp 1 -demoTeam 1 -demoOpen b1
   shot store-10-todos 10 -demoInApp 1 -demoSection todos
   shot store-11-login 10 -demoInApp 1 -demoApproval login

@@ -486,7 +486,7 @@ class Api(private val pairing: Pairing) {
     /** A new task's Idempotency-Key: from its id, the same on every try (the iPhone's API.newTaskKey). */
     fun newTaskKey(id: String) = "new-task:$id"
 
-    /** The server browser: is there one with a profile of mine (GET /api/browser; the Browser tab shows only then). */
+    /** The server browser: is there one with a profile of mine (GET /api/browser; the globes show only then). */
     suspend fun hasBrowser(): Boolean {
         val o = json.parseToJsonElement(send("/api/browser")).jsonObject
         val on = o["enabled"]?.jsonPrimitive?.content == "true"
