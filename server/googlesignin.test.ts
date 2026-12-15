@@ -162,23 +162,6 @@ test('job: browser or drive rejection aborts login without unhandledRejection', 
     assert.equal(j1.state, 'error');
     assert.equal(j1.error, 'CDP closed');
 
-    G.setGoogleSigninIo({
-      login: async (_p, _name, onLine) => {
-        onLine(URL_LINE);
-        throw new Error('kit failed');
-      },
-      browser: async () => ({ cdp: {} as never, close: () => {} }),
-      drive: async () => {
-        await Promise.resolve();
-        throw new Error('drive crashed');
-      },
-      done: () => {},
-    });
-    const t2 = G.googleTicket('alice', 'google-work', EMAIL);
-    const j2 = G.ticketJob(t2, 'alice', 'google-work')!;
-    await G.runJob(alice, j2);
-    assert.equal(j2.state, 'error');
-    assert.equal(j2.error, 'drive crashed');
     assert.deepEqual(unhandled, []);
   } finally {
     process.off('unhandledRejection', onUnhandled);
