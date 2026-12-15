@@ -10,6 +10,14 @@ test('codexHooks: one engine-guard hook for every tool, quoted, with the Bot lev
   assert.equal(codexHooks('/n', "/a b/it's", null).PreToolUse[0].hooks[0].command, `'/n' '/a b/it'\\''s/hooks/engine-guard.mjs'`);
 });
 
+test('codexHooks: engine-guard --post after every tool call, without the Bot level', () => {
+  const h = codexHooks('/usr/bin/node', '/opt/taskdesk/kit', 1);
+  assert.equal(h.PostToolUse.length, 1);
+  assert.equal(h.PostToolUse[0].matcher, '*');
+  assert.equal(h.PostToolUse[0].hooks[0].command, `'/usr/bin/node' '/opt/taskdesk/kit/hooks/engine-guard.mjs' --post`);
+  assert.equal(h.PostToolUse[0].hooks[0].timeout, 600);
+});
+
 test('withHookTrust: the flag right after exec, once; off or without exec unchanged', () => {
   assert.deepEqual(withHookTrust(['exec', '--experimental-json', 'resume', 't1'], true), ['exec', HOOK_TRUST_FLAG, '--experimental-json', 'resume', 't1']);
   assert.deepEqual(withHookTrust(['exec', HOOK_TRUST_FLAG], true), ['exec', HOOK_TRUST_FLAG]);

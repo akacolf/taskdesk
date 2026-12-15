@@ -83,3 +83,54 @@ test('as a hook: exit 2 with the reason on stderr, exit 0 otherwise and on input
   assert.equal(h.status, 2)
   assert.match(h.stderr, /no rm -rf here/)
 })
+
+test('--post: the matching PostToolUse hooks run after a call, and what they say goes to the agent with exit 2', async () => {
+  const { after } = await import('../hooks/engine-guard.mjs')
+  const seen = path.join(tmp, 'post-seen.json')
+  const post = [
+    { matcher: 'Edit|Write', command: `cat > '${seen}'; echo "lint: unused import" >&2; exit 2`, timeoutMs: 10_000, source: 'test' },
+    { matcher: 'Edit', command: `echo '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"formatted"}}'`, timeoutMs: 10_000, source: 'test' },
+    { matcher: 'Bash', command: 'echo never >&2; exit 2', timeoutMs: 10_000, source: 'test' },
+    { matcher: '*', command: 'exit 1', timeoutMs: 10_000, source: 'test' },
+  ]
+  const call = { session_id: 's1', tool_name: 'Edit', tool_input: { file_path: 'a.ts' }, tool_response: { success: true }, cwd: tmp }
+  assert.equal(await after(call, { hooks: post }), 'lint: unused import\nformatted')
+  assert.deepEqual(JSON.parse(fs.readFileSync(seen, 'utf8')), { session_id: 's1', cwd: tmp, hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: 'a.ts' }, tool_response: { success: true } })
+  assert.equal(await after({ ...call, tool_name: 'Read' }, { hooks: post }), null)
+  // A settings file that lists engine-guard itself never makes it run in a loop.
+  assert.equal(await after(call, { hooks: [{ matcher: '*', command: `node ${script} --post`, timeoutMs: 5000, source: 'x' }] }), null)
+})
+
+test('--post: a hook on Edit|Write runs after a Codex apply_patch for each file that is still there', async () => {
+  const { after } = await import('../hooks/engine-guard.mjs')
+  const log = path.join(tmp, 'post-files.log')
+  fs.rmSync(log, { force: true })
+  const fmt = [{ matcher: 'Edit|Write', command: `node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);require("fs").appendFileSync(${JSON.stringify(log)},j.tool_name+" "+require("path").basename(j.tool_input.file_path)+"\\n")})'`, timeoutMs: 10_000, source: 'test' }]
+  const patch = (...lines) => ({ tool_name: 'apply_patch', tool_input: { command: ['*** Begin Patch', ...lines, '*** End Patch'].join('\n') }, tool_response: 'ok', cwd: tmp })
+  const ran = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').sort() : [])
+  assert.equal(await after(patch('*** Update File: src/a.ts', '@@', '-x', '+y', '*** Add File: src/b.ts', '+z'), { hooks: fmt }), null)
+  assert.deepEqual(ran(), ['Edit a.ts', 'Write b.ts'])
+  // A deleted file and a move's old path are gone: no hook runs on them; the move's new path is a Write.
+  fs.rmSync(log, { force: true })
+  await after(patch('*** Delete File: src/old.ts', '*** Update File: src/c.ts', '*** Move to: src/d.ts', '@@', '-x', '+y'), { hooks: fmt })
+  assert.deepEqual(ran(), ['Write d.ts'])
+  // What a hook says after an edit reaches the agent; a hook on apply_patch itself runs once for the whole patch.
+  const lint = [{ matcher: 'Edit', command: 'echo "lint: unused import" >&2; exit 2', timeoutMs: 10_000, source: 'test' }]
+  assert.equal(await after(patch('*** Update File: src/a.ts', '@@', '-x', '+y'), { hooks: lint }), 'lint: unused import')
+  const once = [{ matcher: 'apply_patch', command: 'echo once >&2; exit 2', timeoutMs: 10_000, source: 'test' }]
+  assert.equal(await after(patch('*** Update File: src/a.ts', '@@', '-x', '+y', '*** Add File: src/b.ts', '+z'), { hooks: once }), 'once')
+})
+
+test('--post as a hook: the person\'s PostToolUse hooks from their settings, exit 2 with the text, exit 0 when silent', () => {
+  const home = fs.mkdtempSync(path.join(tmp, 'home-'))
+  fs.mkdirSync(path.join(home, '.claude'))
+  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ hooks: {
+    PreToolUse: [{ matcher: 'Write', hooks: [{ type: 'command', command: 'echo pre-only >&2; exit 2' }] }],
+    PostToolUse: [{ matcher: 'Write', hooks: [{ type: 'command', command: 'echo "run the tests again" >&2; exit 2' }] }],
+  } }))
+  const run = (call) => spawnSync(process.execPath, [script, '--post'], { input: JSON.stringify({ ...call, cwd: home }), encoding: 'utf8', env: { ...process.env, HOME: home } })
+  const r = run({ tool_name: 'Write', tool_input: { file_path: 'x' }, tool_response: 'ok' })
+  assert.equal(r.status, 2)
+  assert.equal(r.stderr.trim(), 'run the tests again')
+  assert.equal(run({ tool_name: 'Bash', tool_input: { command: 'ls' } }).status, 0)
+})

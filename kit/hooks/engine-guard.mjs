@@ -11,15 +11,20 @@
 // A refusal exits 2 with the reason on stderr (the engine shows it to the agent); anything else exits 0. A hook that
 // rewrites its call (updatedInput) cannot do that here: the call runs as the agent wrote it. It runs as whoever runs
 // the engine (on a shared server the task's owner), so the hooks are the person's own.
+// With `--post` it is the engine's PostToolUse hook (runner.ts gives Codex that too): it runs every matching
+// PostToolUse command hook of the same settings after a tool call (a formatter after an edit, a linter), and what they
+// tell the agent (exit 2's stderr, decision "block"'s reason, additionalContext) goes on stderr with exit 2, which the
+// engine hands to the agent, as Claude Code does. Nothing to say: exit 0.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { levelBlock } from './merge-needs-green.mjs'
-import { matches, preToolHooks, runHook, unwrapCallTool } from '../lib/pretool.mjs'
+import { matches, postToolHooks, preToolHooks, runHook, runPostHook, unwrapCallTool } from '../lib/pretool.mjs'
 
 /** The files of a Codex apply_patch call and the tool each stands for, with the text a hook may read: a file the patch
  *  adds is a Write (`content`); one it updates or deletes is an Edit (`old_string` is the lines it had, `new_string` the
- *  lines it has after the patch); a move also writes the new place. Paths are absolute, from the call's cwd. The patch
+ *  lines it has after the patch); a move also writes the new place. `gone` marks a file that no longer exists after the
+ *  patch (a deleted file, a move's old path). Paths are absolute, from the call's cwd. The patch
  *  is the call's text: "*** Add File: x", "*** Update File: x", "*** Move to: y", "*** Delete File: x", then its lines
  *  ("+" added, "-" removed, " " kept, "@@" starts a hunk). */
 export function patchFiles(input, cwd) {
@@ -33,8 +38,11 @@ export function patchFiles(input, cwd) {
     const head = (inUpdate ? /^\*\*\* (Add File|Update File|Delete File|Move to): (.+?)\s*$/ : /^\s*\*\*\* (Add File|Update File|Delete File|Move to): (.+?)\s*$/).exec(line)
     if (head) {
       const [, kind, file] = head
-      if (kind === 'Move to' && cur) out.push({ tool: 'Write', file: path.resolve(cwd, file), before: [], after: cur.after })
-      else open(kind === 'Add File' ? 'Write' : 'Edit', file)
+      if (kind === 'Move to' && cur) {
+        cur.gone = true
+        out.push({ tool: 'Write', file: path.resolve(cwd, file), before: [], after: cur.after })
+      } else open(kind === 'Add File' ? 'Write' : 'Edit', file)
+      if (kind === 'Delete File') cur.gone = true
       inUpdate = kind === 'Update File' || (kind === 'Move to' && inUpdate)
     } else if (cur && !line.startsWith('*** ') && !line.startsWith('@@')) {
       if (line.startsWith('+')) cur.after.push(line.slice(1))
@@ -42,7 +50,7 @@ export function patchFiles(input, cwd) {
       else if (line.startsWith(' ')) (cur.before.push(line.slice(1)), cur.after.push(line.slice(1)))
     }
   }
-  return out.map((f) => ({ tool: f.tool, file: f.file, input: f.tool === 'Write' ? { file_path: f.file, content: f.after.join('\n') } : { file_path: f.file, old_string: f.before.join('\n'), new_string: f.after.join('\n') } }))
+  return out.map((f) => ({ tool: f.tool, file: f.file, ...(f.gone ? { gone: true } : {}), input: f.tool === 'Write' ? { file_path: f.file, content: f.after.join('\n') } : { file_path: f.file, old_string: f.before.join('\n'), new_string: f.after.join('\n') } }))
 }
 
 /** The check itself (tested): why the call is refused, or null. */
@@ -75,7 +83,29 @@ export async function guard(call, { level = '', hooks, env = process.env } = {})
   return null
 }
 
+/** After a tool call (tested): what the matching PostToolUse hooks tell the agent, or null. */
+export async function after(call, { hooks, env = process.env } = {}) {
+  const tool = String(call?.tool_name ?? '')
+  const input = call?.tool_input && typeof call.tool_input === 'object' ? call.tool_input : {}
+  const cwd = typeof call?.cwd === 'string' && call.cwd ? call.cwd : process.cwd()
+  // As before the call, each file of a Codex apply_patch also runs the Edit|Write hooks as the Edit or Write it stands
+  // for, except a file the patch deleted or moved away: it is gone, and a formatter would run on a missing file.
+  const files = tool === 'apply_patch' ? patchFiles(input, cwd).filter((f) => !f.gone) : []
+  const said = []
+  for (const h of hooks ?? postToolHooks(cwd)) {
+    if (/engine-guard\.mjs/.test(h.command)) continue
+    // One run per call a hook matches: a hook that matches apply_patch itself (or *) runs once for the whole patch.
+    const calls = matches(h.matcher, tool) ? [{ tool, input }] : files.filter((f) => matches(h.matcher, f.tool)).map((f) => ({ tool: f.tool, input: f.input }))
+    for (const c of calls) {
+      const text = await runPostHook(h, { session_id: call?.session_id ?? '', cwd, hook_event_name: 'PostToolUse', tool_name: c.tool, tool_input: c.input, tool_response: call?.tool_response ?? null }, { cwd, env })
+      if (text) said.push(text)
+    }
+  }
+  return said.length ? said.join('\n') : null
+}
+
 const main = async () => {
+  const post = process.argv.includes('--post')
   const i = process.argv.indexOf('--level')
   const level = i > 0 ? (process.argv[i + 1] ?? '') : ''
   let raw = ''
@@ -86,7 +116,7 @@ const main = async () => {
   } catch {
     process.exit(0)
   }
-  const why = await guard(call, { level })
+  const why = post ? await after(call) : await guard(call, { level })
   if (why) {
     process.stderr.write(`${why}\n`)
     process.exit(2)
