@@ -23,6 +23,8 @@ export type InboxMessage = {
   reply?: string;
   url?: string;
   files?: string[];
+  /** Mail: an auto-reply (out of office) or a bounce, no answer from a person (kit/lib/inboxsync.mjs `isAutoReply`). */
+  auto?: boolean;
 };
 
 export type InboxDraft = {

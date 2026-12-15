@@ -190,6 +190,21 @@ test('gmailThread: the whole thread, own mail marked, the whole Gmail inbox mirr
   assert.equal(s.gmailThread({ id: 't6', messages: [msg('m1', 'News <news@example.com>', 'x', ['INBOX', 'CATEGORY_UPDATES'])] }, 'me@example.com').auto, true)
 })
 
+test('gmailThread: an out-of-office reply or a bounce is marked auto (no answer for "Remind me if no reply"); a list answer is not', () => {
+  const oof = (h) => msg('m2', 'Jane <jane@example.com>', 'I am out until Monday', ['INBOX'], { headers: [h] })
+  const th = (m2) => ({ id: 't1', messages: [msg('m1', 'Me <me@example.com>', 'Price?', ['SENT']), m2] })
+  const auto = (m2) => s.gmailThread(th(m2), 'me@example.com').messages[1].auto
+  assert.equal(auto(oof({ name: 'Auto-Submitted', value: 'auto-replied' })), true, 'Gmail vacation responder')
+  assert.equal(auto(oof({ name: 'auto-submitted', value: 'auto-generated' })), true, 'Outlook, any case')
+  assert.equal(auto(oof({ name: 'X-Autoreply', value: 'yes' })), true)
+  assert.equal(auto(oof({ name: 'Precedence', value: 'auto_reply' })), true)
+  assert.equal(auto(msg('m2', 'Mail Delivery Subsystem <mailer-daemon@example.com>', 'Address not found')), true, 'a bounce')
+  assert.equal(auto(oof({ name: 'Auto-Submitted', value: 'no' })), undefined)
+  assert.equal(auto(oof({ name: 'List-Id', value: '<team.example.com>' })), undefined, 'a person answering through a list')
+  assert.equal(auto(msg('m2', 'Jane <jane@example.com>', 'Friday works')), undefined)
+  assert.equal(s.gmailThread(th(oof({ name: 'Auto-Submitted', value: 'auto-replied' })), 'me@example.com').messages[0].auto, undefined, 'never on own mail')
+})
+
 test('slackText, slackHits, slackConversations', () => {
   assert.equal(s.slackPlain('Plan *Friday* _x_ snake_case ~old~ 2*3*4'), 'Plan Friday x snake_case old 2*3*4')
   assert.equal(s.slackText('hi <@U2> see <https://example.com|this> in <#C1|general> &amp; more', { U2: 'Tim' }), 'hi @Tim see this (https://example.com) in #general & more')

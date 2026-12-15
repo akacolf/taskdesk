@@ -101,9 +101,10 @@ export function cleanRemind(v: unknown, now: number): Remind | null {
   return null;
 }
 
-type Msg = { fromMe?: boolean; at: number };
-/** Someone else wrote in the conversation after `since` (the person's send): no reminder needed. */
-export const repliedSince = (messages: Msg[], since: number) => messages.some((m) => !m.fromMe && m.at > since);
+type Msg = { fromMe?: boolean; auto?: boolean; at: number };
+/** Someone else wrote in the conversation after `since` (the person's send): no reminder needed. An auto-reply (out of
+ *  office) or a bounce is no answer: with it the reminder is needed most. */
+export const repliedSince = (messages: Msg[], since: number) => messages.some((m) => !m.fromMe && !m.auto && m.at > since);
 
 /** What one reminder does now: `drop` (answered, or the person dealt with it), `due` (bring the conversation back),
  *  `keep` (wait). `thread` is null when the conversation is gone. */

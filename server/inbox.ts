@@ -305,6 +305,7 @@ function cleanMessage(m: Record<string, unknown>, i: number): InboxMessage | nul
     reply: str(m.reply, 200),
     url: str(m.url, 1000),
     files: Array.isArray(m.files) ? m.files.filter((f): f is string => typeof f === 'string').slice(0, 20) : undefined,
+    auto: m.auto === true ? true : undefined,
   };
 }
 

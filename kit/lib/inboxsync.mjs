@@ -326,6 +326,16 @@ const AUTO_DOMAIN = /@(reply\.github\.com|users\.noreply\.github\.com)$/i
  *  mail never suggests it as a recipient (routes/inbox.ts contacts). */
 export const isAutoAddress = email => AUTO_FROM.test(String(email ?? '')) || AUTO_DOMAIN.test(String(email ?? '').trim())
 
+/** A message no person wrote in answer: an auto-reply (out of office, RFC 3834 Auto-Submitted, X-Autoreply) or a bounce
+ *  (mailer-daemon, postmaster). "Remind me if no reply" waits on: it is no answer (web/sendlater.ts `repliedSince`).
+ *  List headers do not count: a person's answer through a mailing list carries them too. Pure. */
+export function isAutoReply(payload, email) {
+  const h = n => rawHeader(payload, n).trim().toLowerCase()
+  if (h('Auto-Submitted') && h('Auto-Submitted') !== 'no') return true
+  if (h('X-Autoreply') || h('X-Autorespond') || h('Precedence') === 'auto_reply') return true
+  return /^(mailer-daemon|postmaster)@/i.test(String(email ?? ''))
+}
+
 /** One Gmail thread (threads.get, format full) → the Inbox's thread, or null when it is not for the Inbox. */
 export function gmailThread(th, me, { any = false } = {}) {
   const msgs = th?.messages ?? []
@@ -348,6 +358,8 @@ export function gmailThread(th, me, { any = false } = {}) {
       // The sender's address: New mail's recipients come from the people the person mailed with.
       ...(f.email.includes('@') ? { addr: f.email.slice(0, 200) } : {}),
       fromMe: mine(m),
+      // An auto-reply or a bounce: no answer from the person mailed (isAutoReply).
+      ...(!mine(m) && isAutoReply(m.payload, f.email) ? { auto: true } : {}),
       at: Number(m.internalDate) || Date.now(),
       text: clip(stripQuoted(bodyOf(m.payload)) || tidyText(decodeEntities(m.snippet ?? ''))),
       to: header(m.payload, 'To').slice(0, 400) || undefined,

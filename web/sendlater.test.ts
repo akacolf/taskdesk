@@ -96,6 +96,10 @@ test("a reminder: a reply from someone else ends it; due when nobody wrote; it s
   assert.equal(followUpStep(f, { messages: [...mine, { at: 600 }], state: "needs" }, 900), "drop", "someone answered");
   assert.equal(followUpStep(f, { messages: [{ at: 50 }, ...mine], state: "done" }, 1000), "due", "only messages after the send count");
   assert.equal(followUpStep(f, null, 0), "drop");
+  // An out-of-office reply or a bounce is no answer: the reminder still comes due.
+  assert.equal(followUpStep(f, { messages: [...mine, { at: 150, auto: true }], state: "needs" }, 500), "keep", "an auto-reply is no answer");
+  assert.equal(followUpStep(f, { messages: [...mine, { at: 150, auto: true }], state: "needs" }, 1000), "due");
+  assert.equal(followUpStep(f, { messages: [...mine, { at: 150, auto: true }, { at: 700 }], state: "needs" }, 900), "drop", "a real answer after it");
   const due: FollowUp = { ...f, state: "due", dueAt: 1000 };
   assert.equal(followUpStep(due, { messages: mine, state: "needs" }, 2000), "keep");
   assert.equal(followUpStep(due, { messages: mine, state: "done" }, 2000), "drop", "archived by the person");
