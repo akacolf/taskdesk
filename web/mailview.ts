@@ -192,12 +192,15 @@ export function styledHtml(html: string): boolean {
 /** One address for a header: a name with a comma or quote is quoted ("Doe, Max" <m@x>), so the list splits right. */
 export const formatAddr = (a: Addr) => (!a.name ? a.email : /[",;<>@]/.test(a.name) ? `"${a.name.replace(/"/g, "")}" <${a.email}>` : `${a.name} <${a.email}>`);
 
-/** The thread's people for the compose's To on Reply (the sender) and Reply all (sender + the others, never me). */
-export function replyRecipients(from: string, to: string | undefined, cc: string | undefined, me: string[], all: boolean): { to: string; cc: string } {
+/** The thread's people for the compose's To on Reply (the sender) and Reply all (sender + the others, never me). The
+ *  sender is the message's Reply-To when it has one (a mailing list, a notification's reply address), else its From:
+ *  where the send goes too (gmailReply, kit/lib/inboxsync.mjs). */
+export function replyRecipients(from: string, to: string | undefined, cc: string | undefined, me: string[], all: boolean, replyTo?: string): { to: string; cc: string } {
   const mine = new Set(me.map((x) => x.toLowerCase()));
   const key = (a: Addr) => a.email.toLowerCase();
   const fmt = formatAddr;
-  const sender = parseAddrs(from).filter((a) => !mine.has(key(a)));
+  const answerTo = parseAddrs(replyTo).filter((a) => a.email.includes("@"));
+  const sender = (answerTo.length ? answerTo : parseAddrs(from)).filter((a) => !mine.has(key(a)));
   const seen = new Set([...mine, ...sender.map(key)]);
   const others: Addr[] = [];
   if (all)

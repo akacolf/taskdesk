@@ -1099,6 +1099,21 @@ test('parseUtcExpiry and googleToken: naive UTC expiry from google-auth refreshe
   }
 })
 
+test('readMail: a message gives its Reply-To, where a reply goes (the compose shows it in To)', async () => {
+  fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: { 'google-work': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } } } }))
+  fs.mkdirSync(path.join(dir, 'google'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'google', 'me@example.com.json'), JSON.stringify({ token: 'ya29.ok', expiry: '2999-01-01T00:00:00Z', refresh_token: 'r', client_id: 'c', token_uri: 'https://oauth2.googleapis.com/token' }))
+  const body = { mimeType: 'text/plain', body: { data: Buffer.from('hi').toString('base64url') } }
+  const thread = { messages: [
+    { id: 'm1', payload: { ...body, headers: [{ name: 'From', value: 'GitHub <notifications@github.com>' }, { name: 'Reply-To', value: 'acme/app <reply+abc@reply.github.com>' }, { name: 'To', value: 'me@example.com' }] } },
+    { id: 'm2', payload: { ...body, headers: [{ name: 'From', value: 'jane@example.com' }] } },
+  ] }
+  const r = await s.readMail({ channel: 'email', connector: 'google-work', account: 'me@example.com', ext: 't1' }, { fetcher: async () => new Response(JSON.stringify(thread), { status: 200 }), dir })
+  assert.equal(r.ok, true)
+  assert.equal(r.messages[0].replyTo, 'acme/app <reply+abc@reply.github.com>')
+  assert.equal(r.messages[1].replyTo, undefined)
+})
+
 test('readMail: an image named many times stays a cid: address (no copy per mention); a normal newsletter still inlines', async () => {
   fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: { 'google-work': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } } } }))
   fs.mkdirSync(path.join(dir, 'google'), { recursive: true })

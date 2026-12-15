@@ -72,6 +72,18 @@ test("replyRecipients: Reply goes to the sender, Reply all adds the others, neve
   assert.equal(replyRecipients("Me <me@example.com>", "jane@example.com", undefined, ["me@example.com"], false).to, "jane@example.com");
 });
 
+test("replyRecipients: a Reply-To (a mailing list, a notification's reply address) is where the reply goes, as the send does", () => {
+  const gh = "GitHub <notifications@github.com>";
+  const rt = "acme/app <reply+abc@reply.github.com>";
+  assert.deepEqual(replyRecipients(gh, "acme/app <app@noreply.github.com>", "Me <me@example.com>", ["me@example.com"], false, rt), { to: "acme/app <reply+abc@reply.github.com>", cc: "" });
+  // Reply all: the others in Cc, the From that the Reply-To stands for is not added.
+  assert.deepEqual(replyRecipients("Jane <jane@example.com>", "me@example.com, max@example.com", undefined, ["me@example.com"], true, "list@example.com"), { to: "list@example.com", cc: "max@example.com" });
+  // A Reply-To that is only me: my own message, its recipients again (gmailReply does the same).
+  assert.equal(replyRecipients("Jane <jane@example.com>", "max@example.com", undefined, ["me@example.com"], false, "me@example.com").to, "max@example.com");
+  // No or an empty Reply-To: the From, as before.
+  assert.equal(replyRecipients("Jane <jane@example.com>", "me@example.com", undefined, ["me@example.com"], false, "").to, "Jane <jane@example.com>");
+});
+
 test("styledHtml tells newsletters from plain mail", () => {
   assert.equal(styledHtml('<table width="600" bgcolor="#fff">'), true);
   assert.equal(styledHtml("<div dir=ltr>Hi<br>there</div>"), false);
