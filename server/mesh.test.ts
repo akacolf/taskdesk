@@ -241,7 +241,7 @@ const hasJq = (() => {
   }
 })();
 const runNote = (kid: string, user: string) =>
-  execFileSync('bash', ['-c', `set -euo pipefail\n${noteJoinKey}\nnote_join_key "$1" "$2"`, 'x', kid, user], { env: { ...process.env, TASKDESK_DATA: data }, stdio: ['ignore', 'pipe', 'pipe'] });
+  execFileSync('bash', ['--norc', '-c', `set -euo pipefail\n${noteJoinKey}\nnote_join_key "$1" "$2"`, 'x', kid, user], { env: { ...process.env, TASKDESK_DATA: data }, stdio: ['ignore', 'pipe', 'pipe'] });
 
 test('a code root made for the person (mesh.sh --join) counts as their OK; the key itself is never kept', { skip: !hasJq && 'no jq' }, async () => {
   const rootFile = path.join(data, 'mesh-join-keys.json');

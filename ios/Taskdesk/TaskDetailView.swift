@@ -106,12 +106,20 @@ struct TaskChat: View {
     /// the chat again; `seenAtLeave` is how many rows there were when the person left the bottom (the pill counts on).
     @State private var atEnd = true
     @State private var seenAtLeave: Int?
+    /// The person reads the open card at the chat's end: its top is in the upper half of the visible chat or above it.
+    /// New rows come in above the card, so the chat then holds its bottom still, not its top (ChatFollow).
+    @State private var readingCard = false
+    /// Where the open card starts in the chat's content (not on screen): it changes only when something above it
+    /// changes, never by scrolling (ChatFollow holds the card still with it).
+    @State private var cardPlace: ChatFollow.CardPlace?
     /// Any part of the card is in the visible chat (above the reply box). Kept as a yes/no, not the card's position:
     /// a position changes on every frame while the chat scrolls, and each change built the whole chat again (lag).
     @State private var cardInSight = true
     /// Bumped by the line above the reply box: the chat scrolls to the card's top.
     @State private var cardJump = 0
     @State private var showRemindPicker = false
+    /// H on a keyboard: Later's times as a dialog.
+    @State private var laterByKey = false
     /// The ⋯ menu's Model… (ModelPicker) and Rename (an alert with the title), as Android's chat menu.
     @State private var showModels = false
     @State private var renaming = false
@@ -202,15 +210,19 @@ struct TaskChat: View {
     /// Only the newest rows render; older ones come in pages (small ones: a page is built at once in this plain VStack).
     private static let pageSize = 25
     @State private var shown = TaskChat.pageSize
-    private var hiddenRows: Int { max(0, rows.count - shown) }
-    private var visibleRows: ArraySlice<ChatRow> { rows.suffix(shown) }
+    // While reading, grow the page with incoming rows. A moving suffix would evict rows above the
+    // viewport and shift everything by their height, even with a perfectly stable scroll offset.
+    @State private var rowsAtLeave: Int?
+    private var pageLength: Int { shown + max(0, rows.count - (rowsAtLeave ?? rows.count)) }
+    private var hiddenRows: Int { max(0, rows.count - pageLength) }
+    private var visibleRows: ArraySlice<ChatRow> { rows.suffix(pageLength) }
 
     /// Shared server: the owner of a teammate's task (nil for my own tasks).
     private var teammate: PersonItem? { task.flatMap { store.teammate($0) } }
     /// Owner-only actions (archive, remind, place) show only for my own tasks; reply, answer, next, stop and resume stay.
     /// The previews: beside the chat on two pages (that page, or the list), else full screen.
     private func openPreview(_ url: String?) {
-        let list = task?.previews ?? []
+        let list = task?.effectiveLocalBrowserPages ?? []
         // The page that opens counts as seen (the newest when the list opens: it is on top there).
         let opened: TaskPreview? = url.flatMap { u in list.first(where: { $0.url == u }) } ?? list.first
         if let opened { markPreviewSeen(opened.at) }
@@ -224,7 +236,7 @@ struct TaskChat: View {
 
     /// The agent's newest page while it was not opened on this phone (#1413).
     private var unseenPreview: TaskPreview? {
-        PreviewSeen.unseen(task?.previews ?? [], seen: previewOpenedAt, since: PreviewSeen.since)
+        PreviewSeen.unseen(task?.effectiveLocalBrowserPages ?? [], seen: previewOpenedAt, since: PreviewSeen.since)
     }
 
     /// A tapped link in the chat or on a card: a server path opens the task's preview of it, or says it is on the
@@ -232,7 +244,7 @@ struct TaskChat: View {
     /// A share link, a task's files elsewhere or (on the Taskdesk network) a page of the server open in the app's
     /// preview (NetLinks, `LinkOpening.handle` → `NetOpen`), never in a browser.
     private func openLink(_ url: URL) -> OpenURLAction.Result {
-        switch PreviewTap.of(url.absoluteString, previews: task?.previews ?? []) {
+        switch PreviewTap.of(url.absoluteString, previews: task?.effectiveLocalBrowserPages ?? []) {
         case let .open(p): openPreview(p.url); return .handled
         case .serverFile where NetOpen.kind(url.absoluteString) == .web: serverFileNote = true; return .handled
         case .serverFile, .other: return LinkOpening.handle(url)
@@ -252,50 +264,6 @@ struct TaskChat: View {
 
     /// The task's prompt as the first message while the server's chat has no message of the person yet.
     private var firstMessage: ChatEvent? { d.firstMessage }
-
-    /// One row of the chat (a row inside a folded turn too).
-    @ViewBuilder private func chatRow(_ r: ChatRow, last: String?) -> some View {
-        switch r {
-        case let .event(e) where (e.kind == "ask" || e.kind == "done") && !e.id.hasPrefix(Self.localPrefix):
-            // Answered and closed cards (and older done cards) fold to one line.
-            FoldedCard(event: e, answer: e.kind == "done" ? d.doneAnswers[e.id] : d.askAnswers[e.id], open: unfolded.contains(e.id), owner: teammate?.name, answeredBy: d.answeredBy[e.id]) {
-                if unfolded.contains(e.id) { _ = unfolded.remove(e.id) } else { _ = unfolded.insert(e.id) }
-            }
-            .equatable()
-        case let .event(e) where e.id.hasPrefix(VoiceOutbox.prefix):
-            // A voice message on its way; one that finally failed offers Retry and Delete (its WAV is kept).
-            let item = d.voiceItems[e.id]
-            EventView(event: e, sending: item?.failed == nil, notSent: item?.failed,
-                      retry: item.map { it in { voiceOutbox.retry(it.id, store: store) } },
-                      discard: item.map { it in { withAnimation { voiceOutbox.discard(it.id) } } })
-            .equatable()
-        case let .event(e) where e.id.hasPrefix(Self.localPrefix):
-            // Same height as the sent message, so nothing moves when Taskdesk's copy replaces it.
-            EventView(event: e, sending: true).equatable()
-        case let .event(e): EventView(event: e, author: d.authors[e.id], answeredBy: d.answeredBy[e.id], owner: teammate?.name,
-                                      sendingNow: sendingNow.contains(e.id),
-                                      sendNow: e.queued == true ? { queuedAction("send-now", e) } : nil,
-                                      cancelQueued: e.queued == true ? { queuedAction("cancel-queued", e) } : nil,
-                                      voiceBusy: voiceBusy.contains(e.id),
-                                      voiceCancel: { voiceAction("voice-cancel", e) },
-                                      voiceRetry: { voiceAction("voice-retry", e) },
-                                      reply: d.quotable.contains(e.id) ? { startQuote(e) } : nil,
-                                      showQuote: { q in showQuoted(q, reply: e.id) })
-            .equatable()
-        case let .tools(list): ToolGroup(tools: list, live: isWorking && r.id == last)
-        case .turn: EmptyView()
-        }
-    }
-
-    /// Where a row is in the chat's rows (one inside a folded turn: that turn's place, opened).
-    private func rowIndex(_ id: String) -> Int? {
-        rows.firstIndex { r in
-            if r.id == id { return true }
-            guard case let .turn(tid, inner, _, _) = r, inner.contains(where: { $0.id == id }) else { return false }
-            unfolded.insert(tid)
-            return true
-        }
-    }
 
     /// What makes the chat scroll by itself (`autoScroll`): one handler, so two animated scrolls never fight.
     private struct ScrollTrigger: Equatable {
@@ -321,23 +289,45 @@ struct TaskChat: View {
                     }
                     // Scrolled up to the oldest shown row: the next page loads by itself, and the chat stays where it was.
                     // (Where it really is on screen, not onAppear: in this plain VStack every row "appears" at once.)
-                    if allRows.count > shown {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 6)
+                    if allRows.count > pageLength {
+                        VStack(alignment: .leading, spacing: 10) { SkeletonRows(count: 2) }.padding(.vertical, 6)
                             .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).maxY > -300 }) { near in
                                 layout.spinnerNear = near
                                 loadEarlierIfNear()
                             }
                     }
-                    let last = allRows.last?.id
-                    ForEach(allRows.suffix(shown)) { r in
+                    let answers = d.answeredBy
+                    let asked = d.askAnswers
+                    let dones = d.doneAnswers
+                    ForEach(allRows.suffix(pageLength)) { r in
                         switch r {
-                        case let .turn(id, inner, ms, stopped):
-                            TurnFoldLine(label: TurnFold.label(ms: ms, stopped: stopped) { tr($0, $1) }, open: unfolded.contains(id)) {
-                                if unfolded.contains(id) { _ = unfolded.remove(id) } else { _ = unfolded.insert(id) }
-                            } content: {
-                                ForEach(inner) { chatRow($0, last: last) }
+                        case let .event(e) where (e.kind == "ask" || e.kind == "done") && !e.id.hasPrefix(Self.localPrefix):
+                            // Answered and closed cards (and older done cards) fold to one line.
+                            FoldedCard(event: e, answer: e.kind == "done" ? dones[e.id] : asked[e.id], open: unfolded.contains(e.id), owner: teammate?.name, answeredBy: answers[e.id]) {
+                                if unfolded.contains(e.id) { _ = unfolded.remove(e.id) } else { _ = unfolded.insert(e.id) }
                             }
-                        default: chatRow(r, last: last)
+                            .equatable()
+                        case let .event(e) where e.id.hasPrefix(VoiceOutbox.prefix):
+                            // A voice message on its way; one that finally failed offers Retry and Delete (its WAV is kept).
+                            let item = d.voiceItems[e.id]
+                            EventView(event: e, sending: item?.failed == nil, notSent: item?.failed,
+                                      retry: item.map { it in { voiceOutbox.retry(it.id, store: store) } },
+                                      discard: item.map { it in { withAnimation { voiceOutbox.discard(it.id) } } })
+                            .equatable()
+                        case let .event(e) where e.id.hasPrefix(Self.localPrefix):
+                            // Same height as the sent message, so nothing moves when Taskdesk's copy replaces it.
+                            EventView(event: e, sending: true).equatable()
+                        case let .event(e): EventView(event: e, author: d.authors[e.id], answeredBy: answers[e.id], owner: teammate?.name,
+                                                      sendingNow: sendingNow.contains(e.id),
+                                                      sendNow: e.queued == true ? { queuedAction("send-now", e) } : nil,
+                                                      cancelQueued: e.queued == true ? { queuedAction("cancel-queued", e) } : nil,
+                                                      voiceBusy: voiceBusy.contains(e.id),
+                                                      voiceCancel: { voiceAction("voice-cancel", e) },
+                                                      voiceRetry: { voiceAction("voice-retry", e) },
+                                                      reply: d.quotable.contains(e.id) ? { startQuote(e) } : nil,
+                                                      showQuote: { q in showQuoted(q, reply: e.id) })
+                            .equatable()
+                        case let .tools(list): ToolGroup(tools: list, live: isWorking && r.id == allRows.last?.id)
                         }
                     }
                     // The agent's text while it writes (the push stream's `delta`): where its message will be. Only the
@@ -360,6 +350,9 @@ struct TaskChat: View {
                         .id("card")
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { layout.dockHeight = $0 }
                         .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .scrollView).minY }) { layout.cardTop = $0; updateCardInSight() }
+                            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(ChatFollow.content)).minY }) { y in
+                                if let id = openCardId { cardPlace = .init(id: id, y: y) }
+                            }
                     } else if !dockIds.isEmpty {
                         dockContent
                             .disabled(store.offline)
@@ -367,6 +360,9 @@ struct TaskChat: View {
                             .id("card")
                             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { layout.dockHeight = $0 }
                             .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .scrollView).minY }) { layout.cardTop = $0; updateCardInSight() }
+                            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(ChatFollow.content)).minY }) { y in
+                                if let id = openCardId { cardPlace = .init(id: id, y: y) }
+                            }
                     }
                     // Where the chat ends: whether the person is at the newest part (auto-scroll only then).
                     Color.clear.frame(height: 1).id("bottom")
@@ -377,11 +373,20 @@ struct TaskChat: View {
                         }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
+                .coordinateSpace(.named(ChatFollow.content))
                 // A wide screen (iPad, the chat full width): the chat keeps a readable line length in the middle.
                 .frame(maxWidth: Readable.width).frame(maxWidth: .infinity)
             }
             // Opens at the newest message, no visible scroll; holds still while the person reads above the bottom.
-            .modifier(ChatFollow(atEnd: atEnd) { setAtEnd($0) })
+            .modifier(ChatFollow(atEnd: atEnd, readingCard: readingCard, card: dockIds.isEmpty ? nil : cardPlace) { setAtEnd($0) })
+            #if DEBUG
+            .overlay(alignment: .topLeading) {
+                // ChatHoldTests reads how the chat holds still (never shown: no size, no colour).
+                Text(verbatim: "atEnd=\(atEnd) readingCard=\(readingCard) inSight=\(cardInSight)")
+                    .font(.system(size: 1)).opacity(0.01).frame(width: 1, height: 1)
+                    .accessibilityIdentifier("chatScrollState")
+            }
+            #endif
             .overlay(alignment: .bottom) {
                 if !atEnd, let seen = seenAtLeave {
                     let n = ChatScroll.newSince(events.dropFirst(seen).map(\.kind), seen: 0)
@@ -411,12 +416,12 @@ struct TaskChat: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { layout.earlierAnchor = nil; loadEarlierIfNear() }
                 }
             }
-            .onChange(of: cardJump) { _, _ in withAnimation(.snappy) { proxy.scrollTo("card", anchor: .top) } }
+            .onChange(of: cardJump) { _, _ in withAnimation(.snappy) { proxy.scrollTo("card", anchor: .top) }; settleAtEnd() }
             // A tap on a quote: the quoted message in the middle of the screen (an older page loads first).
             .onChange(of: quoteJump?.n) { _, _ in
                 guard let id = quoteJump?.id else { return }
-                if let i = rowIndex(id), rows.count - i > shown { shown = rows.count - i + 5 }
-                DispatchQueue.main.async { withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) } }
+                if let i = rows.firstIndex(where: { $0.id == id }), i < hiddenRows { shown += hiddenRows - i + 5 }
+                DispatchQueue.main.async { withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }; settleAtEnd() }
             }
             // Earlier pages may load once the chat from Taskdesk is in and laid out at its newest part; they load only
             // when the person scrolls up to the oldest shown row.
@@ -493,6 +498,7 @@ struct TaskChat: View {
                     .overlay {
                         if let f = store.flash {
                             FlashBar(flash: f, undo: {
+                                HardwareKeyboard.shared.tapped("undo")
                                 store.flash = nil
                                 f.undo?()
                                 if let id = f.reopen, id != taskId { openTask(id) }
@@ -537,14 +543,17 @@ struct TaskChat: View {
                         Button { Task { await store.run(taskId, "unarchive") } } label: { Label(tr("Unarchive"), systemImage: "tray.and.arrow.up") }
                             .keyboardShortcut("a", modifiers: [.control, .command])
                     } else {
-                        Button { archive() } label: { Label(ArchiveWord.shown(t.archiveLabel), systemImage: "archivebox") }
+                        Button { HardwareKeyboard.shared.tapped("archive"); archive() } label: { Label(ArchiveWord.shown(t.archiveLabel), systemImage: "archivebox") }
                             .keyboardShortcut("a", modifiers: [.control, .command])
                     }
                 }
             }
             // The pages the agent opened in the preview: their button is in the topic line below (`PreviewButton`),
             // always in sight; this bar folds its buttons into ⋯ where it has no room (#1413).
-            if store.hasBrowser {
+            // On two columns the list's bar has the globe already: there it sits in ⋯ (`menuItems`). On the open iPhone
+            // Duo every bar button and the tabs share the side strip, which the system does not fold when it runs out
+            // of height (a Live Activity in the strip): the chat's buttons then lay over the tab bar.
+            if store.hasBrowser, browserBeside == nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { if let browserBeside { browserBeside(nil) } else { showBrowser = true } } label: { Label(tr("Server browser"), systemImage: "globe") }
                 }
@@ -588,6 +597,17 @@ struct TaskChat: View {
             Button(tr("Cancel"), role: .cancel) {}
             Button(tr("Rename")) { rename(newTitle) }
         }
+        // The chat's keys with a keyboard (PhoneKeys.swift): reply, a card's number, Archive, Later.
+        .background { KeyCommands(ids: ["reply.open", "cards.pick", "task.archive", "task.remind"]) { id, n in key(id, n) } }
+        // H: Later's times (the top bar's menu cannot be opened from a key).
+        .confirmationDialog(tr("Later"), isPresented: $laterByKey, titleVisibility: .visible) {
+            Button(tr("In 1 hour")) { setReminder(remindIn(hours: 1)) }
+            Button(tr("In 3 hours")) { setReminder(remindIn(hours: 3)) }
+            Button(tr("Tomorrow 9:00")) { setReminder(tomorrowMorning()) }
+            Button(tr("Monday 9:00")) { setReminder(RemindTime.nextMonday()) }
+            Button(tr("At…")) { showRemindPicker = true }
+            Button(tr("Cancel"), role: .cancel) {}
+        }
         // "Remind at…": any day and time.
         .sheet(isPresented: $showRemindPicker) {
             RemindPicker { date in setReminder(date.timeIntervalSince1970 * 1000) }
@@ -600,19 +620,19 @@ struct TaskChat: View {
         // desktop app opens its pane; on one page the "Open preview" row at the bottom offers it until it is opened
         // (PreviewSeen, #1413).
         .onChange(of: taskId, initial: true) { _, id in previewOpenedAt = PreviewSeen.seen(id) }
-        .onChange(of: task?.previews?.first?.at, initial: true) { _, at in
+        .onChange(of: task?.effectiveLocalBrowserPages.first?.at, initial: true) { _, at in
             guard let t = task else { return }
             let newest = at ?? 0
             guard let seen = seenPreviewAt else { seenPreviewAt = newest; return }
-            guard newest > seen, let p = t.previews?.first else { return }
+            guard newest > seen, let p = t.effectiveLocalBrowserPages.first else { return }
             seenPreviewAt = newest
             if let previewBeside { markPreviewSeen(p.at); previewBeside(p.url) }
         }
-        .fullScreenCover(isPresented: $showPreviews) { PreviewsSheet(previews: task?.previews ?? [], api: store.api, taskId: taskId, start: previewStart) }
+        .fullScreenCover(isPresented: $showPreviews) { PreviewsSheet(previews: task?.effectiveLocalBrowserPages ?? [], api: store.api, taskId: taskId, start: previewStart) }
         // Links in the chat and on the cards: a path on the server opens its preview or says why it cannot (#1413).
         // One action for the chat's life (ChatModel): a new one on each build changed every message's environment.
         .environment(\.openURL, model.openURL { openLink($0) })
-        .alert(tr("This file is on the server; ask the agent to open it in the preview."), isPresented: $serverFileNote) {
+        .alert(tr("This file is on the server; ask the agent to open it in the local browser."), isPresented: $serverFileNote) {
             Button(tr("OK"), role: .cancel) {}
         }
         .fullScreenCover(isPresented: $showBrowser) { if let api = store.api { LiveBrowserView(api: api, url: nil) } }
@@ -622,8 +642,8 @@ struct TaskChat: View {
         .task {
             guard UserDefaults.standard.bool(forKey: "demoPreviews") else { return }
             var tries = 0
-            while (task?.previews ?? []).isEmpty, tries < 40 { try? await Task.sleep(for: .milliseconds(250)); tries += 1 }
-            if let p = task?.previews, !p.isEmpty {
+            while (task?.effectiveLocalBrowserPages ?? []).isEmpty, tries < 40 { try? await Task.sleep(for: .milliseconds(250)); tries += 1 }
+            if let p = task?.effectiveLocalBrowserPages, !p.isEmpty {
                 let n = Int(UserDefaults.standard.string(forKey: "demoPreviewPage") ?? "")
                 openPreview(n.flatMap { p.indices.contains($0) ? p[$0].url : nil })
             }
@@ -688,9 +708,10 @@ struct TaskChat: View {
             }
             #endif
         }
-        .onDisappear { model.stopPoll(); DictationJobs.shared.hide(taskId) }
+        // Leaving the chat never ends a recording (VoiceRecorder): it goes on, and the RecordingPill shows it.
+        .onDisappear { model.stopPoll(); DictationJobs.shared.hide(taskId); VoiceRecorder.shared.hide(taskId) }
         // A dictated text that is ready goes into the box while it shows (else into the saved draft, DictationJobs).
-        .onAppear { DictationJobs.shared.show(taskId) { said in draft = LiveSpeech.join(draft, said) } }
+        .onAppear { DictationJobs.shared.show(taskId) { said in draft = LiveSpeech.join(draft, said) }; VoiceRecorder.shared.show(taskId) }
         // Back in front (from the background or another app): the poll may have stopped or hung on the old network,
         // so it starts again and the chat loads at once (#1322).
         .onChange(of: phase) { _, p in
@@ -858,6 +879,8 @@ struct TaskChat: View {
     private func updateCardInSight() {
         let v = layout.cardTop < layout.sightLine
         if cardInSight != v { cardInSight = v }
+        let r = !dockIds.isEmpty && ChatScroll.readingCard(cardTop: layout.cardTop, sightLine: layout.sightLine)
+        if readingCard != r { readingCard = r }
     }
 
     /// The person reached or left the very bottom of the chat (ChatScroll.atBottom).
@@ -865,7 +888,15 @@ struct TaskChat: View {
         layout.atEnd = v
         guard atEnd != v else { return }
         atEnd = v
+        rowsAtLeave = v ? nil : rows.count
         seenAtLeave = v ? nil : events.count
+    }
+
+    /// After a jump the app makes for the person (to a card's top, to a quoted message): whether the chat is still at
+    /// its end. Only the person's own scroll leaves the end by itself (ChatScroll.bottomChange), so a jump says it here,
+    /// once its animation is over (the chat's end close to the top of the reply box, as on iOS 17).
+    private func settleAtEnd() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { setAtEnd(layout.bottomY < layout.sightLine + 24) }
     }
 
     /// A card that just opened: its top when it is taller than the visible chat, else the end (ChatScroll.cardTop on
@@ -891,7 +922,7 @@ struct TaskChat: View {
         // top: a tall card already open sent the chat back up to its top on every new row, the agent stopping or the
         // person's own send, far away from the bottom the person was reading (as on the web and Android).
         if !new.dock.isEmpty, new.dock != old.dock {
-            DispatchQueue.main.async { withAnimation { scrollToNewest(proxy) } }
+            DispatchQueue.main.async { withAnimation { scrollToNewest(proxy) }; settleAtEnd() }
         } else {
             withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
         }
@@ -918,7 +949,7 @@ struct TaskChat: View {
     @ViewBuilder private var dockContent: some View {
         if let a = focusedAsk {
             DockAskCard(event: a, owner: teammate?.name, note: hasNote,
-                        pick: { i in pickOption(a, i) }, pickMany: { idx in pickOptions(a, idx) },
+                        pick: { i in HardwareKeyboard.shared.tapped("option"); pickOption(a, i) }, pickMany: { idx in pickOptions(a, idx) },
                         explain: { i, text in explain(a.id, i, text) },
                         remindOption: own ? { i in remindFrom(["askId": a.id, "option": i], at: a.options?[safe: i]?.at) } : nil,
                         run: { i in try await runCommand(a, i) },
@@ -927,13 +958,14 @@ struct TaskChat: View {
         } else if let st = d.dockStack {
             StackDockCard(event: st, pick: { c, k, note, skip in try await stackPick(st, c, k, note: note, skip: skip) },
                           undo: { c in try await stackUndo(st, c) },
-                          ask: { c, text, index in try await stackAsk(st, c, text, index) })
+                          ask: { c, text, index in try await stackAsk(st, c, text, index) },
+                          close: { stackClose(st) })
                 .id(st.id)
         } else if let p = dockProposal {
             SuggestBar(event: p) { i in pickProposal(p, i) }
         } else if let d = dockDone {
             DockDoneCard(event: d, canArchive: own && task?.status != "archived", archiveLabel: task?.archiveLabel ?? "Archive", note: hasNote, // i18n-ignore: the English key; DockDoneCard shows it through ArchiveWord.shown
-                         archive: { archive() }, next: { i in pickNext(i, d) }, nextMany: { idx in pickNextMany(idx, d) },
+                         archive: { HardwareKeyboard.shared.tapped("archive"); archive() }, next: { i in pickNext(i, d) }, nextMany: { idx in pickNextMany(idx, d) },
                          tick: { i, done in tickTodo(i, done) }, explain: { i, text in explain(d.id, i, text) },
                          remind: own ? { i in remindFrom(["step": i], at: d.nextSteps?[safe: i]?.at) } : nil)
                 .id(d.id)
@@ -978,8 +1010,11 @@ struct TaskChat: View {
         if let note { body["note"] = note }
         if !skip.isEmpty { body["skip"] = skip }
         try await api.action(taskId, "stack-pick", body: body)
-        let label = c.options[safe: k]?.label ?? ""
-        store.show(tr("Decided {card}: {label}", ["card": c.id, "label": label]), undo: { Task { try? await stackUndo(st, c); await load() } }, reopen: nil, icon: "checkmark")
+        let hasNote = !(note?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let msg = k == Stacks.skip && !hasNote
+            ? tr("Skipped {card}", ["card": c.id])
+            : tr("Decided {card}: {label}", ["card": c.id, "label": k == Stacks.skip ? tr("Instructions only") : (c.options[safe: k]?.label ?? "")])
+        store.show(msg, undo: { Task { try? await stackUndo(st, c); await load() } }, reopen: nil, icon: "checkmark")
         await load()
     }
 
@@ -998,6 +1033,39 @@ struct TaskChat: View {
         guard let api = store.api else { return }
         if store.offline { throw APIError.viewOnly }
         try await api.action(taskId, "stack-undo", body: ["stack": st.id, "card": c.id])
+        await load()
+    }
+
+    /// Close a decision stack without deciding the rest: patches the stack closed at once so it leaves the dock
+    /// immediately; `stack-close` runs behind, and a refusal rolls the patch back with the reason as a toast.
+    private func stackClose(_ st: ChatEvent) {
+        guard let api = store.api else { return }
+        if store.offline {
+            Haptics.error()
+            store.show(tr("Not closed: {error}", ["error": APIError.viewOnly.localizedDescription]), icon: "exclamationmark.triangle")
+            return
+        }
+        let title = st.title ?? tr("Decisions")
+        Haptics.decide()
+        model.closedStacks[st.id] = tr("Closed by you")
+        Task {
+            do {
+                try await api.action(taskId, "stack-close", body: ["stack": st.id])
+                store.show(tr("Closed {title}", ["title": title]), undo: { Task { await stackReopen(st) } }, reopen: nil, icon: "checkmark")
+                await load()
+                model.closedStacks.removeValue(forKey: st.id)
+            } catch {
+                model.closedStacks.removeValue(forKey: st.id)
+                Haptics.error()
+                store.show(tr("Not closed: {error}", ["error": error.localizedDescription]), icon: "exclamationmark.triangle")
+            }
+        }
+    }
+
+    private func stackReopen(_ st: ChatEvent) async {
+        guard let api = store.api, !store.offline else { return }
+        model.closedStacks.removeValue(forKey: st.id)
+        try? await api.action(taskId, "stack-close", body: ["stack": st.id, "reopen": true])
         await load()
     }
 
@@ -1122,14 +1190,14 @@ struct TaskChat: View {
                     Text(m).font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
             }
-            .padding(.leading, 16).padding(.trailing, task?.previews?.isEmpty == false ? 8 : 16).padding(.top, 2).padding(.bottom, 8)
+            .padding(.leading, 16).padding(.trailing, task?.effectiveLocalBrowserPages.isEmpty == false ? 8 : 16).padding(.top, 2).padding(.bottom, 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(task?.title ?? tr("Task"))
         .accessibilityAddTraits(.isHeader)
         // The pages the agent opened in the preview (on the web: the pane next to the chat), in sight at all times.
-        if let p = task?.previews, !p.isEmpty {
+        if let p = task?.effectiveLocalBrowserPages, !p.isEmpty {
             PreviewButton(count: p.count, unseen: unseenPreview != nil) { openPreview(nil) }
                 .padding(.trailing, 16).padding(.bottom, 6)
         }
@@ -1299,6 +1367,10 @@ struct TaskChat: View {
                 if store.developer, t.incognito != true, !t.busy, t.status != "working" {
                     Button(tr("Compact session"), systemImage: "arrow.down.right.and.arrow.up.left") { Task { await store.run(taskId, "compact") } }
                 }
+                // Two columns: the server browser here instead of a bar button (see the toolbar).
+                if store.hasBrowser, let browserBeside {
+                    Button(tr("Server browser"), systemImage: "globe") { browserBeside(nil) }
+                }
                 if store.me?.caps?.bots == true, own, let b = store.bot(taskId), !b.isAssistant {
                     Button(tr("Bot settings and routines"), systemImage: "person.crop.circle.badge.clock") { showBot = true }
                 }
@@ -1322,10 +1394,11 @@ struct TaskChat: View {
             Button { Task { await store.run(taskId, "unremind") } } label: { Label(tr("Unremind"), systemImage: "bell.slash") }
         } else {
             Menu {
-                Button(tr("In 1 hour"), systemImage: "clock") { setReminder(remindIn(hours: 1)) }
-                Button(tr("In 3 hours"), systemImage: "clock") { setReminder(remindIn(hours: 3)) }
-                Button(tr("Tomorrow 9:00"), systemImage: "sunrise") { setReminder(tomorrowMorning()) }
-                Button(tr("Monday 9:00"), systemImage: "calendar") { setReminder(RemindTime.nextMonday()) }
+                // A tap here may show H's hint (PhoneKeys.swift).
+                Button(tr("In 1 hour"), systemImage: "clock") { HardwareKeyboard.shared.tapped("later"); setReminder(remindIn(hours: 1)) }
+                Button(tr("In 3 hours"), systemImage: "clock") { HardwareKeyboard.shared.tapped("later"); setReminder(remindIn(hours: 3)) }
+                Button(tr("Tomorrow 9:00"), systemImage: "sunrise") { HardwareKeyboard.shared.tapped("later"); setReminder(tomorrowMorning()) }
+                Button(tr("Monday 9:00"), systemImage: "calendar") { HardwareKeyboard.shared.tapped("later"); setReminder(RemindTime.nextMonday()) }
                 Button(tr("At…"), systemImage: "calendar.badge.clock") { showRemindPicker = true }
             } label: { Label(tr("Later"), systemImage: "clock") }
         }
@@ -1553,6 +1626,33 @@ struct TaskChat: View {
         }
     }
 
+    /// A key of the chat's (PhoneKeys): ↵/R the reply box, 1–9 the open card's option or next step (the numbers the
+    /// card shows: reminders are chips, not numbered), E Archive, H Later.
+    private func key(_ id: String, _ n: Int) {
+        switch id {
+        case "reply.open":
+            focused = true
+        case "cards.pick":
+            let i = n - 1
+            if let a = focusedAsk {
+                let opts = (a.options ?? []).enumerated().filter { !$0.element.isRemind }.map(\.offset)
+                if opts.indices.contains(i) { pickOption(a, opts[i]) }
+            } else if let p = dockProposal {
+                if p.options?[safe: i] != nil { pickProposal(p, i) }
+            } else if let d = dockDone {
+                let steps = (d.nextSteps ?? []).enumerated().filter { $0.element.kind != "remind" }.map(\.offset)
+                if steps.indices.contains(i) { pickNext(steps[i], d) }
+            }
+        case "task.archive":
+            guard own, let t = task else { return }
+            if t.status == "archived" { Task { await store.run(taskId, "unarchive") } } else { archive() }
+        case "task.remind":
+            guard own, let t = task, t.status != "archived" else { return }
+            if t.isReminded { Task { await store.run(taskId, "unremind") } } else { laterByKey = true }
+        default: break
+        }
+    }
+
     /// Archives the task: the chat stays open with Undo and Next (or, with "Open the next task" on, the next task opens).
     private func archive() {
         let id = taskId
@@ -1612,10 +1712,8 @@ struct TaskChat: View {
     /// ✓ in the recording pill: the recording stops and its text comes into the box to edit (DictationJobs: it goes on
     /// when the person leaves the task, and then waits in the task's saved draft).
     private func stopToBox() {
-        withAnimation { voice.reset() }
-        guard let file = dictation.finishRecording() else { return }
         let id = taskId
-        DictationJobs.shared.start(box: id, file: file, heard: dictation.lastHeard, before: draft, api: store.api) { said in
+        VoiceRecorder.shared.stopToBox(id, before: draft, api: store.api) { said in
             Drafts.set(id, LiveSpeech.join(Drafts.get(id), said))
         }
     }
@@ -1852,13 +1950,10 @@ struct CompactRow: View {
 enum ChatRow: Identifiable, Equatable {
     case event(ChatEvent)
     case tools([ChatEvent])
-    /// A finished turn folded into one line "Worked for 2m 3s" (TurnFold.swift, the person's "Steps in the chat").
-    indirect case turn(id: String, rows: [ChatRow], ms: Double?, stopped: Bool)
     var id: String {
         switch self {
         case let .event(e): return e.id
         case let .tools(list): return "tools-" + (list.first?.id ?? "")
-        case let .turn(id, _, _, _): return id
         }
     }
 }
@@ -1895,10 +1990,11 @@ struct EventView: View {
     var body: some View {
         switch event.kind {
         case "user":
+            // A teammate's message (author set) sits on the left with its name on top; mine stay on the right (web/Chat.tsx).
             HStack(alignment: .bottom, spacing: 6) {
-                Spacer(minLength: 48)
+                if author == nil { Spacer(minLength: 48) }
                 if sending { Image(systemName: "clock").font(.caption2).foregroundStyle(Palette.inkFaint).padding(.bottom, 10) }
-                VStack(alignment: .trailing, spacing: 3) {
+                VStack(alignment: author == nil ? .trailing : .leading, spacing: 3) {
                     if event.by == "orchestrator" { Text(tr("Orchestrator")).font(.caption).foregroundStyle(Palette.inkFaint) }
                     if event.by == "coordinator" { Label(tr("from Coordinator"), systemImage: "safari").font(.caption.weight(.semibold)).foregroundStyle(Palette.info) }
                     if let author { Text(author).font(.caption.weight(.semibold)).foregroundStyle(Palette.inkMuted) }
@@ -1939,6 +2035,7 @@ struct EventView: View {
                     if event.queued == true, !sending { QueuedBar(sendingNow: sendingNow || event.sendingNow == true, sendNow: sendNow, cancel: cancelQueued) }
                 }
                 .opacity(sending ? 0.55 : 1)
+                if author != nil { Spacer(minLength: 48) }
             }
         case "assistant":
             VStack(alignment: .leading, spacing: 10) {
@@ -2461,7 +2558,7 @@ struct MediaView: View {
                                 .accessibilityLabel(tr("Full screen"))
                             }
                     } else {
-                        Palette.surfaceHover.aspectRatio(aspect, contentMode: .fit).overlay { ProgressView() }
+                        Palette.surfaceHover.aspectRatio(aspect, contentMode: .fit).shimmer()
                     }
                 } else if let image {
                     Image(uiImage: image).resizable().interpolation(.high).antialiased(true).scaledToFit()
@@ -2470,7 +2567,7 @@ struct MediaView: View {
                         .accessibilityAddTraits(.isButton)
                         .accessibilityHint(tr("Opens the image full screen"))
                 } else {
-                    Palette.surfaceHover.aspectRatio(aspect, contentMode: .fit).overlay { failed ? AnyView(Image(systemName: "photo").foregroundStyle(Palette.inkFaint)) : AnyView(ProgressView()) }
+                    Palette.surfaceHover.aspectRatio(aspect, contentMode: .fit).overlay { if failed { Image(systemName: "photo").foregroundStyle(Palette.inkFaint) } }.shimmer(!failed)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: 420)
@@ -2633,8 +2730,7 @@ struct QueuedBar: View {
     var body: some View {
         if sendingNow {
             HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
-                Text(tr("Sending now…")).font(.caption.weight(.medium)).foregroundStyle(Palette.inkMuted)
+                Text(tr("Sending now…")).font(.caption.weight(.medium)).foregroundStyle(Palette.inkMuted).shimmer()
             }
             .padding(.vertical, 5)
             .accessibilityLabel(tr("Sending now: the agent's current step is being stopped"))

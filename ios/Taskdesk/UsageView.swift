@@ -92,6 +92,25 @@ struct ProviderUsage: Codable, Identifiable {
     var accountOrder: [String]?
     /// The person uses another person's account of it.
     var sharedFrom: String?
+    /// One provider per agent: an agent with more than one account (Codex, Antigravity) carries each account's own
+    /// status here, itself first, in the person's order, and their ids. A task's `provider` may name one of these ids.
+    var accounts: [ProviderUsage]?
+    var accountIds: [String]?
+
+    /// The accounts listed under the agent (two or more); empty: the agent is its one account.
+    var accountList: [ProviderUsage] { (accounts ?? []).count > 1 ? accounts ?? [] : [] }
+
+    /// Agents that take further accounts of their own (codex-2, antigravity-2, …): Add account on their card.
+    static func takesAccounts(_ kind: String) -> Bool { kind == "codex" || kind == "antigravity" }
+
+    /// The agent a task's provider belongs to (server/providers.ts baseIdOf): the provider of that id, else the one whose
+    /// `accountIds` hold it (`codex-3` → OpenAI Codex). Nil: no such provider here.
+    static func agent(of id: String, in list: [ProviderUsage]) -> ProviderUsage? {
+        list.first { $0.id == id } ?? list.first { ($0.accountIds ?? []).contains(id) }
+    }
+
+    /// The agent's id for a task's provider (`codex-3` → `codex`); the id itself when no provider here claims it.
+    static func agentId(of id: String, in list: [ProviderUsage]) -> String { agent(of: id, in: list)?.id ?? id }
 
     /// One person's own account of a provider (its `source`) and who it is shared with.
     struct AccountGrant: Codable, Equatable, Identifiable {
@@ -321,7 +340,12 @@ struct AIModelsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if accounts == nil && error == nil {
-                    ProgressView().padding(.top, 40)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Skeleton(height: 96, radius: 14)
+                        Skeleton(height: 96, radius: 14)
+                        Skeleton(height: 96, radius: 14)
+                    }
+                    .padding(.top, 8)
                 } else {
                     topBlock
                     if shown.isEmpty && vendorSections.isEmpty && !loadingProviders {
@@ -364,10 +388,7 @@ struct AIModelsView: View {
                         }
                     }
                     if loadingProviders && vendorSections.isEmpty && accounts != nil {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(tr("Checking providers…")).font(.caption).foregroundStyle(Palette.inkFaint)
-                        }
+                        ShimmerText(tr("Checking providers…"), font: .caption)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4).padding(.top, 6)
                     }
@@ -538,15 +559,39 @@ struct AIModelsView: View {
     /// A provider's card and its ⋯ menu (ProviderMenu.items): Sharing, Move up / down within its vendor, Account email,
     /// Use … first, Sign in / Sign in again, Edit, Replace / Enter key, Remove.
     @ViewBuilder private func providerCard(_ p: ProviderUsage) -> some View {
-        let grants = p.accountGrants ?? []
-        let canShare = viewer.admin && !grants.isEmpty
-        let key = "provider:\(p.id)" // i18n-ignore: an id
+        let list = p.accountList
+        if list.isEmpty {
+            providerAccountCard(p, agent: nil, pos: 0)
+        } else {
+            // One provider per agent: the agent's card (its place among the subscriptions, Add account, Edit), then each
+            // of its accounts in the person's order, like the Claude accounts.
+            let vSubs = self.vendorSubs(of: p)
+            let items = ProviderMenu.agentItems(p, vendorSubs: vSubs, viewer: viewer, adds: store.addsAccounts)
+            let below: AnyView? = editFor == p.id
+                ? AnyView(ProviderEditFormView(provider: p, onCancel: { editFor = nil }) { body in saveProviderEdit(p, body: body) })
+                : nil
+            ProviderUsageCard(provider: p, menu: items, onMenu: { actProvider($0, p, vendorSubs: vSubs) }, below: below, showUsage: false)
+            ForEach(Array(list.enumerated()), id: \.element.id) { i, a in providerAccountCard(a, agent: p, pos: i) }
+        }
+    }
+
+    /// The ready subscriptions of the provider's vendor (Move up / Move down among them).
+    private func vendorSubs(of p: ProviderUsage) -> [String] {
         let vendorId = ProviderUsage.vendorId(for: p.kind)
-        let vendorSubs = readySubs.filter { id in
+        return readySubs.filter { id in
             guard id != "claude", let match = (providers ?? []).first(where: { $0.id == id }) else { return false }
             return ProviderUsage.vendorId(for: match.kind) == vendorId
         }
-        let items = ProviderMenu.items(p, vendorSubs: vendorSubs, viewer: viewer, personName: personName)
+    }
+
+    /// One provider's card, or one account's under its agent (`agent` set, `pos` its place in the person's order).
+    @ViewBuilder private func providerAccountCard(_ p: ProviderUsage, agent: ProviderUsage?, pos: Int) -> some View {
+        let grants = p.accountGrants ?? []
+        let canShare = viewer.admin && !grants.isEmpty
+        let key = "provider:\(p.id)" // i18n-ignore: an id
+        let vSubs = agent == nil ? self.vendorSubs(of: p) : []
+        let items = agent.map { ProviderMenu.accountItems(p, pos: pos, agent: $0, viewer: viewer, personName: personName) }
+            ?? ProviderMenu.items(p, vendorSubs: vSubs, viewer: viewer, personName: personName, adds: store.addsAccounts)
         let below: AnyView? = {
             if canShare && sharingFor == key {
                 return AnyView(VStack(alignment: .leading, spacing: 14) {
@@ -572,17 +617,18 @@ struct AIModelsView: View {
                     saveProviderKey(p, value: val)
                 })
             }
-            if editFor == p.id {
+            // The first account has the agent's own id: Edit belongs to the agent's card only.
+            if agent == nil && editFor == p.id {
                 return AnyView(ProviderEditFormView(provider: p, onCancel: { editFor = nil }) { body in
                     saveProviderEdit(p, body: body)
                 })
             }
             return nil
         }()
-        ProviderUsageCard(provider: p, menu: items, onMenu: { actProvider($0, p, vendorSubs: vendorSubs) }, below: below)
+        ProviderUsageCard(provider: p, menu: items, onMenu: { actProvider($0, p, vendorSubs: vSubs, agent: agent) }, below: below, isAccount: agent != nil)
     }
 
-    private func actProvider(_ item: ProviderMenu.Item, _ p: ProviderUsage, vendorSubs: [String]) {
+    private func actProvider(_ item: ProviderMenu.Item, _ p: ProviderUsage, vendorSubs: [String], agent: ProviderUsage? = nil) {
         let key = "provider:\(p.id)" // i18n-ignore: an id
         switch item {
         case .sharing:
@@ -605,7 +651,11 @@ struct AIModelsView: View {
                 withAnimation(.snappy) { note = tr("Copied") }
             }
         case .preferGrant(let grantId, _):
-            preferGrant(p, grantId: grantId)
+            if let agent { useFirst(agent, grantId) } else { preferGrant(p, grantId: grantId) }
+        case .useFirst:
+            if let agent { useFirst(agent, p.id) }
+        case .addAccount:
+            addAccount(p)
         case .signIn:
             providerSignIn = p
         case .edit:
@@ -634,6 +684,36 @@ struct AIModelsView: View {
         subs = order
         let ok = await saveFallback(["order": order])
         if !ok { subs = was }
+    }
+
+    /// Use first: the account (or a shared server's grant of it) goes first in the agent's order.
+    private func useFirst(_ agent: ProviderUsage, _ first: String) {
+        guard let api = store.api else { return }
+        let order = ProviderMenu.useFirstOrder(agent, first: first, me: viewer.me)
+        Task {
+            do {
+                try await api.providerAccountOrder(agent.id, order: order)
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+            await load(refresh: false)
+        }
+    }
+
+    /// Add account: a new provider of the agent's kind (the server names it codex-N), then its sign-in.
+    private func addAccount(_ agent: ProviderUsage) {
+        guard let api = store.api else { return }
+        Task {
+            do {
+                let st = try await api.addProvider(kind: agent.kind)
+                error = nil
+                providerSignIn = st
+            } catch {
+                self.error = error.localizedDescription
+            }
+            await load(refresh: false)
+        }
     }
 
     private func preferGrant(_ p: ProviderUsage, grantId: String) {
@@ -787,9 +867,10 @@ struct AIModelsView: View {
 
     private func shareGrant(_ p: ProviderUsage, _ g: ProviderUsage.AccountGrant, _ c: AccountMenu.SharingChange) {
         guard let api = store.api else { return }
-        providers = providers?.map { x in
-            guard x.id == p.id else { return x }
+        func apply(_ x: ProviderUsage) -> ProviderUsage {
             var x = x
+            x.accounts = x.accounts?.map(apply)
+            guard x.id == p.id else { return x }
             x.accountGrants = x.accountGrants?.map { y in
                 guard y.id == g.id else { return y }
                 var y = y
@@ -800,6 +881,7 @@ struct AIModelsView: View {
             }
             return x
         }
+        providers = providers?.map(apply)
         Task {
             do { try await api.providerAccountSharing(p.id, accountId: g.id, c); error = nil } catch { self.error = error.localizedDescription }
             await load(refresh: false)
@@ -1112,16 +1194,25 @@ private struct ProviderUsageCard: View {
     var menu: [ProviderMenu.Item] = []
     var onMenu: ((ProviderMenu.Item) -> Void)? = nil
     var below: AnyView? = nil
+    /// An account under its agent: titled by its email (else its name), set in a little from the agent's card.
+    var isAccount = false
+    /// The agent of several accounts shows no bars of its own: each account's card has them.
+    var showUsage = true
+
+    private var title: String {
+        guard isAccount, let mail = provider.email, !mail.isEmpty else { return provider.name }
+        return mail
+    }
 
     var body: some View {
         let now = Date().timeIntervalSince1970 * 1000
-        let groups = provider.ready ? provider.groups(now: now) : []
+        let groups = provider.ready && showUsage ? provider.groups(now: now) : []
         let limit = provider.ready ? provider.limit(now: now) : nil
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(provider.name).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
-                    if let email = provider.email { Text(email).font(.caption).textSelection(.enabled) }
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
+                    if !isAccount, showUsage, let email = provider.email { Text(email).font(.caption).textSelection(.enabled) }
                     if !provider.status.isEmpty {
                         Text(provider.status).font(.caption).foregroundStyle(provider.ready ? Palette.inkFaint : Palette.danger)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1138,7 +1229,7 @@ private struct ProviderUsageCard: View {
                             .disabled(item.disabled)
                         }
                     } label: { MoreIcon() }
-                    .accessibilityLabel(tr("More for {label}", ["label": provider.name]))
+                    .accessibilityLabel(tr("More for {label}", ["label": title]))
                 }
             }
             if let until = limit?.resetsAt {
@@ -1182,6 +1273,7 @@ private struct ProviderUsageCard: View {
         }
         .padding(14)
         .raisedCard()
+        .padding(.leading, isAccount ? 16 : 0)
         .accessibilityElement(children: menu.isEmpty ? .combine : .contain)
     }
 }
@@ -1592,7 +1684,11 @@ struct AccountSwitchView: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                     }
                     if accounts == nil && error == nil {
-                        ProgressView().padding(.top, 40)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Skeleton(height: 96, radius: 14)
+                            Skeleton(height: 96, radius: 14)
+                        }
+                        .padding(.top, 8)
                     } else if accounts != nil && shown.isEmpty {
                         Text(tr("No Claude account yet.")).font(.subheadline).foregroundStyle(Palette.inkFaint).padding(.top, 40)
                     }

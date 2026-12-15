@@ -823,9 +823,10 @@ export async function cleanup(raw: string, person?: string | null, draft?: BoxDr
   if (!p.cleanup.on) return done(text);
   if (text.split(/\s+/).length < 4) return done(text); // a few words: nothing to clean, no wait
   const names = [...p.words.map((w) => w.term), VOCAB].join(', ');
-  // The person's pick, else a cheap model of their main provider (Haiku on Claude); the older automatic path (the
+  // The person's pick, else a cheap model of their main provider (Haiku on Claude, the fast model of Codex or
+  // Antigravity); the older automatic path (the
   // local Qwen on a Mac, OpenAI with the server's key) only when the main provider has no quick call or it failed.
-  const choice = p.cleanup.model ?? mainCleanupModel(person);
+  const choice = p.cleanup.model ?? (await mainCleanupModel(person));
   if (choice) {
     // On a shared server a Claude clean-up runs on the server's shared login (no task, no account of the person's own):
     // there it only ever cleans up, with the default instructions and a dictation's length, so it is no free model call.

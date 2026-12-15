@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountOf, cannotRunText, catalogExisting, claudeCannotRun, defaultKeyName, inferProvider, refusedModel, nearAddress, needsKey, parseCodexRateLimits, parseOpenRouterUsage, withCustomKey, type Provider } from './providers.ts';
+import { accountOf, antigravityErrorStatus, cannotRunText, catalogExisting, claudeCannotRun, defaultKeyName, inferProvider, probeAntigravity, refusedModel, nearAddress, needsKey, parseCodexRateLimits, parseOpenRouterUsage, withCustomKey, type Provider } from './providers.ts';
 
 const claude: Provider = { id: 'claude', kind: 'claude', name: 'Claude', models: ['opus', 'sonnet'] };
 const openrouter: Provider = { id: 'openrouter', kind: 'openrouter', name: 'OpenRouter', models: ['moonshotai/kimi-k3.1-pro', 'shared/model'] };
@@ -28,14 +28,15 @@ test('a model offered by several providers keeps the default provider', () => {
   assert.equal(inferProvider('shared/model', 'claude', providers), 'claude');
 });
 
-test('Antigravity runs on other places only when moved there (not Codex), and keeps an empty "default model" entry', async () => {
+test('Antigravity and Codex run on other places only when moved there, and keep an empty "default model" entry', async () => {
   const { elsewhereProblem, runsElsewhere, KINDS, engineOf } = await import('./providers.ts');
   const agy: Provider = { id: 'antigravity', kind: 'antigravity', name: 'Google Antigravity', models: [''] };
   const codex: Provider = { id: 'codex', kind: 'codex', name: 'OpenAI Codex', models: [''] };
   assert.equal(engineOf(agy), 'antigravity');
   assert.equal(elsewhereProblem(agy, 'Build box', 'This Mac', true), null);
   assert.equal(runsElsewhere(agy), false);
-  assert.match(elsewhereProblem(codex, 'Build box', 'This Mac', true) ?? '', /runs only on this Mac/);
+  assert.equal(elsewhereProblem(codex, 'Build box', 'This Mac', true), null);
+  assert.equal(runsElsewhere(codex), false);
   assert.deepEqual(KINDS.antigravity.models, ['']);
   assert.equal(KINDS.antigravity.keyOptional, true);
 });
@@ -207,4 +208,62 @@ test('catalogExisting returns only lightweight provider summaries without endpoi
     { id: 'gw', kind: 'anthropic', name: 'Gateway' },
     { id: 'kiro', kind: 'acp', name: 'Kiro', agent: 'kiro' },
   ]);
+});
+
+test('tierModelsFor: OpenRouter without a list of its own gets the open models of the week, never a Claude name', async () => {
+  const { tierModelsFor } = await import('./providers.ts');
+  const { openModel } = await import('./openmodels.ts');
+  const t = await tierModelsFor({ id: 'or-empty', kind: 'openrouter', name: 'OpenRouter', models: [] }, null);
+  assert.deepEqual(t, { strong: openModel('best'), fast: openModel('cheap') });
+  assert.ok(t.fast && !/sonnet|haiku|opus/.test(t.fast));
+});
+
+test('probeAntigravity runs models before /usage sequentially and skips /usage on failure', async () => {
+  const calls: string[][] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const ok = await probeAntigravity(async (args) => {
+    calls.push(args);
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await Promise.resolve();
+    inFlight--;
+    if (args[0] === 'models') {
+      return { ok: true, out: 'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\n' };
+    }
+    return { ok: true, out: 'Gemini Models\tFive Hour Limit Remaining\t90%\t2026-12-15T20:00:00Z\n' };
+  });
+  assert.equal(maxInFlight, 1, 'agy models and /usage must not run concurrently');
+  assert.deepEqual(calls, [['models'], ['-p', '/usage']]);
+  assert.equal(ok.ok, true);
+  if (ok.ok) assert.equal(ok.usage.length, 1);
+
+  const failedCalls: string[][] = [];
+  const failed = await probeAntigravity(async (args) => {
+    failedCalls.push(args);
+    return { ok: false, out: 'Error: reauth required by Google Workspace policy' };
+  });
+  assert.deepEqual(failedCalls, [['models']], '/usage must not run when models fails');
+  assert.deepEqual(failed, { ok: false, out: 'Error: reauth required by Google Workspace policy' });
+
+  const usageFail = await probeAntigravity(async (args) => {
+    if (args[0] === 'models') return { ok: true, out: 'gemini-4-neon-high\tGemini 4 Neon (High)\n' };
+    return { ok: false, out: 'timeout' };
+  });
+  assert.deepEqual(usageFail, { ok: true, usage: [] });
+});
+
+test('antigravityErrorStatus only says Not signed in for auth errors or empty output', () => {
+  assert.equal(antigravityErrorStatus(''), 'Not signed in: sign in with your Google account');
+  assert.equal(antigravityErrorStatus('   \n  '), 'Not signed in: sign in with your Google account');
+  assert.equal(
+    antigravityErrorStatus('Fetching available models...\nError: Please sign in to view available models.'),
+    'Not signed in: sign in with your Google account',
+  );
+  assert.equal(
+    antigravityErrorStatus('Fetching available models...\nError: invalid_grant: reauth required'),
+    'Error: invalid_grant: reauth required',
+  );
+  assert.equal(antigravityErrorStatus('ETIMEDOUT contacting cloudcode-pa.googleapis.com'), 'ETIMEDOUT contacting cloudcode-pa.googleapis.com');
+  assert.equal(antigravityErrorStatus('x'.repeat(200)).length, 160);
 });

@@ -39,4 +39,31 @@ final class ChatScrollTests: XCTestCase {
             XCTAssertEqual(ChatScroll.cardTop(offsetTop: c.offsetTop, height: c.height, clientHeight: c.clientHeight).map { Double($0) }, c.want, c.name)
         }
     }
+
+    /// iPhone only (the web keeps the first row in view in place, the card included; Android's list keeps its first
+    /// visible item): reading the open card at the chat's end holds the bottom still.
+    func testReadingCard() {
+        XCTAssertTrue(ChatScroll.readingCard(cardTop: -400, sightLine: 700), "the card's top scrolled past: reading it")
+        XCTAssertTrue(ChatScroll.readingCard(cardTop: 120, sightLine: 700), "the card fills most of the chat")
+        XCTAssertFalse(ChatScroll.readingCard(cardTop: 500, sightLine: 700), "the card only peeks in: reading the messages above")
+    }
+
+    func testCardShift() {
+        XCTAssertEqual(ChatScroll.cardShift(old: ("c", 900), new: ("c", 960), reading: true, atEnd: false), 60, "a row came in above the card")
+        XCTAssertEqual(ChatScroll.cardShift(old: ("c", 900), new: ("c", 860), reading: true, atEnd: false), -40, "a row above it got shorter")
+        XCTAssertNil(ChatScroll.cardShift(old: ("c", 900), new: ("d", 960), reading: true, atEnd: false), "another card")
+        XCTAssertNil(ChatScroll.cardShift(old: ("c", 900), new: ("c", 960), reading: false, atEnd: false), "reading the messages above")
+        XCTAssertNil(ChatScroll.cardShift(old: ("c", 900), new: ("c", 960), reading: true, atEnd: true), "at the bottom: it follows")
+        XCTAssertNil(ChatScroll.cardShift(old: nil, new: ("c", 960), reading: true, atEnd: false), "a card that just opened")
+    }
+
+    func testBottomChange() {
+        XCTAssertEqual(ChatScroll.bottomChange(wasAt: false, isAt: true, oldY: 100, newY: 400), true, "scrolled to the bottom")
+        XCTAssertEqual(ChatScroll.bottomChange(wasAt: true, isAt: false, oldY: 400, newY: 300), false, "scrolled up")
+        XCTAssertNil(ChatScroll.bottomChange(wasAt: true, isAt: false, oldY: 400, newY: 400), "a new row made the content taller: still following")
+        XCTAssertNil(ChatScroll.bottomChange(wasAt: true, isAt: false, oldY: 400, newY: 430), "the chat moving down towards the new row")
+        XCTAssertNil(ChatScroll.bottomChange(wasAt: true, isAt: true, oldY: 400, newY: 460), "still at the bottom")
+        XCTAssertNil(ChatScroll.bottomChange(wasAt: true, isAt: false, oldY: 400, newY: 370, byPerson: false), "the app settled the chat a little higher while opening: still following")
+        XCTAssertEqual(ChatScroll.bottomChange(wasAt: false, isAt: true, oldY: 370, newY: 400, byPerson: false), true, "the app scrolled it to the bottom")
+    }
 }

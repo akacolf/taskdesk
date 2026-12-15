@@ -196,8 +196,9 @@ function offlinePage(state) {
   h1 { font-size:17px; font-weight:600; margin:0 0 6px }
   p { margin:0; color:var(--muted) }
   .next { margin-top:18px; font-size:12.5px; color:var(--muted); min-height:19px; font-variant-numeric:tabular-nums }
-  .next .spin { display:inline-block; width:10px; height:10px; margin-right:6px; vertical-align:-1px; border:1.5px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .8s linear infinite }
-  @keyframes spin { to { transform:rotate(360deg) } }
+  /* Waiting text shimmers, as everywhere in Taskdesk (docs/ui.md, "Loading and motion"): no spinner. */
+  .shim { -webkit-text-fill-color:transparent; background:linear-gradient(90deg, currentColor 0%, currentColor 35%, color-mix(in srgb, currentColor 35%, transparent) 50%, currentColor 65%, currentColor 100%); background-size:250% 100%; -webkit-background-clip:text; background-clip:text; animation:shim 1.6s linear infinite }
+  @keyframes shim { from { background-position:100% 0 } to { background-position:-100% 0 } }
   button { -webkit-app-region:no-drag; margin-top:14px; font:inherit; font-weight:550; padding:7px 18px; border-radius:8px; border:0; background:var(--btn); color:var(--btnink); cursor:pointer }
   button:hover { opacity:.88 } button:active { transform:scale(.98) }
   button kbd { font:11px ui-monospace,Menlo,monospace; opacity:.6; margin-left:8px }
@@ -215,7 +216,7 @@ function offlinePage(state) {
   body[data-kind=noservice] #r, body[data-kind=noservice] .next, body[data-kind=joining] #r { display:none }
   body[data-kind=connecting] form,
   body[data-kind=connecting] button, body[data-kind=connecting] .host, body[data-kind=connecting] details { visibility:hidden }
-  @media (prefers-reduced-motion: reduce) { .ring, .spin { animation:none !important } }
+  @media (prefers-reduced-motion: reduce) { .ring, .shim { animation:none !important } .shim { -webkit-text-fill-color:currentColor; background:none } }
 </style></head><body>
 <div class="drag"></div>
 <div class="card" role="status" aria-live="polite">
@@ -259,8 +260,8 @@ function offlinePage(state) {
     $('r').hidden = !!s.calm;
     $('n').innerHTML = '';
     if (s.calm || retrying || s.kind === 'connecting' || !s.nextAt || left === 0) {
-      const sp = document.createElement('span'); sp.className = 'spin';
-      $('n').append(sp, s.calm ? W.starting : W.connecting);
+      const sp = document.createElement('span'); sp.className = 'shim'; sp.textContent = s.calm ? W.starting : W.connecting;
+      $('n').append(sp);
     } else $('n').textContent = W.again.replace('{n}', left) + (s.attempt > 1 ? ' · ' + W.attempt.replace('{n}', s.attempt) : '');
   }
   window.tdState = (next) => { s = next; retrying = false; render(); };

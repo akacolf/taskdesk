@@ -220,3 +220,20 @@ export function saveSticky(p: Fav, t: Traits) {
     // storage blocked
   }
 }
+
+/** Automatic's modes (server/modelroute.ts, RouteMode): the Models page's setting and the picker's column for one task. */
+export const ROUTE_MODE_INFO: Record<'economy' | 'balanced' | 'quality', { label: string; tip: string }> = {
+  economy: { label: 'Economy', tip: 'More tasks on the fast model (Sonnet, the Codex default, Gemini Flash): only clearly hard work gets the strong one' }, // i18n-ignore: translated where shown
+  balanced: { label: 'Balanced', tip: 'The fast model only when the router is sure the task is small; in doubt the strong one (Opus, the most capable GPT, Gemini Pro)' }, // i18n-ignore: translated where shown
+  quality: { label: 'Quality', tip: 'Every task on the strong model (Opus, the most capable GPT, Gemini Pro)' }, // i18n-ignore: translated where shown
+};
+/** The id of Automatic's mode as a picker option (it lives in Task.route.mode, not in Task.traits). */
+export const ROUTE_MODE_ID = 'routeMode';
+/** Automatic's modes as the picker's right column; `isDefault` marks the person's own setting (shown as "Default"). */
+export const routeModeOption = (personMode: string) => ({
+  id: ROUTE_MODE_ID,
+  label: 'Mode', // i18n-ignore: translated where shown
+  type: 'select' as const,
+  role: 'reasoning' as const,
+  options: (Object.keys(ROUTE_MODE_INFO) as (keyof typeof ROUTE_MODE_INFO)[]).map((m) => ({ id: m, label: ROUTE_MODE_INFO[m].label, description: ROUTE_MODE_INFO[m].tip, ...(m === personMode ? { isDefault: true } : {}) })),
+});

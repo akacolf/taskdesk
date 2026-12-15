@@ -7,7 +7,7 @@ import { dropSpot, fileLine, moveRef, plainRefs, refNextTo, refParts, snapSelect
 import { pickBlock, pickName, type Picked } from './picker.ts';
 import { CloseX, IconButton } from "./ui.tsx";
 
-/** `pick`: an element picked in the preview (picker.ts); the image is its screenshot. */
+/** `pick`: an element picked in the local browser (picker.ts); the image is its screenshot. */
 type Item = { key: string; name: string; size: number; preview?: string; upload?: Upload; error?: string; pick?: Picked; pickOnly?: boolean };
 
 const kb = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
@@ -254,10 +254,10 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
       {items.map((it) => {
         const status = it.error ?? (it.upload ? (it.size ? kb(it.size) : '') : tr('Uploading…'));
         if (it.preview && it.pick) {
-          // An element picked in the preview reads as an element (its name), with its screenshot as the thumbnail.
+          // An element picked in the local browser reads as an element (its name), with its screenshot as the thumbnail.
           const n = images.indexOf(it);
           return (
-            <span key={it.key} className={`attach picked${it.error ? ' bad' : ''}`} data-tip={`${tr('Element from the preview: {selector}', { selector: it.pick.selector })}${it.error ? ` · ${it.error}` : it.upload ? '' : ` · ${tr('Uploading…')}`}`}>
+            <span key={it.key} className={`attach picked${it.error ? ' bad' : ''}`} data-tip={`${tr('Element from the local browser: {selector}', { selector: it.pick.selector })}${it.error ? ` · ${it.error}` : it.upload ? '' : ` · ${tr('Uploading…')}`}`}>
               <button type="button" className="attach-thumb" onClick={(e) => setOpen({ i: n, from: e.currentTarget.getBoundingClientRect() })} aria-label={tr('Open the screenshot of {selector}', { selector: it.pick.selector })}>
                 <img src={it.preview} alt="" draggable={false} />
               </button>
@@ -277,7 +277,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
                 type="button"
                 className="attach-tile-open"
                 onClick={(e) => setOpen({ i: n, from: e.currentTarget.getBoundingClientRect() })}
-                data-tip={it.pick ? `${tr('Element from the preview: {selector}', { selector: it.pick.selector })}${it.upload || it.error ? '' : ` · ${tr('Uploading…')}`}` : `${it.name} · ${status}`}
+                data-tip={it.pick ? `${tr('Element from the local browser: {selector}', { selector: it.pick.selector })}${it.upload || it.error ? '' : ` · ${tr('Uploading…')}`}` : `${it.name} · ${status}`}
                 aria-label={tr('Open {name} full size', { name: it.name })}
               >
                 <img src={it.preview} alt="" draggable={false} />
@@ -292,7 +292,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
         }
         if (it.pickOnly && it.pick) {
           return (
-            <span key={it.key} className="attach picked" data-tip={tr('Element from the preview: {selector}', { selector: it.pick.selector })}>
+            <span key={it.key} className="attach picked" data-tip={tr('Element from the local browser: {selector}', { selector: it.pick.selector })}>
               <span className="attach-icon"><I.pick /></span>
               <span className="attach-text">
                 <span className="attach-name">{it.pick.area ? tr('Area {w}×{h}', { w: it.pick.area.width, h: it.pick.area.height }) : <>{/* i18n-ignore */}&lt;{it.pick.tag}&gt;{it.pick.text ? ` ${it.pick.text.slice(0, 40)}` : ''}</>}</span>
@@ -355,7 +355,7 @@ const MIRROR = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpa
  * own text turns transparent and a copy of it lies on top (same place, same wrapping, clicks go through) that draws the
  * text and puts a chip over each label, exactly as wide as the label. A label split over two lines shows as tinted text.
  * `images`: the attached images' previews, in their numbers' order. `picks`: per number, the name of the element it
- * shows when it is an element picked in the preview; its chip then reads as that element (pick icon + name).
+ * shows when it is an element picked in the local browser; its chip then reads as that element (pick icon + name).
  * A chip can be dragged with the mouse (or a pen) to another place in the text: the textarea's cursor shows where it
  * lands, Esc cancels, and `onMove` gets the new text (moveRef: it lands on a word edge). A click puts the cursor after it.
  */

@@ -16,16 +16,26 @@ const { getSettings } = await import('./settings.ts');
 const { callApi } = await import('./tools.ts');
 const { LOCAL_CTX } = await import('./ctx.ts');
 
-type View = { smartOrder: boolean; bots: boolean; onlyMine: boolean; sameTask: boolean; quietFyi: boolean; fullContext: boolean; defaultFolder: string | null; routeMode: string; fallback: { by: string; order: string[] }; useMac: string; macTasks: number | null; captchaOnComputer: boolean; memory: string; features: Record<string, boolean>; gitSeen: boolean; inboxUsed: boolean };
+type View = { smartOrder: boolean; bots: boolean; onlyMine: boolean; sameTask: boolean; quietFyi: boolean; fullContext: boolean; defaultFolder: string | null; routeMode: string; fallback: { by: string; order: string[] }; useMac: string; macTasks: number | null; captchaOnComputer: boolean; memory: string; features: Record<string, boolean>; gitSeen: boolean; inboxUsed: boolean; clipboard: boolean };
 
 test('GET /api/settings/personal reads the switches with their defaults', async () => {
   const r = await callApi(LOCAL_CTX, 'GET', '/api/settings/personal');
   assert.equal(r.status, 200);
-  const { routeMode, fallback, useMac, macTasks, captchaOnComputer, memory, features, gitSeen, inboxUsed, ...switches } = r.body as View;
-  assert.deepEqual(switches, { smartOrder: false, bots: true, onlyMine: false, sameTask: false, quietFyi: true, fullContext: false, defaultFolder: null });
+  const { routeMode, fallback, useMac, macTasks, captchaOnComputer, memory, features, gitSeen, inboxUsed, clipboard, ...switches } = r.body as View;
+  assert.deepEqual(switches, { smartOrder: false, bots: true, onlyMine: false, sameTask: false, quietFyi: true, fullContext: false, defaultFolder: null, todoStyle: 'simple' });
   assert.deepEqual({ routeMode, useMac, macTasks, captchaOnComputer }, { routeMode: 'balanced', useMac: 'off', macTasks: 3, captchaOnComputer: true });
   assert.ok(fallback && (fallback.by === 'order' || fallback.by === 'room') && Array.isArray(fallback.order));
-  assert.deepEqual({ memory, features, gitSeen, inboxUsed }, { memory: 'taskdesk', features: {}, gitSeen: false, inboxUsed: false });
+  assert.deepEqual({ memory, features, gitSeen, inboxUsed, clipboard }, { memory: 'taskdesk', features: {}, gitSeen: false, inboxUsed: false, clipboard: true });
+});
+
+test('Agents may use the clipboard: the phone reads it here and changes it only through its own route', async () => {
+  assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/settings/personal', { clipboard: false })).status, 400, 'not a /personal switch');
+  const off = await callApi(LOCAL_CTX, 'POST', '/api/settings/clipboard', { on: false });
+  assert.equal(off.status, 200);
+  assert.equal((off.body as { clipboard: boolean }).clipboard, false);
+  assert.equal(((await callApi(LOCAL_CTX, 'GET', '/api/settings/personal')).body as View).clipboard, false);
+  await callApi(LOCAL_CTX, 'POST', '/api/settings/clipboard', { on: true });
+  assert.equal(getSettings(null).clipboard, true);
 });
 
 test('POST /api/settings/personal saves one switch at a time and answers the whole view', async () => {

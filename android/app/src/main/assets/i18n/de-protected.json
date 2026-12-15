@@ -59,6 +59,7 @@
   "Pay on {sites}": "Auf {sites} bezahlen",
   "{task} · your computer makes this change": "{task} · dein Computer macht diese Änderung",
   "{task} · one payment, Taskdesk presses pay": "{task} · eine Zahlung, Taskdesk drückt auf Bezahlen",
+  "{task} · one payment, the agent presses pay": "{task} · eine Zahlung, der Agent drückt auf Bezahlen",
   "{task} · one payment": "{task} · eine Zahlung",
   "{task} · {n} h · only these logins": "{task} · {n} Std. · nur diese Logins",
   "This change cannot be shown as it would be signed. Update Taskdesk on the server, then look again.": "Diese Änderung lässt sich nicht so zeigen, wie sie signiert würde. Aktualisiere Taskdesk auf dem Server und sieh dann noch einmal nach.",

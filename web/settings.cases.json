@@ -7,12 +7,12 @@
     { "id": "notifications", "label": "Notifications", "group": "Preferences", "on": ["web", "ios", "android"] },
     { "id": "voice", "label": "Voice", "group": "Preferences", "on": ["web", "ios", "android"] },
     { "id": "app", "label": "App", "group": "Preferences", "on": ["web", "ios", "android"] },
-    { "id": "keybindings", "label": "Keybindings", "group": "Preferences", "on": ["web"], "why": "keys on a keyboard" },
+    { "id": "keybindings", "label": "Keybindings", "group": "Preferences", "on": ["web", "ios", "android"] },
     { "id": "accounts", "label": "AI providers", "group": "AI agents", "on": ["web", "ios", "android"] },
     { "id": "memory", "label": "Memory", "group": "AI agents", "on": ["web", "ios", "android"] },
     { "id": "usage", "label": "AI cost", "group": "AI agents", "on": ["web", "ios", "android"] },
     { "id": "connectors", "label": "Connectors", "group": "Connections", "on": ["web", "ios", "android"] },
-    { "id": "connector-github", "label": "GitHub", "group": "Connections", "on": ["web"], "why": "GitHub's sign-in, the GitHub App and its repositories are set up on a computer; the phone apps show GitHub as a row of Connectors" },
+    { "id": "connector-github", "label": "GitHub", "group": "Connections", "on": ["web", "ios", "android"] },
     { "id": "passwords", "label": "Passwords and keys", "group": "Connections", "on": ["web", "ios", "android"] },
     { "id": "secrets", "label": "Keys", "group": "Connections", "parent": "passwords", "on": ["web", "ios", "android"] },
     { "id": "browser", "label": "Agent browser", "group": "Connections", "on": ["web", "ios", "android"] },
@@ -37,9 +37,7 @@
         { "label": "Show Bots" },
         { "label": "Only my chats" }
       ] },
-      { "title": "In the chat", "rows": [
-        { "label": "Steps in the chat" }
-      ] },
+      { "title": "To-dos", "rows": [{ "label": "To-do style" }] },
       { "title": "Needs you", "rows": [
         { "label": "Sort by urgency" },
         { "label": "Open the next chat after a decision", "on": ["web", "ios", "android"] },
@@ -74,7 +72,8 @@
         { "label": "Languages" },
         { "label": "Live text", "on": ["ios", "android"], "why": "the phone's own quick preview while you speak" }
       ] },
-      { "title": "Microphone", "on": ["web"], "why": "the phone has one microphone", "rows": [] },
+      { "title": "Shortcuts", "on": ["web"], "why": "keys on a keyboard: the desktop app and the browser", "rows": [{ "label": "Hold to talk" }, { "label": "Hands-free" }] },
+      { "title": "Microphone", "on": ["web"], "why": "the phone picks the connected headset or its own microphone by itself", "rows": [] },
       { "title": "Your dictionary", "rows": [] },
       { "title": "Your snippets", "rows": [] },
       { "title": "Advanced", "rows": [
@@ -88,7 +87,7 @@
       { "title": "", "rows": [
         { "label": "Language", "on": ["web", "ios", "android"] },
         { "label": "Developer tools" },
-        { "label": "Agents may use the clipboard", "on": ["web"], "why": "later" }
+        { "label": "Agents may use the clipboard", "on": ["web", "ios", "android"] }
       ] },
       { "title": "Sidebar", "on": ["web"], "why": "the desktop sidebar and its device-local visibility settings only exist in the web and desktop apps", "rows": [
         { "label": "Later", "on": ["web"] },
@@ -111,8 +110,8 @@
       ] }
     ],
     "keybindings": [
-      { "title": "", "on": ["web"], "why": "keys on a keyboard", "rows": [
-        { "label": "Shortcut hints", "on": ["web"], "why": "keys on a keyboard" }
+      { "title": "", "on": ["web", "ios", "android"], "rows": [
+        { "label": "Shortcut hints", "on": ["web", "ios", "android"] }
       ] }
     ],
     "accounts": [
@@ -146,7 +145,7 @@
       ] },
       { "title": "Connect a service", "on": ["web", "ios", "android"], "rows": [] },
       { "title": "Asks for access", "on": ["ios", "android"], "why": "approvals happen on the phone", "rows": [] },
-      { "title": "Account access now", "on": ["ios", "android"], "why": "approvals happen on the phone", "rows": [] },
+      { "title": "Account access now", "on": ["web", "ios", "android"], "rows": [] },
       { "title": "Connectors that ask you", "on": ["ios", "android"], "why": "approvals happen on the phone", "rows": [] },
       { "title": "Earlier", "on": ["ios", "android"], "why": "approvals happen on the phone", "rows": [
         { "label": "Earlier accesses" }
@@ -170,10 +169,10 @@
       { "title": "Connected password managers", "on": ["web", "ios", "android"], "rows": [] },
       { "title": "Connect a password manager", "on": ["web", "ios", "android"], "rows": [] },
       { "title": "Asks for a website login", "on": ["ios", "android"], "why": "approvals happen on the phone", "rows": [] },
-      { "title": "Website logins now", "on": ["ios", "android"], "why": "approvals happen on the phone", "rows": [] },
+      { "title": "Website logins now", "on": ["web", "ios", "android"], "rows": [] },
       { "title": "Asks for an SMS code", "on": ["ios", "android"], "why": "approvals happen on the phone", "rows": [] },
       { "title": "SMS codes", "on": ["ios", "android"], "why": "approvals happen on the phone", "rows": [] },
-      { "title": "Fill in other apps", "on": ["android"], "why": "the phone's own autofill service", "rows": [] }
+      { "title": "Fill in other apps", "on": ["ios", "android"], "why": "the phone's own autofill service", "rows": [] }
     ],
     "secrets": [
       { "title": "", "rows": [
@@ -204,6 +203,10 @@
         { "label": "Email" }
       ] }
     ],
+    "connector-github": [
+      { "title": "", "rows": [{ "label": "Signed in" }, { "label": "GitHub App" }, { "label": "Repositories" }] },
+      { "title": "Use your own GitHub App", "rows": [{ "label": "Your own GitHub App" }, { "label": "App slug" }, { "label": "Client ID" }, { "label": "Back to Taskdesk Agents" }] }
+    ],
     "webhooks": [
       { "title": "New webhook URL", "rows": [] },
       { "title": "Active webhooks", "rows": [
@@ -233,7 +236,7 @@
         { "label": "One approval on the computer lasts", "on": ["web"], "why": "the computer's own Touch ID setting; each phone has its own" }
       ] },
       { "title": "Asks for your computer", "on": ["ios", "android"], "why": "approvals happen on the phone", "rows": [] },
-      { "title": "Computer access now", "on": ["ios", "android"], "why": "approvals happen on the phone", "rows": [] },
+      { "title": "Computer access now", "on": ["web", "ios", "android"], "rows": [] },
       { "title": "Command history", "rows": [] }
     ],
     "places": [

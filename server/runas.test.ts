@@ -8,7 +8,7 @@ import path from 'node:path';
 import { type ChildProcess, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
-import { attachCommand, claudeSpawnerFor, freeUnit, runAs, runAsCommand, stopRunAs, tmpKeyForTask, tmpKeyOfUnit, unitForTask, withRefusal, wrapperHasAccounts, wrapperHasAgentKeys, wrapperHasEngineRelay, wrapperHasRelay, wrapperHasTaskTmp, wrapperHasTz, wrapperRefusal } from './runas.ts';
+import { attachCommand, claudeSpawnerFor, freeUnit, runAs, runAsCommand, stopRunAs, tmpKeyForTask, tmpKeyOfUnit, unitForTask, withRefusal, wrapperHasAccounts, wrapperHasAgentKeys, wrapperHasEngineRelay, wrapperHasRelay, wrapperHasHeavyEnv, wrapperHasTaskTmp, wrapperHasTz, wrapperRefusal } from './runas.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-runas-'));
 const log = path.join(dir, 'log');
@@ -422,4 +422,27 @@ test('TZ (#2864): runAsCommand passes a zone name to a wrapper that knows it; ba
     process.env.TASKDESK_RUNAS_WRAPPER = old;
   }
   assert.equal(wrapperHasTz(fileURLToPath(new URL('../deploy/taskdesk-as', import.meta.url))), true, 'the wrapper of this checkout has it');
+});
+
+test('BASH_ENV (heavy-job slots): only the kit\'s heavy-env, only to a wrapper that knows it, never into a box', () => {
+  const old = process.env.TASKDESK_RUNAS_WRAPPER;
+  const w = path.join(dir, 'taskdesk-as-heavy');
+  fs.writeFileSync(w, '#!/bin/bash\n# /opt/taskdesk/kit/bin/heavy-env\n', { mode: 0o755 });
+  const be = (mode: Parameters<typeof runAsCommand>[1], opts: Parameters<typeof runAsCommand>[3]) => {
+    const a = runAsCommand(person, mode, ['x'], opts).args;
+    return a.filter((x, j) => j > 0 && a[j - 1] === '--env' && x.startsWith('BASH_ENV=')).map((x) => x.slice(9))[0] ?? null;
+  };
+  const kit = '/opt/taskdesk/kit/bin/heavy-env';
+  try {
+    assert.equal(be('agy', { cwd: '/', env: { BASH_ENV: kit } }), null, 'an older wrapper: dropped');
+    process.env.TASKDESK_RUNAS_WRAPPER = w;
+    assert.equal(wrapperHasHeavyEnv(), true);
+    for (const mode of ['agy', 'codex', 'acp-kiro'] as const) assert.equal(be(mode, { cwd: '/', env: { BASH_ENV: kit } }), kit, mode);
+    assert.equal(be('agy', { cwd: '/', env: { BASH_ENV: '/tmp/evil' } }), null);
+    assert.equal(be('incognito', { cwd: '/home/user', box: 'task-a1b2c3d4', env: { BASH_ENV: kit } }), null);
+  } finally {
+    process.env.TASKDESK_RUNAS_WRAPPER = old;
+  }
+  const src = fs.readFileSync(fileURLToPath(new URL('../deploy/taskdesk-as', import.meta.url)), 'utf8');
+  assert.match(src, /BASH_ENV\) \[ "\$v" = \/opt\/taskdesk\/kit\/bin\/heavy-env \] \|\| die/);
 });

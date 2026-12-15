@@ -22,6 +22,11 @@ test("msDeviceOf: no code yet; a later code wins; a failure says the kit's last 
   assert.equal(failed.error, 'microsoft-work: the Microsoft login did not finish (exit 1).');
 });
 
+test('msDeviceOf: a sign-in line between two window titles is still read', () => {
+  const r = msDeviceOf(`\x1b]0;login\x1b\\${MSAL}\x1b]0;shell\x1b\\`, null);
+  assert.equal(r.code, 'FQK8L2XMP');
+});
+
 test("msDeviceOf: an address that is not Microsoft's own is never the page", () => {
   for (const bad of ['https://evil.example.com/devicelogin', 'http://microsoft.com/devicelogin', 'https://microsoft.com.evil.example/x', 'https://name:pw@microsoft.com/devicelogin', 'https://microsoft.com:8443/devicelogin']) { // private-scan: allow a URL with a user part, not a mail address
     const out = `To sign in, use a web browser to open the page ${bad} and enter the code ABCD2345 to authenticate.\n`;

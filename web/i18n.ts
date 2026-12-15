@@ -5,6 +5,7 @@ import { Fragment, createElement, useCallback, useSyncExternalStore, type ReactN
 import { DE } from './i18n/de.ts';
 import { serverTextIn } from './i18n/server.ts';
 import { whenText } from './when.ts';
+import { keyText } from './keys.ts';
 
 export type Lang = 'en' | 'de';
 
@@ -109,7 +110,8 @@ function rawText(lang: Lang, key: string): string {
 }
 
 export function translate(lang: Lang, key: string, vars?: Vars): string {
-  const raw = rawText(lang, key);
+  // Key hints inside a text read Ctrl, Alt and Shift outside the Mac (keys.ts); the values in vars stay as they are.
+  const raw = keyText(rawText(lang, key));
   return interpolate(raw, vars);
 }
 
@@ -130,7 +132,7 @@ export function useT(): (key: string, vars?: Vars) => string {
 // A sentence with elements inside (a link, <b>, <kbd>): the whole sentence is one key, the elements fill its {marks}.
 // tNodes('Press {key} to archive', { key: <kbd>E</kbd> }) → German "Drücke <kbd>E</kbd> zum Archivieren".
 export function translateNodes(lang: Lang, key: string, vars: Record<string, ReactNode>): ReactNode {
-  const raw = rawText(lang, key);
+  const raw = keyText(rawText(lang, key));
   const parts = raw.split(/\{(\w+)\}/);
   return parts.map((part, i) => {
     if (i % 2 === 0) return part;

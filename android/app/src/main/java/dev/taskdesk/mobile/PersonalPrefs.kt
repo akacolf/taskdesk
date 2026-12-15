@@ -3,6 +3,7 @@ package dev.taskdesk.mobile
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * The person's own settings the phone applies itself (GET /api/settings/personal, the same switches as the web's
@@ -21,7 +22,13 @@ data class PersonalPrefs(
     val features: Map<String, Boolean>? = null,
     /** A task of the person ran in a git folder: Developer is on by itself. */
     val gitSeen: Boolean = false,
+    /** Settings › Chats › To-dos (web/issues.ts todoStyleOf): "simple" (the default, a plain checklist by due date) or
+     *  "advanced" (board, status, priority, tags). Null: a server that does not say it (the row stays hidden). */
+    val todoStyle: String? = null,
 ) {
+    /** The To-dos tab shows the simple checklist (also before the settings are read, and on an older server). */
+    val todoSimple: Boolean get() = IssueRules.simpleStyle(todoStyle)
+
     /** Developer (web/features.ts `featureOn`): the person's switch, else on once a task ran in a git folder. Folders,
      *  places and the model on New task, Compact and Runs on in a chat, Compact long chats at in Settings. */
     val developer: Boolean get() = features?.let { it["developer"] ?: gitSeen } ?: true
@@ -46,6 +53,7 @@ data class PersonalPrefs(
                 onlyMine = b("onlyMine") ?: false,
                 features = feats ?: if (o.containsKey("gitSeen")) emptyMap() else null,
                 gitSeen = b("gitSeen") ?: false,
+                todoStyle = (o["todoStyle"] as? JsonPrimitive)?.contentOrNull,
             )
         }
 

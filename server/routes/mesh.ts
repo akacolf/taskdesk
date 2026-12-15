@@ -23,6 +23,8 @@ import { isAdmin } from '../authz.ts';
 import { isMultiplayer } from '../people.ts';
 import { mobileToken, mobileTokenFor } from '../mobile.ts';
 import { placeOfDevice } from '../macplace.ts';
+import { deviceLabels, personName } from '../devicename.ts';
+import { getSettings } from '../settings.ts';
 import { dropPairCodes, makePairCode } from '../paircodes.ts';
 import { signinReturnBase, signinReturnStatus } from '../signinreturn.ts';
 import { displayAddress } from '../../web/paircode.ts';
@@ -48,7 +50,11 @@ export function register(router: Router) {
       if (method === 'GET' && parts.length === 2) {
         const devices = cfg ? await meshDevices(ctx) : [];
         const self = selfDeviceId(devices, callerAddress(req, url));
-        return json(res, 200, { on: !!cfg, control: cfg?.control ?? null, devices: devices.map((d) => ({ ...d, place: placeOfDevice(ctx.person, d.name), ...(d.id === self ? { self: true } : {}) })) });
+        // Matched by the raw network name, shown as "<name>'s <model>" (devicename.ts); the computer that is a place
+        // counts first, so its row and the place read the same.
+        const rows = devices.map((d) => ({ ...d, place: placeOfDevice(ctx.person, d.name) }));
+        const names = deviceLabels(rows.map((d) => ({ name: d.name, kind: d.kind, first: !!d.place })), personName(ctx.person), getSettings().language);
+        return json(res, 200, { on: !!cfg, control: cfg?.control ?? null, devices: rows.map((d, i) => ({ ...d, name: names[i], ...(d.id === self ? { self: true } : {}) })) });
       }
       if (method === 'POST' && parts[2] === 'join' && parts.length === 3) {
         const body = (await readBody(req)) as { kind?: unknown };

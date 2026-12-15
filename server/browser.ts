@@ -10,7 +10,7 @@
 // (macbrowser.ts starts it on the Mac). Agents reach it as `browser_mac` through the same loopback endpoint.
 // Nothing here logs typed text, pasted keys, cookie values or storage values.
 import { hide, suggestFor } from './browserhistory.ts';
-import { macFocusFilter } from './macfocus.ts';
+import { MacTunnelGuard, macAgentFilter } from './macrules.ts';
 import { attachBridgeClient, bridgeFill, bridgeTaskSig, bridgeTaskTab, chromeBridgeOnline, onChromeBridgeChange, verifyBridgeTaskSig } from './chromebridge.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -21,7 +21,7 @@ import path from 'node:path';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
-import { CdpMux, PipeTransport, SocketTransport, webUrl, type CdpCaller, type MuxClient } from './cdpmux.ts';
+import { CdpCaller, CdpMux, PipeTransport, SocketTransport, webUrl, type MuxClient } from './cdpmux.ts';
 import { blockedSite, cookiesForSite, normSite, storageForSite, type Cookie, type StorageEntry } from './sitefilter.ts';
 import { isMultiplayer, listPeople, type Person, type PersonId } from './people.ts';
 import type { Ctx } from './ctx.ts';
@@ -516,13 +516,40 @@ async function attachMac(ws: WebSocket, sock: string, person: PersonId | null = 
   // Listen before the first await: a client sends right after connecting, and a message without a listener is lost.
   let up: WebSocket | null = null;
   const early: string[] = [];
-  // The person works on that Mac: never bring its Chrome window to the front (macfocus.ts).
+  // The agents' rules on the person's Chrome (macrules.ts): no file:, chrome: or extension pages, no local files, no
+  // download folder, never its window to the front, and never a session on an extension's worker or page (a password
+  // manager's, Taskdesk's own: MacTunnelGuard). A second connection of the tunnel's own (`watch`, target discovery)
+  // knows every target's url; an attach waits for its answer, so the messages go in order, each after the one before.
+  const guard = new MacTunnelGuard();
+  let watch: CdpCaller | null = null;
+  let order: Promise<void> = Promise.resolve();
+  const toAgent = (t: string) => ws.readyState === WebSocket.OPEN && ws.send(t);
+  const send = (t: string) => {
+    if (up?.readyState === WebSocket.OPEN) up.send(t);
+    else early.push(t);
+  };
+  let readyOk: () => void = () => {};
+  let readyFail: (e: Error) => void = () => {};
+  const ready = new Promise<void>((r, j) => ((readyOk = r), (readyFail = j)));
+  ready.catch(() => {});
   ws.on('message', (d) => {
-    const f = macFocusFilter(d.toString());
-    if (f.reply) return ws.readyState === WebSocket.OPEN && ws.send(f.reply);
-    if (f.forward === undefined) return;
-    if (up?.readyState === WebSocket.OPEN) up.send(f.forward);
-    else early.push(f.forward);
+    const raw = d.toString();
+    order = order
+      .then(async () => {
+        const f = macAgentFilter(raw);
+        if (f.reply) return void toAgent(f.reply);
+        if (f.forward === undefined) return;
+        const g = guard.fromAgent(f.forward);
+        if (g.reply) return void toAgent(g.reply);
+        if (g.check === undefined) return send(g.forward!);
+        await ready;
+        const info = await watch!.call<{ targetInfo: { url: string } }>('Target.getTargetInfo', { targetId: g.check }).catch(() => null);
+        if (info) guard.urls.set(g.check, info.targetInfo.url);
+        const c = guard.checked(g.forward!, info ? info.targetInfo.url : null);
+        if (c.reply) toAgent(c.reply);
+        else send(c.forward!);
+      })
+      .catch(() => ws.close(1011, 'Mac browser check failed'));
   });
   ws.on('error', () => {
     ws.terminate();
@@ -532,35 +559,61 @@ async function attachMac(ws: WebSocket, sock: string, person: PersonId | null = 
     const info = await macVersion(sock);
     if (ws.readyState !== WebSocket.OPEN) return;
     const u = new URL(info.webSocketDebuggerUrl);
-    up = new WebSocket(`ws+unix://${sock}:${u.pathname}`, { headers: { host: '127.0.0.1' }, maxPayload: 256 * 1024 * 1024 });
+    const open = () => new WebSocket(`ws+unix://${sock}:${u.pathname}`, { headers: { host: '127.0.0.1' }, maxPayload: 256 * 1024 * 1024 });
+    // The watcher first: no agent message reaches Chrome before the tunnel knows the targets.
+    const w = open();
+    const caller = new CdpCaller((t) => w.send(t));
+    w.on('message', (d) => {
+      const t = d.toString();
+      caller.receive(t);
+      for (const detach of guard.fromWatch(t)) send(detach);
+    });
+    await new Promise<void>((r, j) => (w.once('open', r), w.once('error', j)));
+    await caller.call('Target.setDiscoverTargets', { discover: true });
+    watch = caller;
+    readyOk();
+    up = open();
     up.on('open', () => {
       for (const d of early.splice(0)) up!.send(d);
     });
-    up.on('message', (d) => ws.readyState === WebSocket.OPEN && ws.send(d.toString()));
+    up.on('message', (d) => {
+      const t = d.toString();
+      const r = guard.fromChrome(t);
+      if (r.detach) up!.send(r.detach);
+      if (r.pass) toAgent(t);
+    });
     const end = () => {
       if (ws.readyState === WebSocket.OPEN) ws.close(1001, 'Mac browser gone');
-      if (up && (up.readyState === WebSocket.OPEN || up.readyState === WebSocket.CONNECTING)) up.terminate();
+      for (const s of [up, w]) if (s && (s.readyState === WebSocket.OPEN || s.readyState === WebSocket.CONNECTING)) s.terminate();
     };
     up.on('close', end);
     up.on('error', end);
+    w.on('close', end);
+    w.on('error', end);
     ws.on('close', end);
-  } catch {
+  } catch (e) {
+    readyFail(e as Error);
     ws.close(1013, 'Mac browser offline');
   }
 }
 
 /** /json/version of the Mac's Chrome over the tunnel socket. */
-export function macVersion(sock: string, timeoutMs = 3_000): Promise<{ Browser: string; webSocketDebuggerUrl: string }> {
+export async function macVersion(sock: string, timeoutMs = 3_000): Promise<{ Browser: string; webSocketDebuggerUrl: string }> {
+  const j = await macJson<{ Browser: string; webSocketDebuggerUrl: string }>(sock, '/json/version', timeoutMs);
+  if (typeof j?.webSocketDebuggerUrl !== 'string') throw new Error('no endpoint');
+  return j;
+}
+
+/** One of Chrome's /json pages of the Mac's Chrome over the tunnel socket. */
+function macJson<T>(sock: string, page: string, timeoutMs = 3_000): Promise<T> {
   return new Promise((resolve, reject) => {
     if (!fs.existsSync(sock)) return reject(new Error('no tunnel'));
-    const req = http.get({ socketPath: sock, path: '/json/version', headers: { host: '127.0.0.1' }, timeout: timeoutMs }, (res) => {
+    const req = http.get({ socketPath: sock, path: page, headers: { host: '127.0.0.1' }, timeout: timeoutMs }, (res) => {
       let s = '';
       res.on('data', (d) => (s += d));
       res.on('end', () => {
         try {
-          const j = JSON.parse(s);
-          if (typeof j.webSocketDebuggerUrl !== 'string') throw new Error('no endpoint');
-          resolve(j);
+          resolve(JSON.parse(s) as T);
         } catch (e) {
           reject(e as Error);
         }

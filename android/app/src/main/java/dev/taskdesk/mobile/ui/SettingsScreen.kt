@@ -61,8 +61,6 @@ class SettingsActions(
     val autoNext: (Boolean) -> Unit,
     val workingChip: (Boolean) -> Unit,
     val voice: (Boolean) -> Unit,
-    /** Settings › Chats › Steps in the chat: the person's choice (TurnFold.kt); the page reads the mode from Me.chatSteps. */
-    val setChatSteps: (String) -> Unit = {},
     val refreshUsage: () -> Unit,
     val unpair: () -> Unit,
     val reportBug: () -> Unit = {},
@@ -156,6 +154,8 @@ fun SettingsScreen(
     pairing: Pairing? = null,
     /** Your computer's connection (the row's hint); null: not known. */
     computerOnline: Boolean? = null,
+    /** False until the first usage load answered: AI models shows a skeleton until then. */
+    usageLoaded: Boolean = true,
 ) {
     val demo = pairing?.isDemo ?: server.contains(dev.taskdesk.mobile.Demo.HOST)
     var serverState by remember { mutableStateOf<ServerState?>(null) }
@@ -181,7 +181,8 @@ fun SettingsScreen(
             "notifications" -> NotificationsPage(demo, close)
             "voice" -> VoicePage(me, serverState?.isServer ?: (me?.multiplayer == true), offline, actions, close)
             "app" -> AppPage(offline, demo, actions, close)
-            "accounts" -> AiModelsPage(me, accounts, providers, offline, usageRefreshing, actions, close)
+            "keybindings" -> KeybindingsPage(close)
+            "accounts" -> AiModelsPage(me, accounts, providers, offline, usageRefreshing, actions, close, loaded = usageLoaded)
             "care" -> CarePage(
                 actions.loadCare, actions.setCare, offline, bugReports, actions.reportBug,
                 showBugs = { SettingsNav.page = "care/bugs" },
@@ -201,6 +202,7 @@ fun SettingsScreen(
             "chats/telegram", "chats/slack", "chats/discord", "chats/email" -> actions.call?.let { MessengerPage(it, page.removePrefix("chats/"), offline, actions.openUrl, onChanged = { chatAppsSeq++ }) { SettingsNav.page = "chats" } } ?: close()
             "secrets" -> actions.call?.let { SecretsPage(it, offline, close) } ?: close()
             "webhooks" -> actions.call?.let { WebhooksPage(it, offline, close) } ?: close()
+            "connector-github" -> actions.call?.let { GithubPage(it, offline, actions.openUrl, close) } ?: close()
             "browser" -> actions.call?.let { AgentBrowserPage(it, admin, offline, actions.openBrowser?.let { o -> { close(); o() } }, server = isServer, computer = actions.computer != null, onBack = close) } ?: close()
             "people" -> actions.call?.let { PeoplePage(it, offline, close) } ?: close()
             else -> close()
@@ -223,6 +225,8 @@ fun SettingsScreen(
         "voice" -> (if (me?.voice == false) tr("Off") else LiveText.name(liveLang)) to { SettingsNav.page = "voice" }
         // App: the app's language, and where links open or the chat's full width when not as by default.
         "app" -> (listOfNotNull(if (dev.taskdesk.mobile.I18n.lang == dev.taskdesk.mobile.Lang.DE) "Deutsch" else "English", if (linksInApp) tr("Links in app") else null, if (chatFullWidth) tr("Chat full width") else null).joinToString(" · ")) to { SettingsNav.page = "app" } // i18n-ignore: language names stay as written
+        // Keys on a keyboard: only while one is connected (PhoneKeys.kt).
+        "keybindings" -> if (dev.taskdesk.mobile.PhoneKeys.connected(ctx)) null to { SettingsNav.page = "keybindings" } else null
         "accounts" -> null to { SettingsNav.page = "accounts" }
         "connectors" -> actions.connectors?.let { c -> actions.brokenLogins.takeIf { it > 0 }?.let { if (it == 1) tr("1 needs you") else tr("{n} need you", "n" to it) } to c }
         "passwords" -> actions.passwords?.let { null to it }
@@ -232,7 +236,7 @@ fun SettingsScreen(
         // Maintenance: the updates' short state first (the server's), then nothing.
         "care" -> serverState.let { st -> if (demo || st == null) null else if (st.track?.mismatch == true) tr("Not on the server's channel") else ServerInfo.summary(offline, st.update, st.behind) } to { SettingsNav.page = "care" }
         // The sections that read and save through the phone listener (SettingsSections.kt): not in the demo (no `call`).
-        "memory", "secrets", "webhooks" -> actions.call?.let { null to { SettingsNav.page = id } }
+        "memory", "secrets", "webhooks", "connector-github" -> actions.call?.let { null to { SettingsNav.page = id } }
         // Chat apps: also while the personal assistant is off, its switch sits on top of the page (the web's `chatApps`).
         "chats" -> chatApps?.takeIf { actions.call != null }?.let { c ->
             (if (!c.assistant) tr("Off") else c.apps.count { it.state == tr("Linked") }.takeIf { it > 0 }?.let { tr("{n} linked", "n" to it) }) to { SettingsNav.page = "chats" }
@@ -327,7 +331,7 @@ internal fun Plain(text: String) {
 
 /** A row that opens something: its title, a short state on the right (`value`) and a chevron. */
 @Composable
-internal fun SettingsRow(title: String, value: String? = null, danger: Boolean = false, chevron: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun SettingsRow(title: String, value: String? = null, danger: Boolean = false, chevron: Boolean = true, enabled: Boolean = true, loading: Boolean = false, onClick: () -> Unit) {
     val p = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
@@ -336,7 +340,7 @@ internal fun SettingsRow(title: String, value: String? = null, danger: Boolean =
         Text(title, color = if (danger) p.danger else if (enabled) p.ink else p.inkFaint, modifier = if (value == null) Modifier.weight(1f) else Modifier)
         if (value != null) Text(
             value, style = MaterialTheme.typography.bodySmall, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f).padding(start = 12.dp),
+            modifier = Modifier.weight(1f).padding(start = 12.dp).shimmer(loading),
         )
         if (chevron) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.padding(start = 4.dp).size(20.dp))
     }
@@ -356,11 +360,11 @@ internal fun SwitchRow(title: String, sub: String?, on: Boolean, enabled: Boolea
 
 /** A line that only says how something is (no action). */
 @Composable
-internal fun InfoRow(title: String, value: String) {
+internal fun InfoRow(title: String, value: String, loading: Boolean = false) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = p.ink, modifier = Modifier.padding(end = 12.dp))
-        Text(value, style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+        Text(value, style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.weight(1f).shimmer(loading), textAlign = TextAlign.End)
     }
 }
 

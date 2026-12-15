@@ -15,7 +15,7 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Ctx } from './ctx.ts';
 import { DATA_DIR, broadcast } from './store.ts';
-import { macFocusFilter } from './macfocus.ts';
+import { macAgentFilter } from './macrules.ts';
 import { TabClaims } from './tabclaims.ts';
 import { CHROME_BETA_ID, CHROME_STORE_ID, LEGACY_STORE_ID, type StoreChannel } from './chromestore.ts';
 import { CdpCaller, Redactor, USES_TAB } from './cdpmux.ts';
@@ -684,7 +684,7 @@ export function attachBridgeClient(person: string | null, ws: WebSocket, opts: {
   };
 
   ws.on('message', (raw) => {
-    const f = macFocusFilter(raw.toString());
+    const f = macAgentFilter(raw.toString());
     if (f.reply) {
       if (ws.readyState === WebSocket.OPEN) ws.send(f.reply);
       return;

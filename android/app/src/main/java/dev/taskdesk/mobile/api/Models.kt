@@ -54,7 +54,9 @@ data class TaskItem(
     val seen: Map<String, Double>? = null,
     /** A Bot's work list (web/worklist.ts): its one-off work; the routines are `workflow`. */
     val work: List<WorkItem>? = null,
-    /** The pages an agent opened in the preview (server Task.previews, newest first, at most 8): Previews.kt. */
+    /** The pages an agent opened in the local browser (server Task.localBrowserPages, newest first): LocalBrowser.kt. */
+    val localBrowserPages: List<PreviewRef>? = null,
+    /** Legacy key from servers before `localBrowserPages`; kept so older servers still decode. */
     val previews: List<PreviewRef>? = null,
     /** Waiting for room (server/placement.ts): neither the server nor the person's computer has room; Start now starts it on the server. */
     val placeWait: PlaceWait? = null,
@@ -77,7 +79,10 @@ data class TaskItem(
     /** `to`: the person it is offered to; `from`: the owner who offered it; `at`: when (ms). */
     @Serializable data class OwnerOffer(val to: String = "", val from: String? = null, val at: Double? = null)
     @Serializable data class PriorityMark(val at: Double = 0.0, val until: Double? = null)
-    /** One page of the preview: a task's file (`/preview/…`) or a web address, the agent's label, when (ms); `path`: a file preview's file or folder on the server (server/tools.ts `sourcePath`; older servers leave it out). */
+    /** All local browser pages of this task, preferring `localBrowserPages` and falling back to legacy `previews`. */
+    val effectiveLocalBrowserPages: List<PreviewRef> get() = localBrowserPages ?: previews.orEmpty()
+
+    /** One page of the local browser: a task's file (`/local-browser/…` or legacy `/preview/…`) or a web address, the agent's label, when (ms); `path`: a file's path on the server (server/tools.ts `sourcePath`; older servers leave it out). */
     @Serializable data class PreviewRef(val url: String = "", val label: String = "", val at: Double = 0.0, val path: String? = null)
     @Serializable data class PlaceWait(val since: Double = 0.0, val reason: String = "")
     /** One item of a Bot's work list. `status`: backlog | doing | done. */
@@ -356,10 +361,6 @@ data class ChatEvent(
     /** The app adds Claude accounts and provider keys here (a single computer or a shared server); null from an older server: shared server only. */
     val addsAccounts: Boolean? = null,
     val workingChip: Boolean = false,
-    /** "Steps in the chat" in effect: fold, all or hide (web/turnfold.ts); null from an older server: fold, row hidden. */
-    val chatSteps: String? = null,
-    /** The person's own choice; null: the default (Hide steps while Developer tools are off). */
-    val chatStepsSet: String? = null,
     /** Voice input (the mic); null from an older server: on. */
     val voice: Boolean? = null,
     /** The person's UI language, "en" or "de" (web/i18n.ts, I18n.kt); null from an older server. */
@@ -456,7 +457,27 @@ data class ChatEvent(
     val accountOrder: List<String>? = null,
     /** The person whose account my tasks use here, when it is not my own. */
     val sharedFrom: String? = null,
+    /** One provider per agent: an agent with more than one account (Codex, Antigravity) carries each account's own
+     *  status here, itself first, in my order, and their ids. A task's `provider` may name one of these ids. */
+    val accounts: List<ProviderUsage>? = null,
+    val accountIds: List<String>? = null,
 ) {
+    /** The accounts listed under the agent (two or more); empty: the agent is its one account. */
+    val accountList: List<ProviderUsage> get() = accounts?.takeIf { it.size > 1 }.orEmpty()
+
+    companion object {
+        /** Agents that take further accounts of their own (codex-2, antigravity-2, …): Add account on their card. */
+        fun takesAccounts(kind: String): Boolean = kind == "codex" || kind == "antigravity"
+
+        /** The agent a task's provider belongs to (server/providers.ts baseIdOf): the provider of that id, else the one
+         *  whose `accountIds` hold it (`codex-3` → OpenAI Codex). Null: no such provider here. */
+        fun agentOf(id: String, list: List<ProviderUsage>): ProviderUsage? =
+            list.firstOrNull { it.id == id } ?: list.firstOrNull { id in it.accountIds.orEmpty() }
+
+        /** The agent's id for a task's provider (`codex-3` → `codex`); the id itself when no provider here claims it. */
+        fun agentId(id: String, list: List<ProviderUsage>): String = agentOf(id, list)?.id ?: id
+    }
+
     /** One account of a provider on a shared server: whose it is (`source`), its owner (a person or "company") and who it is shared with ("*": everyone). */
     @Serializable data class AccountGrant(val id: String = "", val source: String = "", val owner: String = "", val sharedWith: List<String> = emptyList(), val email: String? = null)
     @Serializable data class Window(val group: String = "", val window: String = "", val pct: Double = 0.0, val resetsAt: Double? = null)
@@ -708,7 +729,8 @@ data class ChatEvent(
         return copy(providers = listProviders)
     }
 
-    @Serializable data class Share(val id: String = "", val label: String = "", val person: String? = null, val cost: Double = 0.0, val share: Double = 0.0)
+    /** `tokens`: a person's tokens in the period (perPerson only). */
+    @Serializable data class Share(val id: String = "", val label: String = "", val person: String? = null, val cost: Double = 0.0, val share: Double = 0.0, val tokens: Double = 0.0)
     @Serializable data class Total(val cost: Double = 0.0, val paid: Double = 0.0, val perUse: Double = 0.0, val subscriptions: Double = 0.0, val calls: Double = 0.0)
     /** `source`: api (the vendor says the plan) or manual (picked by hand, maybe out of date); `monthly` null: unknown. */
     @Serializable data class Fee(val id: String = "", val vendor: String? = null, val label: String = "", val plan: String? = null, val planName: String? = null, val source: String? = null, val setAt: Double? = null, val monthly: Double? = null, val inPeriod: Double = 0.0)
@@ -718,7 +740,9 @@ data class ChatEvent(
     @Serializable data class Plan(val id: String = "", val name: String = "", val monthly: Double = 0.0)
     /** One provider (server/usagelog.ts `ProviderCost`): `paidAs` subscription, perUse, mixed or local. */
     @Serializable data class Provider(val kind: String = "", val label: String = "", val paidAs: String = "subscription", val cost: Double = 0.0, val share: Double = 0.0, val calls: Double = 0.0, val value: Double = 0.0)
-    @Serializable data class Day(val day: String = "", val cost: Double = 0.0, val byProvider: Map<String, Double> = emptyMap())
+    /** `byPerson`: the same work per person; `tokensByPerson`: each person's tokens that day (servers before 2026-12-14
+     *  send neither: null, and Per person keeps the share rows). */
+    @Serializable data class Day(val day: String = "", val cost: Double = 0.0, val byProvider: Map<String, Double> = emptyMap(), val byPerson: Map<String, Double> = emptyMap(), val tokensByPerson: Map<String, Double>? = null)
 }
 
 /** GET /api/server-update (server/serverupdate.ts `ServerUpdate`, with `admin`, `admins` and `version`); the iPhone's

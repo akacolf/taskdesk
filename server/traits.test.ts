@@ -75,3 +75,17 @@ test('favorites: the whole list, cleaned, at most 50', async () => {
   await callApi(LOCAL_CTX, 'POST', '/api/settings/favorites', { favorites: [] });
   assert.deepEqual(getSettings().favorites, []);
 });
+
+test("route-mode: Automatic's mode for one task; refused on a task without Automatic or with a bad mode", async () => {
+  const plain = newTask();
+  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${plain.id}/route-mode`, { mode: 'quality' })).status, 400);
+  const t = newTask();
+  store.updateTask(t.id, { route: { pick: 'opus', reason: 'x' } });
+  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/route-mode`, { mode: 'turbo' })).status, 400);
+  const r = await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/route-mode`, { mode: 'economy' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(store.getTask(t.id)!.route, { pick: 'opus', reason: 'x', mode: 'economy' });
+  assert.equal(activities(t.id).at(-1), 'Automatic: Economy');
+  // The person's own setting stays as it was.
+  assert.equal(getSettings().routeMode, 'balanced');
+});

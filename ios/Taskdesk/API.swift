@@ -115,8 +115,12 @@ struct TaskItem: Codable, Identifiable, Equatable {
     }
     /// A Bot's work list (web/worklist.ts): its one-off work, Backlog · In progress · Done; the routines are `workflow`.
     var work: [WorkItem]?
-    /// The pages an agent opened in the preview (`ui` open_artifact), newest first, at most 8 (Previews.swift).
+    /// The pages an agent opened in the local browser (`ui` open_local_browser), newest first (LocalBrowser.swift).
+    var localBrowserPages: [TaskPreview]?
+    /// Legacy key from servers before `localBrowserPages`; kept so older servers still decode.
     var previews: [TaskPreview]?
+    /// All local browser pages of this task, preferring `localBrowserPages` and falling back to legacy `previews`.
+    var effectiveLocalBrowserPages: [TaskPreview] { localBrowserPages ?? previews ?? [] }
     /// Waiting for room (server/placement.ts): neither the server nor the person's computer has room; Start now
     /// (POST /api/tasks/:id/start-now) starts it on the server.
     var placeWait: PlaceWait?
@@ -283,6 +287,12 @@ struct PersonalSettings: Decodable, Equatable {
     var features: [String: Bool]?
     var gitSeen: Bool?
     var inboxUsed: Bool?
+    /// Settings › App › Agents may use the clipboard (clipboard_set, server/clipboard.ts): read here, changed through
+    /// `setClipboard`. nil: a server before it, the switch stays hidden.
+    var clipboard: Bool?
+    /// Settings › Chats › To-dos: "simple" (a plain checklist, the default) or "advanced" (board, status, priority;
+    /// web/issues.ts todoStyleOf). nil: a server before it, the To-dos tab stays simple and the row hidden.
+    var todoStyle: String?
     struct Fallback: Decodable, Equatable { var by: String; var order: [String] }
 }
 /// GET /api/speech/prefs: the person's dictation choices that Settings › Voice edits on the phone.
@@ -804,8 +814,6 @@ struct Me: Codable, Equatable {
     var addsAccounts: Bool? // the app adds Claude accounts and provider keys here (a single computer or a shared server); nil from an older server: shared server only
     var incognito: Bool? // this server can run incognito tasks: New task shows the switch
     var workingChip: Bool // the person's "Working as its own chip" in the task list
-    var chatSteps: String? // "Steps in the chat" in effect: fold, all or hide (web/turnfold.ts); nil from an older server: fold
-    var chatStepsSet: String? // the person's own choice; nil: the default (Hide steps while Developer tools are off)
     var voice: Bool? // the person's voice input switch (the mic); nil from an older server: on
     var language: String? // the person's UI language, "en" or "de" (web/i18n.ts, I18n.swift); nil from an older server
     var namesInAppLanguage: Bool? // new tasks are named in the app's language (the web's Settings › Sessions › New tasks); nil: the server does not send it yet, the switch stays hidden
@@ -1292,10 +1300,10 @@ struct API {
     }
 
 
-    /// A file of a task's preview (`/preview/…`, server/preview.ts) for the preview's web view (PreviewScheme): through
+    /// A file of a task's local browser (`/local-browser/…` or legacy `/preview/…`, server/localbrowser.ts) for the web view (PreviewScheme): through
     /// the app's own connection (the bearer token; on the Taskdesk network the node's proxy and secret). The answer as
     /// it is, any status, redirects not followed (the web view must see them to keep its relative links right).
-    func previewFile(_ path: String, headers: [String: String]) async throws -> (Data, HTTPURLResponse) {
+    func localBrowserFile(_ path: String, headers: [String: String]) async throws -> (Data, HTTPURLResponse) {
         try await ready()
         guard var r = request(path) else { throw APIError.notPaired }
         r = fresh(r)
@@ -1362,13 +1370,6 @@ struct API {
     func addTodo(_ body: [String: Any]) async throws { _ = try await send("/api/todos", method: "POST", body: body) }
     func editTodo(_ id: String, _ body: [String: Any]) async throws { _ = try await send("/api/todos/\(id)", method: "POST", body: body) }
     func deleteTodo(_ id: String) async throws { _ = try await send("/api/todos/\(id)", method: "DELETE") }
-    /// "Let an agent do it": a new task does the to-do and ticks it (`todo`: `["id": …]` for an own to-do,
-    /// `["task": …, "index": …]` for one of a done card). `note`: the person's own text along with it.
-    func todoTask(_ todo: [String: Any], note: String? = nil) async throws -> TaskItem {
-        var body: [String: Any] = ["todo": todo]
-        if let note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["prompt"] = note.trimmingCharacters(in: .whitespacesAndNewlines) }
-        return try JSONDecoder().decode(TaskItem.self, from: await send("/api/tasks", method: "POST", body: body))
-    }
     // Issues (routes/issues.ts): the list with groups, labels and people; a new issue; changes by id (or key).
     func issues() async throws -> IssueList { try JSONDecoder().decode(IssueList.self, from: await send("/api/issues", timeout: 6)) }
     func issues(etag: String?) async throws -> (value: IssueList?, etag: String?) { try await polled("/api/issues", IssueList.self, etag: etag) }
@@ -1637,18 +1638,16 @@ struct API {
         let r = try JSONDecoder().decode(MacAuto.self, from: await send("/api/settings/working-chip", method: "POST", body: ["on": on], timeout: 15))
         return r.on
     }
-    /// "Steps in the chat", the person's own setting on the server (settings.ts); nil: back to the default. Answers the
-    /// mode in effect.
-    func setChatSteps(_ mode: String?) async throws -> String {
-        struct R: Decodable { var effective: String }
-        let v: Any = mode.map { $0 as Any } ?? NSNull()
-        let r = try JSONDecoder().decode(R.self, from: await send("/api/settings/chat-steps", method: "POST", body: ["mode": v], timeout: 15))
-        return r.effective
-    }
     /// Voice input (the mic here, ⌃⌥R and hold fn on the Mac), the person's own setting on the server (settings.ts).
     func setVoice(on: Bool) async throws -> Bool {
         let r = try JSONDecoder().decode(MacAuto.self, from: await send("/api/settings/voice", method: "POST", body: ["on": on], timeout: 15))
         return r.on
+    }
+    /// "Agents may use the clipboard", the person's own setting on the server (POST /api/settings/clipboard, the web's
+    /// route; agents get 403 there). Answers the setting as saved.
+    func setClipboard(on: Bool) async throws -> Bool {
+        struct Saved: Decodable { var clipboard: Bool }
+        return try JSONDecoder().decode(Saved.self, from: await send("/api/settings/clipboard", method: "POST", body: ["on": on], timeout: 15)).clipboard
     }
     /// The UI language, the person's own setting on the server (settings.ts), the same one the web uses.
     func setLanguage(_ lang: String) async throws {

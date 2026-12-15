@@ -60,9 +60,9 @@ export function register(router: Router) {
         apple: caps.keychain ? await appleInfo() : { available: false, locales: [] },
         cloud: CLOUD_PROVIDERS.map((p) => ({ id: p, label: CLOUD_LABELS[p], key: KEY_NAMES[p], hasKey: !!cloudKey(p, person), defaultModel: DEFAULT_MODELS[p] })),
         keysHere: caps.keychain || isMultiplayer(),
-        cleanupChoices: cleanupChoices(),
+        cleanupChoices: await cleanupChoices(person),
         // The model the clean-up takes while the person picked none (shown as Recommended, preselected).
-        cleanupDefault: mainCleanupModel(person),
+        cleanupDefault: await mainCleanupModel(person),
         defaultPrompt: DEFAULT_CLEANUP_PROMPT,
       });
     }

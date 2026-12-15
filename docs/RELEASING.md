@@ -218,8 +218,8 @@ four numbers that only grow, so its `version` comes from it (`chromeStoreVersion
 the repo's own `manifest.json` says `1000.0.0` / `dev` (a developer install has every feature).
 
 Two store items, because the store has no beta track (ids in `server/chromestore.ts`): **Taskdesk**
-(`CHROME_STORE_ID`, public) and **Taskdesk Beta** (`CHROME_BETA_ID`, unlisted; `''` until it exists, then the train and
-the servers skip it). A beta or edge server points people to the beta item once it has a version live, every other
+(`CHROME_STORE_ID`, public) and **Taskdesk Beta** (`CHROME_BETA_ID`, unlisted;
+`''` would make the train and the servers skip it). A beta or edge server points people to the beta item once it has a version live, every other
 server to the stable one. The first item (`LEGACY_STORE_ID`, versions 1.x, before this scheme) is gone from the store:
 a Chrome that still runs it keeps working, and Settings › Your computer asks to install the new one
 (`legacyExtension` in `GET /api/chromebridge`).

@@ -50,6 +50,9 @@ struct TaskListView: View {
     /// Where the person was is opened again once per launch (LastOpen), not each time this view comes back.
     private static var reopenTried = false
     @State private var section: Section4 = .input
+    /// Back from a tile page (Later, Scheduled, Archived) to Chats: Chats comes back scrolled to the tiles at its end,
+    /// where the person left it, instead of at its top (the tile pages share Chats' list, so its place is lost).
+    @State private var backToTiles = false
     @State private var showNew = false
     /// New task in a project (a project's header menu or its page): New task opens preset to it.
     @State private var newProject: ProjectsInfo.Project?
@@ -136,35 +139,40 @@ struct TaskListView: View {
 
     var body: some View {
         // The tab bar's own taps go through this binding (a tab switched in code does not): only they tick.
+        // Tab icons stay outlined, also the picked one (iOS fills SF Symbols in a tab bar by itself; the Bots icon is drawn
+        // and never filled, so the bar looked mixed): `.symbolVariants(.none)` on each tab's label.
         TabView(selection: Binding(get: { tab }, set: { t in if t != tab { Haptics.selection() }; tab = t })) {
             tasksPage
-                .tabItem { Label(tr("Chats"), systemImage: "bubble.left") }
+                .tabItem { Label(tr("Chats"), systemImage: "bubble.left").environment(\.symbolVariants, .none) }
                 .badge(store.needsInput.count)
                 .tag(MainTab.tasks)
             // Bots (docs/bots.md): the folder tree of the Bots, only while Bots are on for the person.
             if botsOn {
                 NavigationStack { botsPage }
-                    .tabItem { Label(tr("Bots"), systemImage: "cpu") }
+                    .tabItem { Label { Text(tr("Bots")) } icon: { BotTabIcon.image } }
                     .tag(MainTab.bots)
             }
             // To-dos: the board and list of Issues.swift while the server has it, else the plain list (older servers).
             if store.issueList != nil {
                 NavigationStack { IssuesView(openTask: { id in tab = .tasks; openFromTodo(id) }) }
-                    .tabItem { Label(tr("To-dos"), systemImage: "checklist") }
+                    .tabItem { Label(tr("To-dos"), systemImage: "checklist").environment(\.symbolVariants, .none) }
                     .tag(MainTab.issues)
             } else {
                 NavigationStack { todosList }
-                    .tabItem { Label(tr("To-dos"), systemImage: "checklist") }
+                    .tabItem { Label(tr("To-dos"), systemImage: "checklist").environment(\.symbolVariants, .none) }
                     .badge(store.todoEntries.count)
                     .tag(MainTab.todos)
             }
             NavigationStack { SettingsView(inTab: true) }
-                .tabItem { Label(tr("Settings"), systemImage: "gearshape") }
+                .tabItem { Label(tr("Settings"), systemImage: "gearshape").environment(\.symbolVariants, .none) }
                 .badge(store.brokenLogins > 0 ? Text("!") : nil)
                 .tag(MainTab.settings)
         }
         // A priority task that needs me while I look elsewhere: a banner at the top, on every tab.
+        // Below it, a voice recording whose box is not on screen (another task, the list, New task closed): it goes on,
+        // shown on every tab until the person ends it (VoiceRecorder).
         .overlay(alignment: .top) {
+            VStack(spacing: 6) {
             ZStack(alignment: .top) {
             if let id = headsUp, let t = store.task(id) {
                 PriorityHeadsUp(task: t, open: {
@@ -179,6 +187,9 @@ struct TaskListView: View {
             }
             // Only the banner animates with it, not the whole app below it.
             .animation(.snappy, value: headsUp)
+            RecordingPill(recorder: VoiceRecorder.shared, title: recordingTitle, open: openRecording, done: finishRecording)
+                .padding(.horizontal, 12).padding(.top, 4)
+            }
         }
         .onChange(of: priorityCards, initial: true) { _, keys in noticeCards(keys) }
         .onChange(of: selected) { _, id in if id != nil, id == headsUp { headsUp = nil } }
@@ -192,6 +203,8 @@ struct TaskListView: View {
         // one. One modifier, so this long chain stays quick for the type checker.
         .modifier(TabFallbacks(hasIssues: store.issueList != nil, botsOn: botsOn, tab: $tab))
         .background { keyboardShortcuts }
+        // The shortcut hint after a tap on a main action with a keyboard connected (PhoneKeys.swift).
+        .overlay(alignment: .bottom) { KeyHintPill().padding(.bottom, 96) }
         // The tab bar stays under an open chat, as in Apple's apps. It does not shrink on scroll
         // (`tabBarMinimizeBehavior`): on the closed iPhone Duo the bar lives in the side strip, and the shrunk bar left
         // two empty glass capsules under the reply box.
@@ -343,8 +356,31 @@ struct TaskListView: View {
             Button(tr("To-dos")) { tab = todosTab }.keyboardShortcut(botsOn ? "3" : "2")
             Button(tr("Settings")) { tab = .settings }.keyboardShortcut(botsOn ? "4" : "3")
             Button(tr("Refresh")) { Task { await store.refresh() } }.keyboardShortcut("r")
+            // The web's main keys (PhoneKeys.swift, web/phonekeys.cases.json); a chat's own keys are TaskDetailView's.
+            // ⌘N is the list's New task button.
+            KeyCommands(ids: ["tasks.new", "tasks.next", "tasks.previous", "task.undo", "taskdesk.settings"], except: ["⌘N"]) { id, _ in key(id) }
         }
         .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    /// A key of the list's (PhoneKeys): New task, J/K through the open list, Undo of the last decision, Settings.
+    private func key(_ id: String) {
+        switch id {
+        case "tasks.new":
+            tab = .tasks
+            showNew = true
+        case "tasks.next", "tasks.previous":
+            tab = .tasks
+            if let to = PhoneKeys.step(list.map(\.id), open: selected, by: id == "tasks.next" ? 1 : -1) { open(to) }
+        case "task.undo":
+            guard let f = store.flash, let u = f.undo else { return }
+            store.flash = nil
+            u()
+            if let id = f.reopen { openFromFlash(id) }
+        case "taskdesk.settings":
+            tab = .settings
+        default: break
+        }
     }
 
     /// New priority cards: the newest one not on screen gets the heads-up; one already shown goes once it is answered.
@@ -357,6 +393,36 @@ struct TaskListView: View {
         guard let card = keys.first(where: { !seen.contains($0) && !(tab == .tasks && selected == $0.id) }) else { return }
         headsUp = card.id
         Haptics.warning()
+    }
+
+    /// The RecordingPill's line: the task's title, or New task.
+    private func recordingTitle(_ box: String) -> String {
+        if box == DictationJobs.newTask { return tr("New task") }
+        return store.task(box).map { IssueKey.split($0.title).title } ?? tr("Reply")
+    }
+
+    /// A tap on the RecordingPill: its box opens again, with the recording bar in it.
+    private func openRecording(_ box: String) {
+        showSettings = false
+        if box == DictationJobs.newTask { showNew = true; return }
+        showNew = false
+        if let t = store.task(box) { section = chipOf(t.view) }
+        open(box)
+    }
+
+    /// ✓ in the RecordingPill: as the recording bar's ✓, the text goes into its box (the saved draft, or the next New
+    /// task's text, until a screen shows it).
+    private func finishRecording(_ box: String) {
+        let st = store
+        if box == DictationJobs.newTask {
+            VoiceRecorder.shared.stopToBox(box, before: st.newTaskDraft ?? "", api: st.api) { said in
+                st.newTaskDraft = LiveSpeech.join(st.newTaskDraft ?? "", said)
+            }
+        } else {
+            VoiceRecorder.shared.stopToBox(box, before: Drafts.get(box), api: st.api) { said in
+                Drafts.set(box, LiveSpeech.join(Drafts.get(box), said))
+            }
+        }
     }
 
     /// Undo's or Next's task from the note after a decision (the list's bar or the open task's pill).
@@ -403,6 +469,7 @@ struct TaskListView: View {
             ZStack(alignment: .bottom) {
             if let f = store.flash, !taskOpen {
                 FlashBar(flash: f, undo: {
+                    HardwareKeyboard.shared.tapped("undo")
                     store.flash = nil
                     f.undo?()
                     if let id = f.reopen { openFromFlash(id) }
@@ -433,6 +500,11 @@ struct TaskListView: View {
                         guard got, UserDefaults.standard.bool(forKey: "demoScrollTiles") else { return }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { proxy.scrollTo(Self.tilesId, anchor: .bottom) }
                     }
+                    .onChange(of: section) { _, s in
+                        guard s == .input, backToTiles else { return }
+                        backToTiles = false
+                        DispatchQueue.main.async { proxy.scrollTo(Self.tilesId, anchor: .bottom) }
+                    }
             })
                 // The list's status (old copy, offline, an error, a slow update) stays out of the rows, so they never move.
                 .safeAreaInset(edge: .bottom, spacing: 0) { statusBar }
@@ -450,7 +522,10 @@ struct TaskListView: View {
     /// The right page: the open task's chat, or the server browser.
     @ViewBuilder private var rightPage: some View {
         if let b = beside, b.preview, let id = selected {
+            // A new Beside each time the agent opens a page or writes its file again (a newer `at`): a fresh page,
+            // so the same address shows its newest version (server/previewwatch.ts).
             PreviewPane(taskId: id, start: b.url, onClose: { beside = nil })
+                .id(b.id)
                 .transition(.move(edge: .trailing))
         } else if let b = beside, !b.preview, let api = store.api {
             LiveBrowserView(api: api, url: b.url, onClose: { beside = nil }, inline: true)
@@ -473,17 +548,13 @@ struct TaskListView: View {
                                         .keyboardShortcut("[", modifiers: .command)
                                 }
                             }
-                            if split {
-                                ToolbarItem(placement: .topBarLeading) {
-                                    Button {
-                                        withAnimation(.snappy) { columns = columns == .detailOnly ? .all : .detailOnly }
-                                    } label: {
-                                        Label(columns == .detailOnly ? tr("Show the list") : tr("Chat full width"),
-                                              systemImage: columns == .detailOnly ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                                    }
-                                    // ⌃⌘S, the shortcut iPad apps use to show and hide the sidebar.
-                                    .keyboardShortcut("s", modifiers: [.control, .command])
-                                }
+                            // Chat full width: a bar button on an iPad; on the open iPhone Duo an item of the chat's ⋯
+                            // menu, since the side strip holds every bar button and the tabs and has no room for one
+                            // more capsule (with a Live Activity in the strip they lay over the tab bar).
+                            if split && UIDevice.current.userInterfaceIdiom == .phone {
+                                ToolbarItemGroup(placement: .secondaryAction) { fullWidthButton }
+                            } else if split {
+                                ToolbarItem(placement: .topBarLeading) { fullWidthButton }
                             }
                         }
                 } else {
@@ -495,6 +566,18 @@ struct TaskListView: View {
             .environment(\.previewBeside, split ? { url in beside = Beside(url: url, fromTask: true, preview: true) } : nil)
             .transition(.move(edge: .leading))
         }
+    }
+
+    /// Chat full width / Show the list, on two columns.
+    private var fullWidthButton: some View {
+        Button {
+            withAnimation(.snappy) { columns = columns == .detailOnly ? .all : .detailOnly }
+        } label: {
+            Label(columns == .detailOnly ? tr("Show the list") : tr("Chat full width"),
+                  systemImage: columns == .detailOnly ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+        }
+        // ⌃⌘S, the shortcut iPad apps use to show and hide the sidebar.
+        .keyboardShortcut("s", modifiers: [.control, .command])
     }
 
     /// Your to-dos: the To-dos tab.
@@ -828,7 +911,7 @@ struct TaskListView: View {
     /// The end of the Archive while more pages wait: it loads the next one when it scrolls into view.
     @ViewBuilder private var archiveMore: some View {
         if section == .archived && store.archiveMore {
-            HStack { Spacer(); ProgressView(); Spacer() }
+            VStack(alignment: .leading, spacing: 10) { SkeletonRows(count: 2) }
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 .onAppear { Task { await store.loadArchive() } }
         }
@@ -893,17 +976,21 @@ struct TaskListView: View {
             Haptics.selection()
             withAnimation(.snappy) { section = s }
         } label: {
-            VStack(spacing: 5) {
+            VStack(spacing: 4) {
                 Image(systemName: icon).font(.body.weight(.medium)).foregroundStyle(Palette.inkMuted)
                 HStack(spacing: 4) {
                     Text(name).font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink)
                         .lineLimit(1).minimumScaleFactor(0.8)
-                    if count > 0 { Text("\(count)").font(.footnote.monospacedDigit()).foregroundStyle(Palette.inkFaint) }
                     // Something on that page needs the person (a scheduled task with an open card).
                     if dot { Circle().fill(Palette.ink).frame(width: 6, height: 6) }
                 }
+                // The count sits under the name, so a big number never crowds the label. At 0 it hides but keeps
+                // its line, so the three tiles stay aligned.
+                Text("\(count)").font(.footnote.monospacedDigit()).foregroundStyle(Palette.inkFaint)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .opacity(count > 0 ? 1 : 0)
             }
-            .frame(maxWidth: .infinity, minHeight: 68)
+            .frame(maxWidth: .infinity, minHeight: 84)
             .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -953,8 +1040,6 @@ struct TaskListView: View {
     @State private var showDone = false
     /// The to-do the editor shows (nil: closed); `newTodo` opens it empty.
     @State private var editingTodo: TodoEntry?
-    /// The to-do row being handed to an agent right now (one at a time).
-    @State private var handing: String?
     @State private var newTodo = false
     /// The group filter of the to-do list ("all" or a group id), on this device.
     @AppStorage("todoGroupFilter") private var todoFilter = "all"
@@ -1046,9 +1131,7 @@ struct TaskListView: View {
 
     private func todoRow(_ r: TodoEntry) -> some View {
         Button { editingTodo = r } label: {
-            TodoRowView(entry: r, group: store.todoGroup(r.group), agent: store.agentTask(of: r),
-                        handOff: handing == r.id ? nil : { handOff(r) },
-                        openAgent: { if let a = store.agentTask(of: r) { openFromTodo(a.id) } }) {
+            TodoRowView(entry: r, group: store.todoGroup(r.group)) {
                 Haptics.light()
                 withAnimation(.snappy) { _ = ticked.insert(r.id) }
                 Task {
@@ -1061,17 +1144,6 @@ struct TaskListView: View {
         .listRowBackground(Color.clear.raisedCard())
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 14))
-    }
-
-    /// "Let an agent do it" from a row: a new task does the to-do; its chat opens at once.
-    private func handOff(_ r: TodoEntry) {
-        guard handing == nil else { return }
-        handing = r.id
-        Haptics.light()
-        Task {
-            if let id = await store.handTodoToAgent(r) { openFromTodo(id) }
-            handing = nil
-        }
     }
 
     private func openFromTodo(_ id: String) { section = chipOf(store.task(id)?.view ?? .input); open(id) }
@@ -1101,6 +1173,7 @@ struct TaskListView: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
                             Haptics.selection()
+                            backToTiles = true
                             withAnimation(.snappy) { section = .input }
                         } label: { Label(tr("Chats"), systemImage: "chevron.backward") }
                     }
@@ -1120,7 +1193,7 @@ struct TaskListView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showNew = true } label: { Label(tr("New task"), systemImage: "square.and.pencil") }
+                    Button { HardwareKeyboard.shared.tapped("new"); showNew = true } label: { Label(tr("New task"), systemImage: "square.and.pencil") }
                         .keyboardShortcut("n")
                 }
             }
@@ -1812,6 +1885,27 @@ struct RobotMark: View {
         .frame(width: 16, height: 16)
         .accessibilityHidden(true)
     }
+}
+
+/// The Bots tab's icon: the same Lucide robot as the Bot rows (SF Symbols has none; "cpu" looked like a chip). Drawn once
+/// into a template image so the tab bar tints it like its other icons.
+enum BotTabIcon {
+    @MainActor static let image: Image = {
+        let view = Canvas { ctx, size in
+            let k = min(size.width, size.height) / 24
+            var p = Path()
+            p.move(to: CGPoint(x: 12 * k, y: 8 * k)); p.addLine(to: CGPoint(x: 12 * k, y: 4 * k)); p.addLine(to: CGPoint(x: 8 * k, y: 4 * k))
+            p.addRoundedRect(in: CGRect(x: 4 * k, y: 8 * k, width: 16 * k, height: 12 * k), cornerSize: CGSize(width: 2 * k, height: 2 * k))
+            for (x1, y1, x2, y2) in [(2.0, 14.0, 4.0, 14.0), (20.0, 14.0, 22.0, 14.0), (15.0, 13.0, 15.0, 15.0), (9.0, 13.0, 9.0, 15.0)] {
+                p.move(to: CGPoint(x: x1 * k, y: y1 * k)); p.addLine(to: CGPoint(x: x2 * k, y: y2 * k))
+            }
+            ctx.stroke(p, with: .color(.black), style: StrokeStyle(lineWidth: 1.9 * k, lineCap: .round, lineJoin: .round))
+        }.frame(width: 26, height: 26)
+        let r = ImageRenderer(content: view)
+        r.scale = 3
+        guard let ui = r.uiImage else { return Image(systemName: "face.smiling") }
+        return Image(uiImage: ui.withRenderingMode(.alwaysTemplate))
+    }()
 }
 
 /// The views as a segmented control (Active · Later · Archive · Flows), as in iOS: "Share to…"'s (SharePicker.swift). The

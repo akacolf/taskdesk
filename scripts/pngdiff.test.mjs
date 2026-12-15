@@ -1,7 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { decodePng, encodePng, comparePng } from './pngdiff.mjs'
-import { countFindings, compareCounts, tokenNames, PAGES, STATES, VIEWS } from './design-audit.mjs'
+import { countFindings, compareCounts, tokenNames, seedDemoTasks, DEMO_TASKS, PAGES, STATES, VIEWS } from './design-audit.mjs'
 
 const img = (w, h, fill) => ({ width: w, height: h, data: Buffer.alloc(w * h * 4, 0).fill(Buffer.from(fill)) })
 
@@ -44,8 +47,31 @@ test('the audit knows the tokens, pages and views', () => {
   // States have unique ids, distinct from the pages, and steps the runner knows.
   const ids = [...PAGES, ...STATES].map(([id]) => id)
   assert.equal(new Set(ids).size, ids.length)
-  for (const [, hash, steps] of STATES) {
+  for (const [, hash, steps, query = ''] of STATES) {
     assert.ok(hash.startsWith('#/'))
-    for (const st of steps) assert.ok(st.key || st.click || st.type, JSON.stringify(st))
+    assert.match(query, /^(&[a-z]+=[\w-]+)*$/)
+    for (const st of steps) assert.ok(st.key || st.click || st.type || st.until, JSON.stringify(st))
+  }
+  // A card state opens one of the demo tasks.
+  for (const [, , , query] of STATES.filter(s => s[3])) assert.ok(DEMO_TASKS.some(t => query === `&task=${t.id}`), query)
+})
+
+test('the demo tasks are written as the server reads them', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-seed-'))
+  try {
+    seedDemoTasks(dir, 1_000_000)
+    const tasks = JSON.parse(fs.readFileSync(path.join(dir, 'tasks.json'), 'utf8'))
+    assert.deepEqual(tasks.map(t => t.id), DEMO_TASKS.map(t => t.id))
+    for (const t of tasks) {
+      const evs = fs.readFileSync(path.join(dir, 'events', `${t.id}.jsonl`), 'utf8').trim().split('\n').map(l => JSON.parse(l))
+      const last = evs.at(-1)
+      // The open card is the last event, of the task's pending kind; asks carry what the server always writes.
+      assert.equal(last.kind, t.pending)
+      if (last.kind === 'ask') assert.ok(Array.isArray(last.commands) && Array.isArray(last.links) && last.options.length)
+      if (last.kind === 'done') assert.ok(Array.isArray(last.links) && last.nextSteps.length)
+      assert.equal(new Set(evs.map(e => e.id)).size, evs.length)
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 })

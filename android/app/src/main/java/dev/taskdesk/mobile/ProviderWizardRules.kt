@@ -192,6 +192,10 @@ object ProviderMenu {
         data object Edit : Item()
         data class Key(val replace: Boolean) : Item()
         data object Remove : Item()
+        /** An account under its agent: put it first in my order (POST /api/providers/<agent>/account-order). */
+        data object UseFirst : Item()
+        /** The agent's card: sign in one more account of it (the add-provider flow with the same kind: codex-N). */
+        data object AddAccount : Item()
     }
 
     fun canEdit(v: AccountMenu.Viewer): Boolean = !v.multiplayer || v.admin
@@ -205,10 +209,49 @@ object ProviderMenu {
         return listOf(grantId) + others
     }
 
+    /** The order that puts [first] (an account id, or on a shared server a grant id) first among the agent's accounts:
+     *  then my saved order (only ids the server still takes), then the other accounts. One provider per agent. */
+    fun useFirstOrder(agent: ProviderUsage, first: String, me: String?): List<String> {
+        val members = agent.accountList.ifEmpty { listOf(agent) }
+        val ids = if (agent.accountList.isEmpty()) emptyList() else members.map { it.id }
+        val valid = (ids + members.flatMap { m -> m.accountGrants.orEmpty().filter { eligible(it, me) }.map { it.id } }).toSet()
+        val out = mutableListOf(first)
+        for (id in agent.accountOrder.orEmpty() + ids) if (id != first && id in valid && id !in out) out += id
+        return out
+    }
+
+    /** The menu of an agent that lists its accounts under it: its place among the subscriptions, Add account, Edit.
+     *  Everything about one account (email, sign-in, key, sharing, remove) is on that account's own card. */
+    fun agentItems(p: ProviderUsage, vendorSubs: List<String>, viewer: AccountMenu.Viewer, adds: Boolean): List<Item> {
+        val out = mutableListOf<Item>()
+        val pos = vendorSubs.indexOf(p.id)
+        if (pos >= 0 && vendorSubs.size > 1) {
+            out += Item.MoveUp(disabled = pos == 0)
+            out += Item.MoveDown(disabled = pos == vendorSubs.lastIndex)
+        }
+        if (adds && ProviderUsage.takesAccounts(p.kind)) out += Item.AddAccount
+        if (canEdit(viewer)) out += Item.Edit
+        return out
+    }
+
+    /** The menu of one account under its agent ([pos] its place in my order): Sharing, Use first, Account email,
+     *  Use … first (a shared server's grants), Sign in / Sign in again, Replace / Enter key, Remove. */
+    fun accountItems(a: ProviderUsage, pos: Int, agent: ProviderUsage, viewer: AccountMenu.Viewer, personName: (String) -> String): List<Item> {
+        val out = mutableListOf<Item>()
+        if (viewer.admin && a.accountGrants.orEmpty().isNotEmpty()) out += Item.Sharing
+        if (pos > 0) out += Item.UseFirst
+        out += items(a, emptyList(), viewer, order = agent.accountOrder, personName = personName).filter {
+            it != Item.Sharing && it != Item.Edit && it !is Item.MoveUp && it !is Item.MoveDown && it != Item.AddAccount && it != Item.UseFirst
+        }
+        return out
+    }
+
     fun items(
         p: ProviderUsage,
         vendorSubs: List<String>,
         viewer: AccountMenu.Viewer,
+        order: List<String>? = null,
+        adds: Boolean = false,
         personName: (String) -> String,
     ): List<Item> {
         val out = mutableListOf<Item>()
@@ -226,7 +269,7 @@ object ProviderMenu {
             out += Item.Email(null, true)
         }
         if (grants.size > 1) {
-            val first = p.accountOrder?.firstOrNull()
+            val first = (order ?: p.accountOrder)?.firstOrNull()
             for (g in grants) {
                 if (eligible(g, viewer.me) && g.id != first) {
                     val who = g.email?.takeIf { it.isNotEmpty() } ?: personName(g.source)
@@ -238,6 +281,7 @@ object ProviderMenu {
             val text = if (p.ready) tr("Sign in again") else tr("Sign in with {with}", "with" to p.signIn)
             out += Item.SignIn(text)
         }
+        if (adds && ProviderUsage.takesAccounts(p.kind)) out += Item.AddAccount
         if (canEdit(viewer)) out += Item.Edit
         if (p.key != null) out += Item.Key(replace = p.ready)
         if (canEdit(viewer)) out += Item.Remove
@@ -254,6 +298,8 @@ object ProviderMenu {
         Item.Edit -> tr("Edit")
         is Item.Key -> if (item.replace) tr("Replace key") else tr("Enter key")
         Item.Remove -> tr("Remove")
+        Item.UseFirst -> tr("Use first")
+        Item.AddAccount -> tr("Add account")
     }
 
     fun editBody(name: String, baseUrl: String, key: String, keyless: Boolean, models: String, provider: ProviderUsage): Map<String, Any?> {

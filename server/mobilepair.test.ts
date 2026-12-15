@@ -269,11 +269,11 @@ describe('POST /api/mobile/token (a phone that joined with a computer code)', as
 
 describe('the phone listener allows the setup (TAS-291)', async () => {
   const { allowed } = await import('./mobile.ts');
-  test('tour, checklist and the GitHub device sign-in; not the terminal or the install', () => {
-    for (const [m, p] of [['GET', 'onboarding'], ['POST', 'onboarding'], ['GET', 'setup-items'], ['POST', 'setup-items/agent'], ['POST', 'setup-items/github'], ['POST', 'github/login'], ['GET', 'github/login/ab12cd34'], ['GET', 'github/app']] as const) {
+  test('tour, checklist, the GitHub device sign-in and Settings › GitHub; not the terminal or the install', () => {
+    for (const [m, p] of [['GET', 'onboarding'], ['POST', 'onboarding'], ['GET', 'setup-items'], ['POST', 'setup-items/agent'], ['POST', 'setup-items/github'], ['POST', 'github/login'], ['GET', 'github/login/ab12cd34'], ['GET', 'github/app'], ['POST', 'github/app'], ['POST', 'github/logout']] as const) {
       assert.equal(allowed(m, ['api', ...p.split('/')]), true, `${m} ${p}`);
     }
-    for (const [m, p] of [['POST', 'github/app'], ['POST', 'github/logout'], ['POST', 'install'], ['GET', 'install'], ['POST', 'terminals'], ['DELETE', 'setup-items'], ['POST', 'setup/create-server']] as const) {
+    for (const [m, p] of [['GET', 'github/logout'], ['DELETE', 'github/app'], ['POST', 'install'], ['GET', 'install'], ['POST', 'terminals'], ['DELETE', 'setup-items'], ['POST', 'setup/create-server']] as const) {
       assert.equal(allowed(m, ['api', ...p.split('/')]), false, `${m} ${p}`);
     }
   });

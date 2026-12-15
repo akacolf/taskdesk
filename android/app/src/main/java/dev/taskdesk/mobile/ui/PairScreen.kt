@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -125,8 +124,7 @@ fun PairScreen(onPair: (String) -> Boolean, onBack: (() -> Unit)? = null, joinin
         // Once a code is read and the phone joins, the camera gives way to a loading view of the same size.
         if (joining) Box(frame.background(p.inkMuted.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                CircularProgressIndicator(color = p.ink)
-                Text(tr("Connecting to your server…"), color = p.ink, style = MaterialTheme.typography.titleMedium)
+                ShimmerText(tr("Connecting to your server…"), style = MaterialTheme.typography.titleMedium)
                 Text(tr("This can take up to a minute."), color = p.inkMuted, style = MaterialTheme.typography.bodySmall)
             }
         } else when (cam) {
@@ -244,8 +242,7 @@ internal fun TypeCode(enabled: Boolean, onPair: (String) -> Boolean) {
             keyboardActions = KeyboardActions(onGo = { go() }),
         )
         Button(onClick = { go() }, enabled = enabled && !busy && address.isNotBlank() && code.isNotBlank()) {
-            if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-            else Text(tr("Connect"))
+            Text(tr("Connect"), modifier = Modifier.busy(busy))
         }
     }
 }

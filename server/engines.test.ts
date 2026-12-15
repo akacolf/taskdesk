@@ -56,11 +56,11 @@ test('other places follow the engine caps, then the address', (t) => {
   assert.equal(elsewhereProblem(p('claude'), 'Box', 'Here'), null);
   assert.equal(elsewhereProblem(p('openrouter'), 'Box', 'Here'), null);
   assert.match(elsewhereProblem(p('ollama'), 'Box', 'Here')!, /listens at/);
-  // Codex runs only here, on the person's computer and on SSH machines alike.
-  assert.equal(can(engineOf(p('codex')), 'elsewhere'), false);
-  assert.equal(can(engineOf(p('codex')), 'ssh'), false);
-  assert.match(elsewhereProblem(p('codex'), 'Box', 'Here')!, /runs only on here/);
-  assert.match(elsewhereProblem(p('codex'), 'Box', 'Here', true)!, /runs only on here/);
+  // Codex runs on both too, with that machine's own install and sign-in (codexlaunch.ts, codexbroker.ts).
+  assert.equal(can(engineOf(p('codex')), 'elsewhere'), true);
+  assert.equal(can(engineOf(p('codex')), 'ssh'), true);
+  assert.equal(elsewhereProblem(p('codex'), 'Box', 'Here'), null);
+  assert.equal(elsewhereProblem(p('codex'), 'Box', 'Here', true), null);
   // Antigravity runs on both, with that machine's own install and sign-in; "Auto" still keeps it here.
   assert.equal(elsewhereProblem(p('antigravity'), 'Box', 'Here'), null);
   assert.equal(elsewhereProblem(p('antigravity'), 'Box', 'Here', true), null);
@@ -196,7 +196,6 @@ test('a Codex turn without a sign-in says how to sign in, not the raw transport 
   assert.match(agySignedOut({ id: 'agy', kind: 'antigravity', name: 'Google Antigravity', models: [''] } as never, 'Tim'), /not signed in for Tim: Tim signs in once/);
   const { notABug } = await import('./bugreport.ts');
   assert.ok(notABug(agySignedOut({ id: 'agy', kind: 'antigravity', name: 'Google Antigravity', models: [''] } as never, 'Tim')));
-  assert.ok(notABug(elsewhereProblem({ id: 'codex', kind: 'codex', name: 'OpenAI Codex', models: [''] }, 'My Mac', 'Server')!));
   assert.ok(notABug(elsewhereProblem({ id: 'ollama', kind: 'ollama', name: 'Ollama', baseUrl: 'http://127.0.0.1:11434', models: [''] }, 'My Mac', 'Server')!));
   // Both move the task on to the next ready provider (Claude first), like a quota hit.
   const { signedOutError } = await import('./fallback.ts');

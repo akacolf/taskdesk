@@ -368,7 +368,7 @@ struct WebLoginsSections: View {
                 }
             } else {
                 Button { Task { await setUp(replace: false) } } label: {
-                    if busy == "key" { ProgressView() } else { Label(tr("Set up"), systemImage: "key") }
+                    Label(tr("Set up"), systemImage: "key").shimmer(busy == "key")
                 }
                 .disabled(busy != nil)
             }
@@ -391,7 +391,7 @@ struct WebLoginsSections: View {
             if let lt = page.listTokens, !lt.isEmpty {
                 // The lists come from the Mac too; this reads them here (for a Mac that is offline, or none).
                 Button { Task { await syncLists() } } label: {
-                    if busy == "lists" { ProgressView() } else { Label(tr("Read the lists from 1Password"), systemImage: "arrow.clockwise") }
+                    Label(tr("Read the lists from 1Password"), systemImage: "arrow.clockwise").shimmer(busy == "lists")
                 }
                 .disabled(busy != nil)
             }
@@ -509,9 +509,10 @@ struct WebLoginsSections: View {
             }
             HStack {
                 Button { Task { await approve(g) } } label: {
-                    if busy == g.id { ProgressView().frame(maxWidth: .infinity) } else { Label(tr("Approve"), systemImage: "faceid").frame(maxWidth: .infinity) }
+                    Label(tr("Approve"), systemImage: "faceid").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle())
+                .shimmer(busy == g.id)
                 .disabled(cannot)
                 Button(tr("Deny"), role: .destructive) { Task { await act(g, "deny") } }.buttonStyle(.bordered)
             }
@@ -644,11 +645,11 @@ struct AddVaultSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { done(nil) } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else if found.isEmpty {
+                    if found.isEmpty {
                         // Trimmed like check() and add() read it: a pasted token with a space in front stayed greyed out.
-                        Button(tr("Check")) { Task { await check() } }.disabled(!token.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("ops_"))
+                        Button(tr("Check")) { Task { await check() } }.disabled(!token.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("ops_")).busy(busy)
                     } else {
-                        Button(tr("Add")) { Task { await add() } }.disabled(pick.isEmpty || (free && !readOnly.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("ops_")))
+                        Button(tr("Add")) { Task { await add() } }.disabled(pick.isEmpty || (free && !readOnly.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("ops_"))).busy(busy)
                     }
                 }
             }
@@ -756,7 +757,7 @@ struct OtherManagerSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { clearSecrets(); done(nil) } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else { Button(tr("Add")) { Task { await add() } } }
+                    Button(tr("Add")) { Task { await add() } }.busy(busy)
                 }
             }
         }

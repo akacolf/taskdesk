@@ -7,7 +7,7 @@
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI escapes
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strip OSC sequences
-const OSC = /\x1b\][^\x07]*(\x07|\x1b\\)/g;
+const OSC = /\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g;
 export const MS_DEVICE_PAGE = 'https://microsoft.com/devicelogin';
 /** Microsoft's device pages (MSAL names one of them, depending on the account and the cloud). */
 const MS_HOSTS = new Set(['microsoft.com', 'www.microsoft.com', 'login.microsoftonline.com', 'login.live.com']);

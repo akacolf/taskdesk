@@ -21,7 +21,7 @@ const BIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const MAX = 40;
 /** Sign-in files (inside the home) of the commands that keep one where a check costs nothing: agy keeps its Google
  *  sign-in there (server/providers.ts googleAccountEmail reads the same file). A command not listed: unknown. */
-const SIGN_IN = { agy: ['.gemini/antigravity-cli/antigravity-oauth-token'] };
+const SIGN_IN = { agy: ['.gemini/antigravity-cli/antigravity-oauth-token'], codex: ['.codex/auth.json'] };
 /** How often the answer is checked again (the stats go every minute). */
 const TTL_MS = 5 * 60_000;
 /** How often the login shell's PATH is read again. */

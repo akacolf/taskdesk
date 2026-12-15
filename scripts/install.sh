@@ -201,12 +201,18 @@ if [ "${TASKDESK_SIGNED_LOGINS:-1}" != 0 ] && [ "$(cat "$LOGINS_APP.build" 2>/de
     | grep -o "\"browser_download_url\": *\"https://[^\"]*/$LNAME\"" | head -1 | sed 's/.*"\(https:[^"]*\)"$/\1/')"
   if [ -n "$LURL" ]; then
     LTMP="$(mktemp -d)"
+    # Each tool's whole output is read first and matched after: under pipefail, `tool | grep -q` fails when grep stops
+    # at the first match and the tool then dies of SIGPIPE (exit 141), which refused every good helper.
+    LAPP="$LTMP/x/TaskdeskLogins.app"
     if curl -fsSL --max-time 120 "$LURL" -o "$LTMP/h.zip" && ditto -x -k "$LTMP/h.zip" "$LTMP/x" \
-      && codesign --verify --strict "$LTMP/x/TaskdeskLogins.app" 2>/dev/null \
-      && codesign -dv "$LTMP/x/TaskdeskLogins.app" 2>&1 | grep -q '^Identifier=dev.taskdesk.app.logins$' \
-      && codesign -dvv "$LTMP/x/TaskdeskLogins.app" 2>&1 | grep -q '^Authority=Developer ID Application:' \
-      && codesign -d --entitlements - --xml "$LTMP/x/TaskdeskLogins.app" 2>/dev/null | grep -q 'dev.taskdesk.logins' \
-      && spctl -a -t exec -vv "$LTMP/x/TaskdeskLogins.app" 2>&1 | grep -q 'source=Notarized Developer ID'; then
+      && codesign --verify --strict "$LAPP" 2>/dev/null \
+      && LSIG="$(codesign -dvv "$LAPP" 2>&1)" \
+      && LENT="$(codesign -d --entitlements - --xml "$LAPP" 2>/dev/null)" \
+      && LGK="$(spctl -a -t exec -vv "$LAPP" 2>&1)" \
+      && printf '%s\n' "$LSIG" | grep '^Identifier=dev.taskdesk.app.logins$' >/dev/null \
+      && printf '%s\n' "$LSIG" | grep '^Authority=Developer ID Application:' >/dev/null \
+      && printf '%s\n' "$LENT" | grep 'dev.taskdesk.logins' >/dev/null \
+      && printf '%s\n' "$LGK" | grep 'source=Notarized Developer ID' >/dev/null; then
       rm -rf "$LOGINS_APP.new" && mv "$LTMP/x/TaskdeskLogins.app" "$LOGINS_APP.new" && rm -rf "$LOGINS_APP" && mv "$LOGINS_APP.new" "$LOGINS_APP"
       printf '%s\n' "$LOGINS_SHORT" > "$LOGINS_APP.build"
       ok "Website logins: Taskdesk's signed helper (its key stays with it)"

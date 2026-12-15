@@ -262,7 +262,7 @@ export function PlacesDialog({ task, onClose, onDone, title, startAdding = false
           if (places !== null && group === 'devices' && rows.length === 0 && !admin) return null;
           return (
             <div key={group} className="mgroup places-list" data-tip={task ? undefined : group === 'server' ? tr("The server's own network has one server; new tasks run here unless you pick another place") : tr("Where new tasks run")}>
-              {group === 'server' && <div className="mgroup-head">{isServerMode() ? tr("Server") : tr("This computer")}</div>}
+              {group === 'server' && <div className="mgroup-head">{isServerMode() ? (hubLabel() === "This server" ? tr("Server") : hubLabel()) : tr("This computer")}</div>}
               {group === 'devices' && <div className="mgroup-head">{tr("My devices")}</div>}
               {task && (
                 <div className="mgroup-head" data-tip={tr("A move starts a new chat there with a handover of the chat; only pushed work is there")}>

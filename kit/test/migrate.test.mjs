@@ -103,7 +103,7 @@ test('an install that moved before the links existed gets them; none overwrites 
   assert.equal(fs.readFileSync(path.join(home2, '.local', 'bin', OLD), 'utf8'), '#!/bin/sh\necho mine\n')
 
   // After the date the next start takes ours away again.
-  const after = spawnSync(process.execPath, ['--input-type=module', '-e', `import { ensureCompat } from ${JSON.stringify(path.join(KIT, 'lib', 'migrate.mjs'))}; console.log(ensureCompat(new Date('2099-01-01')).length)`], { env, encoding: 'utf8' })
+  const after = spawnSync(process.execPath, ['--input-type=module', '-e', `import { ensureCompat } from ${JSON.stringify(path.join(KIT, 'lib', 'migrate.mjs'))}; console.log(String(ensureCompat(new Date('2099-01-01')).length))`], { env, encoding: 'utf8' })
   assert.equal(after.status, 0, after.stderr)
   assert.equal(after.stdout.trim(), '2')
   assert.equal(fs.existsSync(path.join(home, '.config', OLD)), false)

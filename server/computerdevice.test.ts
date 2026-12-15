@@ -101,7 +101,7 @@ test('a Windows PC sets itself up: its key with Windows data protection, Windows
   const r = await release(w.device, P, v.slug, lv.sealedComputers?.[0]);
   assert.equal(r.ok, true);
   assert.deepEqual(w.helloCalls, ['check', 'ask']);
-  assert.match(w.asked.at(-1)!, /login for bank\.example\.com/);
+  assert.match(w.asked.at(-1)!, /sign you in to bank\.example\.com/);
   assert.equal(pw.revealItem(P, v.slug, it.id, r.tokens![v.slug]).password, PASSWORD);
   // The computer's own keep copy never opens as a release (an approval cannot hand it out).
   const keep = pw.storedVaults(P).find((x) => x.slug === v.slug)!.keepComputers?.[0];

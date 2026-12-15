@@ -1,0 +1,2 @@
+/* A live access row (LiveAccess.tsx): its wrapper only tracks the pointer (⌫ ends the row under it); the row itself is the group's. */
+.live-access { display: contents; }

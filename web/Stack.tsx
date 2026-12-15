@@ -1,6 +1,6 @@
 // The decision stack on the web (docs/cards.md "Decision stack"): the card that waits now, with its prepared plain
 // words and risks, its media (before and after), the person's questions and the agent's answers (CardQA.tsx), the keys
-// (1–9 pick, ⌥1–9 or "?" a question on an option, ⌘I custom instructions, W explain, → skip, ← back,
+// (1–9 pick, ⌥1–9 or "?" a question on an option, ⌘I custom instructions, W explain, S skip, → next, ← back,
 // B overview, Z undo), and the overview of
 // every card with its state. The rules (which card, which order) are web/stack.ts; the server checks every pick.
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -20,7 +20,9 @@ import { flashNote } from "./shot.ts";
 import { ariaKeys, modKey } from "./keys.ts";
 import { stepOf, stepText } from "./keymap.ts";
 import { STACK_INSTRUCTIONS_KEY } from "./keymap.data.ts";
-import { askingCard, countsOf, currentOf, nextAfter, positionOf, shownCards, stackLine, STATE_WORD, undoKind, waitingCard, waitsFor, type StackEv } from "./stack.ts";
+import { DictationState, useDictationBox, useVoice, VoiceBar, VoiceError, VoiceMic } from "./Voice.tsx";
+import { around, dictate } from "./voicetext.ts";
+import { SKIP, askingCard, countsOf, currentOf, nextAfter, positionOf, shownCards, stackLine, STATE_WORD, undoKind, waitingCard, waitsFor, type StackEv } from "./stack.ts";
 
 /** A number key (1–9) for the open card (App.tsx sends it; Dock.tsx exports the same name). */
 const DOCK_KEY = "taskdesk:dock-key";
@@ -47,10 +49,9 @@ export function StateBadge({ c }: { c: StackCard }) {
 }
 
 /** The stack's card that waits now, the last thing in the chat's stream (Dock.tsx OpenCards). */
-export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv; onUndo: () => void }) {
+export function StackDock({ task, stack, onUndo, onClose }: { task: Task; stack: StackEv; onUndo: () => void; onClose: (stackId: string) => Promise<unknown> }) {
   const tr = useT();
   const root = useRef<HTMLDivElement>(null);
-  const [skipped, setSkipped] = useState<string[]>([]);
   const [at, setAt] = useState<string | null>(null);
   const [plain, setPlain] = useState(false);
   const [overview, setOverview] = useState(false);
@@ -58,8 +59,12 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
   const [commentOpen, setCommentOpen] = useState(false);
   const [sendingComment, setSendingComment] = useState(false);
   const [explaining, setExplaining] = useState<string | null>(null);
-  const [closing, setClosing] = useState(false);
   const commentButton = useRef<HTMLButtonElement>(null);
+  const commentBox = useRef<HTMLTextAreaElement>(null);
+  // Dictation into the Custom Instructions field, the same mic as the reply box (Voice.tsx): the words come into the field.
+  const dictBox = `stack:${stack.id}`;
+  const voice = useVoice(dictBox, (rec) => rec && dictate(dictBox, rec, around(commentBox.current, document.activeElement === commentBox.current)), { label: tr("Custom instructions") });
+  const dictation = useDictationBox(dictBox, commentBox, setComment);
   const [leftOut, setLeftOut] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
   // The cards whose pick is on its way: only the same card waits for its answer, the next one can be picked at once.
@@ -81,7 +86,7 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
   // Who may decide is the server's rule (stack-pick checks it, like a card's options); a refusal shows as the error.
   const can = true;
   const pinned = pin && stack.cards.some((c) => c.id === pin && waitingCard(c)) ? pin : null;
-  const card = currentOf(stack, skipped, at ?? pinned);
+  const card = currentOf(stack, [], at ?? pinned);
   useEffect(() => {
     if (card && waitingCard(card) && card.id !== pin) setPin(card.id);
   }, [card, pin]);
@@ -114,7 +119,7 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
     try {
       await api.stackAsk(task.id, stack.id, card.id, text, index);
       if (lastShown.current !== card.id) return true;
-      const next = waitingCard(card) ? nextAfter(stack, skipped, card.id) : null;
+      const next = waitingCard(card) ? nextAfter(stack, [], card.id) : null;
       if (next && next !== card.id) {
         setInfo({ card: card.id, text: tr("The agent’s reply will appear on the card.") });
         go(next);
@@ -127,6 +132,15 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
   };
   const sendComment = async () => {
     if (!card || !comment.trim() || sending.current.has(card.id) || sendingComment) return;
+    // Instructions on a waiting card are its answer ("open a new task for this"): the card is done and does not come
+    // back like a question. On a decided card they go to the agent as a question on it.
+    if (waitingCard(card)) {
+      const text = comment.trim();
+      setComment("");
+      setCommentOpen(false);
+      await pick(SKIP, text);
+      return;
+    }
     setSendingComment(true);
     try {
       if (await ask(comment.trim()) && lastShown.current === card.id) {
@@ -140,33 +154,33 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
   };
   const navigate = (direction: 1 | -1) => {
     if (!card) return;
-    // Both arrows follow the progress indicators. Skipping still defers the card in the queue used after a pick.
+    // Both arrows only move along the progress indicators; nothing is decided or deferred. Skip (S) decides a card.
     const cards = shownCards(stack);
     if (cards.length < 2) return;
     const index = cards.findIndex((entry) => entry.id === card.id);
     const next = cards[(index + direction + cards.length) % cards.length];
-    if (direction === 1 && waitingCard(card)) setSkipped((s) => [...s.filter((x) => x !== card.id), card.id]);
     go(next.id);
   };
 
-  const pick = async (k: number) => {
+  /** An option (0–8), or SKIP: the card is done for the person without an option (with the instructions as the whole
+   *  answer, when they wrote some); Undo (Z) opens it again. */
+  const pick = async (k: number, instructions?: string) => {
     if (!card || !waitingCard(card) || !can || sending.current.has(card.id) || finishing || sendingComment) return;
-    const o = card.options[k];
+    const note = instructions ?? (commentOpen ? comment.trim() : "");
+    const o = k === SKIP ? { label: note ? tr("Instructions only") : tr("Skipped") } : card.options[k];
     if (!o) return;
     sending.current.add(card.id);
     // The next card shows at once; a refused pick brings this one back with the reason. After the last one the card
     // says the answers go to the agent. Cards whose pick is still on its way count as done, so a quick second pick
     // never jumps back to them.
-    const next = nextAfter(stack, [...skipped, ...sending.current], card.id);
+    const next = nextAfter(stack, [...sending.current], card.id);
     const last = !next || next === card.id || sending.current.has(next);
     if (last) setFinishing("sending");
     go(last ? null : next);
-    setSkipped((s) => s.filter((x) => x !== card.id));
     try {
-      const note = commentOpen ? comment.trim() : "";
       const undoneId = card.id;
       await api.stackPick(task.id, stack.id, undoneId, k, card.rev, { ...(note ? { note } : {}), ...(leftOut.length ? { skip: leftOut } : {}) });
-      record(tr("Decided {card}: {label}", { card: undoneId, label: o.label }), async () => {
+      record(k === SKIP && !note ? tr("Skipped {card}", { card: undoneId }) : tr("Decided {card}: {label}", { card: undoneId, label: o.label }), async () => {
         await api.stackUndo(task.id, stack.id, undoneId);
         setFinishing(null);
         setOverview(false);
@@ -201,25 +215,27 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
     if (commentOpen) closeComment();
     else setCommentOpen(true);
   };
+  // Closing the field empties it (Tim, 15.12.2026): text the person can no longer see never goes with a pick.
   const closeComment = () => {
+    setComment("");
     setCommentOpen(false);
     commentButton.current?.focus();
   };
+  const canUndo = stack.cards.some((c) => !!undoKind(c));
   const handleUndo = () => {
     if (undoHistory.size() === 0 && card && undoKind(card)) void undo();
     else onUndo();
   };
+  // Close goes off the screen at once (App.tsx patches the stack event as closed, optimistic.ts) and the call runs
+  // behind; a refused close brings the stack back and says why (Tim, 15.12.2026: it waited for the round trip).
   const closeStack = async () => {
-    if (closing || finishing) return;
-    setClosing(true);
-    setError(null);
+    if (finishing) return;
+    const title = stack.title;
     try {
-      await api.stackClose(task.id, stack.id);
-      record(tr("Closed {title}", { title: stack.title }), () => api.stackClose(task.id, stack.id, true));
+      await onClose(stack.id);
+      record(tr("Closed {title}", { title }), () => api.stackClose(task.id, stack.id, true));
     } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setClosing(false);
+      flashNote(tr("Not closed: {error}", { error: (e as Error).message }));
     }
   };
   const explainQ = card?.qa ? [...card.qa].reverse().find((q) => q.option === undefined && q.q === EXPLAIN_CARD_Q) : undefined;
@@ -245,8 +261,9 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
     setPlain(true);
     if (!explainQ) void requestExplain();
   };
-  const keys = useRef({ pick, navigate, toggleComment, closeComment, commentOpen, plain: toggleExplain });
-  keys.current = { pick, navigate, toggleComment, closeComment, commentOpen, plain: toggleExplain };
+  const skip = () => void pick(SKIP);
+  const keys = useRef({ pick, navigate, skip, toggleComment, closeComment, commentOpen, plain: toggleExplain });
+  keys.current = { pick, navigate, skip, toggleComment, closeComment, commentOpen, plain: toggleExplain };
   useExplainKey(!overview && !!card, (k) => card && k < card.options.length && setAsking(k));
   const mine = useOwns();
   useEffect(() => {
@@ -278,10 +295,13 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
       const arrow = e.key === "ArrowRight" || e.key === "ArrowLeft";
       if (arrow && document.activeElement?.closest(".rp-tabs")) return;
       const explain = e.key.toLowerCase() === "w";
-      if (!explain && !arrow) return;
+      const skipKey = e.key.toLowerCase() === "s";
+      if (!explain && !arrow && !skipKey) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (explain) keys.current.plain();
+      if (skipKey) {
+        if (!e.repeat) keys.current.skip();
+      } else if (explain) keys.current.plain();
       else keys.current.navigate(e.key === "ArrowRight" ? 1 : -1);
     };
     window.addEventListener(DOCK_KEY, num);
@@ -303,7 +323,6 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
         {!finishing && (
           <CloseX
             className="stack-close"
-            disabled={closing}
             label={tr("Close decision stack")}
             tip={tr("Close without deciding the rest")}
             onClick={() => void closeStack()}
@@ -434,7 +453,7 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
                     </span>
                     {k === 0 && !/recommend/i.test(o.label) && <span className="dock-rec">{tr("Recommended")}</span>}
                   </button>
-                  <ExplainBtn n={k + 1} keys what="option" asked={!!card.qa?.some((q) => q.option === k)} onExplain={() => setAsking((a) => (a === k ? null : k))} />
+                  <ExplainBtn n={k + 1} keys what="option" label={o.label} asked={!!card.qa?.some((q) => q.option === k)} onExplain={() => setAsking((a) => (a === k ? null : k))} />
                 </div>
                 {asking === k && <AskField onSend={(text) => void ask(text, k)} onClose={() => setAsking(null)} />}
                 <QuestionThread qa={card.qa} option={k} />
@@ -445,6 +464,7 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
           {commentOpen && (
             <form className="stack-comment" onSubmit={(e) => { e.preventDefault(); void sendComment(); }}>
               <Textarea
+                ref={commentBox}
                 rows={2}
                 value={comment}
                 readOnly={sendingComment}
@@ -466,9 +486,14 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
                   }
                 }}
               />
-              <Button type="submit" size="sm" kbd="↵" disabled={!comment.trim() || sendingComment}>
-                {tr("Send instructions")}
-              </Button>
+              <VoiceError voice={voice} />
+              <div className="stack-comment-bar">
+                <Button type="submit" size="sm" kbd="↵" disabled={!comment.trim() || sendingComment || dictation.working > 0}>
+                  {tr("Send instructions")}
+                </Button>
+                {voice.recording ? <VoiceBar voice={voice} /> : <DictationState box={dictBox} />}
+                {!dictation.working && <VoiceMic voice={voice} />}
+              </div>
             </form>
           )}
         </div>
@@ -482,9 +507,17 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
             <Button ref={commentButton} size="sm" variant="ghost" onClick={toggleComment} kbd={STACK_INSTRUCTIONS_KEY} aria-expanded={commentOpen} tip={tr("Add instructions for this decision")}>
               {tr("Custom Instructions")}
             </Button>
-            <Button size="sm" variant="ghost" onClick={handleUndo} kbd="Z" tip={tr("Undo the last action")}>
-              {tr("Undo")}
-            </Button>
+            {waitingCard(card) && (
+              <Button size="sm" variant="ghost" onClick={skip} kbd="S" tip={tr("Done without an option; Z opens it again")}>
+                {tr("Skip")}
+              </Button>
+            )}
+            {/* Only once something on the stack was decided: before that there is nothing here to take back. */}
+            {canUndo && (
+              <Button size="sm" variant="ghost" onClick={handleUndo} kbd="Z" tip={tr("Undo the last action")}>
+                {tr("Undo")}
+              </Button>
+            )}
           </>
         )}
         <Button size="sm" variant="ghost" className="stack-overview-toggle" onClick={() => setOverview((v) => !v)} kbd="B" aria-expanded={overview} tip={tr("Every card with its state")}>
@@ -492,8 +525,8 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
         </Button>
         {!overview && card && !finishing && (
           <div className="stack-nav">
-            <Button size="sm" variant="ghost" onClick={() => navigate(-1)} kbd="←" aria-label={tr("Back")} tip={tr("Back")} />
-            <Button size="sm" variant="ghost" onClick={() => navigate(1)} kbd="→" aria-label={tr("Skip")} tip={tr("Skip")} />
+            <Button size="sm" variant="ghost" onClick={() => navigate(-1)} kbd="←" aria-label={tr("Previous card")} tip={tr("Previous card")} />
+            <Button size="sm" variant="ghost" onClick={() => navigate(1)} kbd="→" aria-label={tr("Next card")} tip={tr("Next card")} />
           </div>
         )}
       </div>

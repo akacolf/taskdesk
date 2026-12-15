@@ -755,7 +755,7 @@ struct PwSplitView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Not now")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button { Task { await move() } } label: { if busy { ProgressView() } else { Text(tr("Move {n} items", ["n": picked.count])) } }
+                    Button { Task { await move() } } label: { Text(tr("Move {n} items", ["n": picked.count])).shimmer(busy) }
                         .disabled(busy || picked.isEmpty || (dest == "__new__" && newName.trimmingCharacters(in: .whitespaces).isEmpty))
                 }
             }

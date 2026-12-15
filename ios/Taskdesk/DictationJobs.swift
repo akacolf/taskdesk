@@ -143,7 +143,7 @@ struct DictationJobStatus: View {
             HStack(spacing: 8) {
                 Image(systemName: "waveform").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.live)
                     .symbolEffect(.variableColor.iterative, isActive: true)
-                Text(tr("Transcribing…")).font(.footnote.weight(.medium)).foregroundStyle(Palette.live)
+                Text(tr("Transcribing…")).font(.footnote.weight(.medium)).foregroundStyle(Palette.live).shimmer()
                 Text(tr("↑ sends it when ready")).font(.footnote).foregroundStyle(Palette.inkFaint).lineLimit(1)
                 Spacer(minLength: 4)
                 Button { withAnimation { jobs.drop(box) } } label: {

@@ -227,14 +227,14 @@ function openInBrowser(url) {
   shell.openExternal(url).catch((err) => console.log('[link] could not open', url, err.message));
 }
 
-// Artifact preview: the page shows claude.ai artifacts in a <webview> with its own persistent session.
+// Local browser (artifacts): the page shows claude.ai artifacts in a <webview> with its own persistent session.
 // Only claude.ai pages, pages on this computer (localhost, 127.0.0.1), on the tailnet (*.ts.net) and the Taskdesk
 // network's share links on the app's own proxy (`http://<id>.share.localhost:<port>`) may load there, without Node and
 // without a preload. The same rule as PREVIEW_OK in web/links.ts (web/netlinks.test.ts checks it).
 const ARTIFACT_PARTITION = 'persist:claude';
 const WEBVIEW_OK =
   /^(https:\/\/((?:[\w-]+\.)*claude\.ai|(?:[\w-]+\.)*claude\.site|[\w-]+\.[\w-]+\.ts\.net)(:\d+)?|https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?|http:\/\/[a-f0-9]{12,32}\.share\.localhost(:\d+)?)(\/|$)/;
-// The preview's "Preview" choice for any other site (web/links.ts `openLinkAs` 'app'): a session of its own, apart from
+// The "Local browser (integrated)" choice for any other site (web/links.ts `openLinkAs` 'app'): a session of its own, apart from
 // the claude.ai one, so an outside page never sees the claude.ai sign-in. Any http(s) page may load there, like a tab
 // in a browser; still without Node and without a preload.
 const WEB_PARTITION = 'persist:web';
@@ -820,6 +820,20 @@ ipcMain.handle('speech:apple-live-stop', async (e, id) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
   await dict?.appleLiveStop?.(typeof id === 'number' ? id : undefined);
   return true;
+});
+
+// Settings › Voice › Shortcuts (dictation.cjs): the hold-to-talk and hands-free keys of this computer.
+ipcMain.handle('dictation:shortcuts', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return dict ? dict.shortcuts() : null;
+});
+ipcMain.handle('dictation:set-shortcuts', (e, patch) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return dict ? dict.setShortcuts(patch && typeof patch === 'object' ? patch : {}) : false;
+});
+ipcMain.handle('dictation:learn', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return dict ? dict.learnKey() : null;
 });
 
 ipcMain.handle('speech:mics', (e, order) => {
@@ -2062,7 +2076,7 @@ function menu() {
       label: L('View'),
       submenu: [
         item('Details Panel', 'panel', 'Cmd+\\'),
-        item('Preview', 'artifact', 'V', true),
+        item('Local Browser', 'artifact', 'V', true),
         { label: L('Dictation'), submenu: dict ? dict.menu() : [] },
         { type: 'separator' },
         role('reload', 'Reload'),

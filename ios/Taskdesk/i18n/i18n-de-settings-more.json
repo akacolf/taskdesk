@@ -490,5 +490,6 @@
   "Skip silence": "Stille überspringen",
   "Remove filler words": "Füllwörter entfernen",
   "Clean up transcripts": "Transkripte aufräumen",
-  "Clean-up model": "Modell für die Bereinigung"
+  "Clean-up model": "Modell für die Bereinigung",
+  "Agents may use the clipboard": "Agenten dürfen die Zwischenablage nutzen"
 }

@@ -8,9 +8,11 @@ import { api, type SpeechCloudId, type SpeechPrefs, type SpeechStatus, type Spee
 import { micErrorHere, Recorder } from "./voice.ts";
 import { langLocale, useLang, useT } from "./i18n.ts";
 import { SetAdvanced, SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
+import { VoiceShortcuts } from "./VoiceShortcuts.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
 import { Badge, Button, Dialog, IconButton, InfoTip, Notice, Select, SkeletonRows, Switch, type SelectOption } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
 import { Embedded } from "./surface.tsx";
 import { I } from "./icons.tsx";
 import { Logo } from "./Logo.tsx";
@@ -343,6 +345,7 @@ export function VoicePage({ flash, server, top }: { flash: (text: string) => voi
         {transcribe}
         {everywhere}
       </SetGroup>
+      <VoiceShortcuts flash={flash} />
       <Microphones />
       <Dictionary p={p} save={save} />
       <Snippets p={p} save={save} />
@@ -815,7 +818,6 @@ function LanguageAdd({ offered, added, nameOf, add }: { offered: string[]; /** a
   const [query, setQuery] = useState("");
   const [hi, setHi] = useState<string>();
   const listId = useId();
-  const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const rows: LangRow[] = [...offered, ...added.filter((c) => !offered.includes(c))].map((code) => {
     let native = "";
@@ -828,12 +830,6 @@ function LanguageAdd({ offered, added, nameOf, add }: { offered: string[]; /** a
   });
   const { suggested, rest } = langList(query.trim() ? rows : rows.filter((r) => !added.includes(r.code)), query, suggestLangs(offered, navigator.languages ?? []));
   const { current, previous, next } = langCursor([...suggested, ...rest], added, hi);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [open]);
   useEffect(() => {
     list.current?.querySelector(".hi")?.scrollIntoView({ block: "nearest" });
   }, [current?.code, query, open]);
@@ -879,40 +875,42 @@ function LanguageAdd({ offered, added, nameOf, add }: { offered: string[]; /** a
       </div>
     );
   };
+  // shadcn's Popover: the card goes into a portal, so the settings box (which clips its corners) cannot cut it off;
+  // Radix keeps it on screen (above the button when there is no room below) and closes it on a click outside.
   return (
-    <div ref={box} className="lang-add">
-      <Button size="sm" onClick={() => (open ? close() : setOpen(true))} aria-expanded={open}>
-        <I.plus />
-        {tr("Add a language")}
-      </Button>
-      {open && (
-        <div className="lang-pop">
-          <div className="lang-search">
-            <I.search />
-            <input
-              autoFocus
-              value={query}
-              placeholder={tr("Search languages")}
-              aria-label={tr("Search languages")}
-              role="combobox"
-              aria-expanded="true"
-              aria-controls={listId}
-              aria-activedescendant={current && optionId(current)}
-              aria-autocomplete="list"
-              onChange={(e) => { setQuery(e.target.value); setHi(undefined); }}
-              onKeyDown={onKey}
-            />
-          </div>
-          <div ref={list} id={listId} className="lang-list" role="listbox" aria-label={tr("Languages")}>
-            {suggested.length > 0 && <div className="lang-head">{tr("Suggested")}</div>}
-            {suggested.map(row)}
-            {suggested.length > 0 && rest.length > 0 && <div className="lang-head">{tr("All languages")}</div>}
-            {rest.map(row)}
-            {!suggested.length && !rest.length && <div className="lang-empty">{tr("No language matches “{q}”.", { q: query.trim() })}</div>}
-          </div>
+    <Popover open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
+      <PopoverTrigger asChild>
+        <Button size="sm" aria-expanded={open}>
+          <I.plus />
+          {tr("Add a language")}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="lang-pop" align="end" aria-label={tr("Add a language")}>
+        <div className="lang-search">
+          <I.search />
+          <input
+            autoFocus
+            value={query}
+            placeholder={tr("Search languages")}
+            aria-label={tr("Search languages")}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={current && optionId(current)}
+            aria-autocomplete="list"
+            onChange={(e) => { setQuery(e.target.value); setHi(undefined); }}
+            onKeyDown={onKey}
+          />
         </div>
-      )}
-    </div>
+        <div ref={list} id={listId} className="lang-list" role="listbox" aria-label={tr("Languages")}>
+          {suggested.length > 0 && <div className="lang-head">{tr("Suggested")}</div>}
+          {suggested.map(row)}
+          {suggested.length > 0 && rest.length > 0 && <div className="lang-head">{tr("All languages")}</div>}
+          {rest.map(row)}
+          {!suggested.length && !rest.length && <div className="lang-empty">{tr("No language matches “{q}”.", { q: query.trim() })}</div>}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 

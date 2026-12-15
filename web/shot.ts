@@ -1,4 +1,4 @@
-// The screenshot button of the preview and the server browser: the picture of the marked area goes straight into
+// The screenshot button of the local browser and the server browser: the picture of the marked area goes straight into
 // the task's reply box (Chat listens for SHOT_EVENT, an image chip like a pasted one), and a short note at the bottom
 // says so. Without a task (the server browser on New task) it is saved as a download instead.
 

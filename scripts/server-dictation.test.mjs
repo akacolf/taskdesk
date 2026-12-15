@@ -17,12 +17,12 @@ const noJq = spawnSync('jq', ['--version']).status !== 0 && 'jq is not installed
 
 /** Runs `fn args...` from dictation.sh in bash with extra env; returns its output. */
 function runEnv(env, fn, ...args) {
-  return execFileSync('bash', ['-c', `TD_DICTATION_LIB=1 . "$0"; ${fn} "$@"`, SCRIPT, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+  return execFileSync('bash', ['--norc', '-c', `TD_DICTATION_LIB=1 . "$0"; ${fn} "$@"`, SCRIPT, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
 }
 
 /** Runs `fn args...` from dictation.sh in bash; returns its output. */
 function run(fn, ...args) {
-  return execFileSync('bash', ['-c', `TD_DICTATION_LIB=1 . "$0"; ${fn} "$@"`, SCRIPT, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return execFileSync('bash', ['--norc', '-c', `TD_DICTATION_LIB=1 . "$0"; ${fn} "$@"`, SCRIPT, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 test('take_request: only the word install, read once and deleted', { skip }, () => {

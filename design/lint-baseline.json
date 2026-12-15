@@ -136,9 +136,6 @@
   "web/Todos.tsx": {
     "button-raw": 4
   },
-  "web/Voice.tsx": {
-    "spinner": 1
-  },
   "web/VoiceSettings.tsx": {
     "control-raw": 1
   },
@@ -205,13 +202,13 @@
     "svg-inline": 2
   },
   "web/styles.css": {
-    "color-raw": 136,
+    "color-raw": 135,
     "css-unset": 6,
     "font-size-raw": 23,
     "radius-raw": 119,
     "selector-dup": 10,
     "selector-slow": 3,
     "styles-rule": 2481,
-    "z-index-raw": 29
+    "z-index-raw": 28
   }
 }

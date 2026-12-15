@@ -1,6 +1,6 @@
 // The small parts the document previews need to read Office files (docview.ts): a zip reader and an XML tree.
 // No dependencies: an Office file (.xlsx, .pptx, .docx) is a zip of XML parts. Both are made for files a person or an
-// agent opens in the preview, so they refuse what is too big instead of trying (zip bombs, huge sheets).
+// agent opens in the local browser, so they refuse what is too big instead of trying (zip bombs, huge sheets).
 
 import zlib from 'node:zlib';
 

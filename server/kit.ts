@@ -340,9 +340,12 @@ export async function deleteKey(person: KitPerson, name: string): Promise<void> 
 }
 
 /** Starts a connector sign-in for the gateway. Returns the address to send the browser to. */
-export async function loginStart(person: KitPerson, name: string, redirect: string): Promise<{ url: string; expiresAt?: string }> {
+export async function loginStart(person: KitPerson, name: string, redirect: string, clientId?: string): Promise<{ url: string; expiresAt?: string }> {
   if (!CONNECTOR_NAME.test(name)) throw new KitError('No such connector.', null);
-  const j = (await kitJson(person, ['gateway', 'login', name, '--start', '--redirect', redirect])) as { url?: unknown; expiresAt?: unknown };
+  const args = ['gateway', 'login', name, '--start', '--redirect', redirect];
+  // The server's own client metadata document (CIMD), when it serves one at this address (signinreturn.ts).
+  if (clientId) args.push('--client-id', clientId);
+  const j = (await kitJson(person, args)) as { url?: unknown; expiresAt?: unknown };
   const url = str(j?.url);
   if (!url || !/^https:\/\//.test(url)) throw new KitError('taskdesk did not return a sign-in address.', null);
   rememberSignin(url, person.id, name);

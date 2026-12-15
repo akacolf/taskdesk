@@ -27,6 +27,8 @@ struct DockOption: View {
     var tagIcon: String? = nil
     /// The reply box has text: the option sends it along.
     var note = false
+    /// The label while `note` is on; nil: "{label} + note".
+    var noteLabel: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -34,7 +36,7 @@ struct DockOption: View {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     // Long labels wrap; they never end in "…".
-                    Text(note ? tr("{label} + note", ["label": label]) : label).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
+                    Text(note ? (noteLabel ?? tr("{label} + note", ["label": label])) : label).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
                         .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                     if let d = description, !d.isEmpty, !note {
                         Text(d).font(.caption).opacity(0.72).multilineTextAlignment(.leading)

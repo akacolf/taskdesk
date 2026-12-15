@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mergeTarget, verdict, levelBlock, cancelBlock, queueBlock, repoOf, watchBlock } from '../hooks/merge-needs-green.mjs'
+import { HOOKS } from '../lib/hooks.mjs'
 
 const bash = (command) => ({ tool_name: 'Bash', tool_input: { command } })
 
@@ -143,4 +144,21 @@ test('merges by a full path, \\gh, -R before merge or the REST merge call are fo
   for (const c of ['/usr/bin/gh pr merge 5', '\\gh pr merge 5', 'gh pr -R o/r merge 5', 'gh api -X PUT repos/o/r/pulls/5/merge', 'curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge']) {
     assert.ok(levelBlock({ tool_name: 'Bash', tool_input: { command: c } }, '1'), c)
   }
+})
+
+test('the GitHub plugin and the claude.ai connector merge and cancel like a GitHub server of its own', () => {
+  const pr = { owner: 'o', repo: 'r', pullNumber: 5 }
+  // Claude Code names a plugin's tools mcp__plugin_<plugin>_<server>__<tool>.
+  for (const server of ['github', 'github-acme', 'plugin_github_github', 'plugin_acme-tools_github', 'claude_ai_GitHub']) {
+    assert.deepEqual(mergeTarget({ tool_name: `mcp__${server}__merge_pull_request`, tool_input: pr }), { target: '5', repo: 'o/r' }, server)
+    assert.match(levelBlock({ tool_name: `mcp__${server}__merge_pull_request`, tool_input: pr }, '1'), /level 2/, server)
+    assert.match(cancelBlock({ tool_name: `mcp__${server}__cancel_workflow_run`, tool_input: { owner: 'o', repo: 'r', run_id: 1 } }), /no cancelling/, server)
+    assert.match(cancelBlock({ tool_name: `mcp__${server}__actions_run_trigger`, tool_input: { method: 'cancel_workflow_run', run_id: 1 } }), /no cancelling/, server)
+  }
+  for (const name of ['mcp__gitlab__merge_pull_request', 'mcp__plugin_github_github__get_pull_request', 'mcp__mygithub__merge_pull_request']) assert.equal(mergeTarget({ tool_name: name, tool_input: pr }), null, name)
+  // The hook's matcher hands these calls to it (Claude Code tests a matcher as a regex against the tool name).
+  const [[, matcher]] = HOOKS['merge-needs-green'].events
+  const runs = (name) => new RegExp(`^(?:${matcher})$`).test(name)
+  for (const name of ['Bash', 'mcp__github__merge_pull_request', 'mcp__plugin_github_github__merge_pull_request', 'mcp__claude_ai_GitHub__cancel_workflow_run', 'mcp__plugin_github_github__actions_run_trigger']) assert.ok(runs(name), name)
+  assert.equal(runs('mcp__plugin_github_github__get_pull_request'), false)
 })

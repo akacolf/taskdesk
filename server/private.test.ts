@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { privateMacServers, privateMode, privateServers, reachesServer, refusePrivatePath } from './private.ts';
+import { codexServersReaching, privateMacServers, privateMode, privateServers, reachesServer, refusePrivatePath } from './private.ts';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-private-home-'));
 const withServer = fs.mkdtempSync(path.join(os.tmpdir(), 'td-private-srv-'));
@@ -98,4 +98,20 @@ test('a server on the Taskdesk network: the Mac app\'s proxy is the server, its 
   } finally {
     fs.rmSync(h, { recursive: true, force: true });
   }
+});
+
+test("codexServersReaching: the person's own Codex servers that reach the server, from `codex mcp list --json`", () => {
+  // The shape of Codex 0.177.1's list (transport stdio / streamable_http).
+  const list = [
+    { name: 'gw', enabled: true, transport: { type: 'stdio', command: 'taskdesk', args: ['gateway', 'connect', 'gmail'] } },
+    { name: 'local', enabled: true, transport: { type: 'stdio', command: 'npx', args: ['-y', 'some-mcp@1.0.0'] } },
+    { name: 'remote', enabled: true, transport: { type: 'streamable_http', url: 'https://box.tailXXXX.ts.net/mcp', http_headers_helper: null } },
+    { name: 'server', enabled: true, transport: { type: 'streamable_http', url: 'https://box.example.com/mcp' } },
+    { name: 'helper', enabled: true, transport: { type: 'streamable_http', url: 'https://api.example.org/mcp', http_headers_helper: 'taskdesk headers gmail' } },
+    { name: 'public', enabled: true, transport: { type: 'streamable_http', url: 'https://mcp.example.org/mcp' } },
+    { name: 'off', enabled: false, transport: { type: 'stdio', command: 'taskdesk', args: ['gateway', 'connect', 'x'] } },
+  ];
+  assert.deepEqual(codexServersReaching(list, 'box.example.com'), ['gw', 'remote', 'server', 'helper']);
+  assert.deepEqual(codexServersReaching(null, null), []);
+  assert.deepEqual(codexServersReaching([{ name: 7 }, null], null), []);
 });

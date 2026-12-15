@@ -13,7 +13,7 @@ import { modelFor } from './accounts.ts';
 import { claudeBin } from '../runner.ts';
 import { recentFolders, subfolders } from '../folderpick.ts';
 import { getProvider, listProviders } from '../providers.ts';
-import { modelsReady } from '../modelready.ts';
+import { defaultProvider, modelsReady } from '../modelready.ts';
 import { claudeInstalled } from '../claudebin.ts';
 import { activeAccount, chromeProfiles, cliLogin, connections, hasKit } from '../accounts.ts';
 import { broadcast, createTask, getEvents, getTask, listTasks } from '../store.ts';
@@ -48,13 +48,6 @@ import { isMultiplayer, listPeople, publicPeople, renamePerson, type Person } fr
 import { runAs } from '../runas.ts';
 import { origin, sendAs } from './tasks.ts';
 import { retroEpisodes } from '../retro.ts';
-import { chatStepsMode } from '../../web/turnfold.ts';
-
-/** "Steps in the chat" for the phones' /api/me: the mode in effect and the person's own choice (null: the default). */
-const chatStepsMe = () => {
-  const s = getSettings();
-  return { chatSteps: chatStepsMode(s.chatSteps, s.features.developer), chatStepsSet: s.chatSteps };
-};
 
 /** The home folder for a request: the person's in multiplayer, this user's otherwise. */
 const homeOf = (ctx: Ctx) => {
@@ -184,7 +177,7 @@ export function setupBase(ctx: Ctx) {
     root: ROOT,
     /** 'mac' or 'server' (TASKDESK_MODE): the app hides what only works on a Mac. */
     mode: MODE,
-    /** The machine's name: "This computer", or the server's "Server by <name>" in the person's language (servername.ts). */
+    /** The machine's name: "This computer", or the server's "<name>'s server" in the person's language (servername.ts). */
     hub: serverLabel(getSettings().language),
     /** The Mac's own Taskdesk while a server is set up: private sessions, cut off from the server (private.ts). */
     private: privateMode(),
@@ -349,12 +342,12 @@ export function register(router: Router) {
       // computer, or a shared server); a single-user server takes them in its env file.
       // `tailscale`: this device came over Tailscale, the apps show the banner of the release before it goes (TAS-298).
       const tailscale = viaTailscale(req) ? { tailscale: true } : {};
-      if (!p) return json(res, 200, { ...tailscale, person: null, name: userName(), multiplayer: false, addsAccounts: !isServer() || isMultiplayer(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, namesInAppLanguage: getSettings().namesInAppLanguage, ...chatStepsMe(), caps: capsFor(ctx) });
+      if (!p) return json(res, 200, { ...tailscale, person: null, name: userName(), multiplayer: false, addsAccounts: !isServer() || isMultiplayer(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, namesInAppLanguage: getSettings().namesInAppLanguage, caps: capsFor(ctx) });
       // The picture of the person's sign-in account, as `tailscale serve` names it (trusted like the login header: only
       // on serve's socket, only once): kept as a copy in the background; everyone's apps load the people again then.
       const pic = viaUnixSocket(req) ? singleHeader(req, PIC_HEADER) : null;
       if (pic) void noteSsoPicture(p.id, pic).then((changed) => changed && broadcast({ type: 'me' }));
-      return json(res, 200, { ...tailscale, person: p.id, name: p.name, admin: p.admin, avatar: avatarUrl(p.id), multiplayer: true, addsAccounts: true, people: withAvatars(publicPeople()), incognito: incognitoAvailable(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, namesInAppLanguage: getSettings().namesInAppLanguage, ...chatStepsMe(), caps: capsFor(ctx) });
+      return json(res, 200, { ...tailscale, person: p.id, name: p.name, admin: p.admin, avatar: avatarUrl(p.id), multiplayer: true, addsAccounts: true, people: withAvatars(publicPeople()), incognito: incognitoAvailable(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, namesInAppLanguage: getSettings().namesInAppLanguage, caps: capsFor(ctx) });
     }
     // Multiplayer: who is on this Taskdesk (names and colors for owners and authors); single-user: nobody.
     if (parts[1] === 'people' && parts.length === 2 && method === 'GET') {
@@ -432,8 +425,10 @@ export function register(router: Router) {
       const s = DEMO ? DEMO_SYSTEM : await systemStatus();
       const problems = systemProblems(s);
       if (!problems.length) return json(res, 400, { error: 'Disk, memory and CPU are fine right now.' });
+      // The person's default for new tasks; on Automatic (no saved pick) the provider Automatic starts on, not Claude:
+      // a person on ChatGPT or Gemini alone has no Claude to run it.
       const use = getSettings().use;
-      const provider = use && listProviders().some((p) => p.id === use.provider) ? use.provider : 'claude';
+      const provider = use && listProviders().some((p) => p.id === use.provider) ? use.provider : defaultProvider(me ?? null).provider;
       const model = await modelFor(getProvider(provider), provider === use?.provider ? use.model : undefined);
       if (model === null) return json(res, 400, { error: `Pick a model for ${getProvider(provider).name} first.` });
       const task = createTask({

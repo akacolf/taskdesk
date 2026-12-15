@@ -86,6 +86,8 @@ final class ChatModel: ObservableObject {
     @Published var outbox: [ChatOutgoing] = [] { didSet { if outbox != oldValue { derive() } } }
     /// Cards the person replied to on this phone: they leave the dock at once, before Taskdesk confirms.
     @Published var repliedCards: Set<String> = [] { didSet { if repliedCards != oldValue { derive() } } }
+    /// Decision stacks closed on this phone while `stack-close` is in flight: they leave the dock at once and roll back on refusal.
+    @Published var closedStacks: [String: String] = [:] { didSet { if closedStacks != oldValue { derive() } } }
     /// Bumped by the person's own send: the chat scrolls to it wherever it was.
     @Published private(set) var sent = 0
     /// Reply to one earlier message (Quote.swift): kept per task next to the draft.
@@ -95,9 +97,10 @@ final class ChatModel: ObservableObject {
     /// The reply box's text (observed by the reply box only) and its attachments (the composer only).
     let draftBox: DraftBox
     let files: AttachmentDraft
-    /// The recording and dictation of the reply box (held by the screen, observed only by the composer's parts).
-    let dictation: Dictation
-    let voice: VoiceNote
+    /// The recording and dictation of the reply box, observed only by the composer's parts. Owned by VoiceRecorder,
+    /// not by this model: a screen made again (a preview beside the chat, back to the list) never ends a recording.
+    var dictation: Dictation { VoiceRecorder.shared.box(taskId).dictation }
+    var voice: VoiceNote { VoiceRecorder.shared.box(taskId).voice }
     /// The agent's text while it writes (the push stream's `delta`, AgentText.swift): observed by the StreamingBubble
     /// only. It goes in the same update in which a load brings its message (`live.settle`).
     let live: AgentText
@@ -133,10 +136,6 @@ final class ChatModel: ObservableObject {
         var createdAt: Double?
         var updatedAt: Double?
         var owner: String?
-        /// "Steps in the chat" and whether the agent works now (since when): the fold of finished turns.
-        var steps: String?
-        var live: Bool
-        var liveSince: Double?
     }
 
     init(taskId: String, store: Store) {
@@ -146,8 +145,6 @@ final class ChatModel: ObservableObject {
         events = ChatCache.get(taskId) ?? []
         draftBox = DraftBox(taskId: taskId)
         files = AttachmentDraft()
-        dictation = Dictation()
-        voice = VoiceNote()
         let box = LinkBox()
         links = box
         linkAction = OpenURLAction { url in box.handler?(url) ?? .systemAction }
@@ -225,12 +222,8 @@ final class ChatModel: ObservableObject {
     private func key() -> DeriveKey {
         let t = store.task(taskId)
         return DeriveKey(me: store.me?.person, multiplayer: store.multiplayer, people: store.multiplayer ? store.people : [:],
-                         prompt: t?.prompt, createdAt: t?.createdAt, updatedAt: t?.createdAt == nil ? t?.updatedAt : nil, owner: t?.owner,
-                         steps: store.me?.chatSteps, live: Self.live(t), liveSince: Self.live(t) ? t?.turnStartedAt : nil)
+                         prompt: t?.prompt, createdAt: t?.createdAt, updatedAt: t?.createdAt == nil ? t?.updatedAt : nil, owner: t?.owner)
     }
-
-    /// The agent works on this task now: its turn never folds.
-    nonisolated static func live(_ t: TaskItem?) -> Bool { t?.busy == true || t?.status == "working" }
 
     // MARK: Events
 
@@ -379,7 +372,7 @@ final class ChatModel: ObservableObject {
 
     /// Everything in `ChatDerived`, the same rules as before (web/dock.ts for the dock and the answers).
     private func compute() -> ChatDerived {
-        let events = self.events
+        let events = Stacks.applyingClosed(self.events, closed: closedStacks)
         let me = store.me?.person
         let multiplayer = store.multiplayer
         let task = store.task(taskId)
@@ -550,8 +543,6 @@ final class ChatModel: ObservableObject {
         }
         quotableCache = cache
         out.quotable = quotable
-        // The person's "Steps in the chat" (TurnFold.swift): finished turns fold into one line, or steps leave the chat.
-        out.rows = TurnFold.rows(rows, mode: ChatSteps(rawValue: store.me?.chatSteps ?? "") ?? .fold, live: Self.live(task), liveSince: task?.turnStartedAt)
 
         out.replyCount = events.filter { $0.kind == "user" && $0.by != "orchestrator" && $0.by != "system" }.count
         out.steps = Plan.of(events)

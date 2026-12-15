@@ -24,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -181,22 +180,22 @@ fun PasswordVaultScreen(vm: VaultModel, slug: String, onBack: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (v.keep == null) Text(Passwords.notHere(v.name), color = p.danger, style = MaterialTheme.typography.bodySmall)
                     else if (!unlocked) Button(onClick = { vm.openPasswords(v) }, enabled = busy == null) {
-                        if (busy == "pw:" + slug) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Open"))
+                        Text(tr("Open"), modifier = Modifier.busy(busy == "pw:" + slug))
                     } else {
                         Button(onClick = { editing = NEW }, enabled = busy == null) { Text(tr("Add item")) }
                         OutlinedButton(onClick = { Passwords.lock() }) { Text(tr("Close")) }
                     }
                     OutlinedButton(onClick = { level = v.level }, enabled = busy == null) {
-                        if (busy == "pwlevel:" + slug) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Level"))
+                        Text(tr("Level"), modifier = Modifier.busy(busy == "pwlevel:" + slug))
                     }
                 }
                 // The vault itself, as on the web's vault page: Rename and Delete vault.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = { renaming = v.name }, enabled = busy == null) {
-                        if (busy == "pwrename:" + slug) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Rename"))
+                        Text(tr("Rename"), modifier = Modifier.busy(busy == "pwrename:" + slug))
                     }
                     OutlinedButton(onClick = { dropVault = true }, enabled = busy == null) {
-                        if (busy == "pwdropvault:" + slug) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Delete vault"), color = p.danger)
+                        Text(tr("Delete vault"), color = p.danger, modifier = Modifier.busy(busy == "pwdropvault:" + slug))
                     }
                 }
                 if (v.level == "free" && suggestions.isNotEmpty()) {
@@ -403,7 +402,7 @@ private fun ItemEditor(vm: VaultModel, v: PwVault, item: PwItem?, busy: Boolean,
                 }
                 val card = if (kind == "card" && secrets) listOf(number, cardName, exp, cvc, zip) else null
                 vm.savePassword(v, item, kind, title, if (kind == "login") url else item?.urls?.firstOrNull().orEmpty(), folder, values, card) { ok -> if (ok) onDone() }
-            }) { if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Save")) }
+            }) { Text(tr("Save"), modifier = Modifier.busy(busy)) }
         },
         dismissButton = { TextButton(onClick = onDone) { Text(tr("Cancel")) } },
     )
@@ -490,7 +489,7 @@ internal fun SplitDialog(vm: VaultModel, from: String, fromName: String, suggest
         confirmButton = {
             TextButton(enabled = busy == null && picked.isNotEmpty() && (dest != null || newName.isNotBlank()), onClick = {
                 vm.moveMany(from, suggestions.map { it.id }.filter { it in picked }, dest, newName, newLevel) { ok -> if (ok) onDone(true) }
-            }) { if (busy == "pwmovemany:" + from) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Move {n} items", "n" to picked.size)) }
+            }) { Text(tr("Move {n} items", "n" to picked.size), modifier = Modifier.busy(busy == "pwmovemany:" + from)) }
         },
         dismissButton = { TextButton(onClick = { onDone(false) }) { Text(tr("Not now")) } },
     )

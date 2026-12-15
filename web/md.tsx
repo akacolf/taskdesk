@@ -22,7 +22,7 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   if (node.tagName === 'INPUT' && !keptInput(node.getAttribute('type'))) node.remove();
 });
 
-// A share link of the server (taskdesk://netshare/<id>, web/netlinks.ts) stays a link: a click opens it in the preview
+// A share link of the server (taskdesk://netshare/<id>, web/netlinks.ts) stays a link: a click opens it in the local browser
 // (App's link handler). DOMPurify drops every other address of an app's own scheme.
 DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
   if (node.tagName === 'A' && data.attrName === 'href' && SHARE_HREF.test(data.attrValue)) data.forceKeepAttr = true;
@@ -225,6 +225,10 @@ function cardParts(frag: DocumentFragment) {
     // A key/value table has an empty head row ("| | |"); it shows no empty band.
     const head = t.querySelector('thead');
     if (head && !head.textContent?.trim()) head.remove();
+    const wrap = document.createElement('div');
+    wrap.className = 'card-facts-wrap';
+    t.replaceWith(wrap);
+    wrap.appendChild(t);
   }
 }
 

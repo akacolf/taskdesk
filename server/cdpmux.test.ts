@@ -73,7 +73,7 @@ test('an agent opens only web pages: file:, chrome:, devtools:, view-source: and
     mux.fromClient(agent, JSON.stringify({ id: ++id, method: 'Target.createTarget', params: { url } }));
   }
   mux.fromClient(agent, JSON.stringify({ id: ++id, method: 'Fetch.continueRequest', params: { requestId: 'r' }, sessionId: 's-1' }));
-  const sentNow = () => chrome.sent.filter((s) => s.method !== 'Target.attachToBrowserTarget');
+  const sentNow = () => chrome.sent.filter((s) => s.method !== 'Target.attachToBrowserTarget' && s.method !== 'Target.setDiscoverTargets');
   await until('the allowed calls reached Chrome and the refused ones were answered', () => sentNow().length >= good.length * 2 + 1 && answers.filter((a) => a.error).length >= bad.length * 3);
   const reached = sentNow().map((s) => String(s.params?.url ?? ''));
   for (const url of bad) assert.ok(!reached.includes(url), `${url} reached Chrome`);

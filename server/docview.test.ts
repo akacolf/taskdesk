@@ -111,6 +111,43 @@ test('number formats: dates, times, decimals, thousands, percent, currency', () 
   assert.doesNotThrow(() => formatNumber(1.5, `0.${'0'.repeat(120)}`));
 });
 
+test('Excel preview shows AM and PM for 12-hour clocks', () => {
+  assert.equal(formatNumber(0, 'h:mm AM/PM'), '12:00 AM');
+  assert.equal(formatNumber(0.25, 'h:mm AM/PM'), '6:00 AM');
+  assert.equal(formatNumber(0.5, 'h:mm AM/PM'), '12:00 PM');
+  assert.equal(formatNumber(0.75, 'h:mm AM/PM'), '6:00 PM');
+  assert.equal(formatNumber((18 * 3600 + 5 * 60 + 9) / 86400, 'h:mm:ss AM/PM'), '6:05:09 PM');
+  assert.equal(formatNumber(46023.75, 'yyyy-mm-dd hh:mm AM/PM'), '2026-01-01 06:00 PM');
+  assert.equal(formatNumber(0.75, 'h AM/PM'), '6 PM');
+  assert.equal(formatNumber(0.75, 'h:mm "AM/PM"'), '18:00');
+  assert.equal(formatNumber(0.75, 'h:mm'), '18:00');
+});
+
+test('Excel preview: a clock without hours starts at the minutes (built-in mm:ss and mm:ss.0)', () => {
+  const sec = (n: number) => n / 86400;
+  assert.equal(formatNumber(sec(65), 'mm:ss'), '01:05');
+  assert.equal(formatNumber(sec(65), 'm:ss'), '1:05');
+  assert.equal(formatNumber(sec(3599), 'mm:ss'), '59:59');
+  assert.equal(formatNumber(sec(65.25), 'mm:ss.0'), '01:05.3');
+  assert.equal(formatNumber(sec(65.96), 'mm:ss.0'), '01:06.0', 'tenths round up into the next second');
+  assert.equal(formatNumber(sec(83.456), 'mm:ss.00'), '01:23.46');
+  assert.equal(formatNumber(sec(9), 'ss'), '09');
+  assert.equal(formatNumber(sec(3725.5), 'hh:mm:ss.0'), '01:02:05.5');
+  assert.equal(formatNumber(sec(3725), 'h:mm:ss'), '01:02:05', 'a clock with hours is as before');
+});
+
+test('number formats: a comma after the last digit shows thousands or millions (a report "in thousands")', () => {
+  // Each comma that ends the digits divides by 1,000; one between digits stays the thousands separator.
+  assert.equal(formatNumber(1234567, '#,##0,'), '1,235');
+  assert.equal(formatNumber(1234567, '#,##0,"K"'), '1,235');
+  assert.equal(formatNumber(1234567, '0.0,,'), '1.2');
+  assert.equal(formatNumber(-1234567, '#,##0.0,,;(#,##0.0,,)'), '(1.2)');
+  assert.equal(formatNumber(987654321, '#,##0,,'), '988');
+  assert.equal(formatNumber(1500, '0,'), '2');
+  assert.equal(formatNumber(1234567, '#,##0'), '1,234,567', 'a comma between digits only separates');
+  assert.equal(formatNumber(1234567, '#,##0.00'), '1,234,567.00');
+});
+
 test('columns, CSV and links', () => {
   assert.equal(colName(0), 'A');
   assert.equal(colName(27), 'AB');

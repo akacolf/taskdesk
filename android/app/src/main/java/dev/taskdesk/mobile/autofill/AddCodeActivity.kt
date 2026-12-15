@@ -13,11 +13,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -41,7 +39,9 @@ import dev.taskdesk.mobile.secure.Auth
 import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.secure.Cancelled
 import dev.taskdesk.mobile.ui.LocalPalette
+import dev.taskdesk.mobile.ui.SkeletonRows
 import dev.taskdesk.mobile.ui.TaskdeskTheme
+import dev.taskdesk.mobile.ui.busy
 import dev.taskdesk.mobile.vault.Passwords
 import dev.taskdesk.mobile.vault.PwCode
 import dev.taskdesk.mobile.vault.PwItem
@@ -91,7 +91,12 @@ class AddCodeActivity : ComponentActivity() {
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         var now by remember { mutableStateOf(System.currentTimeMillis()) }
-        LaunchedEffect(Unit) { Passwords.api(this@AddCodeActivity)?.let { a -> withTimeoutOrNull(4_000) { runCatching { Passwords.refresh(this@AddCodeActivity, a) } } } }
+        // Until the server's copy came (or did not within 4 s), an empty vault list means "still loading", not "none".
+        var refreshing by remember { mutableStateOf(true) }
+        LaunchedEffect(Unit) {
+            Passwords.api(this@AddCodeActivity)?.let { a -> withTimeoutOrNull(4_000) { runCatching { Passwords.refresh(this@AddCodeActivity, a) } } }
+            refreshing = false
+        }
         LaunchedEffect(Unit) { while (true) { delay(1_000); now = System.currentTimeMillis() } }
         val vaults = list?.vaults.orEmpty().filter { it.keep != null }
         val rows: List<Triple<PwVault, PwItem, String?>> = vaults.filter { keys.containsKey(it.slug) }.flatMap { v ->
@@ -113,6 +118,7 @@ class AddCodeActivity : ComponentActivity() {
             Text(tr("Saved into your vault, sealed on this phone. Taskdesk fills it like a password."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
             error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodyMedium) }
             if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Passwords and keys and set up website logins first."), color = p.inkMuted); return@Column }
+            if (vaults.isEmpty() && refreshing) { SkeletonRows(3); return@Column }
             if (vaults.isEmpty()) { Text(tr("No Taskdesk vault opens on this phone yet. Open Taskdesk › Settings › Passwords and keys once while your server is reachable."), color = p.inkMuted); return@Column }
             if (keys.isEmpty()) {
                 Button(onClick = {
@@ -139,8 +145,7 @@ class AddCodeActivity : ComponentActivity() {
             rest.forEach { r -> option("${r.first.slug}/${r.second.id}", r.second.title, listOfNotNull(r.third?.takeIf { it.isNotBlank() }, r.first.name).joinToString(" · ")) }
             val target = rows.firstOrNull { "${it.first.slug}/${it.second.id}" == chosen }
             if (target?.second?.fields?.containsKey("otp") == true) Text(tr("This login has a code already; it is replaced."), style = MaterialTheme.typography.bodySmall, color = p.danger)
-            if (busy) CircularProgressIndicator(Modifier.size(28.dp))
-            else Button(onClick = {
+            Button(enabled = !busy, onClick = {
                 val person = list?.person ?: return@Button
                 val v = if (chosen.startsWith("new:")) vaults.firstOrNull { "new:${it.slug}" == chosen } else target?.first
                 v ?: return@Button
@@ -152,7 +157,7 @@ class AddCodeActivity : ComponentActivity() {
                         finish()
                     } catch (e: Exception) { error = e.message ?: tr("Failed."); busy = false }
                 }
-            }, modifier = Modifier.fillMaxWidth()) { Text(tr("Save")) }
+            }, modifier = Modifier.fillMaxWidth()) { Text(tr("Save"), Modifier.busy(busy)) }
         }
     }
 }

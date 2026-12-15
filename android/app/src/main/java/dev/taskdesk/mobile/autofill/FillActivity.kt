@@ -22,10 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -52,6 +50,7 @@ import dev.taskdesk.mobile.secure.Auth
 import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.secure.Cancelled
 import dev.taskdesk.mobile.ui.LocalPalette
+import dev.taskdesk.mobile.ui.SkeletonRows
 import dev.taskdesk.mobile.ui.TaskdeskTheme
 import dev.taskdesk.mobile.vault.Passwords
 import dev.taskdesk.mobile.vault.PwMatch
@@ -194,10 +193,13 @@ class FillActivity : ComponentActivity() {
                 catch (e: Exception) { error = e.message ?: tr("Failed."); busy = false }
             }
         }
+        // Until the server's copy came, an empty list means "still loading", not "no logins".
+        var refreshing by remember { mutableStateOf(vault == null || item == null) }
         LaunchedEffect(Unit) {
             if (vault != null && item != null) go(vault, item)
             // The list: the newest copy from the server behind the cached one.
             else Passwords.api(this@FillActivity)?.let { a -> runCatching { Passwords.refresh(this@FillActivity, a) } }
+            refreshing = false
         }
         val all = remember(list, loaded, pkg, domain) { Passwords.logins(pkg, domain) }
         val q = query.trim().lowercase()
@@ -211,10 +213,11 @@ class FillActivity : ComponentActivity() {
                 TextButton(onClick = ::cancel) { Text(tr("Cancel")) }
             }
             error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodyMedium) }
-            if (busy) { CircularProgressIndicator(Modifier.size(28.dp)); return@Column }
+            if (busy) { SkeletonRows(2); return@Column }
             if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Passwords and keys and set up website logins first."), color = p.inkMuted); return@Column }
             OutlinedTextField(query, { query = it }, singleLine = true, label = { Text(tr("Search")) }, modifier = Modifier.fillMaxWidth())
-            if (all.isEmpty()) Text(tr("No Taskdesk logins on this phone yet. Open Taskdesk › Settings › Passwords and keys once while your server is reachable."), color = p.inkMuted)
+            if (all.isEmpty() && refreshing) SkeletonRows(3)
+            else if (all.isEmpty()) Text(tr("No Taskdesk logins on this phone yet. Open Taskdesk › Settings › Passwords and keys once while your server is reachable."), color = p.inkMuted)
             if (domain == null && pkg != null) Text(tr("Pick only a login that belongs to {target}: Taskdesk cannot check which site an app is for.", "target" to target), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
             LazyColumn(Modifier.fillMaxSize()) {
                 items(shown, key = { it.vault.slug + "/" + it.item.id }) { r ->

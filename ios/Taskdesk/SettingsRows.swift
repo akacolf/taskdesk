@@ -114,6 +114,7 @@ struct FolderSearchView: View {
     let current: String?
     let pick: (String?) -> Void
     @State private var folders: [Folder] = []
+    @State private var loaded = false
     @State private var q = ""
 
     var body: some View {
@@ -133,14 +134,15 @@ struct FolderSearchView: View {
             if !repos.isEmpty {
                 Section(tr("Repositories")) { ForEach(repos, id: \.path) { f in row(DefaultFolderRow.name(f.path), f.path, on: f.path == current, sub: f.path) } }
             }
-            if rows.isEmpty && !q.isEmpty { Text(tr("No folder matches.")).foregroundStyle(.secondary) }
+            if !loaded { Section { SkeletonRows(count: 4) } }
+            else if rows.isEmpty && !q.isEmpty { Text(tr("No folder matches.")).foregroundStyle(.secondary) }
         }
         .searchable(text: $q, prompt: tr("Search folders, or type a path"))
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .navigationTitle(tr(SettingsTree.Behavior.defaultFolder))
         .navigationBarTitleDisplayMode(.inline)
-        .task { folders = (try? await store.api?.folders()) ?? [] }
+        .task { folders = (try? await store.api?.folders()) ?? []; loaded = true }
     }
 
     private func row(_ title: String, _ path: String?, on: Bool, sub: String? = nil) -> some View {
@@ -188,7 +190,7 @@ struct DictationTestRow: View {
             if dictation.state == .recording {
                 Text(dictation.live.isEmpty ? tr("Speak now, then press Stop.") : dictation.live).font(.footnote).foregroundStyle(.secondary)
             } else if dictation.busy || working {
-                Text(tr("Transcribing…")).font(.footnote).foregroundStyle(.secondary)
+                ShimmerText(tr("Transcribing…"), font: .footnote)
             } else if case .failed(let message) = dictation.state {
                 Text(message).font(.footnote).foregroundStyle(Palette.danger)
             } else if let error {

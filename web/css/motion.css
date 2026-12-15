@@ -38,3 +38,5 @@
 .preview-loading { position: absolute; inset: var(--bar-h) 0 0; display: grid; place-items: center; pointer-events: none; }
 .preview-loading-label { padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--surface); font-size: var(--fs-sm); }
 [data-slot=button][aria-busy=true] > .btn-label kbd { -webkit-text-fill-color: currentColor; }
+/* The centre pane while the task list is on its way (App.tsx): rows of the list that comes. */
+.center-skeleton { width: min(420px, 80%); }

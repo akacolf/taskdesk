@@ -197,6 +197,24 @@ test('a file for a card comes from the Mac byte for byte', async () => {
   assert.equal(missing, path.join(dir, 'nope.png'), 'a file that cannot be copied keeps its path');
 });
 
+test('two files of one name for a card, copied in the same millisecond: each keeps its own copy', async () => {
+  const files = ['before', 'after'].map((d) => path.join(dir, d, 'shot.png'));
+  for (const f of files) {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, f);
+  }
+  const { now } = Date;
+  const at = now();
+  Date.now = () => at;
+  try {
+    const copies = await mp.fetchMacFiles('ann', files, 't6');
+    assert.deepEqual(copies.map((c) => fs.readFileSync(c, 'utf8')), files);
+    assert.equal(new Set(copies).size, 2);
+  } finally {
+    Date.now = now;
+  }
+});
+
 test('a file dropped into a message goes to the Mac: the message names its copy there', async () => {
   const up = path.join(data, 'uploads', 'people', 'ann', '2026-12-08', 'k1-Bildschirmfoto 1.png');
   fs.mkdirSync(path.dirname(up), { recursive: true });

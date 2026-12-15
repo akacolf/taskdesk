@@ -21,6 +21,8 @@ struct PwOverview: Decodable {
         var linked: Bool
         var toShare: Int
         var platform: String?
+        /// It still needs the one-time switch to the bound key (web/bindswitch.ts); done on that computer, not here.
+        var switchKey: Bool?
         var id: String { publicKey }
     }
     struct ToSetUp: Decodable, Identifiable { var mac: String; var name: String; var platform: String?; var id: String { mac } }
@@ -106,7 +108,7 @@ struct OwnVaultsSection: View {
             } else if let e = s.error {
                 Text(e).foregroundStyle(.red).font(.subheadline)
             } else {
-                ProgressView()
+                SkeletonRows(count: 2)
             }
             Button { making = true } label: { Label(tr(P.newVault), systemImage: "plus") }
             if let vaults = s.page?.vaults, !vaults.isEmpty {
@@ -253,7 +255,7 @@ struct PwImportView: View {
             }
             Section {
                 Button { picking = true } label: {
-                    if busy && preview == nil { ProgressView() } else { Label(file == nil ? tr("Pick the export file") : file!.name, systemImage: "doc") }
+                    Label(file == nil ? tr("Pick the export file") : file!.name, systemImage: "doc").shimmer(busy && preview == nil)
                 }
                 .disabled(busy)
             } footer: { Text(tr("Export your passwords from the other app as a file, then pick it here. It goes to your server only and is deleted after the import.")) }
@@ -272,7 +274,7 @@ struct PwImportView: View {
                         ForEach(vaults) { v in Text(v.name).tag(v.slug) }
                     }
                     Button { Task { await run() } } label: {
-                        if busy { ProgressView() } else { Text(tr("Import {n}", ["n": p.logins + p.cards + p.notes])) }
+                        Text(tr("Import {n}", ["n": p.logins + p.cards + p.notes])).shimmer(busy)
                     }
                     .disabled(busy || into.isEmpty)
                 }
@@ -377,7 +379,7 @@ struct PwDevicesSection: View {
                 if c.linked && c.toShare > 0 {
                     Button { Task { await share(c) } } label: {
                         if busy == "share-" + c.publicKey {
-                            HStack(spacing: 6) { ProgressView(); Text(tr("Waiting for {host}…", ["host": c.host])) }
+                            Text(tr("Waiting for {host}…", ["host": c.host])).shimmer()
                         } else { Text(tr("Give phone {n} vaults", ["n": c.toShare])) }
                     }
                     .disabled(busy != nil || !c.online)
@@ -388,6 +390,10 @@ struct PwDevicesSection: View {
             .buttonStyle(.borderless)
             if c.linked && c.toShare > 0 && !c.online {
                 Text(tr("{host} is offline: open Taskdesk there to give your phone its vaults.", ["host": c.host])).font(.caption).foregroundStyle(.orange)
+            }
+            // The one-time switch to the bound key runs on that computer (Touch ID there); the phone only says so.
+            if c.switchKey == true {
+                Label(tr("{host} needs a one-time security switch; open Taskdesk on it", ["host": c.host]), systemImage: "lock.shield").font(.caption).foregroundStyle(.orange)
             }
         }
     }
@@ -401,7 +407,7 @@ struct PwDevicesSection: View {
             }
             Spacer()
             Button { Task { await setUp(t) } } label: {
-                if busy == "setup-" + t.mac { HStack(spacing: 6) { ProgressView(); Text(tr("Setting up…")) } } else { Text(tr("Set up")) }
+                if busy == "setup-" + t.mac { Text(tr("Setting up…")).shimmer() } else { Text(tr("Set up")) }
             }
             .font(.caption.weight(.semibold))
             .buttonStyle(.borderless)
@@ -481,7 +487,7 @@ struct PwCopyInSection: View {
                 Picker(tr("From"), selection: $from) { ForEach(free) { c in Text("\(c.name) (\(c.manager))").tag(c.slug) } } // i18n-ignore
                 Picker(tr("Into"), selection: $to) { ForEach(vaults) { v in Text(v.name).tag(v.slug) } }
                 Toggle(tr("Keep in sync"), isOn: $sync).tint(Palette.live)
-                Button { Task { await copy() } } label: { if busy { ProgressView() } else { Text(tr("Copy")) } }
+                Button { Task { await copy() } } label: { Text(tr("Copy")).shimmer(busy) }
                     .disabled(busy || from.isEmpty || to.isEmpty)
             }
             ForEach(syncing) { v in

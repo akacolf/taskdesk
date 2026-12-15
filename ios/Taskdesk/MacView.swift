@@ -105,8 +105,8 @@ struct MacView: View {
                     }
                     .disabled(busy == "closing")
                 }
-            } else {
-                ProgressView()
+            } else if error == nil {
+                SkeletonRows(count: 2)
             }
         } footer: {
             if mac != nil && mac?.paired == nil { Text(tr("Connect your computer first: Settings › Your computer in Taskdesk on the computer.")) }
@@ -199,18 +199,18 @@ struct MacView: View {
         if g.connected && g.setOnMac == true {
             if !on {
                 Button { Task { await switchGuard(on: true) } } label: {
-                    if busy == "guard-on" { ProgressView() } else { Label(tr("Turn on"), systemImage: "lock") }
+                    Label(tr("Turn on"), systemImage: "lock").shimmer(busy == "guard-on")
                 }
                 .disabled(busy != nil)
             } else if !here {
                 Button(role: .destructive) { Task { await switchGuard(on: false) } } label: {
-                    if busy == "guard-off" { ProgressView() } else { Label(tr("Turn off"), systemImage: "lock.open") }
+                    Label(tr("Turn off"), systemImage: "lock.open").shimmer(busy == "guard-off")
                 }
                 .disabled(busy != nil)
             }
             if g.paired && !here {
                 Button(role: .destructive) { Task { await forgetPhone() } } label: {
-                    if busy == "guard-forget" { ProgressView() } else { Text(tr("Forget the phone")) }
+                    Text(tr("Forget the phone")).shimmer(busy == "guard-forget")
                 }
                 .disabled(busy != nil)
             }
@@ -236,7 +236,7 @@ struct MacView: View {
                 }
                 Button(role: .destructive) { forgetting = c } label: { Label(tr("Forget this computer"), systemImage: "trash") }
             } label: {
-                if busy == "computer-\(c.id)" { ProgressView() } else { Image(systemName: "ellipsis.circle").imageScale(.large) }
+                Image(systemName: "ellipsis.circle").imageScale(.large).shimmer(busy == "computer-\(c.id)")
             }
             .disabled(busy != nil)
             .accessibilityLabel(tr("Computer"))
@@ -343,9 +343,10 @@ struct MacView: View {
             Task { await pairMac(g) }
         } label: {
             // A filled button: as a plain list row it did not look like something to tap.
-            if busy == "pair" { ProgressView().frame(maxWidth: .infinity) } else { Label(label, systemImage: "laptopcomputer.and.iphone").frame(maxWidth: .infinity) }
+            Label(label, systemImage: "laptopcomputer.and.iphone").frame(maxWidth: .infinity)
         }
         .buttonStyle(InkButtonStyle())
+        .shimmer(busy == "pair")
         .disabled(busy != nil || !g.connected)
     }
 
@@ -371,9 +372,10 @@ struct MacView: View {
                 Button {
                     Task { await approveMac(g) }
                 } label: {
-                    if busy == g.id { ProgressView().frame(maxWidth: .infinity) } else { Label(tr("Approve"), systemImage: "faceid").frame(maxWidth: .infinity) }
+                    Label(tr("Approve"), systemImage: "faceid").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle())
+                .shimmer(busy == g.id)
                 Button(tr("Deny"), role: .destructive) { Task { await macAct(g, "deny") } }.buttonStyle(.bordered)
             }
             .disabled(busy != nil)
@@ -401,9 +403,10 @@ struct MacView: View {
                 Button {
                     Task { await pairing(c, allow: true) }
                 } label: {
-                    if busy == "pairing-\(c.id)" { ProgressView().frame(maxWidth: .infinity) } else { Label(tr("Allow"), systemImage: "checkmark").frame(maxWidth: .infinity) }
+                    Label(tr("Allow"), systemImage: "checkmark").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle())
+                .shimmer(busy == "pairing-\(c.id)")
                 Button(tr("Refuse"), role: .destructive) { Task { await pairing(c, allow: false) } }.buttonStyle(.bordered)
             }
             .disabled(busy != nil)
