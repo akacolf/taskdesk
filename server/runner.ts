@@ -88,7 +88,7 @@ import { accountsOf } from './vault.ts';
 import { CALLER, dropEngineServers, handleEngineMcp, registerEngineServers, setTaskdeskHandler, type SdkServer } from './enginemcp.ts';
 import { LoopHttpError, askOnce, lineCount, runLoop, type ExternalTool, type LoopOptions, type LoopUsage } from './agentloop.ts';
 import { loopFunctionName, loopEndpoint, loopInstructions, loopWindow, LOOP_NOTE, loopIntro } from './loopturn.ts';
-import { loopAfter, loopGuard, loopPrompt } from './loophooks.ts';
+import { loopAfter, loopGuard, loopPrompt, loopStop } from './loophooks.ts';
 import { codexHooks } from './codexhooks.ts';
 import { kitDir } from './github.ts';
 import { limitIsAccountWide, limitStops, noteRateLimit } from './accounts.ts';
@@ -3240,6 +3240,8 @@ async function runLoopTurn(task: Task, run: Run, provider: Provider, message: st
       after: loopAfter({ cwd: task.cwd, env, sessionId, signal: run.abort.signal }),
       // Before the message goes to the model: the UserPromptSubmit hooks (context for the model, or a refusal).
       prompt: loopPrompt({ cwd: task.cwd, env, sessionId, signal: run.abort.signal }),
+      // When the model ends its turn: the Stop hooks (a reason to go on).
+      stop: loopStop({ cwd: task.cwd, env, sessionId, signal: run.abort.signal }),
       contextWindow: window,
       onText: (text) => addEvent(task.id, { kind: 'assistant', text }),
       onTool: (id, display, input, result) => {

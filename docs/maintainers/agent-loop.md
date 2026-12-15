@@ -103,6 +103,14 @@ before each of its tool calls (`guard` in `LoopOptions`, `loopGuard`):
   says "The agent did not get your last message (…). Send it again.", the same words as on Claude Code. Else exit 0's
   plain stdout and `hookSpecificOutput.additionalContext` go to the model after the message, under
   `[UserPromptSubmit hook]`. Another exit or a timeout lets the message go. `/compact` runs no hook.
+- When the model answers without a tool call, the Stop command hooks of the same files, in the same order (`stop` in
+  `LoopOptions`, `loopStop`; no matcher): a test gate that wants a green run before the agent is done, the kit's
+  status-reminder. Each gets the JSON of a UserPromptSubmit hook without `prompt`, plus `stop_hook_active` (true when a
+  Stop hook already sent the model back in this turn, so a hook can ask only once). Exit 2 (its stderr) or a JSON
+  answer with `decision: block` (its `reason`) sends the model back: the reasons go to it as a message under
+  `[Stop hook]` and the turn goes on. `continue: false` ends the turn whatever the others say; plain output, another
+  exit or a timeout lets it end. Unlike Claude Code, at most `STOP_HOOK_MAX` (5) times a turn: each time is a paid model
+  call, and a hook that ignores `stop_hook_active` would else run the turn to its 150 steps. Stop ends it at once.
 
 ## Instructions files
 
@@ -154,7 +162,7 @@ OpenRouter counts as paid per use. OpenRouter's own cost (`usage.include`) also 
   `bash` mode plus file tools through it is the next step). Until then `ownLoop` is off in multiplayer.
 - Live messages during a turn, images in tool results (they become `[image]`), web search,
   subagents, skills (the step list is TodoWrite).
-- Hooks: only PreToolUse, PostToolUse and UserPromptSubmit command hooks (no PostToolUseFailure, SessionStart, Stop,
+- Hooks: only PreToolUse, PostToolUse, UserPromptSubmit and Stop command hooks (no PostToolUseFailure, SessionStart,
   PreCompact, prompt hooks).
 - A turn does not survive a restart of the service in the middle: the next turn resumes the saved session.
 - No UI switch yet: the setting is the API (`loop` on the provider) or `TASKDESK_OWN_LOOP`.

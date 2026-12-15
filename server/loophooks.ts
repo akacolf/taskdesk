@@ -7,7 +7,8 @@
 // never merges or deploys, also without the team profile. And on a server the heavy-job slots wrap a heavy Bash
 // command (heavy.ts), as for Claude Code. After a tool call that worked, the PostToolUse hooks run (`loopAfter`: a
 // formatter after Edit, a linter that tells the model what broke), and before each turn's message the UserPromptSubmit
-// hooks (`loopPrompt`: context for the model, or a refusal of the message). Tests: agentloop.test.ts, loophooks.test.ts.
+// hooks (`loopPrompt`: context for the model, or a refusal of the message), and when the model ends its turn the Stop
+// hooks (`loopStop`: a reason to go on). Tests: agentloop.test.ts, loophooks.test.ts.
 import { levelBlock } from '../kit/hooks/merge-needs-green.mjs';
 import { eventHooks, matches, postToolHooks, preToolHooks, runEventHook, runHook, runPostHook, type GuardAnswer, type HookEntry } from '../kit/lib/pretool.mjs';
 
@@ -129,5 +130,33 @@ export function loopPrompt(o: { cwd: string; env: Record<string, string>; sessio
       if (typeof extra === 'string' && extra.trim()) said.push(extra.trim());
     }
     return said.length ? { context: said.join('\n') } : null;
+  };
+}
+
+/**
+ * The loop's Stop hooks for one session: when the model answers without a tool call, every hook in order, as Claude Code
+ * runs them (no matcher; `stop_hook_active` is true when a Stop hook already sent the model back in this turn). Exit 2
+ * (its stderr) or `decision: "block"` (its `reason`) keeps the turn going: the reasons come back as one text for the
+ * model. `continue: false`, another exit, a timeout or Stop let the turn end.
+ */
+export function loopStop(o: { cwd: string; env: Record<string, string>; sessionId: string; hooks?: HookEntry[]; signal?: AbortSignal }) {
+  const hooks = o.hooks ?? eventHooks('Stop', o.cwd);
+  return async (active: boolean): Promise<string | null> => {
+    const said: string[] = [];
+    for (const h of hooks) {
+      if (o.signal?.aborted) return null;
+      const r = await runEventHook(h, { session_id: o.sessionId, cwd: o.cwd, hook_event_name: 'Stop', stop_hook_active: active }, o);
+      if (!r) continue;
+      if (r.code === 2) {
+        said.push(r.err.trim() || 'A Stop hook asks you to go on.');
+        continue;
+      }
+      if (r.code !== 0) continue;
+      const j = jsonAnswer(r.out);
+      // continue: false ends the turn whatever the others say, as in Claude Code.
+      if (j?.continue === false) return null;
+      if (j?.decision === 'block') said.push((typeof j.reason === 'string' && j.reason.trim()) || 'A Stop hook asks you to go on.');
+    }
+    return said.length && !o.signal?.aborted ? said.join('\n') : null;
   };
 }

@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { chatUrl, complete, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, type LoopUsage, type Msg } from './agentloop.ts';
+import { chatUrl, complete, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, STOP_HOOK_MAX, type LoopUsage, type Msg } from './agentloop.ts';
 import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, loopWindow, _resetLoopWindowCache, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
-import { eventHooks, loopAfter, loopGuard, loopPrompt, matches, postToolHooks, preToolHooks } from './loophooks.ts';
+import { eventHooks, loopAfter, loopGuard, loopPrompt, loopStop, matches, postToolHooks, preToolHooks } from './loophooks.ts';
 import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loop-'));
@@ -367,6 +367,45 @@ test('UserPromptSubmit hooks add context to the message or refuse it, as in Clau
   await runLoop({ ...base(c.url, 'prompt'), cwd: work, prompt: async () => (asked++, null) }, '/compact', 'loop-prompt');
   await c.close();
   assert.equal(asked, 0);
+});
+
+test('Stop hooks send the model back with their reason, as in Claude Code', async () => {
+  const home = fs.mkdtempSync(path.join(dir, 'home-'));
+  const work = fs.mkdtempSync(path.join(dir, 'work-'));
+  fs.mkdirSync(path.join(work, '.git'));
+  fs.mkdirSync(path.join(home, '.claude'));
+  const seenBy = path.join(dir, 'stop-seen.json');
+  // A gate that asks once (it reads stop_hook_active, as the kit's status-reminder does), and a JSON one.
+  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ hooks: { Stop: [
+    { hooks: [{ type: 'command', command: `tee '${seenBy}' | grep -q '"stop_hook_active":true' && exit 0; echo "run the tests first" >&2; exit 2` }] },
+    { hooks: [{ type: 'command', command: 'echo boom >&2; exit 1' }] },
+  ] } }));
+  const hooks = eventHooks('Stop', work, home);
+  assert.equal(hooks.length, 2);
+  const env = { PATH: process.env.PATH ?? '', HOME: home };
+  const stop = loopStop({ cwd: work, env, sessionId: 'loop-stop', hooks });
+  assert.equal(await stop(false), 'run the tests first');
+  assert.deepEqual(JSON.parse(fs.readFileSync(seenBy, 'utf8')), { session_id: 'loop-stop', cwd: work, hook_event_name: 'Stop', stop_hook_active: false });
+  assert.equal(await stop(true), null, 'the hook lets the turn end the second time');
+  // decision "block" gives its reason; continue: false ends the turn whatever the others say.
+  const one = (...commands: string[]) => loopStop({ cwd: work, env, sessionId: 's', hooks: commands.map((command) => ({ command, timeoutMs: 5000, source: 'test' })) });
+  assert.equal(await one('echo \'{"decision":"block","reason":"update the status page"}\'')(false), 'update the status page');
+  assert.equal(await one('echo go on >&2; exit 2', 'echo \'{"continue":false}\'')(false), null);
+  assert.equal(await one('echo plain output')(false), null, 'plain output lets the turn end');
+  // In a turn: the model gets the reason as a message and goes on; the turn ends when the hook lets it.
+  const s = await fakeServer([{ text: 'Done.' }, { text: 'Tests pass. Done.' }]);
+  const texts: string[] = [];
+  const r = await runLoop({ ...base(s.url, 'stop'), cwd: work, stop, onText: (t) => texts.push(t) }, 'fix it', 'loop-stop');
+  await s.close();
+  assert.deepEqual({ stopped: r.stopped, steps: r.steps, lastText: r.lastText }, { stopped: 'end', steps: 2, lastText: 'Tests pass. Done.' });
+  assert.deepEqual(texts, ['Done.', 'Tests pass. Done.']);
+  assert.deepEqual(s.seen[1].req.messages.at(-1), { role: 'user', content: '[Stop hook]\nrun the tests first' });
+  // A hook that never lets go sends the model back at most STOP_HOOK_MAX times.
+  const many = await fakeServer(Array.from({ length: STOP_HOOK_MAX + 3 }, () => ({ text: 'Done.' })));
+  let asked = 0;
+  const r2 = await runLoop({ ...base(many.url, 'stop-many'), cwd: work, stop: async () => (asked++, 'again') }, 'go', 'loop-stop-many');
+  await many.close();
+  assert.deepEqual({ stopped: r2.stopped, steps: r2.steps, asked }, { stopped: 'end', steps: STOP_HOOK_MAX + 1, asked: STOP_HOOK_MAX });
 });
 
 test('PostToolUse: Stop runs no hook after it', async () => {

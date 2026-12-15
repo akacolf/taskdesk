@@ -75,6 +75,9 @@ export type LoopOptions = LoopHooks & {
   /** Before the turn's message goes to the model: `block` refuses it (the model never sees it), `context` goes to the
    *  model with it (loophooks.ts `loopPrompt`: the person's UserPromptSubmit hooks). Not for `/compact`. */
   prompt?: (message: string) => Promise<{ block?: string; context?: string } | null>;
+  /** When the model answers without a tool call: a text keeps the turn going, with that text to the model (loophooks.ts
+   *  `loopStop`: the person's Stop hooks). `active`: a Stop hook already sent the model back in this turn. */
+  stop?: (active: boolean) => Promise<string | null>;
   fetch?: typeof fetch;
 };
 
@@ -559,6 +562,10 @@ function orAbort<T>(p: Promise<T>, signal: AbortSignal | undefined, stopped: T):
   });
 }
 
+/** How often Stop hooks may send the model back in one turn: each time is another paid model call, and a hook that
+ *  ignores `stop_hook_active` would else run the turn to `maxSteps`. */
+export const STOP_HOOK_MAX = 5;
+
 const CUT_NOTE = '\n\n[Taskdesk: this answer was cut: the model reached its output limit.]';
 
 /** One turn: `message` from the person (or Taskdesk), then model and tools until the model answers without tools. */
@@ -591,6 +598,7 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
   let lastText = '';
   const max = o.maxSteps ?? 150;
   const turn = Date.now().toString(36);
+  let stopHooks = 0;
   for (let step = 0; step < max; step++) {
     if (o.signal?.aborted) return { lastText, steps: step, stopped: 'aborted', sessionId: s.id };
     // Compact when the whole call nears the window and the messages are what fills it (a big system prompt or many
@@ -627,7 +635,16 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
       lastText = text;
       o.onText?.(text);
     }
-    if (!toolCalls.length) return { lastText, steps: step + 1, stopped: 'end', sessionId: s.id };
+    if (!toolCalls.length) {
+      // Stop, as in Claude Code: a hook may send the model back with a reason (a test gate, a status page to update).
+      const again = o.stop && stopHooks < STOP_HOOK_MAX && !o.signal?.aborted ? await o.stop(stopHooks > 0) : null;
+      if (o.signal?.aborted) return { lastText, steps: step + 1, stopped: 'aborted', sessionId: s.id };
+      if (!again) return { lastText, steps: step + 1, stopped: 'end', sessionId: s.id };
+      stopHooks++;
+      s.messages.push({ role: 'user', content: `[Stop hook]\n${again}` });
+      save();
+      continue;
+    }
     for (const c of toolCalls) {
       let args: Record<string, unknown> = {};
       let result: ToolResult;
