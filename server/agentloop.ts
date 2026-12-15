@@ -395,6 +395,18 @@ export function runCommand(cmd: string, args: string[], o: { cwd: string; env?: 
   });
 }
 
+/** What a binary file is, from its first bytes, for Read's answer: `, a PNG image` or nothing. */
+function binaryKind(b: Buffer): string {
+  const starts = (sig: number[], at = 0) => sig.every((x, i) => b[at + i] === x);
+  if (starts([0x89, 0x50, 0x4e, 0x47])) return ', a PNG image';
+  if (starts([0xff, 0xd8, 0xff])) return ', a JPEG image';
+  if (starts([0x47, 0x49, 0x46, 0x38])) return ', a GIF image';
+  if (starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8)) return ', a WebP image';
+  if (starts([0x25, 0x50, 0x44, 0x46])) return ', a PDF';
+  if (starts([0x50, 0x4b, 0x03, 0x04])) return ', a zip archive (also docx, xlsx, jar)';
+  return '';
+}
+
 let hasRg: boolean | null = null;
 
 export async function runBuiltin(name: string, a: Record<string, unknown>, o: { cwd: string; env?: Record<string, string>; signal?: AbortSignal }): Promise<ToolResult> {
@@ -418,7 +430,11 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
     }
     case 'Read': {
       const file = abs(a.file_path);
-      const text = fs.readFileSync(file, 'utf8');
+      const bytes = fs.readFileSync(file);
+      // A binary file (a NUL byte near the start, git's test) would reach the model as thousands of characters of
+      // mojibake: say what it is instead, as Claude Code's Read does for files it cannot show.
+      if (bytes.subarray(0, 8000).includes(0)) return { text: `${file} is a binary file (${bytes.length} bytes${binaryKind(bytes)}): Read shows only text. Look at it with Bash (file, xxd, a converter) if you need to.`, isError: true };
+      const text = bytes.toString('utf8');
       if (!text) return { text: '(empty file)' };
       // The newline that ends the last line starts no line of its own (cat -n, Claude Code's Read). A CRLF line end
       // shows as a plain one: the model writes \n, and Edit matches that in a CRLF file.

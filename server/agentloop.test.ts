@@ -606,6 +606,24 @@ test('Read: an empty file says so, and an offset past the end is an error with t
   assert.equal((await runBuiltin('Read', { file_path: f, offset: 3 }, { cwd: dir })).text, '     3\tc');
 });
 
+test('Read: a binary file is an error that says what it is, not thousands of characters of mojibake', async () => {
+  // The first bytes of a real PNG (signature, IHDR with NUL bytes), padded with binary data.
+  const png = path.join(dir, 'shot.png');
+  fs.writeFileSync(png, Buffer.concat([Buffer.from('89504e470d0a1a0a0000000d49484452000002000000020008060000', 'hex'), Buffer.alloc(20000, 0xa7)]));
+  const r = await runBuiltin('Read', { file_path: png }, { cwd: dir });
+  assert.equal(r.isError, true);
+  assert.equal(r.text, `${png} is a binary file (20028 bytes, a PNG image): Read shows only text. Look at it with Bash (file, xxd, a converter) if you need to.`);
+  const blob = path.join(dir, 'data.bin');
+  fs.writeFileSync(blob, Buffer.from([1, 2, 0, 3]));
+  assert.match((await runBuiltin('Read', { file_path: blob }, { cwd: dir })).text, /data\.bin is a binary file \(4 bytes\): Read shows only text/);
+  // Text that is not UTF-8 (Latin-1) has no NUL byte and still reads, as before.
+  const latin = path.join(dir, 'latin1.txt');
+  fs.writeFileSync(latin, Buffer.from('caf\xe9\n', 'latin1'));
+  const t = await runBuiltin('Read', { file_path: latin }, { cwd: dir });
+  assert.equal(t.isError, undefined);
+  assert.match(t.text, /^ {5}1\tcaf/);
+});
+
 test('a CRLF file: Read shows plain line ends, a multi-line Edit written with \\n applies and the file keeps CRLF', async () => {
   const f = path.join(dir, 'crlf.ini');
   fs.writeFileSync(f, '[server]\r\nport=80\r\nhost=a\r\n');
