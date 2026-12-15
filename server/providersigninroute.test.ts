@@ -30,3 +30,18 @@ test('a sign-in this route did not start is not found, and a code for it starts 
   assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/providers/codex/login/abc/code', { code: 'x' })).status, 404);
   assert.equal(runningTerminals().length, before);
 });
+
+test('adding a subscription stores its email separately and ignores custom display names', async () => {
+  const post = (email: string) => callApi(LOCAL_CTX, 'POST', '/api/providers', { kind: 'antigravity', name: 'Nickname', email });
+  assert.equal((await post('bad')).status, 400);
+  const added = await post('one@example.org');
+  assert.equal(added.status, 200);
+  const account = added.body as { id: string; email: string; name: string };
+  assert.equal(account.email, 'one@example.org');
+  assert.notEqual(account.name, 'Nickname');
+  const second = await post('two@example.org');
+  assert.equal(second.status, 200);
+  assert.notEqual((second.body as typeof account).id, account.id);
+  const first = await callApi(LOCAL_CTX, 'GET', '/api/providers/' + account.id + '/status');
+  assert.equal((first.body as typeof account).email, account.email);
+});

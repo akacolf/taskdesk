@@ -1,0 +1,57 @@
+{
+  "about": "The keyboard shortcuts of the phone apps (iPhone, iPad and Android) with a hardware keyboard: the main actions of the web's keymap (web/keymap.data.ts) with the web's keys and labels. ⌘ is Command on the iPhone and iPad and Ctrl on Android. A key without ⌘ never works while a text field has the focus (that is typing); a key with ⌘ works there too. `why` says where a phone key differs from the web's. `press`: which action a key press is (null: none); `step`: J/K in the open list (null: nothing moves); `hints`: the shortcut hints after a tap on a main action (web/keyhints.ts; times in ms). web/phonekeys.test.ts checks this file against the web's keymap and hints; ios/TaskdeskTests/PhoneKeysTests.swift and android/.../PhoneKeysTest.kt check their apps against it.",
+  "keys": [
+    { "id": "tasks.new", "label": "New task", "keys": ["⌘N", "C"] },
+    { "id": "tasks.next", "label": "Next task", "keys": ["J"] },
+    { "id": "tasks.previous", "label": "Previous task", "keys": ["K"] },
+    { "id": "reply.open", "label": "Write a reply", "keys": ["↵", "R"] },
+    { "id": "reply.send", "label": "Send", "keys": ["⌘↵"], "why": "↵ adds a line in the phones' reply box, so ⌘↵ sends (Ctrl+Enter on Android)" },
+    { "id": "cards.pick", "label": "Pick an option, next step or command", "keys": ["1", "2", "3", "4", "5", "6", "7", "8", "9"] },
+    { "id": "task.archive", "label": "Archive / unarchive", "keys": ["E"] },
+    { "id": "task.remind", "label": "Remind: hide until a time", "keys": ["H"] },
+    { "id": "task.undo", "label": "Undo archive or reminder", "keys": ["Z"] },
+    { "id": "taskdesk.settings", "label": "Settings", "keys": ["⌘,"] }
+  ],
+  "press": [
+    { "press": "J", "typing": false, "expect": "tasks.next" },
+    { "press": "J", "typing": true, "expect": null },
+    { "press": "K", "typing": false, "expect": "tasks.previous" },
+    { "press": "C", "typing": false, "expect": "tasks.new" },
+    { "press": "C", "typing": true, "expect": null },
+    { "press": "⌘N", "typing": true, "expect": "tasks.new" },
+    { "press": "⌘N", "typing": false, "expect": "tasks.new" },
+    { "press": "↵", "typing": false, "expect": "reply.open" },
+    { "press": "↵", "typing": true, "expect": null },
+    { "press": "R", "typing": false, "expect": "reply.open" },
+    { "press": "⌘↵", "typing": true, "expect": "reply.send" },
+    { "press": "1", "typing": false, "expect": "cards.pick" },
+    { "press": "9", "typing": false, "expect": "cards.pick" },
+    { "press": "0", "typing": false, "expect": null },
+    { "press": "4", "typing": true, "expect": null },
+    { "press": "E", "typing": false, "expect": "task.archive" },
+    { "press": "E", "typing": true, "expect": null },
+    { "press": "⌘E", "typing": false, "expect": null },
+    { "press": "H", "typing": false, "expect": "task.remind" },
+    { "press": "Z", "typing": false, "expect": "task.undo" },
+    { "press": "⌘,", "typing": true, "expect": "taskdesk.settings" },
+    { "press": "Q", "typing": false, "expect": null }
+  ],
+  "step": [
+    { "list": ["a", "b", "c"], "open": null, "by": 1, "expect": "a" },
+    { "list": ["a", "b", "c"], "open": null, "by": -1, "expect": "a" },
+    { "list": ["a", "b", "c"], "open": "a", "by": 1, "expect": "b" },
+    { "list": ["a", "b", "c"], "open": "b", "by": -1, "expect": "a" },
+    { "list": ["a", "b", "c"], "open": "c", "by": 1, "expect": null },
+    { "list": ["a", "b", "c"], "open": "a", "by": -1, "expect": null },
+    { "list": ["a", "b", "c"], "open": "x", "by": 1, "expect": "a" },
+    { "list": [], "open": null, "by": 1, "expect": null }
+  ],
+  "hints": [
+    { "name": "a tap shows its key", "steps": [{ "tap": "archive", "at": 0, "shows": true }] },
+    { "name": "one hint at most every 5 minutes", "steps": [{ "tap": "archive", "at": 0, "shows": true }, { "tap": "later", "at": 60000, "shows": false }, { "tap": "later", "at": 300000, "shows": true }] },
+    { "name": "the same one at most once a day", "steps": [{ "tap": "undo", "at": 0, "shows": true }, { "tap": "undo", "at": 3600000, "shows": false }, { "tap": "undo", "at": 86400000, "shows": true }] },
+    { "name": "five times in all", "steps": [{ "tap": "new", "at": 0, "shows": true }, { "tap": "new", "at": 86400000, "shows": true }, { "tap": "new", "at": 172800000, "shows": true }, { "tap": "new", "at": 259200000, "shows": true }, { "tap": "new", "at": 345600000, "shows": true }, { "tap": "new", "at": 432000000, "shows": false }] },
+    { "name": "learned after the key was used 3 times", "steps": [{ "key": "later" }, { "key": "later" }, { "tap": "later", "at": 0, "shows": true }, { "key": "later" }, { "tap": "later", "at": 86400000, "shows": false }, { "tap": "option", "at": 86400000, "shows": true }] },
+    { "name": "off: never", "off": true, "steps": [{ "tap": "archive", "at": 0, "shows": false }] }
+  ]
+}

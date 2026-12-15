@@ -74,9 +74,9 @@ struct ComputerLoginsRows: View {
             Button {
                 Task { await add(k) }
             } label: {
-                if busy { ProgressView() } else { Label(tr("Approve website logins on the computer too"), systemImage: "faceid") }
+                Label(tr("Approve website logins on the computer too"), systemImage: "faceid")
             }
-            .disabled(busy)
+            .busy(busy)
         } else if mac.loginsMac == nil, mac.pair2 == true, logins != nil {
             // Paired before 28.11.2026 (that code did not cover the computer's logins key), or the computer was removed:
             // pairing once more covers it.

@@ -46,7 +46,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -176,6 +175,7 @@ internal fun NotificationsPage(demo: Boolean, onBack: () -> Unit) {
 internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions: SettingsActions, onBack: () -> Unit) {
     val b = SettingsTree.Behavior
     val personal = rememberPersonalSettings(actions)
+    val scope = rememberCoroutineScope()
     SettingsPage(tr(SettingsTree.section("behavior").key), onBack) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
             item { NoteRow(personal.note) }
@@ -184,6 +184,15 @@ internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions:
             item { PersonalSwitch(personal, "bots", true, tr(b.SHOW_BOTS), tr("Bots: sessions with a scheduled job that wake up on their own; off hides them for you, your Bots keep waking up"), offline) }
             // A shared server only (the web's): hides the Mine / Everyone switch.
             if (me?.multiplayer == true) item { PersonalSwitch(personal, "onlyMine", false, tr(b.ONLY_MINE), tr("Hides the Mine / Everyone switch; your own setting"), offline) }
+
+            // To-dos › To-do style (the web's Settings › Chats); an older server does not send it.
+            personal.text("todoStyle")?.let { style ->
+                item { Head(tr(b.TODOS)) }
+                item { Text(tr(b.TODO_STYLE), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
+                item { RadioRow(tr("Simple"), style != "advanced") { if (!offline && personal.ready) scope.launch { personal.put("todoStyle", "simple") } } }
+                item { RadioRow(tr("Advanced"), style == "advanced") { if (!offline && personal.ready) scope.launch { personal.put("todoStyle", "advanced") } } }
+                item { SetFoot(tr("Simple: a plain checklist by due date. Advanced: like Linear, with a board, status, priority and tags. Your own setting, on all your devices")) }
+            }
 
             item { Head(tr(b.NEEDS_YOU)) }
             item { PersonalSwitch(personal, "smartOrder", false, tr(b.SORT_URGENCY), tr("Quietly puts the most important sessions in Needs you at the top"), offline, undo = b.SORT_URGENCY) }
@@ -320,7 +329,7 @@ private fun RadioRow(title: String, selected: Boolean, onClick: () -> Unit) {
  *  `accountRow`, AccountMenu), and each vendor's title folds its section on this device. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List<ProviderUsage>, offline: Boolean, refreshing: Boolean, actions: SettingsActions, onBack: () -> Unit) {
+internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List<ProviderUsage>, offline: Boolean, refreshing: Boolean, actions: SettingsActions, onBack: () -> Unit, loaded: Boolean = true) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
     val clip = LocalClipboardManager.current
@@ -565,8 +574,8 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                 if (call != null) item(key = "top") { AiModelsTop(actions, accounts, providers, offline) }
                 note?.let { n -> item(key = "note") { Text(n, style = MaterialTheme.typography.bodySmall, color = p.inkMuted, modifier = Modifier.padding(horizontal = 4.dp)) } }
                 error?.let { e -> item(key = "error") { Text(e, style = MaterialTheme.typography.bodySmall, color = p.danger, modifier = Modifier.padding(horizontal = 4.dp)) } }
-                if (accounts.isEmpty() && providers.isEmpty()) {
-                    item { Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = p.inkFaint) } }
+                if (accounts.isEmpty() && providers.isEmpty() && !loaded) {
+                    item { SkeletonRows(4) }
                 } else {
                     if (sections.isEmpty()) item {
                         Text(tr(SettingsRules.NO_PROVIDER), color = p.inkFaint, modifier = Modifier.padding(top = 24.dp))
@@ -681,13 +690,11 @@ private fun ProviderKeyForm(name: String, onCancel: () -> Unit, onSave: (String)
 @Composable
 private fun ProviderEditForm(pr: ProviderUsage, onCancel: () -> Unit, onSave: (Map<String, Any?>) -> Unit) {
     val p = LocalPalette.current
-    var name by remember(pr.id) { mutableStateOf(pr.name) }
     var baseUrl by remember(pr.id) { mutableStateOf(pr.baseUrl.orEmpty()) }
     var key by remember(pr.id) { mutableStateOf(pr.key.orEmpty()) }
     var keyless by remember(pr.id) { mutableStateOf(pr.keyless == true) }
     var models by remember(pr.id) { mutableStateOf(pr.models.joinToString(" ")) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(tr("Name")) })
         if (pr.editableUrl == true) {
             OutlinedTextField(
                 baseUrl, { baseUrl = it }, Modifier.fillMaxWidth(), singleLine = true,
@@ -714,7 +721,7 @@ private fun ProviderEditForm(pr: ProviderUsage, onCancel: () -> Unit, onSave: (M
             label = { Text(tr("Models shown first in the model picker (space-separated)")) },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onSave(ProviderMenu.editBody(name, baseUrl, key, keyless, models, pr)) }) { Text(tr("Save")) }
+            Button(onClick = { onSave(ProviderMenu.editBody(baseUrl, key, keyless, models, pr)) }) { Text(tr("Save")) }
             OutlinedButton(onClick = onCancel) { Text(tr("Cancel")) }
         }
     }

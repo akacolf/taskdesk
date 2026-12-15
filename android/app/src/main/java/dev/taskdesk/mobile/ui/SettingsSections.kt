@@ -1,10 +1,5 @@
 package dev.taskdesk.mobile.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +32,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -80,6 +74,9 @@ import dev.taskdesk.mobile.api.WhatsAppInvite
 import dev.taskdesk.mobile.api.WhatsAppStatus
 import dev.taskdesk.mobile.api.WhatsAppSummary
 import dev.taskdesk.mobile.api.json
+import dev.taskdesk.mobile.api.GithubAppRule
+import dev.taskdesk.mobile.api.GithubAppState
+import dev.taskdesk.mobile.api.GithubDevice
 import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.vault.Note
 import kotlinx.coroutines.delay
@@ -92,8 +89,10 @@ import dev.taskdesk.mobile.secure.Cancelled
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
-// Settings › Memory, Chat apps (with WhatsApp, Telegram, Slack, Discord and Email as its pages), Keys, Webhooks, Agent
+// Settings › Memory, GitHub, Chat apps (with WhatsApp, Telegram, Slack, Discord and Email as its pages), Keys, Webhooks, Agent
 // browser and Team, and the module switches on top of their pages: the web's pages (web/App.tsx featureSwitch, Memory.tsx, Messenger.tsx, WhatsApp.tsx,
 // Secrets.tsx, Webhooks.tsx, AgentBrowser.tsx, People.tsx) with their calls (web/api.ts) and blocks in the spec's order
 // (web/settings.cases.json, SettingsTree.kt). Keys shows whether a key is set, its level and check; its value only on
@@ -315,7 +314,7 @@ internal fun MemoryPage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
         if (state != null) TextButton(onClick = { adding = true }, enabled = !offline) { Text(tr("Add note")) }
     }) {
         NoteRow(note)
-        val s = state ?: run { if (note == null) Plain(tr("Loading…")); return@ColumnPage }
+        val s = state ?: run { if (note == null) SkeletonRows(3); return@ColumnPage }
         Block("")
         PickRow(tr(M.HOW), s.setting, MEMORY_MODES.map { it.first to tr(it.second) }, enabled = !offline) { m ->
             act {
@@ -645,7 +644,7 @@ internal fun MessengerPage(call: SettingsCall, id: String, offline: Boolean, ope
     fun saveAllow(list: List<String>, after: () -> Unit = {}) = run("/api/channels/$id/allow", mapOf("ids" to list), tr("Saved who may write to the assistant."), after)
     val kind = if (spec.email) "mailbox" else if (id == "slack") "app" else "bot"
     ColumnPage(name, onBack) {
-        val s = st ?: run { NoteRow(note); if (note == null) Plain(tr("Loading…")); return@ColumnPage }
+        val s = st ?: run { NoteRow(note); if (note == null) SkeletonRows(3); return@ColumnPage }
         InfoRow(name, channelStateText(s))
         SetFoot(spec.intro)
         AssistantNote(spec.email)
@@ -783,7 +782,7 @@ internal fun WhatsAppPage(call: SettingsCall, me: dev.taskdesk.mobile.api.Me?, o
         run("/api/whatsapp/link", mapOf("phone" to if (byCode) phone else null))
     }
     ColumnPage(SettingsTree.Chats.WHATSAPP, onBack) {
-        val s = st ?: run { NoteRow(note); if (note == null) Plain(tr("Loading…")); return@ColumnPage }
+        val s = st ?: run { NoteRow(note); if (note == null) SkeletonRows(3); return@ColumnPage }
         val linked = s.state == "connected" || s.number != null
         val (stateText, _) = waStateText(s.state, linked, s.number)
         InfoRow(SettingsTree.Chats.WHATSAPP, stateText)
@@ -849,7 +848,7 @@ internal fun WhatsAppPage(call: SettingsCall, me: dev.taskdesk.mobile.api.Me?, o
                                 Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
                                     androidx.compose.foundation.Image(img, tr("WhatsApp link QR code"), modifier = Modifier.padding(8.dp).fillMaxWidth(0.7f).background(androidx.compose.ui.graphics.Color.White))
                                 }
-                            } ?: Plain(tr("Loading…"))
+                            } ?: SkeletonRows(3)
                             Steps(listOf(Step(tr("Open the second WhatsApp (WhatsApp Business), not your own.")), Step(tr("Settings › Linked devices › Link a device.")), Step(tr("Scan this code. This page turns to “Linked” by itself."))), {})
                         }
                         TextButton(onClick = { run("/api/whatsapp/unlink") }, enabled = !busy, modifier = Modifier.padding(horizontal = 8.dp)) { Text(tr("Cancel")) }
@@ -983,7 +982,7 @@ internal fun SecretsPage(call: SettingsCall, offline: Boolean, onBack: () -> Uni
         Block("")
         SettingsRow(tr(S.NEW_KEY), enabled = !offline) { creating = true; open = null }
         if (creating) NewSecret(call, page?.devices == true, offline, onNote = { note = it }) { id -> creating = false; reload(); if (id != null) open = id }
-        val p = page ?: run { if (note == null) Plain(tr("Loading…")); return@ColumnPage }
+        val p = page ?: run { if (note == null) SkeletonRows(3); return@ColumnPage }
         val failedMoves = p.move?.failed.orEmpty()
         val moveError = p.move?.error
         if (moveError != null) NoteRow(Note(false, tr("Moving your keys into the vaults did not run yet: {why}. Taskdesk tries again at its next start.", "why" to moveError)))
@@ -1206,7 +1205,7 @@ internal fun WebhooksPage(call: SettingsCall, offline: Boolean, onBack: () -> Un
         Head(tr(W.ACTIVE))
         val list = items
         when {
-            list == null && loadError == null -> Plain(tr("Loading…"))
+            list == null && loadError == null -> SkeletonRows(3)
             loadError != null -> LabeledRow(loadError!!) { OutlinedButton(onClick = { scope.launch { load() } }) { Text(tr("Try again")) } }
             list!!.isEmpty() -> InfoRow(tr("No incoming webhooks yet"), tr("Off"))
             else -> list.forEach { item ->
@@ -1248,6 +1247,158 @@ internal fun WebhooksPage(call: SettingsCall, offline: Boolean, onBack: () -> Un
                 TextButton(onClick = { adding = false }) { Text(tr("Cancel")) }
                 Button(onClick = { create() }, enabled = !busy && name.isNotBlank() && !offline) { Text(if (busy) tr("Creating…") else tr("Create webhook")) }
             }
+        }
+    }
+}
+
+// ---- GitHub ----
+
+/** Where self-hosters read how to register their own GitHub App (the web's GITHUB_APP_DOCS). */
+private const val GITHUB_APP_DOCS = "https://github.com/taskdeskdev/taskdesk/blob/master/docs/github-app.md"
+
+/**
+ * Settings › GitHub (the web's `connector-github`, web/GithubSettings.tsx): the one GitHub sign-in of the person's agents
+ * (git, gh and the github connector; GitHub's device code, the code here and GitHub's page in the browser), the GitHub
+ * App it goes through, Pick repositories (GitHub's install page through `openUrl`: Custom Tabs or the browser, as
+ * Settings › App › Open links in says), and under Use your own GitHub App a self-hoster's own app (slug + client ID,
+ * GithubAppRule first, the server checks again) or back to Taskdesk Agents. Sign out asks first.
+ */
+@Composable
+internal fun GithubPage(call: SettingsCall, offline: Boolean, openUrl: (String) -> Unit, onBack: () -> Unit) {
+    val G = SettingsTree.Github
+    val p = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    var app by remember { mutableStateOf<GithubAppState?>(null) }
+    // The login (`gh auth status` through the setup checklist): null while it loads, "" when not signed in.
+    var login by remember { mutableStateOf<String?>(null) }
+    var slug by remember { mutableStateOf("") }
+    var clientId by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var note by remember { mutableStateOf<Note?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    var signedOut by remember { mutableStateOf(false) }
+    var confirmSignOut by remember { mutableStateOf(false) }
+    var code by remember { mutableStateOf<Pair<String, GithubDevice?>?>(null) }
+
+    suspend fun load() {
+        runCatching { call.read<GithubAppState>("/api/github/app") }.onSuccess { a ->
+            if (a.own) {
+                if (slug.isEmpty()) slug = a.slug
+                if (clientId.isEmpty()) clientId = a.clientId
+            }
+            app = a
+        }
+        runCatching { call.read<JsonObject>("/api/setup-items") }.onSuccess { page ->
+            val gh = (page["items"] as? JsonArray)?.mapNotNull { it as? JsonObject }?.firstOrNull { (it["id"] as? JsonPrimitive)?.contentOrNull == "github" }
+            val done = (gh?.get("state") as? JsonPrimitive)?.contentOrNull == "done"
+            login = if (done) (gh?.get("detail") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: tr("Signed in") else ""
+        }
+    }
+    // Read again every 5 s while the page shows (the web's page does the same): a sign-in on another device shows.
+    LaunchedEffect(Unit) { while (true) { load(); delay(5_000) } }
+
+    val typedSlug = slug.trim()
+    val typedId = clientId.trim()
+    val unchanged = app?.let { it.own && typedSlug == it.slug && typedId == it.clientId } ?: false
+
+    fun save(own: Boolean) {
+        if (busy) return
+        if (own) GithubAppRule.problem(typedSlug, typedId)?.let { error = it; return }
+        error = null; busy = true
+        scope.launch {
+            runCatching { call.send<GithubAppState>("/api/github/app", if (own) mapOf("slug" to typedSlug, "clientId" to typedId) else mapOf("reset" to true)) }
+                .onSuccess { r ->
+                    app = r
+                    if (!own) { slug = ""; clientId = "" }
+                    signedOut = r.signedOut == true
+                    if (signedOut) login = ""
+                    note = Note(true, if (r.own) tr("Uses your GitHub App {slug} now", "slug" to r.slug) else tr("Uses Taskdesk Agents now"))
+                }
+                .onFailure { error = it.message ?: tr("Failed.") }
+            busy = false
+        }
+    }
+    fun signOut() {
+        leaving = true
+        scope.launch {
+            runCatching { call("/api/github/logout", "POST", emptyMap()) }
+                .onSuccess { login = ""; signedOut = false; note = Note(true, tr("Signed out of GitHub")); load() }
+                .onFailure { note = failed(it) }
+            leaving = false
+        }
+    }
+    // GitHub by device code (the same calls as Connectors and the first start); the code shows until it ends.
+    fun signIn() {
+        if (code != null) return
+        scope.launch {
+            runCatching { (json.parseToJsonElement(call("/api/github/login", "POST", mapOf("star" to false))) as? JsonObject)?.get("terminalId")?.let { (it as? JsonPrimitive)?.contentOrNull }?.takeIf { it.isNotBlank() } ?: error(tr("The sign-in did not finish. Try again.")) }
+                .onSuccess { code = it to null }
+                .onFailure { note = Note(false, "GitHub: ${it.message}") } // i18n-ignore: a name
+        }
+    }
+    LaunchedEffect(code?.first) {
+        val id = code?.first ?: return@LaunchedEffect
+        var misses = 0
+        while (true) {
+            val s = runCatching { call.read<GithubDevice>("/api/github/login/" + enc(id)) }.getOrNull()
+            misses = if (s == null) misses + 1 else 0
+            if (s != null && !s.done) code = id to s
+            else if (s != null || misses >= 5) {
+                note = if (s?.ok == true) Note(true, tr("GitHub is connected")) else Note(false, tr("The sign-in did not finish. Try again."))
+                if (s?.ok == true) signedOut = false
+                code = null
+                load()
+                return@LaunchedEffect
+            }
+            delay(2_000)
+        }
+    }
+
+    if (confirmSignOut) AlertDialog(
+        onDismissRequest = { confirmSignOut = false },
+        title = { Text(tr("Sign out of GitHub?")) },
+        text = { Text(tr("Your agents lose GitHub until you sign in again.")) },
+        confirmButton = { TextButton(onClick = { confirmSignOut = false; signOut() }) { Text(tr("Sign out"), color = p.danger) } },
+        dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text(tr("Cancel")) } },
+    )
+
+    ColumnPage(tr(SettingsTree.section("connector-github").key), onBack) {
+        SetFoot(tr("One sign-in for your agents: git, gh and the github connector reach only the repositories you pick."))
+        if (signedOut) {
+            NoteRow(Note(false, tr("The old GitHub sign-in belonged to the other app and is gone. Sign in again.")))
+            Row(Modifier.padding(horizontal = 16.dp)) { Button(onClick = { signIn() }, enabled = !offline && code == null) { Text(tr("Sign in to GitHub")) } }
+        }
+        code?.let { (_, s) -> GithubCodePanel(s) }
+        NoteRow(note)
+        Spacer8()
+        val l = login
+        LabeledRow(tr(G.SIGNED_IN), when { l == null -> tr("Loading…"); l.isNotEmpty() -> tr("Signed in as {login}", "login" to l); else -> null }) {
+            when {
+                l == null -> {}
+                l.isNotEmpty() -> TextButton(onClick = { confirmSignOut = true }, enabled = !leaving && !offline) { Text(tr("Sign out")) }
+                else -> Button(onClick = { signIn() }, enabled = !offline && code == null) { Text(tr("Sign in to GitHub")) }
+            }
+        }
+        LabeledRow(tr(G.APP), app?.let { if (it.own) tr("{slug} (your own)", "slug" to it.slug) else "Taskdesk Agents" } ?: tr("Loading…")) // i18n-ignore: the app's name
+        LabeledRow(tr(G.REPOSITORIES), tr("Pick the repositories agents may code in, on GitHub")) {
+            OutlinedButton(onClick = { app?.installUrl?.takeIf { it.startsWith("https://") }?.let(openUrl) }, enabled = app != null) { Text(tr("Pick repositories")) }
+        }
+        SetFoot(tr("The app your GitHub sign-in goes through. Its token reaches only the repositories you install it on."))
+
+        Head(tr(G.USE_OWN))
+        LabeledRow(tr(G.OWN_APP)) { TextButton(onClick = { openUrl(GITHUB_APP_DOCS) }) { Text(tr("How to set one up")) } }
+        SetFoot(tr("For a server you run yourself: register a GitHub App of your own with device flow on (no secret needed) and the same permissions as Taskdesk Agents. Whoever owns an app can see where it is installed, so with Taskdesk Agents the Taskdesk team can; with your own app nobody else can. Changing the app signs you out of GitHub. Bug reports as GitHub issues need Taskdesk Agents; with your own app, send them privately."))
+        Field(slug, { slug = it }, tr(G.SLUG), "my-taskdesk-agents", mono = true, enabled = !busy) // i18n-ignore: an example slug
+        SetFoot(tr("The last part of github.com/apps/<slug>"))
+        Field(clientId, { clientId = it }, tr(G.CLIENT_ID), "Iv23li…", mono = true, enabled = !busy, onDone = { if (!unchanged) save(true) }) // i18n-ignore: an example client ID
+        SetFoot(tr("On the app's settings page on GitHub: starts with Iv1. or Iv23 (not the app ID number)"))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { save(true) }, enabled = !busy && !unchanged && typedSlug.isNotEmpty() && typedId.isNotEmpty() && !offline) { Text(if (busy) tr("Saving…") else tr("Use this app")) }
+        }
+        error?.let { NoteRow(Note(false, it)) }
+        if (app?.own == true) LabeledRow(tr(G.BACK_TO_DEFAULT)) {
+            OutlinedButton(onClick = { save(false) }, enabled = !busy && !offline) { Text(tr("Use Taskdesk Agents")) }
         }
     }
 }
@@ -1322,7 +1473,7 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
             NoteRow(note)
             error?.let { e -> LabeledRow(e) { OutlinedButton(onClick = { scope.launch { load() } }) { Text(tr("Try again")) } } }
             Block("")
-            InfoRow(tr(B.ALL_OTHER), if (r == null) tr("Loading…") else if (r.defaultExit.startsWith("direct")) tr("The server's own internet address") else tr("The server's default proxy"))
+            InfoRow(tr(B.ALL_OTHER), if (r == null) tr("Loading…") else if (r.defaultExit.startsWith("direct")) tr("The server's own internet address") else tr("The server's default proxy"), loading = r == null && error == null)
             val own = r?.exits.orEmpty().filter { it != "default" }.map { it to exitName(it) }
             if (admin && r != null && own.isNotEmpty() && newExit.isNotEmpty()) {
                 Text(tr(B.ADD_SITE), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
@@ -1365,7 +1516,7 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
             NoteRow(note)
             val sen = sensitive
             when {
-                sen == null -> Plain(tr("Loading…"))
+                sen == null -> SkeletonRows(3)
                 sen.sites.isEmpty() -> Plain(tr("No sites yet"))
                 else -> sen.sites.forEach { site ->
                     LabeledRow(site) { if (sen.canEditSites) TextButton(onClick = { saveSensitive(sen.sites - site) }, enabled = busy != "sensitive" && !offline) { Text(tr("Remove")) } }
@@ -1403,12 +1554,12 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
                 counts.isEmpty() -> tr("Every site uses the default exit")
                 else -> counts.entries.sortedBy { it.key }.joinToString(" · ") { tr("{n} sites through {exit}", "n" to it.value, "exit" to exitName(it.key, true)) }
             }
-            SettingsRow(tr(B.EXITS), value = summary) { sitesOpen = true }
+            SettingsRow(tr(B.EXITS), value = summary, loading = r == null && error == null) { sitesOpen = true }
             NoteRow(note)
             error?.let { e -> LabeledRow(e) { OutlinedButton(onClick = { scope.launch { load() } }) { Text(tr("Try again")) } } }
 
             val senCount = sensitive?.sites?.size
-            SettingsRow(tr(B.SIGN_OUT), value = when (senCount) { null -> tr("Loading…"); 0 -> tr("No sites yet"); 1 -> tr("{n} site", "n" to 1); else -> tr("{n} sites", "n" to senCount) }) { signOutOpen = true }
+            SettingsRow(tr(B.SIGN_OUT), loading = senCount == null && error == null, value = when (senCount) { null -> tr("Loading…"); 0 -> tr("No sites yet"); 1 -> tr("{n} site", "n" to 1); else -> tr("{n} sites", "n" to senCount) }) { signOutOpen = true }
             SetFoot(tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a task's turn ends, so no agent stays signed in."))
         }
         // Taskdesk Chrome: a Chrome profile of its own on the person's computer (a single computer: the only part here).
@@ -1428,14 +1579,6 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
 /** What root is at while it sets a person up (the web's STEP_LABEL). */
 private val SETUP_STEPS = mapOf("account" to "Creating account…", "gateway" to "Setting up connectors…", "invite" to "Making invite link…") // i18n-ignore (English keys; tr translates)
 
-/** A text that softly pulses while Taskdesk waits (the web's Shimmer). */
-@Composable
-private fun Pulsing(text: String) {
-    val pal = LocalPalette.current
-    val a by rememberInfiniteTransition(label = "pulse").animateFloat(0.45f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha")
-    Text(text, color = pal.inkMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.alpha(a))
-}
-
 /** One person on Settings › Team: the step root is at, the invite (Invited, time left, Copy invite link or New link) or
  *  the role on the right; a tap on another person's row opens New invite link (while invited), Make admin / Make member
  *  and Remove from server…, which asks once more inside the list (no dialog). Never your own row, never the last admin
@@ -1452,7 +1595,7 @@ private fun PersonRow(
     if (step != null) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, color = pal.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Pulsing(tr(SETUP_STEPS[step] ?: "Creating account…")) // i18n-ignore
+            ShimmerText(tr(SETUP_STEPS[step] ?: "Creating account…")) // i18n-ignore
         }
         return
     }
@@ -1591,7 +1734,7 @@ internal fun PeoplePage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
                 Button(onClick = { add() }, enabled = canAdd) { Text(tr("Add")) }
             }
         }
-        if (d == null) Plain(tr("Loading…"))
+        if (d == null) SkeletonRows(3)
         d?.let { dd ->
             val admins = dd.people.count { it.admin && it.setup == null }
             dd.people.forEach { p: AdminPerson ->

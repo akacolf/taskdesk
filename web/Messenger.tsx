@@ -337,7 +337,7 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
         }
       >
         <span data-testid="ch-state">
-          <Badge tone={state.tone || "neutral"}>{state.text}</Badge>
+          <Badge tone={state.tone || "neutral"}>{state.text.endsWith("…") ? <Shimmer>{state.text}</Shimmer> : state.text}</Badge>
         </span>
       </SetTitle>
       <AssistantNote mail={spec.email} />

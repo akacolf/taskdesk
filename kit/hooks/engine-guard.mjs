@@ -11,9 +11,38 @@
 // rewrites its call (updatedInput) cannot do that here: the call runs as the agent wrote it. It runs as whoever runs
 // the engine (on a shared server the task's owner), so the hooks are the person's own.
 import fs from 'node:fs'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { levelBlock } from './merge-needs-green.mjs'
 import { matches, preToolHooks, runHook } from '../lib/pretool.mjs'
+
+/** The files of a Codex apply_patch call and the tool each stands for, with the text a hook may read: a file the patch
+ *  adds is a Write (`content`); one it updates or deletes is an Edit (`old_string` is the lines it had, `new_string` the
+ *  lines it has after the patch); a move also writes the new place. Paths are absolute, from the call's cwd. The patch
+ *  is the call's text: "*** Add File: x", "*** Update File: x", "*** Move to: y", "*** Delete File: x", then its lines
+ *  ("+" added, "-" removed, " " kept, "@@" starts a hunk). */
+export function patchFiles(input, cwd) {
+  const text = [input?.command, input?.input, input?.patch].find((x) => typeof x === 'string') ?? ''
+  const out = []
+  let cur = null
+  let inUpdate = false
+  const open = (tool, file) => (cur = { tool, file: path.resolve(cwd, file), before: [], after: [] }) && out.push(cur)
+  for (const line of text.split(/\r?\n/)) {
+    // Codex trims spaces before a header, except inside an update, where a line that starts with a space is kept text.
+    const head = (inUpdate ? /^\*\*\* (Add File|Update File|Delete File|Move to): (.+?)\s*$/ : /^\s*\*\*\* (Add File|Update File|Delete File|Move to): (.+?)\s*$/).exec(line)
+    if (head) {
+      const [, kind, file] = head
+      if (kind === 'Move to' && cur) out.push({ tool: 'Write', file: path.resolve(cwd, file), before: [], after: cur.after })
+      else open(kind === 'Add File' ? 'Write' : 'Edit', file)
+      inUpdate = kind === 'Update File' || (kind === 'Move to' && inUpdate)
+    } else if (cur && !line.startsWith('*** ') && !line.startsWith('@@')) {
+      if (line.startsWith('+')) cur.after.push(line.slice(1))
+      else if (line.startsWith('-')) cur.before.push(line.slice(1))
+      else if (line.startsWith(' ')) (cur.before.push(line.slice(1)), cur.after.push(line.slice(1)))
+    }
+  }
+  return out.map((f) => ({ tool: f.tool, file: f.file, input: f.tool === 'Write' ? { file_path: f.file, content: f.after.join('\n') } : { file_path: f.file, old_string: f.before.join('\n'), new_string: f.after.join('\n') } }))
+}
 
 /** The check itself (tested): why the call is refused, or null. */
 export async function guard(call, { level = '', hooks, env = process.env } = {}) {
@@ -22,12 +51,18 @@ export async function guard(call, { level = '', hooks, env = process.env } = {})
   const cwd = typeof call?.cwd === 'string' && call.cwd ? call.cwd : process.cwd()
   const lvl = levelBlock({ tool_name: tool, tool_input: input, cwd }, level)
   if (lvl) return `Blocked by taskdesk (merge-needs-green): ${lvl}`
+  // Codex sends every file edit as apply_patch, with the patch as text. A hook written for Edit|Write
+  // never sees that name, so each file of the patch is also checked as the Edit or Write call it stands for.
+  const files = tool === 'apply_patch' ? patchFiles(input, cwd) : []
   for (const h of hooks ?? preToolHooks(cwd)) {
-    if (!matches(h.matcher, tool)) continue
     // Never this hook again (a settings file that lists it would run it in a loop).
     if (/engine-guard\.mjs/.test(h.command)) continue
-    const answer = await runHook(h, { session_id: call?.session_id ?? '', cwd, hook_event_name: 'PreToolUse', tool_name: tool, tool_input: input }, { cwd, env })
-    if (answer?.block) return answer.block
+    // One run per call a hook matches: a hook that matches apply_patch itself (or *) runs once for the whole patch.
+    const calls = matches(h.matcher, tool) ? [{ tool, input }] : files.filter((f) => matches(h.matcher, f.tool)).map((f) => ({ tool: f.tool, input: f.input }))
+    for (const c of calls) {
+      const answer = await runHook(h, { session_id: call?.session_id ?? '', cwd, hook_event_name: 'PreToolUse', tool_name: c.tool, tool_input: c.input }, { cwd, env })
+      if (answer?.block) return answer.block
+    }
   }
   return null
 }

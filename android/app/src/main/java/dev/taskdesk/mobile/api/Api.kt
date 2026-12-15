@@ -77,8 +77,8 @@ class Api(private val pairing: Pairing) {
      * Taskdesk network the node's secret. Redirects come back as they are (the preview turns them into a page).
      * Blocking: the WebView asks on a thread of its own. The caller closes the response.
      */
-    fun previewFile(path: String, headers: Map<String, String>): okhttp3.Response {
-        require(path.startsWith("/preview/"))
+    fun localBrowserFile(path: String, headers: Map<String, String>): okhttp3.Response {
+        require(path.startsWith("/local-browser/") || path.startsWith("/preview/"))
         val b = Request.Builder().url(kotlinx.coroutines.runBlocking { base() } + path).authorized()
         for ((k, v) in headers) b.header(k, v)
         return previewClient.newCall(b.build()).execute()
@@ -389,10 +389,6 @@ class Api(private val pairing: Pairing) {
     suspend fun addTodoGroup(name: String): TodoGroup = json.decodeFromString(TodoGroup.serializer(), send("/api/todos/groups", "POST", mapOf("name" to name)))
     /** Removes a group; its to-dos stay, without a group. */
     suspend fun deleteTodoGroup(id: String) { send("/api/todos/groups/$id", "DELETE") }
-    /** "Let an agent do it": a new task does the to-do and ticks it. `todo`: `id` for an own to-do, `task` + `index`
-     *  for one of a done card. `note`: the person's own text along with it. */
-    suspend fun todoTask(todo: Map<String, Any?>, note: String? = null): TaskItem =
-        json.decodeFromString(TaskItem.serializer(), send("/api/tasks", "POST", buildMap { put("todo", todo); if (!note.isNullOrBlank()) put("prompt", note.trim()) }))
 
     /** The issue tracker (server/routes/issues.ts). A server without it answers 404 (or the listener 403). */
     suspend fun issues(): IssueList = json.decodeFromString(IssueList.serializer(), send("/api/issues"))

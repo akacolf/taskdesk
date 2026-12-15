@@ -1,5 +1,5 @@
 // Stop during a crash-retry countdown cancels the pending retry and leaves Working (#1146).
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -75,8 +75,8 @@ test('stop during a crash-retry countdown cancels the retry and sets status to i
 });
 
 
-test('after a move off a failed turn the task goes back only when Taskdesk would retry the error (#2867)', async (t) => {
-  // Given: Sam's Codex subscription is ready (no key: billed to the ChatGPT plan).
+/** Sam's Codex subscription is ready (no key: billed to the ChatGPT plan). */
+function codexReady(t: TestContext) {
   const file = path.join(data, 'providers.json');
   fs.writeFileSync(file, JSON.stringify([{ id: 'codex-fb', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] }]));
   t.after(() => fs.rmSync(file, { force: true }));
@@ -92,6 +92,11 @@ test('after a move off a failed turn the task goes back only when Taskdesk would
     if (oldCheck === undefined) delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
     else process.env.TASKDESK_CODEX_SYSTEM_CHECK = oldCheck;
   });
+}
+
+test('after a move off a failed turn the task goes back only when Taskdesk would retry the error (#2867)', async (t) => {
+  // Given
+  codexReady(t);
   const rows = [
     { name: 'an error that cannot pass', failText: 'no claude here', back: 0, provider: 'codex-fb', limitFrom: null },
     { name: 'an error that can pass', failText: 'API Error: 529 Overloaded', back: 1, provider: undefined },
@@ -119,4 +124,17 @@ test('after a move off a failed turn the task goes back only when Taskdesk would
     assert.equal(cur.provider, row.provider, row.name);
     if ('limitFrom' in row) assert.equal(cur.limitFrom, row.limitFrom, row.name);
   }
+});
+
+test('a failed /compact shows its error: no move to another subscription, no retry (#3386)', async (t) => {
+  // Given
+  codexReady(t);
+  const task = store.createTask({ prompt: 'p', cwd: work, model: 'opus', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+  t.after(() => store.deleteTask(task.id));
+  fs.writeFileSync(path.join(log, `${unitForTask(task.id)}.fail-text`), 'API Error: 529 Overloaded\n');
+  // When
+  await send(task.id, '/compact', 'continue', 'person', undefined, { person: 'sam' });
+  // Then
+  const { provider, status, pending } = store.getTask(task.id)!;
+  assert.deepEqual({ provider, status, pending }, { provider: undefined, status: 'input', pending: 'error' });
 });

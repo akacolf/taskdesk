@@ -441,6 +441,14 @@ export function grantsOf(person: string): Grant[] {
     .reverse();
 }
 
+/** Snapshot after the synchronous key handoff. A consumed key alone says nothing about connector access. */
+export function connectorResults(person: string, loginId: string) {
+  sweep();
+  return load().grants
+    .filter((g) => g.person === person && g.linked === loginId)
+    .map((g) => ({ name: g.account.replace(/^kit_/, ''), mode: g.mode, state: g.state }));
+}
+
 export function getGrant(grantId: string): Grant | undefined {
   return load().grants.find((g) => g.id === grantId);
 }

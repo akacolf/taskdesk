@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -93,7 +92,7 @@ fun AccountSwitchScreen(api: Api, login: Boolean?, offline: Boolean, onSwitched:
         note?.let { n -> item { NoteRow(n) } }
         error?.let { e -> item { Text(e, color = p.danger, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) } }
         when {
-            accounts == null && error == null -> item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            accounts == null && error == null -> item { SkeletonRows(3) }
             accounts != null && shown.isEmpty() -> item { Foot(tr("No Claude account yet.")) }
         }
         shown.forEach { a ->

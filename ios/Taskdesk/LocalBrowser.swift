@@ -94,12 +94,12 @@ enum PreviewTap: Equatable {
     case serverFile
     case other
 
-    static let note = "This file is on the server; ask the agent to open it in the preview."
+    static let note = "This file is on the server; ask the agent to open it in the local browser."
 
     static func of(_ raw: String, previews: [TaskPreview]) -> PreviewTap {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        // A link to one of the task's own pages (`/preview/<token>/…`).
-        if s.hasPrefix("/preview/") { return previews.first { $0.url == s }.map { .open($0) } ?? .other }
+        // A link to one of the task's own pages (`/local-browser/<token>/…` or legacy `/preview/<token>/…`).
+        if s.hasPrefix("/local-browser/") || s.hasPrefix("/preview/") { return previews.first { $0.url == s }.map { .open($0) } ?? .other }
         guard let path = serverPath(s) else { return .other }
         return match(path, previews).map { .open($0) } ?? .serverFile
     }
@@ -129,7 +129,7 @@ enum PreviewTap: Equatable {
         guard !name.isEmpty else { return nil }
         return previews.first { p in
             if let f = p.path, base(trim(f)) == name { return true }
-            if p.url.hasPrefix("/preview/"), base(trim(p.url)).removingPercentEncoding == name { return true }
+            if (p.url.hasPrefix("/local-browser/") || p.url.hasPrefix("/preview/")), base(trim(p.url)).removingPercentEncoding == name { return true }
             return p.label.trimmingCharacters(in: .whitespaces) == name
         }
     }
@@ -158,7 +158,7 @@ enum PreviewLink: Equatable {
         case let .share(id, path):
             guard paired, let u = ShareScheme.url(id: id, path: path) else { return .note(unknown) }
             return .web(u)
-        case let .preview(path):
+        case let .localBrowser(path):
             guard paired, let u = PreviewScheme.url(path) else { return .note(unknown) }
             return .web(u)
         case let .port(port, path):
@@ -190,7 +190,7 @@ enum PreviewLink: Equatable {
     /// The second line of a row: the host (first part) and path, or the file's name for a Taskdesk file preview.
     static func detail(_ url: String) -> String {
         if case .share = NetLinks.route(url, .none) { return "Shared page" }
-        if url.hasPrefix("/preview/") {
+        if url.hasPrefix("/local-browser/") || url.hasPrefix("/preview/") {
             let parts = url.split(separator: "/", omittingEmptySubsequences: true)
             let file = parts.count > 2 ? parts[2...].joined(separator: "/") : ""
             return file.isEmpty ? "Files of this task" : (file.removingPercentEncoding ?? file)
@@ -222,7 +222,7 @@ enum PreviewLink: Equatable {
     static func detailShown(_ url: String) -> String {
         let d = detail(url)
         if d == "Shared page", case .share = NetLinks.route(url, .none) { return tr("Shared page") }
-        return url.hasPrefix("/preview/") && d == "Files of this task" ? tr("Files of this task") : d
+        return (url.hasPrefix("/local-browser/") || url.hasPrefix("/preview/")) && d == "Files of this task" ? tr("Files of this task") : d
     }
 
     /// A `.note`'s reason in the app's language (the notes stay English: PicksTests compares them).
@@ -268,7 +268,7 @@ struct PreviewsSheet: View {
     var body: some View {
         NavigationStack(path: $path) {
             PreviewsList(previews: previews, api: api, taskId: taskId) { p in path.append(p) }
-                .navigationTitle(tr("Previews"))
+                .navigationTitle(tr("Local browser"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -290,6 +290,8 @@ struct PreviewsList: View {
     var open: (TaskPreview) -> Void
     @State private var shown = PreviewsList.step
     @State private var servers: [DevServer] = []
+    /// The first answer for the dev servers came (or failed): until then the list shimmers, not "No previews".
+    @State private var serversLoaded = false
     @State private var busy: [String: String] = [:]
     @State private var failed: [String: String] = [:]
     @Environment(\.scenePhase) private var phase
@@ -297,8 +299,11 @@ struct PreviewsList: View {
     static let step = 8
 
     var body: some View {
-        if previews.isEmpty && servers.isEmpty {
-            ContentUnavailableView(tr("No previews"), systemImage: "macwindow", description: Text(tr("Pages the agent opens show here.")))
+        if previews.isEmpty && servers.isEmpty && !serversLoaded && api != nil && taskId != nil {
+            List { Section { SkeletonRows(count: 3) } }
+                .task(id: taskId) { await poll() }
+        } else if previews.isEmpty && servers.isEmpty {
+            ContentUnavailableView(tr("No pages yet"), systemImage: "macwindow", description: Text(tr("Pages the agent opens show here.")))
                 .task(id: taskId) { await poll() }
         } else {
             List {
@@ -346,7 +351,7 @@ struct PreviewsList: View {
                 .buttonStyle(.plain)
                 .disabled(!s.running || s.url == nil)
                 if doing != nil {
-                    ProgressView().controlSize(.small)
+                    ShimmerMark()
                 } else if s.running {
                     Button(tr("Restart")) { run(s, "restart") }.buttonStyle(.bordered).controlSize(.small)
                     Button(tr("Stop")) { run(s, "stop") }.buttonStyle(.borderless).controlSize(.small)
@@ -371,6 +376,7 @@ struct PreviewsList: View {
 
     private func load() async {
         guard let api, let taskId else { return }
+        defer { serversLoaded = true }
         guard let list = try? await api.devServers(taskId) else { return }
         servers = list.servers.filter { $0.configured || $0.running }
     }
@@ -407,7 +413,7 @@ struct PreviewPane: View {
     @State private var open: TaskPreview?
     @State private var list = false
 
-    private var previews: [TaskPreview] { store.task(taskId)?.previews ?? [] }
+    private var previews: [TaskPreview] { store.task(taskId)?.effectiveLocalBrowserPages ?? [] }
 
     var body: some View {
         Group {
@@ -416,7 +422,7 @@ struct PreviewPane: View {
                     .id(p)
             } else {
                 VStack(spacing: 0) {
-                    PreviewHead(title: tr("Previews"), back: nil, close: onClose) { EmptyView() }
+                    PreviewHead(title: tr("Local browser"), back: nil, close: onClose) { EmptyView() }
                     Divider()
                     PreviewsList(previews: previews, api: store.api, taskId: taskId) { p in open = p; list = false }
                         .listStyle(.insetGrouped)
@@ -446,12 +452,12 @@ struct PreviewPending: View {
         HStack(spacing: 10) {
             Image(systemName: "macwindow").foregroundStyle(Palette.info)
             VStack(alignment: .leading, spacing: 1) {
-                Text(tr("New in the preview")).font(.caption).foregroundStyle(Palette.inkMuted)
+                Text(tr("New in the local browser")).font(.caption).foregroundStyle(Palette.inkMuted)
                 Text(PreviewLink.name(url: preview.url, label: preview.label)).font(.subheadline.weight(.semibold))
                     .foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 6)
-            Button(tr("Open preview"), action: open)
+            Button(tr("Open local browser"), action: open)
                 .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.onInk)
                 .padding(.horizontal, 14).frame(height: 32)
                 .background(Palette.ink, in: Capsule())
@@ -463,7 +469,7 @@ struct PreviewPending: View {
         .onTapGesture(perform: open)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: tr("Open preview"), open)
+        .accessibilityAction(named: tr("Open local browser"), open)
     }
 }
 
@@ -478,7 +484,7 @@ struct PreviewButton: View {
         Button(action: open) {
             HStack(spacing: 5) {
                 Image(systemName: "macwindow").font(.caption.weight(.semibold))
-                Text(count == 1 ? tr("Preview") : tr("Previews ({n})", ["n": count])).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(count == 1 ? tr("Local browser") : tr("Local browser ({n})", ["n": count])).font(.caption.weight(.semibold)).lineLimit(1)
             }
             .foregroundStyle(unseen ? Palette.info : Palette.inkMuted)
             .padding(.horizontal, 10).frame(height: 26)
@@ -495,8 +501,8 @@ struct PreviewButton: View {
         }
         .buttonStyle(.plain)
         .keyboardShortcut("v", modifiers: [.command, .shift])
-        .accessibilityLabel(count == 1 ? tr("Preview") : tr("Previews ({n})", ["n": count]))
-        .accessibilityValue(unseen ? tr("New in the preview") : "")
+        .accessibilityLabel(count == 1 ? tr("Local browser") : tr("Local browser ({n})", ["n": count]))
+        .accessibilityValue(unseen ? tr("New in the local browser") : "")
     }
 }
 
@@ -522,7 +528,7 @@ struct PreviewRow: View {
 
     private var icon: String {
         if case .note = PreviewLink.resolve(preview.url, paired: api != nil, net: NetCtx.current) { return "laptopcomputer" }
-        return preview.url.hasPrefix("/preview/") ? "doc.richtext" : "globe"
+        return (preview.url.hasPrefix("/local-browser/") || preview.url.hasPrefix("/preview/")) ? "doc.richtext" : "globe"
     }
 }
 
@@ -536,7 +542,7 @@ struct PreviewHead<Extra: View>: View {
     var body: some View {
         HStack(spacing: 14) {
             if let back {
-                Button(action: back) { Label(tr("Previews"), systemImage: "chevron.backward").labelStyle(.iconOnly) }
+                Button(action: back) { Label(tr("Local browser"), systemImage: "chevron.backward").labelStyle(.iconOnly) }
                     .keyboardShortcut("[", modifiers: .command)
             }
             Text(title).font(.headline).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.tail)
@@ -621,7 +627,7 @@ struct PreviewPage: View {
                 }
                 .frame(maxHeight: .infinity)
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                Skeleton(height: 240, radius: 12).padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .task { await sharePort(port, path) }
             }
         case .note(let why):
@@ -896,16 +902,16 @@ private struct PreviewWebView: UIViewRepresentable {
     var api: API?
     private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    /// The web view's address for a `/preview/…` path.
+    /// The web view's address for a `/local-browser/…` (or legacy `/preview/…`) path.
     nonisolated static func url(_ path: String) -> URL? {
-        guard path.hasPrefix("/preview/") else { return nil }
+        guard path.hasPrefix("/local-browser/") || path.hasPrefix("/preview/") else { return nil }
         return URL(string: "\(scheme)://\(host)\(path)")
     }
 
-    /// The server's path (with the query) for a web view address; nil for anything but `/preview/…` of this scheme.
+    /// The server's path (with the query) for a web view address; nil for anything but `/local-browser/…` or `/preview/…` of this scheme.
     nonisolated static func serverPath(_ u: URL) -> String? {
         guard u.scheme == scheme, u.host == host, let c = URLComponents(url: u, resolvingAgainstBaseURL: false),
-              c.percentEncodedPath.hasPrefix("/preview/"), !c.percentEncodedPath.contains("/../") else { return nil }
+              (c.percentEncodedPath.hasPrefix("/local-browser/") || c.percentEncodedPath.hasPrefix("/preview/")), !c.percentEncodedPath.contains("/../") else { return nil }
         return c.percentEncodedPath + (c.percentEncodedQuery.map { "?" + $0 } ?? "")
     }
 
@@ -936,7 +942,7 @@ private struct PreviewWebView: UIViewRepresentable {
         running[id] = Task { @MainActor [weak self] in
             defer { self?.running[id] = nil }
             do {
-                var (data, resp) = try await api.previewFile(path, headers: headers)
+                var (data, resp) = try await api.localBrowserFile(path, headers: headers)
                 guard !Task.isCancelled else { return }
                 var fields: [String: String] = [:]
                 for (k, v) in resp.allHeaderFields { if let k = k as? String, let v = v as? String { fields[k.lowercased()] = v } }
@@ -1165,12 +1171,14 @@ private struct PreviewWebView: UIViewRepresentable {
     }
 }
 
-// MARK: - Elements picked in the preview
+// MARK: - Elements picked in the local browser
 
 /// The block the desktop app's element picker adds to a message (web/picker.ts pickBlock): hidden from the bubble,
 /// shown as a short list instead. The same rule as web/picker.ts splitPicks; both run web/picker.cases.json.
 enum PickedBlock {
-    static let head = "Elements picked in the preview (each one's screenshot is the image named):"
+    static let head = "Elements picked in the local browser (each one's screenshot is the image named):"
+    /// The head before the preview was renamed "Local browser": messages sent before still carry it.
+    static let oldHead = "Elements picked in the preview (each one's screenshot is the image named):"
     private static let attached = "Attached files (open them with the Read tool):"
 
     /// One picked element: its image number (0: none), its first line, where it is written, selector and page.
@@ -1184,11 +1192,16 @@ enum PickedBlock {
 
     /// A message's text without its block, and the elements in it.
     static func split(_ text: String) -> (body: String, picks: [Shown]) {
-        let at: String.Index
-        if let r = text.range(of: "\n\(head)\n") { at = text.index(after: r.lowerBound) }
-        else if text.hasPrefix("\(head)\n") { at = text.startIndex }
-        else { return (text, []) }
-        let rest = String(text[text.index(at, offsetBy: head.count + 1)...])
+        var found: (at: String.Index, head: String)?
+        for h in [head, oldHead] {
+            let at: String.Index
+            if text.hasPrefix("\(h)\n") { at = text.startIndex }
+            else if let r = text.range(of: "\n\(h)\n") { at = text.index(after: r.lowerBound) }
+            else { continue }
+            if found == nil || at < found!.at { found = (at, h) }
+        }
+        guard let (at, h) = found else { return (text, []) }
+        let rest = String(text[text.index(at, offsetBy: h.count + 1)...])
         let end = rest.range(of: "\n\n\(attached)")
         let block = end.map { String(rest[..<$0.lowerBound]) } ?? rest
         let after = end.map { String(rest[$0.lowerBound...]) } ?? ""

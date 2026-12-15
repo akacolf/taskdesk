@@ -340,7 +340,12 @@ struct AIModelsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if accounts == nil && error == nil {
-                    ProgressView().padding(.top, 40)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Skeleton(height: 96, radius: 14)
+                        Skeleton(height: 96, radius: 14)
+                        Skeleton(height: 96, radius: 14)
+                    }
+                    .padding(.top, 8)
                 } else {
                     topBlock
                     if shown.isEmpty && vendorSections.isEmpty && !loadingProviders {
@@ -383,10 +388,7 @@ struct AIModelsView: View {
                         }
                     }
                     if loadingProviders && vendorSections.isEmpty && accounts != nil {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(tr("Checking providers…")).font(.caption).foregroundStyle(Palette.inkFaint)
-                        }
+                        ShimmerText(tr("Checking providers…"), font: .caption)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4).padding(.top, 6)
                     }
@@ -1332,7 +1334,6 @@ private struct ProviderEditFormView: View {
     let provider: ProviderUsage
     let onCancel: () -> Void
     let onSave: ([String: Any]) -> Void
-    @State private var name = ""
     @State private var baseUrl = ""
     @State private var key = ""
     @State private var keyless = false
@@ -1342,12 +1343,6 @@ private struct ProviderEditFormView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Divider().overlay(Palette.line)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(tr("Name")).font(.caption).foregroundStyle(Palette.inkMuted)
-                TextField(tr("Name"), text: $name)
-                    .autocorrectionDisabled()
-                    .padding(10).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
-            }
             if provider.editableUrl == true {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tr("Address")).font(.caption).foregroundStyle(Palette.inkMuted)
@@ -1378,7 +1373,7 @@ private struct ProviderEditFormView: View {
                 Spacer(minLength: 0)
                 Button(action: onCancel) { CardButtonLabel(text: tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
                 Button {
-                    onSave(ProviderMenu.editBody(name: name, baseUrl: baseUrl, key: key, keyless: keyless, models: models, provider: provider))
+                    onSave(ProviderMenu.editBody(baseUrl: baseUrl, key: key, keyless: keyless, models: models, provider: provider))
                 } label: { CardButtonLabel(text: tr("Save"), primary: true) }
                     .buttonStyle(PressableStyle())
             }
@@ -1386,7 +1381,6 @@ private struct ProviderEditFormView: View {
         .onAppear {
             guard !started else { return }
             started = true
-            name = provider.name
             baseUrl = provider.baseUrl ?? ""
             key = provider.key ?? ""
             keyless = provider.keyless == true
@@ -1682,7 +1676,11 @@ struct AccountSwitchView: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                     }
                     if accounts == nil && error == nil {
-                        ProgressView().padding(.top, 40)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Skeleton(height: 96, radius: 14)
+                            Skeleton(height: 96, radius: 14)
+                        }
+                        .padding(.top, 8)
                     } else if accounts != nil && shown.isEmpty {
                         Text(tr("No Claude account yet.")).font(.subheadline).foregroundStyle(Palette.inkFaint).padding(.top, 40)
                     }

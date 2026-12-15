@@ -150,7 +150,10 @@ test('runModelFor: a scheduled run on another provider runs on its fast model', 
   assert.equal(runModelFor('claude', 'haiku'), 'haiku');
   assert.equal(runModelFor('codex', 'sonnet', 'gpt-5.5-mini'), 'gpt-5.5-mini');
   assert.equal(runModelFor('antigravity', 'sonnet', ''), null, 'no fast model known: the task keeps its own');
+  assert.equal(runModelFor('codex', 'haiku', 'gpt-5.5-mini'), 'gpt-5.5-mini', 'simple triage: the fast model there too');
   assert.equal(runModelFor('codex', 'opus', 'gpt-5.5-mini'), null, "another Claude name means nothing elsewhere");
+  assert.equal(runModelFor('codex', 'claude-opus-5-5', 'x'), null);
+  assert.equal(runModelFor('codex', 'gpt-5.5-mini', 'x'), 'gpt-5.5-mini', "the provider's own model id stays");
   assert.equal(runModelFor('codex', null, 'x'), null);
 });
 

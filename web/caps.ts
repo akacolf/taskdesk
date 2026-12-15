@@ -65,7 +65,7 @@ export type Feature =
   | 'private' // ⌥⌘P private sessions: the desktop app showing a server
   | 'iphone' // ⇧I Connect phone: the phone listener, the linked server, or the Taskdesk network
   | 'browser' // ⇧B server browser, or the Taskdesk Chrome of a Mac linked to a server
-  | 'voice' // ⌃⌥R voice messages: transcription is set up
+  | 'voice' // voice input and transcription are set up
   | 'update' // ⇧U update now
   | 'incognito' // ⇧⌘U incognito tasks
   | 'logins' // connector logins (⇧M): multiplayer

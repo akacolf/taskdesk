@@ -57,7 +57,7 @@ struct AgentBrowserView: View {
 
     /// One line for the sites page's row: how many sites go out another way, by exit (the web's summary).
     private var summary: String {
-        guard let routes else { return tr("Loading…") }
+        guard let routes else { return "" }
         var counts: [String: Int] = [:]
         for x in routes.sites.values { counts[x, default: 0] += 1 }
         if counts.isEmpty { return tr("Every site uses the default exit") }
@@ -66,7 +66,7 @@ struct AgentBrowserView: View {
 
     /// One line for the sign-out row: how many sites are signed out after each task.
     private var sensitiveSummary: String {
-        guard let sensitive else { return tr("Loading…") }
+        guard let sensitive else { return "" }
         return sensitive.sites.isEmpty ? tr("No sites yet") : (sensitive.sites.count == 1 ? tr("{n} site", ["n": 1]) : tr("{n} sites", ["n": sensitive.sites.count]))
     }
 
@@ -98,7 +98,7 @@ struct AgentBrowserView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr(B.exits))
-                        Text(summary).font(.caption).foregroundStyle(.secondary)
+                        if routes == nil && error == nil { Skeleton(width: 140, height: 11) } else { Text(summary).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
             } footer: {
@@ -116,7 +116,7 @@ struct AgentBrowserView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr(B.signOut))
-                        Text(sensitiveSummary).font(.caption).foregroundStyle(.secondary)
+                        if sensitive == nil { Skeleton(width: 100, height: 11) } else { Text(sensitiveSummary).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
             } footer: {
@@ -169,7 +169,7 @@ struct SignOutSitesView: View {
                         }
                     }
                 } else {
-                    Text(tr("Loading…")).foregroundStyle(.secondary)
+                    SkeletonRows(count: 2)
                 }
             } footer: {
                 Text(tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a task's turn ends, so no agent stays signed in.") + (sensitive.map { $0.canEditSites ? "" : " " + tr("Only an admin changes this list.") } ?? ""))
@@ -551,7 +551,7 @@ struct BrowserSitesView: View {
             }
             Section {
                 LabeledContent(tr(B.otherSites)) {
-                    Text(routes.map { $0.defaultExit.hasPrefix("direct") ? tr("The server's own internet address") : tr("The server's default proxy") } ?? tr("Loading…")).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                    Text(routes.map { $0.defaultExit.hasPrefix("direct") ? tr("The server's own internet address") : tr("The server's default proxy") } ?? tr("Loading…")).foregroundStyle(.secondary).multilineTextAlignment(.trailing).shimmer(routes == nil)
                 }
                 if admin, routes != nil, !own.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {

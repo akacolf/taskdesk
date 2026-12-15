@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -91,7 +90,7 @@ fun LoadScreen(api: Api, server: Boolean, onBack: () -> Unit) {
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
         val r = h
         if (r == null) {
-            if (error == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            if (error == null) item { SkeletonRows(3) }
             return@Page
         }
         val machine = if (onComputer) tr("your computer") else if (server) tr("this server") else tr("this computer")

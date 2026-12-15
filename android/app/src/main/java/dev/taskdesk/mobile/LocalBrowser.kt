@@ -33,10 +33,10 @@ object Previews {
 
     /** `net`: the pairing's NetLinks context (on the Taskdesk network a tailnet page is the server's, NetLinks.kt). */
     fun kindOf(url: String, net: NetLinks.Ctx = NetLinks.NO_CTX): Kind = when {
-        url.startsWith("/preview/") -> Kind.TASK_FILE
+        url.startsWith("/local-browser/") || url.startsWith("/preview/") -> Kind.TASK_FILE
         else -> when (NetLinks.routeLink(url, net)) {
             is NetLinks.Link.Share -> Kind.SHARE
-            is NetLinks.Link.Preview -> Kind.TASK_FILE
+            is NetLinks.Link.LocalBrowser -> Kind.TASK_FILE
             is NetLinks.Link.Port -> Kind.PORT
             is NetLinks.Link.Server -> Kind.SERVER
             NetLinks.Link.Web -> plainKindOf(url)
@@ -74,7 +74,7 @@ object Previews {
      *  it is, nothing for a page on the computer or one the preview must share first (PORT) or cannot open (SERVER). */
     fun resolve(url: String, net: NetLinks.Ctx = NetLinks.NO_CTX): String? = when (val r = NetLinks.routeLink(url, net)) {
         is NetLinks.Link.Share -> shareOrigin(r.id) + r.path
-        is NetLinks.Link.Preview -> ORIGIN + r.path
+        is NetLinks.Link.LocalBrowser -> ORIGIN + r.path
         else -> when (kindOf(url, net)) {
             Kind.TASK_FILE -> ORIGIN + url
             Kind.WEB -> url
@@ -112,7 +112,7 @@ object Previews {
         val u = runCatching { URI(address) }.getOrNull() ?: return null
         if (u.scheme != "https" || u.host != HOST || u.port != -1) return null
         val path = u.rawPath ?: return null
-        if (!path.startsWith("/preview/") || path.contains("/../") || path.endsWith("/..")) return null
+        if (!(path.startsWith("/local-browser/") || path.startsWith("/preview/")) || path.contains("/../") || path.endsWith("/..")) return null
         return path + (u.rawQuery?.let { "?$it" } ?: "")
     }
 
@@ -147,7 +147,7 @@ object Previews {
             return if (path.isEmpty() || path == "/") tr("Shared page") else path
         }
         // A page of the task's files the person went on to: its file's name, like the agent's page.
-        val url = if (address.startsWith("$ORIGIN/preview/")) address.removePrefix(ORIGIN) else address
+        val url = if (address.startsWith("$ORIGIN/local-browser/") || address.startsWith("$ORIGIN/preview/")) address.removePrefix(ORIGIN) else address
         if (kindOf(url) == Kind.TASK_FILE) {
             val path = url.substringBefore('?').substringBefore('#').trimEnd('/')
             return java.net.URLDecoder.decode(path.substringAfterLast('/').replace("+", "%2B"), "UTF-8")
@@ -230,12 +230,12 @@ object PreviewTap {
         data object Other : Result
     }
 
-    const val NOTE = "This file is on the server; ask the agent to open it in the preview."
+    const val NOTE = "This file is on the server; ask the agent to open it in the local browser."
 
     fun of(raw: String, previews: List<dev.taskdesk.mobile.api.TaskItem.PreviewRef>): Result {
         val s = raw.trim()
-        // A link to one of the task's own pages (`/preview/<token>/…`).
-        if (s.startsWith("/preview/")) return previews.firstOrNull { it.url == s }?.let { Result.Open(it) } ?: Result.Other
+        // A link to one of the task's own pages (`/local-browser/<token>/…` or legacy `/preview/<token>/…`).
+        if (s.startsWith("/local-browser/") || s.startsWith("/preview/")) return previews.firstOrNull { it.url == s }?.let { Result.Open(it) } ?: Result.Other
         val path = serverPath(s) ?: return Result.Other
         return match(path, previews)?.let { Result.Open(it) } ?: Result.ServerFile
     }
@@ -263,7 +263,7 @@ object PreviewTap {
         if (name.isEmpty()) return null
         return previews.firstOrNull { p ->
             (p.path != null && base(trim(p.path)) == name) ||
-                (p.url.startsWith("/preview/") && runCatching { java.net.URLDecoder.decode(base(trim(p.url)).replace("+", "%2B"), "UTF-8") }.getOrNull() == name) ||
+                ((p.url.startsWith("/local-browser/") || p.url.startsWith("/preview/")) && runCatching { java.net.URLDecoder.decode(base(trim(p.url)).replace("+", "%2B"), "UTF-8") }.getOrNull() == name) ||
                 p.label.trim() == name
         }
     }
@@ -272,12 +272,14 @@ object PreviewTap {
 }
 
 /**
- * Elements the person picked in the desktop app's preview (web/picker.ts `pickBlock`): the block the agent reads after
+ * Elements the person picked in the desktop app's local browser (web/picker.ts `pickBlock`): the block the agent reads after
  * the person's text. The chat shows a short list instead (web/Chat.tsx `PickedList`). A port of `splitPicks`, tested
  * against web/picker.cases.json (PicksTest), like the iPhone.
  */
 object Picks {
-    const val HEAD = "Elements picked in the preview (each one's screenshot is the image named):"
+    const val HEAD = "Elements picked in the local browser (each one's screenshot is the image named):"
+    /** The head before the preview was renamed "Local browser": messages sent before still carry it. */
+    const val OLD_HEAD = "Elements picked in the preview (each one's screenshot is the image named):"
     private const val ATTACHED = "Attached files (open them with the Read tool):"
 
     /** One picked element: its screenshot's image number (0: none), its first line, where it is written, selector, page. */
@@ -290,10 +292,13 @@ object Picks {
 
     /** The message's text without the block, and the elements in it. */
     fun split(text: String): Pair<String, List<Shown>> {
-        val i = text.indexOf("\n$HEAD\n")
-        val at = if (i >= 0) i + 1 else if (text.startsWith("$HEAD\n")) 0 else -1
-        if (at < 0) return text to emptyList()
-        val rest = text.substring(at + HEAD.length + 1)
+        val found = listOf(HEAD, OLD_HEAD).mapNotNull { h ->
+            val i = text.indexOf("\n$h\n")
+            val at = if (text.startsWith("$h\n")) 0 else if (i >= 0) i + 1 else -1
+            if (at >= 0) at to h else null
+        }.minByOrNull { it.first } ?: return text to emptyList()
+        val (at, head) = found
+        val rest = text.substring(at + head.length + 1)
         val end = rest.indexOf("\n\n$ATTACHED")
         val block = if (end >= 0) rest.substring(0, end) else rest
         val after = if (end >= 0) rest.substring(end) else ""

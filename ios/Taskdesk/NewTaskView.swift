@@ -29,9 +29,10 @@ struct NewTaskView: View {
     /// The waiting draft this New task took: it waits again when New task closes without Start (#3123).
     @State private var took: WaitingDraft?
     @FocusState private var focused: Bool
-    // Held, not observed (see TaskDetailView): only the voice row below observes them.
-    @State private var dictation = Dictation()
-    @State private var voice = VoiceNote()
+    // Held, not observed (see TaskDetailView): only the voice row below observes them. Owned by VoiceRecorder, so
+    // closing New task never ends a recording (the RecordingPill shows it until the person ends it).
+    private var dictation: Dictation { VoiceRecorder.shared.box(DictationJobs.newTask).dictation }
+    private var voice: VoiceNote { VoiceRecorder.shared.box(DictationJobs.newTask).voice }
     @StateObject private var files = AttachmentDraft()
     /// Voice tasks whose start failed: their recordings wait here to be sent again.
     @ObservedObject private var voiceOutbox = VoiceOutbox.shared
@@ -77,7 +78,7 @@ struct NewTaskView: View {
                                     VoiceRecordingBar(voice: voice, dictation: dictation, done: stopToBox)
                                 }
                                 if dictation.busy && voice.phase == .idle {
-                                    ProgressView().frame(width: 34, height: 34)
+                                    ShimmerMark(size: 20).frame(width: 34, height: 34)
                                 } else if store.me?.micShown != false && voice.phase == .idle {
                                     VoiceMicButton(voice: voice, dictation: dictation, prepare: { focused = false; dictation.prefix = prompt },
                                                    stop: stopToBox)
@@ -170,9 +171,13 @@ struct NewTaskView: View {
             // A share that came while New task is open already.
             .onChange(of: store.shared) { _, _ in takeShared() }
             // A dictated text that is ready goes into the box while New task shows (DictationJobs).
-            .onAppear { DictationJobs.shared.show(DictationJobs.newTask) { said in prompt = LiveSpeech.join(prompt, said) } }
+            .onAppear {
+                DictationJobs.shared.show(DictationJobs.newTask) { said in prompt = LiveSpeech.join(prompt, said) }
+                VoiceRecorder.shared.show(DictationJobs.newTask)
+            }
             .onDisappear {
                 DictationJobs.shared.hide(DictationJobs.newTask)
+                VoiceRecorder.shared.hide(DictationJobs.newTask)
                 if let w = took?.back(text: prompt, newId: String(format: "%08x", UInt32.random(in: .min ... .max))) {
                     store.waitingDrafts.insert(w, at: 0)
                 }
@@ -270,10 +275,8 @@ struct NewTaskView: View {
     /// ✓ in the recording pill: the text comes into the box to edit (DictationJobs; with New task closed it waits as
     /// the next New task's text).
     private func stopToBox() {
-        withAnimation { voice.reset() }
-        guard let file = dictation.finishRecording() else { return }
         let st = store
-        DictationJobs.shared.start(box: DictationJobs.newTask, file: file, heard: dictation.lastHeard, before: prompt, api: store.api) { said in
+        VoiceRecorder.shared.stopToBox(DictationJobs.newTask, before: prompt, api: store.api) { said in
             st.newTaskDraft = LiveSpeech.join(st.newTaskDraft ?? "", said)
         }
     }
@@ -422,12 +425,17 @@ struct SettingsView: View {
     @State private var mac: MacPage?
     /// The server's updates, for the Maintenance row's short state (ServerInfo.summary).
     @State private var serverUpdate: ServerUpdate?
+    /// The first answers for the rows' states came (or failed): until then those rows shimmer, never a wrong "Offline".
+    @State private var macLoaded = false
+    @State private var updateLoaded = false
     /// SERVER = DESKTOP = MOBILE: set when this app is not on the server's channel (server/track.ts).
     @State private var track: TrackReport?
     /// The side products' switches and use: the Chat apps row's state (Off while the personal assistant is off).
     @State private var facts: FeatureFacts?
     /// Keys that need the person (a missing value, a failed check), for the Keys row.
     @State private var keysNeed = 0
+    /// Settings › Keybindings shows while a keyboard is connected.
+    @ObservedObject private var keyboard = HardwareKeyboard.shared
     @Environment(\.dismiss) private var dismiss
 
     /// In the Settings tab of the list (its own stack is the list's): a large title and no Done.
@@ -457,8 +465,8 @@ struct SettingsView: View {
             }
         }
         .navigationTitle(tr("Settings"))
-        .task { if Host.isServer, let api = store.api { mac = try? await api.mac() } }
-        .task { if Host.isServer, !isDemo, let api = store.api { serverUpdate = try? await api.serverUpdate() } }
+        .task { if Host.isServer, let api = store.api { mac = try? await api.mac() }; macLoaded = true }
+        .task { if Host.isServer, !isDemo, let api = store.api { serverUpdate = try? await api.serverUpdate() }; updateLoaded = true }
         .task { if !isDemo, let api = store.api { track = try? await api.track() } }
         .task { if !isDemo, let api = store.api { facts = try? await FeatureFacts.load(api) } }
         .task { if !isDemo, let api = store.api { keysNeed = (try? await api.secretsNeeds()) ?? 0 } }
@@ -475,6 +483,8 @@ struct SettingsView: View {
         // Only with a paired computer: pairing starts on the computer, and without one this row has nothing to do.
         case "mac": return Host.isServer && mac?.paired != nil
         case "connectors": return store.pairing != nil && !isDemo
+        // GitHub's sign-in and app live on the server; the demo has none.
+        case "connector-github": return store.pairing != nil && !isDemo
         // Keys is a page inside it (the spec's `parent`): listed whenever Keys can be read, or the server has protected
         // connectors or website logins.
         case "passwords": return store.showProtected || (store.pairing != nil && !isDemo)
@@ -484,6 +494,8 @@ struct SettingsView: View {
         case "browser": return store.pairing != nil && !isDemo
         // Admins of a shared server only (GET/POST /api/people-admin refuse everyone else).
         case "people": return store.multiplayer && store.me?.admin == true && !isDemo
+        // Keys on a keyboard: only while one is connected (PhoneKeys.swift).
+        case "keybindings": return keyboard.connected
         default: return true
         }
     }
@@ -498,6 +510,8 @@ struct SettingsView: View {
             NavigationLink { VoiceView() } label: { rowLabel(e, value: store.me?.voice == false ? tr("Off") : nil) }
         case "app":
             NavigationLink { AppView() } label: { rowLabel(e) }
+        case "keybindings":
+            NavigationLink { KeybindingsView() } label: { rowLabel(e) }
         case "accounts":
             NavigationLink { AIModelsView() } label: { rowLabel(e) }
         case "connectors":
@@ -508,6 +522,8 @@ struct SettingsView: View {
                     if store.brokenLogins > 0 { Text(tr("{n} need you", ["n": store.brokenLogins])).font(.caption.weight(.semibold)).foregroundStyle(.red) }
                 }
             }
+        case "connector-github":
+            NavigationLink { GithubSettingsView() } label: { rowLabel(e) }
         case "passwords":
             // A key that needs you shows on this row: Keys is a page inside Passwords and keys.
             NavigationLink { VaultView() } label: {
@@ -518,7 +534,7 @@ struct SettingsView: View {
                 }
             }
         case "mac":
-            NavigationLink { MacView() } label: { rowLabel(e, value: mac?.online == true ? tr("Connected") : tr("Offline")) }
+            NavigationLink { MacView() } label: { rowLabel(e, value: !macLoaded ? nil : mac?.online == true ? tr("Connected") : tr("Offline"), loading: !macLoaded) }
         case "places":
             NavigationLink { DevicesView() } label: { rowLabel(e) }
         case "usage":
@@ -530,6 +546,8 @@ struct SettingsView: View {
                     Spacer()
                     if track?.mismatch == true {
                         Text(tr("Not on the server's channel")).font(.caption).foregroundStyle(Color.orange).lineLimit(1)
+                    } else if !isDemo, store.pairing != nil, !updateLoaded {
+                        Skeleton(width: 64, height: 11)
                     } else if !isDemo, store.pairing != nil {
                         Text(ServerInfo.summary(offline: store.offline, update: serverUpdate, behind: serverUpdate?.version?.behind))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -566,11 +584,12 @@ struct SettingsView: View {
         }
     }
 
-    private func rowLabel(_ e: SettingsTree.Entry, value: String? = nil) -> some View {
+    private func rowLabel(_ e: SettingsTree.Entry, value: String? = nil, loading: Bool = false) -> some View {
         HStack {
             Label(tr(e.key), systemImage: e.icon)
             Spacer()
-            if let value { Text(value).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            if loading { Skeleton(width: 64, height: 11) }
+            else if let value { Text(value).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
         }
     }
 
@@ -857,6 +876,17 @@ struct BehaviorView: View {
                 }
             } header: { Text(tr(B.taskList)) } footer: {
                 Text(chipError ?? tr("Working: its own chip next to Needs you. Bots: off hides them for you, your Bots keep waking up. Only my chats: no Mine / Everyone switch. On all your devices."))
+            }
+            // To-dos (web/issues.ts todoStyle): a plain checklist or the advanced page; an older server does not send it.
+            if let style = personal?.todoStyle {
+                Section {
+                    Picker(tr(B.todoStyle), selection: Binding(get: { IssueRules.simpleStyle(style) ? "simple" : "advanced" }, set: { v in Task { await setPersonal("todoStyle", v) } })) {
+                        Text(tr("Simple")).tag("simple")
+                        Text(tr("Advanced")).tag("advanced")
+                    }
+                } header: { Text(tr(B.todos)) } footer: {
+                    Text(tr("Simple: a plain checklist by due date. Advanced: like Linear, with a board, status, priority and tags. Your own setting, on all your devices"))
+                }
             }
             Section {
                 if personal != nil {

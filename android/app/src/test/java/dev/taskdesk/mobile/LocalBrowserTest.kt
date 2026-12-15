@@ -134,7 +134,7 @@ class PreviewsTest {
             assertEquals(u, PreviewTap.Result.Other, PreviewTap.of(u, all))
         }
         assertEquals("/tmp/a b.html", PreviewTap.serverPath("file://localhost/tmp/a%20b.html"))
-        assertEquals("This file is on the server; ask the agent to open it in the preview.", PreviewTap.NOTE)
+        assertEquals("This file is on the server; ask the agent to open it in the local browser.", PreviewTap.NOTE)
     }
 }
 

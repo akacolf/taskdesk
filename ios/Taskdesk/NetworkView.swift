@@ -81,8 +81,8 @@ struct NetworkSections: View {
                     .buttonStyle(.borderless).font(.subheadline)
                 }
             }
-        } else {
-            ProgressView()
+        } else if error == nil {
+            SkeletonRows(count: 2)
         }
     }
 

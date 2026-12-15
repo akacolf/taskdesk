@@ -23,6 +23,7 @@ import { aadFor, seal } from './sealed.ts';
 import { checkSigned } from './macguardsig.ts';
 import { loginsHelperPath, loginsKeyFile } from './loginsmac.ts';
 import { spawn } from 'node:child_process';
+import { cardLine, changeLine, loginLine, sourceOf } from './macprompt.ts';
 
 export const tokensFile = () => process.env.TASKDESK_LOGINS_TOKENS || path.join(os.homedir(), '.taskdesk', 'logins-tokens.json');
 /** What this Mac already read and sent (per item its version and list entry; no secrets), kept across restarts: a
@@ -553,13 +554,14 @@ function confirm(title: string, info: string, onStart: (kill: () => void) => voi
 let confirmer = confirm;
 export const _setConfirm = (fn: typeof confirm) => void (confirmer = fn);
 
+/** The Touch ID sheet's text (macprompt.ts): the site first, then who asks, how long, from which vault. Item vaults
+ *  are always 1Password. */
 export function askText(a: AskShown): { title: string; info: string } {
-  if (a.kind === 'change') return { title: 'Taskdesk: change your 1Password?', info: `${a.taskTitle}\n\n${(a.lines ?? []).join('\n')}\n\n${a.reason}\n\nThis Mac makes exactly this change; the agent never sees a password.` };
+  if (a.kind === 'change') return changeLine({ lines: a.lines ?? [], taskTitle: a.taskTitle });
   const sites = [...new Set(a.items.flatMap((i) => i.hosts.map((h) => siteOf(h))))];
-  const items = a.items.map((i) => `• ${i.title}${i.last4 ? ` •••• ${i.last4}` : ''} · ${i.vaultName}${i.hosts.length ? ` · ${i.hosts.join(', ')}` : ''}`).join('\n');
-  if (a.kind === 'card') return { title: 'Taskdesk: pay with a card?', info: `${a.taskTitle}\n\n${items}${a.amount ? `\nAmount (as the agent says): ${a.amount}` : ''}\n\n${a.reason}\n\nOne payment only; this card only.` };
-  const hours = a.minutes % 60 === 0 ? `${a.minutes / 60} h` : `${a.minutes} min`;
-  return { title: `Taskdesk: login for ${sites.join(', ')}?`, info: `${a.taskTitle}\n\n${items}\n\n${a.reason}\n\nFor this task and ${sites.length === 1 ? 'this site' : 'these sites'}, ${hours}. The agent never sees ${a.items.length === 1 ? 'it' : 'them'}.` };
+  const source = sourceOf(a.items.map((i) => ({ name: i.vaultName, manager: 'onepassword' })));
+  if (a.kind === 'card') return cardLine({ sites, amount: a.amount ?? undefined, card: a.items.map((i) => `${i.title}${i.last4 ? ` •••• ${i.last4}` : ''}`).join(', '), taskTitle: a.taskTitle, submit: a.submit, source });
+  return loginLine({ sites, items: a.items.map((i) => ({ title: i.title, host: i.hosts[0] ?? '' })), taskTitle: a.taskTitle, minutes: a.minutes, source });
 }
 
 /** Changes approved here with Touch ID, by request id: run only when the server says this approval came first

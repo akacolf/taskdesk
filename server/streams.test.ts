@@ -178,6 +178,27 @@ test('Merge puts the open side chats away with their task, like Archive', async 
   assert.equal(store.getTask(side.id)?.status, 'archived');
 });
 
+test('Merge hands over the messages the agent had not read yet, once', async () => {
+  const into = work('Login page');
+  const gone = work('Login colours');
+  const say = (text: string) => store.addEvent(gone.id, { kind: 'user', text, by: 'person', mode: 'continue', queued: true })!;
+  const kept = say('Use the dark blue, not the light one.');
+  const second = say('And keep the old logo.');
+  const cancelled = say('Make it pink.');
+  store.patchEvent(gone.id, cancelled.id, { hidden: 'cancelled', queued: false });
+  store.updateTask(gone.id, { unread: [kept, second, cancelled].map((e) => ({ text: (e as { text: string }).text, evIds: [e.id] })) });
+  s.proposeMerge(gone, into, 'same branch');
+  assert.equal((await reply(gone.id, 'merge', cards(gone.id)[0].id)).status, 200);
+
+  const got = store.getEvents(into.id).flatMap((e) => (e.kind === 'user' && e.text.includes(gone.id) ? [e.text] : []));
+  assert.equal(got.length, 1);
+  assert.match(got[0], /Use the dark blue, not the light one\.\n\nAnd keep the old logo\./);
+  assert.ok(!got[0].includes('pink'), 'a cancelled message stays cancelled');
+  // Brought back from the archive, this task does not read them a second time.
+  assert.deepEqual(store.getTask(gone.id)?.unread ?? [], []);
+  assert.ok(store.getEvents(gone.id).every((e) => e.kind !== 'user' || !e.queued), 'no bubble says Queued for ever');
+});
+
 test('Merge keeps both schedules, paused jobs and the original state file', async () => {
   const into = work('Weekly report');
   const gone = work('Daily checks');

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -444,7 +443,7 @@ internal fun ImportComputerPage(vm: VaultModel, onBack: () -> Unit) {
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
         val s = st
         when {
-            s == null -> if (error == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            s == null -> if (error == null) item { SkeletonRows(3) }
             s.computer == null -> item { Foot(tr("No computer is connected yet")) }
             else -> {
                 item {
@@ -504,8 +503,9 @@ internal fun ImportComputerPage(vm: VaultModel, onBack: () -> Unit) {
     @Serializable data class From(val vault: String = "", val sync: Boolean = false, val at: Double? = null, val error: String? = null)
     /** A connected computer not set up for the vaults yet (`mac`: its channel id). */
     @Serializable data class ToSetUp(val mac: String = "", val name: String = "", val platform: String? = null)
-    /** `mac`: its channel id (which computer Give phone {n} vaults goes to); `toShare`: vaults only it holds. */
-    @Serializable data class Computer(val publicKey: String = "", val host: String = "", val mac: String? = null, val online: Boolean = false, val linked: Boolean = false, val toShare: Int = 0)
+    /** `mac`: its channel id (which computer Give phone {n} vaults goes to); `toShare`: vaults only it holds;
+     *  `switchKey`: it still needs the one-time switch to the bound key (web/bindswitch.ts), done on that computer. */
+    @Serializable data class Computer(val publicKey: String = "", val host: String = "", val mac: String? = null, val online: Boolean = false, val linked: Boolean = false, val toShare: Int = 0, val switchKey: Boolean = false)
     @Serializable data class Connected(val slug: String = "", val name: String = "", val manager: String = "", val tier: String = "")
 }
 
@@ -752,7 +752,7 @@ internal fun LazyListScope.sharedLinksBlock(api: Api) {
         val list = shares
         Panel {
             when {
-                list == null -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                list == null -> SkeletonRows(2)
                 list.isEmpty() -> Text(tr("No shared links open."), color = p.inkFaint)
                 else -> list.forEachIndexed { i, s ->
                     if (i > 0) HorizontalDivider(color = p.line)
@@ -804,14 +804,15 @@ private fun ComputerActions(vm: VaultModel, c: PwWeb.Computer, reload: () -> Uni
                 }
             }) {
                 if (busy == "share") {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text("  " + tr("Waiting for {host}…", "host" to c.host)) // i18n-ignore: spacing; the text goes through tr()
+                    Text(tr("Waiting for {host}…", "host" to c.host), Modifier.busy(true))
                 } else Text(tr("Give phone {n} vaults", "n" to c.toShare))
             }
         }
         TextButton(enabled = busy == null, onClick = { removing = true }) { Text(tr("Remove"), color = p.danger) }
     }
     if (c.linked && c.toShare > 0 && !c.online) Text(tr("{host} is offline: open Taskdesk there to give your phone its vaults.", "host" to c.host), style = MaterialTheme.typography.bodySmall, color = p.warn)
+    // The one-time switch to the bound key runs on that computer (Touch ID there); the phone only says so.
+    if (c.switchKey) Text(tr("{host} needs a one-time security switch; open Taskdesk on it", "host" to c.host), style = MaterialTheme.typography.bodySmall, color = p.warn)
     if (removing) AlertDialog(
         onDismissRequest = { removing = false },
         title = { Text(tr("Remove {host}?", "host" to c.host)) },
@@ -862,7 +863,7 @@ private fun SetUpComputer(vm: VaultModel, t: PwWeb.ToSetUp, reload: () -> Unit) 
                 reload()
             }
         }) {
-            if (busy) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Text("  " + tr("Setting up…")) } // i18n-ignore: spacing; the text goes through tr()
+            if (busy) Text(tr("Setting up…"), Modifier.busy(true))
             else Text(tr("Set up"))
         }
     }

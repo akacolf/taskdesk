@@ -335,6 +335,29 @@ export async function identify(req: http.IncomingMessage, ctx: Ctx): Promise<Mac
   return kind === 'mac' ? w.node : { ...w.node, platform: kind };
 }
 
+/**
+ * Which of the person's paired computers a request of the web UI comes from (its channel ids), or none: the desktop app or
+ * a browser on that computer reaches the server over the private network, so `tailscale whois` names its node, the
+ * same node the computer's channel connected from (or its other name, `sameAs`). `known`: the caller's device could be
+ * told at all (a request over serve's socket); a loopback request of a test instance (TASKDESK_DEMO=1) is "test-mac".
+ * Only for what the person sees first (Passwords' one-time switch on that computer), never to allow anything.
+ */
+export async function callerComputer(req: http.IncomingMessage, person: string | null): Promise<{ known: boolean; ids: string[] }> {
+  // The caller's node and the paired entries that are the same computer under another name.
+  const same = (id: string) => {
+    const list = pairedList(load(), keyOf(person));
+    return [...new Set([id, ...list.filter((m) => m.sameAs === id).map((m) => m.id), ...list.filter((m) => m.id === id && m.sameAs).map((m) => m.sameAs!)])];
+  };
+  // A request made in process (an agent's `api` call) has no socket: no device.
+  if (!req.socket) return { known: false, ids: [] };
+  if (process.env.TASKDESK_DEMO === '1' && !viaServe(req) && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')) return { known: true, ids: same('test-mac') };
+  if (!viaServe(req) || agentPeer(req.socket)) return { known: false, ids: [] };
+  const ip = forwardedFor(req);
+  const w = ip ? await whois(ip) : null;
+  if (!w) return { known: false, ids: [] };
+  return { known: true, ids: same(w.node.id) };
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Connections
 

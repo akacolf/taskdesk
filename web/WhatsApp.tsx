@@ -6,7 +6,7 @@ import { api, type WhatsAppStatus } from "./api.ts";
 import { SetGroup, SetRow, SetTitle } from "./Settings.tsx";
 import { AssistantNote } from "./Messenger.tsx";
 import { getMe } from "./team.ts";
-import { Badge, Button, Notice, Segmented, Select, SkeletonRows } from "./ui.tsx";
+import { Badge, Button, Notice, Segmented, Select, SkeletonRows, Shimmer } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
 import { serverText, uiLocale, t, useT, useTN } from "./i18n.ts";
@@ -154,7 +154,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
         }
       >
         <span data-testid="wa-state">
-          <Badge tone={state.tone || "neutral"}>{state.text}</Badge>
+          <Badge tone={state.tone || "neutral"}>{state.text.endsWith("…") ? <Shimmer>{state.text}</Shimmer> : state.text}</Badge>
         </span>
       </SetTitle>
       <AssistantNote />
@@ -168,7 +168,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
       ) : linked ? (
         <SetGroup title={tr("Linked number")}>
           <SetRow label={<span className="mono">{st.number ? `+${st.number}` : "—"}</span>} tip={tr("The number Taskdesk is linked to as a WhatsApp linked device")}>
-            <Badge tone={state.tone || "neutral"}>{state.text}</Badge>
+            <Badge tone={state.tone || "neutral"}>{state.text.endsWith("…") ? <Shimmer>{state.text}</Shimmer> : state.text}</Badge>
             <Button size="sm" onClick={() => void unlink()} disabled={busy} tip={tr("Log Taskdesk out of this number")}>
               {tr("Unlink")}
             </Button>

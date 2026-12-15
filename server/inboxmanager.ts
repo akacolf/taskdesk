@@ -21,7 +21,7 @@ import { createTask, getTask, updateTask, type Task } from './store.ts';
 import { send, stop } from './runner.ts';
 import { getPerson } from './people.ts';
 import { personHome } from './authz.ts';
-import { getProvider, listProviders, providerModels } from './providers.ts';
+import { getProvider, listProviders, providerModels, tierModelsFor } from './providers.ts';
 import { defaultProvider } from './modelready.ts';
 import { openModel } from './openmodels.ts';
 import type { BotStats } from './bots.ts';
@@ -30,14 +30,19 @@ export const MANAGER_NAME = 'Inbox manager';
 export const MANAGER_FACE = 'g:inbox:blue';
 
 /** The provider and the cheaper model the Inbox's agents run on: the person's choice, else their default provider's
- *  cheaper model (Sonnet on Claude). */
+ *  cheaper model (Sonnet on Claude, the fast model of a Codex or Antigravity subscription, a mini/flash-class model
+ *  elsewhere); none known: the provider's own default model (''), never a Claude name on another provider. */
 export async function draftModel(person: string | null, auto: AutoDraft = autoOf(person)): Promise<{ provider: string; model: string }> {
   const providers = listProviders();
   const id = auto.provider && providers.some((p) => p.id === auto.provider) ? auto.provider : defaultProvider(person, providers).provider;
   const p = getProvider(id);
   if (auto.model && (!auto.provider || auto.provider === id)) return { provider: p.id, model: auto.model };
+  if (p.kind === 'codex' || p.kind === 'antigravity') {
+    const fast = (await tierModelsFor(p, person).catch(() => ({ fast: '' }))).fast;
+    if (fast) return { provider: p.id, model: fast };
+  }
   const listed = p.models.length ? p.models : await providerModels(p, person).then((m) => m.map((x) => x.id), () => [] as string[]);
-  return { provider: p.id, model: cheapModelOf(p.kind, listed, p.kind === 'openrouter' ? openModel('cheap') : undefined) ?? 'sonnet' };
+  return { provider: p.id, model: cheapModelOf(p.kind, listed, p.kind === 'openrouter' ? openModel('cheap') : undefined) ?? (p.kind === 'claude' ? 'sonnet' : '') };
 }
 
 /** Where the Inbox's sessions run: the person's ~/Source when there, else their home. */

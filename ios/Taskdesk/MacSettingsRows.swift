@@ -181,7 +181,7 @@ struct ImportComputerView: View {
                     }
                 }
             } else if error == nil {
-                Section { ProgressView() }
+                Section { SkeletonRows(count: 3) }
             }
         }
         .navigationTitle(tr(SettingsTree.Mac.importFromComputer))
@@ -204,7 +204,7 @@ struct ImportComputerView: View {
             Button {
                 Task { await doScan(c) }
             } label: {
-                if busy == "scan" { HStack { ProgressView(); Text(tr("Reading…")) } } else { Text(scan == nil ? tr("Read my computer") : tr("Read it again")) }
+                if busy == "scan" { ShimmerText(tr("Reading…"), font: .body) } else { Text(scan == nil ? tr("Read my computer") : tr("Read it again")) }
             }
             .disabled(busy != nil)
         } header: { Text(tr("On {name}", ["name": c.name])) } footer: {
@@ -222,7 +222,7 @@ struct ImportComputerView: View {
                     Button {
                         Task { await run(scan) }
                     } label: {
-                        if busy == "run" { HStack { ProgressView(); Text(tr("Importing…")) } } else { Text(tr("Import")) }
+                        if busy == "run" { ShimmerText(tr("Importing…"), font: .body) } else { Text(tr("Import")) }
                     }
                     .disabled(ticks.isEmpty || busy != nil)
                 }

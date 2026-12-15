@@ -54,6 +54,13 @@ export const serverMemLimit = (memTotalMb: number, lim = LIMITS) => Math.max(lim
 
 const gb = (mb: number) => (mb / 1024).toFixed(1);
 
+export const MEMORY_WAIT = 'the server is under high memory pressure';
+
+/** Linux PSI full measures time when every active task is stalled on memory. */
+export function highMemoryPressure(load: ServerLoad): boolean {
+  return load.psiFull60 !== null && load.psiFull60 >= LIMITS.psiFull;
+}
+
 /** Why the server counts as busy now, in words; null when it has room. */
 export function busyReason(l: ServerLoad, lim = LIMITS): string | null {
   if (l.memAvailableMb < serverMemLimit(l.memTotalMb, lim)) return `the server has only ${gb(l.memAvailableMb)} GB of memory free`;
@@ -295,4 +302,6 @@ export const placementDeps = {
 
 /** The line in the chat while a task waits. */
 export const waitText = (reason: string, cap = placeWaitMs()) =>
-  `Waiting for room: ${reason}. This task starts by itself as soon as the server or your computer has room (on the server after ${Math.round(cap / 60_000)} min at the latest), or start it now on the server (Start now in the chat).`;
+  reason === MEMORY_WAIT
+    ? `Waiting for room: ${reason}. This task starts automatically when memory pressure drops. You can also choose Start now in the chat.`
+    : `Waiting for room: ${reason}. This task starts by itself as soon as the server or your computer has room (on the server after ${Math.round(cap / 60_000)} min at the latest), or start it now on the server (Start now in the chat).`;

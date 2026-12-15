@@ -28,12 +28,11 @@ final class ProviderWizardTests: XCTestCase {
         let ollama = sampleEntries[4]
         XCTAssertEqual(ProviderWizard.stepsOf(claude), [.provider, .signin])
         XCTAssertEqual(ProviderWizard.stepsOf(codex), [.provider, .identity, .signin])
-        XCTAssertEqual(ProviderWizard.stepsOf(ollama), [.provider, .identity, .config, .signin])
+        XCTAssertEqual(ProviderWizard.stepsOf(ollama), [.provider, .config, .signin])
 
         let existing = [ProviderStub(id: "codex", kind: "codex", name: "Codex", agent: nil)]
         XCTAssertTrue(ProviderWizard.reuses(codex, in: existing))
         XCTAssertFalse(ProviderWizard.reuses(ollama, in: existing))
-        XCTAssertEqual(ProviderWizard.suggestedName(codex, in: existing), "OpenAI Codex 2")
     }
 
     func testConfigValidationAndAddBody() {
@@ -45,9 +44,9 @@ final class ProviderWizardTests: XCTestCase {
         XCTAssertFalse(ProviderWizard.configProblems(kind: "anthropic", values: ["baseUrl": "https://api.example.com", "auth": "key", "key": "bad-key"]).isEmpty)
         XCTAssertEqual(ProviderWizard.configProblems(kind: "anthropic", values: ["baseUrl": "https://api.example.com", "auth": "none", "key": "bad-key"]), [])
 
-        let body = ProviderWizard.addBody(anthropic, name: "Gateway", values: ["baseUrl": "https://api.example.com", "auth": "none", "models": "m1, m2"])
+        let body = ProviderWizard.addBody(anthropic, email: "", values: ["baseUrl": "https://api.example.com", "auth": "none", "models": "m1, m2"])
         XCTAssertEqual(body["kind"] as? String, "anthropic")
-        XCTAssertEqual(body["name"] as? String, "Gateway")
+        XCTAssertNil(body["name"])
         XCTAssertEqual(body["keyless"] as? Bool, true)
         XCTAssertEqual(body["models"] as? [String], ["m1", "m2"])
         XCTAssertNil(body["key"])

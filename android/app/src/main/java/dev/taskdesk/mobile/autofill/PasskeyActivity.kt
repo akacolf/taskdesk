@@ -18,11 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -57,6 +55,7 @@ import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.secure.Cancelled
 import dev.taskdesk.mobile.secure.Crypto
 import dev.taskdesk.mobile.ui.LocalPalette
+import dev.taskdesk.mobile.ui.SkeletonRows
 import dev.taskdesk.mobile.ui.TaskdeskTheme
 import dev.taskdesk.mobile.vault.PasskeyRequest
 import dev.taskdesk.mobile.vault.Passwords
@@ -244,10 +243,13 @@ class PasskeyActivity : ComponentActivity() {
                 catch (e: Exception) { error = e.message ?: tr("Failed."); busy = false }
             }
         }
+        // Until the server's copy came (or 4 s), an empty list means "still loading", not "none".
+        var refreshing by remember { mutableStateOf(true) }
         LaunchedEffect(Unit) {
             val slug = intent.getStringExtra(VAULT)
             if (mode == GET && slug != null && given != null) run { signIn(slug, given) }
             else Passwords.api(this@PasskeyActivity)?.let { a -> withTimeoutOrNull(4_000) { runCatching { Passwords.refresh(this@PasskeyActivity, a) } } }
+            refreshing = false
         }
         Column(Modifier.fillMaxSize().background(p.bg).safeDrawingPadding().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -258,10 +260,11 @@ class PasskeyActivity : ComponentActivity() {
                 TextButton(onClick = ::cancel) { Text(tr("Cancel")) }
             }
             error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodyMedium) }
-            if (busy) { CircularProgressIndicator(Modifier.size(28.dp)); return@Column }
+            if (busy) { SkeletonRows(2); return@Column }
             if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Passwords and keys and set up website logins first."), color = p.inkMuted); return@Column }
             if (mode == CREATE) {
                 val vaults = list?.vaults.orEmpty().filter { it.keep != null }
+                if (vaults.isEmpty() && refreshing) { SkeletonRows(3); return@Column }
                 if (vaults.isEmpty()) { Text(tr("No Taskdesk vault opens on this phone yet. Open Taskdesk › Settings › Passwords and keys once while your server is reachable."), color = p.inkMuted); return@Column }
                 if (chosen == null || vaults.none { it.slug == chosen }) chosen = vaults.first().slug
                 if (req.userName.isNotEmpty()) Text(tr("Account: {name}", "name" to req.userName))
@@ -279,7 +282,8 @@ class PasskeyActivity : ComponentActivity() {
                 Button(onClick = { chosen?.let { s -> run { register(s) } } }, modifier = Modifier.fillMaxWidth()) { Text(tr("Save")) }
             } else {
                 val shown = remember(list, loaded, req.rpId) { Passwords.passkeys(req.rpId) }
-                if (shown.isEmpty()) Text(tr("No Taskdesk passkey for {site} on this phone.", "site" to req.rpId), color = p.inkMuted)
+                if (shown.isEmpty() && refreshing) SkeletonRows(2)
+                else if (shown.isEmpty()) Text(tr("No Taskdesk passkey for {site} on this phone.", "site" to req.rpId), color = p.inkMuted)
                 shown.forEach { r ->
                     Column(Modifier.fillMaxWidth().clickable { run { signIn(r.vault.slug, r.item.id) } }.padding(vertical = 10.dp)) {
                         Text(r.item.title, fontWeight = FontWeight.SemiBold)

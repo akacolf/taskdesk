@@ -1,11 +1,6 @@
 package dev.taskdesk.mobile.ui
 
 import dev.taskdesk.mobile.tr
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import dev.taskdesk.mobile.PreviewSeen
 import dev.taskdesk.mobile.PreviewTap
 import androidx.compose.foundation.background
@@ -167,6 +162,8 @@ fun ChatScreen(
     voiceOn: Boolean,
     models: List<Model>,
     onBack: () -> Unit,
+    /** False until the model list answered: the model picker shows loading rows until then. */
+    modelsLoaded: Boolean = true,
     /** The providers (their logos and names in the model picker) and the favourite models (♥ in the picker). */
     providers: List<dev.taskdesk.mobile.api.ProviderUsage> = emptyList(),
     favorites: List<dev.taskdesk.mobile.ModelRows.Pick> = emptyList(),
@@ -201,6 +198,10 @@ fun ChatScreen(
     wide: WideToggle? = null,
     /** Counts up when Ctrl+R asks for the reply box (a hardware keyboard, Wide.kt `Shortcuts`). */
     replyFocus: Int = 0,
+    /** Counts up when H asks for Later's times (a hardware keyboard, PhoneKeys.kt): the ⋯ menu opens. */
+    keyLater: Int = 0,
+    /** A card's number pressed (PhoneKeys.kt): (a count that goes up, the number 1…9). */
+    keyPick: Pair<Int, Int>? = null,
     /** Shared into this task from another app ("Share to…", SharePickerScreen.kt): its text and files go into the reply box. */
     sharedIn: dev.taskdesk.mobile.Store.Shared? = null,
     onSharedTaken: () -> Unit = {},
@@ -212,6 +213,8 @@ fun ChatScreen(
     onRetryLoad: () -> Unit = {},
     /** The setup session's checklist (setup/SetupChecklist.kt): its top bar action, shown only in that task's chat. */
     setupAction: (@Composable () -> Unit)? = null,
+    /** The open task's id, also before its row is loaded: the reply box's recording belongs to it (Recordings). */
+    boxId: String = task?.id.orEmpty(),
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val p = LocalPalette.current
@@ -273,6 +276,23 @@ fun ChatScreen(
     var focusAsk by remember { mutableStateOf(0) }
     LaunchedEffect(focusAsk) { if (focusAsk > 0) runCatching { boxFocus.requestFocus() } }
     LaunchedEffect(replyFocus) { if (replyFocus > 0) focusAsk++ }
+    // H: the ⋯ menu with Later's times on top; a pick there then shows no shortcut hint.
+    var menuByKey by remember { mutableStateOf(false) }
+    LaunchedEffect(keyLater) { if (keyLater > 0 && task != null && !archived) { menuByKey = true; menu = true } }
+    // 1…9: the open card's option or next step, as the card numbers them (reminders are chips, not numbered).
+    LaunchedEffect(keyPick) {
+        val i = (keyPick ?: return@LaunchedEffect).second - 1
+        dock.ask?.let { a ->
+            val opts = a.options.orEmpty()
+            opts.indices.filter { !opts[it].isRemind }.getOrNull(i)?.let { cards.pick(a, listOf(it)) }
+            return@LaunchedEffect
+        }
+        dock.proposal?.let { pr -> if (i in pr.options.orEmpty().indices) cards.pick(pr, listOf(i)); return@LaunchedEffect }
+        dock.done?.let { d ->
+            val st = d.nextSteps.orEmpty()
+            st.indices.filter { !st[it].isRemind }.getOrNull(i)?.let { cards.next(d, listOf(it)) }
+        }
+    }
     // A tap on a quote: the chat scrolls to the message it quotes (by id, else the newest with that excerpt before the
     // reply `reply` that carries it).
     fun showQuoted(q: Quote, id: String = "", reply: String? = null) {
@@ -285,10 +305,10 @@ fun ChatScreen(
     // has a dot and an "Open preview" row sits right above the reply box, also when the person comes to the chat later.
     // A page the agent opens while the chat is open and the preview stands beside it shows there at once (like the
     // desktop app, which opens it next to the chat).
-    val newest = task?.previews?.firstOrNull()
+    val newest = task?.effectiveLocalBrowserPages?.firstOrNull()
     var openedAt by remember(task?.id) { mutableStateOf(task?.let { PreviewSeen.seen(ctx, it.id) }) }
     val previewSince = remember { PreviewSeen.since(ctx) }
-    val unseen = PreviewSeen.unseen(task?.previews.orEmpty(), openedAt, previewSince)
+    val unseen = PreviewSeen.unseen(task?.effectiveLocalBrowserPages.orEmpty(), openedAt, previewSince)
     fun showPreview(pv: TaskItem.PreviewRef) {
         val t = task ?: return
         PreviewSeen.mark(ctx, t.id, pv.at)
@@ -309,15 +329,15 @@ fun ChatScreen(
     // A link of the server (a share link `/s/<id>/…` or `taskdesk://netshare/<id>`, a task's files, on the Taskdesk
     // network a page of the server) opens in the app's preview, also before a path on the server says "on the server".
     fun openLink(url: String) {
-        val r = PreviewTap.of(url, task?.previews.orEmpty())
+        val r = PreviewTap.of(url, task?.effectiveLocalBrowserPages.orEmpty())
         if (r !is PreviewTap.Result.Open && dev.taskdesk.mobile.LinkOpening.openInApp(url)) return
         when (r) {
             is PreviewTap.Result.Open -> if (openPreview != null) showPreview(r.preview) else runCatching { outerLinks.openUri(url) }
-            PreviewTap.Result.ServerFile -> android.widget.Toast.makeText(ctx, tr("This file is on the server; ask the agent to open it in the preview."), android.widget.Toast.LENGTH_LONG).show()
+            PreviewTap.Result.ServerFile -> android.widget.Toast.makeText(ctx, tr("This file is on the server; ask the agent to open it in the local browser."), android.widget.Toast.LENGTH_LONG).show()
             PreviewTap.Result.Other -> runCatching { outerLinks.openUri(url) }
         }
     }
-    val chatLinks = remember(task?.id, task?.previews, openPreview, outerLinks) {
+    val chatLinks = remember(task?.id, task?.localBrowserPages, task?.previews, openPreview, outerLinks) {
         object : androidx.compose.ui.platform.UriHandler { override fun openUri(uri: String) = openLink(uri) }
     }
     // The open card folds to one line once the person sent something while it stays open (a message in the reply box):
@@ -329,7 +349,7 @@ fun ChatScreen(
     val sentAfter = dock.card?.let { c -> Cards.sentAfterCard(events, c.id) } ?: 0
     val folded = dock.card?.let { Cards.cardFolded(it.id, sent = sentAfter, fold = cardFold, opened = cardOpened, openedAt = cardOpenedAt) } ?: false
     val openCards = remember(cards, chatLinks) {
-        CardActions(cards.pick, cards.explain, cards.remindOption, cards.remindStep, cards.run, cards.next, cards.todo, cards.archive, { url -> if (PreviewTap.of(url, task?.previews.orEmpty()) == PreviewTap.Result.Other) cards.openUrl(url) else chatLinks.openUri(url) }, cards.openBrowser, cards.answer, cards.stackPick, cards.stackUndo, cards.stackAsk)
+        CardActions({ c, i -> dev.taskdesk.mobile.KeyHints.tapped(ctx, "option"); cards.pick(c, i) }, cards.explain, cards.remindOption, cards.remindStep, cards.run, cards.next, cards.todo, { dev.taskdesk.mobile.KeyHints.tapped(ctx, "archive"); cards.archive() }, { url -> if (PreviewTap.of(url, task?.effectiveLocalBrowserPages.orEmpty()) == PreviewTap.Result.Other) cards.openUrl(url) else chatLinks.openUri(url) }, cards.openBrowser, cards.answer, cards.stackPick, cards.stackUndo, cards.stackAsk, cards.stackClose)
     }
     val total = rows.size + (if (dock.card != null) 1 else 0)
     // The chat holds still while the person reads (ChatScroll.kt, web/chatscroll.ts): only at the very bottom does it
@@ -407,16 +427,16 @@ fun ChatScreen(
                 },
                 actions = {
                     setupAction?.invoke()
-                    if (task != null && openPreview != null) PreviewsButton(task.previews.orEmpty(), unseen != null, previewApi, task.id, onOpenServer = { pv -> openPreview(pv) }) { pv -> showPreview(pv) }
+                    if (task != null && openPreview != null) PreviewsButton(task.effectiveLocalBrowserPages, unseen != null, previewApi, task.id, onOpenServer = { pv -> openPreview(pv) }) { pv -> showPreview(pv) }
                     openBrowser?.let { IconButton(onClick = it) { Icon(Glyphs.Globe, tr("Server browser")) } }
                     if (task != null) {
                         if (task.placeWait != null && !archived) TextButton(onClick = actions.startNow, enabled = !offline) { Text(tr("Start now")) }
-                        if (archived) TextButton(onClick = actions.unarchive) { Text(tr("Unarchive")) } else IconButton(onClick = actions.archive) { Icon(Glyphs.Archive, tr("Archive##verb")) }
+                        if (archived) TextButton(onClick = actions.unarchive) { Text(tr("Unarchive")) } else IconButton(onClick = { dev.taskdesk.mobile.KeyHints.tapped(ctx, "archive"); actions.archive() }) { Icon(Glyphs.Archive, tr("Archive##verb")) }
                         Box {
-                            IconButton(onClick = { menu = true; actions.loadPlaces() }) { Icon(Icons.Filled.MoreVert, tr("More")) }
+                            IconButton(onClick = { menuByKey = false; menu = true; actions.loadPlaces() }) { Icon(Icons.Filled.MoreVert, tr("More")) }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 if (!archived) RemindTimes.presets().forEach { pr ->
-                                    DropdownMenuItem(text = { Text(tr("Later: {when}", "when" to tr(pr.label))) }, onClick = { menu = false; actions.later(pr.at) })
+                                    DropdownMenuItem(text = { Text(tr("Later: {when}", "when" to tr(pr.label))) }, onClick = { menu = false; if (!menuByKey) dev.taskdesk.mobile.KeyHints.tapped(ctx, "later"); actions.later(pr.at) })
                                 }
                                 if (!archived) DropdownMenuItem(text = { Text(tr("Later: At…")) }, onClick = { menu = false; remindAt = true })
                                 if ((task.remindAt ?: 0.0) > System.currentTimeMillis()) DropdownMenuItem(
@@ -510,6 +530,7 @@ fun ChatScreen(
                     },
                     onVoice = { wav -> reply.send(Quotes.withQuote("", quote).trim(), dock.ask?.id, emptyList(), wav) {}; setQuote(null) },
                     focus = boxFocus,
+                    box = boxId,
                     onDictate = { wav -> reply.dictate(wav) { t -> if (t.isNotBlank()) draft = if (draft.isBlank()) t else draft.trimEnd() + " " + t } },
                 )
             }
@@ -622,7 +643,7 @@ fun ChatScreen(
                         MediaList(Media.of(c))
                         when (c.kind) {
                             "done" -> OpenDoneCard(c, openCards)
-                            "stack" -> StackDockCard(c, StackActions(openCards.stackPick, openCards.stackUndo, openCards.openUrl, openCards.stackAsk))
+                            "stack" -> StackDockCard(c, StackActions(openCards.stackPick, openCards.stackUndo, openCards.openUrl, openCards.stackAsk, openCards.stackClose))
                             else -> OpenAskCard(c, openCards)
                         }
                     }
@@ -635,7 +656,7 @@ fun ChatScreen(
     if (working && task != null) botSheet?.invoke { working = false }
     if (remindAt && task != null) RemindAtDialog(onPick = { at -> remindAt = false; actions.later(at) }, onDismiss = { remindAt = false })
     if (picking && task != null) {
-        ModelSheet(currentOf(task), models, providers, favorites, onToggleFavorite, onDismiss = { picking = false }, traits = task.traits, onTraits = actions.traits) { prov, m -> picking = false; actions.model(prov, m) }
+        ModelSheet(currentOf(task), models, providers, favorites, onToggleFavorite, onDismiss = { picking = false }, traits = task.traits, onTraits = actions.traits, loaded = modelsLoaded) { prov, m -> picking = false; actions.model(prov, m) }
     }
     if (renaming && task != null) {
         var title by rememberSaveable(task.id) { mutableStateOf(task.title) }
@@ -690,7 +711,8 @@ private fun ReplyMenu(text: String, onReply: (() -> Unit)?, content: @Composable
 private fun EventRow(e: ChatEvent, author: String? = null, onQuote: (Quote) -> Unit = {}, onReply: (() -> Unit)? = null) {
     val p = LocalPalette.current
     when (e.kind) {
-        "user" -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        // A teammate's message (author set) sits on the left with its name on top; mine stay on the right (web/Chat.tsx).
+        "user" -> Box(Modifier.fillMaxWidth(), contentAlignment = if (author == null) Alignment.CenterEnd else Alignment.CenterStart) {
             val (whole, attached) = Attachments.split(e.text.orEmpty())
             // A reply to an earlier message (web/quote.ts): the quote shows as a block above the text.
             val (quote, rest) = remember(whole) { Quotes.split(whole) }
@@ -698,7 +720,7 @@ private fun EventRow(e: ChatEvent, author: String? = null, onQuote: (Quote) -> U
             val (unpicked, picked) = remember(rest) { Picks.split(rest) }
             val body = if (quote != null) unpicked.trim() else unpicked
             val refs = remember(e.text) { Attachments.imageRefs(e.text.orEmpty()) }
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(horizontalAlignment = if (author == null) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 author?.let { Text(it, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = p.inkMuted) }
                 ReplyMenu(body, onReply) {
                 Column(Modifier.widthIn(max = 320.dp).background(p.bubble, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -747,33 +769,20 @@ private fun quoteLabel(q: Quote): String = when (q.who) {
     else -> q.label
 }
 
-/** Loading placeholders while an uncached chat's first load is in flight (#1417, like iOS ChatSkeleton). */
+/** Loading placeholders while an uncached chat's first load is in flight (#1417, like iOS ChatSkeleton): the shared shimmer. */
 @Composable
 private fun ChatSkeleton() {
-    val p = LocalPalette.current
-    val pulse by rememberInfiniteTransition(label = "chat-skeleton").animateFloat(
-        0.45f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse",
-    )
-    val bar = p.surfaceStrong.copy(alpha = pulse)
     Column(
         Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { contentDescription = tr("Loading the chat") },
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.width(190.dp).height(40.dp).background(bar, RoundedCornerShape(16.dp)))
-        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { Skeleton(width = 190.dp, height = 40.dp, radius = 16.dp) }
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            listOf(0.95f, 0.8f, 0.85f, 0.4f).forEach { w ->
-                Box(Modifier.fillMaxWidth(w).height(13.dp).background(bar, RoundedCornerShape(5.dp)))
-            }
+            listOf(0.95f, 0.8f, 0.85f, 0.4f).forEach { w -> Skeleton(Modifier.fillMaxWidth(w), height = 13.dp) }
         }
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.width(150.dp).height(36.dp).background(bar, RoundedCornerShape(16.dp)))
-        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { Skeleton(width = 150.dp, height = 36.dp, radius = 16.dp) }
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            listOf(0.9f, 0.6f).forEach { w ->
-                Box(Modifier.fillMaxWidth(w).height(13.dp).background(bar, RoundedCornerShape(5.dp)))
-            }
+            listOf(0.9f, 0.6f).forEach { w -> Skeleton(Modifier.fillMaxWidth(w), height = 13.dp) }
         }
     }
 }

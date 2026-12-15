@@ -28,7 +28,7 @@ console.error = () => {};
 reloadPeople();
 console.error = orig;
 const { createTask } = await import('./store.ts');
-const { previewUrlFor } = await import('./preview.ts');
+const { localBrowserUrlFor } = await import('./localbrowser.ts');
 const { mobileHandler, mobileTokenFor } = await import('./mobile.ts');
 after(() => {
   // The data folder stays (the store may still write into it at exit), as in the other store tests.
@@ -38,8 +38,8 @@ after(() => {
 test("shared server: the person's own task and a teammate's task open; another person's WhatsApp chat and a wrong token do not", async () => {
   const task = createTask({ prompt: 'p', cwd: work, model: 'sonnet', owner: 'ann' });
   const chat = createTask({ prompt: 'chat', cwd: work, model: 'sonnet', owner: 'ann', channel: 'whatsapp' });
-  const url = previewUrlFor(task, 'page.html');
-  const chatUrl = previewUrlFor(chat, 'page.html');
+  const url = localBrowserUrlFor(task, 'page.html');
+  const chatUrl = localBrowserUrlFor(chat, 'page.html');
   const whois = async (ip: string) => (ip === '127.0.0.1' ? undefined : null);
   const server = http.createServer(mobileHandler(async () => {}, () => {}, whois));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -59,19 +59,19 @@ test("shared server: the person's own task and a teammate's task open; another p
 });
 
 test('shared server, no bearer token: the Tailscale login decides; no login known: the preview token alone', async () => {
-  const { previewCtx } = await import('./mobile.ts');
+  const { localBrowserCtx } = await import('./mobile.ts');
   const req = (ip: string) => ({ headers: {}, socket: { remoteAddress: ip } }) as unknown as http.IncomingMessage;
   const whois = async (ip: string) => (ip === '100.64.0.5' ? 'bob@example.com' : ip === '100.64.0.6' ? 'eve@example.com' : undefined);
-  assert.deepEqual(await previewCtx(req('100.64.0.5'), whois), { person: 'bob', actor: { kind: 'person', person: 'bob' } });
-  assert.equal(await previewCtx(req('100.64.0.6'), whois), null);
-  assert.equal(await previewCtx(req('100.64.0.7'), whois), 'token');
-  assert.equal(await previewCtx(req('127.0.0.1'), whois), 'token');
+  assert.deepEqual(await localBrowserCtx(req('100.64.0.5'), whois), { person: 'bob', actor: { kind: 'person', person: 'bob' } });
+  assert.equal(await localBrowserCtx(req('100.64.0.6'), whois), null);
+  assert.equal(await localBrowserCtx(req('100.64.0.7'), whois), 'token');
+  assert.equal(await localBrowserCtx(req('127.0.0.1'), whois), 'token');
 });
 
 test("a teammate sees only the files the agent opened, never the rest of the owner's folder (Files is owner-only)", async () => {
   const task = createTask({ prompt: 'p', cwd: work, model: 'sonnet', owner: 'ann' });
-  const url = previewUrlFor(task, 'page.html');
-  const dir = previewUrlFor(task, 'site');
+  const url = localBrowserUrlFor(task, 'page.html');
+  const dir = localBrowserUrlFor(task, 'site');
   const whois = async (ip: string) => (ip === '127.0.0.1' ? undefined : null);
   const server = http.createServer(mobileHandler(async () => {}, () => {}, whois));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));

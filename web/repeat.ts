@@ -105,6 +105,12 @@ export function cronWords(cron: string, t: Tr = plain): string {
   return t("Custom: {cron}", { cron: c });
 }
 
+/** A fixed month and date match just that date unless weekdays also match independently. */
+export function isOneDateCron(cron: string): boolean {
+  const f = cron.trim().split(/\s+/);
+  return f.length === 5 && /^\d+$/.test(f[2]) && /^\d+$/.test(f[3]) && f[4] === "*";
+}
+
 /**
  * A quick check of a custom cron before the server sees it: 5 fields, and a single minute (so it runs at most once an
  * hour; a person's job has no gate). Null when fine, else what is wrong in plain words.
@@ -114,6 +120,6 @@ export function cronProblem(cron: string): string | null {
   if (f.length !== 5) return "Use 5 fields: minute hour day-of-month month day-of-week.";
   if (!f.every((x) => /^[\d*,/-]+$/.test(x))) return "Use only numbers, *, commas, - and /.";
   if (!/^\d+$/.test(f[0]) || Number(f[0]) > 59) return "Give one minute (0-59): a task repeats at most once an hour.";
-  if (/^\d+$/.test(f[2]) && /^\d+$/.test(f[3])) return "This runs on one date only. Set a reminder instead.";
+  if (isOneDateCron(cron)) return "This runs on one date only. Set a reminder instead.";
   return null;
 }
