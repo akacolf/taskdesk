@@ -1,4 +1,4 @@
-// The server's default name, "Server by <name>" (servername.ts). Each case runs in its own node process with its own
+// The server's default name, "<name>'s server" (servername.ts). Each case runs in its own node process with its own
 // data folder, because the mode and people.json are read when the modules load.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -44,13 +44,13 @@ const person = (id: string, name: string, admin: boolean, port: number) => ({
 
 test('a server is named after the name given in the welcome tour, in English and German, everywhere it is read', () => {
   const r = probe({ TASKDESK_MODE: 'server' }, { 'settings.json': { name: 'Alex', onboardedAt: 1 } });
-  assert.deepEqual(r, { en: 'Server by Alex', de: 'Server von Alex', place: 'Server by Alex', spread: 'Server by Alex', list: 'Server by Alex' });
+  assert.deepEqual(r, { en: "Alex's server", de: "Alex' Server", place: "Alex's server", spread: "Alex's server", list: "Alex's server" });
 });
 
 test('an existing server with the old automatic host name gets the new name: nothing is stored, it is read each time', () => {
   // A settings file from before (no server name field anywhere): the label follows the person's name.
   const r = probe({ TASKDESK_MODE: 'server' }, { 'settings.json': { name: 'Bea' }, 'places.json': [{ id: 'build', name: 'Build box', ssh: 'ci@build.example.com' }] });
-  assert.equal(r.place, 'Server by Bea');
+  assert.equal(r.place, "Bea's server");
   assert.notEqual(r.place, os.hostname());
 });
 
@@ -65,11 +65,17 @@ test('a login or service name is no name: "Your server"', () => {
 test('a shared server is named after the person who set it up (the first admin), not the viewer', () => {
   const people = [person('cleo', 'Cleo', false, 7001), person('dana', 'Dana', true, 7002), person('eli', 'Eli', true, 7003)];
   const r = probe({ TASKDESK_MODE: 'server' }, { 'people.json': { people }, 'settings.json': { name: 'Root' } });
-  assert.equal(r.en, 'Server by Dana');
+  assert.equal(r.en, "Dana's server");
 });
 
 test('outside server mode the machine stays "This computer"', () => {
   const r = probe({}, { 'settings.json': { name: 'Alex' } });
   assert.equal(r.en, 'This computer');
   assert.equal(r.place, 'This computer');
+});
+
+test('German after s, ß, x, z has no extra s: "Max\' Server"', () => {
+  const r = probe({ TASKDESK_MODE: 'server' }, { 'settings.json': { name: 'Max' } });
+  assert.equal(r.de, "Max' Server");
+  assert.equal(r.en, "Max's server");
 });

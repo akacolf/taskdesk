@@ -40,6 +40,10 @@ final class VoiceNote: ObservableObject {
     @Published var started = Date()
     @Published var hint = false
     let live = VoiceLive()
+    /// The box it records for: a task id, or `DictationJobs.newTask` (VoiceRecorder holds one per box).
+    let box: String
+
+    init(box: String = "") { self.box = box }
 
     static let cancelAt: CGFloat = -110
     static let lockAt: CGFloat = -70
@@ -90,6 +94,8 @@ struct VoiceMicButton: View {
                 if let send { send() } else { stop() }
             } else {
                 guard !dictation.busy else { return }
+                // The mic is one: while another box records (its pill shows), this one waits.
+                guard VoiceRecorder.shared.mayStart(voice.box) else { Haptics.warning(); return }
                 Haptics.medium()
                 prepare()
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.7)) { voice.begin(); voice.phase = .locked }
@@ -278,7 +284,7 @@ private struct LiveWaveform: View {
 }
 
 /// Red dot that blinks once a second and the time since the start, as m:ss.
-private struct RecordClock: View {
+struct RecordClock: View {
     let started: Date
 
     var body: some View {
@@ -442,7 +448,7 @@ struct VoiceBubble: View {
                     } label: {
                         Group {
                             if mine && player.loading {
-                                ProgressView().controlSize(.mini).tint(Palette.onInk)
+                                ShimmerMark(size: 10)
                             } else {
                                 Image(systemName: mine && player.playing ? "pause.fill" : "play.fill")
                                     .font(.system(size: 11, weight: .bold))
@@ -656,20 +662,8 @@ private struct VoiceProgressBar: View {
 
 /// "Transcribing…" with a light that sweeps across it, while Taskdesk makes the text.
 private struct VoiceTranscribing: View {
-    @State private var sweep: CGFloat = 0
-
     var body: some View {
-        let label = Text(tr("Transcribing…")).font(.callout)
-        label.foregroundStyle(Palette.inkFaint)
-            .overlay {
-                GeometryReader { g in
-                    LinearGradient(colors: [.clear, Palette.ink.opacity(0.85), .clear], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: g.size.width * 0.55)
-                        .offset(x: -g.size.width * 0.55 + sweep * g.size.width * 1.55)
-                }
-                .mask(label)
-            }
-            .onAppear { withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { sweep = 1 } }
+        ShimmerText(tr("Transcribing…"), font: .callout)
             .accessibilityLabel(tr("Transcribing"))
     }
 }

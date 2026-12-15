@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -115,7 +114,7 @@ private fun StepMark(status: PlanRules.Status) {
     Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
         when (status) {
             PlanRules.Status.COMPLETED -> Icon(Icons.Filled.CheckCircle, null, tint = p.live, modifier = Modifier.size(16.dp))
-            PlanRules.Status.IN_PROGRESS -> CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp, color = p.inkMuted)
+            PlanRules.Status.IN_PROGRESS -> ShimmerMark(size = 13.dp)
             PlanRules.Status.PENDING -> Box(Modifier.size(13.dp).border(1.2.dp, p.inkFaint, CircleShape))
         }
     }

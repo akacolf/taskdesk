@@ -11,6 +11,7 @@
 // Tailscale login (identity.ts); anything else gets 403. Only /mcp stays on 127.0.0.1, with a token per task (authz.ts).
 // What a person may do to a task is in authz.ts.
 // First: on a Mac without Apple's Command Line Tools, no module may reach /usr/bin/git (its install dialog).
+import { startPreviewWatch } from './previewwatch.ts';
 import { AVATAR_PATH, serveAvatar } from './avatars.ts';
 import './cltshim.ts';
 import { startOpenModelRefresh } from './openmodels.ts';
@@ -53,7 +54,7 @@ import { profileDir as macChromeProfile } from './macbrowser.ts';
 import { getPerson, isMultiplayer, listPeople, onPersonRemoved, personByLogin } from './people.ts';
 import { asPerson } from './settings.ts';
 import { MCP_TOKEN_HEADER, can, canAttachTerminal, isAdmin, mcpAllowed, visibleTo } from './authz.ts';
-import { PREVIEW_PREFIX, previewAccess, servePreview } from './preview.ts';
+import { isLocalBrowserPath, localBrowserAccess, serveLocalBrowser } from './localbrowser.ts';
 import { SHARE_HEADER, SHARE_PREFIX, canAccessShare, getShare, parseSharePath, shareIdOf, proxyShare, proxyShareUpgrade, shareOriginUrl, shareTailnetRedirect } from './meshshare.ts';
 import { DEMO, DIST, Router, allowedHost, allowedOrigin, failed, json, markSocketConn, meshName, readBody, requestHost, requestUrl, viaSocket } from './routes/router.ts';
 import { serveMedia, sendMedia } from './routes/media.ts';
@@ -113,6 +114,7 @@ import * as joinHandoverRoutes from './routes/joinhandover.ts';
 import * as devServerRoutes from './routes/devservers.ts';
 import { watchDevServers } from './devservers.ts';
 import * as webhookRoutes from './routes/webhooks.ts';
+import * as approvalRoutes from './routes/approvals.ts';
 import { WEBHOOK_PREFIX } from './webhooks.ts';
 import { flushUsage } from './usagelog.ts';
 import { startPrices } from './prices.ts';
@@ -125,7 +127,7 @@ import { ensureRetro } from './retro.ts';
 import { startTaskTmpSweep } from './tasktmp.ts';
 import { requestRelogin } from './relogin.ts';
 import { onAccountRejected, setReloginStarter } from './accounts.ts';
-import { send as sendToTask } from './runner.ts';
+import { send as sendToTask, chatContextFor, CHAT_CONTEXT } from './runner.ts';
 import { noteClient } from './setupitems.ts';
 import { dropWindow, noteWindow } from './desktopwindows.ts';
 import { endOpStrays } from './onepass.ts';
@@ -149,7 +151,7 @@ if (SOCKET && (await probeSocket(SOCKET)) === 'live') {
 }
 
 const router = new Router();
-for (const m of [publishRoutes, devServerRoutes, tasks, system, speechRoutes, media, accounts, places, clipboardRoutes, settings, mac, connectors, logins, browser, agents, notify, mobilePair, siteLogins, passwordRoutes, todosRoutes, soundRoutes, inboxSendRoutes, inboxRoutes, snippetRoutes, issuesRoutes, whatsappRoutes, channelRoutes, usageRoutes, botRoutes, setupRoutes, updateRoutes, errorRoutes, peopleAdminRoutes, reportRoutes, meshRoutes, memoryRoutes, careRoutes, computerImportRoutes, joinHandoverRoutes, webhookRoutes, sessionImportRoutes, secretRoutes]) m.register(router);
+for (const m of [publishRoutes, devServerRoutes, tasks, system, speechRoutes, media, accounts, places, clipboardRoutes, settings, mac, connectors, logins, browser, agents, notify, mobilePair, siteLogins, passwordRoutes, todosRoutes, soundRoutes, inboxSendRoutes, inboxRoutes, snippetRoutes, issuesRoutes, whatsappRoutes, channelRoutes, usageRoutes, botRoutes, setupRoutes, updateRoutes, errorRoutes, peopleAdminRoutes, reportRoutes, meshRoutes, memoryRoutes, careRoutes, computerImportRoutes, joinHandoverRoutes, webhookRoutes, sessionImportRoutes, secretRoutes, approvalRoutes]) m.register(router);
 
 /** Server-wide changes that are the admin's in multiplayer (in route modules that do not check it themselves). */
 const adminOnly = (method: string, parts: string[]) => parts[1] === 'places' && method !== 'GET';
@@ -368,16 +370,16 @@ const onRequest: http.RequestListener = (req, res) => {
     proxyShare(req, res, share, parsed.rest, url.search, { prefix: true, sandbox: true, multi: isMultiplayer() });
     return;
   }
-  if (url.pathname.startsWith(PREVIEW_PREFIX)) {
-    // A task's files in the preview (preview.ts): the token is the key, the page runs in a sandbox. Only the Host
+  if (isLocalBrowserPath(url.pathname)) {
+    // A task's files in the local browser (localbrowser.ts): the token is the key, the page runs in a sandbox. Only the Host
     // check here: an <iframe> or webview cannot send the x-taskdesk header.
     if (!allowedHost(req)) {
       res.writeHead(403).end();
       return;
     }
     // Whoever may read the task (everyone of a shared server, except another person's WhatsApp chat): a teammate
-    // only the files the agent opened, the owner the whole folder (previewAccess).
-    servePreview(req, res, url, (root) => previewAccess(ctx, root));
+    // only the files the agent opened, the owner the whole folder (localBrowserAccess).
+    serveLocalBrowser(req, res, url, (root) => localBrowserAccess(ctx, root));
     return;
   }
   if (url.pathname.startsWith('/oauth/cb/') || url.pathname.startsWith('/oauth/google/')) {
@@ -508,6 +510,13 @@ function handleMcpRequest(req: http.IncomingMessage, res: http.ServerResponse, u
   }
   if (req.method !== 'POST') {
     res.writeHead(405, { allow: 'POST' }).end();
+    return;
+  }
+  // A chat task's Codex after a compaction (kit/hooks/chat-context.mjs): its context, like Claude Code's chatHooks.
+  if (!vault && connector === CHAT_CONTEXT) {
+    req.resume();
+    const context = chatContextFor(taskId);
+    json(res, context === null ? 404 : 200, context === null ? { error: 'Not a chat task' } : { context });
     return;
   }
   readBody(req)
@@ -751,6 +760,8 @@ server.listen(PORT, '127.0.0.1', () => {
   if (isServer() && !DEMO) planBrowsers();
   recover();
   startTimers();
+  // Open previews reload when the agent writes their file again (server/previewwatch.ts).
+  startPreviewWatch();
   // An offer made before the takeover card existed gets its card now (handover.ts syncOfferCard; a no-op otherwise).
   for (const t of listTasks()) if (t.ownerOffer && !t.ownerOffer.taken) syncOfferCard(t.id);
   // GitHub App tokens last 8 hours: renewed every 30 minutes for every person (github.ts).

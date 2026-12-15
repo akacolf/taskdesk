@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bare, HISTORY_MAX, siteEntries, inlineFor, looksLikeUrl, matches, recordVisit, setTitle, suggestions, type HistEntry } from './omnibox.ts';
+import { addressOrSearch, bare, HISTORY_MAX, siteEntries, inlineFor, looksLikeUrl, matches, recordVisit, setTitle, suggestions, type HistEntry } from './omnibox.ts';
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -89,4 +89,13 @@ test('www, apex, http and https of one site are one site entry', () => {
   assert.equal(rows[0].visits, 10, 'every variant added up');
   assert.equal(rows[0].title, 'GitHub', 'the start page keeps its title, slash or not');
   assert.deepEqual(rows.slice(1).map((x) => x.url).sort(), ['http://github.com/c', 'https://github.com/b', 'https://www.github.com/a']);
+});
+
+test('the preview bar opens an address, else searches Google for the words', () => {
+  assert.equal(addressOrSearch('example.com'), 'https://example.com');
+  assert.equal(addressOrSearch('localhost:5173'), 'http://localhost:5173');
+  assert.equal(addressOrSearch('10.0.0.1:80/x'), 'http://10.0.0.1:80/x');
+  assert.equal(addressOrSearch('https://x.y/z'), 'https://x.y/z');
+  assert.equal(addressOrSearch('what is 1.5'), 'https://www.google.com/search?q=what%20is%201.5');
+  assert.equal(addressOrSearch(' taskdesk '), 'https://www.google.com/search?q=taskdesk');
 });

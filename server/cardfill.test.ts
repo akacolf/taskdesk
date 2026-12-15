@@ -11,6 +11,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createECDH } from 'node:crypto';
+import { _setLang } from './macprompt.ts';
+
+// The Touch ID sheet's words follow the computer's language; these tests read the English ones.
+_setLang('en');
 
 process.env.TASKDESK_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'td-cards-'));
 process.env.TASKDESK_SECRETS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'td-cards-secrets-'));
@@ -228,9 +232,8 @@ test('submit only when asked and approved; a deny is final; the approval page na
   const g = sl.loginGrantsOf('alice')[0];
   assert.equal(g.submit, true);
   const t = macEnd.askText({ id: g.id, rev: 1, person: 'alice', taskTitle: g.taskTitle, reason: g.reason, sites: g.sites, items: [{ title: g.items[0].title, host: 'portal.example.com', vault: VAULT }], minutes: g.minutes, sealed: {}, vaultNames: { [SLUG]: VAULT }, kind: 'card', amount: '$20', submit: true });
-  assert.match(t.title, /pay with a card on example\.com/);
-  assert.match(t.info, /Amount: \$20/);
-  assert.match(t.info, /presses its pay button/);
+  assert.equal(t.title, 'Taskdesk: pay $20 on example.com?');
+  assert.match(t.info, /One payment, Taskdesk presses pay/);
   await phoneApprove(g.id);
   const r = await p;
   assert.match(r.text, /pay button was pressed/);

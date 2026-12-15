@@ -36,7 +36,7 @@ export type EngineCaps = {
 
 export const ENGINES: Record<Engine, EngineCaps> = {
   claude: { label: 'Claude Code', rewind: true, forkSession: true, compact: true, liveMessages: true, incognito: true, elsewhere: true, ssh: true, sharedServer: true, contextSize: true },
-  codex: { label: 'OpenAI Codex', rewind: true, forkSession: true, compact: true, liveMessages: false, incognito: true, elsewhere: false, ssh: false, sharedServer: true, contextSize: true },
+  codex: { label: 'OpenAI Codex', rewind: true, forkSession: true, compact: true, liveMessages: false, incognito: true, elsewhere: true, ssh: true, sharedServer: true, contextSize: true },
   antigravity: { label: 'Google Antigravity', rewind: true, forkSession: false, compact: true, liveMessages: false, incognito: true, elsewhere: true, ssh: true, sharedServer: true, contextSize: true },
   // Any ACP agent: one process per turn as the owner (the wrapper's acp-<id> mode), the session resumed or loaded when
   // the agent can. Manual compaction summarizes into a fresh session; rewind resets to the conversation before that message.
@@ -51,7 +51,7 @@ export const ENGINES: Record<Engine, EngineCaps> = {
  *  agentready.ts asks this table whether a computer has the engine ready (its hello and stats). */
 export const ENGINE_CLI: Record<Engine, { bin: string | null; ownSignIn: boolean } | null> = {
   claude: { bin: 'claude', ownSignIn: false },
-  codex: null,
+  codex: { bin: 'codex', ownSignIn: true },
   antigravity: { bin: 'agy', ownSignIn: true },
   acp: { bin: null, ownSignIn: true },
   loop: null,

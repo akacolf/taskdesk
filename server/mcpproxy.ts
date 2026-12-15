@@ -409,9 +409,40 @@ export type ProxyOpts = {
   cacheKey?: string;
 };
 
+/**
+ * The kit's own entry for a connector of this computer (`connectors.json`: its account, email, scopes …), or '' when
+ * the kit does not manage it. A kit connector's address stays the same when its account changes (`taskdesk add google
+ * --account x --email new@…`), so without this the cached initialize (whose instructions name the account) and lists
+ * of the old account were served to new sessions for up to a day. Person-scoped names (`name@person`) are left out:
+ * their kit is the person's own, not the one in this home.
+ */
+let kitFile: { path: string; mtimeMs: number; connectors: Record<string, unknown> } | null = null;
+export function kitStamp(name: string, file = path.join(process.env.TASKDESK_KIT_HOME ?? path.join(os.homedir(), '.config', 'taskdesk'), 'connectors.json')): string {
+  if (name.includes('@')) return '';
+  const base = name.split('#')[0];
+  let mtimeMs: number;
+  try {
+    mtimeMs = fs.statSync(file).mtimeMs;
+  } catch {
+    return '';
+  }
+  if (!kitFile || kitFile.path !== file || kitFile.mtimeMs !== mtimeMs) {
+    let connectors: Record<string, unknown> = {};
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { connectors?: unknown };
+      if (raw?.connectors && typeof raw.connectors === 'object' && !Array.isArray(raw.connectors)) connectors = raw.connectors as Record<string, unknown>;
+    } catch {
+      // A half-written or broken file: treat it as no kit entry; the next change of the file reads it again.
+    }
+    kitFile = { path: file, mtimeMs, connectors };
+  }
+  const entry = kitFile.connectors[base];
+  return entry === undefined ? '' : JSON.stringify(entry);
+}
+
 export function proxyServer(name: string, config: McpServerConfig, cwd = os.homedir(), opts: ProxyOpts = {}): McpSdkServerConfigWithInstance {
   const cfg = config as Cfg;
-  const key = `${name}:${crypto.createHash('sha1').update(JSON.stringify(cfg) + (cfg.type && cfg.type !== 'stdio' ? '' : cwd)).digest('hex').slice(0, 12)}`;
+  const key = `${name}:${crypto.createHash('sha1').update(JSON.stringify(cfg) + (cfg.type && cfg.type !== 'stdio' ? '' : cwd) + kitStamp(name)).digest('hex').slice(0, 12)}`;
   const cacheKey = opts.cacheKey ?? key;
   let page: number | null = null; // this session's page
   const instance = {

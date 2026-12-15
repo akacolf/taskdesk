@@ -37,7 +37,8 @@ export type MacGrant = {
    *  Mac approve) only that one; an approval of an older text is refused. Missing: 1. */
   rev?: number;
   /** task: the task was archived, deleted or handed over while the request was open; replaced: too many open. */
-  endedBy?: 'phone' | 'time' | 'restart' | 'used' | 'mac' | 'task' | 'replaced';
+  /** app: End now in the app (web or desktop app, liveaccess.ts). */
+  endedBy?: 'phone' | 'app' | 'time' | 'restart' | 'used' | 'mac' | 'task' | 'replaced';
 };
 
 const FILE = path.join(DATA_DIR, 'mac-guard.json');
@@ -287,6 +288,9 @@ export function syncMacGrants(person: string | null, mac: string, live: string[]
   for (const g of load())
     if (g.person === key(person) && g.mac === mac && g.state === 'active' && !have.has(g.id)) Object.assign(g, { state: 'ended', endedBy: 'mac' }), (changed = true), fire(g);
   if (changed) save();
+  // Ended in the app while the computer was away: it still has it, so it drops it now (it only takes a grant away).
+  for (const g of load())
+    if (g.person === key(person) && g.mac === mac && g.state === 'ended' && (g.endedBy === 'app' || g.endedBy === 'phone') && have.has(g.id)) guardNotify(person, { t: 'guard-end', id: `end-${g.id}`, grant: g.id }, 'guard-end', mac);
 }
 
 export function denyMacGrant(person: string | null, id: string): MacGrant {
@@ -300,16 +304,19 @@ export function denyMacGrant(person: string | null, id: string): MacGrant {
   return g;
 }
 
-/** End now: the phone's signed revoke goes to the Mac; here the grant ends either way. */
-export async function endMacGrant(person: string | null, id: string, text: unknown, signature: unknown): Promise<MacGrant> {
+/** End now: the phone's signed revoke goes to the Mac; here the grant ends either way. Without a signature (the
+ *  app's End now, liveaccess.ts) the computer is told to drop it unsigned (`guard-end`): ending only takes a grant
+ *  away, so a server can never make or stretch one with it. A computer that is away gets it at its next hello. */
+export async function endMacGrant(person: string | null, id: string, text: unknown, signature: unknown, by: 'phone' | 'app' = 'phone'): Promise<MacGrant> {
   const g = getMacGrant(id);
   if (!g || g.person !== key(person)) throw new Error('No such access.');
   if (g.state === 'pending') return denyMacGrant(person, id);
   if (g.state === 'active') {
-    Object.assign(g, { state: 'ended', endedBy: 'phone' });
+    Object.assign(g, { state: 'ended', endedBy: by });
     save();
     fire(g);
     if (typeof text === 'string' && typeof signature === 'string') await guardCall(person, { t: 'guard-revoke', text, signature }, 30_000, 'guard', g.mac).catch(() => null);
+    else await guardCall(person, { t: 'guard-end', grant: g.id }, 15_000, 'guard-end', g.mac).catch(() => null);
   }
   return g;
 }

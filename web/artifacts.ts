@@ -1,15 +1,15 @@
 // The Artifacts tab of a task (top of the details panel, like Conductor's Artifacts tab next to the chat): every
 // thing the session made that one wants to look at again, as tiles, newest first. Pages the agent showed with
-// `widget` (one tile per title, its versions inside), pages it opened in the preview, images and videos, and pull
+// `widget` (one tile per title, its versions inside), pages it opened in the local browser, images and videos, and pull
 // requests. Pure, tested in web/artifacts.test.ts; drawn by web/Artifacts.tsx.
-import { previewName } from './previews.ts';
+import { localBrowserName } from './localbrowser.ts';
 import { t } from './i18n.ts';
 import { widgetVersions, type WidgetVersion } from './widget.ts';
 import { perEvent } from './evcache.ts';
 
 export type ArtifactItem =
   | { kind: 'page'; key: string; title: string; versions: WidgetVersion[]; at: number }
-  | { kind: 'preview'; key: string; title: string; url: string; at: number }
+  | { kind: 'local-browser'; key: string; title: string; url: string; at: number }
   | { kind: 'media'; key: string; title: string; path: string; video: boolean; at: number }
   | { kind: 'pr'; key: string; title: string; url: string; repo: string; number: number; at: number };
 
@@ -54,14 +54,14 @@ export function collectArtifacts(events: Ev[], previews: { url: string; label: s
     }
     for (const it of tilesIn(e)) put(it);
   }
-  for (const p of previews) put({ kind: 'preview', key: `v:${p.url}`, title: previewName(p), url: p.url, at: p.at });
+  for (const p of previews) put({ kind: 'local-browser', key: `v:${p.url}`, title: localBrowserName(p), url: p.url, at: p.at });
   return [...out.values()].sort((a, b) => b.at - a.at);
 }
 
 /** The small line under a tile's title, like Conductor's "v1", "PNG", "#2583". */
 export function artifactMeta(it: ArtifactItem): string {
   if (it.kind === 'page') return it.versions.length > 1 ? `v${it.versions.length} · ${t('Page')}` : t('Page');
-  if (it.kind === 'preview') return t('Preview');
+  if (it.kind === 'local-browser') return t('Local browser');
   if (it.kind === 'media') return (it.path.split('.').pop() ?? '').toUpperCase();
   return t('Pull request');
 }

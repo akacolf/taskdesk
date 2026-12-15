@@ -13,7 +13,10 @@ const DEPLOY = '/opt/taskdesk-deploy';
 const APP = '/srv/taskdesk/app';
 const DATA = '/srv/taskdesk/data';
 const URL = 'http://127.0.0.1:5270';
-const USAGE = 'Usage: sudo node scripts/smoke-server-upgrade.mjs --disposable-vm <installed-ref> <candidate-ref>';
+const USAGE = `Usage: sudo node scripts/smoke-server-upgrade.mjs --disposable-vm <installed-ref> <candidate-ref>
+       node scripts/smoke-server-upgrade.mjs --resolve <deploy checkout> <beta tag> [<stable tag>]`;
+const CHANNEL_SH = fileURLToPath(new globalThis.URL('./update-channel.sh', import.meta.url));
+const PATH_SH = fileURLToPath(new globalThis.URL('./smoke-upgrade-path.sh', import.meta.url));
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', ...options });
@@ -23,6 +26,29 @@ function run(command, args, options = {}) {
 }
 
 const git = (...args) => run('git', ['-C', DEPLOY, ...args]);
+
+// The upgrade path, by the updater's own rules (scripts/update-channel.sh): the stable baseline is on the trunk or on a
+// hotfix release/X.Y branch (v0.4.1 on release/0.4 is no ancestor of a 0.5.0 beta on master), and the move to the
+// candidate goes forward (td_update_is_forward: a descendant, or a newer version across a release branch).
+// The rules themselves are in scripts/smoke-upgrade-path.sh.
+
+/** The stable baseline and the beta candidate the upgrade smoke installs, in the checkout <dir> (its origin's trunk and
+ *  release/X.Y branches fetched). Without <stableTag> the newest stable tag below the beta's version. releaseBranch: the
+ *  baseline is on a hotfix release/X.Y branch, whose own installer may predate release branches (DEPLOY_BRANCH=1). */
+export function resolveUpgrade(dir, betaTag, stableTag = '') {
+  const r = spawnSync('bash', [PATH_SH, CHANNEL_SH, dir, betaTag, stableTag], { encoding: 'utf8' });
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error(r.stderr.trim() || `resolving the upgrade failed (${r.status})`);
+  return JSON.parse(r.stdout);
+}
+
+/** True when the updater counts <from> → <to> as forward (scripts/update-channel.sh, td_update_is_forward). */
+export function upgradeIsForward(dir, from, to) {
+  const script = `. "$1"; dir="$2"; g() { git -c safe.directory="$dir" -c safe.directory="$dir/.git" -C "$dir" "$@"; }; td_update_is_forward g "$3" "$4"`;
+  const r = spawnSync('bash', ['-c', script, 'forward', CHANNEL_SH, dir, from, to], { encoding: 'utf8' });
+  if (r.error) throw r.error;
+  return r.status === 0;
+}
 
 /** The service's admin socket (install-server.sh sets TASKDESK_ADMIN_SOCKET), as doctor-server.sh uses it. This script runs
  *  as root: over the TCP port another Unix user's request counts as an agent's (docs/local-callers.md, fails closed), so
@@ -148,6 +174,12 @@ async function main(args) {
     console.log(USAGE);
     return;
   }
+  if (args[0] === '--resolve' && (args.length === 3 || args.length === 4)) {
+    // KEY=value lines for $GITHUB_OUTPUT (.github/workflows/server-upgrade-smoke.yml).
+    const r = resolveUpgrade(args[1], args[2], args[3] ?? '');
+    console.log(`stable=${r.stable}\nbaseline=${r.baseline}\ncandidate=${r.candidate}\ndeploy_branch=${r.releaseBranch ? 1 : 0}`);
+    return;
+  }
   const [scope, baselineRef, candidateRef] = args;
   assert.ok(scope === '--disposable-vm' && args.length === 3, USAGE);
   assert.ok(process.platform === 'linux' && process.getuid() === 0 && existsSync('/run/systemd/system'), 'This test needs root and systemd on a disposable Ubuntu VM');
@@ -156,7 +188,7 @@ async function main(args) {
   const baseline = git('rev-parse', '--verify', '--end-of-options', `${baselineRef}^{commit}`);
   const candidate = git('rev-parse', '--verify', '--end-of-options', `${candidateRef}^{commit}`);
   assert.notEqual(candidate, baseline, 'the candidate must differ from the baseline');
-  run('git', ['-C', DEPLOY, 'merge-base', '--is-ancestor', baseline, candidate]);
+  assert.ok(upgradeIsForward(DEPLOY, baseline, candidate), 'the candidate must be newer than the baseline (a descendant, or a newer version across a release/X.Y branch)');
   assert.equal(git('rev-parse', 'HEAD'), baseline, 'the deploy checkout must be on the baseline');
   assert.equal(readFileSync('/etc/taskdesk/deployed-commit', 'utf8').trim(), baseline, 'the installed service must be on the baseline');
   for (const unit of ['taskdesk-update.timer', 'taskdesk-update.path']) {

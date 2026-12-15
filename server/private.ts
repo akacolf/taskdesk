@@ -149,6 +149,26 @@ export function reachesServer(cfg: McpServerConfig | Record<string, unknown>, ho
   return /\b(taskdesk|taskdesk)\b.*\bgateway\b/.test(line);
 }
 
+/** The servers of the person's own Codex (`codex mcp list --json`) that reach the server, for a private session to turn
+ *  off one by one (`-c mcp_servers.<name>.enabled=false`; Codex reads its own config, Taskdesk cannot drop entries
+ *  from it). The same rule as reachesServer: a url to the server or the tailnet, the kit's headers helper, its gateway. */
+export function codexServersReaching(list: unknown, host: string | null = serverHost()): string[] {
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (const e of list as { name?: unknown; enabled?: unknown; transport?: { url?: unknown; command?: unknown; args?: unknown; http_headers_helper?: unknown } }[]) {
+    if (typeof e?.name !== 'string' || e.enabled === false) continue;
+    const t = e.transport ?? {};
+    const cfg = {
+      ...(typeof t.url === 'string' ? { url: t.url } : {}),
+      ...(typeof t.command === 'string' ? { command: t.command } : {}),
+      ...(Array.isArray(t.args) ? { args: t.args.filter((a): a is string => typeof a === 'string') } : {}),
+      ...(typeof t.http_headers_helper === 'string' ? { headersHelper: t.http_headers_helper } : {}),
+    };
+    if (reachesServer(cfg, host)) out.push(e.name);
+  }
+  return out;
+}
+
 /** The connectors a private session may have: every one that does not reach the server. */
 export function privateServers<T>(servers: Record<string, T>, host: string | null = serverHost()): { kept: Record<string, T>; dropped: string[] } {
   const kept: Record<string, T> = {};

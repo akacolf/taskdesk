@@ -340,6 +340,8 @@ while [ $# -gt 0 ]; do
         TERM) [[ $v =~ ^[A-Za-z0-9.+_-]{1,40}$ ]] || die "--env TERM: invalid value"; term=$v ;;
         COLUMNS|LINES) [[ $v =~ ^[0-9]{1,4}$ ]] || die "--env $k: invalid value"; envs+=(-E "$k=$v") ;;
         TZ) valid_tz "$v" || die "--env TZ: not a time zone name"; envs+=(-E "TZ=$v") ;;
+        # The heavy-job slots of a Codex or ACP agent turn (server/heavy.ts): only the kit's own root-owned file.
+        BASH_ENV) [ "$v" = /opt/taskdesk/kit/bin/heavy-env ] || die "--env BASH_ENV: only /opt/taskdesk/kit/bin/heavy-env"; envs+=(-E "BASH_ENV=$v") ;;
         *)
           [[ $k =~ ^(ANTHROPIC_MODEL|CLAUDE_CODE_[A-Z_]+|TASKDESK_[A-Z_]+|MAX_THINKING_TOKENS|CLAUDE_AGENT_SDK_VERSION|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|FORCE_COLOR|NO_COLOR)$ ]] || die "--env key not allowed: $k"
           envs+=(-E "$k=$v") ;;

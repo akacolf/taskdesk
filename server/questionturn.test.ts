@@ -55,7 +55,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return;
   }
   if (m.type === 'control_request') {
-    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { settings_applied: true } } });
+    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
     return;
   }
   if (m.type !== 'user' || started) return;

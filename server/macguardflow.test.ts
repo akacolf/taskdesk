@@ -111,6 +111,31 @@ test('one approval for 2 hours covers every task and every kind of job, and the 
   guard.denyMacGrant('ann', pendingOf()[0].id);
 });
 
+test('End now in the app: no signature, the computer drops the grant too and the next step asks again', async () => {
+  const a = run(t1.id, 'echo app');
+  await until('request', () => pendingOf().length === 1);
+  const p = pendingOf()[0];
+  const text = phoneSigns(p, 60);
+  await guard.approveMacGrant('ann', p.id, text, signText(text));
+  assert.equal((await a).exitCode, 0);
+  assert.ok(mac.guardInfo().grants.includes(p.id));
+  const g = await guard.endMacGrant('ann', p.id, undefined, undefined, 'app');
+  assert.equal(g.state, 'ended');
+  assert.equal(g.endedBy, 'app');
+  assert.equal(mac.guardInfo().grants.includes(p.id), false, 'the computer dropped it without a signature');
+  void run(t1.id, 'echo after app end').catch(() => {});
+  await until('asks again', () => pendingOf().length === 1);
+  guard.denyMacGrant('ann', pendingOf()[0].id);
+});
+
+test('the unsigned end only takes away: an unknown or malformed id changes nothing', () => {
+  const before = mac.guardInfo().grants;
+  assert.equal(mac.endGrantHere('mac_ffffffffffff').ok, true);
+  assert.equal(mac.endGrantHere('../x').ok, false);
+  assert.equal(mac.endGrantHere(42).ok, false);
+  assert.deepEqual(mac.guardInfo().grants, before);
+});
+
 test('"every time": a grant covers exactly one job', async () => {
   const a = run(t1.id, 'echo once');
   await until('request', () => pendingOf().length === 1);

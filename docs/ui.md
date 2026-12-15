@@ -37,16 +37,27 @@ Android (`android/…/Theme.kt`) apps use the same tokens and button kinds. Wher
    `--fs-md`, meta `--fs-sm`.
 
 7. **Loading and motion.** One system (`web/css/motion.css`, tokens `--dur-fast`, `--dur`, `--dur-slow`, `--ease`):
-   - **Every loading state must be animated with a shimmer** — never a blank area, an empty `Suspense` fallback
-     (`fallback={null}` or an empty `<div />`), plain static "Loading…" / "Checking…" / "Connecting…" / "Searching…" /
-     "Starting…" text, a spinner, or bouncing dots.
+   - **Hard rule, every platform: whatever still loads shows the shimmer**, so the person always sees "more is
+     coming". Never a blank area (a white sheet, an empty list, a section that pops in later), never a wrong empty
+     state before the first answer ("No models found", "Nothing to do", "Not connected"), never an empty `Suspense`
+     fallback (`fallback={null}` or an empty `<div />`), plain static "Loading…" / "Checking…" / "Connecting…" /
+     "Searching…" / "Starting…" text, a spinner, a pulse of its own or bouncing dots. A failed load ends the shimmer
+     and shows the error; nothing shimmers forever.
+   - One look per platform, the same parts under the same names (each drawn in its platform's own way): web
+     `Skeleton`, `SkeletonRows`, `PageSkeleton`, `Shimmer`, `<Button busy>` (`web/ui.tsx`); iPhone `Skeleton`,
+     `SkeletonRows`, `ShimmerMark`, `ShimmerText`, `.shimmer()`, `.busy()` (`ios/Taskdesk/Loading.swift`); Android
+     `Skeleton`, `SkeletonRows`, `ShimmerMark`, `ShimmerText`, `Modifier.shimmer()`, `Modifier.busy()`
+     (`android/…/ui/Loading.kt`); the desktop app's own pages a shimmering text (`.shim` in `electron/connect.cjs`,
+     `install.cjs`, `cloudpage.cjs`); the page before the web app runs a shimmering outline of the app
+     (`web/index.html`).
    - Use `Skeleton` / `SkeletonRows` / `PageSkeleton` while content or a lazy-loaded page loads (the shape of what
      comes), `Shimmer` for a line or badge that waits ("Checking the code…"), and `<Button busy>` while a click is
      answered (its label shimmers, its size stays). A running step's label shimmers (tool rows, the working line).
    - Coming in: `td-enter` (fade and a 4 px rise) for what appears (toasts, banners, cards, new rows); `td-pop` (fade
      and scale from 95 %) for what opens over the page, the same as the shadcn overlays. Going: a short fade.
    - Hover and press change colour only. `prefers-reduced-motion` stops all of it. Determinate progress stays a
-     `Progress` bar. Lint: `spinner`, `loading-static`.
+     `Progress` bar (`PartProgress` on the iPhone, `Progress` on Android). Lint: `spinner`, `loading-static` (web,
+     iPhone, Android, the desktop app's pages).
 8. **Keycaps.** `<Kbd>`: on the Mac the modifiers are drawn glyphs (⇧ ⌘ ⌥ ⌃ ↵ ⌫ ⇥ and the arrows,
    `web/ui/keycap.ts`), elsewhere the words ("Ctrl+Shift+K"). Never a raw `<kbd>`.
    Use `<Button kbd="E">` to keep the shortcut out of the accessible name. For other controls, use `<Kbd hint>`
@@ -74,7 +85,8 @@ stay gets `design-lint: allow <reason>` on its line. Rules and tests: `scripts/d
 Scheduled, Bots, Hire a Bot and the Settings sections) on a test instance with demo data in headless Chrome, at desktop
 width (light and dark), the desktop app's narrow window (760 px) and phone width (light and dark). It also opens
 states that only show after a key or a click (`STATES` in `scripts/design-audit.mjs`: ⌘K, ?, ⇧A, ⇧P, a settings
-search, an open setup item), and the gallery's "Notices in place" shows the floating parts (toast, update panel, setup
+search, an open setup item) and the open cards of three demo tasks (`DEMO_TASKS`, written into the test instance
+before it starts: a multi-pick question, a question with a reminder, a done card with next steps), and the gallery's "Notices in place" shows the floating parts (toast, update panel, setup
 checklist) with long texts in the page, so their wrapping is checked at every width. A new dialog or floating part
 goes into one of the two. It checks what the static lint cannot see:
 

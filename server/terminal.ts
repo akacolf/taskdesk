@@ -213,8 +213,8 @@ export function plainTail(output: string, maxChars = 2000): string {
   const plain = output
     // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI escapes
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip OSC sequences
-    .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip OSC sequences, each up to its own end (BEL or ESC \)
+    .replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '')
     .replace(/\r/g, '');
   return plain.length > maxChars ? plain.slice(-maxChars) : plain;
 }

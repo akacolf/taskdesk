@@ -54,11 +54,7 @@ fi
 # Else the run works and ends quietly: read the prompt, replay it (ack), answer "Quiet: nothing new.".
 uuid=
 while IFS= read -r -t 5 line; do
-  case "$line" in
-    # The initialize request: confirm the settings it carries, as the real Claude Code does (the SDK waits for it).
-    *'"type":"control_request"'*) id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\\([^"]*\\)".*/\\1/p'); echo '{"type":"control_response","response":{"subtype":"success","request_id":"'"$id"'","response":{"settings_applied":true}}}';;
-    *'"type":"user"'*) uuid=$(printf '%s' "$line" | sed -n 's/.*"uuid":"\\([^"]*\\)".*/\\1/p'); break;;
-  esac
+  case "$line" in *'"type":"user"'*) uuid=$(printf '%s' "$line" | sed -n 's/.*"uuid":"\\([^"]*\\)".*/\\1/p'); break;; esac
 done
 echo '{"type":"system","subtype":"init","session_id":"s-main","mcp_servers":[],"tools":[],"model":"x","cwd":"/","permissionMode":"default","apiKeySource":"none","slash_commands":[],"output_style":"default","uuid":"i1"}'
 echo '{"type":"user","message":{"role":"user","content":"x"},"parent_tool_use_id":null,"session_id":"s-main","isReplay":true,"uuid":"'"$uuid"'"}'

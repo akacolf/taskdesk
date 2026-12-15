@@ -420,3 +420,18 @@ test('a sign-in on the own address is handed out as its start link; others as th
     S.setSigninReturn(null);
   }
 });
+
+test('the client metadata names its own URL and the matching callback', async (t) => {
+  const { file, cert } = makeCert('metadata');
+  const pem = fs.readFileSync(file);
+  const srv = https.createServer({ key: pem, cert: pem }, S.signinHandler({ host: HOST, port: 8444 }));
+  await new Promise<void>((ready) => srv.listen(0, '127.0.0.1', ready));
+  t.after(() => srv.close());
+  const port = (srv.address() as import('node:net').AddressInfo).port;
+  const path = '/oauth/client-metadata/td-alice/notion.json';
+  const res = await get(port, path, { ca: cert });
+  assert.equal(res.status, 200);
+  const doc = JSON.parse(res.body);
+  assert.equal(doc.client_id, `https://${HOST}:8444${path}`);
+  assert.deepEqual(doc.redirect_uris, [`https://${HOST}:8444/oauth/cb/td-alice/notion`]);
+});

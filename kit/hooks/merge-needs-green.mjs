@@ -3,7 +3,7 @@
 // Branch protection needs a paid GitHub plan for private repos; this guards every agent's merge for free.
 // Checked: `gh pr merge [<number|url|branch>] [-R owner/repo]` as a command (also `gh pr -R owner/repo merge`, gh by a
 // full path or as `\gh`, and the REST call `gh api`/`curl` …/repos/<owner>/<repo>/pulls/<n>/merge), and the GitHub MCP tools
-// `mcp__github*__merge_pull_request` (owner, repo, pullNumber). It asks `gh pr checks --json name,bucket`, only the
+// `mcp__github*__merge_pull_request` (owner, repo, pullNumber; also the GitHub plugin's and the claude.ai connector's: githubTool). It asks `gh pr checks --json name,bucket`, only the
 // required checks when the branch has any (`--required`; in taskdeskdev/taskdesk the CI core, while iOS, Android,
 // the design audit and the desktop builds run after the merge), else all of them:
 // a check in "fail" or "cancel" blocks, one in "pending" blocks (wait with `gh pr checks <n> --watch --required --interval 60`).
@@ -35,11 +35,16 @@ const MERGE = new RegExp(AT + GH + String.raw`\s+pr\s+((?:(?:-R|--repo)(?:\s+|=)
 /** The REST merge call (`gh api …/pulls/<n>/merge`, `curl …/pulls/<n>/merge`): repos/<owner>/<repo>/pulls/<n>/merge. */
 const MERGE_API = new RegExp(AT + String.raw`(?:` + GH + String.raw`\s+api|(?:\\|[^\s;&|()'"]*/)?curl)\b[^;&|\n]*?repos/([^/\s'"]+/[^/\s'"]+)/pulls/(\d+)/merge\b`)
 
+/** A GitHub MCP tool by its name: a server of its own (`mcp__github__…`, `mcp__github-acme__…`), the GitHub plugin's
+ *  (Claude Code names a plugin's tools `mcp__plugin_<plugin>_<server>__…`: `mcp__plugin_github_github__…`) or the
+ *  claude.ai connector (`mcp__claude_ai_GitHub__…`). */
+export const githubTool = (name, tool) => new RegExp(String.raw`^mcp__(?:plugin_[^_]+_|claude_ai_)?github[^_]*__${tool}$`, 'i').test(name)
+
 /** The PR a tool call merges: { target, repo } (target '' = the current branch's PR), or null. */
 export function mergeTarget(call) {
   const name = String(call?.tool_name ?? '')
   const input = call?.tool_input ?? {}
-  if (/^mcp__github[^_]*__merge_pull_request$/.test(name)) {
+  if (githubTool(name, 'merge_pull_request')) {
     if (!input.owner || !input.repo || !input.pullNumber) return null
     return { target: String(input.pullNumber), repo: `${input.owner}/${input.repo}` }
   }
@@ -75,8 +80,8 @@ export function cancelBlock(call) {
   const name = String(call?.tool_name ?? '')
   const input = call?.tool_input ?? {}
   const how = 'Builds and deploys always run to the end. Only in an emergency (label the fix `queue:hotfix`): start the command with `TASKDESK_EMERGENCY=1` and name the reason in a comment, e.g. `TASKDESK_EMERGENCY=1 gh run cancel <id>  # <why>`.'
-  if (/^mcp__github[^_]*__cancel_workflow_run$/.test(name)) return `no cancelling of workflow runs. ${how}`
-  if (/^mcp__github[^_]*__actions_run_trigger$/.test(name) && /cancel/.test(String(input.method ?? ''))) return `no cancelling of workflow runs. ${how}`
+  if (githubTool(name, 'cancel_workflow_run')) return `no cancelling of workflow runs. ${how}`
+  if (githubTool(name, 'actions_run_trigger') && /cancel/.test(String(input.method ?? ''))) return `no cancelling of workflow runs. ${how}`
   if (name !== 'Bash') return null
   const cmd = String(input.command ?? '')
   if (!CANCEL.test(cmd) || isEmergency(cmd)) return null

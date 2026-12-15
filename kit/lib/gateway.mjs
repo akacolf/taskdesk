@@ -334,7 +334,7 @@ export function validRedirect(u) {
  * Starts a browser login for an OAuth connector: registers a client for this redirect when needed, and keeps the
  * PKCE verifier here. Returns what the browser needs (no secret): the authorize URL, the redirect URI and the state.
  */
-export async function startLogin(name, { redirect = LOCAL_REDIRECT, f = fetch, now = Date.now() } = {}) {
+export async function startLogin(name, { redirect = LOCAL_REDIRECT, clientId: hostedClientId, f = fetch, now = Date.now() } = {}) {
   const c = readJson(path.join(CONFIG_DIR, 'connectors.json'), { connectors: {} }).connectors?.[name]
   if (!c) throw new Error(`No connector ${name}`)
   if (!isOAuth(c)) throw new Error(`${name} uses a key, not a login`)
@@ -349,6 +349,12 @@ export async function startLogin(name, { redirect = LOCAL_REDIRECT, f = fetch, n
     clientId = c.oauthClient.id
     clientSecret = c.oauthClient.secret ? fill(c.oauthClient.secret, n => getSecret(n) ?? '') || undefined : undefined
     if (c.oauthClient.secret && !clientSecret) throw new Error(`${name}: the OAuth app's secret is not stored: taskdesk secret set ${c.oauthClient.secret.replace(/^\$\{|\}$/g, '')}`)
+  } else if (hostedClientId && m.client_id_metadata_document_supported === true) {
+    // The Taskdesk server hosts the client metadata document at its own address and passes it at the start of the
+    // sign-in: the client id is that address, so no registration (signinreturn.ts, docs/connectors.md).
+    if (!/^https:\/\/\S+$/.test(hostedClientId)) throw new Error(`--client-id: an https address: ${hostedClientId}`)
+    clientId = hostedClientId
+    clientSecret = undefined
   }
   if (!clientId) {
     // CIMD (OAuth Client ID Metadata Documents, MCP's recommended way): the client id is the https address of a JSON

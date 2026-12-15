@@ -230,6 +230,187 @@ test('the Mac tunnel: /mac/<token> reaches the shared Chrome behind a Unix socke
   }
 });
 
+/** A CDP client over a WebSocket: `call` waits for the answer (result or error), `events` gets the rest. */
+async function cdpClient(url: string) {
+  const ws = new WebSocket(url);
+  const events: any[] = [];
+  const waiting = new Map<number, (m: any) => void>();
+  let next = 1;
+  ws.on('message', (d) => {
+    const m = JSON.parse(d.toString());
+    if (typeof m.id === 'number' && waiting.has(m.id)) {
+      waiting.get(m.id)!(m);
+      waiting.delete(m.id);
+    } else events.push(m);
+  });
+  await new Promise((r, j) => (ws.once('open', r), ws.once('error', j)));
+  const call = (method: string, params: object = {}, sessionId?: string) =>
+    new Promise<any>((r, j) => {
+      const id = next++;
+      waiting.set(id, r);
+      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      setTimeout(() => j(new Error(`${method}: no answer`)), 10_000).unref();
+    });
+  return { ws, call, events };
+}
+
+/** A throwaway extension with a page every site may open or frame (web_accessible_resources), like a password manager's. */
+function warExtension(name: string) {
+  const dir = path.join(TMP, name);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ manifest_version: 3, name, version: '1', permissions: ['tabs', 'storage'], background: { service_worker: 'sw.js' }, web_accessible_resources: [{ resources: ['war.html'], matches: ['<all_urls>'] }] }));
+  fs.writeFileSync(path.join(dir, 'sw.js'), '');
+  fs.writeFileSync(path.join(dir, 'war.html'), '<!doctype html><p>extension page</p>');
+  return dir;
+}
+
+/** A page that frames `src`, on a local server of its own. */
+async function framePage(src: string) {
+  const srv = http.createServer((_q, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><iframe src="${src}"></iframe>`));
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${(srv.address() as { port: number }).port}/`, close: () => srv.close() };
+}
+
+/** An agent on a web tab: the page itself goes to an extension's page; then the agent's session there must be refused. */
+async function extensionNavigation(agent: Awaited<ReturnType<typeof cdpClient>>, targetId: string, war: string) {
+  const { result } = await agent.call('Target.attachToTarget', { targetId, flatten: true });
+  assert.ok(result?.sessionId);
+  const sid = result.sessionId as string;
+  assert.ok((await agent.call('Runtime.evaluate', { expression: '1+1', returnByValue: true }, sid)).result);
+  await agent.call('Runtime.evaluate', { expression: `location.href=${JSON.stringify(war)}` }, sid);
+  let last: any = null;
+  assert.ok(await until(async () => {
+    last = await agent.call('Runtime.evaluate', { expression: 'typeof chrome.tabs + " " + location.href', returnByValue: true }, sid).catch(() => ({ error: { message: 'gone' } }));
+    return !!last.error;
+  }), `the agent still runs code on the extension page: ${JSON.stringify(last)}`);
+  // And it is really detached: Chrome sends no more of that page's events to the agent.
+  assert.ok(await until(() => agent.events.some((e) => e.method === 'Target.detachedFromTarget' && e.params.sessionId === sid)), 'the agent session on the extension page was not detached');
+}
+
+test("the server browser: an agent can attach to no extension's worker or page, the live video's neither", { skip }, async () => {
+  const m = await start();
+  const { LIVE_VIDEO_DIR } = await import('./livevideo.ts');
+  const own = await m.caller();
+  const { id } = await own.cdp.call<{ id: string }>('Extensions.loadUnpacked', { path: LIVE_VIDEO_DIR });
+  // One of its pages open as a tab too (only Taskdesk may open it).
+  const { targetId: extTab } = await own.cdp.call<{ targetId: string }>('Target.createTarget', { url: `chrome-extension://${id}/offscreen.html`, background: true });
+  const ep = await startEndpoint('default', () => browser!.mux, TMP, null);
+  const agent = await cdpClient(`ws://127.0.0.1:${ep.port}/devtools/browser/${ep.token}`);
+  try {
+    let sw: { targetId: string } | undefined;
+    assert.ok(await until(async () => {
+      const { targetInfos } = (await own.cdp.call<{ targetInfos: { targetId: string; url: string; type: string }[] }>('Target.getTargets'));
+      sw = targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${id}/`));
+      return !!sw;
+    }), "the live video's worker did not start");
+    for (const targetId of [sw!.targetId, extTab]) {
+      const r = await agent.call('Target.attachToTarget', { targetId, flatten: true });
+      assert.ok(r.error, `an agent attached to ${targetId}: ${JSON.stringify(r)}`);
+      assert.match(r.error.message, /extension/);
+    }
+    // Its auto-attach gets tabs, not the extension's page.
+    await agent.call('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    assert.ok(await until(() => agent.events.some((e) => e.method === 'Target.attachedToTarget' && e.params.targetInfo.type === 'page')), 'no tab auto-attached');
+    await new Promise((r) => setTimeout(r, 500)); // allow: nothing more may arrive (a check that something does not happen)
+    const attached = agent.events.filter((e) => e.method === 'Target.attachedToTarget').map((e) => e.params.targetInfo.url as string);
+    assert.ok(!attached.some((u) => u.startsWith('chrome-extension:')), `auto-attached to ${attached}`);
+    assert.ok(!agent.events.some((e) => e.method === 'Target.detachedFromTarget'), 'the hidden detach reached the agent');
+    // A tab still attaches, flat only: a non-flat session would carry calls past every rule.
+    const { targetId: tab } = await own.cdp.call<{ targetId: string }>('Target.createTarget', { url: pageUrl, background: true });
+    assert.ok((await agent.call('Target.attachToTarget', { targetId: tab, flatten: false })).error);
+    assert.ok((await agent.call('Target.sendMessageToTarget', { targetId: tab, message: '{"id":1,"method":"Runtime.evaluate","params":{"expression":"1"}}' })).error);
+    const ok = await agent.call('Target.attachToTarget', { targetId: tab, flatten: true });
+    assert.ok(ok.result?.sessionId, JSON.stringify(ok));
+    await own.cdp.call('Target.closeTarget', { targetId: tab });
+    // A page that goes to an extension's web-accessible page takes the agent's session with it no further.
+    const { id: warId } = await own.cdp.call<{ id: string }>('Extensions.loadUnpacked', { path: warExtension('war-server') });
+    const { targetId: tab2 } = await own.cdp.call<{ targetId: string }>('Target.createTarget', { url: pageUrl, background: true });
+    await extensionNavigation(agent, tab2, `chrome-extension://${warId}/war.html`);
+    await own.cdp.call('Target.closeTarget', { targetId: tab2 }).catch(() => {});
+    await own.cdp.call('Extensions.uninstall', { id: warId }).catch(() => {});
+  } finally {
+    agent.ws.close();
+    await own.cdp.call('Target.closeTarget', { targetId: extTab }).catch(() => {});
+    own.client.close();
+    for (const s of ep.servers) s.close();
+  }
+});
+
+test("browser_mac: an agent in the person's Chrome opens no file: page, uploads no Mac file, keeps the download folder and attaches to no extension", { skip }, async () => {
+  await start();
+  const { LIVE_VIDEO_DIR } = await import('./livevideo.ts');
+  const dir = path.join(TMP, 'mac-profile-rules');
+  const mac = spawn(BIN!, [`--user-data-dir=${dir}`, '--headless=new', '--remote-debugging-port=0', '--enable-unsafe-extension-debugging', '--no-first-run', 'about:blank'], { stdio: 'ignore' });
+  let port = 0;
+  assert.ok(await until(() => {
+    try {
+      port = Number(fs.readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
+    } catch {}
+    return port > 0;
+  }, 20_000), 'the stand-in Chrome did not start');
+  const sock = path.join(TMP, 'mac-rules.sock');
+  const tunnel = net.createServer((c) => {
+    const t = net.connect(port, '127.0.0.1');
+    c.pipe(t).pipe(c);
+    c.on('error', () => t.destroy());
+    t.on('error', () => c.destroy());
+  });
+  await new Promise<void>((r) => tunnel.listen(sock, r));
+  // The person's own extension in that Chrome (here the live video's, with the debugger permission).
+  const version = await new Promise<any>((r) => http.get({ host: '127.0.0.1', port, path: '/json/version' }, (res) => { let b = ''; res.on('data', (d) => (b += d)); res.on('end', () => r(JSON.parse(b))); }));
+  const person = await cdpClient(version.webSocketDebuggerUrl);
+  const { result: { id } } = await person.call('Extensions.loadUnpacked', { path: LIVE_VIDEO_DIR });
+  const ep = await startEndpoint('default', () => browser!.mux, TMP, sock);
+  const agent = await cdpClient(`ws://127.0.0.1:${ep.port}/mac/${ep.token}`);
+  try {
+    for (const url of ['file:///etc/hosts', 'chrome://settings', `chrome-extension://${id}/offscreen.html`]) {
+      const r = await agent.call('Target.createTarget', { url });
+      assert.ok(r.error, `opened ${url}`);
+    }
+    const { result: { targetId } } = await agent.call('Target.createTarget', { url: 'about:blank' });
+    const { result: { sessionId } } = await agent.call('Target.attachToTarget', { targetId, flatten: true });
+    assert.ok((await agent.call('Page.navigate', { url: 'file:///etc/hosts' }, sessionId)).error);
+    const { result: { root } } = await agent.call('DOM.getDocument', {}, sessionId);
+    assert.ok((await agent.call('DOM.setFileInputFiles', { files: ['/etc/hosts'], nodeId: root.nodeId }, sessionId)).error);
+    assert.deepEqual((await agent.call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir })).result, {});
+    assert.ok((await agent.call('Browser.close')).error);
+    let sw: { targetId: string } | undefined;
+    assert.ok(await until(async () => {
+      sw = (await person.call('Target.getTargets')).result.targetInfos.find((t: any) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${id}/`));
+      return !!sw;
+    }), "the extension's worker did not start");
+    const r = await agent.call('Target.attachToTarget', { targetId: sw!.targetId, flatten: true });
+    assert.ok(r.error, `an agent attached to the extension: ${JSON.stringify(r)}`);
+    assert.ok((await agent.call('Target.attachToTarget', { targetId, flatten: false })).error);
+    assert.ok((await agent.call('Target.sendMessageToTarget', { targetId, message: '{"id":1,"method":"Page.navigate","params":{"url":"file:///etc/hosts"}}' })).error);
+    // A password manager's kind of extension: a page every site may frame or open.
+    const { result: { id: warId } } = await person.call('Extensions.loadUnpacked', { path: warExtension('war-mac') });
+    const war = `chrome-extension://${warId}/war.html`;
+    // Its frame inside a web page: the agent's auto-attach on that page never hands it the frame.
+    const frame = await framePage(war);
+    const { result: { targetId: framed } } = await agent.call('Target.createTarget', { url: frame.url });
+    const { result: { sessionId: fs1 } } = await agent.call('Target.attachToTarget', { targetId: framed, flatten: true });
+    await agent.call('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, fs1);
+    assert.ok(await until(async () => (await person.call('Target.getTargets')).result.targetInfos.some((t: any) => t.type === 'iframe' && t.url.startsWith(war))), 'the extension frame did not load');
+    await new Promise((r) => setTimeout(r, 500)); // allow: nothing more may arrive (a check that something does not happen)
+    const seen = agent.events.filter((e) => e.method === 'Target.attachedToTarget').map((e) => e.params.targetInfo.url as string);
+    assert.ok(!seen.some((u) => u.startsWith('chrome-extension:')), `auto-attached to ${seen}`);
+    frame.close();
+    // A web tab that goes to the extension's page loses the agent's session.
+    const { result: { targetId: tab2 } } = await agent.call('Target.createTarget', { url: pageUrl });
+    await extensionNavigation(agent, tab2, war);
+    // The person's Chrome is still up, and the agent's calls after the refused ones still get answers, in order.
+    assert.ok((await agent.call('Target.getBrowserContexts')).result.defaultBrowserContextId);
+  } finally {
+    agent.ws.close();
+    person.ws.close();
+    for (const s of ep.servers) s.close();
+    tunnel.close();
+    mac.kill('SIGKILL');
+    await new Promise((r) => mac.once('exit', r));
+  }
+});
+
 /** A live view client: a real WebSocket pair, the server side handed to LiveView.add. */
 async function viewer(view: LiveViewT, url?: string) {
   const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });

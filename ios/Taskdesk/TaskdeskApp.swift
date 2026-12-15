@@ -303,8 +303,7 @@ struct PairView: View {
 struct JoiningView: View {
     var body: some View {
         VStack(spacing: 14) {
-            ProgressView().controlSize(.large)
-            Text(tr("Connecting to your server…")).font(.headline).foregroundStyle(Palette.ink)
+            Text(tr("Connecting to your server…")).font(.headline).foregroundStyle(Palette.ink).shimmer()
             Text(tr("This can take up to a minute.")).font(.footnote).foregroundStyle(Palette.inkMuted)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

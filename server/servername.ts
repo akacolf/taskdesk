@@ -1,5 +1,5 @@
 // The server's name as people see it (Settings › Environments, the place pickers, the server switcher, the phone apps):
-// "Server by <name>", where <name> is the name the person who set the server up gave in the welcome tour ("Your name",
+// "<name>'s server", where <name> is the name the person who set the server up gave in the welcome tour ("Your name",
 // onboarding.ts `hello`). Computed when read, never stored: every server that still showed its automatic host name
 // (os.hostname(), often a provider's "ubuntu-4gb-fsn1-1") shows the new name at once, and a later change of the name in
 // Settings › Profile follows. Places a person added and named themselves (places.json) keep their own names.
@@ -8,13 +8,17 @@ import { isServer } from './mode.ts';
 import { RESERVED_NAMES, cleanName, isMultiplayer, listPeople } from './people.ts';
 import { getSettings, type Language } from './settings.ts';
 
+/** "<name>'s" in English; German "<name>s", or "<name>'" after s, ß, x, z ("Max' Server", never "Maxs"). Also the
+ *  devices' names (devicename.ts: "Alex's MacBook Pro"). */
+export const possessive = (name: string, lang: Language = 'en') => (lang === 'de' ? `${name}${/[sßxz]$/i.test(name) ? "'" : 's'}` : `${name}'s`);
+
 const LABEL: Record<Language, { by: (name: string) => string; none: string }> = {
-  en: { by: (name) => `Server by ${name}`, none: 'Your server' },
-  de: { by: (name) => `Server von ${name}`, none: 'Dein Server' },
+  en: { by: (name) => `${possessive(name, 'en')} server`, none: 'Your server' },
+  de: { by: (name) => `${possessive(name, 'de')} Server`, none: 'Dein Server' },
 };
 
 /** A login or service name is no person's name ("root", "taskdesk", "ubuntu"): then the label has none. */
-const NOT_A_NAME = new Set([...RESERVED_NAMES, 'root', 'ubuntu', 'debian', 'fedora', 'user', 'server']);
+export const NOT_A_NAME = new Set([...RESERVED_NAMES, 'root', 'ubuntu', 'debian', 'fedora', 'user', 'server']);
 
 /**
  * The name of the person who set this server up: on a shared server the first admin in people.json (the one the
@@ -33,7 +37,7 @@ export function ownerName(): string | null {
   return clean && !NOT_A_NAME.has(clean.toLowerCase()) ? clean : null;
 }
 
-/** "Server by Alex" / "Server von Alex"; "Your server" without a name. Outside server mode "This computer". */
+/** "Alex's server" / "Alex' Server" (German, after s, x, z: "Alexs Server" is wrong, so "Max' Server"); "Your server" without a name. Outside server mode "This computer". */
 export function serverLabel(lang: Language = 'en', owner: string | null = ownerName()): string {
   if (!isServer()) return 'This computer';
   const l = LABEL[lang] ?? LABEL.en;

@@ -27,11 +27,12 @@ export type ExtFeature = keyof typeof EXT_NEEDS;
 export const STORE_BASELINE = '0.5.0.4';
 
 /**
- * The two store items. TASKDESK_CHROME_EXTENSION_ID (chromebridge.ts) replaces the stable one on a fork. CHROME_BETA_ID
- * stays '' until the beta item exists (the release train then skips it and every server points to the stable item).
+ * The two store items. TASKDESK_CHROME_EXTENSION_ID (chromebridge.ts) replaces the stable one on a fork. A server points
+ * people to the beta item only once the store answers a version for it (`betaLive`); '' would mean no beta item (the
+ * release train then skips it and every server points to the stable item).
  */
 export const CHROME_STORE_ID: string = 'ljjadddbmdjmcoiiekinpfhlcpadgmeh';
-export const CHROME_BETA_ID: string = '';
+export const CHROME_BETA_ID: string = 'dfeojnioajkkdadpppibnlepejjamhia';
 /**
  * The first store item (versions 1.x, before the extension carried Taskdesk's version). It is gone from the store; a
  * Chrome that still runs it works on, but the app asks the person to install the new one (`legacyExtension`).

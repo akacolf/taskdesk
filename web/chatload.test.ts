@@ -63,6 +63,21 @@ test('an older page goes in front of the run, cards it brought along stay first'
   assert.equal(prependPage(list, 'm5', []), list);
 });
 
+test('a delayed older page keeps a live card answer in its place and leaves a hidden card out', () => {
+  const ask = ev('question', 20, 'ask');
+  const done = ev('done', 30, 'done');
+  const tail = ev('tail', 50);
+  const atRequest = [ask, done, tail];
+  const first = ev('first', 10);
+  const page = [first, { ...ask }, { ...done }];
+
+  const answered = { ...ask, answered: true };
+  const live = applyDelta(atRequest, { events: [answered], removed: [done.id] });
+  const merged = prependPage(live, tail.id, page, atRequest);
+  assert.deepEqual(merged, [first, answered, tail]);
+  assert.equal(merged[1], answered);
+});
+
 test('a chat cut back keeps its end and its newest question and done card', () => {
   const list = [ev('d1', 1, 'done'), ev('q1', 2, 'ask'), ev('m1', 3), ev('q2', 4, 'ask'), ev('m2', 5), ev('m3', 6), ev('m4', 7)];
   assert.equal(trimChat(list, 10), null);

@@ -33,7 +33,7 @@ struct AddCodeSheet: View {
                 } footer: { Text(tr("Saved into your vault, sealed on this phone. Taskdesk fills it like a password.")) }
                 if let e = s.error { Section { Text(e).foregroundStyle(.red).font(.subheadline) } }
                 if s.page == nil, s.error == nil {
-                    Section { ProgressView() }
+                    Section { SkeletonRows(count: 3) }
                 } else if !s.unlocked {
                     Section { Button { Task { await s.unlock(); pickFirst() } } label: { Label(tr("Open vaults with {biometry}", ["biometry": Biometry.name]), systemImage: "faceid") } }
                 } else {
@@ -57,7 +57,7 @@ struct AddCodeSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if s.busy { ProgressView() } else { Button(tr("Save")) { Task { await save() } }.disabled(!s.unlocked || target.isEmpty) }
+                    Button(tr("Save")) { Task { await save() } }.disabled(!s.unlocked || target.isEmpty).busy(s.busy)
                 }
             }
             .task { await s.load(store.api); title = link.issuer.isEmpty ? link.account : link.issuer }

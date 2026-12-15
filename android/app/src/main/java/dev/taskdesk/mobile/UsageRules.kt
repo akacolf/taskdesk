@@ -1,7 +1,10 @@
 package dev.taskdesk.mobile
 
 import dev.taskdesk.mobile.api.UsageSummary
+import java.text.DecimalFormatSymbols
+import java.text.NumberFormat
 import java.time.Instant
+import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -73,6 +76,59 @@ object UsageRules {
 
     /** Per person only for an admin with several people (as on the web). */
     fun people(s: UsageSummary): List<UsageSummary.Share> = if (s.scope == "all" && s.perPerson.size > 1) s.perPerson else emptyList()
+
+    /** Per person as who worked when (a row of days per person) when the server sends tokens per person and day;
+     *  older servers send none and keep the share rows (as on the web). */
+    fun whoWhen(s: UsageSummary): Boolean = people(s).isNotEmpty() && s.perDay.any { it.tokensByPerson != null }
+
+    /** Tokens short, like the web's compact numbers: 950, 1.2K, 12K, 3.4M, 1M, 1.2B (one decimal below 10 of a unit). */
+    fun tokens(n: Double): String {
+        if (n < 999.5) return n.roundToLong().toString()
+        val units = listOf(1e3 to "K", 1e6 to "M", 1e9 to "B")
+        var i = units.indexOfLast { n >= it.first }.coerceAtLeast(0)
+        // 999,960 is "1M", not "1000K".
+        if (i < units.size - 1 && Math.rint(n / units[i].first) >= 1000) i++
+        val v = n / units[i].first
+        val one = Math.rint(v * 10) / 10
+        if (one < 10 && one != Math.rint(one)) return String.format(Locale.US, "%.1f", one).replace('.', DecimalFormatSymbols.getInstance(I18n.locale).decimalSeparator) + units[i].second
+        return Math.rint(v).roundToLong().toString() + units[i].second
+    }
+
+    /** The biggest day of any one person: one scale for everyone, so rows compare by eye. */
+    fun tokenMax(s: UsageSummary): Double = s.perDay.flatMap { (it.tokensByPerson ?: emptyMap()).values }.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+
+    /** How strong a day's cell is (0…1): a square root keeps small days visible next to a big one, a day with any use
+     *  is at least 18 %, an empty day 0 (a faint square). */
+    fun level(n: Double, max: Double): Double = if (n > 0) 0.18 + 0.82 * Math.sqrt(minOf(n, max) / max) else 0.0
+
+    /** The days a person used any tokens. */
+    fun activeDays(s: UsageSummary, id: String): Int = s.perDay.count { (it.tokensByPerson?.get(id) ?: 0.0) > 0 }
+
+    /** A person's colour: theirs from people.json, else the web's calm colour for the id (web/team.ts `personColor`). */
+    val PERSON_PALETTE = listOf("#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#14b8a6", "#ef4444")
+    fun personHex(id: String, own: String?): String {
+        if (own != null && own.length == 7 && own.startsWith("#") && own.drop(1).toLongOrNull(16) != null) return own
+        var h = 0L
+        for (c in id) h = (h * 31 + c.code) and 0xFFFFFFFFL
+        return PERSON_PALETTE[(h % PERSON_PALETTE.size).toInt()]
+    }
+
+    /** "Mon 14 Dec" in the app's language (a cell's read-out). */
+    fun dayName(d: String): String = runCatching { LocalDate.parse(d).format(DateTimeFormatter.ofPattern("EEE d MMM", I18n.locale)) }.getOrDefault(d)
+
+    /** One cell read out (the web's tip): "Mon 14 Dec · Alice: 12K tokens · $3.20 at API prices", or "…: nothing". */
+    fun cellText(d: UsageSummary.Day, p: UsageSummary.Share, listPrice: Boolean = true): String {
+        val n = d.tokensByPerson?.get(p.id) ?: 0.0
+        return if (n > 0) tr(if (listPrice) "{day} · {person}: {tokens} tokens · {cost} at API prices" else "{day} · {person}: {tokens} tokens · {cost}", "day" to dayName(d.day), "person" to p.label, "tokens" to tokens(n), "cost" to money(d.byPerson[p.id] ?: 0.0))
+        else tr("{day} · {person}: nothing", "day" to dayName(d.day), "person" to p.label)
+    }
+
+    /** A person's row read out (the web's tip on the total). */
+    fun personText(s: UsageSummary, p: UsageSummary.Share, listPrice: Boolean = true): String =
+        tr(if (listPrice) "{tokens} tokens on {n} of {days} days · {cost} at API prices, {share} of the work" else "{tokens} tokens on {n} of {days} days · {cost}, {share} of the cost", "tokens" to NumberFormat.getIntegerInstance(I18n.locale).format(p.tokens.roundToLong()), "n" to activeDays(s, p.id), "days" to s.perDay.size, "cost" to money(p.cost), "share" to pct(p.share))
+
+    /** Today as the ledger's day (UTC), outlined in the strip. */
+    fun today(now: Instant = Instant.now()): String = now.atZone(ZoneOffset.UTC).toLocalDate().toString()
 
     /** The day's split, read out by TalkBack (the web's hover tip): "12-10: $3.69 · Claude $3.18 · …". */
     fun dayText(d: UsageSummary.Day, s: UsageSummary): String =

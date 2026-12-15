@@ -14,6 +14,7 @@ import { parseDay } from './calendar.ts';
 import { I } from './icons.tsx';
 import { CloseButton, Surface, keyAway } from './surface.tsx';
 import { RowMenu, rowMenuOpen, type Item } from './RowMenu.tsx';
+import { LiveAccesses } from './LiveAccess.tsx';
 import { ConnectorCatalog, ConnectorLogo, type KeyAsk, type RowNote } from './ConnectorCatalog.tsx';
 import { CATALOG, byAgent, connectedAs, entryOf, newName as addedName, type CatalogEntry } from './connectorCatalog.ts';
 import { isTyping, inOverlay } from './typing.ts';
@@ -802,6 +803,8 @@ export function Logins({
           rowNote={rowNote}
         />
       )}
+      {/* Protected connectors' accesses that still run, with End now (the phone approved them). */}
+      <LiveAccesses kind="account" />
       <div className="dialog-bar">
         <span className="composer-hint">
           <span className="hint-item"><Kbd>/</Kbd> {tr('search')}</span>

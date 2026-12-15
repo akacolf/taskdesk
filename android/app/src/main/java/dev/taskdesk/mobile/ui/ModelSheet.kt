@@ -90,21 +90,25 @@ fun ModelSheet(
     /** The picks of the model's options; with `onTraits` the sheet shows them as chips under the list. */
     traits: Map<String, JsonPrimitive>? = null,
     onTraits: ((Map<String, JsonPrimitive>) -> Unit)? = null,
+    /** False until the model list answered: loading rows until then (an empty list after it is "No models found"). */
+    loaded: Boolean = true,
     onPick: (provider: String, model: String?) -> Unit,
 ) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
+    // A task on one of an agent's accounts (`codex-3`) shows on its agent (OpenAI Codex; one provider per agent).
+    val here = agentPick(current, providers)
     val withModels = models.map { it.provider }.toSet()
-    val shown = providers.filter { it.ready || it.id == current.provider || it.id in withModels }
+    val shown = providers.filter { it.ready || it.id == here.provider || it.id in withModels }
         .map { ModelRows.Provider(it.id, it.name.ifBlank { it.id }, it.kind, it.ready, it.agent) }
     val recents = remember { ModelRows.recents(ctx) }
     var q by rememberSaveable { mutableStateOf("") }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     var open by remember { mutableStateOf(setOf<String>()) }
-    val tab = chosen ?: ModelRows.initialTab(shown, favorites, recents, current, auto = true)
+    val tab = chosen ?: ModelRows.initialTab(shown, favorites, recents, here, auto = true)
     val searching = q.isNotBlank()
     val list = models.map { ModelRows.Model(it.provider, it.id, it.label, it.isDefault) }
-    val rows = ModelRows.rows(list, shown, favorites, recents, tab, q, open, true, current)
+    val rows = ModelRows.rows(list, shown, favorites, recents, tab, q, open, true, here)
     val tags = ModelRows.kindTags(shown)
     val nameOf = { id: String -> shown.firstOrNull { it.id == id }?.name ?: id }
     val logoOf = { id: String -> shown.firstOrNull { it.id == id }?.let(ModelRows::logoKey) ?: "anthropic" }
@@ -157,19 +161,19 @@ fun ModelSheet(
             }
         }
         HorizontalDivider(color = p.line)
-        val options = optionsOf(models, current)
-        var picks by remember(current) { mutableStateOf(traits) }
+        val options = optionsOf(models, here)
+        var picks by remember(here) { mutableStateOf(traits) }
         val inFav = tab == ModelRows.FAV && !searching
         LazyColumn(Modifier.heightIn(min = 200.dp, max = 520.dp).padding(bottom = if (onTraits != null && options.isNotEmpty()) 0.dp else 16.dp)) {
-            if (models.isEmpty()) item { Text(tr("Loading…"), color = p.inkFaint, modifier = Modifier.padding(20.dp)) }
+            if (models.isEmpty() && !loaded) item { SkeletonRows(4) }
             else if (rows.isEmpty()) item { Text(if (inFav) tr("No favorites yet") else tr("No models found"), color = p.inkFaint, modifier = Modifier.padding(20.dp)) }
             else if (inFav) {
                 // Automatic and the favourites, then each provider's last used and recommended model.
                 val isFav = { r: ModelRows.Row -> r.provider == "auto" || ModelRows.Pick(r.provider, r.id) in favorites }
-                items(rows.filter(isFav), key = { it.key }) { r -> ModelLine(r, current, favorites, inFav = true, searching = false, nameOf, logoOf, onToggleFavorite, ::pick) }
+                items(rows.filter(isFav), key = { it.key }) { r -> ModelLine(r, here, favorites, inFav = true, searching = false, nameOf, logoOf, onToggleFavorite, ::pick) }
                 val rest = rows.filterNot(isFav)
                 if (rest.isNotEmpty()) item { SectionHead(tr("Last used & recommended")) }
-                items(rest, key = { it.key }) { r -> ModelLine(r, current, favorites, inFav = true, searching = false, nameOf, logoOf, onToggleFavorite, ::pick) }
+                items(rest, key = { it.key }) { r -> ModelLine(r, here, favorites, inFav = true, searching = false, nameOf, logoOf, onToggleFavorite, ::pick) }
             } else {
                 val pr = shown.firstOrNull { it.id == tab }
                 if (!searching && pr != null) item {
@@ -179,7 +183,7 @@ fun ModelSheet(
                     }
                 }
                 items(rows, key = { it.key }) { r ->
-                    if (r.isModel) ModelLine(r, current, favorites, inFav = false, searching = searching, nameOf, logoOf, onToggleFavorite, ::pick)
+                    if (r.isModel) ModelLine(r, here, favorites, inFav = false, searching = searching, nameOf, logoOf, onToggleFavorite, ::pick)
                     else Text(if (r.open == true) tr("Show less") else tr("Show more"), color = p.info,
                         modifier = Modifier.fillMaxWidth().clickable { open = if (r.provider in open) open - r.provider else open + r.provider }.padding(horizontal = 20.dp, vertical = 14.dp))
                 }
@@ -199,6 +203,10 @@ fun ModelSheet(
         }
     }
 }
+
+/** [pick] with its provider as its agent (ProviderUsage.agentId): `codex-3` → `codex`; Automatic and none as they are. */
+fun agentPick(pick: ModelRows.Pick, providers: List<ProviderUsage>): ModelRows.Pick =
+    if (pick.provider == "auto" || pick.provider.isEmpty()) pick else pick.copy(provider = ProviderUsage.agentId(pick.provider, providers))
 
 /** A task's model as the sheet's `current`: Automatic while routing is on, else its provider (Claude when none) and model. */
 fun currentOf(task: TaskItem) = if (task.route != null) ModelRows.Pick("auto", "auto") else ModelRows.Pick(task.provider ?: "claude", task.model ?: "")

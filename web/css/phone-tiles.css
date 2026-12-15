@@ -4,6 +4,8 @@
 .phone .phone-tile + .phone-tile { border-left: 0.5px solid var(--line); }
 .phone .phone-tile:active { background: var(--sidebar-hover); }
 .phone .phone-tile svg { width: 20px; height: 20px; color: var(--ink-muted); }
+/* Label on top, the count under it (a big count like 150 or 1200 never crowds the label). */
+.phone .phone-tile-text { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; max-width: 100%; }
 .phone .phone-tile-label { font-size: var(--fs-sm); font-weight: 500; }
 .phone .phone-tile-n { font-size: var(--fs-xs); color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .phone .phone-view-head { border-bottom: 0; }

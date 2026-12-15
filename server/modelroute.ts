@@ -6,6 +6,7 @@
 // wins and turns routing off for that task.
 //
 // Pure parts here (tested in modelroute.test.ts); the calls and the task updates are in runner.ts and tools.ts.
+import { clip } from '../web/imagerefs.ts';
 
 /** The provider and model id of "Automatic" on the wire (settings `use`, New task, POST /api/tasks). */
 export const AUTO_PROVIDER = 'auto';
@@ -14,8 +15,9 @@ export const isAuto = (v: { provider?: unknown; model?: unknown } | null | undef
 
 /** A task's routing state (Task.route): `pending` until the start call picked; `up`: it moved up after getting stuck.
  *  `pick` names the tier with Claude's model names for stored tasks: `opus` = strong, `sonnet` = fast, on every provider. */
-/** `turns`: turns done on Sonnet (the early check runs after EARLY_CHECK_TURN of them); `checked`: the early check ran. */
-export type Route = { pick: 'pending' | 'opus' | 'sonnet'; reason?: string; up?: boolean; errors?: number; turns?: number; checked?: boolean };
+/** `turns`: turns done on Sonnet (the early check runs after EARLY_CHECK_TURN of them); `checked`: the early check ran.
+ *  `mode`: this task's own mode, picked in the reply box's model picker; none: the person's setting. */
+export type Route = { pick: 'pending' | 'opus' | 'sonnet'; reason?: string; up?: boolean; errors?: number; turns?: number; checked?: boolean; mode?: RouteMode };
 
 /** How much Automatic leans to the strong model (Settings › AI providers, each person's own). Economy: one start call, doubt →
  *  fast. Balanced (default): two start calls, fast only when both agree, doubt → strong. Quality: every task on the strong
@@ -23,6 +25,8 @@ export type Route = { pick: 'pending' | 'opus' | 'sonnet'; reason?: string; up?:
 export type RouteMode = 'economy' | 'balanced' | 'quality';
 export const ROUTE_MODES: RouteMode[] = ['economy', 'balanced', 'quality'];
 export const routeModeOf = (v: unknown): RouteMode => (ROUTE_MODES.includes(v as RouteMode) ? (v as RouteMode) : 'balanced');
+/** The mode a routed task runs in: its own (Route.mode) wins over the person's setting. */
+export const taskRouteMode = (route: { mode?: unknown } | null | undefined, personMode: unknown): RouteMode => (ROUTE_MODES.includes(route?.mode as RouteMode) ? (route!.mode as RouteMode) : routeModeOf(personMode));
 /** Start calls per mode (0: no call, the task stays on the strong model). */
 export const routeCalls = (mode: RouteMode) => (mode === 'quality' ? 0 : mode === 'economy' ? 1 : 2);
 
@@ -37,9 +41,13 @@ When still in doubt, pick "strong".`;
 /** The start call's system text in a mode: Economy turns the doubt rule round. */
 export const routeSystemFor = (mode: RouteMode) => (mode === 'economy' ? routeSystem.replace('When still in doubt, pick "strong".', 'When still in doubt, pick "fast": only clearly hard work gets "strong".') : routeSystem);
 
+/** The last `max` characters of `text`, without half an emoji at the start (`clip` is the same for the end): strict
+ *  model APIs refuse a request with half a surrogate pair. */
+const clipStart = (text: string, max: number) => text.slice(-max).replace(/^[\uDC00-\uDFFF]/, '');
+
 /** The question for the start call: the task text (cut) and its folder. */
 export function routePrompt(t: { prompt: string; cwd: string; title?: string }): string {
-  const text = t.prompt.length > 5000 ? `${t.prompt.slice(0, 5000)}\n…(cut)` : t.prompt;
+  const text = t.prompt.length > 5000 ? `${clip(t.prompt, 5000)}\n…(cut)` : t.prompt;
   return `Working folder: ${t.cwd}\n\nTask:\n${text}\n\nWhich model? JSON only.`;
 }
 
@@ -48,7 +56,7 @@ export function parsePick(text: string): { model: 'opus' | 'sonnet'; reason: str
   const m = text.match(/\{[\s\S]*\}/);
   try {
     const o = JSON.parse(m ? m[0] : text) as { model?: unknown; reason?: unknown };
-    const reason = typeof o.reason === 'string' ? o.reason.trim().replace(/\s+/g, ' ').slice(0, 160) : '';
+    const reason = typeof o.reason === 'string' ? clip(o.reason.trim().replace(/\s+/g, ' '), 160) : '';
     if (o.model === 'fast' || o.model === 'sonnet') return { model: 'sonnet', reason: reason || 'A simpler task.' };
     if (o.model === 'strong' || o.model === 'opus') return { model: 'opus', reason: reason || 'A harder task.' };
   } catch {
@@ -79,8 +87,8 @@ Pick "fast" when the work stays small, reads or answers, or goes well. When in d
 
 /** The early check's question: the task and the conversation so far (its newest part when long). */
 export function earlyPrompt(t: { prompt: string; cwd: string }, transcript: string): string {
-  const task = t.prompt.length > 3000 ? `${t.prompt.slice(0, 3000)}\n…(cut)` : t.prompt;
-  const conv = transcript.length > 12000 ? `…(older part cut)\n${transcript.slice(-12000)}` : transcript;
+  const task = t.prompt.length > 3000 ? `${clip(t.prompt, 3000)}\n…(cut)` : t.prompt;
+  const conv = transcript.length > 12000 ? `…(older part cut)\n${clipStart(transcript, 12000)}` : transcript;
   return `Working folder: ${t.cwd}\n\nTask:\n${task}\n\nConversation so far:\n${conv}\n\nMove up to the strong model? JSON only.`;
 }
 
@@ -89,7 +97,7 @@ export function parseEarly(text: string): { up: boolean; reason: string } {
   const m = text.match(/\{[\s\S]*\}/);
   try {
     const o = JSON.parse(m ? m[0] : text) as { model?: unknown; reason?: unknown };
-    const reason = typeof o.reason === 'string' ? o.reason.trim().replace(/\s+/g, ' ').slice(0, 160) : '';
+    const reason = typeof o.reason === 'string' ? clip(o.reason.trim().replace(/\s+/g, ' '), 160) : '';
     if (o.model === 'strong' || o.model === 'opus') return { up: true, reason: reason || 'the task is bigger than it looked' };
   } catch {
     // below
@@ -180,23 +188,21 @@ export function runModelOf(job: { model?: string; fresh?: boolean }, _routed: bo
  *  (`fast`, tierModelsFor), else the task's model. */
 export const judgeModel = (kind: string, taskModel: string, fast = '') => (kind === 'claude' ? 'sonnet' : fast || taskModel);
 
-/** A scheduled run's model on the task's provider: Claude takes it as it is; another provider takes Claude's "sonnet"
- *  (the fast tier, runModelOf) as its own fast model (`fast`). Null: the task's model. */
-export const runModelFor = (kind: string, runModel: string | null | undefined, fast = ''): string | null =>
-  !runModel ? null : kind === 'claude' ? runModel : runModel === 'sonnet' ? fast || null : null;
+/** Claude's own model names: they mean nothing on another provider. */
+const CLAUDE_NAMES = /^(claude-|haiku|sonnet|opus|fable)/i;
+/** A scheduled run's model on the task's provider: Claude takes it as it is; another provider takes Claude's quick
+ *  tiers ("sonnet", "haiku": runModelOf's default, a job's simple triage) as its own fast model (`fast`), keeps one of
+ *  its own model ids (a job set to "gpt-…-mini"), and runs on the task's model for any other Claude name. Null: the
+ *  task's model. */
+export const runModelFor = (kind: string, runModel: string | null | undefined, fast = ''): string | null => {
+  if (!runModel) return null;
+  if (kind === 'claude') return runModel;
+  if (runModel === 'sonnet' || runModel === 'haiku') return fast || null;
+  return CLAUDE_NAMES.test(runModel) ? null : runModel;
+};
 
 /** How a model shows in an activity row: Claude's by name, others by id ('' = the provider's default model). */
 export const modelWords = (model: string) => ({ opus: 'Opus 5.5', sonnet: 'Sonnet 5.5', haiku: 'Haiku 5.5' })[model] ?? (model || 'default model');
 /** The activity row of a pick: the subscription and its model. */
 export const pickText = (provider: string, model: string, reason: string) => `Automatic: ${provider} · ${modelWords(model)} · ${reason.replace(/\.?$/, '.')}`;
 export const upText = (provider: string, model: string, why: string) => `Automatic: moved up to ${provider} · ${modelWords(model)} · ${why.replace(/^./, (c) => c.toUpperCase()).replace(/\.?$/, '.')}`;
-
-/**
- * How the SDK hands MCP servers and inline settings to Claude Code (SDK 0.3.333 / 0.3.345). The default (initialize
- * request) needs Claude Code 2.1.326+ / 2.1.327+. A server's own Claude Code is pinned (deploy/claude-code-version);
- * the person's Mac and SSH places run their own (a Mac had 2.1.278): there the command-line flags, which every version
- * reads. A local Claude Code that is older anyway (a person's own on a shared server) ends with "Claude Code is too old"
- * (runner.ts ENGINE_MISSING).
- */
-export const deliveryOptions = (ownBinary: boolean) =>
-  ownBinary ? { mcpServersDelivery: 'argv' as const, settingsDelivery: 'argv' as const } : { mcpServersDelivery: 'initialize' as const, settingsDelivery: 'initialize' as const };

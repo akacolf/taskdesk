@@ -16,7 +16,7 @@ import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sd
 import { DATA_DIR } from './store.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { personHome } from './authz.ts';
-import { uploadMayGo } from './routes/media.ts';
+import { uploadMayGo, writeUnique } from './routes/media.ts';
 import { runAs } from './runas.ts';
 import { type Place, type PlaceStatus, httpsOrigin, setMacPlaces, sq } from './places.ts';
 import { execOnMac, macCanSpawn, macStatus, sameComputer, spawnOnMac } from './macchannel.ts';
@@ -168,9 +168,7 @@ export async function fetchMacFiles(person: string | null, files: string[], task
       if (!f.startsWith('/')) return f;
       const r = await execOnMac(person, { script: `cat -- ${sq(f)}`, cwd: '~', taskId, label: `copy ${f} for a card`, timeoutMs: 120_000, maxBytes: 300 << 20 });
       if (r.code !== 0) return f;
-      const to = path.join(dir, `${Date.now().toString(36)}-${path.basename(f)}`);
-      fs.writeFileSync(to, r.out);
-      return to;
+      return writeUnique(dir, `${Date.now().toString(36)}-${path.basename(f)}`, r.out);
     }),
   );
 }

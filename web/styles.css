@@ -1438,7 +1438,7 @@ body.has-netbar .app { height: calc(100% - var(--netbar-h)); }
 .dock-summary { color: var(--ink); font-size: var(--fs-md); }
 .dock-opts { display: flex; flex-direction: column; gap: 6px; }
 .dock-opt-wrap { position: relative; display: flex; align-items: stretch; gap: 6px; min-width: 0; }
-.dock-opt kbd { margin-top: 1px; flex: none; }
+.dock-opt kbd { align-self: center; flex: none; }
 .dock-opt .opt-text { flex: 1; min-width: 0; }
 .dock-opt.first:hover { background: color-mix(in srgb, var(--action) 92%, var(--surface)); }
 .dock-opt.first kbd { background: transparent; color: inherit; border-color: color-mix(in srgb, var(--on-action) 30%, transparent); }
@@ -1706,11 +1706,15 @@ label.set-row { cursor: pointer; }
   .settings-nav:has(.settings-hits) .settings-search { flex: 1 0 100%; margin: 0 0 4px; }
   .settings-nav:has(.settings-hits) .settings-hits { flex: 1 0 100%; }
 }
-/* Phone reading size: chat text one step above the desktop's, like the list titles; no key hints on buttons. */
+/* Phone reading size: chat text one step above the desktop's, like the list titles; no key hints on buttons, no voice shortcuts on a phone. */
 @media (max-width: 700px) {
   .phone .md, .phone .msg-user, .phone .tgroup-line, .phone .trow-line, .phone .orch { font-size: var(--fs-base); }
   .phone .md { line-height: 24px; }
   .btn:not(.kb-key) kbd { display: none; }
+  html:not(.electron) .settings.phone-page .voice-shortcuts { display: none; }
+}
+@media (pointer: coarse) {
+  .voice-shortcuts { display: none; }
 }
 
 /* Setup checklist marks and steps (web/SetupChecklist.tsx) */
@@ -1954,11 +1958,12 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .next-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-right: 4px; border-radius: var(--radius-sm); font-size: var(--fs-xs); font-weight: 500; border: 0; background: none; color: var(--ink-muted); padding: 0 8px; }
 .next-btn:hover { color: var(--ink); background: var(--surface-hover); }
 .reply-stub { max-width: 704px; margin: 0 auto; display: flex; align-items: center; gap: 8px; }
-.reply-stub-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px 0 14px; border: 0; border-radius: var(--radius-md); background: var(--surface); box-shadow: 0 0 0 1px var(--line); color: var(--ink-faint); font: inherit; font-size: var(--fs-md); text-align: left; cursor: text; justify-content: flex-start; font-weight: 400; }
-.reply-stub-field:hover { box-shadow: 0 0 0 1px var(--line-soft, var(--ink-faint)); }
+/* The closed reply box: one field with Attach on the left and the mic on the right, inside it. */
+.reply-stub-box { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px; border-radius: var(--radius-md); background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.reply-stub-box:hover { box-shadow: 0 0 0 1px var(--line-soft, var(--ink-faint)); }
+.reply-stub-box > button:not(.reply-stub-field) { flex: none; }
+.reply-stub-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 6px; border: 0; border-radius: 0; background: none !important; box-shadow: none; color: var(--ink-faint); font: inherit; font-size: var(--fs-md); text-align: left; cursor: text; justify-content: flex-start; font-weight: 400; }
 .reply-stub-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.reply-stub-ask { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px; border: 0; border-radius: var(--radius-md); background: none; color: var(--ink-muted); font: inherit; font-size: var(--fs-sm); font-weight: 400; }
-.reply-stub-ask:hover { color: var(--ink); background: var(--surface-hover); }
 .dock-card.done .dock-body, .dock-card.ask:not(.approval) .dock-body { padding-top: 14px; }
 .dock-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding-top: 2px; }
 .chat-body .note.danger { background: none; padding: 2px 0 2px 12px; border-radius: 0; box-shadow: inset 2px 0 0 var(--danger); font-size: var(--fs-xs); color: var(--ink-muted); overflow-wrap: anywhere; }
@@ -1975,7 +1980,7 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .usum > .card { flex: 1 1 130px; min-width: 0; gap: 2px; padding: 10px 14px; }
 .usum b { font-size: var(--fs-xl); font-weight: 600; font-variant-numeric: tabular-nums; }
 .usum .muted { font-size: var(--fs-xs); }
-.umonth { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
+.umonth { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 0 12px; }
 .umonth b { min-width: 9em; text-align: center; font-weight: 600; }
 .umonth button:disabled { opacity: 0.3; pointer-events: none; }
 
@@ -2206,11 +2211,11 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .preview-head { display: flex; align-items: center; gap: 4px; flex: none; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); -webkit-app-region: drag; height: var(--bar-h); }
 .chat-title .title-btn { font-weight: 600; }
 
-/* Chat: centred column, no bubbles except my own, cards as shadcn Cards */
+/* Chat: centred column, bubbles only for people (mine on the right, a teammate's on the left), cards as shadcn Cards */
 .chat-body { max-width: 760px; gap: 16px; padding-top: 28px; }
 .msg-user { align-self: flex-end; max-width: 82%; background: var(--bubble-out); border-radius: var(--radius-bubble); padding: 8px 14px; }
-.msg-user.other { background: transparent; padding: 0; }
-.msg-row.user.other { align-self: flex-start; align-items: flex-start; max-width: 100%; }
+.msg-user.other { align-self: flex-start; }
+.msg-row.user.other { align-self: flex-start; align-items: flex-start; }
 .msg-author { display: flex; align-items: center; margin: -1px 0 4px; font-weight: 500; color: var(--ink-muted); font-size: var(--fs-xs); gap: 5px; }
 .dock-opt { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 10px; text-align: left; padding: 9px 12px; color: var(--ink); font: inherit; border-radius: 6px; box-shadow: none; border: 1px solid var(--line); background: var(--surface); }
 .dock-opt:hover { background: var(--surface-hover); }
@@ -2321,14 +2326,15 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 ::highlight(taskdesk-find) { background-color: rgb(250 204 21 / 0.45); color: inherit; }
 ::highlight(taskdesk-find-now) { background-color: rgb(249 115 22 / 0.75); color: inherit; }
 
-/* GitHub star prompt (StarPrompt.tsx), a card top right like T3 Code's. */
-.star-card { position: fixed; top: 54px; right: 14px; z-index: 85; box-sizing: border-box; width: 340px; display: flex; align-items: flex-start; gap: 10px; padding: 12px 10px 12px 14px; border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 8px 24px rgba(0, 0, 0, 0.16); font-size: var(--fs-sm); line-height: 18px; animation: td-enter var(--dur-slow) var(--ease) both; -webkit-app-region: no-drag; }
+/* GitHub star prompt (StarPrompt.tsx): a card at the foot of the sidebar, above the account row, while it asks. Part of
+   the sidebar, not fixed over the page, so it covers no list (#1196); framed like the setup box (.apps-box) above it. */
+.star-card { box-sizing: border-box; margin: 0 12px 8px; display: flex; align-items: flex-start; gap: 10px; padding: 12px 10px 12px 14px; border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line); font-size: var(--fs-sm); line-height: 18px; animation: td-enter var(--dur-slow) var(--ease) both; -webkit-app-region: no-drag; }
 .star-icon { flex: none; display: inline-flex; margin-top: 1px; color: #d97706; }
 .star-icon svg { fill: #fbbf24; }
 .star-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .star-text strong { font-weight: 600; }
 .star-text > span { color: var(--ink-muted); }
-.star-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+.star-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 10px; }
 .star-actions button { height: 28px; border: 0; box-shadow: none; padding: 0 12px; border-radius: 7px; font-size: var(--fs-xs); font-weight: 600; }
 .star-actions .star-ghost { color: var(--ink); }
 .star-actions .star-ghost:hover { background: var(--surface-hover); }
@@ -2624,7 +2630,7 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .hire-link { height: auto; border: 0; background: none; padding: 0; color: var(--ink-muted); font: inherit; font-size: var(--fs-xs); font-weight: 400; text-decoration: underline; cursor: pointer; }
 .hire-link:hover { color: var(--ink); }
 .hire-change { align-self: flex-start; }
-.hire-job { width: 100%; box-sizing: border-box; border: 0; border-radius: var(--radius-md); box-shadow: 0 0 0 1px var(--line); background: var(--surface); padding: 12px 14px; font: inherit; font-size: var(--fs-base); line-height: 1.5; color: var(--ink); outline: none; resize: vertical; min-height: 96px; }
+.hire-job { width: 100%; box-sizing: border-box; border: 0; border-radius: var(--radius-md); box-shadow: 0 0 0 1px var(--line); background: var(--surface); padding: 12px 14px; font: inherit; font-size: var(--fs-base); line-height: 1.5; color: var(--ink); outline: none; resize: vertical; min-height: 96px; max-height: 30vh; }
 .hire-job:focus { box-shadow: 0 0 0 1.5px var(--ink-muted); }
 .hire-field { display: flex; flex-direction: column; gap: 5px; font-size: var(--fs-xs); color: var(--ink-muted); flex: 1; min-width: 0; }
 .hire-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
@@ -2638,9 +2644,9 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .hire-blank-go { margin-left: auto; white-space: nowrap; font-size: var(--fs-sm); font-weight: 600; }
 .hire-area { display: flex; flex-direction: column; }
 .hire-bigface { font-size: var(--fs-3xl); line-height: 1; }
-.hire-split { display: grid; grid-template-columns: 280px 1fr; gap: 18px; align-items: start; }
-.hire-list { display: flex; flex-direction: column; gap: 1px; border-right: 1px solid var(--line); padding-right: 12px; max-height: 70vh; overflow-y: auto; }
-.hire-search { border: 0; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line); background: var(--surface); padding: 7px 10px; font: inherit; font-size: var(--fs-sm); color: var(--ink); outline: none; margin-bottom: 8px; }
+.hire-split { display: grid; grid-template-columns: 280px 1fr; gap: 18px; align-items: stretch; }
+.hire-list { display: flex; flex-direction: column; gap: 1px; border-right: 1px solid var(--line); padding-right: 12px; height: 0; min-height: 100%; max-height: 70vh; overflow-y: auto; }
+.hire-search { border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: none; background: var(--surface); padding: 6px 9px; font: inherit; font-size: var(--fs-sm); color: var(--ink); outline: none; margin-bottom: 8px; }
 .hire-item { display: flex; gap: 8px; align-items: center; width: 100%; height: 30px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
 .hire-item:hover { background: var(--surface-hover); }
 .hire-item.on { background: var(--surface-strong); font-weight: 600; }

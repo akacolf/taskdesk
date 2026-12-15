@@ -330,6 +330,17 @@ const BUILTINS: { name: string; description: string; parameters: Record<string, 
 ];
 
 const cut = (s: string, max = OUT_MAX) => (s.length <= max ? s : `${s.slice(0, max / 2)}\n… [${s.length - max} characters cut] …\n${s.slice(-max / 2)}`);
+
+/** Leave room for the omission note and any error prefix so delivery to the model never cuts the command a second time. */
+function commandText(out: string, dropped: number, tail = ''): string {
+  const text = out.trimEnd();
+  const budget = OUT_MAX - tail.length - 'Error: '.length;
+  if (!dropped && text.length <= budget) return text + tail;
+  const note = (count: number) => `\n… [${count} characters cut] …\n`;
+  const keep = Math.min(text.length, budget - note(dropped + text.length).length);
+  const split = Math.ceil(keep / 2);
+  return text.slice(0, split) + note(dropped + text.length - keep) + text.slice(text.length - (keep - split)) + tail;
+}
 const str = (v: unknown) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
 
 /** After the command's own process exits, output still in the pipes is read this long. A child it started in the
@@ -360,15 +371,20 @@ export function releasePipes(child: ChildProcess): void {
  * a child started in the background keeps running and is not waited for. At the timeout or the abort the whole process
  * group ends (background children too, since the command did not finish).
  */
-export function runCommand(cmd: string, args: string[], o: { cwd: string; env?: Record<string, string>; timeoutMs: number; signal?: AbortSignal; shell?: boolean }): Promise<{ out: string; code: number | null; timedOut: boolean; signal?: NodeJS.Signals }> {
-  if (o.signal?.aborted) return Promise.resolve({ out: '', code: null, timedOut: false });
+export function runCommand(cmd: string, args: string[], o: { cwd: string; env?: Record<string, string>; timeoutMs: number; signal?: AbortSignal; shell?: boolean }): Promise<{ out: string; code: number | null; timedOut: boolean; signal?: NodeJS.Signals; dropped: number }> {
+  if (o.signal?.aborted) return Promise.resolve({ out: '', code: null, timedOut: false, dropped: 0 });
   return new Promise((resolve) => {
     let out = '';
+    // Characters of the middle left out while the output streamed: `cut` counts them in its note.
+    let dropped = 0;
     let timedOut = false;
     const child = spawn(cmd, args, { cwd: o.cwd, env: o.env ?? (process.env as Record<string, string>), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const add = (d: string) => {
       out += d;
-      if (out.length > OUT_MAX * 4) out = `${out.slice(0, OUT_MAX)}${out.slice(-OUT_MAX * 2)}`;
+      if (out.length > OUT_MAX * 4) {
+        dropped += out.length - OUT_MAX * 3;
+        out = `${out.slice(0, OUT_MAX)}${out.slice(-OUT_MAX * 2)}`;
+      }
     };
     child.stdout.setEncoding('utf8').on('data', add);
     child.stderr.setEncoding('utf8').on('data', add);
@@ -390,9 +406,21 @@ export function runCommand(cmd: string, args: string[], o: { cwd: string; env?: 
       if (drain) clearTimeout(drain);
       o.signal?.removeEventListener('abort', kill);
       releasePipes(child);
-      resolve({ out, code, timedOut, ...(signal ? { signal } : {}) });
+      resolve({ out, code, timedOut, dropped, ...(signal ? { signal } : {}) });
     }
   });
+}
+
+/** What a binary file is, from its first bytes, for Read's answer: `, a PNG image` or nothing. */
+function binaryKind(b: Buffer): string {
+  const starts = (sig: number[], at = 0) => sig.every((x, i) => b[at + i] === x);
+  if (starts([0x89, 0x50, 0x4e, 0x47])) return ', a PNG image';
+  if (starts([0xff, 0xd8, 0xff])) return ', a JPEG image';
+  if (starts([0x47, 0x49, 0x46, 0x38])) return ', a GIF image';
+  if (starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8)) return ', a WebP image';
+  if (starts([0x25, 0x50, 0x44, 0x46])) return ', a PDF';
+  if (starts([0x50, 0x4b, 0x03, 0x04])) return ', a zip archive (also docx, xlsx, jar)';
+  return '';
 }
 
 let hasRg: boolean | null = null;
@@ -414,19 +442,26 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
       const timeoutMs = Math.min(Math.max(Number(a.timeout) || 120_000, 1000), 600_000);
       const r = await runCommand('bash', ['-c', command], { cwd: o.cwd, env: o.env, timeoutMs, signal: o.signal });
       const tail = r.timedOut ? `\n[timed out after ${timeoutMs} ms]` : r.code === null ? `\n[${r.signal ?? 'cancelled'}]` : r.code ? `\n[exit code ${r.code}]` : '';
-      return { text: cut(r.out.trimEnd()) + tail || '(no output)', isError: r.timedOut || r.code !== 0 };
+      return { text: commandText(r.out, r.dropped, tail) || '(no output)', isError: r.timedOut || r.code !== 0 };
     }
     case 'Read': {
       const file = abs(a.file_path);
-      const text = fs.readFileSync(file, 'utf8');
+      const bytes = fs.readFileSync(file);
+      // A binary file (a NUL byte near the start, git's test) would reach the model as thousands of characters of
+      // mojibake: say what it is instead, as Claude Code's Read does for files it cannot show.
+      if (bytes.subarray(0, 8000).includes(0)) return { text: `${file} is a binary file (${bytes.length} bytes${binaryKind(bytes)}): Read shows only text. Look at it with Bash (file, xxd, a converter) if you need to.`, isError: true };
+      const text = bytes.toString('utf8');
+      if (!text) return { text: '(empty file)' };
       // The newline that ends the last line starts no line of its own (cat -n, Claude Code's Read). A CRLF line end
       // shows as a plain one: the model writes \n, and Edit matches that in a CRLF file.
       const lines = text.replace(/\r?\n$/, '').split(/\r?\n/);
       const from = Math.max(1, Number(a.offset) || 1);
+      // Past the end is no empty file: a model told so may write over the file.
+      if (from > lines.length) return { text: `offset ${from} is past the end of ${file}: it has ${lines.length} line${lines.length === 1 ? '' : 's'}.`, isError: true };
       const n = Math.max(1, Number(a.limit) || 2000);
       const shown = lines.slice(from - 1, from - 1 + n).map((l, i) => `${String(from + i).padStart(6)}\t${l.length > 2000 ? `${l.slice(0, 2000)}…` : l}`);
       const more = from - 1 + n < lines.length ? `\n[${lines.length - (from - 1 + n)} more lines: read on with offset ${from + n}]` : '';
-      return { text: cut(shown.join('\n') + more) || '(empty file)' };
+      return { text: cut(shown.join('\n') + more) };
     }
     case 'Write': {
       const file = abs(a.file_path);
@@ -468,9 +503,9 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
         ? ['-n', '--no-heading', '--max-columns', '400', ...(a.ignore_case ? ['-i'] : []), ...(a.glob ? ['--glob', str(a.glob)] : []), '-e', str(a.pattern), where]
         : ['-rnE', '--exclude-dir=node_modules', '--exclude-dir=.git', ...(a.ignore_case ? ['-i'] : []), ...(a.glob ? [`--include=${str(a.glob)}`] : []), '-e', str(a.pattern), where];
       const r = await runCommand(hasRg ? 'rg' : 'grep', args, { cwd: o.cwd, timeoutMs: 60_000, signal: o.signal });
-      if (r.timedOut || r.code === null) return { text: cut(r.out.trimEnd()) + `\n[${r.timedOut ? 'timed out' : r.signal ?? 'cancelled'}]`, isError: true };
+      if (r.timedOut || r.code === null) return { text: commandText(r.out, r.dropped, `\n[${r.timedOut ? 'timed out' : r.signal ?? 'cancelled'}]`), isError: true };
       if (r.code === 1 && !r.out.trim()) return { text: 'No matches.' };
-      return { text: cut(r.out.trimEnd()) || 'No matches.', isError: r.code > 1 };
+      return { text: commandText(r.out, r.dropped) || 'No matches.', isError: r.code > 1 };
     }
   }
   return { text: `Unknown tool ${name}.`, isError: true };

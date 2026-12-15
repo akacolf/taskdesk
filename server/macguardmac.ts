@@ -158,6 +158,14 @@ export function revokeGrant(text: unknown, signature: unknown): { ok: boolean; e
   return { ok: true };
 }
 
+/** End now from the person's app (web or desktop app, server/liveaccess.ts): no signature, since it only takes a grant
+ *  away. A server can already refuse every job; ending one early can neither make nor stretch anything here. */
+export function endGrantHere(id: unknown): { ok: boolean; error?: string } {
+  if (typeof id !== 'string' || !/^mac_[a-f0-9]{6,32}$/.test(id)) return { ok: false, error: 'No such grant.' };
+  if (live().delete(id)) keep();
+  return { ok: true };
+}
+
 /** An unpair signed before this long before the pairing it would end is refused (clocks of phone and Mac differ). */
 const UNPAIR_SKEW_MS = 2 * 60_000;
 /**
@@ -346,7 +354,7 @@ export function askHere(req: { id: unknown; rev?: unknown; task: unknown; taskTi
     rev,
     run: async () => {
       if (p.gone) return;
-      const r = await shown(p, { title: 'Taskdesk: use this computer?', info: `${String(req.taskTitle ?? '').slice(0, 120)}\n\n${String(req.reason ?? '').slice(0, 1200)}`, window: macWindow() });
+      const r = await shown(p, { title: 'Taskdesk: use this computer?', info: `${String(req.reason ?? '').slice(0, 1200)}\n\n${String(req.taskTitle ?? '').slice(0, 120)}`, window: macWindow() });
       if (p.gone) return;
       if (!r.ok || typeof r.minutes !== 'number') return answer({ id, rev, ok: false });
       const now = Date.now();

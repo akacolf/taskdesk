@@ -79,12 +79,12 @@ test('answered by: the first person message after the answered card', () => {
 
 test('a teammate’s reply on my task is announced; my own and replies on other tasks are not', () => {
   asAna();
-  const msg = (person?: string, by: 'person' | 'agent' = 'person') => ev({ kind: 'user', by, person, text: 'x', mode: 'continue' }, 'm');
+  const msg = (person?: string, by: 'person' | 'system' = 'person') => ev({ kind: 'user', by, person, text: 'x', mode: 'continue' }, 'm');
   assert.equal(teammateNote(msg('ben'), task('a', 'ana')), 'Ben replied on “Task a”');
   assert.equal(teammateNote(msg('ben'), task('a', 'ana'), true), 'Ben answered “Task a”');
   assert.equal(teammateNote(msg('ana'), task('a', 'ana')), null);
   assert.equal(teammateNote(msg('ana'), task('b', 'ben')), null);
-  assert.equal(teammateNote(msg('ben', 'agent'), task('a', 'ana')), null);
+  assert.equal(teammateNote(msg('ben', 'system'), task('a', 'ana')), null);
   assert.equal(teammateNote(ev({ kind: 'assistant', text: 'x' }, 'z'), task('a', 'ana')), null);
   assert.equal(teammateNote(msg('ben'), undefined), null);
 });

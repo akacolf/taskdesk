@@ -22,6 +22,7 @@ import { Input } from "./components/ui/input.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 import { Label } from "./components/ui/label.tsx";
 import { SetGroup } from "./Settings.tsx";
+import { LiveAccesses } from "./LiveAccess.tsx";
 
 type Ev<K extends ChatEvent["kind"]> = Extract<ChatEvent, { kind: K }>;
 export const MAC_EVENT = "taskdesk:mac";
@@ -250,10 +251,9 @@ function ChromeBridgeRow({ online }: { online: boolean }) {
   const storeUrl = st?.storeUrl || "";
   const menuItems = [
     ...(!connected ? [{ label: tr("Copy connect code"), run: () => void connectCode() }] : []),
-    ...(!connected && online ? [{ label: tr("Developer install on your computer"), run: () => void install() }] : []),
-    ...(connected && online ? [{ label: tr("Update & reload extension"), run: () => void install() }] : []),
+    // One developer-install item: the paired computer writes the files when it is online, else the ZIP is downloaded.
+    { label: connected && online ? tr("Update & reload extension") : tr("Developer install (load unpacked)"), run: () => void (online ? install() : download()) },
     ...(connected ? [{ label: tr("Reload extension"), run: () => void reloadExt() }] : []),
-    { label: tr("Download extension (.zip, developer install)"), run: () => void download() },
     ...(connected ? [{ label: tr("Disconnect Chrome"), danger: true, confirmTitle: tr("Disconnect Chrome?"), confirm: tr("Agents lose the Chrome connection until you connect it again. Its token is replaced."), run: () => void disconnect() }] : []),
   ];
 
@@ -835,6 +835,8 @@ export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: (
               {/* The Computer guard is the Mac's (Touch ID decides there); a Windows or Linux computer has none. */}
               {rows.some((m) => (m.platform ?? "mac") === "mac") && <MacGuard guard={s.guard ?? null} online={s.online} />}
             </SetGroup>
+            {/* Computer guard grants that still run, with End now (approved on the phone or with Touch ID). */}
+            <LiveAccesses kind="computer" />
 
             <Collapsible asChild open={logOpen} onOpenChange={setLogOpen}>
               <div className="mgroup mac-log">

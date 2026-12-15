@@ -32,18 +32,24 @@ struct ModelPicker: View {
     static func current(of task: TaskItem) -> ModelRows.Pick {
         task.route != nil ? .init(provider: "auto", model: "auto") : .init(provider: task.provider ?? "claude", model: task.model ?? "")
     }
+    /// The model in use with its provider as its agent: a task on one of an agent's accounts (`codex-3`) shows on
+    /// OpenAI Codex (ProviderUsage.agent, one provider per agent).
+    private var here: ModelRows.Pick {
+        current.provider == "auto" || current.provider.isEmpty ? current
+            : .init(provider: ProviderUsage.agentId(of: current.provider, in: providers), model: current.model)
+    }
     private var shown: [ModelRows.Provider] {
         let ids = Set((models ?? []).map(\.provider))
-        return providers.filter { $0.ready || $0.id == current.provider || ids.contains($0.id) }
+        return providers.filter { $0.ready || $0.id == here.provider || ids.contains($0.id) }
             .map { ModelRows.Provider(id: $0.id, name: $0.name, kind: $0.kind, ready: $0.ready, agent: $0.agent) }
     }
     private var rows: [ModelRows.Row] {
         guard let models else { return [] }
         let list = models.map { ModelRows.Model(provider: $0.provider, id: $0.id, label: $0.label, isDefault: $0.isDefault) }
-        return ModelRows.rows(models: list, providers: shown, favs: favs, recents: recents, tab: tab ?? ModelRows.fav, q: q, open: open, auto: true, current: current)
+        return ModelRows.rows(models: list, providers: shown, favs: favs, recents: recents, tab: tab ?? ModelRows.fav, q: q, open: open, auto: true, current: here)
     }
     /// The options of the task's model (Reasoning, Speed, Ultracode, …), from its row of `GET /api/models`.
-    private var options: [ModelOptions.Descriptor] { Self.options(models ?? [], current) }
+    private var options: [ModelOptions.Descriptor] { Self.options(models ?? [], here) }
 
     /// The options of a model (from its row of `GET /api/models`); none for Automatic and the default model.
     static func options(_ models: [ModelItem], _ current: ModelRows.Pick) -> [ModelOptions.Descriptor] {
@@ -58,7 +64,7 @@ struct ModelPicker: View {
         NavigationStack {
             VStack(spacing: 0) {
                 searchField
-                if shown.count > 0 { rail }
+                if shown.count > 0 { rail } else if models == nil && failed == nil { skeletonRail }
                 Divider()
                 content
             }
@@ -72,17 +78,31 @@ struct ModelPicker: View {
         .task { await load() }
     }
 
+    /// The last answer per server: a second open shows the models at once while they load again behind.
+    nonisolated(unsafe) private static var cache: [String: (models: [ModelItem], providers: [ProviderUsage], favs: [ModelRows.Pick])] = [:]
+
     private func load() async {
+        let key = "\(api.pairing.id)"
+        if models == nil, let c = Self.cache[key] {
+            models = c.models; providers = c.providers; favs = c.favs
+            if tab == nil, let startTab { tab = startTab }
+            if tab == nil { tab = ModelRows.initialTab(providers: shown, favs: favs, recents: recents, current: current, auto: true) }
+        }
         async let m = api.models()
         async let p = api.providers()
         async let f = api.favorites()
-        do { models = try await m } catch { failed = tr("Could not load the models: {error}", ["error": error.localizedDescription]) }
-        providers = (try? await p) ?? []
+        var fresh: [ModelItem]?
+        do { fresh = try await m } catch { if models == nil { failed = tr("Could not load the models: {error}", ["error": error.localizedDescription]) } }
+        let freshProviders = try? await p
         // An older server has no favourites route: the picker works without them.
-        favs = (try? await f) ?? []
+        let freshFavs = try? await f
+        if let fresh { models = fresh }
+        if let freshProviders { providers = freshProviders }
+        if let freshFavs { favs = freshFavs }
+        if let fresh { Self.cache[key] = (fresh, freshProviders ?? providers, freshFavs ?? favs) }
         if tab == nil, let startTab { tab = startTab }
         if tab == nil {
-            tab = ModelRows.initialTab(providers: shown, favs: favs, recents: recents, current: current, auto: true)
+            tab = ModelRows.initialTab(providers: shown, favs: favs, recents: recents, current: here, auto: true)
         }
     }
 
@@ -189,6 +209,15 @@ struct ModelPicker: View {
         }
     }
 
+    /// The rail's shape while the first answer loads: the tab squares, shimmering.
+    private var skeletonRail: some View {
+        HStack(spacing: 8) {
+            ForEach(0..<6, id: \.self) { _ in Skeleton(width: 44, height: 44, radius: 12) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.bottom, 10)
+    }
+
     private func railButton<L: View>(id: String, label: String, dim: Bool, @ViewBuilder _ logo: @escaping (Bool) -> L) -> some View {
         let on = tab == id && !searching
         return Button {
@@ -207,10 +236,13 @@ struct ModelPicker: View {
 
     @ViewBuilder private var content: some View {
         if models == nil {
-            VStack(spacing: 8) {
-                if let failed { Text(failed).foregroundStyle(.secondary).multilineTextAlignment(.center) } else { ProgressView(); Text(tr("Loading…")).foregroundStyle(.secondary) }
+            if let failed {
+                Text(failed).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).padding()
+            } else {
+                List { Section { SkeletonRows(count: 6) } }
+                    .listStyle(.insetGrouped)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity).padding()
         } else {
             List {
                 let all = rows
@@ -250,7 +282,7 @@ struct ModelPicker: View {
 
     private func modelRow(_ r: ModelRows.Row) -> some View {
         let isAuto = r.provider == "auto"
-        let sel = r.provider == current.provider && (r.id == current.model || (current.model.isEmpty && r.isDefault == true))
+        let sel = r.provider == here.provider && (r.id == here.model || (here.model.isEmpty && r.isDefault == true))
         let fav = favs.contains(.init(provider: r.provider, model: r.id))
         let inFav = tab == ModelRows.fav && !searching
         let name = providers.first { $0.id == r.provider }?.name ?? r.provider

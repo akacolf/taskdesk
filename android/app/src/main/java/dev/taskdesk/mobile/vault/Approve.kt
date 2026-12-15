@@ -121,6 +121,35 @@ object Approve {
         }
     }
 
+    // The approval popup's text (ios ApprovalFace): the site first, the rest small.
+
+    /** Does a login's title only repeat its site ("Salesforce" for salesforce.com)? Then the popup leaves it out. */
+    fun repeatsSite(title: String, hosts: List<String>): Boolean {
+        val t = title.lowercase().filter { it.isLetterOrDigit() }
+        if (t.isEmpty()) return true
+        return hosts.any { h ->
+            val host = h.lowercase().removePrefix("www.")
+            val whole = host.filter { it.isLetterOrDigit() }
+            val parts = host.split('.')
+            val name = (if (parts.size > 1) parts[parts.size - 2] else host).filter { it.isLetterOrDigit() }
+            t == whole || t == name
+        }
+    }
+
+    /** "Work · 1Password": each vault once, with its password manager when known. */
+    fun source(vaults: List<Pair<String, String?>>): String? {
+        val parts = vaults.map { (name, m) -> listOfNotNull(name, managerName(m)).joinToString(" · ") }.distinct()
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
+    }
+
+    fun managerName(m: String?): String? = when (m) {
+        "onepassword" -> "1Password" // i18n-ignore: a product name
+        "bitwarden" -> "Bitwarden" // i18n-ignore: a product name
+        "keepassxc" -> "KeePassXC" // i18n-ignore: a product name
+        "taskdesk" -> "Taskdesk" // i18n-ignore: a product name
+        else -> null
+    }
+
     /** A change is approved only from its signed text; one the server sends without one cannot be shown truly. */
     fun loginCannotShow(g: LoginGrant): Boolean = g.kind == "change" && g.shown.let { it == null || (if (it.kind == "logins-change") changeLines(it) else null) == null }
 

@@ -55,7 +55,6 @@ test('the phone may set its own Working chip and language', () => {
   assert.equal(ok('POST', '/api/settings/lean'), false, 'Lean mode is gone: it is the only mode');
   assert.equal(ok('POST', '/api/settings/working-chip'), true);
   assert.equal(ok('GET', '/api/settings/working-chip'), false);
-  assert.equal(ok('POST', '/api/settings/chat-steps'), true, 'Steps in the chat from the phones');
   assert.equal(ok('POST', '/api/settings/language'), true);
   assert.equal(ok('POST', '/api/settings/name'), true);
   assert.equal(ok('POST', '/api/settings/names-in-app-language'), true);
@@ -69,6 +68,9 @@ test('the phone reads and changes the personal switches, dictation choices and p
   assert.equal(ok('POST', '/api/settings/personal'), true);
   assert.equal(ok('DELETE', '/api/settings/personal'), false);
   assert.equal(ok('POST', '/api/settings/personal/x'), false);
+  // Settings › App › Agents may use the clipboard: read through /personal, changed through its own route.
+  assert.equal(ok('POST', '/api/settings/clipboard'), true);
+  assert.equal(ok('GET', '/api/settings/clipboard'), false);
   assert.equal(ok('GET', '/api/speech/prefs'), true);
   assert.equal(ok('POST', '/api/speech/prefs'), true);
   for (const p of ['/api/speech/machine', '/api/speech/learn', '/api/speech/openrouter-models', '/api/speech/prefs/x', '/api/speech/models/x/download', '/api/speech/models/x/cancel', '/api/speech/models/x/delete', '/api/speech/models/x', '/api/speech/models/x/use/y', '/api/speech/key/x', '/api/speech/test/x']) {
@@ -508,5 +510,17 @@ test('the phone may check a connector and set its level (the route refuses agent
     ['POST', '/api/logins/level/x'],
     ['POST', '/api/logins/finish'],
     ['GET', '/api/logins/redirect'],
+  ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
+});
+
+test('Settings parity: Settings › GitHub on the phone reads and changes the GitHub App and signs out (the routes refuse agents)', () => {
+  assert.equal(ok('GET', '/api/github/app'), true);
+  assert.equal(ok('POST', '/api/github/app'), true);
+  assert.equal(ok('POST', '/api/github/logout'), true);
+  for (const [m, p] of [
+    ['GET', '/api/github/logout'],
+    ['DELETE', '/api/github/app'],
+    ['POST', '/api/github/app/x'],
+    ['POST', '/api/github/logout/x'],
   ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
 });

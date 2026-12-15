@@ -11,9 +11,9 @@ test('every engine that runs on a computer names what it starts there, the other
   assert.equal(agentBin('claude'), 'claude');
   assert.equal(agentBin('antigravity'), 'agy');
   assert.equal(agentBin('acp', 'kiro'), 'kiro-cli');
-  assert.equal(agentBin('codex'), null);
+  assert.equal(agentBin('codex'), 'codex');
   const bins = computerBins();
-  for (const b of ['claude', 'agy', ...AGENTS.map((a) => a.bin)]) assert.ok(bins.includes(b), b);
+  for (const b of ['claude', 'agy', 'codex', ...AGENTS.map((a) => a.bin)]) assert.ok(bins.includes(b), b);
 });
 
 test('not installed, not signed in, or ready', () => {

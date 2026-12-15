@@ -1,6 +1,7 @@
 // Pure helpers for the default model cache and NewSession's model resolution (tested in defaultModel.test.ts).
 import type { Model, ProviderKind, ProviderStatus } from './api.ts';
 import { t } from './i18n.ts';
+import { agentIdOf, providerOf } from './provideraccount.ts';
 
 export type ModelPick = { provider: string; model: string };
 
@@ -39,13 +40,13 @@ export function parseSavedDefault(raw: string | null): SavedDefault | null {
 export function serializeSavedDefault(
   use: ModelPick,
   models: Model[],
-  providers: Pick<ProviderStatus, 'id' | 'name' | 'kind'>[],
+  providers: Pick<ProviderStatus, 'id' | 'name' | 'kind' | 'accountIds'>[],
   prev?: SavedDefault | null,
 ): SavedDefault {
   if (isAutoPick(use)) return { use: AUTO_PICK };
-  const pid = use.provider || 'claude';
+  const prov = providerOf(use.provider, providers);
+  const pid = prov?.id ?? (use.provider || 'claude');
   const m = models.find((x) => x.provider === pid && x.id === use.model);
-  const prov = providers.find((x) => x.id === pid);
   const sameModel = prev && prev.use.provider === use.provider && prev.use.model === use.model;
   const sameProv = prev && prev.use.provider === use.provider;
   const modelLabel = m?.label ?? (sameModel ? prev.modelLabel : undefined);
@@ -62,19 +63,20 @@ export function serializeSavedDefault(
 /** "Opus 5.5", "qwen3-coder · OpenRouter": what a task runs on, short. Falls back to `saved` before lists load. */
 export function formatModelName(
   models: Model[],
-  providers: Pick<ProviderStatus, 'id' | 'name'>[],
+  providers: Pick<ProviderStatus, 'id' | 'name' | 'accountIds'>[],
   p: ModelPick,
   saved?: SavedDefault | null,
 ): string {
   if (isAutoPick(p)) return t('Automatic');
-  const pid = p.provider || 'claude';
+  // A task on one of an agent's accounts (`codex-3`) reads as its agent ("GPT-5 · OpenAI Codex"; provideraccount.ts).
+  const prov = providerOf(p.provider, providers);
+  const pid = prov?.id ?? (p.provider || 'claude');
   const m = models.find((x) => x.provider === pid && x.id === p.model);
-  const prov = providers.find((x) => x.id === pid);
   const savedLabel = !m && saved && saved.use.provider === pid && saved.use.model === p.model ? saved.modelLabel : undefined;
   const savedProv = !prov && saved && saved.use.provider === pid ? saved.providerName : undefined;
   const raw = m?.label ?? savedLabel ?? (p.model || t('Default model'));
   const name = raw.includes('/') ? raw.split('/').slice(1).join('/') : raw;
-  return !p.provider || p.provider === 'claude' ? name : `${name} · ${prov?.name ?? savedProv ?? p.provider}`;
+  return pid === 'claude' ? name : `${name} · ${prov?.name ?? savedProv ?? p.provider}`;
 }
 
 /** Effective model for NewSession: explicit pick wins, else default; incognito constrains to providers with a box
@@ -102,7 +104,7 @@ export function createModelFields(picked: ModelPick | null, defaultModel: ModelP
   return { model: m.model, provider: m.provider };
 }
 
-type FallbackProvider = Pick<ProviderStatus, 'id' | 'kind' | 'name' | 'ready' | 'status' | 'baseUrl' | 'limitedUntil' | 'usage' | 'caps'>;
+type FallbackProvider = Pick<ProviderStatus, 'id' | 'kind' | 'name' | 'ready' | 'status' | 'baseUrl' | 'limitedUntil' | 'usage' | 'caps'> & { accountIds?: string[] };
 
 const providerExhausted = (p: FallbackProvider, now: number) =>
   (!!p.limitedUntil && p.limitedUntil > now) || !!p.usage?.some((u) => u.pct >= 100 && (!u.resetsAt || u.resetsAt > now));
@@ -118,7 +120,8 @@ const runsElsewhere = (p: FallbackProvider) => !!p.caps?.elsewhere && !(p.baseUr
 
 /** Ready, non-exhausted resetting/flat-rate providers other than Claude and `current` (Codex plan, Antigravity, local). */
 export function freeFallbacks(providers: FallbackProvider[], current: string | undefined, now = Date.now(), away = false): FallbackProvider[] {
-  const cur = current || 'claude';
+  // A task on one of an agent's accounts (`codex-3`) is on that agent: it is never offered to itself.
+  const cur = agentIdOf(current, providers);
   const rank = (k: ProviderKind) => (k === 'codex' ? 0 : k === 'antigravity' ? 1 : 2);
   return providers
     .filter((p) => p.id !== cur && p.kind !== 'claude' && p.ready && !providerExhausted(p, now) && !isCreditProvider(p) && (!away || runsElsewhere(p)))
@@ -129,7 +132,8 @@ export function freeFallbacks(providers: FallbackProvider[], current: string | u
  * Only offered once no resetting/flat-rate fallback (Codex plan, Antigravity, local) is available. */
 export function creditFallbacks(providers: FallbackProvider[], current: string | undefined, now = Date.now(), away = false): FallbackProvider[] {
   if (freeFallbacks(providers, current, now, away).length > 0) return [];
-  const cur = current || 'claude';
+  // A task on one of an agent's accounts (`codex-3`) is on that agent: it is never offered to itself.
+  const cur = agentIdOf(current, providers);
   const rank = (k: ProviderKind) => (k === 'openrouter' ? 0 : k === 'anthropic' ? 1 : 2);
   return providers
     .filter((p) => p.id !== cur && p.ready && !providerExhausted(p, now) && isCreditProvider(p) && (!away || runsElsewhere(p)))

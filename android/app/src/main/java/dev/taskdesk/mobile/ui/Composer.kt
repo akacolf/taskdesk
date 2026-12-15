@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.content.ClipData
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.content.consume
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -156,19 +158,16 @@ fun MicButton(enabled: Boolean, recording: Boolean, onStart: () -> Unit) {
     }) { Icon(Glyphs.Mic, tr("Record a voice message")) }
 }
 
-/** The recording bar in the box's place. */
+/** The recording bar in the box's place. `started`: when the recording started (its clock goes on when the bar comes back). */
 @Composable
-fun RecordingBar(recorder: Recorder, level: Float, onCancel: () -> Unit, onText: (ByteArray) -> Unit, onSend: (ByteArray) -> Unit, live: String = "") {
+fun RecordingBar(recorder: Recorder, level: Float, onCancel: () -> Unit, onText: (ByteArray) -> Unit, onSend: (ByteArray) -> Unit, live: String = "", started: Long = remember { System.currentTimeMillis() }) {
     val p = LocalPalette.current
     // The live preview (Settings › Voice › Live text): the last words, the final text comes from Taskdesk.
     if (live.isNotBlank()) Text(
         if (live.length > 160) "…" + live.takeLast(160).substringAfter(" ") else live, style = MaterialTheme.typography.bodyMedium, color = p.inkMuted, maxLines = 3, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
     )
-    val started = remember { System.currentTimeMillis() }
-    var now by remember { mutableLongStateOf(started) }
-    LaunchedEffect(Unit) { while (true) { delay(250); now = System.currentTimeMillis() } }
-    val secs = ((now - started) / 1000).toInt()
+    val secs = recordSeconds(started)
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { recorder.cancel(); onCancel() }) { Icon(Icons.Filled.Close, tr("Cancel")) }
         Box(Modifier.size(10.dp).background(p.danger, CircleShape))
@@ -182,33 +181,97 @@ fun RecordingBar(recorder: Recorder, level: Float, onCancel: () -> Unit, onText:
     }
 }
 
-/** State of a recording in a composer: the recorder while it runs and its loudness. */
-class Recording(private val ctx: android.content.Context? = null) {
+/** Seconds since `started`, counting on while shown. */
+@Composable
+private fun recordSeconds(started: Long): Int {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(started) { while (true) { now = System.currentTimeMillis(); delay(250) } }
+    return ((now - started) / 1000).toInt().coerceAtLeast(0)
+}
+
+/** State of a recording: the recorder while it runs, its loudness and when it started. */
+class Recording {
     var recorder by mutableStateOf<Recorder?>(null)
     var level by mutableFloatStateOf(0f)
     /** The live preview while you speak (LiveText.kt); empty when this phone shows none. */
     var live by mutableStateOf("")
+    var started by mutableLongStateOf(0L)
     private var transcriber: dev.taskdesk.mobile.LiveTranscriber? = null
 
-    fun start() {
+    fun start(ctx: Context?): Boolean {
         val t = ctx?.let { c -> dev.taskdesk.mobile.LiveTranscriber(c) { s -> live = s } }
         val r = Recorder({ l -> level = l }, t?.let { lt -> { b, n -> lt.feed(b, n) } })
-        if (r.start()) {
-            recorder = r
-            live = ""
-            if (t?.start() == true) transcriber = t
-        }
+        if (!r.start()) return false
+        recorder = r
+        live = ""
+        started = System.currentTimeMillis()
+        if (t?.start() == true) transcriber = t
+        return true
     }
 
     fun done() { recorder = null; level = 0f; transcriber?.stop(); transcriber = null; live = "" }
 }
 
+/**
+ * The app's one voice recording, owned here and not by a screen: a card that opens, a turn that ends, the chat moving
+ * beside a preview, another task, the list or New task closed never end it (a screen that leaves only stops showing
+ * it, and the RecordingPill shows it then). Only the person ends it: Cancel, Text or Send, in the bar or the pill.
+ */
+object Recordings {
+    val owner = dev.taskdesk.mobile.RecordOwner()
+    private val rec = Recording()
+
+    /** Starts recording for `box` (a task id or RecordOwner.NEW_TASK); nothing while another box records. */
+    fun start(ctx: Context, box: String) {
+        if (!owner.mayStart(box) || rec.recorder != null) return
+        if (rec.start(ctx.applicationContext)) owner.started(box)
+    }
+
+    /** The recording of `box`, while it runs. */
+    fun of(box: String): Recording? = rec.takeIf { owner.records(box) && it.recorder != null }
+
+    /** Stops it and gives the WAV (null when nothing was recorded). */
+    fun stop(): ByteArray? { val wav = rec.recorder?.stop(); end(); return wav }
+
+    fun cancel() { rec.recorder?.cancel(); end() }
+
+    /** After the bar stopped or cancelled the recorder itself. */
+    fun end() { rec.done(); owner.ended() }
+}
+
+/** The composer of `box` is on screen while this is in the composition (RecordOwner.show/hide). */
 @Composable
-fun rememberRecording(): Recording {
-    val ctx = LocalContext.current
-    val r = remember { Recording(ctx) }
-    DisposableEffect(Unit) { onDispose { r.recorder?.cancel(); r.done() } }
-    return r
+fun ShowsRecordingBox(box: String) {
+    DisposableEffect(box) {
+        Recordings.owner.show(box)
+        onDispose { Recordings.owner.hide(box) }
+    }
+}
+
+/**
+ * A recording whose box no screen shows (another task, the list, New task closed): a small pill on top of every page.
+ * A tap opens its box; × deletes it; Send (`send`, a task's box only) sends it as a voice message to that task.
+ */
+@Composable
+fun RecordingPill(title: (String) -> String, modifier: Modifier = Modifier, onOpen: (String) -> Unit, send: ((String, ByteArray) -> Unit)?) {
+    val box = Recordings.owner.away ?: return
+    val rec = Recordings.of(box) ?: return
+    val p = LocalPalette.current
+    val secs = recordSeconds(rec.started)
+    Row(
+        modifier.padding(horizontal = 12.dp, vertical = 6.dp).widthIn(max = 360.dp)
+            .background(p.surface, RoundedCornerShape(24.dp)).clickable(onClickLabel = tr("Open")) { onOpen(box) }
+            .padding(start = 4.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = { Recordings.cancel() }) { Icon(Icons.Filled.Close, tr("Delete recording")) }
+        Box(Modifier.size(10.dp).background(p.danger, CircleShape))
+        Text("%d:%02d".format(secs / 60, secs % 60), color = p.ink, modifier = Modifier.padding(horizontal = 8.dp))
+        Text(title(box), color = p.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 4.dp))
+        if (send != null && box != dev.taskdesk.mobile.RecordOwner.NEW_TASK) IconButton(onClick = { Recordings.stop()?.let { send(box, it) } }) {
+            Icon(Icons.AutoMirrored.Filled.Send, tr("Send voice message"))
+        }
+    }
 }
 
 /** The reply box: attachments, text, mic and send. Used by the chat. */
@@ -226,16 +289,20 @@ fun ReplyBox(
     onDictate: (ByteArray) -> Unit,
     /** Focuses the text field from outside (Reply on a message). */
     focus: androidx.compose.ui.focus.FocusRequester? = null,
+    /** The box this composer records for (the task id): its recording lives in `Recordings`, not here. */
+    box: String = "",
 ) {
-    val rec = rememberRecording()
+    val ctx = LocalContext.current
+    ShowsRecordingBox(box)
+    val rec = Recordings.of(box)
     // A light tick when a message goes (Settings › App › This device › Haptics).
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val send = { dev.taskdesk.mobile.Haptics.send(haptic); onSend() }
     Column {
         FileChips(files, onFiles)
-        val r = rec.recorder
-        if (r != null) {
-            RecordingBar(r, rec.level, onCancel = rec::done, onText = { rec.done(); onDictate(it) }, onSend = { rec.done(); onVoice(it) }, live = rec.live)
+        val r = rec?.recorder
+        if (rec != null && r != null) {
+            RecordingBar(r, rec.level, onCancel = Recordings::end, onText = { Recordings.end(); onDictate(it) }, onSend = { Recordings.end(); onVoice(it) }, live = rec.live, started = rec.started)
         } else {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
                 AttachButton(files, onFiles, enabled = canSend)
@@ -253,7 +320,7 @@ fun ReplyBox(
                             sends
                         },
                 )
-                if (voice && text.isBlank() && files.isEmpty()) MicButton(canSend, false, rec::start)
+                if (voice && text.isBlank() && files.isEmpty()) MicButton(canSend && Recordings.owner.mayStart(box), false) { Recordings.start(ctx, box) }
                 else IconButton(enabled = canSend && (text.isNotBlank() || files.isNotEmpty()), onClick = send) { Icon(Icons.AutoMirrored.Filled.Send, tr("Send")) }
             }
         }

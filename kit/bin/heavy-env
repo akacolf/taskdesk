@@ -1,0 +1,24 @@
+# shellcheck shell=bash
+# Heavy-job slots for agents whose shell Taskdesk cannot hook per call (Codex, Antigravity and the other ACP agents):
+# their turn gets BASH_ENV pointing here (server/heavy.ts `heavyEngineEnv`), so every `bash -c` / `bash -lc` they
+# start reads this file first, with the command in BASH_EXECUTION_STRING. A heavy command (kit/lib/heavymatch.mjs, the
+# same rule as the Claude Code hook) then takes a slot with heavy-slot before it runs; the shell holds the slot until
+# it ends. Everything else, and every shell inside a command that already holds one (TD_HEAVY_HELD), runs at once.
+# TASKDESK_HEAVY_SLOTS: the number of slots (the service sets it); unset or 0: nothing.
+if [ -z "${TD_HEAVY_HELD-}" ] && [ -n "${BASH_EXECUTION_STRING-}" ] && [ "${TASKDESK_HEAVY_SLOTS:-0}" != 0 ]; then
+  case $BASH_EXECUTION_STRING in
+    # Codex's own shell snapshot and the wrapper around each command (the command itself comes in its own bash -c).
+    *__CODEX_SNAPSHOT* | *__codex_snapshot* | *'/shell_snapshots/'*) ;;
+    *tsc* | *eslint* | *vitest* | *jest* | *playwright* | *build* | *webpack* | *nx\ * | *turbo* | *lint* | *test* | *check* | *e2e* | *commit* | *push*)
+      td_heavy_here=${BASH_SOURCE[0]%/*}
+      if command -v node >/dev/null 2>&1 && node --no-warnings "$td_heavy_here/../lib/heavycheck.mjs" "$BASH_EXECUTION_STRING" "$PWD" 2>/dev/null; then
+        export TD_HEAVY_HELD=1
+        td_heavy_line=${BASH_EXECUTION_STRING%%$'\n'*}
+        # shellcheck source=heavy-slot
+        . "$td_heavy_here/heavy-slot" "$TASKDESK_HEAVY_SLOTS" "${TASKDESK_HEAVY_WAIT:-120}" "${td_heavy_line:0:80}" || exit 75
+        trap 'td_heavy_release' EXIT
+      fi
+      unset td_heavy_here td_heavy_line
+      ;;
+  esac
+fi

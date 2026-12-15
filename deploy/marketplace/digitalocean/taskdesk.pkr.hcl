@@ -70,6 +70,19 @@ build {
       "systemctl stop taskdesk taskdesk-browser || true",
       "rm -rf /srv/taskdesk/data/* /home/taskdesk/.claude/.credentials.json",
       "rm -rf /var/lib/tailscale/tailscaled.state",
+      # DigitalOcean Marketplace 99-img-check.sh requires removing droplet-agent (/opt/digitalocean) and enabling ufw.
+      "apt-get purge -y droplet-agent || true",
+      "rm -rf /opt/digitalocean",
+      "command -v ufw >/dev/null || (apt-get update -qq && apt-get install -y -qq ufw)",
+      "ufw --force default deny incoming",
+      "ufw --force default allow outgoing",
+      "ufw --force default deny routed",
+      "ufw allow 22/tcp comment 'SSH'",
+      "ufw allow 443/tcp comment 'Taskdesk network (Headscale)'",
+      "ufw allow 3478/udp comment 'Taskdesk network (STUN)'",
+      "ufw allow 41642/udp comment 'Taskdesk network (direct connections)'",
+      "ufw allow 8444/tcp comment 'Taskdesk sign-in'",
+      "ufw --force enable",
     ]
   }
 
@@ -83,6 +96,8 @@ build {
       "echo '${local.sha_check}  99-img-check.sh' | sha256sum -c -",
       "install -m 0755 99-img-check.sh /root/99-img-check.sh",
       "bash 90-cleanup.sh",
+      # Re-truncate /var/log/*.log after 90-cleanup.sh's zero-fill so stray SSH probe lines do not warn in 99-img-check.sh.
+      "find /var/log -maxdepth 1 -type f -name '*.log' -exec truncate -s 0 {} +",
       "bash /root/99-img-check.sh",
       "rm -f /root/99-img-check.sh",
     ]

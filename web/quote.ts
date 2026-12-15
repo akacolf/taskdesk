@@ -22,8 +22,9 @@ export const QUOTE_LINES = 4;
 export const QUOTE_CHARS = 280;
 
 const ATTACHED = "Attached files (open them with the Read tool):";
-// Elements picked in the preview (picker.ts PICKED_HEAD): never part of a quote.
-const PICKED = "\nElements picked in the preview (";
+// Elements picked in the local browser (picker.ts PICKED_HEAD): never part of a quote.
+// The old wording ("in the preview") stays readable: messages sent before the rename carry it.
+const PICKED = ["\nElements picked in the local browser (", "\nElements picked in the preview ("];
 const HEAD = /^\[Replying to ([^\]\n]{1,80})\]\n((?:>[^\n]*(?:\n|$))+)\n?/;
 
 /** The person's text without the quote it starts with (a reply to a reply quotes only the text, never the older quote)
@@ -38,8 +39,8 @@ function ownText(text: string): string {
     while (n < rest.length && /^- /.test(rest[n])) n++;
     body = body.slice(0, i) + rest.slice(n).join("\n");
   }
-  const p = body.indexOf(PICKED);
-  if (p >= 0) body = body.slice(0, p);
+  const p = Math.min(...PICKED.map((h) => body.indexOf(h)).filter((i) => i >= 0), body.length);
+  body = body.slice(0, p);
   return splitQuote(body).body.trim();
 }
 

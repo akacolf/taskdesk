@@ -26,7 +26,7 @@ paths:
 - Gated now: `relayV2` (0.5.0, every package of the new store items has it), the desktop app's loopback relay on the Taskdesk network: `POST /api/chromebridge/code`
   answers 409 with the text instead of a code 1.1.1 refuses. Developer install and the zip download are not gated (they
   carry the repo's extension). `GET /api/chromebridge` reports `storeVersion`.
-- Store items: `CHROME_STORE_ID`, `CHROME_BETA_ID` ('' until it exists), and `LEGACY_STORE_ID` (the first item, gone from
+- Store items: `CHROME_STORE_ID`, `CHROME_BETA_ID` (servers point to it once it has a version live, `betaLive`), and `LEGACY_STORE_ID` (the first item, gone from
   the store): a connected legacy extension is `legacyExtension` in the bridge status and the Your Chrome row asks to
   install the new one. The repo's manifest says `1000.0.0` (a developer install has every feature).
 - Tests: `server/chromestore.test.ts` (also: the repo's manifest has every gated feature), `server/chromebridge.test.ts`.

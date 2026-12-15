@@ -153,7 +153,7 @@ test('bridge: agents see only their own and shared tabs; two clients of one task
 
   // Nothing is shared: no agent sees or reaches the person's tabs, also when the extension offers them.
   assert.deepEqual(await targets(a, 1), []);
-  const noAttach = await b.call(2, 'Target.attachToTarget', { targetId: 'T1' });
+  const noAttach = await b.call(2, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
   assert.match((noAttach.error as { message: string }).message, /No such target/);
   assert.ok((await b.call(3, 'Target.closeTarget', { targetId: 'T1' })).error);
   assert.ok((await b.call(4, 'Runtime.evaluate', { expression: '1' }, 's-3-T1')).error, 'an unknown session is refused');
@@ -164,15 +164,15 @@ test('bridge: agents see only their own and shared tabs; two clients of one task
   await new Promise((r) => setTimeout(r, 30));
   assert.ok(a.events.some((e) => e.method === 'Target.attachedToTarget'));
   assert.ok((await a.call(7, 'Runtime.evaluate', { expression: '1' }, 'new-1')).result, 'its own session works');
-  assert.ok((await b.call(8, 'Target.attachToTarget', { targetId: 'N1' })).error, "another agent cannot take it");
+  assert.ok((await b.call(8, 'Target.attachToTarget', { targetId: 'N1', flatten: true })).error, "another agent cannot take it");
 
   // T1 shared with task Alpha: both its clients see it, task Beta does not; the claim keeps them from driving it at once.
   await cb.shareChromeTab('alice', 'tA', 1);
   assert.deepEqual(await targets(a, 9), ['T1']);
   assert.deepEqual(await targets(b, 10), []);
-  const attA = await a.call(11, 'Target.attachToTarget', { targetId: 'T1' });
+  const attA = await a.call(11, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
   assert.equal((attA.result as { sessionId: string }).sessionId, 's-1-T1');
-  const attA2 = await a2.call(12, 'Target.attachToTarget', { targetId: 'T1' });
+  const attA2 = await a2.call(12, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
   assert.match((attA2.error as { message: string }).message, /Task Alpha/);
   const focus = await a.call(13, 'Target.activateTarget', { targetId: 'T1' });
   assert.deepEqual(focus.result, {}, 'focus stealing is still a no-op');
@@ -180,7 +180,7 @@ test('bridge: agents see only their own and shared tabs; two clients of one task
   // A disconnects: the claim ends and its teammate client gets the tab.
   a.ws.close();
   await new Promise((r) => setTimeout(r, 40));
-  const attA2b = await a2.call(14, 'Target.attachToTarget', { targetId: 'T1' });
+  const attA2b = await a2.call(14, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
   assert.equal((attA2b.result as { sessionId: string }).sessionId, 's-2-T1');
 
   // Popups: one of the shared tab (an OAuth window) and one of the agent's own tab.
@@ -203,9 +203,9 @@ test('bridge: agents see only their own and shared tabs; two clients of one task
   // Unshared: the session is gone and attaching again is refused, for the tab and for its popup.
   await cb.unshareChromeTab('alice', 'tA', 1);
   assert.ok((await a2.call(21, 'Runtime.evaluate', { expression: '1' }, 'p-shared')).error, "the popup's session ends with the share");
-  assert.ok((await a2.call(22, 'Target.attachToTarget', { targetId: 'P1' })).error, 'and the popup cannot be attached again');
+  assert.ok((await a2.call(22, 'Target.attachToTarget', { targetId: 'P1', flatten: true })).error, 'and the popup cannot be attached again');
   assert.ok((await a2.call(15, 'Runtime.evaluate', { expression: '1' }, 's-2-T1')).error);
-  assert.match(((await a2.call(16, 'Target.attachToTarget', { targetId: 'T1' })).error as { message: string }).message, /No such target/);
+  assert.match(((await a2.call(16, 'Target.attachToTarget', { targetId: 'T1', flatten: true })).error as { message: string }).message, /No such target/);
 
   // Cleanup
   a2.ws.close();

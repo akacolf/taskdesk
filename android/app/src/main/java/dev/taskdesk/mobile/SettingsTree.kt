@@ -2,7 +2,7 @@ package dev.taskdesk.mobile
 
 /**
  * Android's Settings as a plain list: the profile entry, the root's groups and sections in their order, and for every
- * page (Profile, Sessions, Notifications, Voice, App, AI providers, Memory, Connectors, Passwords and keys (Keys inside it), Agent
+ * page (Profile, Sessions, Notifications, Voice, App, Keybindings, AI providers, Memory, Connectors, GitHub, Passwords and keys (Keys inside it), Agent
  * browser, Chat apps, Webhooks, Your computer, Environments, Maintenance, AI cost, Team) their group
  * titles and row labels in order. web/settings.cases.json
  * is the spec (the same Settings on web, iPhone and Android; web/settingstree.ts and ios/Taskdesk/SettingsTree.swift keep
@@ -36,10 +36,12 @@ object SettingsTree {
         Section("notifications", "Notifications", "Preferences"),
         Section("voice", "Voice", "Preferences"),
         Section("app", "App", "Preferences"),
+        Section("keybindings", "Keybindings", "Preferences"),
         Section("accounts", "AI providers", "AI agents"),
         Section("memory", "Memory", "AI agents"),
         Section("usage", "AI cost", "AI agents"),
         Section("connectors", "Connectors", "Connections"),
+        Section("connector-github", "GitHub", "Connections"),
         Section("passwords", "Passwords and keys", "Connections"),
         Section("secrets", "Keys", "Connections", parent = "passwords"),
         Section("browser", "Agent browser", "Connections"),
@@ -78,8 +80,8 @@ object SettingsTree {
         const val WORKING_SEPARATELY = "Working chats in their own tab"
         const val SHOW_BOTS = "Show Bots"
         const val ONLY_MINE = "Only my chats"
-        const val IN_CHAT = "In the chat"
-        const val CHAT_STEPS = "Steps in the chat"
+        const val TODOS = "To-dos"
+        const val TODO_STYLE = "To-do style"
         const val NEEDS_YOU = "Needs you"
         const val SORT_URGENCY = "Sort by urgency"
         const val NEXT_TASK = "Open the next chat after a decision"
@@ -90,7 +92,7 @@ object SettingsTree {
         const val NAMES_IN_APP_LANGUAGE = "Chat names in the app's language"
         val groups = listOf(
             Group(TASK_LIST, listOf(WORKING_SEPARATELY, SHOW_BOTS, ONLY_MINE)),
-            Group(IN_CHAT, listOf(CHAT_STEPS)),
+            Group(TODOS, listOf(TODO_STYLE)),
             Group(NEEDS_YOU, listOf(SORT_URGENCY, NEXT_TASK, QUIET_FYI)),
             Group(NEW_TASKS, listOf(DEFAULT_FOLDER, SAME_TASK, NAMES_IN_APP_LANGUAGE)),
         )
@@ -132,6 +134,7 @@ object SettingsTree {
     object App {
         const val LANGUAGE = "Language"
         const val DEVELOPER = "Developer tools"
+        const val CLIPBOARD = "Agents may use the clipboard"
         const val LINKS = "Links"
         const val OPEN_LINKS = "Open links in"
         const val THIS_DEVICE = "This device"
@@ -142,7 +145,7 @@ object SettingsTree {
         const val WELCOME_TOUR = "Welcome tour"
         const val PRIVACY = "Privacy policy"
         val groups = listOf(
-            Group("", listOf(LANGUAGE, DEVELOPER)),
+            Group("", listOf(LANGUAGE, DEVELOPER, CLIPBOARD)),
             Group(LINKS, listOf(OPEN_LINKS)),
             Group(THIS_DEVICE, listOf(FULL_WIDTH, HAPTICS, QUICK_LINK)),
             Group(HELP, listOf(WELCOME_TOUR, PRIVACY)),
@@ -393,12 +396,36 @@ object SettingsTree {
         )
     }
 
+    /** Settings › GitHub (GithubPage): the sign-in, the GitHub App and its repositories, then a self-hoster's own app. */
+    object Github {
+        const val SIGNED_IN = "Signed in"
+        const val APP = "GitHub App"
+        const val REPOSITORIES = "Repositories"
+        const val USE_OWN = "Use your own GitHub App"
+        const val OWN_APP = "Your own GitHub App"
+        const val SLUG = "App slug"
+        const val CLIENT_ID = "Client ID"
+        const val BACK_TO_DEFAULT = "Back to Taskdesk Agents"
+        val groups = listOf(
+            Group("", listOf(SIGNED_IN, APP, REPOSITORIES)),
+            Group(USE_OWN, listOf(OWN_APP, SLUG, CLIENT_ID, BACK_TO_DEFAULT)),
+        )
+    }
+
     /** Settings › Team (PeoplePage), admins of a shared server. */
     // Add person is the button at the top right: its row opens at the top of this list.
     object People {
         const val ON_SERVER = "People on this server"
         val groups = listOf(
             Group(ON_SERVER, emptyList()),
+        )
+    }
+
+    /** Settings › Keybindings (ui/Keybindings.kt): listed while a hardware keyboard is connected (PhoneKeys.kt). */
+    object Keys {
+        const val HINTS = "Shortcut hints"
+        val groups = listOf(
+            Group("", listOf(HINTS)),
         )
     }
 
@@ -409,9 +436,11 @@ object SettingsTree {
         "notifications" to Notifications.groups,
         "voice" to Voice.groups,
         "app" to App.groups,
+        "keybindings" to Keys.groups,
         "accounts" to Accounts.groups,
         "memory" to Memory.groups,
         "connectors" to Connectors.groups,
+        "connector-github" to Github.groups,
         "passwords" to Passwords.groups,
         "secrets" to Secrets.groups,
         "browser" to Browser.groups,

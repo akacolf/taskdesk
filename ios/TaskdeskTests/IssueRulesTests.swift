@@ -1,7 +1,7 @@
 import XCTest
 @testable import Taskdesk
 
-/// The Issues tab's lanes follow the web board (web/issues.ts laneOf, dropInto; web/Issues.tsx the lane order).
+/// The To-dos tab's rules follow the web (web/issues.ts laneOf, dropInto, shownFor, dueSections; web/issues.test.ts).
 final class IssueRulesTests: XCTestCase {
     private func issue(_ id: String, _ status: String, _ assignee: String?, order: Double = 0, at: Double = 0, due: String? = nil, doneAt: Double? = nil, priority: Int = 0, text: String? = nil, updatedAt: Double? = nil) -> Issue {
         Issue(id: id, key: id.uppercased(), text: text ?? id, status: status, priority: priority, labels: [], assignee: assignee, creator: "me", due: due, order: order, doneAt: doneAt, at: at, updatedAt: updatedAt ?? at)
@@ -10,10 +10,45 @@ final class IssueRulesTests: XCTestCase {
     func testLaneOf() {
         XCTAssertEqual(IssueRules.lane(issue("a", "done", "me")), .done)
         XCTAssertEqual(IssueRules.lane(issue("b", "canceled", nil)), .done)
-        XCTAssertEqual(IssueRules.lane(issue("c", "progress", "agent")), .agents)
         XCTAssertEqual(IssueRules.lane(issue("d", "todo", nil)), .backlog)
         XCTAssertEqual(IssueRules.lane(issue("e", "backlog", "me")), .people)
         XCTAssertEqual(IssueRules.lane(issue("f", "review", "bob")), .people)
+    }
+
+    /// web/issues.test.ts: Mine · Everyone (only with several people), never what agents do; simple counts what nobody
+    /// does yet as mine; the old Agents filter reads as Mine; the style is simple unless advanced.
+    func testWhoAndStyle() {
+        let items = [issue("a", "todo", "me"), issue("b", "progress", "agent"), issue("c", "backlog", nil), issue("d", "todo", "bob")]
+        let ids = { (who: IssueRules.Who, team: Bool, simple: Bool) in items.filter { IssueRules.shown($0, who: who, me: "me", team: team, simple: simple) }.map(\.id).joined() }
+        XCTAssertEqual(ids(.mine, true, false), "a")
+        XCTAssertEqual(ids(.mine, true, true), "ac", "simple: what nobody does yet counts as mine")
+        XCTAssertEqual(ids(.all, true, false), "acd", "never what agents do")
+        XCTAssertEqual(ids(.mine, false, false), "acd", "alone: everything but the agents' issues")
+        XCTAssertFalse(IssueRules.forPeople(issue("x", "todo", "agent")))
+        XCTAssertEqual(IssueRules.cleanWho("agents"), .mine)
+        XCTAssertEqual(IssueRules.cleanWho(nil), .mine)
+        XCTAssertEqual(IssueRules.cleanWho("all"), .all)
+        XCTAssertFalse(IssueRules.whoShown(people: 1))
+        XCTAssertTrue(IssueRules.whoShown(people: 2))
+        XCTAssertEqual(IssueRules.Lane.allCases, [.backlog, .people, .done])
+        XCTAssertTrue(IssueRules.simpleStyle(nil))
+        XCTAssertTrue(IssueRules.simpleStyle("junk"))
+        XCTAssertFalse(IssueRules.simpleStyle("advanced"))
+        XCTAssertFalse(IssueRules.othersShown([issue("a", "todo", "me"), issue("c", "todo", nil)], me: "me"))
+        XCTAssertTrue(IssueRules.othersShown([issue("a", "todo", "me"), issue("d", "todo", "bob")], me: "me"))
+    }
+
+    /// web/issues.test.ts "simple sections": open ones by due date, soonest first, empty sections left out.
+    func testDueSections() {
+        var c = DateComponents(); c.year = 2026; c.month = 12; c.day = 15; c.hour = 12
+        let now = Calendar.current.date(from: c)!
+        let secs = IssueRules.dueSections([issue("late", "todo", "me", due: "2026-12-10"), issue("today", "todo", "me", due: "2026-12-15"),
+                                           issue("fri", "todo", "me", due: "2026-12-18"), issue("wed", "todo", "me", due: "2026-12-16"),
+                                           issue("jan", "todo", "me", due: "2027-01-20"), issue("none", "todo", "me"),
+                                           issue("done", "done", "me", due: "2026-12-15")], now: now)
+        XCTAssertEqual(secs.map { "\($0.bucket):\($0.items.map(\.id).joined(separator: ","))" },
+                       ["Overdue:late", "Today:today", "Next 7 days:wed,fri", "Later:jan", "No date:none"])
+        XCTAssertEqual(IssueRules.dueSections([issue("x", "todo", "me")], now: now).map(\.bucket), ["No date"])
     }
 
     func testOrderInLanes() {

@@ -140,12 +140,7 @@ export function eventsToMarkdown(
         if (picks.has(ev.id)) break;
         const text = formatUserMessage(ev);
         if (!text) break;
-        const speaker =
-          ev.by === 'coordinator'
-            ? 'Coordinator'
-            : ev.by === 'agent'
-              ? 'Agent'
-              : (ev.person && opts?.personName?.(ev.person)) || 'You';
+        const speaker = ev.by === 'coordinator' ? 'Coordinator' : (ev.person && opts?.personName?.(ev.person)) || 'You';
         pushTurn('user', speaker, speaker, text);
         break;
       }

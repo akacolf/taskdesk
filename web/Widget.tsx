@@ -218,10 +218,10 @@ export function FullView({ id: startId, taskId, title, versions, onClose }: { id
   );
 }
 
-/** Opens a widget page in the preview beside the chat (its own address, server/widgetpreview.ts). */
+/** Opens a widget page in the local browser beside the chat (its own address, server/widgetpreview.ts). */
 async function openInPreview(taskId: string, id: string, title: string, url: string | undefined) {
   // Asked each time: the server's address stays the same, but a stored one may be gone (an old token).
-  const u = (await api.widgetPreview(taskId, id).then((r) => r.url, () => null)) ?? url;
+  const u = (await api.widgetLocalBrowser(taskId, id).then((r) => r.url, () => null)) ?? url;
   if (u) previewLink({ label: title, url: u });
 }
 
@@ -241,8 +241,8 @@ export function WidgetCard({ id, taskId, title, html, folded, aspect, at, versio
             <span className="wdg-title">{title}</span>
             {all.length > 1 && <span className="wdg-vtag">{n === all.length - 1 ? tr("Latest") : `v${n + 1}`}</span>}
           </Button>
-          <Button size="sm" variant="primary" className="wdg-preview" onClick={() => void openInPreview(taskId, id, title, url)} tip={tr("Open in preview")}>
-            {tr("Open in preview")}
+          <Button size="sm" variant="primary" className="wdg-preview" onClick={() => void openInPreview(taskId, id, title, url)} tip={tr("Open in the local browser")}>
+            {tr("Open in the local browser")}
           </Button>
           <IconButton size="sm" onClick={() => download(title, html)} tip={tr("Download")} label={tr("Download")}>
             <I.download />

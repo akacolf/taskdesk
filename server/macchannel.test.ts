@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { until } from './testuntil.ts';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -85,6 +86,20 @@ test('the first connection of a Mac only asks; the person allows it once', async
   await until('connected', () => agent.macAgentStatus().state === 'connected');
   assert.equal(mc.macConnected('ann'), true);
   assert.equal(mc.macStatus('ann').paired?.id, 'nMac');
+});
+
+test("callerComputer: a web request from the paired computer is told apart from another device (the bound-key switch's prompt)", async () => {
+  const sockOf = () => {
+    const s = new net.Socket();
+    markSocketConn(s);
+    return s;
+  };
+  const req = (ip: string, socket: net.Socket = sockOf()) => ({ socket, headers: { 'x-forwarded-for': ip } }) as unknown as http.IncomingMessage;
+  assert.deepEqual(await mc.callerComputer(req('100.64.0.201'), 'ann'), { known: true, ids: ['nMac'] });
+  assert.deepEqual(await mc.callerComputer(req('100.64.0.202'), 'ann'), { known: true, ids: ['nBox'] }, 'another device: not a paired one of hers');
+  assert.deepEqual(await mc.callerComputer(req('100.64.0.250'), 'ann'), { known: false, ids: [] }, 'whois knows nothing');
+  assert.deepEqual(await mc.callerComputer({ socket: new net.Socket(), headers: { 'x-forwarded-for': '100.64.0.201' } } as unknown as http.IncomingMessage, 'ann'), { known: false, ids: [] }, 'not over serve\'s socket: X-Forwarded-For is not to be trusted');
+  assert.deepEqual(await mc.callerComputer({ headers: { 'x-forwarded-for': '100.64.0.201' } } as unknown as http.IncomingMessage, 'ann'), { known: false, ids: [] }, 'in process (an agent): no device');
 });
 
 test('the paired computer is named by the platform its hello said; without one an agent hears of no Mac at all', async () => {
