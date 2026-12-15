@@ -21,7 +21,9 @@ jobs:
         shell: bash
         run: |
           v=$(node -p "require('./package.json').devDependencies?.electron || require('./package.json').dependencies?.electron" | tr -d '^~')
-          mkdir -p "$RUNNER_TEMP/el" && cd "$RUNNER_TEMP/el" && npm init -y >/dev/null && npm i "electron@$v" >/dev/null
+          echo "electron $v"
+          curl -fsSL -o "$RUNNER_TEMP/el.zip" "https://github.com/electron/electron/releases/download/v$v/electron-v$v-win32-x64.zip"
+          mkdir -p "$RUNNER_TEMP/el" && unzip -q "$RUNNER_TEMP/el.zip" -d "$RUNNER_TEMP/el" && ls "$RUNNER_TEMP/el/electron.exe"
       - name: Windows audio service and a virtual microphone
         if: matrix.mode == 'virtual-cable'
         continue-on-error: true
@@ -35,7 +37,7 @@ jobs:
         env:
           PROBE_OUT: probe-${{ matrix.mode }}.json
         run: |
-          el="$RUNNER_TEMP/el/node_modules/electron/dist/electron.exe"
+          el="$RUNNER_TEMP/el/electron.exe"
           if [ "${{ matrix.mode }}" = fake-device ]; then
             "$el" scripts/win-audio-probe/main.cjs --use-fake-device-for-media-stream
           else
