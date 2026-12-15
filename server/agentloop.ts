@@ -78,6 +78,9 @@ export type LoopOptions = LoopHooks & {
   /** When the model answers without a tool call: a text keeps the turn going, with that text to the model (loophooks.ts
    *  `loopStop`: the person's Stop hooks). `active`: a Stop hook already sent the model back in this turn. */
   stop?: (active: boolean) => Promise<string | null>;
+  /** Before a compaction (`manual`: `/compact`, `auto`: near the window; `instructions`: what follows `/compact`): more
+   *  instructions for the summary (loophooks.ts `loopPreCompact`: the person's PreCompact hooks). */
+  preCompact?: (trigger: 'manual' | 'auto', instructions: string) => Promise<string | null>;
   fetch?: typeof fetch;
 };
 
@@ -512,8 +515,11 @@ function asText(messages: Msg[], max: number): string {
  * Replaces the older part of the session with a summary. The current turn (from its last person message on) stays,
  * unless it alone is the bulk: then everything is summarized and the agent is told to go on. Returns the sizes.
  */
-export async function compactSession(o: LoopOptions, s: Session, instructions = ''): Promise<{ before: number; after: number; summary: string } | null> {
+export async function compactSession(o: LoopOptions, s: Session, instructions = '', trigger: 'manual' | 'auto' = 'manual'): Promise<{ before: number; after: number; summary: string } | null> {
   if (s.messages.length < 2) return null;
+  // PreCompact, as in Claude Code: what a hook prints is more instructions for the summary.
+  const extra = o.preCompact && !o.signal?.aborted ? await o.preCompact(trigger, instructions.trim()) : null;
+  if (o.signal?.aborted) return null;
   // The sizes the chat shows: the whole context, the system prompt (and tools, roughly) included.
   const fixed = Math.ceil(o.system.length / 4) + 2000;
   const before = estimate(s.messages) + fixed;
@@ -527,7 +533,7 @@ export async function compactSession(o: LoopOptions, s: Session, instructions = 
   const head = keepTail ? s.messages.slice(0, last) : s.messages;
   const tail = keepTail ? s.messages.slice(last) : [];
   const text = asText(head, Math.floor(window * 0.5 * 4));
-  const focus = instructions.trim() ? `Focus on: ${instructions.trim()}\n\n` : '';
+  const focus = [instructions.trim() && `Focus on: ${instructions.trim()}`, extra].filter(Boolean).map((t) => `${t}\n\n`).join('');
   const ans = await complete({ ...o, maxTokens: 4000 }, [
     { role: 'system', content: SUMMARY_SYSTEM },
     { role: 'user', content: `The conversation so far:\n\n${text}\n\n${focus}Write the summary now.` },
@@ -605,7 +611,7 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
     // tools alone are no reason; a summary would not make them smaller), at most once per step.
     const messages = Math.max(0, used - fixed);
     if (used > limit && messages > window * 0.2 && messages > compactedAt + window * 0.1 && s.messages.length > 2) {
-      const c = await compactSession(o, s);
+      const c = await compactSession(o, s, '', 'auto');
       // An empty summary waits for the same growth as one that worked, counted from the size that asked for it
       // (the estimate can be far below it), else every step pays for another.
       compactedAt = c ? estimate(s.messages) : messages;

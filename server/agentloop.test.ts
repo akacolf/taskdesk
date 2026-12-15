@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chatUrl, complete, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, STOP_HOOK_MAX, type LoopUsage, type Msg } from './agentloop.ts';
 import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, loopWindow, _resetLoopWindowCache, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
-import { eventHooks, loopAfter, loopGuard, loopPrompt, loopStop, matches, postToolHooks, preToolHooks } from './loophooks.ts';
+import { eventHooks, loopAfter, loopGuard, loopPreCompact, loopPrompt, loopStop, matches, postToolHooks, preToolHooks } from './loophooks.ts';
 import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loop-'));
@@ -406,6 +406,43 @@ test('Stop hooks send the model back with their reason, as in Claude Code', asyn
   const r2 = await runLoop({ ...base(many.url, 'stop-many'), cwd: work, stop: async () => (asked++, 'again') }, 'go', 'loop-stop-many');
   await many.close();
   assert.deepEqual({ stopped: r2.stopped, steps: r2.steps, asked }, { stopped: 'end', steps: STOP_HOOK_MAX + 1, asked: STOP_HOOK_MAX });
+});
+
+test('PreCompact hooks add instructions for the summary, matched on the trigger, as in Claude Code', async () => {
+  const home = fs.mkdtempSync(path.join(dir, 'home-'));
+  const work = fs.mkdtempSync(path.join(dir, 'work-'));
+  fs.mkdirSync(path.join(work, '.git'));
+  fs.mkdirSync(path.join(home, '.claude'));
+  const seenBy = path.join(dir, 'precompact-seen.json');
+  // Instructions on stdout (the kit's pre-compact answers this way); one only for auto, a failing one says nothing.
+  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ hooks: { PreCompact: [
+    { hooks: [{ type: 'command', command: `cat > '${seenBy}'; echo "Keep every open PR number."` }] },
+    { matcher: 'auto', hooks: [{ type: 'command', command: 'echo "Keep the handoff file path."' }] },
+    { hooks: [{ type: 'command', command: 'echo nope; exit 2' }] },
+  ] } }));
+  const hooks = eventHooks('PreCompact', work, home);
+  assert.equal(hooks.length, 3);
+  const env = { PATH: process.env.PATH ?? '', HOME: home };
+  const pre = loopPreCompact({ cwd: work, env, sessionId: 'loop-pre', hooks });
+  assert.equal(await pre('manual', 'the API'), 'Keep every open PR number.');
+  assert.deepEqual(JSON.parse(fs.readFileSync(seenBy, 'utf8')), { session_id: 'loop-pre', cwd: work, hook_event_name: 'PreCompact', trigger: 'manual', custom_instructions: 'the API' });
+  assert.equal(await pre('auto', ''), 'Keep every open PR number.\n\nKeep the handoff file path.');
+  // A manual /compact: the summary call gets the person's focus and the hooks' instructions.
+  const file = path.join(dir, 'precompact.json');
+  fs.writeFileSync(file, JSON.stringify({ id: 'loop-pre', updatedAt: 1, messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }] }));
+  const s = await fakeServer([{ plain: true, text: 'short summary' }]);
+  await runLoop({ ...base(s.url, 'precompact'), cwd: work, preCompact: pre }, '/compact the API', 'loop-pre');
+  await s.close();
+  assert.match((s.seen[0].req.messages[1] as { content: string }).content, /Focus on: the API\n\nKeep every open PR number\.\n\nWrite the summary now\.$/);
+  // Near the window: the trigger is auto.
+  const old: Msg[] = [];
+  for (let i = 0; i < 6; i++) old.push({ role: 'user', content: `Earlier ask ${i} ${'x'.repeat(800)}` }, { role: 'assistant', content: `Earlier answer ${i}` });
+  fs.writeFileSync(path.join(dir, 'precompact-auto.json'), JSON.stringify({ id: 'loop-pa', updatedAt: 1, messages: old }));
+  const a = await fakeServer([{ plain: true, text: 'SUMMARY' }, { text: 'ok' }]);
+  const triggers: string[] = [];
+  await runLoop({ ...base(a.url, 'precompact-auto'), contextWindow: 1000, preCompact: async (t) => (triggers.push(t), null) }, 'New ask', 'loop-pa');
+  await a.close();
+  assert.deepEqual(triggers, ['auto']);
 });
 
 test('PostToolUse: Stop runs no hook after it', async () => {

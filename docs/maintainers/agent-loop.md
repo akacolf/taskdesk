@@ -111,6 +111,11 @@ before each of its tool calls (`guard` in `LoopOptions`, `loopGuard`):
   `[Stop hook]` and the turn goes on. `continue: false` ends the turn whatever the others say; plain output, another
   exit or a timeout lets it end. Unlike Claude Code, at most `STOP_HOOK_MAX` (5) times a turn: each time is a paid model
   call, and a hook that ignores `stop_hook_active` would else run the turn to its 150 steps. Stop ends it at once.
+- Before a compaction, the PreCompact command hooks of the same files, in the same order, whose matcher matches the
+  trigger (`manual` for `/compact` and ⇧C, `auto` near the window; `preCompact` in `LoopOptions`, `loopPreCompact`):
+  the kit's pre-compact, which snapshots the status page and says what the summary must keep. Each gets `trigger` and
+  `custom_instructions` (what follows `/compact`). Exit 0's stdout goes into the summary call after the person's focus,
+  as Claude Code uses it; anything else says nothing, and a hook never stops the compaction.
 
 ## Instructions files
 
@@ -162,7 +167,7 @@ OpenRouter counts as paid per use. OpenRouter's own cost (`usage.include`) also 
   `bash` mode plus file tools through it is the next step). Until then `ownLoop` is off in multiplayer.
 - Live messages during a turn, images in tool results (they become `[image]`), web search,
   subagents, skills (the step list is TodoWrite).
-- Hooks: only PreToolUse, PostToolUse, UserPromptSubmit and Stop command hooks (no PostToolUseFailure, SessionStart,
-  PreCompact, prompt hooks).
+- Hooks: only PreToolUse, PostToolUse, UserPromptSubmit, Stop and PreCompact command hooks (no PostToolUseFailure,
+  SessionStart, prompt hooks).
 - A turn does not survive a restart of the service in the middle: the next turn resumes the saved session.
 - No UI switch yet: the setting is the API (`loop` on the provider) or `TASKDESK_OWN_LOOP`.

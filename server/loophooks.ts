@@ -8,7 +8,8 @@
 // command (heavy.ts), as for Claude Code. After a tool call that worked, the PostToolUse hooks run (`loopAfter`: a
 // formatter after Edit, a linter that tells the model what broke), and before each turn's message the UserPromptSubmit
 // hooks (`loopPrompt`: context for the model, or a refusal of the message), and when the model ends its turn the Stop
-// hooks (`loopStop`: a reason to go on). Tests: agentloop.test.ts, loophooks.test.ts.
+// hooks (`loopStop`: a reason to go on), and before a compaction the PreCompact hooks (`loopPreCompact`: instructions
+// for the summary). Tests: agentloop.test.ts, loophooks.test.ts.
 import { levelBlock } from '../kit/hooks/merge-needs-green.mjs';
 import { eventHooks, matches, postToolHooks, preToolHooks, runEventHook, runHook, runPostHook, type GuardAnswer, type HookEntry } from '../kit/lib/pretool.mjs';
 
@@ -158,5 +159,26 @@ export function loopStop(o: { cwd: string; env: Record<string, string>; sessionI
       if (j?.decision === 'block') said.push((typeof j.reason === 'string' && j.reason.trim()) || 'A Stop hook asks you to go on.');
     }
     return said.length && !o.signal?.aborted ? said.join('\n') : null;
+  };
+}
+
+/**
+ * The loop's PreCompact hooks for one session: before the loop summarizes the session, every hook whose matcher matches
+ * the trigger (`manual` for `/compact` and ⇧C, `auto` near the window), as Claude Code runs them, with `trigger` and
+ * `custom_instructions` (what the person wrote after `/compact`) in the JSON on stdin. Exit 0's stdout is more
+ * instructions for the summary (the kit's pre-compact: what must survive); anything else says nothing. A hook never
+ * stops the compaction. Stop runs no hook after it.
+ */
+export function loopPreCompact(o: { cwd: string; env: Record<string, string>; sessionId: string; hooks?: HookEntry[]; signal?: AbortSignal }) {
+  const hooks = o.hooks ?? eventHooks('PreCompact', o.cwd);
+  return async (trigger: 'manual' | 'auto', instructions: string): Promise<string | null> => {
+    const said: string[] = [];
+    for (const h of hooks) {
+      if (!matches(h.matcher, trigger)) continue;
+      if (o.signal?.aborted) break;
+      const r = await runEventHook(h, { session_id: o.sessionId, cwd: o.cwd, hook_event_name: 'PreCompact', trigger, custom_instructions: instructions }, o);
+      if (r?.code === 0 && r.out.trim()) said.push(r.out.trim());
+    }
+    return said.length ? said.join('\n\n') : null;
   };
 }
