@@ -382,10 +382,16 @@ enum CronText {
         guard p.count == 5 else { return cron }
         let (m, h, dom, mon, dow) = (p[0], p[1], p[2], p[3], p[4])
         guard dom == "*", mon == "*" else { return cron }
-        if h == "*", let n = m.split(separator: "/").last.flatMap({ Int($0) }), m.hasPrefix("*/") { return tr("Every {n} min", ["n": n]) }
-        if h == "*", let mm = Int(m) { return tr("Every hour at :{min}", ["min": String(format: "%02d", mm)]) }
+        // Every few minutes or hours only on every day: the words have no room for the days ("0 */2 * * 1-5" is not
+        // "Every 2 h"), so such a line shows as it is.
+        if h == "*", dow == "*", let n = m.split(separator: "/").last.flatMap({ Int($0) }), m.hasPrefix("*/") { return tr("Every {n} min", ["n": n]) }
+        if h == "*", dow == "*", let mm = Int(m) { return tr("Every hour at :{min}", ["min": String(format: "%02d", mm)]) }
         if m.allSatisfy(\.isNumber), let mm = Int(m) {
-            if h.hasPrefix("*/"), let n = Int(h.dropFirst(2)) { return tr("Every {n} h at :{min}", ["n": n, "min": String(format: "%02d", mm)]) }
+            if h.hasPrefix("*/"), let n = Int(h.dropFirst(2)) {
+                guard dow == "*" else { return cron }
+                if n == 1 { return tr("Every hour at :{min}", ["min": String(format: "%02d", mm)]) }
+                return tr("Every {n} h at :{min}", ["n": n, "min": String(format: "%02d", mm)])
+            }
             let hours = h.split(separator: ",").compactMap { Int($0) }
             guard !hours.isEmpty, hours.count == h.split(separator: ",").count else { return cron }
             let times = hours.map { String(format: "%02d:%02d", $0, mm) }.joined(separator: ", ")

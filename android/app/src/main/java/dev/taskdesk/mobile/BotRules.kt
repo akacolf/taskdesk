@@ -57,10 +57,16 @@ object BotRules {
         val (m, h, dom, mon) = p
         val dow = p[4]
         if (dom != "*" || mon != "*") return cron
-        if (h == "*" && m.startsWith("*/")) m.removePrefix("*/").toIntOrNull()?.let { return tr("Every {n} min", "n" to it) }
-        if (h == "*") m.toIntOrNull()?.let { return tr("Every hour at :{mm}", "mm" to "%02d".format(Locale.ROOT, it)) }
+        // Every few minutes or hours only on every day: the words have no room for the days ("0 */2 * * 1-5" is not
+        // "Every 2 h"), so such a line shows as it is.
+        if (h == "*" && dow == "*" && m.startsWith("*/")) m.removePrefix("*/").toIntOrNull()?.let { return tr("Every {n} min", "n" to it) }
+        if (h == "*" && dow == "*") m.toIntOrNull()?.let { return tr("Every hour at :{mm}", "mm" to "%02d".format(Locale.ROOT, it)) }
         val mm = m.takeIf { s -> s.isNotEmpty() && s.all { it.isDigit() } }?.toIntOrNull() ?: return cron
-        if (h.startsWith("*/")) h.removePrefix("*/").toIntOrNull()?.let { return tr("Every {n} h at :{mm}", "n" to it, "mm" to "%02d".format(Locale.ROOT, mm)) }
+        if (h.startsWith("*/")) h.removePrefix("*/").toIntOrNull()?.let {
+            if (dow != "*") return cron
+            if (it == 1) return tr("Every hour at :{mm}", "mm" to "%02d".format(Locale.ROOT, mm))
+            return tr("Every {n} h at :{mm}", "n" to it, "mm" to "%02d".format(Locale.ROOT, mm))
+        }
         val parts = h.split(',')
         val hours = parts.mapNotNull { it.toIntOrNull() }
         if (hours.isEmpty() || hours.size != parts.size) return cron
