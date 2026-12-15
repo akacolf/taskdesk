@@ -37,7 +37,12 @@ const CODEX_CONTEXT = /^\s*(<environment_context>|<user_instructions>|<permissio
 /** A Claude Code user line that is not the person's own words (command output, reminders, interrupt notes). */
 const CLAUDE_NOISE = /^\s*(<command-name>|<command-message>|<local-command-stdout>|<local-command-caveat>|<system-reminder>|\[Request interrupted)/
 
-const clip = (s, n = MAX_TEXT) => (s.length > n ? `${s.slice(0, n)}…` : s)
+// Never through an emoji: half a surrogate pair is invalid JSON for the phone apps' decoders (as `clip` in web/imagerefs.ts).
+const clip = (s, n = MAX_TEXT) => {
+  if (s.length <= n) return s
+  const c = s.charCodeAt(n - 1)
+  return `${s.slice(0, c >= 0xd800 && c <= 0xdbff ? n - 1 : n)}…`
+}
 const oneLine = (s, n = 120) => clip(s.replace(/\s+/g, ' ').trim(), n)
 
 /** The first and last `n` bytes of a file as lines (a transcript can be hundreds of MB; the list needs only its

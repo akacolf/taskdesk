@@ -60,6 +60,17 @@ test('Claude Code: the person\'s own sessions with title, folder and messages; S
   assert.equal(readClaude([j({ type: 'user', entrypoint: 'sdk-ts', message: { content: 'x' } })], 'x'), null)
 })
 
+test('Claude Code: a long title or message is never cut through an emoji', async () => {
+  const at = new Date().toISOString()
+  const r = readClaude([j({ type: 'user', entrypoint: 'cli', cwd: '/Users/a/app', timestamp: at, message: { role: 'user', content: `${'x'.repeat(119)}😀 and more` } })], 'id-1')
+  assert.equal(r.meta.title, `${'x'.repeat(119)}…`)
+  const home = fakeHome()
+  const proj = path.join(home, '.claude', 'projects', '-Users-a-app')
+  fs.writeFileSync(path.join(proj, 'abababab-7777.jsonl'), j({ type: 'user', entrypoint: 'cli', cwd: '/Users/a/app', timestamp: at, message: { role: 'user', content: `${'y'.repeat(5999)}😀 tail` } }))
+  const full = await showSession('claude', 'abababab-7777', { home })
+  assert.equal(full.messages[0].text, `${'y'.repeat(5999)}…`)
+})
+
 test('Codex: CLI context lines and exec runs left out', () => {
   assert.equal(readCodex([j({ type: 'session_meta', payload: { id: 'x', originator: 'codex_sdk_ts' } }), j({ type: 'response_item', payload: { type: 'message', role: 'user', content: 'hi' } })]), null)
 })
