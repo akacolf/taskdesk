@@ -12,7 +12,7 @@ import { compactWindow, openTasks, parseTokens, rotationOn, runningAgents, scanT
 import { wantedAutoCompact } from '../lib/compact.mjs'
 import { claudeCommand, handoffBrief, shellQuote } from '../lib/status.mjs'
 import { toDeny } from '../lib/mcp.mjs'
-import { claudeMdFiles, memoryFile, missedCompactions, recentTranscripts } from '../lib/budget.mjs'
+import { claudeMdFiles, importRefs, memoryFile, missedCompactions, recentTranscripts } from '../lib/budget.mjs'
 import { contextReminder, contextStep, suggestMessage } from '../hooks/status-reminder.mjs'
 import { insideGitTree, instructions, snapshot, snapshotDir } from '../hooks/pre-compact.mjs'
 
@@ -338,6 +338,26 @@ test('doctor budget: CLAUDE.md with imports, MEMORY.md, sessions that did not co
   assert.deepEqual(missed.map(m => [path.basename(m.file), m.pct, m.limit]), [['bad.jsonl', 83, 65]])
   assert.deepEqual(missedCompactions([bad], { pct: undefined, settings, env: {} }), [])
   assert.deepEqual(missedCompactions([bad], { pct: '55', settings, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '500000' } }).map(m => [m.pct, m.window]), [[66, 500000]], 'the variable wins here too')
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+test('doctor budget: CLAUDE.md imports inside a sentence count, none from code', () => {
+  const home = tmp()
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
+  for (const f of ['inline.md', 'list.md', 'end.md', 'span.md', 'fence.md', 'My Notes.md']) fs.writeFileSync(path.join(home, f), `${f}\n`)
+  fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), [
+    'See @~/inline.md for the rules.',
+    '- lists @~/list.md',
+    '- notes @~/My\\ Notes.md',
+    'Read @~/end.md.',
+    'Not `@~/span.md` in a code span, nor a mail a@~/span.md or a handle @someone.',
+    '```',
+    '@~/fence.md',
+    '```',
+  ].join('\n'))
+  assert.deepEqual(claudeMdFiles(home).map(f => path.basename(f.file)), ['CLAUDE.md', 'inline.md', 'list.md', 'My Notes.md', 'end.md'])
+  assert.deepEqual(importRefs('~~~\n@a.md\n~~~\n@b.md'), ['b.md'], 'a tilde fence too')
+  assert.deepEqual(claudeMdFiles(tmp()), [], 'no CLAUDE.md')
   fs.rmSync(home, { recursive: true, force: true })
 })
 

@@ -12,18 +12,46 @@ import { CONFIG_DIR, HOME, readJson } from './util.mjs'
 export const MAX_LINES = 200
 export const MAX_BYTES = 25 * 1024
 
-/** ~/.claude/CLAUDE.md and the files it imports (@path lines, up to 5 levels), each once. */
+/**
+ * The `@path` imports of a CLAUDE.md as Claude Code reads them: anywhere in the text ("See @README.md for …", at the
+ * start or after a space; `\ ` escapes a space), none inside a code span or a fenced code block.
+ */
+export function importRefs(text) {
+  const out = []
+  let fence = null
+  for (const line of text.split('\n')) {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null
+      continue
+    }
+    if (f) {
+      fence = f[1]
+      continue
+    }
+    for (const m of line.replace(/(`+)[\s\S]*?\1/g, ' ').matchAll(/(?:^|\s)@((?:\\ |\S)+)/g)) out.push(m[1].replace(/\\ /g, ' '))
+  }
+  return out
+}
+
+const isFile = f => !!fs.statSync(f, { throwIfNoEntry: false })?.isFile()
+
+/** ~/.claude/CLAUDE.md and the files it imports (`importRefs`, up to 5 levels), each once. */
 export function claudeMdFiles(home = HOME) {
   const out = []
   const seen = new Set()
   const walk = (file, depth) => {
-    if (seen.has(file) || depth > 5 || !fs.existsSync(file)) return
+    if (seen.has(file) || depth > 5 || !isFile(file)) return
     seen.add(file)
     const text = fs.readFileSync(file, 'utf8')
     out.push({ file, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0), bytes: Buffer.byteLength(text) })
-    for (const m of text.matchAll(/^@(\S+)\s*$/gm)) {
-      const p = m[1].replace(/^~(?=\/)/, home)
-      walk(path.isAbsolute(p) ? p : path.resolve(path.dirname(file), p), depth + 1)
+    for (const ref of importRefs(text)) {
+      // "Read @README.md." : the sentence's own punctuation is no part of the path, unless a file has that name.
+      const p = [ref, ref.replace(/[.,;:!?)\]]+$/, '')]
+        .map(r => r.replace(/^~(?=\/)/, home))
+        .map(r => (path.isAbsolute(r) ? r : path.resolve(path.dirname(file), r)))
+        .find(isFile)
+      if (p) walk(p, depth + 1)
     }
   }
   walk(path.join(home, '.claude', 'CLAUDE.md'), 0)
