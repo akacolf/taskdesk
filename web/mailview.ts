@@ -47,9 +47,14 @@ export function parseAddrs(v: string | undefined): Addr[] {
   return out.filter((a) => a.email || a.name);
 }
 
+/** Titles before a name, with or without the dot (the same list as `TITLES` in snippets.ts). */
+const NAME_TITLES = /^(?:(?:dr|prof|mr|mrs|ms|herr|frau)(?:\.\s*|\s+))+/i;
+
 /** The short name Superhuman shows: "Stecher, Stefanie - LBV" → Stefanie, "Reiner Oslislo" → Reiner, jane.doe@x → Jane. */
 export function firstName(a: Addr): string {
   let n = a.name.replace(/\s+-\s+.*$/, "").replace(/\(.*?\)/g, "").trim();
+  // A title before the name is no first name: "Dr. Jane Doe" → Jane, "Doe, Prof. Max" → Max (as snippets.ts's TITLES).
+  n = n.split(",").map((part) => part.trim().replace(NAME_TITLES, "")).join(",");
   if (n.includes(",")) n = n.split(",")[1]?.trim() || n.split(",")[0];
   const word = n.split(/\s+/).filter(Boolean)[0];
   if (word && !word.includes("@")) return word;
