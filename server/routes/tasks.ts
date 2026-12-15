@@ -1745,7 +1745,7 @@ export function register(router: Router) {
           const patch: Partial<typeof job> = {};
           if (body.title !== undefined) patch.title = typeof body.title === 'string' && body.title.trim() ? clip(body.title.trim(), 48) : undefined;
           // One plain sentence on what the job checks or does (a Bot's work list shows it).
-          if (body.about !== undefined) patch.about = typeof body.about === 'string' && body.about.trim() ? body.about.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined;
+          if (body.about !== undefined) patch.about = typeof body.about === 'string' && body.about.trim() ? clip(body.about.replace(/\s+/g, ' ').trim(), 200) : undefined;
           if (body.gate !== undefined) {
             const gate = typeof body.gate === 'string' ? body.gate.trim() : '';
             if (gate.length > 2000 || /[\0\n]/.test(gate)) return json(res, 400, { error: 'The gate is one shell command line.' });

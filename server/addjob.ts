@@ -6,6 +6,7 @@ import { nameJobs } from './runner.ts';
 import { nextCron, personZone, timeLabel, zoneOrNull } from './cronzone.ts';
 import { GATE_MIN_GAP, minGap } from './schedgate.ts';
 import { getTask, updateTask } from './store.ts';
+import { clip } from '../web/imagerefs.ts';
 
 /** A cron with single spaces between its fields: "0  9 * * *" and "0 9 * * *" are the same job. */
 export const normalizeCron = (raw: string) => raw.trim().replace(/\s+/g, ' ');
@@ -61,8 +62,9 @@ export function addJob(taskId: string, args: JobArgs) {
   const next = nextCron(cron, Date.now(), tz)!;
   const gate = args.gate?.trim() || undefined;
   const model = args.model?.trim() || undefined;
-  const title = args.title?.trim().slice(0, 48) || (old?.prompt === args.prompt ? old?.title : undefined);
-  const about = args.about?.replace(/\s+/g, ' ').trim().slice(0, 200) || old?.about;
+  // Cut like name-job (routes/tasks.ts): never through an emoji, whose half shows as "�" in Scheduled.
+  const title = clip(args.title?.trim() ?? '', 48).trim() || (old?.prompt === args.prompt ? old?.title : undefined);
+  const about = clip(args.about?.replace(/\s+/g, ' ').trim() ?? '', 200).trim() || old?.about;
   const fresh = args.fresh !== false;
   const connectors = fresh && args.connectors ? args.connectors : null;
   // The same cron again: the same job (its id names its state file), resumed if it was paused.
