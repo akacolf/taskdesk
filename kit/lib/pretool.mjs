@@ -1,6 +1,7 @@
 // The PreToolUse hooks Claude Code runs, for the other engines (shared by server/loophooks.ts, the agent loop's guard,
 // and kit/hooks/engine-guard.mjs, the hook Codex runs): the person's and the project's command hooks, Claude Code's
-// matcher rules, and one hook's run with its answer. Plain Node, no dependencies.
+// matcher rules, and one hook's run with its answer. The agent loop also runs the PostToolUse hooks after a tool call
+// (`postToolHooks`, `runPostHook`). Plain Node, no dependencies.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,6 +10,16 @@ import { spawn } from 'node:child_process'
 /** The PreToolUse command hooks to run in `cwd`: the person's settings, then the project's (from `cwd` up to the
  *  repository root: .taskdesk/ and .claude/ settings.json + settings.local.json); a hook found twice runs once. */
 export function preToolHooks(cwd, home = os.homedir()) {
+  return commandHooks('PreToolUse', cwd, home)
+}
+
+/** The PostToolUse command hooks to run in `cwd`, from the same files in the same order as `preToolHooks`. */
+export function postToolHooks(cwd, home = os.homedir()) {
+  return commandHooks('PostToolUse', cwd, home)
+}
+
+/** The command hooks of one event (`PreToolUse`, `PostToolUse`) in `cwd`. */
+function commandHooks(event, cwd, home) {
   const files = [path.join(home, '.taskdesk', 'settings.json'), path.join(home, '.claude', 'settings.json')];
   for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
     if (d !== home) {
@@ -30,7 +41,7 @@ export function preToolHooks(cwd, home = os.homedir()) {
     } catch {
       continue;
     }
-    for (const m of s.hooks?.PreToolUse ?? [])
+    for (const m of s.hooks?.[event] ?? [])
       for (const h of m.hooks ?? []) {
         if ((h.type ?? 'command') !== 'command' || !h.command) continue;
         const key = `${m.matcher ?? ''}\0${h.command}`;
@@ -88,11 +99,59 @@ function releasePipes(child) {
   child.unref()
 }
 
-/** Runs one hook command: why it refuses the call (`block`), the input it changed (`input`, Claude Code's
+/** Runs one PreToolUse hook command: why it refuses the call (`block`), the input it changed (`input`, Claude Code's
  *  `hookSpecificOutput.updatedInput`), or null. A hook that fails otherwise (exit 1, a timeout) lets the call run, as
- *  in Claude Code. The timeout and Stop end its whole process group: a child it started (the test run of a gate)
- *  would else keep the pipes open and the guard waiting. */
-export function runHook(h, payload, o) {
+ *  in Claude Code. */
+export async function runHook(h, payload, o) {
+  const r = await execHook(h, payload, o)
+  if (!r) return null
+  const { code, out, err } = r
+  if (code === 2) return { block: err.trim() || out.trim() || 'Blocked by a hook.' }
+  if (code === 0) {
+    try {
+      const j = JSON.parse(out)
+      const d = j.hookSpecificOutput?.permissionDecision
+      const why = j.hookSpecificOutput?.permissionDecisionReason
+      if (d === 'deny') return { block: why || 'Blocked by a hook.' }
+      // "ask"/"defer": nobody can answer in the middle of a loop turn, so the call is refused like "deny".
+      if (d === 'ask' || d === 'defer') return { block: `Refused: a hook wants the person's OK first${why ? ` (${why})` : ''}, and nobody can answer during this turn. Ask the person in your reply instead.` }
+      if (j.decision === 'block') return { block: j.reason || 'Blocked by a hook.' }
+      // The hook rewrote the call (a wrapper around a command, a path made safe): it runs as the hook says.
+      const u = j.hookSpecificOutput?.updatedInput
+      if (u && typeof u === 'object' && !Array.isArray(u)) return { input: u }
+    } catch {
+      /* plain output */
+    }
+  }
+  return null
+}
+
+/** Runs one PostToolUse hook command (the tool already ran): what the model is told, as in Claude Code, or null. Exit 2
+ *  gives its stderr; exit 0 with JSON gives `reason` of `decision: "block"` and `hookSpecificOutput.additionalContext`.
+ *  Plain output, another exit or a timeout tells the model nothing. */
+export async function runPostHook(h, payload, o) {
+  const r = await execHook(h, payload, o)
+  if (!r) return null
+  const { code, out, err } = r
+  if (code === 2) return err.trim() || null
+  if (code !== 0) return null
+  try {
+    const j = JSON.parse(out)
+    if (!j || typeof j !== 'object') return null
+    const parts = []
+    if (j.decision === 'block' && typeof j.reason === 'string' && j.reason.trim()) parts.push(j.reason.trim())
+    const extra = j.hookSpecificOutput?.additionalContext
+    if (typeof extra === 'string' && extra.trim()) parts.push(extra.trim())
+    return parts.length ? parts.join('\n') : null
+  } catch {
+    return null
+  }
+}
+
+/** Runs one hook command with the payload as JSON on stdin: its exit code and output, or null when it could not start.
+ *  The timeout and Stop end its whole process group: a child it started (the test run of a gate) would else keep the
+ *  pipes open and the caller waiting. */
+function execHook(h, payload, o) {
   return new Promise((resolve) => {
     let out = '';
     let err = '';
@@ -115,24 +174,7 @@ export function runHook(h, payload, o) {
     });
     function finish(code) {
       if (settled) return;
-      if (code === 2) return done({ block: err.trim() || out.trim() || 'Blocked by a hook.' });
-      if (code === 0) {
-        try {
-          const j = JSON.parse(out);
-          const d = j.hookSpecificOutput?.permissionDecision;
-          const why = j.hookSpecificOutput?.permissionDecisionReason;
-          if (d === 'deny') return done({ block: why || 'Blocked by a hook.' });
-          // "ask"/"defer": nobody can answer in the middle of a loop turn, so the call is refused like "deny".
-          if (d === 'ask' || d === 'defer') return done({ block: `Refused: a hook wants the person's OK first${why ? ` (${why})` : ''}, and nobody can answer during this turn. Ask the person in your reply instead.` });
-          if (j.decision === 'block') return done({ block: j.reason || 'Blocked by a hook.' });
-          // The hook rewrote the call (a wrapper around a command, a path made safe): it runs as the hook says.
-          const u = j.hookSpecificOutput?.updatedInput;
-          if (u && typeof u === 'object' && !Array.isArray(u)) return done({ input: u });
-        } catch {
-          /* plain output */
-        }
-      }
-      done(null);
+      done({ code, out, err });
     }
     function done(v) {
       if (settled) return;
@@ -145,4 +187,3 @@ export function runHook(h, payload, o) {
     }
   });
 }
-

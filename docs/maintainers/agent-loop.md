@@ -66,8 +66,9 @@ and its caps, so the UI hides what the engine cannot do.
 
 ## Hooks and Bot levels (`server/loophooks.ts`)
 
-Claude Code runs the PreToolUse hooks of the settings before each tool call; the team profile's kit hooks enforce Bot
-levels (merge-needs-green), no AI attribution, pinned installs and the private-data scan there. The loop does the same
+Claude Code runs the PreToolUse hooks of the settings before each tool call, and the PostToolUse hooks after it; the
+team profile's kit hooks enforce Bot levels (merge-needs-green), no AI attribution, pinned installs and the
+private-data scan there. The loop does the same
 before each of its tool calls (`guard` in `LoopOptions`, `loopGuard`):
 
 - The command hooks of `~/.taskdesk/settings.json` and `~/.claude/settings.json`, then for each folder from the task
@@ -90,6 +91,14 @@ before each of its tool calls (`guard` in `LoopOptions`, `loopGuard`):
   `arguments` (`unwrapCallTool` in `kit/lib/pretool.mjs`; the hook Codex runs, `kit/hooks/engine-guard.mjs`, does the
   same). `arguments` must be an object: `enginemcp.ts` refuses JSON text or a list, whose content no hook would see.
 - On a Linux server the heavy-job slots wrap a heavy Bash command (`heavyInput`), as for Claude Code.
+- After a tool call that worked (not refused, failed or stopped), the PostToolUse command hooks of the same files, in
+  the same order and with the same matcher rules (`after` in `LoopOptions`, `loopAfter`): a formatter after Edit, a
+  linter that tells the agent what broke. Each gets the call as JSON on stdin like a PreToolUse hook, plus
+  `tool_response`, the result's text (the loop has no structured result). What a hook says goes to the model with the
+  result, under `[PostToolUse hook]`, as in Claude Code: exit 2's stderr, a JSON answer's `reason` with
+  `decision: block` and its `hookSpecificOutput.additionalContext`. Plain output, another exit or a timeout says nothing.
+  The tool already ran, so nothing is undone; the same timeout applies, and Stop starts no hook after it. A
+  `connectors.call_tool` call is matched by that name only (the guard before it also checks the tool it forwards to).
 
 ## Instructions files
 
@@ -139,8 +148,9 @@ OpenRouter counts as paid per use. OpenRouter's own cost (`usage.include`) also 
 
 - Shared servers: tools would need to run as the task's owner (the run-as wrapper has no plain shell mode for this; a
   `bash` mode plus file tools through it is the next step). Until then `ownLoop` is off in multiplayer.
-- Live messages during a turn, code rewind (file checkpoints), images in tool results (they become `[image]`), web search,
-  subagents, skills, a step list (TaskCreate).
-- Hooks: only PreToolUse command hooks (no PostToolUse, UserPromptSubmit, SessionStart, prompt hooks).
+- Live messages during a turn, images in tool results (they become `[image]`), web search,
+  subagents, skills (the step list is TodoWrite).
+- Hooks: only PreToolUse and PostToolUse command hooks (no PostToolUseFailure, UserPromptSubmit, SessionStart, prompt
+  hooks).
 - A turn does not survive a restart of the service in the middle: the next turn resumes the saved session.
 - No UI switch yet: the setting is the API (`loop` on the provider) or `TASKDESK_OWN_LOOP`.

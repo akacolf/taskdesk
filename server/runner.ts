@@ -88,7 +88,7 @@ import { accountsOf } from './vault.ts';
 import { CALLER, dropEngineServers, handleEngineMcp, registerEngineServers, setTaskdeskHandler, type SdkServer } from './enginemcp.ts';
 import { LoopHttpError, askOnce, lineCount, runLoop, type ExternalTool, type LoopOptions, type LoopUsage } from './agentloop.ts';
 import { loopFunctionName, loopEndpoint, loopInstructions, loopWindow, LOOP_NOTE, loopIntro } from './loopturn.ts';
-import { loopGuard } from './loophooks.ts';
+import { loopAfter, loopGuard } from './loophooks.ts';
 import { codexHooks } from './codexhooks.ts';
 import { kitDir } from './github.ts';
 import { limitIsAccountWide, limitStops, noteRateLimit } from './accounts.ts';
@@ -3411,8 +3411,9 @@ async function runLoopTurn(task: Task, run: Run, provider: Provider, message: st
       env,
       signal: run.abort.signal,
       // The checks Claude Code runs before a tool call: the person's and the project's PreToolUse hooks, the Bot's level,
-      // and on a server the heavy-job slots (loophooks.ts).
+      // and on a server the heavy-job slots (loophooks.ts); after a call that worked, the PostToolUse hooks.
       guard: loopGuard({ cwd: task.cwd, env, sessionId, botLevel: env.TASKDESK_BOT_LEVEL, signal: run.abort.signal, rewrite: heavyOn() ? (tool, input) => (tool === 'Bash' ? heavyInput(input, undefined, undefined, task.cwd) : null) : undefined }),
+      after: loopAfter({ cwd: task.cwd, env, sessionId, signal: run.abort.signal }),
       contextWindow: window,
       onText: (text) => addEvent(task.id, { kind: 'assistant', text }),
       onTool: (id, display, input, result) => {

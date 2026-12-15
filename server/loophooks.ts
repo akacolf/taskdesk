@@ -5,13 +5,14 @@
 // hook's text; "ask"/"defer" refuse it too, since nobody can answer during a loop turn. On top, a Bot's level is
 // always checked in process (`levelBlock`, the rule merge-needs-green runs as a hook), so a Bot below level 2 or 3
 // never merges or deploys, also without the team profile. And on a server the heavy-job slots wrap a heavy Bash
-// command (heavy.ts), as for Claude Code. Tests: agentloop.test.ts, loophooks.test.ts.
+// command (heavy.ts), as for Claude Code. After a tool call that worked, the PostToolUse hooks run (`loopAfter`: a
+// formatter after Edit, a linter that tells the model what broke). Tests: agentloop.test.ts, loophooks.test.ts.
 import { levelBlock } from '../kit/hooks/merge-needs-green.mjs';
-import { matches, preToolHooks, runHook, unwrapCallTool, type GuardAnswer, type HookEntry } from '../kit/lib/pretool.mjs';
+import { matches, postToolHooks, preToolHooks, runHook, runPostHook, unwrapCallTool, type GuardAnswer, type HookEntry } from '../kit/lib/pretool.mjs';
 
 // The hooks themselves live in the kit (kit/lib/pretool.mjs), so the hook Codex runs (kit/hooks/engine-guard.mjs) reads
 // and runs them the same way.
-export { matches, preToolHooks, runHook, unwrapCallTool, type GuardAnswer, type HookEntry };
+export { matches, postToolHooks, preToolHooks, runHook, runPostHook, unwrapCallTool, type GuardAnswer, type HookEntry };
 
 /**
  * The loop's guard for one session: before each tool call, the Bot level, then every matching hook (in order; the
@@ -55,5 +56,25 @@ export function loopGuard(o: { cwd: string; env: Record<string, string>; session
     }
     const next = o.rewrite?.(tool, current);
     return next ? { input: next } : changed ? { input: current } : null;
+  };
+}
+
+/**
+ * The loop's PostToolUse hooks for one session: after a tool call that worked, every matching hook in order, as Claude
+ * Code runs them (the call and its result as JSON on stdin; `tool_response` is the result's text, the loop has no
+ * structured one). What the hooks tell the model (exit 2's stderr, `decision: "block"`'s reason, `additionalContext`)
+ * comes back as one text, or null. The tool already ran, so nothing is undone. Stop runs no hook after it.
+ */
+export function loopAfter(o: { cwd: string; env: Record<string, string>; sessionId: string; hooks?: HookEntry[]; signal?: AbortSignal }) {
+  const hooks = o.hooks ?? postToolHooks(o.cwd);
+  return async (tool: string, input: Record<string, unknown>, result: string): Promise<string | null> => {
+    const said: string[] = [];
+    for (const h of hooks) {
+      if (!matches(h.matcher, tool)) continue;
+      if (o.signal?.aborted) break;
+      const text = await runPostHook(h, { session_id: o.sessionId, cwd: o.cwd, hook_event_name: 'PostToolUse', tool_name: tool, tool_input: input, tool_response: result }, o);
+      if (text) said.push(text);
+    }
+    return said.length ? said.join('\n') : null;
   };
 }

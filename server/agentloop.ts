@@ -69,6 +69,9 @@ export type LoopOptions = LoopHooks & {
   /** Before each tool call (`tool`: the name Claude Code would see, Bash or mcp__server__tool): `block` refuses it with
    *  that text, `input` runs it with other arguments (loophooks.ts: the person's PreToolUse hooks, Bot levels). */
   guard?: (tool: string, input: Record<string, unknown>) => Promise<{ block?: string; input?: Record<string, unknown> } | null>;
+  /** After a tool call that worked (not refused, not failed, not stopped): what to tell the model about it, added to
+   *  the result (loophooks.ts `loopAfter`: the person's PostToolUse hooks). */
+  after?: (tool: string, input: Record<string, unknown>, result: string) => Promise<string | null>;
   fetch?: typeof fetch;
 };
 
@@ -667,6 +670,11 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
         else if (builtinNames.has(name)) result = await runBuiltin(name, args, { cwd: o.cwd, env: o.env, signal: o.signal });
         else if (ext.has(name)) result = await orAbort(ext.get(name)!.call(args), o.signal, stopped);
         else result = { text: `There is no tool "${name}". Use one of: ${[...builtinNames, ...ext.keys()].join(', ')}.`, isError: true };
+        // PostToolUse, as in Claude Code: only after a call that worked; what a hook says goes to the model with it.
+        if (known && !result.isError && o.after && !o.signal?.aborted) {
+          const said = await o.after(display, args, result.text);
+          if (said) result = { ...result, text: `${cut(result.text)}\n\n[PostToolUse hook]\n${said}` };
+        }
       } catch (e) {
         if (!(e instanceof SyntaxError)) o.onTool?.(c.id, display, args);
         result = { text: e instanceof SyntaxError ? `The arguments are not valid JSON (${e.message}). Call the tool again with a JSON object.` : `Error: ${(e as Error).message}`, isError: true };

@@ -5,3 +5,5 @@ export function preToolHooks(cwd: string, home?: string): HookEntry[];
 export function matches(matcher: string | undefined, tool: string): boolean;
 export function unwrapCallTool(tool: string, input: Record<string, unknown>): { tool: string; input: Record<string, unknown> } | null;
 export function runHook(h: HookEntry, payload: Record<string, unknown>, o: { cwd: string; env?: Record<string, string>; signal?: AbortSignal }): Promise<GuardAnswer>;
+export function postToolHooks(cwd: string, home?: string): HookEntry[];
+export function runPostHook(h: HookEntry, payload: Record<string, unknown>, o: { cwd: string; env?: Record<string, string>; signal?: AbortSignal }): Promise<string | null>;
