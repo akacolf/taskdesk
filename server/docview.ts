@@ -360,6 +360,16 @@ export function delimitedPage(name: string, text: string, sep: string, shim: str
 
 const DATE_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]);
 const BUILTIN_FMT: Record<number, string> = { 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%', 11: '0.00E+00', 14: 'yyyy-mm-dd', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm AM/PM', 19: 'h:mm:ss AM/PM', 20: 'h:mm', 21: 'h:mm:ss', 22: 'yyyy-mm-dd h:mm', 37: '#,##0 ;(#,##0)', 38: '#,##0 ;[Red](#,##0)', 39: '#,##0.00;(#,##0.00)', 40: '#,##0.00;[Red](#,##0.00)', 45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mm:ss.0', 49: '@' };
+/** Built-in ids of other locales (East Asian, Thai) that a file uses without writing their format out: the format they
+ *  stand for here, as SheetJS reads them. 27-31 and 50-58 are dates in Chinese, Japanese and Korean Excel (56 a time),
+ *  72-81 the Thai dates, times and minutes, 59-62 and 67-68 its numbers and percents. Without this such a date showed as
+ *  its serial number (45000). */
+const LOCALE_IDS: Record<number, number> = {
+  ...Object.fromEntries([27, 28, 29, 30, 31, 50, 51, 52, 53, 54, 55, 57, 58].map((id) => [id, 14])),
+  56: 21,
+  59: 1, 60: 2, 61: 3, 62: 4, 67: 9, 68: 10,
+  72: 14, 73: 15, 74: 16, 75: 17, 76: 20, 77: 21, 78: 22, 79: 45, 80: 46, 81: 47,
+};
 /** Excel keeps a number format to 255 characters; a longer one comes from no spreadsheet app and is read per cell,
  *  so it is left out (the cell shows as General). */
 const MAX_FMT = 255;
@@ -584,7 +594,9 @@ export function xlsxPage(name: string, buf: Buffer, shim: string): string {
     const fonts = kids(find(t, 'fonts'), 'font');
     const fills = kids(find(t, 'fills'), 'fill');
     for (const xf of kids(find(t, 'cellXfs'), 'xf')) {
-      const id = Number(xf.attrs.numFmtId ?? 0);
+      const own = Number(xf.attrs.numFmtId ?? 0);
+      // A format the file writes out wins; else a locale's built-in id reads as the standard one it stands for.
+      const id = fmts.has(own) ? own : (LOCALE_IDS[own] ?? own);
       const css: string[] = [];
       const font = fonts[Number(xf.attrs.fontId ?? 0)];
       if (font && Number(xf.attrs.fontId ?? 0) !== 0) {
@@ -604,7 +616,7 @@ export function xlsxPage(name: string, buf: Buffer, shim: string): string {
       }
       const al = child(xf, 'alignment');
       styles.push({
-        fmt: fmts.get(id) ?? BUILTIN_FMT[id],
+        fmt: fmts.get(own) ?? BUILTIN_FMT[id],
         date: DATE_IDS.has(id),
         css: css.join(';'),
         align: al?.attrs.horizontal,
