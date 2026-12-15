@@ -24,6 +24,12 @@
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
+        <!-- Autofill (TaskdeskAutofill.kt): a browser's signing key, before a page's address is trusted. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
     </queries>
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
@@ -78,7 +84,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="taskdesk" android:host="share" />
             </intent-filter>
-            <!-- A connector's sign-in in the in-app browser tab ends here (Settings › Access › Connectors, server logins.ts APP_RETURN). -->
+            <!-- A connector's sign-in in the in-app browser tab ends here (Settings › Connectors, server logins.ts APP_RETURN). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

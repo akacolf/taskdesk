@@ -7,6 +7,11 @@
 //                Taskdesk's own (or another app's) and are left out.
 //   Codex:       ~/.codex/sessions/YYYY/MM/DD/rollout-…-<thread id>.jsonl, `session_meta` first (`id`, `cwd`,
 //                `originator`), then `response_item` messages. `codex exec` and the SDK (Taskdesk) are left out.
+//                Codex compresses older rollouts to `.jsonl.zst` (zstd) and keeps their mtime at
+//                the last entry: read with node:zlib (Node 22.15+); the list decompresses only the head.
+//                A thread can span several rollouts (`rollout-…-<thread id>_<rollout id>.jsonl`, all with the
+//                thread's id): a resume past a page, a revert or a fork starts one that continues an older one
+//                (`history_base`). One session per thread, read from its current rollout back (`codexLineage`).
 //   Antigravity: the agy CLI's ~/.gemini/antigravity-cli/conversation_summaries.db (SQLite: titles, folders, times,
 //                and the text of every user and agent step in `conversations_fts` with byte offsets per step).
 //                Read with node:sqlite (Node 22.13+); without it Antigravity is skipped. agy marks no source, so
@@ -17,6 +22,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import readline from 'node:readline'
+import zlib from 'node:zlib'
 
 export const ENGINES = ['claude', 'codex', 'antigravity']
 const MAX_LIST = 300
@@ -66,8 +73,10 @@ function readLines(file) {
   }
 }
 
+/** One JSON line → its entry (an entry parsed already passes through), else null. */
 function parse(line) {
   if (!line) return null
+  if (typeof line === 'object') return line
   try {
     return JSON.parse(line)
   } catch {
@@ -150,7 +159,8 @@ function claudeFiles(home) {
 
 // ---- Codex ----
 
-/** One Codex rollout → { meta, messages }; null for `codex exec`/SDK runs (Taskdesk's own) or no message. Pure. */
+/** One Codex rollout (its lines, or entries parsed already) → { meta, messages }; null for `codex exec`/SDK runs
+ *  (Taskdesk's own) or no message. Pure. */
 export function readCodex(lines) {
   let meta = null
   const messages = []
@@ -184,9 +194,68 @@ export function readCodex(lines) {
   }
 }
 
-function codexFiles(home, since) {
+const ZST = '.zst'
+
+/** A rollout's path without `.jsonl` or `.jsonl.zst`: `…/rollout-<time>-<thread id>`. */
+const rolloutStem = (file) => file.replace(/\.jsonl(\.zst)?$/, '')
+
+/** A rollout's thread and its own rollout id, from its name `rollout-<time>-<thread id>[_<rollout id>]` (Codex's
+ *  RolloutFileName: a thread's first rollout has no second id, every later one, after a resume past a page or a revert,
+ *  has). Null for a name of another shape. Pure. */
+export function rolloutIds(file) {
+  const m = /^rollout-.{19}-([^_]+)(?:_(.+))?$/.exec(path.basename(rolloutStem(file)))
+  return m ? { thread: m[1], rollout: m[2] ?? m[1] } : null
+}
+
+const MAX_LINEAGE = 256
+
+/** A thread's conversation as Codex shows it, oldest first. A rollout with a `history_base` (a later page of a thread,
+ *  a revert, a fork) holds only what came after it, so the entries of each rollout it continues, those before its
+ *  `end_ordinal_exclusive`, come first (Codex's rollout lineage). The current rollout's `session_meta` leads: id,
+ *  folder and origin are its own. `read(file)` gives a rollout's entries. */
+async function codexLineage(current, byRollout, read) {
+  let meta = null
+  const parts = []
+  const seen = new Set()
+  let file = current
+  let end = Infinity
+  while (file && !seen.has(file) && seen.size < MAX_LINEAGE) {
+    seen.add(file)
+    const entries = await read(file)
+    const own = entries.find((e) => e.type === 'session_meta')
+    // The current rollout keeps everything; an older one only its entries before the point the newer one continues.
+    parts.unshift(meta ? entries.filter((e) => e.type && e.type !== 'session_meta' && !(e.ordinal >= end)) : entries.filter((e) => e.type !== 'session_meta'))
+    meta ??= own ?? null
+    const base = own?.payload?.history_base
+    if (!base?.thread_id || !(base.end_ordinal_exclusive > 0)) break
+    file = byRollout.get(String(base.thread_id))
+    end = base.end_ordinal_exclusive
+  }
+  return meta ? [meta, ...parts.flat()] : []
+}
+
+/** Every Codex thread with its current rollout, and every rollout by its id. The current one is the newest: a revert
+ *  or a later page is a new file Codex writes on from then on (Codex's state database points to the same one). */
+function codexThreads(home) {
+  const groups = new Map()
+  const byRollout = new Map()
+  for (const f of codexFiles(home)) {
+    const ids = rolloutIds(f)
+    if (ids) byRollout.set(ids.rollout, f)
+    const key = ids?.thread ?? f
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(f)
+  }
+  const byThread = new Map()
+  for (const [thread, files] of groups) byThread.set(thread, files.reduce((a, b) => (mtime(b) > mtime(a) ? b : a)))
+  return { byThread, byRollout }
+}
+
+/** Every rollout file (plain and zstd-compressed), at most one per rollout: while Codex compresses one, both can be
+ *  there for a moment, and the plain one is the one to read. */
+function codexFiles(home) {
   const root = path.join(home, '.codex', 'sessions')
-  const out = []
+  const found = new Map()
   const walk = (dir, depth) => {
     let entries = []
     try {
@@ -197,11 +266,66 @@ function codexFiles(home, since) {
     for (const e of entries) {
       const p = path.join(dir, e.name)
       if (e.isDirectory() && depth < 3) walk(p, depth + 1)
-      else if (e.isFile() && e.name.endsWith('.jsonl')) out.push(p)
+      else if (e.isFile() && (e.name.endsWith('.jsonl') || e.name.endsWith(`.jsonl${ZST}`))) {
+        const stem = rolloutStem(p)
+        if (!found.has(stem) || !p.endsWith(ZST)) found.set(stem, p)
+      }
     }
   }
   walk(root, 0)
-  return out.filter((f) => mtime(f) >= since)
+  return [...found.values()]
+}
+
+/** The first `n` decompressed bytes of a zstd file as whole lines, without decompressing the rest (a compressed
+ *  rollout can hold hundreds of MB). */
+async function zstHead(file, n = 128 * 1024) {
+  const chunks = []
+  let got = 0
+  const src = fs.createReadStream(file)
+  const unzip = zlib.createZstdDecompress()
+  src.on('error', () => unzip.destroy())
+  try {
+    for await (const c of src.pipe(unzip)) {
+      chunks.push(c)
+      got += c.length
+      if (got >= n) break
+    }
+  } catch {
+    return []
+  } finally {
+    src.destroy()
+    unzip.destroy()
+  }
+  const lines = Buffer.concat(chunks).toString('utf8').split('\n')
+  return got >= n ? lines.slice(0, -1) : lines
+}
+
+/** What the list reads of a rollout: head and tail of a plain one, the head of a compressed one (its mtime is the
+ *  time of its last entry). As entries. */
+const codexHead = async (file) => (file.endsWith(ZST) ? await zstHead(file) : headTail(file)).map(parse).filter(Boolean)
+
+/** The entries of a rollout that make up its conversation (`session_meta` and messages, then its last timestamp),
+ *  plain or compressed. Streamed line by line: tool output can make a rollout larger than one string can hold. */
+async function codexEntries(file) {
+  const input = fs.createReadStream(file)
+  const stream = file.endsWith(ZST) ? input.pipe(zlib.createZstdDecompress()) : input
+  if (stream !== input) input.on('error', (e) => stream.destroy(e))
+  const out = []
+  let last = null
+  try {
+    for await (const line of readline.createInterface({ input: stream, crlfDelay: Infinity })) {
+      const e = parse(line)
+      if (!e) continue
+      if (typeof e.timestamp === 'string') last = e.timestamp
+      if (e.type === 'session_meta' || (e.type === 'response_item' && e.payload?.type === 'message')) out.push(e)
+    }
+  } catch {
+    return []
+  } finally {
+    input.destroy()
+  }
+  if (last) out.push({ timestamp: last })
+  return out
 }
 
 // ---- Antigravity (agy CLI) ----
@@ -305,6 +429,19 @@ const mtime = (f) => {
   }
 }
 
+/** Newest first, each session once: the same Claude Code session can sit in several project folders (the desktop
+ *  app's scratch workspaces copy it), and only its newest copy counts. Pure. */
+export function newestOnce(list) {
+  const sorted = [...list].sort((a, b) => b.at - a.at)
+  const seen = new Set()
+  return sorted.filter((s) => {
+    const key = `${s.engine}:${s.id}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 /** Every session of the last `days` days on this computer, newest first (at most 300). */
 export async function listSessions({ home = os.homedir(), days = 90, now = Date.now() } = {}) {
   const since = now - days * 864e5
@@ -315,13 +452,16 @@ export async function listSessions({ home = os.homedir(), days = 90, now = Date.
     const r = readClaude(headTail(f), path.basename(f, '.jsonl'))
     if (r) out.push({ ...r.meta, at: Math.max(r.meta.at, at), messages: undefined })
   }
-  for (const f of codexFiles(home, since)) {
-    const r = readCodex(headTail(f))
-    if (r) out.push({ ...r.meta, messages: undefined })
+  // One row per Codex thread, however many rollouts it spans; its title from where the thread began.
+  const { byThread, byRollout } = codexThreads(home)
+  for (const f of byThread.values()) {
+    const at = mtime(f)
+    if (at < since) continue
+    const r = readCodex(await codexLineage(f, byRollout, codexHead))
+    if (r) out.push({ ...r.meta, at: Math.max(r.meta.at, at), messages: undefined })
   }
   out.push(...(await agyList(home, since)))
-  out.sort((a, b) => b.at - a.at)
-  return out.slice(0, MAX_LIST)
+  return newestOnce(out).slice(0, MAX_LIST)
 }
 
 /** One session with its messages (the last 80, each cut at 6000 characters); null when it is not there. */
@@ -329,11 +469,15 @@ export async function showSession(engine, id, { home = os.homedir() } = {}) {
   if (!/^[\w-]{8,80}$/.test(id ?? '')) return null
   let r = null
   if (engine === 'claude') {
-    const f = claudeFiles(home).find((x) => path.basename(x, '.jsonl') === id)
+    // The newest copy, when the desktop app copied the session into several folders.
+    const f = claudeFiles(home)
+      .filter((x) => path.basename(x, '.jsonl') === id)
+      .sort((a, b) => mtime(b) - mtime(a))[0]
     r = f ? readClaude(readLines(f), id) : null
   } else if (engine === 'codex') {
-    const f = codexFiles(home, 0).find((x) => x.endsWith(`${id}.jsonl`))
-    r = f ? readCodex(readLines(f)) : null
+    const { byThread, byRollout } = codexThreads(home)
+    const f = byThread.get(id) ?? [...byThread.values()].find((x) => rolloutStem(x).endsWith(id))
+    r = f ? readCodex(await codexLineage(f, byRollout, codexEntries)) : null
   } else if (engine === 'antigravity') {
     const db = await openAgy(home)
     if (db) {

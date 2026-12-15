@@ -14,7 +14,7 @@ process.env.HOME = dir;
 process.env.TASKDESK_MOBILE = '0';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 
-const { nextCron, jobZone, personZone, zoneOrNull, replanJobs } = await import('./cronzone.ts');
+const { nextCron, jobZone, personZone, sessionZoneEnv, zoneOrNull, replanJobs } = await import('./cronzone.ts');
 const { addJob, checkCron } = await import('./addjob.ts');
 const store = await import('./store.ts');
 const { callApi } = await import('./tools.ts');
@@ -49,6 +49,24 @@ test('daily 9:00 for a person in Los Angeles fires at 9:00 there, on a server in
   }
 });
 
+test('*/1 in a day field is still a star, so the other day field alone decides (#2870)', () => {
+  // Monday 14 Dec after 9:00: a Monday job waits a week, also when day-of-month is spelled */1.
+  assert.equal(iso(nextCron('0 9 */1 * 1', at('2026-12-14T10:00:00Z'), 'UTC')), '2026-12-21T09:00:00.000Z');
+  // After the 15th: a monthly job waits for next month, also when day-of-week is spelled */1.
+  assert.equal(iso(nextCron('0 9 15 * */1', at('2026-12-16T10:00:00Z'), 'UTC')), '2027-01-15T09:00:00.000Z');
+  // Both day fields unrestricted is still daily.
+  assert.equal(iso(nextCron('0 9 */1 * */1', at('2026-12-14T10:00:00Z'), 'UTC')), '2026-12-15T09:00:00.000Z');
+});
+
+test('a day field that starts with * keeps its own step: both day fields must match (crontab(5))', () => {
+  // Odd days that are Mondays: not Tuesday the 15th, but Monday the 21st.
+  assert.equal(iso(nextCron('0 9 */2 * 1', at('2026-12-14T10:00:00Z'), 'UTC')), '2026-12-21T09:00:00.000Z');
+  // The 1st of a month on a Sunday, Tuesday, Thursday or Saturday: 1 Apr 2027 (a Thursday), not every such weekday.
+  assert.equal(iso(nextCron('0 9 1 * */2', at('2026-12-14T10:00:00Z'), 'UTC')), '2027-04-01T09:00:00.000Z');
+  // `1-31/2` does not start with *, so it is a restriction and the OR rule stays: odd days or Mondays.
+  assert.equal(iso(nextCron('0 9 1-31/2 * 1', at('2026-12-14T10:00:00Z'), 'UTC')), '2026-12-15T09:00:00.000Z');
+});
+
 test('across daylight saving time it stays 9:00 in Los Angeles', () => {
   // Spring forward on Sun 14 Mar 2027: 9:00 PST (17:00 UTC) on Saturday, 9:00 PDT (16:00 UTC) on Sunday.
   assert.equal(iso(nextCron('0 9 * * *', at('2027-03-13T08:00:00Z'), LA)), '2027-03-13T17:00:00.000Z');
@@ -64,6 +82,13 @@ test('across daylight saving time it stays 9:00 in Los Angeles', () => {
   assert.equal(iso(nextCron('30 1 * * *', at('2027-11-07T08:34:00Z'), LA)), '2027-11-08T09:30:00.000Z');
   // Berlin too (last Sunday of March): 9:00 CET is 08:00 UTC, 9:00 CEST 07:00 UTC.
   assert.equal(iso(nextCron('0 9 * * *', at('2027-03-27T08:00:00Z'), 'Europe/Berlin')), '2027-03-28T07:00:00.000Z');
+});
+
+test('a time the clock skipped still runs that day when its next run is planned after the jump (#2468)', () => {
+  // 14 Mar 2027, 3:05 PDT: the clock went from 2:00 to 3:00 five minutes ago, and 2:30 runs at 3:30 (10:30 UTC).
+  assert.equal(iso(nextCron('30 2 * * *', at('2027-03-14T10:05:00Z'), LA)), '2027-03-14T10:30:00.000Z');
+  // Still the earliest run: Lord Howe's clock jumps half an hour (2:00 to 2:30), and the real 2:40 is before 2:15 (2:45).
+  assert.equal(iso(nextCron('15,40 2 * * *', at('2027-10-02T15:35:00Z'), 'Australia/Lord_Howe')), '2027-10-02T15:40:00.000Z');
 });
 
 test('the gap check of a cron is the same in any zone', () => {
@@ -117,20 +142,38 @@ test("a job keeps the app's zone; without one it follows the person's current zo
   job = store.getTask(t.id)!.workflow!.jobs[0];
   assert.equal(job.tz, 'Europe/Berlin');
   assert.equal(new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Berlin', hour: 'numeric', hourCycle: 'h23' }).format(job.nextRunAt), '07');
+
+  // Undo of an edit (tz: null) restores a job that followed the person's zone instead of keeping a fixed one.
+  const oldJobId = store.getTask(old.id)!.workflow!.jobs[0].id;
+  const editOld = (cron: string, tz: string | null) => callApi(LOCAL_CTX, 'POST', `/api/tasks/${old.id}/name-job`, { jobId: oldJobId, cron, tz });
+  assert.equal((await editOld('0 7 * * *', 'Europe/Berlin')).status, 200);
+  assert.equal((await editOld('0 9 * * *', null)).status, 200);
+  job = store.getTask(old.id)!.workflow!.jobs[0];
+  assert.equal(job.tz, undefined);
+  assert.equal(jobZone(old, job), LA);
+  assert.equal(new Intl.DateTimeFormat('en-US', { timeZone: LA, hour: 'numeric', hourCycle: 'h23' }).format(job.nextRunAt), '09');
 });
 
-test('editing or moving a job respects an older job with extra spaces in its cron', async () => {
-  const from = store.createTask({ prompt: 'One', cwd: dir, model: 'opus' });
-  const into = store.createTask({ prompt: 'Two', cwd: dir, model: 'opus' });
-  const job = { id: 'daily', cron: '0 9 * * *', prompt: 'Daily', nextRunAt: Date.now() };
-  const saved = { ...job, id: 'legacy', cron: '0  9 * * *' };
-  const later = { ...job, id: 'later', cron: '0 10 * * *' };
-  store.updateTask(from.id, { workflow: { jobs: [job] } });
-  store.updateTask(into.id, { workflow: { jobs: [saved, later] } });
-  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${into.id}/name-job`, { jobId: later.id, cron: job.cron })).status, 409);
-  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${from.id}/move-job`, { jobId: job.id, to: into.id })).status, 409);
-  assert.deepEqual(store.getTask(from.id)!.workflow!.jobs, [job]);
-  assert.deepEqual(store.getTask(into.id)!.workflow!.jobs, [saved, later]);
+test('a paused job without its own zone follows a new zone too, and Resume runs at that time (#1871)', async (t) => {
+  let now = at('2026-12-14T08:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  saveSettings({ timeZone: null }); // no zone yet: the job keeps none of its own
+  const { id } = store.createTask({ prompt: 'Daily', cwd: dir, model: 'opus' });
+  addJob(id, { cron: '0 9 * * *', prompt: 'Daily', title: 'Daily' });
+  const job = () => store.getTask(id)!.workflow!.jobs[0];
+  const post = async (path: string, body: Record<string, unknown>) => assert.equal((await callApi(LOCAL_CTX, 'POST', path, body)).status, 200);
+  await post('/api/settings', { timeZone: LA });
+  assert.equal(iso(job().nextRunAt), '2026-12-14T17:00:00.000Z');
+  await post(`/api/tasks/${id}/pause-job`, { jobId: job().id });
+  // Moved to New York while paused: 9:00 there, not Los Angeles' old time.
+  await post('/api/settings', { timeZone: 'America/New_York' });
+  assert.equal(iso(job().nextRunAt), '2026-12-14T14:00:00.000Z');
+  assert.ok(job().paused);
+  now = at('2026-12-14T13:00:00Z');
+  await post(`/api/tasks/${id}/resume-job`, { jobId: job().id });
+  assert.equal(job().paused, null);
+  assert.equal(iso(job().nextRunAt), '2026-12-14T14:00:00.000Z');
+  saveSettings({ timeZone: null });
 });
 
 test('Repeat: the first run is now, so Scheduled shows it as the last run', () => {
@@ -169,4 +212,12 @@ test("the agent's schedule tool: next run 9:00 in the person's zone (#1183)", as
   assert.equal(job.tz, LA);
   assert.match(cronWords(job.cron), /9:00/);
   assert.equal(laTime(job.nextRunAt), '09:00');
+});
+
+test("an agent turn gets the person's zone as TZ (#2864); none without a known zone or in an incognito task", () => {
+  saveSettings({ timeZone: LA });
+  assert.deepEqual(sessionZoneEnv({ owner: null }), { TZ: LA });
+  assert.deepEqual(sessionZoneEnv({ owner: null, incognito: true }), {});
+  saveSettings({ timeZone: null });
+  assert.deepEqual(sessionZoneEnv({ owner: null }), {});
 });

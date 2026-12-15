@@ -130,7 +130,10 @@ export class SiteProxy {
     const server = http.createServer((req, res) => void this.plain(req, res));
     this.server = server;
     server.on('connect', (req: http.IncomingMessage, sock: net.Socket, head: Buffer) => void this.connect(req, sock, head));
-    server.on('upgrade', (_req, sock: net.Socket) => sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'));
+    server.on('upgrade', (_req, sock: net.Socket) => {
+      sock.on('error', () => {}); // a client that drops before the refusal is read would end the process
+      sock.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+    });
     server.on('clientError', (_e, sock: net.Socket) => sock.destroy());
     return new Promise((resolve, reject) => {
       server.once('error', reject);

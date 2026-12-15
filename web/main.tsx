@@ -1,4 +1,6 @@
 import { localizeKeys } from './keys.ts';
+import { installKeymap } from './keymap.ts';
+import { guardComposing } from './typing.ts';
 import { Component, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { startTooltips } from './tooltip.ts';
@@ -18,10 +20,14 @@ import { t } from './i18n.ts';
 import { Button } from './ui.tsx';
 
 watchErrors();
+// Before any key handler: a key the input method is composing with is its own (typing.ts).
+guardComposing(window);
 
 if (navigator.userAgent.includes('Electron')) document.documentElement.classList.add('electron');
 // Windows and Linux: the key hints read Ctrl, Alt and Shift instead of ⌘, ⌥ and ⇧ (keys.ts).
 localizeKeys(document.body);
+// The person's own keys go in front of every key handler of the app (keymap.ts): installed before the app starts.
+installKeymap();
 // The Mac app draws its window buttons over the page (room for them: --mac-buttons); Windows and Linux have a title bar.
 if (navigator.userAgent.includes('Electron') && navigator.userAgent.includes('Macintosh')) document.documentElement.classList.add('mac-app');
 // A file dropped outside a drop zone must not open in the window.

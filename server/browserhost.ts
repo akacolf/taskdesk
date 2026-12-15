@@ -91,7 +91,7 @@ class Display {
 }
 
 /** One profile's Chrome over the pipe, and the service connection that uses it now. */
-class Browser {
+export class Browser {
   proc: ChildProcess | null = null;
   display: string | null = null;
   startedAt = 0;
@@ -117,7 +117,22 @@ class Browser {
     return !!this.proc && this.proc.exitCode === null && this.proc.signalCode === null;
   }
 
-  async ensure(req: Ensure): Promise<{ adopted: boolean }> {
+  // Keep the alive check, display setup and spawn together. A stop waits for a pending
+  // launch, and a reconnect waits for the old Chrome to exit before checking for adoption.
+  private lifecycle: Promise<void> = Promise.resolve();
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.lifecycle.then(operation);
+    // Report failures to the caller while allowing the next request to retry.
+    this.lifecycle = result.then(() => {}, () => {});
+    return result;
+  }
+
+  ensure(req: Ensure) {
+    return this.enqueue(() => this.startOrAdopt(req));
+  }
+
+  private async startOrAdopt(req: Ensure): Promise<{ adopted: boolean }> {
     if (this.alive()) return { adopted: true };
     if (req.xvfb) {
       this.screen ??= new Display(req.xvfb);
@@ -276,7 +291,11 @@ class Browser {
     this.toChrome(JSON.stringify({ id: ++this.seq, method, params }));
   }
 
-  async stop() {
+  stop() {
+    return this.enqueue(() => this.stopChrome());
+  }
+
+  private async stopChrome() {
     this.detach();
     const proc = this.proc;
     if (!proc || !this.alive()) return;

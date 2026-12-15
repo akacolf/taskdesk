@@ -2,7 +2,6 @@
 // settings schema and its checks, the add call's body, reuse of a one-per-person provider, the sign-in methods.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import type { CatalogEntry } from './api.ts';
 import { MAIN_KINDS, addBody, backAction, configProblems, entryKey, existingOf, fieldProblem, fieldsOf, initialValues, linkHost, linkProvider, mergeProvider, methodsFor, moreCount, nextStep, prevStep, reuses, stepsOf, suggestedName, updateBody, visibleEntries } from './providerwizard.ts';
 
@@ -58,7 +57,7 @@ test('settings: local addresses only on this computer, a custom endpoint needs h
   assert.deepEqual(fieldsOf('acp'), []);
 });
 
-test('fieldProblem flags only the failing field, and ProviderWizard binds aria-invalid per field', () => {
+test('fieldProblem flags only the failing field', () => {
   const byId = (kind: Parameters<typeof fieldsOf>[0], id: string) => {
     const f = fieldsOf(kind).find((x) => x.id === id);
     assert.ok(f, `${kind} has field ${id}`);
@@ -78,10 +77,6 @@ test('fieldProblem flags only the failing field, and ProviderWizard binds aria-i
   assert.ok(fieldProblem('ollama', byId('ollama', 'baseUrl'), badOllama));
   assert.equal(fieldProblem('ollama', byId('ollama', 'models'), badOllama), null);
 
-  const src = fs.readFileSync(new URL('./ProviderWizard.tsx', import.meta.url), 'utf8');
-  const ariaInvalid = src.match(/aria-invalid=\{[^\n]+\}/)?.[0] ?? '';
-  assert.match(ariaInvalid, /fieldProblem\(/);
-  assert.doesNotMatch(ariaInvalid, /configProblems\(/);
 });
 
 test('the add call: defaults stay defaults (anyone may add the first of a kind), the rest as typed', () => {

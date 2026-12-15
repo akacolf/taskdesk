@@ -59,23 +59,17 @@ export function resetShareCache() {
 
 function load(): MeshShare[] {
   if (cache) return cache;
-  // Only a missing file is a first start. One that does not read, or is not a list, is kept as
-  // `mesh-shares.json.broken-<time>` (setaside.ts): the next share would otherwise write over every other person's links.
-  const file = FILE();
-  let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(FILE(), 'utf8')) as unknown;
+    if (!Array.isArray(raw)) throw new Error('not a list');
+    cache = (raw as MeshShare[]).filter(
+      (s) => s && typeof s.id === 'string' && Number.isInteger(s.port) && typeof s.owner === 'string' && Array.isArray(s.people),
+    );
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(file, e);
-    return (cache = []);
+    // Only a missing file is a first start; a file that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(FILE(), e);
+    cache = [];
   }
-  if (!Array.isArray(raw)) {
-    setAside(file, new Error('not a list'));
-    return (cache = []);
-  }
-  cache = (raw as MeshShare[]).filter(
-    (s) => s && typeof s.id === 'string' && Number.isInteger(s.port) && typeof s.owner === 'string' && Array.isArray(s.people),
-  );
   return cache;
 }
 

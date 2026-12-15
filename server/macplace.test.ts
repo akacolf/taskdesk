@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { uploadCopyName } from './uploadpaths.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-macplace-'));
 const data = path.join(dir, 'data');
@@ -78,6 +79,10 @@ test('no paired Mac: no place; paired and online: "my-mac" for its owner only', 
   const st = await asPerson('ann', () => places.placeStatus(mine)); // as in a request of hers
   assert.equal(st.ok, true);
   assert.ok((st.memTotalMb ?? 0) > 0);
+  // The same computer on the Taskdesk network (its mesh name) is that place, one row in the apps; another device is not.
+  assert.equal(mp.placeOfDevice('ann', 'anns-mac'), mp.MAC_PLACE);
+  assert.equal(mp.placeOfDevice('ann', 'anns-iphone'), null);
+  assert.equal(mp.placeOfDevice('bob', 'anns-mac'), null, 'another person has no Mac place');
 });
 
 test('a session runs on the Mac: argv, token, a clean environment, stdin and stdout streamed, the exit code', async () => {
@@ -192,6 +197,24 @@ test('a file for a card comes from the Mac byte for byte', async () => {
   assert.equal(missing, path.join(dir, 'nope.png'), 'a file that cannot be copied keeps its path');
 });
 
+test('two files of one name for a card, copied in the same millisecond: each keeps its own copy', async () => {
+  const files = ['before', 'after'].map((d) => path.join(dir, d, 'shot.png'));
+  for (const f of files) {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, f);
+  }
+  const { now } = Date;
+  const at = now();
+  Date.now = () => at;
+  try {
+    const copies = await mp.fetchMacFiles('ann', files, 't6');
+    assert.deepEqual(copies.map((c) => fs.readFileSync(c, 'utf8')), files);
+    assert.equal(new Set(copies).size, 2);
+  } finally {
+    Date.now = now;
+  }
+});
+
 test('a file dropped into a message goes to the Mac: the message names its copy there', async () => {
   const up = path.join(data, 'uploads', 'people', 'ann', '2026-12-08', 'k1-Bildschirmfoto 1.png');
   fs.mkdirSync(path.dirname(up), { recursive: true });
@@ -200,7 +223,7 @@ test('a file dropped into a message goes to the Mac: the message names its copy 
   const outside = path.join(dir, 'secret.txt');
   fs.writeFileSync(outside, 'no');
   const msg = await mp.sendUploadsToMac('ann', 't7', `see ${up}\nand ${outside}`);
-  const onMac = path.join(dir, 'tmp', 'taskdesk-uploads', '2026-12-08-k1-Bildschirmfoto_1.png');
+  const onMac = path.join(dir, 'tmp', 'taskdesk-uploads', uploadCopyName(up));
   assert.equal(msg, `see ${onMac}\nand ${outside}`, 'only uploads are copied and renamed');
   assert.deepEqual(fs.readFileSync(onMac), bytes);
   assert.equal(fs.statSync(onMac).mode & 0o077, 0, 'only the person can read it');
@@ -216,7 +239,7 @@ test('a voice message whose transcription failed: its audio goes to the Mac too,
   const v = voice.saveVoice(head, 'ann');
   voice.claimVoice(v.id, 't8');
   const said = voice.voiceForAgent('', { state: 'failed', text: '', error: 'down' }, v.id);
-  const onMac = path.join(dir, 'tmp', 'taskdesk-uploads', `voice-${v.id}.wav`);
+  const onMac = path.join(dir, 'tmp', 'taskdesk-uploads', uploadCopyName(voice.voiceFile(v.id)));
   assert.equal(await mp.sendUploadsToMac('ann', 't8', said), said.replace(voice.voiceFile(v.id), onMac));
   assert.deepEqual(fs.readFileSync(onMac), head);
   assert.equal(await mp.sendUploadsToMac('ann', 't9', said), said, 'another task keeps the path');

@@ -8,6 +8,9 @@ test("firstNameOf / fullNameOf: from how a mail names a person", () => {
   assert.equal(firstNameOf("jane.doe@example.com"), "Jane");
   assert.equal(firstNameOf("info@example.com"), "");
   assert.equal(firstNameOf("noreply@example.com"), "");
+  assert.equal(firstNameOf("no-reply@example.com"), "");
+  assert.equal(firstNameOf("do-not-reply@example.com"), "");
+  assert.equal(firstNameOf("nora.smith@example.com"), "Nora");
   assert.equal(firstNameOf("Bob"), "Bob");
   assert.equal(firstNameOf("Ana Lima"), "Ana");
   assert.equal(fullNameOf("Ana Lima"), "Ana Lima");
@@ -66,6 +69,18 @@ test("matchSnippets: name start, word start, fuzzy letters, then the text", () =
   assert.deepEqual(matchSnippets(all, "zzz"), []);
 });
 
+test("matchSnippets: accents do not count, in the name, the subject and the text", () => {
+  const all = [
+    { name: "Cotización", body: "Adjunto el precio" },
+    { name: "Intro", subject: "Reunión", body: "Hola" },
+    { name: "Thanks", body: "À bientôt" },
+  ];
+  assert.deepEqual(matchSnippets(all, "cotizacion").map((s) => s.name), ["Cotización"]);
+  assert.deepEqual(matchSnippets(all, "cotización").map((s) => s.name), ["Cotización"]);
+  assert.deepEqual(matchSnippets(all, "reunion").map((s) => s.name), ["Intro"]);
+  assert.deepEqual(matchSnippets(all, "bientot").map((s) => s.name), ["Thanks"]);
+});
+
 test("addRecipients: each address once, the field's own first", () => {
   assert.equal(addRecipients("", "Ana <ana@example.com>"), "Ana <ana@example.com>");
   assert.equal(addRecipients("ana@example.com, ", "Ana <ana@example.com>, bo@example.com"), "ana@example.com, bo@example.com");
@@ -84,4 +99,20 @@ test("cleanSnippet: a name and some text; too long is refused, never cut; no lin
   assert.match((cleanSnippet({ name: "x", body: "y".repeat(20_001) }, "s") as { error: string }).error, /too long/);
   assert.match((cleanSnippet({ name: "x", body: 3 }, "s") as { error: string }).error, /text/);
   assert.match((cleanSnippet({ name: "x", body: "y", to: "a".repeat(2001) }, "s") as { error: string }).error, /too long/);
+});
+
+test("firstNameOf / fullNameOf: titles and degrees are not the name", () => {
+  for (const [who, first] of [
+    ["Dr. Jane Smith <jane@example.com>", "Jane"],
+    ["Prof. Dr. Hans Weber <hw@example.com>", "Hans"],
+    ["Mr John Doe <j@example.com>", "John"],
+    ["Frau Anna Berg <a@example.com>", "Anna"],
+    ["Drew Barry <d@example.com>", "Drew"],
+    ['"Jane Doe, PhD" <jane@example.com>', "Jane"],
+    ['"John Smith, MBA" <js@example.com>', "John"],
+    ['"Doe, Jane, PhD" <jane@example.com>', "Jane"],
+    ['"Doe, Dr. Jane" <jane@example.com>', "Jane"],
+  ]) assert.equal(firstNameOf(who), first, who);
+  assert.equal(fullNameOf('"Jane Doe, PhD" <jane@example.com>'), "Jane Doe");
+  assert.equal(fullNameOf('"Doe, Jane, PhD" <jane@example.com>'), "Jane Doe");
 });

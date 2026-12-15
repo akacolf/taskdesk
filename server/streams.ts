@@ -103,6 +103,34 @@ export function findConflicts(list: WorkInfo[]): Conflict[] {
   return out;
 }
 
+/**
+ * The conflicts between main tasks. A side chat is a chat of its main task (a tab, in the same folder, on the same
+ * branch), so it is one work stream with it: `mainOf` names the main task of each task (a side chat whose main task is
+ * not among the person's open tasks stands for itself). A task and its own side chats, or two side chats of one task,
+ * are never a pair. One conflict per pair, the first.
+ */
+export function onMainTasks(conflicts: Conflict[], mainOf: (id: string) => string): Conflict[] {
+  const out: Conflict[] = [];
+  const seen = new Set<string>();
+  for (const c of conflicts) {
+    const a = mainOf(c.a);
+    const b = mainOf(c.b);
+    if (a === b || seen.has(pairKey(a, b))) continue;
+    seen.add(pairKey(a, b));
+    out.push({ ...c, a, b });
+  }
+  return out;
+}
+
+/** `mainOf` for a person's open tasks: a side chat's main task while that one is open too, else the task itself. */
+export function mainsOf(open: Pick<Task, 'id' | 'sideOf'>[]): (id: string) => string {
+  const byId = new Map(open.map((t) => [t.id, t]));
+  return (id) => {
+    const main = byId.get(id)?.sideOf;
+    return main && byId.has(main) ? main : id;
+  };
+}
+
 // ---- What the person decided (data/streams.json) ----
 
 type State = {
@@ -247,7 +275,9 @@ export function checkCollisions(now = Date.now()): number {
     const mine = listTasks().filter((t) => t.status !== 'archived' && !t.incognito && !isHiddenTask(t) && (person ? t.owner === person : true));
     let fresh = FRESH_PER_CHECK;
     const info = (t: Task, must: boolean) => (must || hasWorkInfo(t, now) || fresh-- > 0 ? cachedWorkInfo(t, now, () => workInfo(t, undefined, git, trunk)) : null);
-    const conflicts = mine.length < 2 ? [] : findConflicts(candidates(mine, info, lastEventAt, openProposals));
+    // A side chat counts for its main task (onMainTasks): never a card for a task and its own side chat.
+    const mainOf = mainsOf(mine);
+    const conflicts = mine.length < 2 ? [] : onMainTasks(findConflicts(candidates(mine, info, lastEventAt, openProposals)), mainOf);
     const live = new Set(conflicts.map((c) => pairKey(c.a, c.b)));
     for (const t of mine) {
       for (const p of openProposals(t.id)) {
@@ -256,10 +286,12 @@ export function checkCollisions(now = Date.now()): number {
     }
     if (now - (lastCard.get(person ?? '') ?? -Infinity) < PERSON_GAP) continue;
     const byId = new Map(mine.map((t) => [t.id, t]));
+    // A task works while it or one of its side chats works.
+    const works = (id: string) => mine.some((t) => mainOf(t.id) === id && (t.busy || t.status === 'working'));
     for (const c of conflicts) {
       const a = byId.get(c.a)!;
       const b = byId.get(c.b)!;
-      if (!(a.busy || a.status === 'working' || b.busy || b.status === 'working')) continue;
+      if (!works(a.id) && !works(b.id)) continue;
       const key = pairKey(a.id, b.id);
       if (s.kept.includes(key)) continue;
       if (now - (s.proposed[key] ?? -Infinity) < PAIR_AGAIN) continue;
@@ -299,9 +331,10 @@ export function handover(t: Task, events: ChatEvent[] = getEvents(t.id)): string
   return lines.map((l) => `- ${l}`).join('\n');
 }
 
-/** The message the surviving task gets. */
-export function mergeMessage(gone: Task, survivor: Task, events?: ChatEvent[]): string {
-  return `[Taskdesk: the person merged the task “${gone.title}” (${gone.id}) into this one; that task is archived. Its state:\n${handover(gone, events)}\nYou own both work streams now. Check the branch and files above before you go on, finish its open work as part of yours, and ask the person if the two goals conflict.]`;
+/** The message the surviving task gets. `unread`: the messages the other task's agent had not read yet. */
+export function mergeMessage(gone: Task, survivor: Task, events?: ChatEvent[], unread: string[] = []): string {
+  const waiting = unread.length ? `\n\nThese messages were still waiting there; no agent has read them yet:\n\n${unread.join('\n\n')}` : '';
+  return `[Taskdesk: the person merged the task “${gone.title}” (${gone.id}) into this one; that task is archived. Its state:\n${handover(gone, events)}\nYou own both work streams now. Check the branch and files above before you go on, finish its open work as part of yours, and ask the person if the two goals conflict.]${waiting}`;
 }
 
 // ---- Split proposals ----

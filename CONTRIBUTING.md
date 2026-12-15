@@ -4,7 +4,7 @@ Thanks for your interest. Bug reports, ideas and pull requests are welcome.
 
 You do not need to write code to help: **an issue is enough.** The Taskdesk team reads every issue and fixes the bugs and builds the ideas we agree on. A pull request is welcome when you (or your agent) can make the change, but never required.
 
-- **Questions and setup help:** [Discussions](https://github.com/taskdeskdev/taskdesk/discussions).
+- **Questions and setup help:** [Discussions](https://github.com/taskdeskdev/taskdesk/discussions) or the [Discord server](https://discord.gg/2MFMbFEd).
 - **Bugs and ideas:** open an issue with the templates.
 - **Security issues:** do not open a public issue. See [SECURITY.md](SECURITY.md).
 - **Bigger changes:** open an issue first, so we can agree on the approach before you spend time on it.
@@ -14,10 +14,11 @@ You do not need to write code to help: **an issue is enough.** The Taskdesk team
 Taskdesk is built with coding agents, and the easiest way to report a bug or an idea is to let one do it. In Taskdesk, Report a bug (⇧Q) › Take it to GitHub, or Report it on an error card, starts a task that does the steps below with your GitHub login. Any other agent can follow them too:
 
 1. Search open and closed issues and pull requests first. Already there: add what is new as a comment instead of a new issue.
-2. Open the issue with the matching template (bug report or feature request), with the error, the stack trace and the versions.
+2. Open the issue with the matching template (bug report or feature request), with steps to reproduce, expected and actual behavior, versions and relevant error details.
 3. Post nothing private: issues are public. No names, emails, hosts, IP addresses, home paths, tokens, chat text or customer data.
-4. Optional, when you can fix it: a branch with the change and a test, `pnpm typecheck` and `pnpm test`, and a pull request that says `Fixes #<issue>`. Ideas bigger than a small change: the issue first.
-5. Leave the merge to the maintainers.
+4. Review the text and post the report.
+
+If you decide to contribute a fix separately, see [Pull requests](#pull-requests).
 
 Taskdesk can also send a report privately to the team (Send privately); use that for anything you do not want in public.
 
@@ -55,7 +56,7 @@ Try things without touching your real tasks on a second instance:
 env -u TASKDESK_SOCKET -u TASKDESK_ADMIN_SOCKET TASKDESK_DATA=/tmp/td-test TASKDESK_PORT=5271 node server/index.ts   # then open http://127.0.0.1:5271
 ```
 
-`env -u TASKDESK_SOCKET -u TASKDESK_ADMIN_SOCKET` keeps a second instance off the running service's unix sockets (on a server they are in the service's environment). A test instance must never use them; give it socket paths of its own under a fresh tmp dir when you test the sockets.
+`env -u TASKDESK_SOCKET -u TASKDESK_ADMIN_SOCKET` keeps a second instance off the running service's unix sockets (on a server they are in the service's environment). A test instance must never use them; give it socket paths of its own under a fresh tmp dir when you test the sockets. A test instance still runs as you and sees your own Claude Code setup (`~/.claude`, your memory); it never changes your `~/.claude/settings.json`, but only a separate `HOME` (`HOME=/tmp/td-home`) isolates it fully.
 
 [CLAUDE.md](CLAUDE.md) explains how the code base runs and its rules; [.claude/rules/](.claude/rules/) has one note per feature (Claude Code loads a note when an agent touches its files). Both are written for coding agents, but they are the best map for people too.
 
@@ -63,7 +64,7 @@ env -u TASKDESK_SOCKET -u TASKDESK_ADMIN_SOCKET TASKDESK_DATA=/tmp/td-test TASKD
 
 - Before starting on an issue, check its comments and open pull requests first, and leave a short comment saying you take it so nobody else duplicates the work. A claim with no PR after ~3 days is free again.
 - One topic per pull request. Describe what changes for the person who uses Taskdesk, and how you checked it.
-- Before you push: `pnpm typecheck` and `pnpm test`. CI runs both and a build, plus `pnpm licenses:check` (run it when you change dependencies) and `shellcheck -S warning scripts/*.sh` (when you change a shell script).
+- Before you push: `pnpm typecheck` and `pnpm test`. `pnpm test` gives every test file a data folder of its own under the tmp folder, never your real `~/.taskdesk`; to run one file by hand: `node --import ./server/testenv.ts --test server/x.test.ts`. CI runs both and a build, plus `pnpm licenses:check` (run it when you change dependencies) and `shellcheck -S warning` on every shell script (when you change one: `shellcheck -S warning <file>`; CI finds the scripts itself, every `*.sh` and every file with a sh or bash shebang).
 - UI changes: add a screenshot or a short video. Build with the shared parts and tokens ([docs/design-system.md](docs/design-system.md), the gallery at `#/design`); `pnpm design:check` runs in CI, and the "Design audit" workflow checks every page in a browser.
 - Keyboard first: every new action gets a key, shows it in its tooltip and is listed in the `?` help and the ⌘K palette.
 - No keys, tokens or personal data in code, tests or fixtures.

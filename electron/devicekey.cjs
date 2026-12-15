@@ -137,6 +137,10 @@ function readAsk(m) {
     if (typeof names[slug] !== 'string') return null;
     vaultNames[slug] = shownName(str(names[slug], 100).replace(/[\r\n]+/g, ' ').trim(), slug);
   }
+  // Which password manager reads each vault (only for the dialog's text; a name we do not know is left out).
+  const givenManagers = m.managers && typeof m.managers === 'object' ? m.managers : {};
+  const managers = {};
+  for (const slug of Object.keys(sealed)) if (typeof givenManagers[slug] === 'string' && /^[a-z]{2,20}$/.test(givenManagers[slug])) managers[slug] = givenManagers[slug];
   const items = (Array.isArray(m.items) ? m.items : []).slice(0, 20).map((i) => ({ title: str(i?.title, 120), host: str(i?.host, 253), vault: str(i?.vault, 100) }));
   return {
     id: m.id,
@@ -149,27 +153,44 @@ function readAsk(m) {
     minutes: Math.max(1, Math.min(1440, Number(m.minutes) || 120)),
     sealed,
     vaultNames,
+    ...(Object.keys(managers).length ? { managers } : {}),
+    ...(m.kind === 'secret' ? { kind: 'secret' } : {}),
     ...(m.kind === 'card' ? { kind: 'card', submit: m.submit === true, ...(typeof m.amount === 'string' && m.amount ? { amount: str(m.amount, 40) } : {}) } : {}),
   };
 }
 
-/** The dialog's text: what the phone and the Mac show for the same request. */
+const MANAGERS = { onepassword: '1Password', bitwarden: 'Bitwarden', keepassxc: 'KeePassXC', taskdesk: 'Taskdesk' };
+/** "Work · 1Password": each vault once, with its password manager when known (server/macprompt.ts sourceOf). */
+const sourceOf = (vaults) => [...new Set(vaults.map((v) => [v.name, v.manager ? MANAGERS[v.manager] : undefined].filter(Boolean).join(' · ')))].join(', ');
+/** Does a login's title only repeat its site ("Salesforce" for salesforce.com)? (server/macprompt.ts repeatsSite) */
+function repeatsSite(title, hosts) {
+  const t = title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  if (!t) return true;
+  return hosts.some((h) => {
+    const host = h.toLowerCase().replace(/^www\./, '');
+    const parts = host.split('.');
+    const name = (parts.length > 1 ? parts[parts.length - 2] : host).replace(/[^\p{L}\p{N}]/gu, '');
+    return t === host.replace(/[^\p{L}\p{N}]/gu, '') || t === name;
+  });
+}
+const dot = (parts) => parts.filter((x) => x && String(x).trim()).join(' · ');
+
+/** The dialog's text: what the Mac's Touch ID sheet shows for the same request (server/macprompt.ts): the site first,
+ *  then who asks, how long and from which vault in one line. */
 function askText(a) {
-  const opens = Object.values(a.vaultNames).join(', ');
+  const source = sourceOf(Object.entries(a.vaultNames).map(([slug, name]) => ({ name, manager: a.managers?.[slug] })));
   const sites = a.sites.join(', ');
-  const items = a.items.map((i) => `• ${i.title} (${i.vault})`).join('\n');
   if (a.kind === 'card') {
-    const how = a.submit ? L('Taskdesk types the card into the payment form on {sites} and presses its pay button.', { sites }) : L('Taskdesk types the card into the payment form on {sites}; the agent presses pay.', { sites });
     return {
-      title: L('Taskdesk: pay with a card on {sites}?', { sites }),
-      info: `${a.taskTitle}\n\n${items}${a.amount ? `\n${L('Amount: {amount}', { amount: a.amount })}` : ''}\n\n${a.reason}\n\n${L('One payment only:')} ${how} ${L('The agent never sees the card.')} ${L('Opens: {vaults}.', { vaults: opens })}`,
+      title: a.amount ? L('Taskdesk: pay {amount} on {sites}?', { amount: a.amount, sites }) : L('Taskdesk: pay on {sites}?', { sites }),
+      info: (a.submit ? L('One payment, Taskdesk presses pay') : L('One payment, the agent presses pay')) + '\n' + dot([a.items.map((i) => i.title).join(', '), a.taskTitle, source]),
     };
   }
   const time = a.minutes % 60 === 0 ? L('{n} h', { n: a.minutes / 60 }) : L('{n} min', { n: a.minutes });
-  return {
-    title: L('Taskdesk: login for {sites}?', { sites }),
-    info: `${a.taskTitle}\n\n${items}\n\n${a.reason}\n\n${L('Opens: {vaults}.', { vaults: opens })} ${L('One approval covers this task and these sites for {time}. Taskdesk types the login into the server browser; the agent never sees it.', { time })}`,
-  };
+  // A connector's sign-in or a key: no site, nothing typed into a page.
+  if (a.kind === 'secret') return { title: L('Taskdesk: let an agent use {sites}?', { sites }), info: dot([a.taskTitle, time, source]) };
+  const extra = a.items.filter((i) => !repeatsSite(i.title, [...a.sites, i.host])).map((i) => i.title).join(', ');
+  return { title: L('Taskdesk: sign you in to {sites}?', { sites }), info: [extra, dot([a.taskTitle, time, source])].filter(Boolean).join('\n') };
 }
 
 function readShare(m) {

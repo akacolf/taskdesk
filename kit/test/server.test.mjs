@@ -344,3 +344,17 @@ test('hidden prompt: says how many characters arrived, never the value (#1827)',
   assert.equal(secrets.secretReceived(''), 'Nothing received.')
   assert.doesNotMatch(secrets.secretReceived('sk-abc'), /sk-abc/)
 })
+
+test('a second export-to leaves a sealed "Asks you" connector sealed, with no sign-in of this computer', async () => {
+  const { importBundle } = await import('../lib/export.mjs')
+  const { loadConnectors, saveConnectors } = await import('../lib/connectors.mjs')
+  const { LOGINS, loadLogins } = await import('../lib/gateway.mjs')
+  const remote = { source: 'directory', type: 'http', url: 'https://mcp.notion.com/mcp', login: 'login' }
+  saveConnectors({ sealed: { ...remote, level: 'approval', sealed: { at: 1 } } })
+  fs.mkdirSync(path.dirname(LOGINS), { recursive: true })
+  fs.writeFileSync(LOGINS, JSON.stringify({ sealed: { serverUrl: remote.url } }))
+  const bundle = { person: 'alice', port: 4711, agents: false, connectors: { sealed: remote }, logins: { sealed: { serverUrl: remote.url, accessToken: 'old' } } }
+  importBundle(bundle, { plugins: false })
+  assert.deepEqual(loadConnectors().sealed.sealed, { at: 1 })
+  assert.equal(loadLogins().sealed.accessToken, undefined)
+})

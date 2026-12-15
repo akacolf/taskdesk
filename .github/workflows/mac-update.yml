@@ -4,9 +4,9 @@ name: Mac app update
 # on a macOS runner, lets the app update itself through Squirrel.Mac and checks that ShipIt installs it (never "App
 # Still Running", #926), that nothing starts the app again during the quit, and that every executable in the updated
 # bundle is valid (codesign --deep --strict, Gatekeeper, Developer ID + hardened runtime, no quarantine flag).
-#   - "previous → newest": the Mac build before the newest, on edge (an update from N to N+1), on Apple silicon and
+#   - "previous → newest": the Mac build before edge's (desktop-edge; an update from N to N+1), on Apple silicon and
 #     on Intel (macos-15-intel);
-#   - "stable → beta": the stable build after a channel switch to beta (an update when beta is newer, else the app
+#   - "stable → beta": the stable build (the newest vX.Y.Z release) after a channel switch to beta (an update when beta is newer, else the app
 #     as it is);
 #   - "Update Now": N to N+1 through the app's own menu item (quitAndInstall), not a plain quit;
 #   - "network port taken": N to N+1 on a (fake) Taskdesk network server, with the network helper's port taken by
@@ -14,7 +14,7 @@ name: Mac app update
 #     during the quit (#926, #929). A "from" build without the fix is reported as known failing (a warning).
 # Runs after each desktop release, every day, by hand, and on a PR that changes the check. It tests published builds:
 # a fix in the app's quit shows here once the build that quits (the "from" build) has it. GitHub's own macOS runner
-# (free for a public repository).
+# (free for a public repository). Releases are picked like the desktop smoke test's (scripts/desktop-smoke-lib.mjs).
 
 on:
   workflow_run:
@@ -26,6 +26,8 @@ on:
   pull_request:
     paths:
       - scripts/mac-update-check.sh
+      - scripts/desktop-smoke.mjs
+      - scripts/desktop-smoke-lib.mjs
       - .github/workflows/mac-update.yml
 
 permissions:
@@ -59,7 +61,7 @@ jobs:
             args: ''
           - name: stable → beta
             runner: macos-15
-            from: desktop-stable
+            from: stable
             channel: beta
             args: ''
           - name: Update Now
@@ -74,6 +76,9 @@ jobs:
             args: --mesh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
       - name: Update the installed app and check it
         env:
           GH_TOKEN: ${{ github.token }}

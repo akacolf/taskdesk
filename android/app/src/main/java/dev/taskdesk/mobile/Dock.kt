@@ -213,7 +213,8 @@ object Cards {
     fun sentAfterCard(events: List<ChatEvent>, cardId: String): Int {
         val at = events.indexOfFirst { it.id == cardId }
         if (at < 0) return 0
-        return events.drop(at + 1).count { it.kind == "user" && it.hidden == null && (it.by == "person" || it.by == "coordinator") && it.voice?.state != "empty" }
+        // A question on a card (`cardQ`, CardQA.kt) shows inside the card with its answer: it folds nothing.
+        return events.drop(at + 1).count { it.kind == "user" && it.hidden == null && (it.by == "person" || it.by == "coordinator") && it.voice?.state != "empty" && it.cardQ == null }
     }
 
     /** Whether the open card shows as its folded line. `fold`: a card folded at once by a tap on this phone (an

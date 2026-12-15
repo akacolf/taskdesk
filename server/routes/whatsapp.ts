@@ -1,6 +1,6 @@
 // The WhatsApp chat (server/whatsapp.ts): link a number of the person's own as a linked device, who may write.
 //   GET  /api/whatsapp           cheap summary: { available, linked, state, number (masked) | null, allowed (count) }
-//   GET  /api/whatsapp/status    the whole state: { available, state, number, allow, taskId, notes, line?, qr?, qrFile?, code?, error? }
+//   GET  /api/whatsapp/status    the whole state: { available, state, number, allow, taskId, notes, line?, qr?, qrText?, qrFile?, code?, error? }
 //   POST /api/whatsapp/link      { phone? } starts the link: a QR code (with phone also a pairing code) → status
 //   POST /api/whatsapp/unlink    logs the linked device out → status
 //   POST /api/whatsapp/allow     { numbers: [...] } who may write (the person only, never an agent) → status

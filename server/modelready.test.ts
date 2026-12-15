@@ -78,9 +78,9 @@ test('a Claude Code provider on another place: endpoint in the settings, the key
   assert.equal(r.elsewhere.claude, null);
   assert.equal(r.elsewhere.openrouter, null);
   assert.equal(r.elsewhere.custom, null);
-  assert.match(r.elsewhere.ollama, /127\.0\.0\.1:11434 on This server, which Box cannot reach/);
+  assert.match(r.elsewhere.ollama, /127\.0\.0\.1:11434 on this server, which Box cannot reach/);
   assert.match(r.elsewhere['custom-2'], /which Box cannot reach/);
-  assert.match(r.elsewhere.codex, /runs only on This server/);
+  assert.equal(r.elsewhere.codex, null);
   // No Claude, an OpenRouter key and Codex (its CLI comes with the SDK): the subscription (Codex on a ChatGPT plan) is
   // the default before a pay-per-use key.
   assert.deepEqual(r.def, { provider: 'codex' });
@@ -309,4 +309,69 @@ test('local mode: a Claude login only in the service env (CLAUDE_CODE_OAUTH_TOKE
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a local server without a model is not ready; it is once a model is there', () => {
+  const r = run({ BIN: '/nonexistent/claude' }, [], `
+    const http = await import('node:http');
+    const p = await import('./providers.ts');
+    const m = await import('./modelready.ts');
+    let names = [];
+    const srv = http.createServer((q, res) => res.end(JSON.stringify(q.url === '/api/tags' ? { models: names.map((name) => ({ name })) } : { data: names.map((id) => ({ id })) })));
+    await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+    const baseUrl = 'http://127.0.0.1:' + srv.address().port;
+    const out = {};
+    for (const kind of ['ollama', 'lmstudio']) {
+      // A favourite the server does not have runs no task either.
+      const add = p.addProvider({ kind, baseUrl, models: ['not-there'] });
+      const seen = async () => { const s = await p.providerStatus(p.getProvider(add.id), null); return [s.ready, s.status, (await m.modelsReady(null, process.env.BIN)).ready, (await p.providerModels(p.getProvider(add.id))).map((x) => x.id)]; };
+      names = [];
+      const none = await seen();
+      names = ['text-embedding-nomic'];
+      const embed = await seen();
+      names = ['qwen3:8b'];
+      out[kind] = { none, embed, one: await seen() };
+      p.removeProvider(add.id);
+    }
+    srv.close();
+    console.log(JSON.stringify(out));
+  `);
+  assert.deepEqual(r.ollama.none, [false, 'Running, but no model yet: add one in Ollama', false, ['not-there']]);
+  assert.deepEqual(r.lmstudio.none, [false, 'Running, but no model yet: add one in LM Studio', false, ['not-there']]);
+  assert.deepEqual(r.lmstudio.embed, r.lmstudio.none);
+  assert.deepEqual(r.ollama.one, [true, 'Running · 1 model', true, ['not-there', 'qwen3:8b']]);
+  assert.deepEqual(r.lmstudio.one, [true, 'Running · 1 model', true, ['not-there', 'qwen3:8b']]);
+});
+
+test('one provider per agent: further accounts fold under it in the lists and follow it in the fallback, in the account order', () => {
+  const acct = (n: number) => ({ ...CODEX, id: `codex-${n}`, name: `Codex ${n}` });
+  const AGY = { id: 'antigravity', kind: 'antigravity', name: 'Google Antigravity', models: [''] };
+  const r = run({}, [CODEX, AGY, acct(2), acct(3), OR], `
+    const p = await import('./providers.ts');
+    const m = await import('./modelready.ts');
+    const s = await import('./settings.ts');
+    const before = { shown: p.shownProviders().map((x) => x.id), subs: m.subscriptionsShown(null).map((x) => x.id), all: m.subscriptionsFor(null).map((x) => x.id) };
+    // An older order that names an account, and an account order: codex-3 first, then the agent's own sign-in.
+    s.saveSettings({ fallback: { by: 'order', order: ['codex-2', 'antigravity'] }, providerAccountOrder: { codex: ['codex-3', 'codex'] } });
+    console.log(JSON.stringify({
+      before,
+      base: ['codex-2', 'codex', 'antigravity-2', 'antigravity', 'codex-x', 'openrouter'].map(p.baseIdOf),
+      accounts: p.accountsOf('codex').map((x) => x.id),
+      ordered: p.orderedAccountsOf('codex', null).map((x) => x.id),
+      subs: m.subscriptionsShown(null).map((x) => x.id),
+      all: m.subscriptionsFor(null).map((x) => x.id),
+      orphan: p.shownProviders([AGY_ORPHAN]).map((x) => x.id),
+    }));
+  `.replace('[AGY_ORPHAN]', JSON.stringify([{ ...AGY, id: 'antigravity-2' }])));
+  // The pickers and lists: one Codex; Antigravity and OpenRouter as before.
+  assert.deepEqual(r.before.shown, ['claude', 'codex', 'antigravity', 'openrouter']);
+  assert.deepEqual(r.before.subs.filter((id: string) => id !== 'claude'), ['antigravity', 'codex']);
+  assert.deepEqual(r.base, ['codex', 'codex', 'antigravity', 'antigravity', 'codex-x', 'openrouter']);
+  assert.deepEqual(r.accounts, ['codex', 'codex-2', 'codex-3']);
+  assert.deepEqual(r.ordered, ['codex-3', 'codex', 'codex-2']);
+  // codex-2 in the saved order puts Codex first; its accounts follow it in the person's account order.
+  assert.deepEqual(r.subs.slice(0, 2), ['codex', 'antigravity']);
+  assert.deepEqual(r.all.slice(0, 4), ['codex-3', 'codex', 'codex-2', 'antigravity']);
+  // An account whose agent is gone shows by itself.
+  assert.deepEqual(r.orphan, ['antigravity-2']);
 });

@@ -1,10 +1,10 @@
 // Taskdesk Mac guard helper: asks the person at this Mac to approve a request of the Taskdesk server, with Touch ID
 // (or the Mac's password). Started by the service (server/macguardmac.ts), one request at a time; SIGTERM closes it.
 //
-//   taskdesk-guard --title T --info I [--window M]     a Mac request: the dialog has "Approval lasts" (every time,
-//                                                      15 min … 24 h), M (minutes) preselected
+//   taskdesk-guard --title T --info I [--window M]     a Mac request: macOS's Touch ID sheet at once, for M minutes
+//                                                      (0 = this step only; the computer's own setting)
 //   taskdesk-guard --title T --info I --confirm B      a step of the person here (the Mac guard on or off, forget
-//                                                      the iPhone): button B, then Touch ID; no "Approval lasts"
+//                                                      the iPhone): native confirmation with Touch ID
 //
 // Prints one JSON line: {"ok":true,"minutes":M} or {"ok":false}. The decision happens here,
 // on this Mac: the server only learns the answer, it cannot make one.
@@ -46,40 +46,38 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 app.activate(ignoringOtherApps: true)
 
-let alert = NSAlert()
-alert.messageText = title
-alert.informativeText = info.count > 900 ? String(info.prefix(900)) + "…" : info
-alert.alertStyle = .warning
-alert.addButton(withTitle: confirm ?? "Approve with Touch ID")
-alert.addButton(withTitle: confirm == nil ? "Deny" : "Cancel")
-var popup: NSPopUpButton?
-if confirm == nil {
-  let row = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 28))
-  let label = NSTextField(labelWithString: "Approval lasts")
-  label.frame = NSRect(x: 0, y: 4, width: 110, height: 20)
-  let p = NSPopUpButton(frame: NSRect(x: 112, y: 0, width: 180, height: 28), pullsDown: false)
-  for w in windows { p.addItem(withTitle: w.label) }
-  p.selectItem(at: windows.firstIndex { $0.minutes == window } ?? 3)
-  row.addSubview(label)
-  row.addSubview(p)
-  alert.accessoryView = row
-  popup = p
+if confirm != nil {
+  let step = title.replacingOccurrences(of: "Taskdesk: ", with: "").trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "?")))
+  let action = step.isEmpty ? "confirm this change" : step.prefix(1).lowercased() + String(step.dropFirst())
+  var text = info.trimmingCharacters(in: .whitespacesAndNewlines)
+  while text.hasSuffix(".") { text.removeLast() }
+  let reason = text.isEmpty ? action : "\(action)\n\n\(text)"
+  done(authenticate(reason, cancelTitle: "Cancel"))
 }
-alert.window.level = .floating
 
-// Touch ID or the Mac's password. macOS's own sheet has no way back from "Use Password…" to Touch ID, so its Cancel
-// brings this dialog back: "Approve with Touch ID" again asks for the finger; "Deny" really denies.
-let step = title.replacingOccurrences(of: "Taskdesk: ", with: "").replacingOccurrences(of: "?", with: "")
-while true {
-  guard alert.runModal() == .alertFirstButtonReturn else { done(false) }
-  let minutes = popup.map { windows[max(0, $0.indexOfSelectedItem)].minutes }
-  let reason = confirm != nil ? step.prefix(1).lowercased() + String(step.dropFirst()) : minutes == 0 ? "let the Taskdesk server run this step on this Mac" : "open this Mac to the Taskdesk server for \(windows.first { $0.minutes == minutes }?.label ?? "a while")"
+// A Mac request: straight to macOS's own Touch ID sheet, no window of ours first. How long one approval lasts is this
+// computer's setting (Settings › Your computer › Approve commands first › One approval lasts), named in the sheet.
+// macOS writes the sheet's frame ("“taskdesk-guard” wants to …") in the computer's language and sets all of it in bold,
+// so the first line finishes that sentence in the same language and stays short: the command and the task follow.
+let choice = windows.first { $0.minutes == window } ?? windows[3]
+let german = Locale.preferredLanguages.first?.lowercased().hasPrefix("de") == true
+let hours = choice.minutes >= 60 ? "\(choice.minutes / 60) h" : "\(choice.minutes) min"
+let summary = choice.minutes == 0
+  ? (german ? "diesen Schritt auf diesem Computer ausführen" : "run this step on this computer")
+  : (german ? "für alle Aufgaben \(hours) lang Befehle auf diesem Computer ausführen" : "run commands for every task on this computer for \(hours)")
+let details = info.trimmingCharacters(in: .whitespacesAndNewlines)
+var short = details.count > 400 ? String(details.prefix(400)) + "…" : details
+// macOS ends the sheet's text with a period of its own.
+while short.hasSuffix(".") { short.removeLast() }
+done(authenticate(short.isEmpty ? summary : "\(summary)\n\n\(short)", cancelTitle: german ? "Ablehnen" : "Deny"), choice.minutes)
+
+func authenticate(_ reason: String, cancelTitle: String) -> Bool {
   let ctx = LAContext()
-  var result: (ok: Bool, error: Error?)?
-  ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, error in
-    DispatchQueue.main.async { result = (ok, error) }
+  ctx.localizedCancelTitle = cancelTitle
+  var result: Bool?
+  ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
+    DispatchQueue.main.async { result = ok }
   }
   while result == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
-  if result?.ok == true { done(true, confirm == nil ? minutes : nil) }
-  guard (result?.error as? LAError)?.code == .userCancel else { done(false) }
+  return result == true
 }

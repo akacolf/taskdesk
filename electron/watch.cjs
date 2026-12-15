@@ -76,14 +76,18 @@ function createWatcher({ base, headers = {}, fetchImpl, onRead, log = () => {}, 
   async function read() {
     if (person === undefined) {
       const r = await get('/api/me');
+      if (stopped) return;
       if (!r.ok) throw new Error(`me ${r.status}`);
       const me = await r.json();
+      if (stopped) return;
       person = me?.multiplayer && me.person ? String(me.person) : null;
     }
     const r = await get('/api/tasks?archived=none', etag ? { 'if-none-match': etag } : {});
+    if (stopped) return;
     if (r.status !== 304) {
       if (!r.ok) throw new Error(`tasks ${r.status}`);
       const list = await r.json();
+      if (stopped) return;
       tasks = Array.isArray(list) ? list : Array.isArray(list?.tasks) ? list.tasks : [];
       etag = r.headers?.get?.('etag') || '';
     }

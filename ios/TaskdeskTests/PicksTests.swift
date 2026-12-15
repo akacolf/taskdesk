@@ -1,7 +1,7 @@
 import XCTest
 @testable import Taskdesk
 
-/// Elements picked in the preview, read back from a message: every case of web/picker.cases.json, the same cases
+/// Elements picked in the local browser (or, in older messages, the preview), read back from a message: every case of web/picker.cases.json, the same cases
 /// web/picker.test.ts runs against splitPicks (web/picker.ts).
 final class PicksTests: XCTestCase {
     struct Cases: Decodable { var cases: [Case] }
@@ -19,7 +19,7 @@ final class PicksTests: XCTestCase {
     }
 
     func testHeadMatchesTheWeb() {
-        XCTAssertEqual(PickedBlock.head, "Elements picked in the preview (each one's screenshot is the image named):")
+        XCTAssertEqual(PickedBlock.head, "Elements picked in the local browser (each one's screenshot is the image named):")
     }
 }
 

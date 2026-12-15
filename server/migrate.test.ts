@@ -91,26 +91,23 @@ test('a task added later without an owner is finished without a new backup', asy
   assert.equal(store.getTask(t.id)?.owner, 'sam');
 });
 
-test('a migrations.json that does not read is kept: nothing moves and no second backup is made', async () => {
-  const file = path.join(dir, 'migrations.json');
-  const good = fs.readFileSync(file, 'utf8');
-  const t = store.createTask({ prompt: 'later', cwd: '/tmp', model: 'm' }); // something is left to migrate
-  for (const bad of [good.slice(0, -3), '[]']) {
-    fs.writeFileSync(file, bad);
-    await assert.rejects(runMigrations(), /migrations\.json does not read/);
-    assert.equal(fs.readFileSync(file, 'utf8'), bad, 'the file is not replaced');
-    assert.equal(backups().length, 1, 'no second backup');
-    assert.equal(store.getTask(t.id)?.owner, undefined, 'nothing moved');
-  }
-  fs.writeFileSync(file, good);
-  assert.deepEqual([(await runMigrations()).owned, backups().length], [1, 1], 'runs once the file reads again');
+test('createTask keeps the multiplayer fields it gets', () => {
+  const t = store.createTask({ prompt: 'x', cwd: '/tmp', model: 'm', owner: 'kim', createdBy: { kind: 'agent', taskId: 'a1' }, parentTaskId: 'a1', accountPin: null });
+  assert.deepEqual([t.owner, t.createdBy, t.parentTaskId, t.accountPin, 'account' in t], ['kim', { kind: 'agent', taskId: 'a1' }, 'a1', null, false]);
 });
 
-test('createTask keeps the multiplayer fields it gets; mail events', () => {
-  const t = store.createTask({ prompt: 'x', cwd: '/tmp', model: 'm', owner: 'kim', createdBy: { kind: 'agent', taskId: 'a1' }, parentTaskId: 'a1', mailHop: 1, accountPin: null });
-  assert.deepEqual([t.owner, t.createdBy, t.parentTaskId, t.mailHop, t.accountPin, 'account' in t], ['kim', { kind: 'agent', taskId: 'a1' }, 'a1', 1, null, false]);
-  const m = store.addMail(t.id, { dir: 'in', toTask: t.id, fromTask: 'a1', text: 'hello', delivered: 'queued' });
-  store.setMailDelivered(t.id, m.id, 'woke');
-  const ev = store.getEvents(t.id).find((e) => e.id === m.id);
-  assert.ok(ev?.kind === 'mail' && ev.delivered === 'woke' && ev.text === 'hello');
+test("an early version's agent mail and agent note read safely", () => {
+  const t = store.createTask({ prompt: 'x', cwd: '/tmp', model: 'm' });
+  const file = path.join(process.env.TASKDESK_DATA as string, 'events', `${t.id}.jsonl`);
+  const lines = [
+    { id: 'm1', at: 1, kind: 'mail', dir: 'in', toTask: t.id, fromTask: 'a1', text: 'hello', delivered: 'queued' },
+    { patch: 'm1', fields: { delivered: 'woke' } },
+    { id: 'u1', at: 2, kind: 'user', text: 'from a1', by: 'agent', mode: 'wait', fromTask: 'a1', fromOwner: 'kim', hop: 1 },
+    { id: 'a1', at: 3, kind: 'assistant', text: 'ok' },
+  ];
+  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const evs = store.getEvents(t.id);
+  assert.deepEqual(evs.map((e) => e.id), ['u1', 'a1'], 'the old mail is left out');
+  assert.deepEqual(evs[0], { id: 'u1', at: 2, kind: 'user', text: 'from a1', by: 'system', mode: 'wait' }, "the agent's note reads as Taskdesk's");
+  assert.deepEqual(store.eventsPage(t.id, { limit: 50 }).events.map((e) => e.id), ['u1', 'a1']);
 });

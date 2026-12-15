@@ -12,6 +12,11 @@ import { fileURLToPath } from 'node:url'
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'taskdesk')
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ckimport-')))
 process.env.HOME = root
+process.env.XDG_CONFIG_HOME = path.join(root, '.config')
+process.env.GIT_CONFIG_NOSYSTEM = '1'
+process.env.GIT_CONFIG_GLOBAL = path.join(root, '.gitconfig')
+delete process.env.GIT_CONFIG_COUNT
+delete process.env.GIT_CONFIG_PARAMETERS
 process.env.TASKDESK_KIT_HOME = path.join(root, '.config', 'taskdesk')
 process.env.TASKDESK_KIT_SECRETS = 'file'
 const { mergeClaudeMd, SERVER_ADDENDUM } = await import('../lib/export.mjs')
@@ -35,11 +40,12 @@ fs.writeFileSync(f, JSON.stringify(j))
     { mode: 0o755 },
   )
   for (const t of ['npx', 'uvx']) fs.writeFileSync(path.join(bin, t), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-  const env = { ...process.env, HOME: home, TASKDESK_KIT_SECRETS: 'file', PATH: `${bin}:/usr/bin:/bin`, USER: name, GIT_CONFIG_NOSYSTEM: '1' }
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TASKDESK_KIT_SECRETS: 'file', PATH: `${bin}:/usr/bin:/bin`, USER: name, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig') }
   delete env.TASKDESK_KIT_HOME
   delete env.TASKDESK_MEMORY_DIR
-  delete env.XDG_CONFIG_HOME
   delete env.CLAUDE_CONFIG_DIR
+  delete env.GIT_CONFIG_COUNT
+  delete env.GIT_CONFIG_PARAMETERS
   const kit = (args, input) => spawnSync(process.execPath, [BIN, ...args], { env, input, encoding: 'utf8', cwd: home })
   const write = (rel, text) => {
     fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true })

@@ -386,15 +386,22 @@ enum MeshNet {
         return base.appendingPathComponent(safe.isEmpty ? "server" : safe, isDirectory: true)
     }
 
-    /// The device's name on the network ("iphone", "ipad"; the server adds a suffix when the name is taken).
-    /// From the hardware model ("iPad14,1"), so it needs no main thread; the simulator says what it simulates.
+    /// The device's name on the network: "iphone-18-3" for the hardware model iPhone18,3 (the server shows it as
+    /// "<name>'s iPhone 17", server/devicename.ts), "ipad"; plain "iphone" when the model is unknown. The server adds a
+    /// suffix when the name is taken. From uname's machine, so it needs no main thread; the simulator says what it simulates.
     static let hostname: String = {
         var u = utsname()
         uname(&u)
         let machine = withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-        let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? machine
-        return model.hasPrefix("iPad") ? "ipad" : "iphone"
+        return hostname(model: ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? machine)
     }()
+
+    static func hostname(model: String) -> String {
+        if model.hasPrefix("iPad") { return "ipad" }
+        let digits = model.dropFirst("iPhone".count).split(separator: ",")
+        guard model.hasPrefix("iPhone"), digits.count == 2, digits.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) else { return "iphone" }
+        return "iphone-\(digits[0])-\(digits[1])"
+    }
 
     // The join key until the first start: the Keychain, this device only, one per server (account = its id;
     // older builds kept one item without an account, `adoptLegacyKey`).

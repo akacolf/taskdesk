@@ -10,7 +10,8 @@ import { opensOnComputer, remoteButton, remoteLine, type RemoteState } from './s
 import { keyLine, keyStep, offerChoice } from './claudefromcomputer.ts';
 import { KIND_INFO } from './dialogs.tsx';
 import { Logo } from './Logo.tsx';
-import { TerminalPane, type TermSpec } from './Terminal.tsx';
+import { TerminalPane } from './TerminalLazy.tsx';
+import type { TermSpec } from './Terminal.tsx';
 import { TourSignIn } from './TourSignIn.tsx';
 import { reserveLoginTab, type BrowserProvider } from './tourSignIn.ts';
 import { AddAccount } from './Team.tsx';
@@ -469,7 +470,7 @@ export function ConnectModel({ server, shared, admin = false, claudeInstalled, o
             <Button disabled={busy} onClick={() => void connectLocal('ollama')}>{tr('Connect Ollama')}</Button>
             <Button disabled={busy} onClick={() => void connectLocal('lmstudio')}>{tr('Connect LM Studio')}</Button>
           </div>
-          {local && <p className="tm-note" role="status">{local.status}</p>}
+          {local && <p className="tm-note" role="status">{serverText(local.status)}</p>}
         </>
       )}
 

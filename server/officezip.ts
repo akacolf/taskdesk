@@ -1,6 +1,6 @@
 // The small parts the document previews need to read Office files (docview.ts): a zip reader and an XML tree.
 // No dependencies: an Office file (.xlsx, .pptx, .docx) is a zip of XML parts. Both are made for files a person or an
-// agent opens in the preview, so they refuse what is too big instead of trying (zip bombs, huge sheets).
+// agent opens in the local browser, so they refuse what is too big instead of trying (zip bombs, huge sheets).
 
 import zlib from 'node:zlib';
 
@@ -18,7 +18,7 @@ export class Zip {
     // End of central directory: 22 bytes plus a comment of up to 64 KB, at the end.
     let eocd = -1;
     for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
-      if (buf.readUInt32LE(i) === 0x06054b50) {
+      if (buf.readUInt32LE(i) === 0x06054b50 && i + 22 + buf.readUInt16LE(i + 20) === buf.length) {
         eocd = i;
         break;
       }
@@ -81,7 +81,7 @@ export function decodeEntities(s: string): string {
       const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
       return Number.isFinite(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
     }
-    return ENT[e] ?? m;
+    return Object.hasOwn(ENT, e) ? ENT[e]! : m;
   });
 }
 
@@ -90,7 +90,10 @@ export function decodeEntities(s: string): string {
 export function parseXml(xml: string): XmlNode {
   const root: XmlNode = { name: '#root', attrs: {}, children: [], text: '' };
   const stack: XmlNode[] = [root];
-  const re = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<\/([^\s>]+)\s*>|<([^\s/>]+)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/gi;
+  // Time in step with the size, also for a crafted part: an unclosed CDATA, comment, declaration or DOCTYPE runs to
+  // the end of the text, and a tag stops at the next `<` (no `<` in names or attribute values, as in XML). Before,
+  // each unclosed `<!--`, `<?` or `<` searched the rest of the text again: a part of 150 KB took the service 45 s.
+  const re = /<!\[CDATA\[([\s\S]*?)(?:\]\]>|$)|<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)|<!DOCTYPE[^>]*(?:>|$)|<\/([^\s<>]+)\s*>|<([^\s/<>]+)((?:\s+[^\s=/<>]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>|([^<]+)/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(xml))) {
     const top = stack[stack.length - 1]!;

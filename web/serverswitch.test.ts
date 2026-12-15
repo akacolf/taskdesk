@@ -1,6 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { browserView, encodeHandover, handoverTrust, entryFor, forget, mergeStores, normalizeAddress, readStore, switchHref, takeHandover, withHere } from "./serverswitch.ts";
+import { browserView, encodeHandover, handoverTrust, entryFor, forget, mergeStores, normalizeAddress, readStore, serverSwitchIndex, switchHref, takeHandover, withHere } from "./serverswitch.ts";
+
+test("serverSwitchIndex: Ctrl+Alt+1-9 (Meta+Alt on the Mac), not AltGr digits", () => {
+  const k = (key: string, code: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState: (s: string) => boolean }> = {}) => ({
+    key, code, ctrlKey: true, metaKey: false, altKey: true, shiftKey: false, ...mods,
+  });
+  assert.equal(serverSwitchIndex(k("7", "Digit7")), 7);
+  assert.equal(serverSwitchIndex(k("7", "Digit7", { ctrlKey: false, metaKey: true })), 7);
+  assert.equal(serverSwitchIndex(k("{", "Digit7")), null); // German AltGr+7
+  assert.equal(serverSwitchIndex(k("7", "Digit7", { getModifierState: (s: string) => s === "AltGraph" })), null);
+  assert.equal(serverSwitchIndex(k("7", "Digit7", { shiftKey: true })), null);
+  assert.equal(serverSwitchIndex(k("0", "Digit0")), null);
+  assert.equal(serverSwitchIndex(k("7", "Digit7", { altKey: false })), null);
+});
 
 test("normalizeAddress: https by default, the origin only, no other schemes or credentials", () => {
   assert.equal(normalizeAddress(" home.example.com/settings "), "https://home.example.com");

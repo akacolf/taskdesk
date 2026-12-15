@@ -1,7 +1,10 @@
 // The pure parts of the service the desktop app carries (scripts/desktop-service.mjs).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bareImports, includeFile, junkFile, KIT_WRAPPER, keepPrebuild, NODE_PIN, nodePtyDrop, nodeTarball, prunable, runtimeClosure, runtimeRoots, stagedPackage, stagedWorkspace } from './desktop-service.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { bareImports, includeFile, SHARED_SHELL, junkFile, KIT_WRAPPER, keepPrebuild, NODE_PIN, nodePtyDrop, nodeTarball, prunable, runtimeClosure, runtimeRoots, stagedPackage, stagedWorkspace } from './desktop-service.mjs';
 
 test('includeFile: the service, the web modules it imports, the kit; never tests, phone apps or the shell', () => {
   for (const f of ['server/index.ts', 'server/routes/tasks.ts', 'web/api.ts', 'web/view.cases.json', 'web/i18n/server.ts', 'web/i18n/de/server.ts', 'kit/bin/taskdesk', 'kit/lib/memstore.mjs', 'scripts/restart-service.sh', 'deploy/taskdesk.service', 'docs/cards.md', 'chrome-extension/manifest.json', 'skills/ui-walkthrough/SKILL.md', 'package.json', 'pnpm-lock.yaml', 'LICENSE', 'ios/Taskdesk/Assets.xcassets/AppIcon.appiconset/icon.png']) {
@@ -10,6 +13,24 @@ test('includeFile: the service, the web modules it imports, the kit; never tests
   for (const f of ['server/store.test.ts', 'web/view.test.ts', 'web/App.tsx', 'web/public/sw.js', 'kit/test/memstore.test.mjs', 'scripts/desktop-mac.test.mjs', 'electron/main.cjs', 'ios/Taskdesk/API.swift', 'android/app/build.gradle.kts', 'push-relay/worker.mjs', 'mesh/go.mod', 'README.md', 'server/node_modules/x/index.js', 'docs/.DS_Store']) {
     assert.equal(includeFile(f), false, f);
   }
+});
+
+test('includeFile: every electron/ file the service loads itself goes in (SHARED_SHELL)', () => {
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const needed = new Set();
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${e.name}`;
+      if (e.isDirectory()) { if (e.name !== 'node_modules' && e.name !== 'test') walk(rel); continue; }
+      if (!/\.(ts|mjs|cjs)$/.test(e.name) || /\.test\./.test(e.name)) continue;
+      for (const m of fs.readFileSync(path.join(root, rel), 'utf8').matchAll(/['"`](?:\.\.\/)+electron\/([\w.-]+\.cjs)['"`]/g)) needed.add(`electron/${m[1]}`);
+    }
+  };
+  walk('server');
+  walk('kit');
+  assert.ok(needed.has('electron/agentsready.cjs'));
+  for (const f of needed) assert.equal(includeFile(f), true, `${f} is loaded by the service: add it to SHARED_SHELL`);
+  for (const f of SHARED_SHELL) assert.ok(fs.existsSync(path.join(root, f)), f);
 });
 
 test('bareImports: package names only, scoped and subpaths cut, no node: or relative paths', () => {

@@ -1,6 +1,10 @@
 {
   "about": "The open card folds to one line once the person sends something while it stays open (web/dock.ts sentAfterCard and cardFolded). The web (dock.test.ts), the iPhone (CardFoldTests) and Android (DockTest) run every case.",
   "sent": [
+    { "name": "a question on the card itself folds nothing (it shows inside the card)", "card": "c", "n": 0, "events": [
+      { "id": "c", "at": 1, "kind": "ask", "question": "Which?", "options": [{ "label": "A" }], "links": [], "commands": [] },
+      { "id": "u1", "at": 2, "kind": "user", "by": "person", "mode": "wait", "explain": true, "text": "Why A?", "cardQ": { "card": "c", "q": "q-1" } },
+      { "id": "a1", "at": 3, "kind": "assistant", "text": "Because." } ] },
     { "name": "nothing after the card", "card": "c", "n": 0, "events": [
       { "id": "u1", "at": 1, "kind": "user", "by": "person", "text": "a" },
       { "id": "c", "at": 2, "kind": "done", "summary": "Done." } ] },

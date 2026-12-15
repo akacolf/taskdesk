@@ -20,7 +20,7 @@ function run(dir, withEnvFile) {
   const bin = path.join(dir, 'bin')
   fs.mkdirSync(bin)
   fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh\necho "relay=\${TASKDESK_SETUP_RELAY:-default} $*" >>"${path.join(dir, 'calls')}"\n`, { mode: 0o755 })
-  const r = spawnSync('bash', ['-c', `set -euo pipefail; . "${LIB}"; setup_step network "testing"; echo after`], {
+  const r = spawnSync('bash', ['--norc', '-c', `set -euo pipefail; . "${LIB}"; setup_step network "testing"; echo after`], {
     env: { PATH: `${bin}:${process.env.PATH}`, TASKDESK_CLAIM_FILE: claim, TASKDESK_CLAIM_ENV: cenv },
     encoding: 'utf8',
   })

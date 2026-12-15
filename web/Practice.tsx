@@ -208,7 +208,7 @@ export function Practice({ name, onDone, onEnd }: { name: string; onDone: () => 
                   field.current = el;
                 }}
                 value={p.text}
-                placeholder={tr('Type a time: tom, fri 3pm, 2 days')}
+                placeholder={tr('Type a time: tom, eve, week')}
                 onChange={(e) => setP((x) => typed(x, e.target.value))}
               />
               <div className="pr-remind-rows">

@@ -84,6 +84,10 @@ export type SetupApp = {
   createServerAct?: (action: CreateAction, params?: Record<string, string>) => Promise<CreateView | 'leave'>;
   createServerToken?: (token: string) => Promise<CreateView>;
   createServerOpenUrl?: (which: 'token' | 'buy' | 'console') => Promise<unknown>;
+  /** Taskdesk Cloud, the hosted version: offered only on the edge channel (electron/cloudsignin.cjs `available`). */
+  cloudAvailable?: () => Promise<boolean>;
+  /** The desktop app's "Sign in to Taskdesk" page for Taskdesk Cloud (leaves this page). */
+  openCloud?: () => Promise<boolean>;
 };
 
 const inElectron = typeof navigator !== 'undefined' && navigator.userAgent.includes('Electron');

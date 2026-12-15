@@ -1,4 +1,4 @@
-// ⇧M: which connectors (MCP servers) the sessions in a folder get. Each session starts its own copy of every local
+// ⇧M: which connectors (MCP servers) the chats in a folder get. Each session starts its own copy of every local
 // connector, so a folder that gets only what it needs saves memory.
 import { useEffect, useId, useState } from 'react';
 import { api, type ConnectorSettings, type McpRule } from './api.ts';
@@ -24,7 +24,7 @@ function Chips({ all, on, onToggle }: { all: ConnectorSettings['servers']; on: s
       {all.map((s) => (
         <Chip on={on.includes(s.name)}
           key={s.name}
-          title={s.local ? tr('{name}: runs on {where}, one process per session', { name: s.name, where: tr(here()) }) : tr('{name}: remote, no process on {where}', { name: s.name, where: tr(here()) })}
+          title={s.local ? tr('{name}: runs on {where}, one process per chat', { name: s.name, where: tr(here()) }) : tr('{name}: remote, no process on {where}', { name: s.name, where: tr(here()) })}
           onClick={() => onToggle(s.name)}>
           {on.includes(s.name) && <I.check />}
           {s.name}
@@ -32,7 +32,7 @@ function Chips({ all, on, onToggle }: { all: ConnectorSettings['servers']; on: s
         </Chip>
       ))}
       {missing.map((n) => (
-        <Chip on className="missing" key={n} title={tr('{name} is not in Claude Code any more', { name: n })} onClick={() => onToggle(n)}>
+        <Chip on className="missing" key={n} title={tr('{name} is no longer set up', { name: n })} onClick={() => onToggle(n)}>
           {n} <span className="mcp-local">{tr('gone')}</span>
         </Chip>
       ))}
@@ -42,7 +42,7 @@ function Chips({ all, on, onToggle }: { all: ConnectorSettings['servers']; on: s
 
 const toggle = (list: string[], name: string) => (list.includes(name) ? list.filter((n) => n !== name) : [...list, name]);
 
-/** Server mode: connectors that need a browser sign-in. The Connectors page (⇧L) signs in with one click; else
+/** Server mode: connectors that need a browser sign-in. The Connectors page (⇧M) signs in with one click; else
  * `taskdesk login <name>` runs in a terminal on the server, the browser (on the person's computer or phone) ends on a
  * localhost page that does not load there, and its address finishes the sign-in here. */
 function ServerSignIn({ onTerminal }: { onTerminal: (terminalId: string, label: string) => void }) {
@@ -51,6 +51,7 @@ function ServerSignIn({ onTerminal }: { onTerminal: (terminalId: string, label: 
   const [url, setUrl] = useState('');
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [opening, setOpening] = useState(false);
   const finish = () => {
     if (!url.trim() || busy) return;
     setBusy(true);
@@ -70,13 +71,26 @@ function ServerSignIn({ onTerminal }: { onTerminal: (terminalId: string, label: 
       </div>
       {isMultiplayer() && (
         <p className="acct-note">
-          {tn('Easiest: the Connectors page ({key}), then Sign in or Sign in again on the connector. Or in a terminal:', { key: <Kbd>⇧L</Kbd> })}
+          {tn('Easiest: the Connectors page ({key}), then Sign in or Sign in again on the connector. Or in a terminal:', { key: <Kbd>⇧M</Kbd> })}
         </p>
       )}
       <ol className="mcp-steps">
         <li>
           <span className="mcp-step-row">
-            <Button size="sm" className="mcp-open" onClick={() => api.openTerminal('~').then((r) => onTerminal(r.terminalId, tr('taskdesk login <name>. Keep it open; ⇧M again to paste the address')))}>
+            <Button
+              size="sm"
+              className="mcp-open"
+              busy={opening}
+              onClick={() => {
+                // Starting a terminal on the server takes a moment: the button shimmers until it opens; a failure shows.
+                setOpening(true);
+                api
+                  .openTerminal('~')
+                  .then((r) => onTerminal(r.terminalId, tr('taskdesk login <name>. Keep it open; ⇧M again to paste the address')))
+                  .catch((e) => setNote({ ok: false, text: (e as Error).message }))
+                  .finally(() => setOpening(false));
+              }}
+            >
               <I.terminal /> {tr('Open a terminal on this server')}
             </Button>
             <span>
@@ -153,7 +167,7 @@ export function Connectors({
 
   // Instant: closes and says so at once; the save runs in the background, a failure is flashed.
   const save = () => {
-    onSaved(tr('Connectors saved. Sessions use them from their next turn.'));
+    onSaved(tr('Connectors saved. Chats use them from their next turn.'));
     api
       .saveConnectors({ rules: rules.filter((r) => r.folder.trim()), default: def })
       .catch((e) => onSaved(tr('Could not save the connectors: {error}', { error: (e as Error).message })));

@@ -38,7 +38,7 @@ const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e' // Claude Code's CLIENT
 export const RENEW_BEFORE = 2 * 3600 * 1000
 const LOCK = path.join(CONFIG_DIR, 'accounts.lock')
 const LOCK_STALE = 2 * 60 * 1000
-const user = () => process.env.USER || os.userInfo().username
+const user = () => process.env.USER ?? os.userInfo().username
 
 /** Environment without the desktop app's session login, so `claude` uses the terminal's own login. */
 const terminalEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE_CODE_|ANTHROPIC_)/.test(k)))
@@ -103,15 +103,7 @@ function lock() {
     if (err.code !== 'EEXIST') throw err
     const st = fs.statSync(LOCK, { throwIfNoEntry: false })
     if (st && Date.now() - st.mtimeMs > LOCK_STALE) {
-      // Rename aside first so concurrent stale-lock breakers cannot delete a newly acquired lock.
-      const old = `${LOCK}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
-      try {
-        fs.renameSync(LOCK, old)
-      } catch (renameErr) {
-        if (renameErr.code === 'ENOENT') return lock()
-        return false
-      }
-      fs.rmSync(old, { recursive: true, force: true })
+      fs.rmSync(LOCK, { recursive: true, force: true })
       return lock()
     }
     return false
@@ -162,9 +154,10 @@ export async function refreshLogin(creds, { now = Date.now(), fetchImpl = fetch 
 /**
  * Renews every saved login that is not the terminal's live one and whose access token ends within
  * RENEW_BEFORE. Returns [{ email, ok, until?, err? }] for the ones it tried; skips the round when locked.
+ * `only`: just that account (the service renews one saved login when it needs its usage, server/accounts.ts).
  * `io` replaces the Keychain and the network in tests.
  */
-export async function renewSaved({ now = Date.now(), force = false, io = {} } = {}) {
+export async function renewSaved({ now = Date.now(), force = false, only = null, io = {} } = {}) {
   const read = io.read ?? readSlot
   const write = io.write ?? ((email, v) => keychainWrite(SAVED, email, JSON.stringify(v)))
   const liveCreds = io.live ?? (() => live()?.claudeAiOauth)
@@ -173,6 +166,7 @@ export async function renewSaved({ now = Date.now(), force = false, io = {} } = 
   try {
     const idx = loadIndex()
     for (const { email } of idx.accounts) {
+      if (only && email !== only) continue
       // The active account's slot may hold an older refresh token than the live login (Claude Code rotated
       // it); renewing that one could revoke the live login. It is saved fresh when you leave it.
       if (email === idx.active) continue

@@ -73,7 +73,7 @@ final class ScrollPerfTests: XCTestCase {
             self.row(app).tap()
             XCTAssertTrue(self.inChat(app).waitForExistence(timeout: 20), "the chat opened")
             self.stopMeasuring()
-            let back = app.navigationBars.buttons["Tasks"].firstMatch
+            let back = app.navigationBars.buttons["Chats"].firstMatch
             if back.waitForExistence(timeout: 5) { back.tap() } else { app.navigationBars.buttons.element(boundBy: 0).tap() }
             // Back in the list, and the chat really gone: the next open measures a fresh one.
             XCTAssertTrue(self.until(self.inChat(app), "exists == false"), "the chat closed")

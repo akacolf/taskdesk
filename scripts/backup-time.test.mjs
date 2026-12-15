@@ -15,7 +15,7 @@ function backupTime(lines) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-backup-time-'))
   const file = path.join(dir, 'backup.env')
   if (lines !== null) fs.writeFileSync(file, lines.join('\n') + '\n')
-  const r = spawnSync('bash', ['-c', `set -euo pipefail; . "${LIB}"; backup_time "$F"`], {
+  const r = spawnSync('bash', ['--norc', '-c', `set -euo pipefail; . "${LIB}"; backup_time "$F"`], {
     env: { PATH: process.env.PATH, F: file },
     encoding: 'utf8',
   })

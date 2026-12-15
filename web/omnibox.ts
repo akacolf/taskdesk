@@ -75,18 +75,27 @@ export function siteEntries(list: HistEntry[], q: string): HistEntry[] {
   const typed = q.trim().toLowerCase();
   if (!typed || /\s/.test(typed) || typed.includes('/')) return [];
   const sites = new Map<string, HistEntry>();
+  const ranks = new Map<string, number>();
   for (const e of list) {
     const m = /^(https?):\/\/([^/?#]+)/i.exec(e.url);
     if (!m) continue;
     const host = m[2].toLowerCase();
     if (!bare(`${m[1]}://${host}`).startsWith(typed)) continue;
+    // One site, however it was reached: scheme and "www." are the parts people never type (bare),
+    // so they must not split the entry or its counts. The start page shown is the best variant seen.
+    const key = host.replace(/^www\./, '');
     const root = `${m[1].toLowerCase()}://${host}/`;
-    const s = sites.get(root) ?? { url: root, title: '', visits: 0, typed: 0, last: 0 };
+    const rank = (m[1].toLowerCase() === 'https' ? 0 : 2) + (host === key ? 0 : 1);
+    const s = sites.get(key) ?? { url: root, title: '', visits: 0, typed: 0, last: 0 };
+    if (rank < (ranks.get(key) ?? 9)) {
+      s.url = root;
+      ranks.set(key, rank);
+    }
     s.visits += e.visits;
     s.typed += e.typed;
     s.last = Math.max(s.last, e.last);
-    if (e.url === root && e.title) s.title = e.title;
-    sites.set(root, s);
+    if (bare(e.url) === key && e.title) s.title = e.title;
+    sites.set(key, s);
   }
   return [...sites.values()];
 }
@@ -94,8 +103,8 @@ export function siteEntries(list: HistEntry[], q: string): HistEntry[] {
 /** The history's pages that fit the input, best first. */
 export function matches(list: HistEntry[], q: string, now: number, limit = 8): HistEntry[] {
   const sites = siteEntries(list, q);
-  const roots = new Set(sites.map((e) => e.url));
-  return [...sites, ...list.filter((e) => !roots.has(e.url))]
+  const roots = new Set(sites.map((e) => bare(e.url)));
+  return [...sites, ...list.filter((e) => !roots.has(bare(e.url)))]
     .map((e) => ({ e, s: score(e, q, now) }))
     .filter((x) => x.s > 0)
     .sort((a, b) => b.s - a.s || b.e.last - a.e.last)
@@ -118,7 +127,7 @@ export function inlineFor(top: HistEntry | undefined, q: string): string {
 export function looksLikeUrl(q: string): boolean {
   const s = q.trim();
   if (!s || /\s/.test(s)) return false;
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^localhost(:\d+)?(\/|$)/i.test(s) || /^[\w-]+(\.[\w-]+)+(:\d+)?(\/|$|\?|#)/.test(s) || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?/.test(s);
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^(localhost|\[::1\])(:\d+)?(\/|$)/i.test(s) || /^[\w-]+(\.[\w-]+)+(:\d+)?(\/|$|\?|#)/.test(s) || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?/.test(s);
 }
 
 /**
@@ -141,4 +150,18 @@ export function suggestions(q: string, hist: HistEntry[], tabs: { id: string; ur
     rows.push({ kind: 'history', url: e.url, title: e.title });
   }
   return rows;
+}
+
+/** The Google search page for words typed into an address bar. */
+export function searchUrl(q: string): string {
+  return `https://www.google.com/search?q=${encodeURIComponent(q.trim())}`;
+}
+
+/** What ↵ in the local browser's address bar opens, like a browser's: an address as it is (http for localhost and IPs,
+ *  else https), anything else as a Google search. */
+export function addressOrSearch(q: string): string {
+  const s = q.trim();
+  if (!looksLikeUrl(s)) return searchUrl(s);
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return s;
+  return /^(localhost|127\.|\[::1\]|\d{1,3}(\.\d{1,3}){3})/i.test(s) ? `http://${s}` : `https://${s}`;
 }

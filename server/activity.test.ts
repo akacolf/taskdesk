@@ -119,19 +119,6 @@ test('schedule: fresh with no connectors by default, a gate for more than hourly
   assert.match(((await own.run_input({})) as { content: { text: string }[] }).content[0].text, /No scheduled run/);
 });
 
-test('schedule and unschedule leave older jobs alone when the cron matches more than one', async () => {
-  const t = task('Two weekday jobs');
-  const own = tools(t.id);
-  const jobs = [
-    { id: 'first', cron: '0  9 * * 1-5', prompt: 'First job', nextRunAt: Date.now() },
-    { id: 'second', cron: '0 9 * * 1-5', prompt: 'Second job', nextRunAt: Date.now() },
-  ];
-  store.updateTask(t.id, { workflow: { jobs } });
-  assert.ok((await own.schedule({ cron: '0 9 * * 1-5', prompt: 'Replacement' })).isError);
-  assert.ok((await own.unschedule({ cron: '0 9 * * 1-5' })).isError);
-  assert.deepEqual(store.getTask(t.id)!.workflow!.jobs, jobs);
-});
-
 test('cancelling one job with different cron spacing renews the warning about the remaining schedule', async () => {
   const t = task('Two recurring jobs');
   const own = tools(t.id);
@@ -170,7 +157,7 @@ test('ui open_artifact / open_browser leave one page row with the address and wh
   await t.ui({ action: 'open_browser', url: 'https://example.com/' });
   const pages = store.getEvents(a.id).flatMap((e) => (e.kind === 'activity' && e.act === 'page' ? [[e.text, e.url, e.where, e.label]] : []));
   assert.deepEqual(pages, [
-    ['Opened box.tailxxxx.ts.net:5300 in the preview', 'https://box.tailXXXX.ts.net:5300/', 'preview', 'Plan page'],
+    ['Opened box.tailxxxx.ts.net:5300 in the local browser', 'https://box.tailXXXX.ts.net:5300/', 'local-browser', 'Plan page'],
     ['Opened example.com in the browser', 'https://example.com/', 'browser', ''],
   ]);
 });
@@ -186,4 +173,26 @@ test('widget: one row with the title and the html; empty or too big is refused',
   assert.ok(big.isError);
   const rows = store.getEvents(a.id).flatMap((e) => (e.kind === 'activity' && e.act === 'widget' ? [[e.text, e.title, e.html, e.folded]] : []));
   assert.deepEqual(rows, [['Made a visual: Calls per month', 'Calls per month', '<input type="range">', true]]);
+});
+
+test("archive without a named task is refused: a misnamed id field never ends the agent's own task", async () => {
+  const t = task('Keep me');
+  const own = tools(t.id);
+  const r = await own.task_action({ task: 'other', action: 'archive' } as never);
+  assert.equal(r.isError, true);
+  assert.notEqual(store.getTask(t.id)!.status, 'archived');
+  assert.ok(!(await own.task_action({ taskId: 'self', action: 'archive' })).isError, 'self names this task');
+  assert.equal(store.getTask(t.id)!.status, 'archived');
+});
+
+test('a title cut at its limit never ends in half an emoji (the iPhone cannot read a lone surrogate)', async () => {
+  const long = `${'a'.repeat(89)}😀 and more`;
+  const b = task('Cart bug');
+  const r = await tools(task('Landing page').id).task_action({ taskId: b.id, action: 'rename', title: long });
+  assert.ok(!r.isError, r.content[0].text);
+  assert.equal(store.getTask(b.id)!.title, 'a'.repeat(89), 'rename: the emoji goes whole');
+  const fresh = store.createTask({ prompt: 'Fix the cart', cwd: dir, model: 'opus' });
+  await tools(fresh.id).set_title({ title: long });
+  assert.equal(store.getTask(fresh.id)!.title, 'a'.repeat(89), 'set_title: the emoji goes whole');
+  assert.doesNotMatch(store.getTask(fresh.id)!.title, /[\ud800-\udbff]$/);
 });

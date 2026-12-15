@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { listMemory, readMemory, removeMemory, writeMemory } from './memory-io.mjs'
 import { CONFIG_DIR, HOME, readJson, writeJson } from './util.mjs'
 import { readLive, sshDest } from './meshlive.mjs'
-import { importClaude, Store, storeDir } from './memstore.mjs'
+import { importAll, Store, storeDir } from './memstore.mjs'
 
 export const INDEX = 'MEMORY.md'
 export const CONFIG_FILE = () => path.join(CONFIG_DIR, 'memory-sync.json')
@@ -261,14 +261,14 @@ export function memorySync({ quiet = false, dryRun = false, host, user, local } 
   }
   const dir = macMemoryDir(cfg)
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
-  // What Claude Code on this computer wrote into its own folders comes in first. Pointing Claude Code at the store is
+  // What Claude Code, Codex and Antigravity on this computer kept in their own memories comes in first. Pointing Claude Code at the store is
   // the service's job (memory.ts, by the person's mode), never the sync's.
   if (!cfg.local && !dryRun) {
     try {
-      const r = importClaude({ home: HOME, store: new Store(dir) })
-      if (r.imported.length || r.updated.length) say(`imported from Claude Code: ${[...r.imported, ...r.updated].join(', ')}`)
+      const r = importAll({ home: HOME, store: new Store(dir) })
+      if (r.imported.length || r.updated.length) say(`imported from Claude Code, Codex and Antigravity: ${[...r.imported, ...r.updated].join(', ')}`)
     } catch (e) {
-      say(`import from Claude Code failed: ${e.message}`)
+      say(`import of the models' own memories failed: ${e.message}`)
     }
   }
   try {

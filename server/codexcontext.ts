@@ -34,7 +34,7 @@ type Operation =
   | { kind: 'fork'; lastTurnId: string }
   | { kind: 'revert'; beforeTurnId: string };
 
-type Result = { usage?: ContextUsage; id?: string; rollout?: string };
+type Result = { usage?: ContextUsage; id?: string; rollout?: string; completed?: boolean };
 
 export async function readCodexContext(child: ChildProcess, threadId: string) {
   return (await threadOperation(child, threadId, { kind: 'context' }))?.usage;
@@ -44,9 +44,10 @@ export async function compactCodexThread(child: ChildProcess, threadId: string, 
   return threadOperation(child, threadId, { kind: 'compact', signal });
 }
 
+/** The thread's newest turn, however it ended. Only a `completed` one is a rewind point. */
 export async function lastCodexTurn(child: ChildProcess, threadId: string) {
   const result = await threadOperation(child, threadId, { kind: 'lastTurn' });
-  return result?.id ? { id: result.id, rollout: result.rollout } : undefined;
+  return result?.id ? { id: result.id, rollout: result.rollout, completed: !!result.completed } : undefined;
 }
 
 export async function forkCodexThread(child: ChildProcess, threadId: string, lastTurnId: string) {
@@ -110,8 +111,8 @@ async function threadOperation(child: ChildProcess, threadId: string, operation:
           finish(m.result.thread?.id === threadId ? {} : undefined);
         } else if (m.id === 3 && m.result && (operation.kind === 'lastTurn' || operation.kind === 'fork')) {
           const turn = m.result.data?.[0];
-          const id = operation.kind === 'fork' ? m.result.thread?.id : turn?.status === 'completed' ? turn.id : null;
-          finish(typeof id === 'string' && id && id !== threadId ? { id, ...(rollout && { rollout }) } : undefined);
+          const id = operation.kind === 'fork' ? m.result.thread?.id : turn?.id;
+          finish(typeof id === 'string' && id && id !== threadId ? { id, completed: turn?.status === 'completed', ...(rollout && { rollout }) } : undefined);
         } else if (m.error && (m.id === 1 || m.id === 2 || m.id === 3)) {
           finish();
         } else if (m.method === 'thread/tokenUsage/updated') {

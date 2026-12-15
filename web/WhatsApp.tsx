@@ -6,9 +6,23 @@ import { api, type WhatsAppStatus } from "./api.ts";
 import { SetGroup, SetRow, SetTitle } from "./Settings.tsx";
 import { AssistantNote } from "./Messenger.tsx";
 import { getMe } from "./team.ts";
-import { Badge, Button, Notice, Segmented, Select, Skeleton, SkeletonRows } from "./ui.tsx";
+import { Badge, Button, Notice, Segmented, Select, SkeletonRows, Shimmer } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
-import { uiLocale, t, useT, useTN } from "./i18n.ts";
+import { Checkbox } from "./components/ui/checkbox.tsx";
+import { serverText, uiLocale, t, useT, useTN } from "./i18n.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
+import { QrCode } from "./QrCode.tsx";
+
+/** A phone number as WhatsApp keys it (the server's normalizeNumber): digits with the country code, else null. */
+export function waNumber(raw: string): string | null {
+  let d = raw.trim();
+  if (/^(\+|00)/.test(d)) d = d.replace(/\(\s*0\s*\)/, "");
+  d = d.replace(/[^\d+]/g, "");
+  if (d.startsWith("+")) d = d.slice(1);
+  else if (d.startsWith("00")) d = d.slice(2);
+  d = d.replace(/\D/g, "");
+  return /^[1-9]\d{6,14}$/.test(d) ? d : null;
+}
 
 /** The words for a state: linked and up, linked but down, or not linked. */
 export function waStateText(s: { linked?: boolean; state: WhatsAppStatus["state"]; number?: string | null }): { text: string; tone: "ok" | "bad" | "" } {
@@ -20,6 +34,7 @@ export function waStateText(s: { linked?: boolean; state: WhatsAppStatus["state"
 
 export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flash: (m: string) => void }) {
   const tr = useT();
+  const [confirmUi, ask] = useConfirm();
   const tn = useTN();
   const [st, setSt] = useState<WhatsAppStatus | null>(null);
   const [error, setError] = useState("");
@@ -27,6 +42,8 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
   const [phone, setPhone] = useState("");
   const [byCode, setByCode] = useState(false);
   const [add, setAdd] = useState("");
+  const [mine, setMine] = useState("");
+  const [second, setSecond] = useState(false);
   const live = useRef(true);
   const reqSeq = useRef(0);
   const inFlight = useRef(false);
@@ -84,9 +101,19 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
       })
       .finally(() => setBusy(false));
   };
-  const link = () => run(api.whatsappLink(byCode ? phone : undefined));
-  const unlink = () => {
-    if (!window.confirm(tr("Unlink WhatsApp? Taskdesk logs out as a linked device of that number. Link it again any time."))) return;
+  const link = () => {
+    // The person's own WhatsApp (the number they write from) can never be the linked one; the server refuses it too.
+    const n = byCode ? waNumber(phone) : null;
+    if (n && st?.allow.includes(n)) return void setError(tr("That is your own WhatsApp number. Link the second WhatsApp with its own number instead."));
+    void run(api.whatsappLink(byCode ? phone : undefined));
+  };
+  const saveMine = () => {
+    const n = waNumber(mine);
+    if (!n) return void setError(tr("Write your number with its country code, e.g. +1 555 0100."));
+    void saveAllow([n]).then((ok) => ok && setMine(""));
+  };
+  const unlink = async () => {
+    if (!(await ask({ title: tr("Unlink WhatsApp?"), body: tr("Taskdesk logs out as a linked device of that number. Link it again any time."), action: tr("Unlink") }))) return;
     void run(api.whatsappUnlink(), tr("WhatsApp unlinked."));
   };
   const saveAllow = (list: string[]) => run(api.whatsappAllow(list), tr("Saved who may write to the assistant."));
@@ -127,7 +154,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
         }
       >
         <span data-testid="wa-state">
-          <Badge tone={state.tone || "neutral"}>{state.text}</Badge>
+          <Badge tone={state.tone || "neutral"}>{state.text.endsWith("…") ? <Shimmer>{state.text}</Shimmer> : state.text}</Badge>
         </span>
       </SetTitle>
       <AssistantNote />
@@ -141,84 +168,131 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
       ) : linked ? (
         <SetGroup title={tr("Linked number")}>
           <SetRow label={<span className="mono">{st.number ? `+${st.number}` : "—"}</span>} tip={tr("The number Taskdesk is linked to as a WhatsApp linked device")}>
-            <Badge tone={state.tone || "neutral"}>{state.text}</Badge>
-            <Button size="sm" onClick={unlink} disabled={busy} tip={tr("Log Taskdesk out of this number")}>
+            <Badge tone={state.tone || "neutral"}>{state.text.endsWith("…") ? <Shimmer>{state.text}</Shimmer> : state.text}</Badge>
+            <Button size="sm" onClick={() => void unlink()} disabled={busy} tip={tr("Log Taskdesk out of this number")}>
               {tr("Unlink")}
+            </Button>
+            {confirmUi}
+          </SetRow>
+        </SetGroup>
+      ) : !st.allow.length ? (
+        <SetGroup
+          title={tr("Step 1: Your own WhatsApp number")}
+          foot={tr("The number you use WhatsApp with every day. You write to the assistant from it, so it stays as it is and is never linked to Taskdesk.")}
+        >
+          <SetRow label={tr("Your WhatsApp number")} tip={tr("With the country code")}>
+            <Input
+              className="set-input"
+              value={mine}
+              onChange={(e) => setMine(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && saveMine()}
+              placeholder="+1 555 0100"
+              inputMode="tel"
+              aria-label={tr("Your WhatsApp number")}
+              spellCheck={false}
+              data-testid="wa-own-input"
+            />
+            <Button variant="primary" size="sm" onClick={saveMine} disabled={busy || !mine.trim()} data-testid="wa-own-next">
+              {tr("Continue")}
             </Button>
           </SetRow>
         </SetGroup>
       ) : (
-        <SetGroup
-          title={tr("Link a number")}
-          note={tr("Taskdesk shows up on the phone as a linked device (like WhatsApp Web), named “Taskdesk”. You can remove it there any time: Settings › Linked devices.")}
-        >
-          {!linking && (
-            <>
-              <SetRow label={tr("How")}>
-                <Segmented
-                  label={tr("How")}
-                  value={byCode ? "code" : "qr"}
-                  onChange={(v) => setByCode(v === "code")}
-                  options={[
-                    { value: "qr", label: tr("QR code") },
-                    { value: "code", label: tr("Code by phone number") },
-                  ]}
-                />
-              </SetRow>
-              {byCode && (
-                <SetRow label={tr("The number Taskdesk uses")} tip={tr("With the country code")}>
-                  <Input
-                    className="set-input"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+1 555 0100"
-                    inputMode="tel"
-                    aria-label={tr("The number Taskdesk uses")}
-                    spellCheck={false}
+        <>
+          <SetGroup title={tr("Step 2: A second WhatsApp for Taskdesk")}>
+            <div className="mrow wa-second" data-testid="wa-second">
+              <p className="wa-warn">
+                {tn("Do not link your own WhatsApp ({number}). A WhatsApp account cannot chat with itself: Taskdesk needs a WhatsApp account of its own, with a second number.", { number: <span className="mono">{st.allow.map((n) => `+${n}`).join(", ")}</span> })}
+              </p>
+              <ol className="wa-steps">
+                <li>{tr("Get a second number: a second SIM, an eSIM or a prepaid number.")}</li>
+                <li>{tr("Install WhatsApp Business as a second app on your phone. It runs next to your normal WhatsApp.")}</li>
+                <li>{tr("Register WhatsApp Business with the second number. It stays empty: it is the assistant's account.")}</li>
+                <li>{tr("Link that account below, never your own WhatsApp.")}</li>
+              </ol>
+              <label className="wa-confirm">
+                <Checkbox checked={second || linking} disabled={linking} onCheckedChange={(v) => setSecond(v === true)} data-testid="wa-second-ok" />
+                <span>{tn("I set up a second WhatsApp with another number, not {number}", { number: <span className="mono">{st.allow.map((n) => `+${n}`).join(", ")}</span> })}</span>
+              </label>
+            </div>
+            {!second && !linking && st.error && <Notice tone="danger" inline as="p" className="mrow">{serverText(st.error)}</Notice>}
+          </SetGroup>
+          {(second || linking) && (
+          <SetGroup
+            title={tr("Step 3: Link the second WhatsApp")}
+            note={tr("Taskdesk shows up on the phone as a linked device (like WhatsApp Web), named “Taskdesk”. You can remove it there any time: Settings › Linked devices.")}
+          >
+            {!linking && (
+              <>
+                <SetRow label={tr("How")}>
+                  <Segmented
+                    label={tr("How")}
+                    value={byCode ? "code" : "qr"}
+                    onChange={(v) => setByCode(v === "code")}
+                    options={[
+                      { value: "qr", label: tr("QR code") },
+                      { value: "code", label: tr("Code by phone number") },
+                    ]}
                   />
                 </SetRow>
-              )}
-              <SetRow label="">
-                <Button busy={busy} variant="primary" size="sm" onClick={() => void link()} disabled={busy || (byCode && !phone.trim())} data-testid="wa-link">
-                  {busy ? tr("Starting…") : byCode ? tr("Get the code") : tr("Show the QR code")}
-                </Button>
-              </SetRow>
-            </>
+                {byCode && (
+                  <SetRow label={tr("The second number")} tip={tr("With the country code")}>
+                    <Input
+                      className="set-input"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+1 555 0100"
+                      inputMode="tel"
+                      aria-label={tr("The second number")}
+                      spellCheck={false}
+                    />
+                  </SetRow>
+                )}
+                <SetRow label="">
+                  <Button busy={busy} variant="primary" size="sm" onClick={() => void link()} disabled={busy || (byCode && !phone.trim())} data-testid="wa-link">
+                    {busy ? tr("Starting…") : byCode ? tr("Get the code") : tr("Show the QR code")}
+                  </Button>
+                </SetRow>
+              </>
+            )}
+            {linking && (
+              <>
+                {st.code ? (
+                  <div className="mrow wa-code-box">
+                    <ol className="wa-steps">
+                      <li>{tr("Open the second WhatsApp (WhatsApp Business), not your own: Settings › Linked devices › Link a device.")}</li>
+                      <li>{tr("Tap “Link with phone number instead” and type this code:")}</li>
+                    </ol>
+                    <span className="wa-code mono">{st.code}</span>
+                  </div>
+                ) : (
+                  <div className="mrow wa-qr-box">
+                    <div className="pair-qr">
+                      <QrCode text={st.qrText} src={st.qr} size={220} skeleton="pair-qr-skel-lg" alt={tr("WhatsApp link QR code")} />
+                    </div>
+                    <ol className="wa-steps">
+                      <li>{tr("Open the second WhatsApp (WhatsApp Business), not your own.")}</li>
+                      <li>{tr("Settings › Linked devices › Link a device.")}</li>
+                      <li>{tr("Scan this code. This page turns to “Linked” by itself.")}</li>
+                    </ol>
+                  </div>
+                )}
+                <SetRow label="">
+                  <Button variant="ghost" size="sm" onClick={() => void run(api.whatsappUnlink())} disabled={busy}>
+                    {tr("Cancel")}
+                  </Button>
+                </SetRow>
+              </>
+            )}
+            {st.error && <Notice tone="danger" inline as="p" className="mrow">{serverText(st.error)}</Notice>}
+          </SetGroup>
           )}
-          {linking && (
-            <>
-              {st.code ? (
-                <div className="mrow wa-code-box">
-                  <ol className="wa-steps">
-                    <li>{tr("On the phone with the number Taskdesk uses, open WhatsApp › Settings › Linked devices › Link a device.")}</li>
-                    <li>{tr("Tap “Link with phone number instead” and type this code:")}</li>
-                  </ol>
-                  <span className="wa-code mono">{st.code}</span>
-                </div>
-              ) : (
-                <div className="mrow wa-qr-box">
-                  <div className="pair-qr">{st.qr ? <img src={st.qr} width={220} height={220} alt={tr("WhatsApp link QR code")} /> : <Skeleton shape="block" className="pair-qr-skel-lg" />}</div>
-                  <ol className="wa-steps">
-                    <li>{tr("On the phone with the number Taskdesk uses, open WhatsApp.")}</li>
-                    <li>{tr("Settings › Linked devices › Link a device.")}</li>
-                    <li>{tr("Scan this code. This page turns to “Linked” by itself.")}</li>
-                  </ol>
-                </div>
-              )}
-              <SetRow label="">
-                <Button variant="ghost" size="sm" onClick={() => void run(api.whatsappUnlink())} disabled={busy}>
-                  {tr("Cancel")}
-                </Button>
-              </SetRow>
-            </>
-          )}
-          {st.error && <Notice tone="danger" inline as="p" className="mrow">{st.error}</Notice>}
-        </SetGroup>
+        </>
       )}
 
       {!st.line && linked && <ShareLine number={st.number} />}
 
-      {!st.line && (
+      {!st.line && (linked || st.allow.length > 0) && (
         <AllowList
           allow={st.allow}
           busy={busy}

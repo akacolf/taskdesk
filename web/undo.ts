@@ -54,6 +54,7 @@ export function makeHistory(max = UNDO_MAX, now: () => number = Date.now): Histo
 
 /** The app's one history. */
 export const history = makeHistory();
+const pending = new WeakSet<UndoStep>();
 
 // While an undo runs (and inside quiet()), actions record nothing: taking a step back must not add a new step.
 let muted = 0;
@@ -83,30 +84,35 @@ export function recordCant(what: string, why: string): UndoStep | null {
 }
 
 /** Runs an action and records its step; the step goes again when the action fails (nothing happened to take back). */
-export function undoable<T>(what: string, run: () => Promise<T>, inverse: (result: T) => unknown): Promise<T> {
+export async function undoable<T>(what: string, run: () => Promise<T>, inverse: (result: T) => unknown): Promise<T> {
   let result: { v: T } | null = null;
   const step = record(what, () => {
     if (!result) throw new Error(tr("It has not finished yet."));
     return inverse(result.v);
   });
-  return run().then(
-    (v) => {
-      result = { v };
-      return v;
-    },
-    (e) => {
-      if (step) history.drop(step);
-      throw e;
-    },
-  );
+  if (step) pending.add(step);
+  try {
+    const v = await run();
+    result = { v };
+    return v;
+  } catch (e) {
+    if (step) history.drop(step);
+    throw e;
+  } finally {
+    if (step) pending.delete(step);
+  }
 }
 
 export type UndoOutcome = { ok: true; text: string } | { ok: false; text: string } | { ok: null; text: string };
 
 /** Z: takes the newest step off and runs it. The text is what the toast says. */
 export async function undoLast(h: History = history): Promise<UndoOutcome> {
-  const step = h.pop();
+  const step = h.peek();
   if (!step) return { ok: null, text: tr("Nothing to undo.") };
+  if (pending.has(step)) {
+    return { ok: false, text: tr("Can't undo: {what}. {why}", { what: step.what, why: tr("It has not finished yet.") }) };
+  }
+  h.pop();
   if (step.cant || !step.undo) return { ok: false, text: tr("Can't undo: {what}. {why}", { what: step.what, why: step.cant ?? "" }).trim() };
   muted++;
   let p: unknown;

@@ -7,7 +7,7 @@
 // must hash to the setup's token (`approveLogin`), so neither this server nor an agent can approve without the
 // person's finger on one of the two devices.
 //
-// Adding the Mac: no step of its own. Pairing the iPhone with the Mac (Mac guard, iPhone → Settings → Your Mac) shows
+// Adding the Mac: no step of its own. Pairing the iPhone with the Mac (Mac guard, iPhone → Settings › Your Mac) shows
 // one code on both that also covers the Mac's logins key (macguardsig.ts pairCode); right after it the iPhone signs that
 // key with its Mac guard key and seals each on-request token to it on the phone itself (phone listener, `setMacKey`).
 // So a key the server swapped in would show another code, and a Mac is never added without the iPhone.

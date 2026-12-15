@@ -23,7 +23,14 @@ test('parseApproval: only https pages, not this machine; check optional', () => 
   assert.deepEqual(parseApproval({ url: GUARD }), { url: GUARD });
   assert.equal(typeof parseApproval({ url: 'http://guard.example/' }), 'string');
   assert.equal(typeof parseApproval({ url: 'https://localhost:8443/' }), 'string');
+  assert.equal(typeof parseApproval({ url: 'https://localhost./' }), 'string');
+  assert.equal(typeof parseApproval({ url: 'https://taskdesk.localhost/' }), 'string');
+  assert.equal(typeof parseApproval({ url: 'https://sub.localhost./' }), 'string');
   assert.equal(typeof parseApproval({ url: 'https://127.0.0.1/' }), 'string');
+  assert.equal(typeof parseApproval({ url: 'https://[::1]/' }), 'string');
+  assert.equal(typeof parseApproval({ url: 'https://[::ffff:127.0.0.1]/' }), 'string');
+  assert.equal(typeof parseApproval({ url: 'https://[::ffff:0.0.0.0]/' }), 'string');
+  assert.equal(httpsUrl('https://localhosting.example/approve'), 'https://localhosting.example/approve');
   assert.equal(typeof parseApproval({ url: GUARD, check: 'javascript:alert(1)' }), 'string');
   assert.equal(typeof parseApproval(null), 'string');
   assert.equal(httpsUrl('https://'), null);

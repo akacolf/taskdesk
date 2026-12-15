@@ -21,7 +21,6 @@ import {
   fillAllowed,
   freeItems,
   freeSecrets,
-  frameHostsFor,
   hostMatch,
   IDPS,
   idpOf,
@@ -54,10 +53,6 @@ export type FlowDeps = {
 };
 export type FlowCtx = { person: string; taskId: string; taskTitle: string; name: string };
 export type FlowOut = { text: string; isError?: boolean; waiting?: string };
-
-/** Requests a tool call is waiting on right now (its decision comes back as the call's result, no message). */
-const waiting = new Set<string>();
-export const loginWaited = (id: string) => waiting.has(id);
 
 type Candidate = { tier: Tier; vault: string; vaultName: string; meta: ItemMeta; score: number; grant?: string };
 
@@ -183,9 +178,7 @@ async function doFill(ctx: FlowCtx, tab: TaskTab, c: Candidate, s: ItemSecrets, 
   const tabHost = allowed.host;
   // The form may send to the tab's own site (its registrable domain) or the item's hosts, nowhere else (loginfill.ts).
   const sites = [siteOf(tabHost)];
-  // A sign-in widget the site embeds from another host (FRAME_LOGINS, a fixed list): its frame may get the login too.
-  const frameHosts = frameHostsFor(tabHost);
-  const req: FillRequest = kind === 'otp' ? { hosts: c.meta.hosts, tabHost, sites, frameHosts, otp: code, submit } : { hosts: c.meta.hosts, tabHost, sites, frameHosts, username: s.username, password: s.password, otp: code, submit };
+  const req: FillRequest = kind === 'otp' ? { hosts: c.meta.hosts, tabHost, sites, otp: code, submit } : { hosts: c.meta.hosts, tabHost, sites, username: s.username, password: s.password, otp: code, submit };
   let r: FillResult;
   try {
     r = await deps.fill(tab.profile, tab.targetId, req, tab);
@@ -286,13 +279,7 @@ async function ask(ctx: FlowCtx, reason: string | undefined, what: { site: strin
   } catch (e) {
     return { text: (e as Error).message, isError: true };
   }
-  waiting.add(g.id);
-  let after: LoginGrant | undefined;
-  try {
-    after = await waitForLogin(g.id, deps.waitMs ?? 90_000);
-  } finally {
-    waiting.delete(g.id);
-  }
+  const after = await waitForLogin(g.id, deps.waitMs ?? 90_000);
   if (after?.state === 'active') {
     const items = approvedItems(ctx.taskId, what.site).filter((a) => a.grant === g.id && a.meta.hosts.some((h) => hostMatch(h, what.host) > 0));
     const hit = (what.item ? items.find((a) => a.meta.id === what.item!.id) : undefined) ?? (items.length === 1 ? items[0] : undefined);
@@ -375,13 +362,7 @@ export async function cardFill(ctx: FlowCtx, args: { reason?: string; item_id?: 
   } catch (e) {
     return { text: (e as Error).message, isError: true };
   }
-  waiting.add(g.id);
-  let after: LoginGrant | undefined;
-  try {
-    after = await waitForLogin(g.id, deps.waitMs ?? 90_000);
-  } finally {
-    waiting.delete(g.id);
-  }
+  const after = await waitForLogin(g.id, deps.waitMs ?? 90_000);
   if (after?.state === 'active') {
     const now = (await deps.tab(ctx.person || null, ctx.taskId, tab.url.split('#')[0], 'server')) ?? (await deps.tab(ctx.person || null, ctx.taskId, undefined, 'server')) ?? tab;
     return doCard(ctx, now, after, site, submit, deps);
@@ -484,8 +465,7 @@ export async function loginChange(ctx: FlowCtx, args: { reason?: string; op?: st
   } catch (e) {
     return { text: (e as Error).message, isError: true };
   }
-  waiting.add(g.id);
-  const after = await waitForLogin(g.id, 90_000).finally(() => waiting.delete(g.id));
+  const after = await waitForLogin(g.id, 90_000);
   const now = (after && (after.state === 'approving' ? await waitForLogin(g.id, 60_000) : after)) ?? getLoginGrant(g.id);
   if (now?.state === 'ended' && now.result?.ok) return { text: `Done: ${now.lines?.[0] ?? 'the change'}${now.result.item ? ` (item_id ${now.result.item})` : ''}.` };
   if (now?.state === 'ended' && !now.by) return { text: `The change could not be made: ${now.result?.error ?? now.error ?? 'unknown error'}`, isError: true };

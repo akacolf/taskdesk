@@ -31,7 +31,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -133,8 +132,7 @@ fun BotSheet(
                     title = { Text(b?.let { dev.taskdesk.mobile.BotRules.botTitle(it.face, it.name) } ?: "Bot", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, tr("Close")) } },
                     actions = {
-                        if (busy == "save") CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
-                        else if (b != null) TextButton(onClick = ::save, enabled = !offline && busy == null && edit?.valid == true && edit?.changed(b) == true) { Text(tr("Save")) }
+                        if (b != null) TextButton(onClick = ::save, enabled = !offline && busy == null && edit?.valid == true && edit?.changed(b) == true) { Text(tr("Save"), Modifier.busy(busy == "save")) }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = p.bg),
                 )
@@ -147,7 +145,7 @@ fun BotSheet(
                 ) {
                     val e = edit
                     if (stats == null || b == null || e == null) {
-                        if (task.isBot) Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
+                        if (task.isBot) SkeletonRows(4)
                         else SheetFoot(tr("This is no longer a Bot."))
                         return@Column
                     }
@@ -155,7 +153,7 @@ fun BotSheet(
                         Fact(tr("State"), Bots.state(stats))
                         b.metric?.text?.takeIf { it.isNotBlank() }?.let { Fact(tr("Outcome"), it) }
                         Fact(tr("Spend"), BotRules.spendText(stats.spent, stats.budget))
-                        stats.aiCost?.let { Fact(tr("Claude use this week"), BotRules.money(it)) }
+                        stats.aiCost?.let { Fact(tr("AI use this week"), BotRules.money(it)) }
                     }
                     SheetHead(tr("Work"))
                     val all = WorkRules.sorted(task.work)
@@ -216,7 +214,7 @@ fun BotSheet(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                         LevelPicker(e.level) { edit = e.copy(level = it) }
                     }
-                    SheetFoot(tr("Budget: company spend it may decide on (domains, tools), not Claude use; 0 = every payment is a card first. Level: what it may do without asking; everything above it becomes a card."))
+                    SheetFoot(tr("Budget: company spend it may decide on (domains, tools), not AI use; 0 = every payment is a card first. Level: what it may do without asking; everything above it becomes a card."))
                     // A shared Taskdesk: who works with it and who it asks; the owner hands it over (web `Team`, `Owner`).
                     if (shared) {
                         SheetHead(tr("People"))
@@ -240,7 +238,7 @@ fun BotSheet(
                     Spacer(Modifier.size(8.dp))
                     SheetGroup {
                         TextButton(onClick = { confirmEnd = true }, enabled = !offline && busy == null, contentPadding = PaddingValues(0.dp)) {
-                            if (busy == "end") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text(tr("End Bot…"), color = p.danger)
+                            Text(tr("End Bot…"), color = p.danger, modifier = Modifier.busy(busy == "end"))
                         }
                     }
                     SheetFoot(tr("The task and its routines stay; it is a normal task again."))
@@ -268,7 +266,7 @@ private fun TakeOver(from: String, enabled: Boolean, busy: Boolean, onAnswer: (n
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = { onAnswer(false) }, enabled = enabled) { Text(tr("Take it over")) }
             OutlinedButton(onClick = { onAnswer(true) }, enabled = enabled) { Text(tr("No")) }
-            if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            if (busy) ShimmerMark(size = 16.dp)
         }
     }
 }
@@ -392,7 +390,7 @@ private fun Routine(j: TaskItem.Workflow.Job, enabled: Boolean, working: Boolean
             OutlinedButton(onClick = { onAction(if (paused) "resume-job" else "pause-job") }, enabled = enabled && j.id != null, contentPadding = small) {
                 Icon(if (paused) Icons.Filled.Refresh else Glyphs.Pause, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(if (paused) tr("Resume") else tr("Pause"))
             }
-            if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            if (busy) ShimmerMark(size = 16.dp)
         }
     }
 }

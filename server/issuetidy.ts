@@ -47,7 +47,7 @@ export function tidyLater(person: string | null, issue: Issue) {
       const labels = l.labels.map((x) => x.name);
       const prompt = `Groups: ${groups.map((g) => g.name).join(', ') || '(none)'}\nLabels in use: ${labels.join(', ') || '(none)'}\nIssue: ${issue.text}${issue.notes ? `\nNotes: ${issue.notes.slice(0, 800)}` : ''}`;
       const { askSmall } = await import('./runner.ts');
-      const t = readTidy(await askSmall(SYSTEM, prompt), groups, labels);
+      const t = readTidy(await askSmall(SYSTEM, prompt, undefined, { person }), groups, labels);
       const now = findIssue(person, issue.id);
       // The person changed it meanwhile: their version stays.
       if (!now || now.updatedAt !== stamp) return;

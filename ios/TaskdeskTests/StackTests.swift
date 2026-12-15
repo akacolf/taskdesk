@@ -8,14 +8,17 @@ final class StackTests: XCTestCase {
     struct StackData: Decodable { var title: String; var cards: [StackCard] }
     struct Case: Decodable {
         var name: String; var fn: String; var skipped: [String]?; var at: String?; var from: String?; var card: String?
+        /// A case may bring its own stack instead of the shared one.
+        var stack: StackData?
         var events: [ChatEvent]?; var want: Want
     }
-    /// `want` is a text, a list of texts, null or an object of numbers.
+    /// `want` is a text, a list of texts, a yes or no, null or an object of numbers.
     enum Want: Decodable, Equatable {
-        case none, text(String), list([String]), numbers([String: Int])
+        case none, text(String), list([String]), bool(Bool), numbers([String: Int])
         init(from decoder: Decoder) throws {
             let c = try decoder.singleValueContainer()
             if c.decodeNil() { self = .none }
+            else if let b = try? c.decode(Bool.self) { self = .bool(b) }
             else if let s = try? c.decode(String.self) { self = .text(s) }
             else if let l = try? c.decode([String].self) { self = .list(l) }
             else { self = .numbers(try c.decode([String: Int].self)) }
@@ -25,10 +28,10 @@ final class StackTests: XCTestCase {
     func testCases() throws {
         let url = try XCTUnwrap(Bundle(for: StackTests.self).url(forResource: "stack.cases", withExtension: "json"))
         let file = try JSONDecoder().decode(File.self, from: Data(contentsOf: url))
-        let cards = file.stack.cards
         XCTAssertGreaterThanOrEqual(file.cases.count, 20)
         let text = { (s: String?) -> Want in s.map(Want.text) ?? .none }
         for c in file.cases {
+            let cards = (c.stack ?? file.stack).cards
             let card = cards.first { $0.id == c.card }
             let got: Want
             switch c.fn {
@@ -44,11 +47,35 @@ final class StackTests: XCTestCase {
                 let p = Stacks.position(cards, c.card ?? "")
                 got = .numbers(["n": p.n, "of": p.of])
             case "stackLine": got = .text(Stacks.line(cards))
+            case "askingCard": got = .bool(Stacks.asking(try XCTUnwrap(card, c.name)))
             case "undoKind": got = text(Stacks.undoKind(try XCTUnwrap(card, c.name)))
             case "openStackOf": got = text(Stacks.openStack(c.events ?? [])?.id)
             default: XCTFail("unknown fn \(c.fn)"); continue
             }
             XCTAssertEqual(got, c.want, c.name)
         }
+    }
+
+    func testNavigate() {
+        let cards = ["a", "b", "c"].map { StackCard(id: $0, question: $0, options: [], rev: 1, state: "open") }
+        XCTAssertEqual(Stacks.navigate(cards, from: "a", direction: 1), "b")
+        XCTAssertEqual(Stacks.navigate(cards, from: "c", direction: 1), "a")
+        XCTAssertEqual(Stacks.navigate(cards, from: "a", direction: -1), "c")
+        XCTAssertEqual(Stacks.navigate(cards, from: "b", direction: -1), "a")
+    }
+
+    func testApplyingClosed() {
+        let card = StackCard(id: "a", question: "Merge?", options: [], rev: 1, state: "open")
+        let s1 = ChatEvent(id: "s1", at: 1, kind: "stack", cards: [card])
+        let s2 = ChatEvent(id: "s2", at: 2, kind: "stack", closed: "Closed by server", cards: [card])
+        let ask = ChatEvent(id: "a1", at: 3, kind: "ask", question: "Wait?")
+
+        let patched = Stacks.applyingClosed([s1, s2, ask], closed: ["s1": "Closed by you", "s2": "Override", "a1": "Ignored"])
+        XCTAssertEqual(patched[0].closed, "Closed by you")
+        XCTAssertEqual(patched[1].closed, "Closed by server")
+        XCTAssertNil(patched[2].closed)
+        XCTAssertNil(Stacks.openStack(patched))
+        // Rollback (removing from closed map) restores the open stack.
+        XCTAssertEqual(Stacks.openStack(Stacks.applyingClosed([s1, s2], closed: [:]))?.id, "s1")
     }
 }

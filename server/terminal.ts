@@ -98,6 +98,19 @@ export function openTerminal(opts: {
   return term.id;
 }
 
+export const MAX_COLS = 500;
+export const MAX_ROWS = 200;
+
+/** Validate and clamp terminal resize dimensions to finite positive integers within safe PTY bounds. */
+export function clampResize(cols: unknown, rows: unknown): { cols: number; rows: number } | null {
+  if (typeof cols !== 'number' || typeof rows !== 'number') return null;
+  if (!Number.isFinite(cols) || !Number.isFinite(rows)) return null;
+  const c = Math.floor(cols);
+  const r = Math.floor(rows);
+  if (c < 1 || r < 1) return null;
+  return { cols: Math.min(c, MAX_COLS), rows: Math.min(r, MAX_ROWS) };
+}
+
 export function attachTerminal(id: string, ws: WebSocket) {
   const term = terms.get(id);
   if (!term) {
@@ -115,7 +128,10 @@ export function attachTerminal(id: string, ws: WebSocket) {
       if (term.exitCode !== null) return;
       if (msg.type === 'stop') killTerminal(id);
       else if (msg.type === 'input') term.proc.write(msg.data);
-      else if (msg.type === 'resize' && msg.cols > 0 && msg.rows > 0) term.proc.resize(msg.cols, msg.rows);
+      else if (msg.type === 'resize') {
+        const size = clampResize(msg.cols, msg.rows);
+        if (size) term.proc.resize(size.cols, size.rows);
+      }
     } catch {
       // ignore bad frames
     }
@@ -132,6 +148,15 @@ export function terminalOutput(id: string): { output: string; exitCode: number |
   const term = terms.get(id);
   if (!term) return null;
   return { output: term.buffer, exitCode: term.exitCode };
+}
+
+/** Types into a running terminal, for a reader without a WebSocket (the phone apps' provider sign-in sends the code
+ *  Google shows, routes/accounts.ts; the caller checks who may). false: no such terminal, or it ended. */
+export function writeTerminal(id: string, data: string): boolean {
+  const term = terms.get(id);
+  if (!term || term.exitCode !== null) return false;
+  term.proc.write(data);
+  return true;
 }
 
 export function killTerminal(id: string) {
@@ -188,8 +213,8 @@ export function plainTail(output: string, maxChars = 2000): string {
   const plain = output
     // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI escapes
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip OSC sequences
-    .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip OSC sequences, each up to its own end (BEL or ESC \)
+    .replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '')
     .replace(/\r/g, '');
   return plain.length > maxChars ? plain.slice(-maxChars) : plain;
 }

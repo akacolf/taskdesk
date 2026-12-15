@@ -106,11 +106,16 @@ cat > "$PLIST" <<PL
 </dict></plist>
 PL
 # The service runs server/ directly: a restart is needed only when that code, the dependencies or this job changed.
-# A UI-only update keeps it (and the tasks on this Mac) running; the open window reloads itself from dist/.
-SERVICE_STAMP="$(cat "$PLIST" package.json pnpm-lock.yaml; find server electron/server.cjs -type f ! -name '*.test.ts' | LC_ALL=C sort | xargs cat)"
+# A UI-only update keeps it (and the tasks on this Mac) running; the open window reloads itself from dist/. The web/ and
+# kit/ files the service imports are its code too (scripts/service-files.mjs); when that list cannot be made, it restarts.
+# shellcheck source=scripts/update-channel.sh
+. "$ROOT/scripts/update-channel.sh"
+SHARED_OK=1
+td_service_files "$ROOT" || SHARED_OK=0
+SERVICE_STAMP="$(cat "$PLIST" package.json pnpm-lock.yaml; find server electron/server.cjs ${TD_SERVICE_FILES[@]+"${TD_SERVICE_FILES[@]}"} -type f ! -name '*.test.ts' -print0 | LC_ALL=C sort -z | xargs -0 cat)"
 SERVICE_STAMP="$(printf '%s' "$SERVICE_STAMP" | shasum | cut -c1-40)"
 SERVICE_STAMP_FILE="$HOME/.taskdesk/service.build"
-if [ "${FORCE_SERVICE:-0}" != 1 ] && [ "$(cat "$SERVICE_STAMP_FILE" 2>/dev/null)" = "$SERVICE_STAMP" ] && launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+if [ "${FORCE_SERVICE:-0}" != 1 ] && [ "$SHARED_OK" = 1 ] && [ "$(cat "$SERVICE_STAMP_FILE" 2>/dev/null)" = "$SERVICE_STAMP" ] && launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
   ok "Service: unchanged, keeps running"
 elif [ -n "${TASKDESK_RESTART_MARK:-}" ]; then
   # Run through the Mac channel (run_on_mac, a card's "Run on Mac"): the service carries that channel, so restarting
@@ -189,16 +194,25 @@ LOGINS_SHORT="$(printf %s "$LOGINS_STAMP" | cut -c1-12)"
 if [ "${TASKDESK_SIGNED_LOGINS:-1}" != 0 ] && [ "$(cat "$LOGINS_APP.build" 2>/dev/null)" != "$LOGINS_SHORT" ]; then
   LARCH="$(uname -m)"; [ "$LARCH" = x86_64 ] && LARCH=x64
   LNAME="TaskdeskLogins-$LOGINS_SHORT-darwin-$LARCH.zip"
-  LURL="$(curl -fsSL --max-time 20 "https://api.github.com/repos/${TASKDESK_RELEASES_REPO:-taskdeskdev/taskdesk}/releases?per_page=30" 2>/dev/null \
+  # The rolling edge release first (every master build's files, docs/RELEASING.md "The desktop app"), then the newest
+  # releases (a beta or stable, and the desktop-v… releases from before).
+  LAPI="https://api.github.com/repos/${TASKDESK_RELEASES_REPO:-taskdeskdev/taskdesk}/releases"
+  LURL="$( { curl -fsSL --max-time 20 "$LAPI/tags/desktop-edge"; curl -fsSL --max-time 20 "$LAPI?per_page=30"; } 2>/dev/null \
     | grep -o "\"browser_download_url\": *\"https://[^\"]*/$LNAME\"" | head -1 | sed 's/.*"\(https:[^"]*\)"$/\1/')"
   if [ -n "$LURL" ]; then
     LTMP="$(mktemp -d)"
+    # Each tool's whole output is read first and matched after: under pipefail, `tool | grep -q` fails when grep stops
+    # at the first match and the tool then dies of SIGPIPE (exit 141), which refused every good helper.
+    LAPP="$LTMP/x/TaskdeskLogins.app"
     if curl -fsSL --max-time 120 "$LURL" -o "$LTMP/h.zip" && ditto -x -k "$LTMP/h.zip" "$LTMP/x" \
-      && codesign --verify --strict "$LTMP/x/TaskdeskLogins.app" 2>/dev/null \
-      && codesign -dv "$LTMP/x/TaskdeskLogins.app" 2>&1 | grep -q '^Identifier=dev.taskdesk.app.logins$' \
-      && codesign -dvv "$LTMP/x/TaskdeskLogins.app" 2>&1 | grep -q '^Authority=Developer ID Application:' \
-      && codesign -d --entitlements - --xml "$LTMP/x/TaskdeskLogins.app" 2>/dev/null | grep -q 'dev.taskdesk.logins' \
-      && spctl -a -t exec -vv "$LTMP/x/TaskdeskLogins.app" 2>&1 | grep -q 'source=Notarized Developer ID'; then
+      && codesign --verify --strict "$LAPP" 2>/dev/null \
+      && LSIG="$(codesign -dvv "$LAPP" 2>&1)" \
+      && LENT="$(codesign -d --entitlements - --xml "$LAPP" 2>/dev/null)" \
+      && LGK="$(spctl -a -t exec -vv "$LAPP" 2>&1)" \
+      && printf '%s\n' "$LSIG" | grep '^Identifier=dev.taskdesk.app.logins$' >/dev/null \
+      && printf '%s\n' "$LSIG" | grep '^Authority=Developer ID Application:' >/dev/null \
+      && printf '%s\n' "$LENT" | grep 'dev.taskdesk.logins' >/dev/null \
+      && printf '%s\n' "$LGK" | grep 'source=Notarized Developer ID' >/dev/null; then
       rm -rf "$LOGINS_APP.new" && mv "$LTMP/x/TaskdeskLogins.app" "$LOGINS_APP.new" && rm -rf "$LOGINS_APP" && mv "$LOGINS_APP.new" "$LOGINS_APP"
       printf '%s\n' "$LOGINS_SHORT" > "$LOGINS_APP.build"
       ok "Website logins: Taskdesk's signed helper (its key stays with it)"
@@ -252,9 +266,9 @@ elif [ -f "$UPPLIST" ]; then
   ok "Updates: job off (this checkout is yours to update; scripts/update-mac.sh goes back to the copy)"
 fi
 
-# Dictation: Apple Speech on this Mac by default (the desktop app, Settings › Dictation), no download. WITH_DICTATION=1
+# Dictation: Apple Speech on this Mac by default (the desktop app, Settings › Voice), no download. WITH_DICTATION=1
 # installs the older local path as before: whisper.cpp with large-v3-turbo, the Silero voice detector and the Qwen3-4B
-# clean-up (about 3.5 GB). Settings › Dictation also offers smaller local models that fit this Mac.
+# clean-up (about 3.5 GB). Settings › Voice also offers smaller local models that fit this Mac.
 if [ "${WITH_DICTATION:-0}" = 1 ]; then
   command -v whisper-server >/dev/null || brew install whisper-cpp >/dev/null || echo "Dictation: install whisper-cpp with brew"
   M="$HOME/.taskdesk/models"; mkdir -p "$M"
@@ -368,7 +382,7 @@ else
   P="$STAGE/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleName Taskdesk" -c "Set :CFBundleDisplayName Taskdesk" -c "Set :CFBundleIdentifier dev.taskdesk.app" \
     -c "Set :CFBundleShortVersionString $APP_VERSION" -c "Set :CFBundleVersion $APP_VERSION" "$P"
-  # taskdesk:// links (invite links from Settings › Taskdesk network) open with this app (main.cjs, open-url).
+  # taskdesk:// links (invite links from Settings › Environments › Taskdesk network) open with this app (main.cjs, open-url).
   /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" -c "Add :CFBundleURLTypes:0 dict" -c "Add :CFBundleURLTypes:0:CFBundleURLName string Taskdesk" \
     -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string taskdesk" "$P" 2>/dev/null || true
   [ -n "$SIGN_ID" ] && codesign --force --sign "$SIGN_ID" -i dev.taskdesk.fn "$STAGE/Contents/Resources/app/taskdesk-fn" 2>/dev/null || true
@@ -404,6 +418,9 @@ else
     ok "App: $APP"
   fi
 fi
+
+# The service runs the new version now; what follows (kit setup, Cua Driver) is its own step in the update panel.
+progress finishing
 
 # 3. Taskdesk's command line (kit/): it updates with this checkout. `taskdesk` on the PATH points here (also when
 # Taskdesk moved to its own copy); a Mac with saved choices gets its setup again (launchd jobs, hooks, connectors).
@@ -449,7 +466,7 @@ if [ -f "$HOME/.taskdesk/chrome-extension/config.js" ] && [ -d "$ROOT/chrome-ext
     && ok "Chrome extension: updated" || warn "Chrome extension: could not update files"
 fi
 if [ "${RESTART_AT_END:-0}" = 1 ]; then "$ROOT/scripts/restart-service.sh" --detached; fi
-# A Taskdesk server's invite link (taskdesk://join?…: the end of its setup, Settings › Taskdesk network, or
+# A Taskdesk server's invite link (taskdesk://join?…: the end of its setup, Settings › Environments › Taskdesk network, or
 # `sudo taskdesk-join` on it): the app joins that server's network and opens on it. It asks once, naming the server
 # (open-url in electron/main.cjs), the same as pasting the link with File › Server › Add Server….
 JOINING=0
@@ -470,3 +487,5 @@ echo "Log: ~/.taskdesk/service.log. The welcome tour starts on the first open."
 if [ "$JOINING" = 0 ]; then
   echo "Have a Taskdesk server? Paste its invite link (taskdesk://join?…) in the app: the welcome tour's "Taskdesk is already on my server", or File › Server › Add Server…"
 fi
+echo
+echo "Taskdesk is open source. If it saves you time, a star helps others find it: https://github.com/taskdeskdev/taskdesk"

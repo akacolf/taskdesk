@@ -23,7 +23,7 @@ const MAPPED: Record<string, { run: SlashRun; description: string; aliases?: str
   status: { run: { kind: "output" }, description: "Model, account, folder, branch, session and context of this task" }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated
   todos: { run: { kind: "output" }, description: "The agent's step list" }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated
   agents: { run: { kind: "output" }, description: "Subagents of this task" }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated
-  usage: { run: { kind: "output" }, description: "Claude limits of the account and what this task used", aliases: ["cost", "stats"] }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated
+  usage: { run: { kind: "output" }, description: "The provider's limits and what this task used", aliases: ["cost", "stats"] }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated
   rewind: { run: { kind: "command", id: "rewind" }, description: "Go back to an earlier message (code and/or conversation)", aliases: ["checkpoint", "undo"] }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated
   resume: { run: { kind: "command", id: "search" }, description: "Find another task", aliases: ["continue"] }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated
   mcp: { run: { kind: "command", id: "connectors" }, description: "Connectors (MCP servers)" }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated
@@ -40,7 +40,7 @@ const MAPPED: Record<string, { run: SlashRun; description: string; aliases?: str
 
 /** Before a session lists its commands (a new task, another engine): Claude Code's commands that run in the agent. */
 const AGENT_DEFAULTS: SessionCommand[] = [
-  { name: "init", description: "Write a CLAUDE.md with instructions for this codebase", builtin: true }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated
+  { name: "init", description: "Write the agent's instructions file for this codebase", builtin: true }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated
   { name: "review", description: "Review a pull request", argumentHint: "[PR number]", builtin: true }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated
   { name: "security-review", description: "Security review of the pending changes on this branch", builtin: true }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated
   { name: "pr-comments", description: "Get the comments of a GitHub pull request", builtin: true }, // i18n-ignore: English kept (search, server); SlashMenu shows it translated

@@ -26,13 +26,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -81,8 +79,6 @@ class TodoActions(
     val tick: (TodoRules.Entry) -> Unit,
     val delete: (String) -> Unit,
     val openTask: (String) -> Unit,
-    /** "Let an agent do it": a new task does the to-do (`note`: the person's own text along with it) and opens. */
-    val handOff: (TodoRules.Entry, String?) -> Unit = { _, _ -> },
     /** A tap on a row under Done: it is open again. */
     val untick: (TodoRules.Done) -> Unit = {},
     /** A new group by name; `made` gets it (null when it failed). */
@@ -100,12 +96,10 @@ fun TodosScreen(
     offline: Boolean,
     error: String?,
     actions: TodoActions,
-    /** The status of the task an agent does a to-do in (null: not in the list), for "Agent on it" / "Agent finished". */
-    agentStatus: (String) -> String? = { null },
-    /** The row being handed to an agent right now (its key). */
-    handing: String? = null,
     /** The ticked to-dos for a group filter (null: All), for the folded Done section. */
     done: (String?) -> List<TodoRules.Done> = { emptyList() },
+    /** The first list has not answered yet: loading rows instead of "Nothing to do." */
+    loading: Boolean = false,
 ) {
     val p = LocalPalette.current
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
@@ -136,6 +130,7 @@ fun TodosScreen(
             if (error != null) Text(error, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             val shown = entries.filter { filter == null || it.group == filter }
             val doneRows = done(filter)
+            if (shown.isEmpty() && doneRows.isEmpty() && loading) { SkeletonRows(4); return@Column }
             if (shown.isEmpty() && doneRows.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(tr("Nothing to do."), color = p.inkFaint) }
                 return@Column
@@ -165,17 +160,7 @@ fun TodosScreen(
                         }
                     }
                     if (!isFolded) items(rows, key = { it.key }) { e ->
-                        val agent = e.agentTask?.takeIf { agentStatus(it) != null }
-                        TodoRow(
-                            e, groups.firstOrNull { it.id == e.group }, enabled = !offline, onTick = { actions.tick(e) },
-                            agentLine = agent?.let { if (agentStatus(it) == "archived") tr("Agent finished") else tr("Agent on it") },
-                            onAgent = when {
-                                agent != null -> ({ actions.openTask(agent) })
-                                offline || handing != null -> null
-                                else -> ({ actions.handOff(e, null) })
-                            },
-                            agentIsOpen = agent != null,
-                        ) {
+                        TodoRow(e, groups.firstOrNull { it.id == e.group }, enabled = !offline, onTick = { actions.tick(e) }) {
                             if (e.ownId != null) editing = e else e.taskId?.let(actions.openTask)
                         }
                         HorizontalDivider(color = p.line, modifier = Modifier.padding(start = 52.dp))
@@ -208,16 +193,7 @@ fun TodosScreen(
     }
     if (adding) TodoEditor(null, groups, addGroup = actions.addGroup, onDismiss = { adding = false }, onDelete = null) { t, n, g, d, r -> adding = false; actions.save(null, t, n, g, d, r) }
     editing?.let { e ->
-        val agent = e.agentTask?.takeIf { agentStatus(it) != null }
-        TodoEditor(
-            e, groups, addGroup = actions.addGroup, onDismiss = { editing = null }, onDelete = { editing = null; e.ownId?.let(actions.delete) },
-            onAgent = when {
-                agent != null -> ({ _ -> editing = null; actions.openTask(agent) })
-                offline || handing != null -> null
-                else -> ({ note -> editing = null; actions.handOff(e, note) })
-            },
-            agentIsOpen = agent != null,
-        ) { t, n, g, d, r ->
+        TodoEditor(e, groups, addGroup = actions.addGroup, onDismiss = { editing = null }, onDelete = { editing = null; e.ownId?.let(actions.delete) }) { t, n, g, d, r ->
             editing = null; actions.save(e.ownId, t, n, g, d, r)
         }
     }
@@ -269,7 +245,7 @@ private fun DoneRow(d: TodoRules.Done, group: TodoGroup?, enabled: Boolean, onUn
 }
 
 @Composable
-private fun TodoRow(e: TodoRules.Entry, group: TodoGroup?, enabled: Boolean, onTick: () -> Unit, agentLine: String?, onAgent: (() -> Unit)?, agentIsOpen: Boolean, onClick: () -> Unit) {
+private fun TodoRow(e: TodoRules.Entry, group: TodoGroup?, enabled: Boolean, onTick: () -> Unit, onClick: () -> Unit) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
         Box(
@@ -296,14 +272,7 @@ private fun TodoRow(e: TodoRules.Entry, group: TodoGroup?, enabled: Boolean, onT
                         Text(g.name, style = MaterialTheme.typography.labelSmall, color = p.inkFaint, modifier = Modifier.padding(start = 4.dp))
                     }
                 }
-                agentLine?.let { Text(it, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = p.inkMuted) }
                 if (e.ownId == null && e.taskTitle != null) Text(e.taskTitle, style = MaterialTheme.typography.labelSmall, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (onAgent != null || !agentIsOpen) {
-            IconButton(onClick = { onAgent?.invoke() }, enabled = onAgent != null, modifier = Modifier.size(36.dp)) {
-                if (agentIsOpen) Icon(Icons.AutoMirrored.Filled.ArrowForward, tr("Open the agent's task"), tint = p.inkMuted, modifier = Modifier.size(20.dp))
-                else Icon(Icons.Filled.PlayArrow, tr("Let an agent do it"), tint = p.inkMuted, modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -335,9 +304,6 @@ private fun TodoEditor(
     addGroup: (name: String, made: (TodoGroup?) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
-    /** "Let an agent do it" (changed notes go along), or open the agent's task when `agentIsOpen`; null hides it. */
-    onAgent: ((note: String?) -> Unit)? = null,
-    agentIsOpen: Boolean = false,
     onSave: (text: String, notes: String?, group: String?, due: String?, remind: List<Int>) -> Unit,
 ) {
     val p = LocalPalette.current
@@ -365,12 +331,6 @@ private fun TodoEditor(
                             leadingIcon = if (group == g.id) ({ Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) }) else null)
                     }
                     FilterChip(selected = false, onClick = { newGroup = true }, label = { Text(tr("New group…")) })
-                }
-                if (onAgent != null) {
-                    TextButton(onClick = { onAgent(notes.takeIf { !agentIsOpen && it.trim() != e?.notes.orEmpty().trim() && it.isNotBlank() }) }) {
-                        if (!agentIsOpen) Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp).padding(end = 4.dp))
-                        Text(if (agentIsOpen) tr("Open the agent's task") else tr("Let an agent do it"))
-                    }
                 }
                 if (onDelete != null) TextButton(onClick = onDelete) { Text(tr("Delete"), color = p.danger) }
             }

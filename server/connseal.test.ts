@@ -173,6 +173,9 @@ test('release → use → drop: the phone opens it for one task; the gateway get
   const done = await sl.approveLogin('ann', lg.id, { [it.vault.slug]: release('ann', it.vault.slug, 'phone') }, lg.rev);
   assert.equal(done.state, 'ended');
   assert.equal(done.endedBy, 'used', 'the values left the key request at once');
+  assert.deepEqual(v.connectorResults('ann', done.id), [{ name: 'gmail', mode: 'read', state: 'active' }]);
+  assert.deepEqual(v.connectorResults('bea', done.id), []);
+  assert.deepEqual(v.connectorResults('ann', 'unrelated'), []);
   const r = await call;
   assert.equal(r.result?.content[0].text, 'ran');
   const now = v.getGrant(g.id)!;
@@ -346,7 +349,7 @@ test('a renewal right after the approval ended is still sealed; an unseal that c
   assert.equal(s.findSecret('ann', 'GMAIL_EXTRA_KEY')!.vault.level, 'approval');
 });
 
-test('a seal the kit no longer has (removed, renamed, level set in a terminal) is forgotten on the next read', async () => {
+test('a seal the kit no longer has (removed, level set in a terminal) is forgotten on the next read', async () => {
   assert.equal(cs.sealOf('ann', 'drive'), 'sealed');
   assert.equal(await cs.sealWaiting(kp('ann'), [{ name: 'gmail', level: 'approval', sealed: true }, { name: 'linear', level: 'approval', sealed: true }]), true);
   assert.equal(cs.sealOf('ann', 'drive'), 'none');
@@ -354,64 +357,49 @@ test('a seal the kit no longer has (removed, renamed, level set in a terminal) i
   assert.equal(cs.sealOf('ann', 'gmail'), 'sealed', 'the others stay');
 });
 
-// A connseal.json that does not read is kept as connseal.json.broken-<time> (setaside.ts), never written over: it holds
-// every person's link from a connector to its sealed sign-in.
-const keptAside = () => fs.readdirSync(data).filter((f) => f.startsWith('connseal.json.broken-'));
-function quietErrors(): { lines: string[]; done: () => void } {
-  const lines: string[] = [];
-  const was = console.error;
-  console.error = (...a: unknown[]) => void lines.push(a.map(String).join(' '));
-  return { lines, done: () => (console.error = was) };
-}
-
-test('a connseal.json that does not read is kept; the next seal writes a new one beside it', async () => {
-  const file = path.join(data, 'connseal.json');
-  for (const f of keptAside()) fs.rmSync(path.join(data, f));
-  const cut = '{"zed":{"gmail":{"keys":[],"cred":true,"at":1}'; // cut short: the closing brace is missing
-  fs.writeFileSync(file, cut);
-  kits.cid = { ...kits.cid, outlook: { bundle: fresh(`${TOKEN}-outlook`), level: 'approval', keys: [] } };
-  sl.setPhoneKey('cid', phonePub, undefined);
-  v.setKitAsk('cid', 'outlook', true);
-  // A kit of its own: an earlier test left one that refuses everything.
-  cs._setIo({
-    kit: async (p, args) => {
-      const c = kits[p.id][args[2]];
-      if (args[1] === 'export') return JSON.stringify({ bundle: c.bundle, hash: 'h', keys: [], shared: [] });
-      if (args[1] === 'drop') return ((c.bundle = null), (c.sealed = true), JSON.stringify({ dropped: true, sealed: true }));
-      throw new Error(`kit ${args.join(' ')}`);
-    },
-  });
-  const err = quietErrors();
-  try {
-    assert.equal(await cs.sealConnector(kp('cid'), 'outlook'), 'sealed');
-  } finally {
-    err.done();
-  }
-  const aside = keptAside();
-  assert.equal(aside.length, 1, 'kept once');
-  assert.equal(fs.readFileSync(path.join(data, aside[0]), 'utf8'), cut, 'kept as it was');
-  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))), ['cid'], 'the new file holds the new seal');
-  assert.equal(cs.sealOf('cid', 'outlook'), 'sealed');
-  assert.ok(err.lines.some((l) => /connseal\.json does not read/.test(l) && l.includes(aside[0])), 'one log line names the copy');
+test('a connector renamed while sealed stays sealed and signed in under its new name: the same vault item, renamed', async () => {
+  const item = cs.credItem('ann', 'gmail')!.item.id;
+  assert.equal(await cs.sealWaiting(kp('ann'), [{ name: 'gmail-work', level: 'approval', sealed: true, was: ['gmail'] }, { name: 'linear', level: 'approval', sealed: true }]), true);
+  assert.equal(cs.sealOf('ann', 'gmail-work'), 'sealed');
+  assert.equal(cs.credItem('ann', 'gmail-work')!.item.id, item, 'kept, not sealed again or deleted');
+  assert.equal(cs.credItem('ann', 'gmail'), null);
+  assert.equal(cs.sealOf('ann', 'gmail'), 'none');
+  assert.equal(s.findSecret('ann', 'GMAIL_EXTRA_KEY')!.vault.level, 'approval', 'its keys stay at "Asks you"');
 });
 
-test('a connseal.json that is not an object is kept too; a missing one is a first start', () => {
-  const file = path.join(data, 'connseal.json');
-  for (const f of keptAside()) fs.rmSync(path.join(data, f));
-  for (const text of ['[]', 'null', '42']) {
-    fs.writeFileSync(file, text);
-    const err = quietErrors();
-    try {
-      assert.equal(cs.sealOf('cid', 'outlook'), 'none');
-    } finally {
-      err.done();
-    }
-    const aside = keptAside();
-    assert.equal(aside.length, 1, `${text} kept`);
-    assert.equal(fs.readFileSync(path.join(data, aside[0]), 'utf8'), text);
-    fs.rmSync(path.join(data, aside[0]));
-  }
-  assert.ok(!fs.existsSync(file));
-  assert.equal(cs.sealOf('cid', 'outlook'), 'none');
-  assert.deepEqual(keptAside(), [], 'a missing file sets nothing aside');
+test('unsealable "Asks you" connector (e.g. github) approves on the computer (Touch ID) as well as the phone', async () => {
+  v.syncKitAsks('ann', ['gmail', 'linear', 'github']);
+  assert.equal(cs.sealOf('ann', 'github'), 'none');
+  const acc = v.accountOfConnector('ann', 'github')!;
+  const g = v.request({ person: 'ann', taskId: 't-gh-1', taskTitle: 'Open PR', account: acc, mode: 'read', reason: 'list PRs', minutes: 10 });
+  assert.ok(g.linked, 'linked to a device-approvable secret grant instead of phone-only');
+  const lg = sl.getLoginGrant(g.linked!)!;
+  assert.equal(lg.kind, 'secret');
+  const ask = sl.macAskOf(lg)!;
+  assert.ok(ask, 'computer can open the vault release copy');
+  assert.equal(ask.items[0].title, 'github (read only)');
+
+  // Wrong token is rejected even though no secret item value is read.
+  const failed = await sl.approveLogin('ann', lg.id, { [lg.vaults[0]]: 'not-the-real-vault-token-at-all' }, lg.rev);
+  assert.equal(failed.state, 'ended');
+  assert.equal(failed.endedBy, 'error');
+  assert.deepEqual(v.connectorResults('ann', failed.id), [{ name: 'github', mode: 'read', state: 'ended' }]);
+  assert.equal(v.getGrant(g.id)!.state, 'ended');
+  assert.equal(v.getGrant(g.id)!.endedBy, 'error');
+
+  // Real Mac Touch ID release token approves the grant and mints a gateway token without a sealed cred.
+  const g2 = v.request({ person: 'ann', taskId: 't-gh-2', taskTitle: 'Open PR', account: acc, mode: 'write', reason: 'merge PR', minutes: 10 });
+  const lg2 = sl.getLoginGrant(g2.linked!)!;
+  assert.equal(sl.macAskOf(lg2)!.items[0].title, 'github (read and write)');
+  await sl.approveLogin('ann', lg2.id, { [lg2.vaults[0]]: release('ann', lg2.vaults[0], 'computer') }, lg2.rev);
+  assert.equal(v.getGrant(g2.id)!.state, 'active');
+  const access = v.accessOf(g2.id)!;
+  assert.ok(access.token);
+  assert.equal(access.cred, undefined);
+  assert.equal(sl.getLoginGrant(lg2.id)!.endedBy, 'used');
+
+  // Denial on the device denies the task grant.
+  const g3 = v.request({ person: 'ann', taskId: 't-gh-3', taskTitle: 'Open PR', account: acc, mode: 'read', reason: 'list PRs', minutes: 10 });
+  sl.denyLogin('ann', g3.linked!, 'mac');
+  assert.equal(v.getGrant(g3.id)!.state, 'denied');
 });

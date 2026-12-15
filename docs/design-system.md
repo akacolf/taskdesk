@@ -42,7 +42,11 @@ what checks them.
    app's own pages (`electron/connect.cjs`, `install.cjs`, `setuppage.cjs`, `createpage.cjs`, their `:root` copies
    the tokens), the window's colour before its page draws (`windowBackground` in `electron/window.cjs`), the disk
    image's background and the Windows install animation. Claude's orange belongs only to Claude's own logo.
-7. Something that truly cannot follow a rule (a brand color of another product, a canvas drawing): put
+7. Sub texts: a small grey second line under a label only when the person needs it to decide or act; otherwise a
+   badge, the value, or an ⓘ tip. A row says what it is in its label and shows its state as a badge or its value; an
+   explanation that is nice to know goes behind an ⓘ (`InfoTip`). Example: Settings › AI cost (rows with a name, one
+   badge, a cost and a share bar, no second line).
+8. Something that truly cannot follow a rule (a brand color of another product, a canvas drawing): put
    `design-lint: allow <reason>` on that line.
 
 ## The checks
@@ -66,7 +70,8 @@ problem fails; a fixed one asks you to lower the baseline (`--update`), so it ca
   stand off it. The named differences (each with its reason in `design/tokens.json`, `mobile`): the amber of priority
   tasks (`prio`, `prio-soft`), darker on the phones, because there the ⚡ and the time left are small text; `live`,
   the phones' green for a running task; `action`, ink on the phones (no blue accent there).
-- On the phones the status dots, usage bars and error notes use the parts. Still drawn by hand on purpose: the
-  animated dots of a working row, loading skeletons, the voice recorder's light and player bar, and colour swatches of
+- On the phones the status dots, usage bars, error notes and loading states use the parts (loading:
+  `ios/Taskdesk/Loading.swift`, `android/…/ui/Loading.kt`, docs/ui.md "Loading and motion"). Still drawn by hand on
+  purpose: the animated dots of a working row, the voice recorder's light and player bar, and colour swatches of
   people, groups and labels (their colour is data, not a tone).
 - What is left in the baselines is the backlog: fix it file by file and lower the baseline in the same PR.

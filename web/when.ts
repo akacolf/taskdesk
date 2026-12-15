@@ -43,7 +43,7 @@ export const whenText = (ms: number, nowMs = Date.now(), tr: Tr = plain, locale?
   const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
   if (sameDay(d, now)) return tr('today {time}', { time: timeStr });
   if (sameDay(d, addDays(now, 1))) return tr('tomorrow {time}', { time: timeStr });
-  if (ms - nowMs < 6 * DAY) return `${new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(d)} ${timeStr}`;
+  if (ms >= nowMs && ms - nowMs < 6 * DAY) return `${new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(d)} ${timeStr}`;
   return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(d);
 };
 
@@ -114,10 +114,12 @@ export function suggestWhen(text: string, nowMs = Date.now(), max = 8): Suggesti
       if (candidate.ambiguousHour) {
         addClockReadings(name, candidate);
       } else {
-        // A bare hour that a part of the day put in the afternoon or evening says so: "tonight 9" is "Tonight 9 PM".
+        // A bare hour that a part of the day put in the afternoon or evening says so: "tonight 9" is "Tonight 9 PM",
+        // and "tonight 12" is "Tonight 12 AM" (the midnight that ends tonight), not noon.
         const hour = Number(m[2]);
-        const pm = candidate.part && candidate.time && candidate.time[0] === hour + 12;
-        add(pm ? `${name} ${hourLabel(hour, 'pm')}` : label, resolveReminder(candidate, nowMs));
+        const shown = candidate.part && candidate.time?.[0];
+        const half = (shown === 24 && hour === 12) || shown === hour + 24 ? 'am' : shown === hour + 12 ? 'pm' : null;
+        add(half ? `${name} ${hourLabel(hour, half)}` : label, resolveReminder(candidate, nowMs));
       }
     }
     if (intent?.kind === 'wall' && intent.ambiguousHour) addClockReadings(cap(m[1]), intent);

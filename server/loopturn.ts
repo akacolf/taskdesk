@@ -38,9 +38,19 @@ export function ollamaWindow(show: { model_info?: Record<string, unknown>; param
   return typeof trained === 'number' && trained > 0 ? Math.min(n, trained) : n;
 }
 
-const windows = new Map<string, { at: number; value: number }>();
+const WINDOW_TTL = 12 * 3_600_000;
+/** Short cooldown after a failed lookup so a hanging endpoint does not add a 5-15 s timeout to every turn start,
+ *  while an overestimated fallback (e.g. Ollama's 32k guess vs an 8k num_ctx) recovers quickly. */
+const WINDOW_FAIL_TTL = 60_000;
+const windows = new Map<string, { until: number; value: number }>();
 /** Context windows of OpenRouter's models (its public list), kept for 12 h. */
 let routerList: { at: number; list: Map<string, number> } | null = null;
+
+/** Clear the in-memory window caches (for tests). */
+export function _resetLoopWindowCache(): void {
+  windows.clear();
+  routerList = null;
+}
 
 /**
  * The model's context window in tokens: TASKDESK_LOOP_CONTEXT, else OpenRouter's model list, else what Ollama runs the
@@ -50,26 +60,35 @@ export async function loopWindow(p: Provider, model: string, key: string | null,
   const env = Number(process.env.TASKDESK_LOOP_CONTEXT);
   if (env > 0) return env;
   const id = `${p.id}\0${model}`;
+  const now = Date.now();
   const hit = windows.get(id);
-  if (hit && Date.now() - hit.at < 12 * 3_600_000) return hit.value;
+  if (hit && now < hit.until) return hit.value;
   let value = p.kind === 'ollama' || p.kind === 'lmstudio' ? 32_768 : 128_000;
+  let ok = true;
   try {
     if (p.kind === 'openrouter') {
-      if (!routerList || Date.now() - routerList.at > 12 * 3_600_000) {
+      if (!routerList || now - routerList.at >= WINDOW_TTL) {
         const r = await f('https://openrouter.ai/api/v1/models', { headers: key ? { authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(15_000) });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const j = (await r.json()) as { data?: { id: string; context_length?: number }[] };
-        routerList = { at: Date.now(), list: new Map((j.data ?? []).filter((m) => (m.context_length ?? 0) > 0).map((m) => [m.id, m.context_length!])) };
+        if (!Array.isArray(j.data)) throw new Error('missing model list');
+        const list = new Map(j.data.filter((m) => (m.context_length ?? 0) > 0).map((m) => [m.id, m.context_length!]));
+        if (!list.size) throw new Error('empty model list');
+        routerList = { at: Date.now(), list };
       }
       value = routerList.list.get(model) ?? value;
     } else if (p.kind === 'ollama') {
       const r = await f(`${(p.baseUrl ?? KINDS.ollama.baseUrl)!.replace(/\/+$/, '')}/api/show`, { method: 'POST', body: JSON.stringify({ model }), signal: AbortSignal.timeout(5000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const j = (await r.json()) as { model_info?: Record<string, unknown>; parameters?: string };
       value = ollamaWindow(j);
     }
   } catch {
-    /* the default */
+    ok = false;
+    if (p.kind === 'openrouter') value = routerList?.list.get(model) ?? value;
+    /* the default (or a stale OpenRouter entry) */
   }
-  windows.set(id, { at: Date.now(), value });
+  windows.set(id, { until: Date.now() + (ok ? WINDOW_TTL : WINDOW_FAIL_TTL), value });
   return value;
 }
 

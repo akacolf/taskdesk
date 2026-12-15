@@ -368,6 +368,454 @@
         }
       ],
       "want": null
+    },
+    {
+      "name": "queue: a card with an open question waits at the end; an answered one is back in its place",
+      "fn": "queueOf",
+      "stack": {
+        "title": "Questions",
+        "cards": [
+          {
+            "id": "x",
+            "question": "Q x",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open",
+            "qa": [
+              {
+                "id": "q-1",
+                "q": "Why?",
+                "option": 0,
+                "at": 1
+              }
+            ]
+          },
+          {
+            "id": "y",
+            "question": "Q y",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open"
+          },
+          {
+            "id": "z",
+            "question": "Q z",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open",
+            "qa": [
+              {
+                "id": "q-2",
+                "q": "How?",
+                "at": 2,
+                "a": "Like this.",
+                "aAt": 3
+              }
+            ]
+          }
+        ]
+      },
+      "skipped": [],
+      "want": [
+        "y",
+        "z",
+        "x"
+      ]
+    },
+    {
+      "name": "queue: open questions come after the skipped cards",
+      "fn": "queueOf",
+      "stack": {
+        "title": "Questions",
+        "cards": [
+          {
+            "id": "x",
+            "question": "Q x",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open",
+            "qa": [
+              {
+                "id": "q-1",
+                "q": "Why?",
+                "option": 0,
+                "at": 1
+              }
+            ]
+          },
+          {
+            "id": "y",
+            "question": "Q y",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open"
+          },
+          {
+            "id": "z",
+            "question": "Q z",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open",
+            "qa": [
+              {
+                "id": "q-2",
+                "q": "How?",
+                "at": 2,
+                "a": "Like this.",
+                "aAt": 3
+              }
+            ]
+          }
+        ]
+      },
+      "skipped": [
+        "y"
+      ],
+      "want": [
+        "z",
+        "y",
+        "x"
+      ]
+    },
+    {
+      "name": "current: the first card without an open question",
+      "fn": "currentOf",
+      "stack": {
+        "title": "Questions",
+        "cards": [
+          {
+            "id": "x",
+            "question": "Q x",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open",
+            "qa": [
+              {
+                "id": "q-1",
+                "q": "Why?",
+                "option": 0,
+                "at": 1
+              }
+            ]
+          },
+          {
+            "id": "y",
+            "question": "Q y",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open"
+          },
+          {
+            "id": "z",
+            "question": "Q z",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open",
+            "qa": [
+              {
+                "id": "q-2",
+                "q": "How?",
+                "at": 2,
+                "a": "Like this.",
+                "aAt": 3
+              }
+            ]
+          }
+        ]
+      },
+      "skipped": [],
+      "want": "y"
+    },
+    {
+      "name": "asking: an open question",
+      "fn": "askingCard",
+      "stack": {
+        "title": "Questions",
+        "cards": [
+          {
+            "id": "x",
+            "question": "Q x",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open",
+            "qa": [
+              {
+                "id": "q-1",
+                "q": "Why?",
+                "option": 0,
+                "at": 1
+              }
+            ]
+          },
+          {
+            "id": "y",
+            "question": "Q y",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open"
+          },
+          {
+            "id": "z",
+            "question": "Q z",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open",
+            "qa": [
+              {
+                "id": "q-2",
+                "q": "How?",
+                "at": 2,
+                "a": "Like this.",
+                "aAt": 3
+              }
+            ]
+          }
+        ]
+      },
+      "card": "x",
+      "want": true
+    },
+    {
+      "name": "asking: every question answered",
+      "fn": "askingCard",
+      "stack": {
+        "title": "Questions",
+        "cards": [
+          {
+            "id": "x",
+            "question": "Q x",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open",
+            "qa": [
+              {
+                "id": "q-1",
+                "q": "Why?",
+                "option": 0,
+                "at": 1
+              }
+            ]
+          },
+          {
+            "id": "y",
+            "question": "Q y",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open"
+          },
+          {
+            "id": "z",
+            "question": "Q z",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open",
+            "qa": [
+              {
+                "id": "q-2",
+                "q": "How?",
+                "at": 2,
+                "a": "Like this.",
+                "aAt": 3
+              }
+            ]
+          }
+        ]
+      },
+      "card": "z",
+      "want": false
+    },
+    {
+      "name": "asking: no questions",
+      "fn": "askingCard",
+      "stack": {
+        "title": "Questions",
+        "cards": [
+          {
+            "id": "x",
+            "question": "Q x",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open",
+            "qa": [
+              {
+                "id": "q-1",
+                "q": "Why?",
+                "option": 0,
+                "at": 1
+              }
+            ]
+          },
+          {
+            "id": "y",
+            "question": "Q y",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open"
+          },
+          {
+            "id": "z",
+            "question": "Q z",
+            "links": [],
+            "options": [
+              {
+                "label": "Merge"
+              },
+              {
+                "label": "Later"
+              }
+            ],
+            "rev": 1,
+            "state": "open",
+            "qa": [
+              {
+                "id": "q-2",
+                "q": "How?",
+                "at": 2,
+                "a": "Like this.",
+                "aAt": 3
+              }
+            ]
+          }
+        ]
+      },
+      "card": "y",
+      "want": false
     }
   ]
 }

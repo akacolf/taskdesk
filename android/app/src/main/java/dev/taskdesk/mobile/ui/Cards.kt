@@ -56,7 +56,9 @@ import dev.taskdesk.mobile.api.ChatEvent
 /** What the open card can do (Store's actions for the open task). */
 class CardActions(
     val pick: (ChatEvent, List<Int>) -> Unit,
-    val explain: (cardId: String, index: Int) -> Unit,
+    /** "?" under an option or a next step: a question on it (null or empty text: the default "Explain …"); the answer
+     *  shows inside the card (CardQA.kt). */
+    val explain: (cardId: String, index: Int, text: String?) -> Unit,
     val remindOption: (ChatEvent, Int) -> Unit,
     val remindStep: (Int) -> Unit,
     val run: (ChatEvent, Int) -> Unit,
@@ -71,6 +73,10 @@ class CardActions(
     /** The decision stack (StackCards.kt): a pick (`failed` brings the card back when the server refuses it) and undo. */
     val stackPick: (stack: ChatEvent, card: dev.taskdesk.mobile.api.StackCard, option: Int, note: String?, skip: List<Int>, failed: () -> Unit) -> Unit = { _, _, _, _, _, _ -> },
     val stackUndo: (stack: ChatEvent, card: dev.taskdesk.mobile.api.StackCard) -> Unit = { _, _ -> },
+    /** A question on a stack card (`index` null: the whole card); `done` says whether the server took it. */
+    val stackAsk: (stack: ChatEvent, card: dev.taskdesk.mobile.api.StackCard, text: String, index: Int?, done: (Boolean) -> Unit) -> Unit = { _, _, _, _, _ -> },
+    /** Close a decision stack without deciding the rest (optimistic, rolls back on refusal). */
+    val stackClose: (stack: ChatEvent) -> Unit = {},
 )
 
 /** The open card folded to one line (Cards.cardFolded): the person sent something while it stays open, so their
@@ -110,7 +116,8 @@ fun RaisedCard(title: String, strong: Boolean, modifier: Modifier = Modifier, ic
 }
 
 /** The open question card (or a "Taskdesk suggests" proposal): one tap on an option sends it; a `multi` card ticks
- *  boxes and sends them together; "?" asks the agent to explain an option; reminders are bell chips. */
+ *  boxes and sends them together; "?" opens a field for a question on an option, answered inside the card under it
+ *  (CardQA.kt); reminders are bell chips. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OpenAskCard(card: ChatEvent, a: CardActions) {
@@ -118,6 +125,7 @@ fun OpenAskCard(card: ChatEvent, a: CardActions) {
     val proposal = card.proposal != null
     val multi = card.multi == true && !proposal
     var ticked by rememberSaveable(card.id) { mutableStateOf(listOf<Int>()) }
+    var asking by rememberSaveable(card.id) { mutableStateOf<Int?>(null) }
     val opts = card.options.orEmpty()
     val paged = MultiAsk.paged(card)
     RaisedCard(if (proposal) tr("Taskdesk suggests") else tr("Needs you"), strong = true, icon = proposalIcon(card.proposal?.kind)) {
@@ -157,8 +165,10 @@ fun OpenAskCard(card: ChatEvent, a: CardActions) {
                             }
                             o.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (first) p.onInk.copy(alpha = 0.72f) else p.inkMuted) }
                         }
-                        if (!proposal) IconButton(onClick = { a.explain(card.id, i) }) { Icon(Glyphs.Help, tr("Explain"), tint = if (first) p.onInk.copy(alpha = 0.75f) else p.inkFaint.copy(alpha = 0.7f), modifier = Modifier.size(18.dp)) }
+                        if (!proposal) IconButton(onClick = { asking = if (asking == i) null else i }) { Icon(Glyphs.Help, tr("Ask about this option"), tint = if (first) p.onInk.copy(alpha = 0.75f) else p.inkFaint.copy(alpha = 0.7f), modifier = Modifier.size(18.dp)) }
                     }
+                    if (!proposal && asking == i) AskField(onSend = { a.explain(card.id, i, it) }, onClose = { asking = null }, key = card.id + ":" + i)
+                    if (!proposal) QuestionThread(card.qa, i)
                 }
             }
         }
@@ -278,7 +288,7 @@ private fun proposalIcon(kind: String?): androidx.compose.ui.graphics.vector.Ima
     else -> null
 }
 
-/** A card's link chips: a tap opens the link the set way (Settings › Tasks and replies › Open links), holding it the other way once. */
+/** A card's link chips: a tap opens the link the set way (Settings › App › Links › Open links in), holding it the other way once. */
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun Links(card: ChatEvent, a: CardActions) {
@@ -310,6 +320,7 @@ fun OpenDoneCard(card: ChatEvent, a: CardActions) {
     val steps = card.nextSteps.orEmpty()
     val s = Cards.doneSteps(steps)
     var ticked by rememberSaveable(card.id) { mutableStateOf(listOf<Int>()) }
+    var asking by rememberSaveable(card.id) { mutableStateOf<Int?>(null) }
     RaisedCard(tr("Done"), strong = true) {
         Markdown(card.summary.orEmpty(), card = true)
         Links(card, a)
@@ -351,8 +362,10 @@ fun OpenDoneCard(card: ChatEvent, a: CardActions) {
                             st.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (first) p.onInk.copy(alpha = 0.72f) else p.inkMuted) }
                             if (st.kind == "new") Text(tr("New task"), style = MaterialTheme.typography.labelSmall, color = if (first) p.onInk.copy(alpha = 0.72f) else p.inkFaint)
                         }
-                        IconButton(onClick = { a.explain(card.id, i) }) { Icon(Glyphs.Help, tr("Explain"), tint = if (first) p.onInk.copy(alpha = 0.75f) else p.inkFaint.copy(alpha = 0.7f), modifier = Modifier.size(18.dp)) }
+                        IconButton(onClick = { asking = if (asking == i) null else i }) { Icon(Glyphs.Help, tr("Ask about this next step"), tint = if (first) p.onInk.copy(alpha = 0.75f) else p.inkFaint.copy(alpha = 0.7f), modifier = Modifier.size(18.dp)) }
                     }
+                    if (asking == i) AskField(onSend = { a.explain(card.id, i, it) }, onClose = { asking = null }, placeholder = tr("Your question on this next step. Empty asks for an explanation"), key = card.id + ":" + i)
+                    QuestionThread(card.qa, i)
                 }
             }
         }

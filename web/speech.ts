@@ -1,4 +1,4 @@
-// The pure parts of Settings › Dictation (web/VoiceSettings.tsx): which models show, in which order, and the short facts
+// The pure parts of Settings › Voice (web/VoiceSettings.tsx): which models show, in which order, and the short facts
 // on each card. Tested in speech.test.ts.
 import type { SpeechModelRow } from "./api.ts";
 
@@ -45,6 +45,14 @@ export function sortModels(models: readonly SpeechModelRow[], sort: ModelSort, l
   return [...models].sort((a, b) => (a.active ? -1 : b.active ? 1 : 0) || by[sort](a, b) || a.name.localeCompare(b.name));
 }
 
+/** A local model's role to show (Recommended, Faster, More accurate). Where Apple Speech runs it is the recommended
+ *  pick (the default, `automaticEngines` in server/speech/prefs.ts), so no local model is called Recommended there.
+ *  Same rule in iOS `VoiceSpeech.roleName` and Android `SpeechRules.roleName`. */
+export function shownRole<R extends string>(role: R | undefined | null, appleHere: boolean): R | null {
+  if (!role) return null;
+  return appleHere && role === "recommended" ? null : role;
+}
+
 /** "731 MB", "2.4 GB". */
 export function formatSize(bytes: number): string {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
@@ -75,7 +83,7 @@ export function browserLanguages(list: readonly string[]): string[] {
 /** Download progress in whole percent; 100 only once checked. */
 export const downloadPercent = (downloaded: number, size: number) => Math.min(99, Math.floor((downloaded * 100) / size));
 
-/** Languages most speech engines know, offered in Settings › Dictation besides the local models' own. */
+/** Languages most speech engines know, offered in Settings › Voice besides the local models' own. */
 const COMMON_LANGUAGES = ["en", "de", "fr", "es", "it", "pt", "nl", "pl", "tr", "sv", "da", "no", "fi", "cs", "ru", "uk", "ja", "zh", "ko", "ar", "hi"];
 
 /** The languages to offer for adding: the common ones and every local model's, without the ones already picked. */

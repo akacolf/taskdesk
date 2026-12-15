@@ -12,6 +12,24 @@ const LOCAL_URL = 'taskdesk-local://open';
 const CHANGE_URL = 'taskdesk-change://open';
 /** The address the start page navigates to for "Set up a new server" (the tour's setup wizard, web/ServerWizard.tsx; docs/deploy.md "Without SSH"). */
 const SETUP_URL = 'taskdesk-setup://open';
+/** The start page's "Taskdesk Cloud (hosted)" (edge channel only; main.cjs sets `cloud`): the cloud sign-in page. */
+const { OPEN_URL: CLOUD_URL } = require('./cloudpage.cjs');
+
+/**
+ * What a navigation of the main window to one of the start page's own addresses does: 'retry', 'setup', 'server',
+ * 'change', 'local', 'ignore', or null for any other address. Only the app's own page (`own`: the start page, the
+ * tour's Where page, the server wizard) may set or change the server, open the local window or start a setup: a
+ * server's page that navigates there gets 'ignore', so it cannot switch the app to another server or network.
+ * Retry is harmless from any page.
+ */
+function pageAction(url, own) {
+  const u = String(url || '');
+  if (u.startsWith(RETRY_URL)) return 'retry';
+  const actions = [[SETUP_URL, 'setup'], [SERVER_URL, 'server'], [CHANGE_URL, 'change'], [LOCAL_URL, 'local']];
+  if (!['taskdesk-setup:', 'taskdesk-server:', 'taskdesk-change:', 'taskdesk-local:'].some((s) => u.startsWith(s))) return null;
+  if (!own) return 'ignore';
+  return actions.find(([prefix]) => u.startsWith(prefix))?.[1] || 'ignore';
+}
 
 /** Wait before try number `attempt` (0 = first retry): 1 s, 2 s, 4 s … up to 15 s, with ±20 % jitter. */
 /** Tries (about 30 s with backoff) the app's own starting service gets before the start page shows help and choices. */
@@ -58,7 +76,7 @@ const TEXT = {
   // the invite link the server's setup ended with (docs/deploy.md). (A tailnet address still works until the Tailscale code goes, TAS-298.)
   noservice: {
     title: 'Connect to your Taskdesk server',
-    body: 'Paste the invite link your server’s setup gave you (taskdesk://join?…). A new one: Settings › Taskdesk network on a device that is in already, or sudo taskdesk-join on the server. No server yet? Set one up below.',
+    body: 'Paste the invite link your server’s setup gave you (taskdesk://join?…). A new one: Settings › Environments › Taskdesk network on a device that is in already, or sudo taskdesk-join on the server. No server yet? Set one up below.',
   },
   // A server on the Taskdesk network (docs/mesh.md): no Tailscale, the app's own helper connects.
   meshdown: {
@@ -178,8 +196,9 @@ function offlinePage(state) {
   h1 { font-size:17px; font-weight:600; margin:0 0 6px }
   p { margin:0; color:var(--muted) }
   .next { margin-top:18px; font-size:12.5px; color:var(--muted); min-height:19px; font-variant-numeric:tabular-nums }
-  .next .spin { display:inline-block; width:10px; height:10px; margin-right:6px; vertical-align:-1px; border:1.5px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .8s linear infinite }
-  @keyframes spin { to { transform:rotate(360deg) } }
+  /* Waiting text shimmers, as everywhere in Taskdesk (docs/ui.md, "Loading and motion"): no spinner. */
+  .shim { -webkit-text-fill-color:transparent; background:linear-gradient(90deg, currentColor 0%, currentColor 35%, color-mix(in srgb, currentColor 35%, transparent) 50%, currentColor 65%, currentColor 100%); background-size:250% 100%; -webkit-background-clip:text; background-clip:text; animation:shim 1.6s linear infinite }
+  @keyframes shim { from { background-position:100% 0 } to { background-position:-100% 0 } }
   button { -webkit-app-region:no-drag; margin-top:14px; font:inherit; font-weight:550; padding:7px 18px; border-radius:8px; border:0; background:var(--btn); color:var(--btnink); cursor:pointer }
   button:hover { opacity:.88 } button:active { transform:scale(.98) }
   button kbd { font:11px ui-monospace,Menlo,monospace; opacity:.6; margin-left:8px }
@@ -197,7 +216,7 @@ function offlinePage(state) {
   body[data-kind=noservice] #r, body[data-kind=noservice] .next, body[data-kind=joining] #r { display:none }
   body[data-kind=connecting] form,
   body[data-kind=connecting] button, body[data-kind=connecting] .host, body[data-kind=connecting] details { visibility:hidden }
-  @media (prefers-reduced-motion: reduce) { .ring, .spin { animation:none !important } }
+  @media (prefers-reduced-motion: reduce) { .ring, .shim { animation:none !important } .shim { -webkit-text-fill-color:currentColor; background:none } }
 </style></head><body>
 <div class="drag"></div>
 <div class="card" role="status" aria-live="polite">
@@ -209,6 +228,7 @@ function offlinePage(state) {
   <div id="m" hidden><p class="alt">${h('Tasks on this Mac don’t need the server.')}</p><button id="mb" type="button" class="alt-btn">${h('Use this Mac')}<kbd>M</kbd></button></div>
   <form id="f" hidden><input id="u" type="text" placeholder="taskdesk://join?…" spellcheck="false" autocomplete="off" aria-label="${h('Invite link of your Taskdesk server')}" title="${h('The invite link from your server’s setup.')}"><button type="submit">${h('Connect')}</button></form>
   <div id="su" hidden><p class="alt">${h('No server yet? One with any cloud provider sets itself up, no SSH needed.')}</p><button id="sub" type="button" class="alt-btn">${h('Set up a new server')}<kbd>N</kbd></button></div>
+  <div id="cl" hidden><p class="alt">${h('Or let Taskdesk run the server for you, with a Taskdesk Cloud plan.')}</p><button id="clb" type="button" class="alt-btn" title="${h('Sign in to Taskdesk Cloud, the hosted version, and connect to the server it runs for you (C)')}">${h('Taskdesk Cloud (hosted)')}<kbd>C</kbd></button></div>
   <button id="c" type="button" class="alt-btn" hidden>${h('Cancel')}<kbd>Esc</kbd></button>
   <div id="cs" hidden><button id="csb" type="button" class="alt-btn" title="${h('Connect to another server with its invite link or address')}">${h('Change server')}<kbd>S</kbd></button></div>
   <div id="s2" hidden><p class="alt">${h('Taskdesk runs on a server already? Connect to it with its address or an invite link.')}</p><button id="s2b" type="button" class="alt-btn">${h('Connect to a server instead')}<kbd>S</kbd></button></div>
@@ -227,6 +247,7 @@ function offlinePage(state) {
     $('d').hidden = !(s.mac && s.local && s.attempt >= 4);
     $('f').hidden = !s.ask;
     $('su').hidden = !s.ask;
+    $('cl').hidden = !(s.ask && s.cloud);
     if (s.setupLabel) $('sub').firstChild.textContent = s.setupLabel;
     $('c').hidden = !s.cancel;
     $('m').hidden = !s.useMac;
@@ -239,8 +260,8 @@ function offlinePage(state) {
     $('r').hidden = !!s.calm;
     $('n').innerHTML = '';
     if (s.calm || retrying || s.kind === 'connecting' || !s.nextAt || left === 0) {
-      const sp = document.createElement('span'); sp.className = 'spin';
-      $('n').append(sp, s.calm ? W.starting : W.connecting);
+      const sp = document.createElement('span'); sp.className = 'shim'; sp.textContent = s.calm ? W.starting : W.connecting;
+      $('n').append(sp);
     } else $('n').textContent = W.again.replace('{n}', left) + (s.attempt > 1 ? ' · ' + W.attempt.replace('{n}', s.attempt) : '');
   }
   window.tdState = (next) => { s = next; retrying = false; render(); };
@@ -252,9 +273,11 @@ function offlinePage(state) {
   $('s2b').onclick = change;
   const setup = () => { location.href = ${JSON.stringify(SETUP_URL)}; };
   $('sub').onclick = setup;
+  const cloud = () => { location.href = ${JSON.stringify(CLOUD_URL)}; };
+  $('clb').onclick = cloud;
   $('c').onclick = retry;
   $('f').onsubmit = (e) => { e.preventDefault(); const v = $('u').value.trim(); if (v) location.href = ${JSON.stringify(SERVER_URL)} + '?url=' + encodeURIComponent(v); };
-  addEventListener('keydown', (e) => { if (s.cancel && e.key === 'Escape') return retry(); if (e.target === $('u')) return; if (e.key === 'Enter' || e.key === 'r') retry(); if (s.useMac && e.key === 'm') useMac(); if ((s.change || s.server2) && e.key === 's') change(); if (s.ask && e.key === 'n') setup(); });
+  addEventListener('keydown', (e) => { if (s.cancel && e.key === 'Escape') return retry(); if (e.target === $('u')) return; if (e.key === 'Enter' || e.key === 'r') retry(); if (s.useMac && e.key === 'm') useMac(); if ((s.change || s.server2) && e.key === 's') change(); if (s.ask && e.key === 'n') setup(); if (s.ask && s.cloud && e.key === 'c') cloud(); });
   addEventListener('online', retry);
   setInterval(render, 250);
   render();
@@ -306,4 +329,4 @@ function wantsNetCheck(reason, mesh = false) {
   return Boolean(mesh && reason.kind === 'error' && [502, 503, 504].includes(reason.status));
 }
 
-module.exports = { START_WATCH_MS, watchesStart, MESH_WAIT_MS, DRAW_MS, LIVE_MS, WATCH_MS, loadTimeout, afterLoad, wantsNetCheck, mayRetry, RETRY_URL, SERVER_URL, LOCAL_URL, CHANGE_URL, SETUP_URL, backoff, isLocal, reasonOf, pageState, offlinePage };
+module.exports = { START_WATCH_MS, watchesStart, MESH_WAIT_MS, DRAW_MS, LIVE_MS, WATCH_MS, loadTimeout, afterLoad, wantsNetCheck, mayRetry, RETRY_URL, SERVER_URL, LOCAL_URL, CHANGE_URL, SETUP_URL, pageAction, backoff, isLocal, reasonOf, pageState, offlinePage };

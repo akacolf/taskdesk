@@ -383,3 +383,19 @@ test('provider errors carry their key with {placeholders} and the values, each v
   assert.equal(cc.fill('{a} and {b}', { a: '{b}', b: 'x' }), '{b} and x');
   assert.equal(cc.fill('{missing}', {}), '{missing}');
 });
+
+test('a phone reads its own words: Vultr wants Any IPv4 there (a phone changes its IP address), never "this computer"', async () => {
+  const phone = cc.factsOf('vultr', 'phone');
+  assert.match(phone.tokenHelp, /Any IPv4/);
+  assert.doesNotMatch(phone.tokenHelp + phone.scopes, /computer/);
+  assert.match(cc.factsOf('vultr').tokenHelp, /this computer’s IP address/, 'the desktop app keeps its words');
+  assert.equal(cc.factsOf('hetzner', 'phone'), cc.PROVIDERS.hetzner, 'a provider without phone words reads the same');
+  const refused = async () => ({ ok: false, status: 401, json: async () => ({ error: { message: 'Invalid API key' } }), text: async () => '' });
+  const onPhone = await cc.makeHttp('vultr', 'k', { fetchImpl: refused, device: 'phone' })('GET', '/regions').catch((e) => e);
+  assert.match(onPhone.key, /allow Any IPv4 .*a phone’s IP address/);
+  const onComputer = await cc.makeHttp('vultr', 'k', { fetchImpl: refused })('GET', '/regions').catch((e) => e);
+  assert.match(onComputer.key, /this computer’s IP address/);
+  const offline = async () => { throw new TypeError('fetch failed'); };
+  const away = await cc.makeHttp('vultr', 'k', { fetchImpl: offline, device: 'phone' })('GET', '/regions').catch((e) => e);
+  assert.match(away.key, /from this phone/);
+});

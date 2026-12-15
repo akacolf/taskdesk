@@ -95,8 +95,10 @@ export function leftNote(events: ChatEvent[], ask: AskEv): string {
 // ---- sudo on a server card ----
 
 /** A command that runs sudo: at its start, at the start of a later line, or after ;, &, |, ( (so also after &&, || and
- *  inside $(…)). A guard, not a security boundary: backticks or `bash -c "sudo …"` stay out of scope. */
-export const usesSudo = (command: string) => /(^|[;&|(\n])\s*sudo\b/.test(command);
+ *  inside $(…)), with an optional path in front of it (/usr/bin/sudo). A guard, not a security boundary: backticks or
+ *  `bash -c "sudo …"` stay out of scope, and so does sudo as a word or an argument (grep sudo /etc/group,
+ *  ls -la /usr/bin/sudo). */
+export const usesSudo = (command: string) => /(^|[;&|(\n])\s*(?:\S*\/)?sudo\b/.test(command);
 
 /**
  * ask_user, when sudo cannot work in the server's terminal (sudoBlocked in mode.ts): the error for a card with a
@@ -139,6 +141,28 @@ export function cardBeforeAnswer(events: ChatEvent[], askedIds: string[]): boole
 }
 
 /**
+ * A card (ask_user, report_done) in a turn where nothing the agent wrote reached the person: no agent text since the
+ * person's last message. Seen 2026-12-13: the agent worked out a table in its thinking, put up the card, and then wrote
+ * "the table above shows ..." — the person never saw a table. Only text blocks show; thinking, tool calls and their
+ * output never do. Taskdesk stored every text block, so the agent had simply never written it.
+ */
+export function cardWithoutText(events: ChatEvent[]): boolean {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.hidden) continue;
+    if (e.kind === 'assistant' && e.text.trim()) return false;
+    if (e.kind === 'user' && e.by !== 'system' && e.by !== 'orchestrator') return true;
+  }
+  return false;
+}
+
+/** Added to the card tools' answer when `cardWithoutText` holds: the card is up, and the agent's closing text (it writes
+ *  one after the card anyway) must hold what the person has not seen. A refusal did not work: in a live test the agent
+ *  "wrote" the text in its thinking again and called the card a second time (2026-12-13). */
+export const writeTextNow = (who: string) =>
+  `\nBut ${who} has seen no text from you since their last message, so the card is all ${who} reads. Your thinking, your tool calls and their output never show: if the card points to a table, list, draft or answer you only worked out there, write that part now as a chat text, in full (it shows with the card), and never point to something "above" that is not in the chat. Do not repeat what the card already says; when the card holds it all, write nothing more.`
+
+/**
  * A card the agent replaces with a newer one in the same turn, before the person wrote anything after it: a draft of
  * the same question (seen 2026-12-10: three mail cards in 15 s, one with stray options, one with none). It leaves the
  * chat instead of staying as a folded "Replaced by a newer card", so the person sees the question once. A card the
@@ -152,7 +176,7 @@ export function replacedUnseen(events: ChatEvent[], ask: { id: string }): boolea
 
 /** ask_user's answer when `cardBeforeAnswer` holds (once per turn). */
 export const answerFirst = (who: string) =>
-  `No card was shown. ${who} asked a question in their last message and has no answer in the chat yet. Answer it first in plain chat text, in full (the chat is the full record; the card then sums it up). Then, only if you still need ${who}'s decision, call ask_user again.`;
+  `No card was shown. ${who} asked a question in their last message and has no answer in the chat yet. Answer it first in plain chat text, in full (the chat is the full record; the card then holds only what comes next, not the answer again). Then, only if you still need ${who}'s decision, call ask_user again.`;
 
 /** A question mark outside code and links: the message asks something. Shared with the clients (web/dock.ts). */
 export { asksSomething } from '../web/dock.ts';

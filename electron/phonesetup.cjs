@@ -11,7 +11,7 @@
 // host: {
 //   request({url, method, headers, body}) → Promise<{status, body}>   the app's own HTTP (https only)
 //   emit(msg)                    {type: 'model', model} | {type: 'watch', view} | {type: 'join', code, control, ip}
-//                                | {type: 'end', why, view} | {type: 'persist', key, value}
+//                                | {type: 'end', why, view} | {type: 'persist', key, value} | {type: 'texts', texts}
 //   saved: {pending, setup, created}   what `persist` wrote before (the app hands it back at start)
 //   tz, channel                  the phone's time zone; the app's update channel (stable, beta, edge)
 //   now?, setTimer?, wait?       tests
@@ -94,6 +94,19 @@ function phoneSetup(host) {
     }).start();
   }
 
+  /** The setup wizard's texts for a server Taskdesk does not rent (web/setupflow.ts S6–S9, the desktop app's
+   *  tourSetupModel in electron/main.cjs): each hosting company's steps and setup text, the one command (S8) and the
+   *  coding agent's prompt (S9), all for the setup token being watched. English: the app translates the steps. */
+  function texts(token) {
+    const channel = host.channel || '';
+    const providers = claim.CREATE.map((p) => {
+      const data = claim.pasteFor(token, p.id, channel);
+      return { ...p, steps: claim.createSteps(p.id), userData: data, prompt: claim.agentPrompt(p.id, data) };
+    });
+    return { providers, line: claim.oneLine(token, channel), prompt: claim.anyPrompt(token, channel) };
+  }
+  const sendTexts = (s) => host.emit({ type: 'texts', texts: texts(s.claim) });
+
   let provider = '';
   const flow = createFlow({
     emit: (model) => {
@@ -104,6 +117,8 @@ function phoneSetup(host) {
     userData: (c, kind) => claim.userData(c, kind, host.channel || ''),
     publicKeys: () => [], // no SSH key on a phone: the server is reached over the Taskdesk network only
     tz: host.tz || 'UTC',
+    // The words of a phone (Vultr's Any IPv4, "from this phone"): cloudcreate.cjs factsOf.
+    device: 'phone',
     fetchImpl,
     store,
     created,
@@ -122,8 +137,22 @@ function phoneSetup(host) {
     /** Opens the provider list (or `raw.provider`'s token step); a setup that runs already is watched again. */
     start(raw = {}) {
       const s = setup.get();
-      if (s && s.claim) watch(s);
+      if (s && s.claim) {
+        watch(s);
+        if (!s.server) sendTexts(s);
+      }
       flow.start(raw);
+    },
+    /** The steps at another hosting company, the one command or a coding agent (S6–S9): a setup token watched from
+     *  now on (the one being watched, if any) and its texts. A rented server's own setup replaces it (onCreated). */
+    async setupStart() {
+      let s = setup.get();
+      if (!s || !s.claim) {
+        s = { claim: await claim.makeToken(), server: null, at: host.now ? host.now() : Date.now() };
+        setup.put(s);
+      }
+      if (!watcher) watch(s);
+      sendTexts(s);
     },
     /** One action of the screen; `token` only with the `token` action (the pasted provider token, memory only). */
     async act(action, params = {}, token = '') {

@@ -162,6 +162,9 @@ test('levels: a phone sign-in asks you (or is off), every other connector fills 
   assert.deepEqual(by, { 'google-home': 'never', 'microsoft-home': 'approval', bank: 'never', code: 'never' });
   // Off needs nobody; the phone-held one still in use waits for its sign-in again on the server.
   assert.deepEqual(s.broken.map((b) => [b.id, b.reason]), [['connector:microsoft-home', 'Sign in again on the server']]);
+  // Microsoft signs in again with a code (every app shows it), Google on its page.
+  const how = Object.fromEntries(s.connectors.map((c) => [c.name, [c.canLogin, c.codeLogin ?? false]]));
+  assert.deepEqual(how, { 'google-home': [true, false], 'microsoft-home': [false, true], bank: [true, false], code: [false, false] });
 });
 
 test('summarize: a Google account the kit keeps is broken when signed out, with "Sign in again" and its end', () => {
@@ -202,10 +205,10 @@ test('a newly broken login also goes to WhatsApp once, with where to fix it', as
   const carol = { id: 'carol', linuxUser: 'td-carol' };
   await L.refreshLogins(carol);
   await L.refreshLogins(carol);
-  assert.deepEqual(lines, ['carol: 🔑 google-work: Sign-in ended (7 days). Sign in again in Taskdesk › Connectors.']);
+  assert.deepEqual(lines, ['carol: 🔑 google-work: Sign-in ended (7 days). Sign in again in Settings › Connectors.']);
   // A tailnet or Taskdesk network name is left out (a phone on the other network cannot open it); a public one stays.
-  assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'td.example.ts.net'), '🔑 x: Not signed in. Sign in again in Taskdesk › Connectors.');
-  assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'taskdesk.mesh.internal'), '🔑 x: Not signed in. Sign in again in Taskdesk › Connectors.');
-  assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'td.example.com'), '🔑 x: Not signed in. Sign in again in Taskdesk › Connectors: https://td.example.com/');
+  assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'td.example.ts.net'), '🔑 x: Not signed in. Sign in again in Settings › Connectors.');
+  assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'taskdesk.mesh.internal'), '🔑 x: Not signed in. Sign in again in Settings › Connectors.');
+  assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'td.example.com'), '🔑 x: Not signed in. Sign in again in Settings › Connectors: https://td.example.com/');
   L.resetLogins();
 });

@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DATA_DIR, broadcast, eventsLoaded, getEvents, getTask, listTasks, onChange, patchEvent, type ChatEvent, type Task } from './store.ts';
+import { setAside } from './setaside.ts';
 import { isMultiplayer, listPeople } from './people.ts';
 import { dueZone, personZone } from './cronzone.ts';
 import { cleanDue, cleanGroupName, cleanRemind, nextColor, pastFires, type Zone } from '../web/todos.ts';
@@ -93,11 +94,9 @@ function load(): File {
   let raw: Partial<File>;
   try {
     raw = JSON.parse(text) as Partial<File>;
-  } catch {
-    // A broken file stays next to it (never overwritten); the tracker starts again from the old to-dos.
-    const aside = `${FILE()}.broken-${Date.now()}`;
-    fs.renameSync(FILE(), aside);
-    console.error(`[issues] issues.json did not read as JSON; kept as ${path.basename(aside)}`);
+  } catch (e) {
+    // Kept aside; the tracker starts again from the old to-dos.
+    setAside(FILE(), e);
     return load();
   }
   cache = { version: 1, issues: Array.isArray(raw.issues) ? raw.issues : [], groups: Array.isArray(raw.groups) ? raw.groups : [], labels: Array.isArray(raw.labels) ? raw.labels : [], seq: raw.seq ?? {} };
@@ -543,31 +542,45 @@ export function removeGroup(person: string | null, id: string) {
   save(f);
 }
 
-export function setLabel(body: Record<string, unknown>): Label {
+/** Labels are one list for the whole server, but a person changes them only on the issues they see: a rename or a
+ *  removal leaves the label on everyone else's issues, and a label someone else's issue still carries keeps its colour. */
+const hiddenUse = (f: File, me: string, name: string) => f.issues.some((i) => !sees(f, me, i) && i.labels.includes(name));
+
+export function setLabel(person: string | null, body: Record<string, unknown>): Label {
   const f = load();
+  const me = meOf(person);
   const n = cleanLabel(body.name);
   if (!n) throw new Error('A label needs a name.');
   const was = typeof body.was === 'string' ? f.labels.find((l) => l.name.toLowerCase() === String(body.was).toLowerCase()) : undefined;
-  let l = was ?? f.labels.find((x) => x.name.toLowerCase() === n.toLowerCase());
+  const color = typeof body.color === 'string' && /^#[0-9a-f]{6}$/i.test(body.color) ? body.color.toLowerCase() : undefined;
+  // `was` itself becomes the label only when nobody else's issue keeps its old name (also a change of case only).
+  const free = was && !hiddenUse(f, me, was.name);
+  const same = f.labels.find((x) => x.name.toLowerCase() === n.toLowerCase());
+  let l = same && (same !== was || free || was.name === n) ? same : free ? was : undefined;
+  if (was && was.name !== n) {
+    for (const i of f.issues) if (sees(f, me, i)) i.labels = i.labels.map((x) => (x === was.name ? n : x));
+    if (l === was) was.name = n;
+    else if (!hiddenUse(f, me, was.name)) f.labels.splice(f.labels.indexOf(was), 1);
+  }
   if (!l) {
-    l = { name: n, color: nextColor(f.labels.map((x) => x.color)) };
+    l = { name: n, color: was?.color ?? nextColor(f.labels.map((x) => x.color)) };
     f.labels.push(l);
   }
-  if (was && was.name !== n) {
-    for (const i of f.issues) i.labels = i.labels.map((x) => (x === was.name ? n : x));
-    was.name = n;
+  if (color && color !== l.color) {
+    if (hiddenUse(f, me, l.name)) throw new Error(`"${l.name}" is also on issues you do not see, so its colour stays.`);
+    l.color = color;
   }
-  if (typeof body.color === 'string' && /^#[0-9a-f]{6}$/i.test(body.color)) l.color = body.color.toLowerCase();
   save(f);
   return l;
 }
 
-export function removeLabel(name: string) {
+export function removeLabel(person: string | null, name: string) {
   const f = load();
+  const me = meOf(person);
   const l = f.labels.find((x) => x.name.toLowerCase() === name.toLowerCase());
   if (!l) throw new Error('No such label.');
-  f.labels.splice(f.labels.indexOf(l), 1);
-  for (const i of f.issues) i.labels = i.labels.filter((x) => x !== l.name);
+  for (const i of f.issues) if (sees(f, me, i)) i.labels = i.labels.filter((x) => x !== l.name);
+  if (!hiddenUse(f, me, l.name)) f.labels.splice(f.labels.indexOf(l), 1);
   save(f);
 }
 
@@ -766,6 +779,20 @@ export function issueOfCard(taskId: string, index: number): Issue | undefined {
   return card ? load().issues.find((i) => i.card?.task === taskId && i.card.event === card.id && i.card.i === index) : undefined;
 }
 
+/** A task moved to another person (handover): its open card to-dos assigned to the old owner go with it. */
+export function moveCardTodos(taskId: string, from: string, to: string): number {
+  if (!from || !to || from === to) return 0;
+  const f = load();
+  let moved = 0;
+  for (const i of f.issues) {
+    if (i.card?.task !== taskId || i.assignee !== from || closed(i.status)) continue;
+    apply(f, i, { assignee: to }, 'taskdesk');
+    moved++;
+  }
+  if (moved) save(f);
+  return moved;
+}
+
 /** Makes the open to-dos of a task's newest done card issues of the task's person (assigned to them, `taskId` links
  *  the task) and keeps them in step with the card: ticked, text, due date, reminders, group. Idempotent: one issue per
  *  card to-do. A newer card that lists the same open to-do (same text) keeps its issue; an open one it no longer lists
@@ -903,9 +930,12 @@ export function importIssues(person: string | null, list: ImportedIssue[]): { ad
   let added = 0;
   let skipped = 0;
   const groups = new Set<string>();
+  const f = load();
+  // Looked up, not searched: thousands at once must not hold up the service.
+  const here = new Set(f.issues.map((i) => i.ext?.linear));
+  const keys = new Set(f.issues.map((i) => i.key));
   for (const x of list) {
-    const f = load();
-    if (f.issues.some((i) => i.ext?.linear === x.ext.linear)) {
+    if (here.has(x.ext.linear)) {
       skipped++;
       continue;
     }
@@ -914,7 +944,7 @@ export function importIssues(person: string | null, list: ImportedIssue[]): { ad
     const num = Number(x.key.split('-').pop());
     // Its Linear key when the group has that key and the number is free; else the group's next one.
     let key = `${g.key}-${num}`;
-    if (!Number.isFinite(num) || f.issues.some((i) => i.key === key)) key = nextKey(f, g.id);
+    if (!Number.isFinite(num) || keys.has(key)) key = nextKey(f, g.id);
     else f.seq[g.key] = Math.max(f.seq[g.key] ?? 0, num);
     ensureLabels(f, x.labels);
     const now = Date.now();
@@ -928,9 +958,11 @@ export function importIssues(person: string | null, list: ImportedIssue[]): { ad
     }
     if (x.status === 'done') Object.assign(i, { done: true, doneAt: now });
     f.issues.push(i);
+    here.add(x.ext.linear);
+    keys.add(key);
     added++;
   }
-  save(load());
+  save(f);
   return { added, skipped, groups: [...groups] };
 }
 

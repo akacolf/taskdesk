@@ -3,9 +3,11 @@
 // Only a title that is still the automatic one is replaced: a title the person, the agent (set_title), a to-do or a
 // next step gave stays. Pure, tested in firsttitle.test.ts.
 
+import { cutLine } from '../web/imagerefs.ts';
+
 const IMAGE_REF = /\[image[ \u00A0]#\d+\]/gi;
-const ATTACHED_MARKERS = ['\n\nAttached files (open them with the Read tool):', '\n\nElements picked in the preview'];
-const LEADING_MARKERS = ['Attached files (open them with the Read tool):', 'Elements picked in the preview'];
+const ATTACHED_MARKERS = ['\n\nAttached files (open them with the Read tool):', '\n\nElements picked in the local browser', '\n\nElements picked in the preview'];
+const LEADING_MARKERS = ['Attached files (open them with the Read tool):', 'Elements picked in the local browser', 'Elements picked in the preview'];
 
 /** Strips attached-file footers and inline `[image #n]` markers from a prompt before deriving a display title. */
 export function cleanPromptText(prompt: string): string {
@@ -26,7 +28,7 @@ export function promptTitle(prompt: string): string {
       .split('\n')
       .map((l) => l.replace(/[ \t]+/g, ' ').trim())
       .find(Boolean) ?? '';
-  return (first.length > 80 ? `${first.slice(0, 77)}…` : first) || 'New task';
+  return cutLine(first, 80) || 'New task';
 }
 
 /** The small model's instructions: one title line and one summary line. */
@@ -41,12 +43,24 @@ Title: a short title for the task list, 3 to 5 words, at most 38 characters so i
 Summary: one short sentence (max 25 words) that says what the task is. ${inLang}`;
 }
 
+/** A title without Markdown's marks, but with the same characters where they belong to the text: `user_id`, `C#`, `#123`,
+ *  `*.ts`. Code marks go, so do bold and italics around words and a heading's `#` at the start. */
+const unmark = (s: string) =>
+  s
+    .replace(/`/g, '')
+    .trim()
+    .replace(/^#+(?:\s+|$)/, '')
+    .replace(/(?<!\/)\*{2,}(?!\/)/g, '') // also a single one: the label before the title may have taken its partner
+    .replace(/(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*]*[^\s*])\*(?![\p{L}\p{N}*])/gu, '$1')
+    .replace(/^(__?)(?=[^\s_])([^_]*\s[^_]*[^\s_])\1$/, '$2'); // only around the whole title: `__init__` is a name
+
 /** A model title cleaned for the list; '' when it is not usable. */
 export function cleanTitle(raw: string): string {
-  const t = raw
-    .replace(/^\s*(?:[-*•]|\d+[.)])?\s*(?:\*\*)?\s*(?:title|titel)\s*(?:\*\*)?\s*:\s*(?:\*\*)?/i, '')
-    .replace(IMAGE_REF, ' ')
-    .replace(/[*_`#]/g, '')
+  const t = unmark(
+    raw
+      .replace(/^\s*(?:[-*•]|\d+[.)])?\s*(?:\*\*)?\s*(?:title|titel)\s*(?:\*\*)?\s*:\s*(?:\*\*(?!\*))?/i, '')
+      .replace(IMAGE_REF, ' '),
+  )
     .trim()
     .replace(/^["'“„«]+|["'”“»]+$/g, '')
     .replace(/[.。]+$/, '')

@@ -22,8 +22,9 @@ export const QUOTE_LINES = 4;
 export const QUOTE_CHARS = 280;
 
 const ATTACHED = "Attached files (open them with the Read tool):";
-// Elements picked in the preview (picker.ts PICKED_HEAD): never part of a quote.
-const PICKED = "\nElements picked in the preview (";
+// Elements picked in the local browser (picker.ts PICKED_HEAD): never part of a quote.
+// The old wording ("in the preview") stays readable: messages sent before the rename carry it.
+const PICKED = ["\nElements picked in the local browser (", "\nElements picked in the preview ("];
 const HEAD = /^\[Replying to ([^\]\n]{1,80})\]\n((?:>[^\n]*(?:\n|$))+)\n?/;
 
 /** The person's text without the quote it starts with (a reply to a reply quotes only the text, never the older quote)
@@ -38,8 +39,8 @@ function ownText(text: string): string {
     while (n < rest.length && /^- /.test(rest[n])) n++;
     body = body.slice(0, i) + rest.slice(n).join("\n");
   }
-  const p = body.indexOf(PICKED);
-  if (p >= 0) body = body.slice(0, p);
+  const p = Math.min(...PICKED.map((h) => body.indexOf(h)).filter((i) => i >= 0), body.length);
+  body = body.slice(0, p);
   return splitQuote(body).body.trim();
 }
 
@@ -56,6 +57,15 @@ export function excerptOf(text: string): string {
     cut = true;
   }
   return cut ? `${out.trimEnd()} …` : out;
+}
+
+const excerpts = new WeakMap<object, string>();
+/** excerptOf of an event's text, worked out once per event object: a long chat has thousands of messages and the chat
+ *  asks for every one on each update (39 ms per live event on a chat of 12,000 events). A changed event is a new object. */
+export function excerptOfEvent(ev: { text: string }): string {
+  let out = excerpts.get(ev);
+  if (out === undefined) excerpts.set(ev, (out = excerptOf(ev.text)));
+  return out;
 }
 
 /** The message to send: the quote first, then the person's text (the file list the composer adds comes after). */
@@ -85,9 +95,13 @@ export function whoOf(ev: { kind: string; by?: string; person?: string }, me: st
   return `${nameOf(ev.person)}'s message`;
 }
 
-/** The newest of `events` whose excerpt is this quote's: where a click on a quote jumps to. */
-export function sourceOf<E extends { id: string; text: string }>(events: E[], quote: Quote): E | undefined {
-  for (let i = events.length - 1; i >= 0; i--) if (excerptOf(events[i].text) === quote.excerpt) return events[i];
+/** The newest of `events` whose excerpt is this quote's: where a click on a quote jumps to. `reply`: the id of the
+ *  message that carries the quote. A reply quotes only what came before it, so the search stops at the reply: a later
+ *  message with the same words, or the reply itself, is never its source. A reply not in `events` (not sent yet)
+ *  comes after all of them. */
+export function sourceOf<E extends { id: string; text: string }>(events: E[], quote: Quote, reply?: string): E | undefined {
+  const at = reply === undefined ? -1 : events.findIndex((e) => e.id === reply);
+  for (let i = (at >= 0 ? at : events.length) - 1; i >= 0; i--) if (excerptOfEvent(events[i]) === quote.excerpt) return events[i];
   return undefined;
 }
 

@@ -15,8 +15,9 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Ctx } from './ctx.ts';
 import { DATA_DIR, broadcast } from './store.ts';
-import { macFocusFilter } from './macfocus.ts';
+import { macAgentFilter } from './macrules.ts';
 import { TabClaims } from './tabclaims.ts';
+import { CHROME_BETA_ID, CHROME_STORE_ID, LEGACY_STORE_ID, type StoreChannel } from './chromestore.ts';
 import { CdpCaller, Redactor, USES_TAB } from './cdpmux.ts';
 import { fillTab, type FillRequest, type FillResult } from './loginfill.ts';
 
@@ -248,6 +249,10 @@ export type BridgeStatus = {
   connected: boolean;
   version: string;
   extensionVersion: string;
+  /** The connected extension's id (its WebSocket Origin); '' for a non-browser client. */
+  extensionId: string;
+  /** The connected extension is the first store item, gone from the store: the app asks for the new one. */
+  legacyExtension: boolean;
   connectedAt: number | null;
   tabCount: number | null;
   clients: number;
@@ -281,6 +286,7 @@ type PersonBridge = {
   version: string;
   userAgent: string;
   extensionVersion: string;
+  extensionId: string;
   connectedAt: number | null;
   tabCount: number | null;
   clients: Map<number, ClientEntry>;
@@ -319,6 +325,7 @@ function bridgeOf(person: string | null | undefined): PersonBridge {
       version: '',
       userAgent: '',
       extensionVersion: '',
+      extensionId: '',
       connectedAt: null,
       tabCount: null,
       clients: new Map(),
@@ -478,7 +485,7 @@ const strip = (m: Record<string, unknown>) => {
 };
 
 /** Attaches an authenticated extension WebSocket for `person` (exported for tests and upgrade handler). */
-export function attachBridgeExtension(person: string | null, ws: WebSocket) {
+export function attachBridgeExtension(person: string | null, ws: WebSocket, origin = '') {
   const b = bridgeOf(person);
   if (b.ext && b.ext.readyState === WebSocket.OPEN) {
     try {
@@ -487,6 +494,7 @@ export function attachBridgeExtension(person: string | null, ws: WebSocket) {
   }
   b.ext = ws;
   b.alive = true;
+  b.extensionId = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin)?.[1] ?? '';
   b.connectedAt = Date.now();
   b.extClaims = [];
   b.claims.clear();
@@ -508,6 +516,7 @@ export function attachBridgeExtension(person: string | null, ws: WebSocket) {
     } catch {
       return;
     }
+    if (!m) return; // the JSON `null`: reading a field of it here would end the service
     if (m.ping) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ pong: 1 }));
       return;
@@ -645,7 +654,7 @@ export function handleChromeBridgeUpgrade(req: http.IncomingMessage, socket: Dup
         } catch {}
         if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return void ws.close(4001, 'unauthorized');
         ws.send(JSON.stringify({ authed: true }));
-        attachBridgeExtension(ctx.person, ws);
+        attachBridgeExtension(ctx.person, ws, origin);
       });
       ws.send(JSON.stringify({ challenge: nonce }));
     });
@@ -655,7 +664,7 @@ export function handleChromeBridgeUpgrade(req: http.IncomingMessage, socket: Dup
     socket.end('HTTP/1.1 401 Unauthorized\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
     return;
   }
-  extWss.handleUpgrade(req, socket, head, (ws) => attachBridgeExtension(ctx.person, ws));
+  extWss.handleUpgrade(req, socket, head, (ws) => attachBridgeExtension(ctx.person, ws, origin));
 }
 
 /** Connects one CDP client (e.g. chrome-devtools-mcp for a task) to `person`'s live Chrome extension bridge. */
@@ -675,7 +684,7 @@ export function attachBridgeClient(person: string | null, ws: WebSocket, opts: {
   };
 
   ws.on('message', (raw) => {
-    const f = macFocusFilter(raw.toString());
+    const f = macAgentFilter(raw.toString());
     if (f.reply) {
       if (ws.readyState === WebSocket.OPEN) ws.send(f.reply);
       return;
@@ -687,8 +696,9 @@ export function attachBridgeClient(person: string | null, ws: WebSocket, opts: {
     } catch {
       return;
     }
+    if (!m) return;
     if (!b.ext || b.ext.readyState !== WebSocket.OPEN) {
-      fail(m.id, 'Your Chrome extension is not connected. Open Settings › Your computer to connect Chrome.');
+      fail(m.id, 'Your Chrome extension is not connected. Open Settings › Agent browser › Your Chrome to connect Chrome.');
       return;
     }
 
@@ -774,7 +784,7 @@ function ctlRequest<T>(b: PersonBridge, req: Record<string, unknown>): Promise<T
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       b.ctl.delete(n);
-      reject(new Error('Your Chrome extension did not answer. Update it to version 1.1.0 or newer (Settings › Your computer).'));
+      reject(new Error('Your Chrome extension did not answer. Update it to version 1.1.0 or newer (Settings › Agent browser › Your Chrome).'));
     }, CTL_TIMEOUT_MS);
     timer.unref?.();
     b.ctl.set(n, { resolve: resolve as (v: unknown) => void, reject, timer });
@@ -782,7 +792,7 @@ function ctlRequest<T>(b: PersonBridge, req: Record<string, unknown>): Promise<T
   });
 }
 
-const NOT_CONNECTED = 'Your Chrome extension is not connected. Open Settings › Your computer to connect Chrome.';
+const NOT_CONNECTED = 'Your Chrome extension is not connected. Open Settings › Agent browser › Your Chrome to connect Chrome.';
 
 function replayShares(b: PersonBridge, c: ClientEntry) {
   const map = c.taskId ? b.shares.get(c.taskId) : undefined;
@@ -1040,6 +1050,8 @@ export function chromeBridgeStatus(person: string | null | undefined): BridgeSta
     connected,
     version: connected ? b!.version || 'Chrome' : '',
     extensionVersion: connected ? b!.extensionVersion : '',
+    extensionId: connected ? b!.extensionId : '',
+    legacyExtension: connected && b!.extensionId === LEGACY_STORE_ID,
     connectedAt: connected ? b!.connectedAt : null,
     tabCount: connected ? b!.tabCount : null,
     clients: b?.clients.size ?? 0,
@@ -1081,9 +1093,27 @@ export function bridgeUrlFor(host: string, relay: string | string[] | undefined,
   return bridgeWsUrl(host);
 }
 
+/**
+ * The address the extension connects to when the person asks from the phone app (Settings › Agent browser › Your
+ * Chrome on the phone listener, mobile.ts): the phone's own address (a Tailscale IP or 127.0.0.1 behind the network's
+ * node, port 5272) is not one the computer's Chrome reaches. So the server's own names count: its first public name
+ * that is not the Taskdesk network name (the tailnet name), else, on the Taskdesk network, the relay of the desktop app
+ * on the person's computer, whose loopback port that computer says in its hello (`chromePort`, macchannel.ts). '' when
+ * there is none (the desktop app there is too old to say it, or the computer is offline). Pure.
+ */
+export function phoneBridgeUrl(publicHosts: string[], mesh: string | null, chromePort: number | null): string {
+  const named = publicHosts.find((h) => !mesh || h.toLowerCase() !== mesh.toLowerCase());
+  if (named) return bridgeWsUrl(named);
+  if (mesh && chromePort && Number.isInteger(chromePort) && chromePort >= 1024 && chromePort <= 65535) return `ws://127.0.0.1:${chromePort}/chromebridge/v2`;
+  return '';
+}
+
 /** What the person reads when there is no address for the extension (Taskdesk network, not from the desktop app). */
 export const NO_RELAY_TEXT =
   'Over the Taskdesk network, Chrome reaches Taskdesk through the desktop app. Connect Chrome from the desktop app on the computer with that Chrome (update the app if this stays).';
+/** The same from the phone app: it asks for the computer's Chrome, so that computer's desktop app must be open. */
+export const PHONE_NO_RELAY_TEXT =
+  'Over the Taskdesk network, Chrome reaches Taskdesk through the desktop app on your computer. Open the desktop app there (update it if this stays), then try again.';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Pairing the Chrome Web Store extension (one build for every server): the person's Settings click makes a one-time
@@ -1091,15 +1121,29 @@ export const NO_RELAY_TEXT =
 // The code never gives access by itself: it is single use, lives 10 minutes, and the trade must come from a Chrome
 // extension origin with the same person (Tailscale or Taskdesk network login) as the one who made it.
 
-/** The published extension's id (Chrome Web Store); empty until it is published. TASKDESK_CHROME_EXTENSION_ID overrides. */
-export const CHROME_STORE_ID = 'jpkmdhkhpgpjgnnbnnfinhlchanjhpho';
-export function chromeStoreId(): string {
-  const id = (process.env.TASKDESK_CHROME_EXTENSION_ID ?? CHROME_STORE_ID).trim();
+/**
+ * The store item's id for `channel` (chromestore.ts has both). TASKDESK_CHROME_EXTENSION_ID replaces the stable one (a
+ * fork with its own listing); such a fork has no beta item, so beta falls back to it, as it does while CHROME_BETA_ID
+ * is '' (the beta item does not exist yet).
+ */
+export function chromeStoreId(channel: StoreChannel = 'stable'): string {
+  const own = process.env.TASKDESK_CHROME_EXTENSION_ID?.trim();
+  const id = channel === 'beta' && own === undefined && CHROME_BETA_ID ? CHROME_BETA_ID : (own ?? CHROME_STORE_ID);
   return /^[a-p]{32}$/.test(id) ? id : '';
 }
-export function chromeStoreUrl(): string {
-  const id = chromeStoreId();
+export function chromeStoreUrl(channel: StoreChannel = 'stable'): string {
+  const id = chromeStoreId(channel);
   return id ? `https://chromewebstore.google.com/detail/${id}` : '';
+}
+
+// The store extension each person paired last (its confirm page's origin): Connect opens that one's confirm page again,
+// whatever item the server points new people to (someone with the stable extension on a beta server).
+const pairedExt = new Map<string, string>();
+
+/** The store item `person` paired last, or '' (none since the server started, or a developer install). */
+export function pairedStoreId(person: string | null | undefined): string {
+  const last = pairedExt.get(keyOf(person)) ?? '';
+  return last && [chromeStoreId('stable'), chromeStoreId('beta')].includes(last) ? last : '';
 }
 
 const PAIR_MS = 10 * 60_000;
@@ -1137,13 +1181,13 @@ export function redeemPairCode(person: string | null | undefined, given: string,
 }
 
 /** What Settings shows for "Connect": the code, the extension's confirm page (when the store id is known) and a paste code. */
-export function pairOffer(person: string | null | undefined, serverWssUrl: string, now = Date.now()) {
+export function pairOffer(person: string | null | undefined, serverWssUrl: string, now = Date.now(), channel: StoreChannel = 'stable') {
   const relay = RELAY_URL.exec(serverWssUrl);
   const { code, expiresAt } = issuePairCode(person, now, relay ? Number(relay[1]) : null);
   const pasteCode = `tdc1.${Buffer.from(JSON.stringify({ s: serverWssUrl, c: code })).toString('base64url')}`;
-  const id = chromeStoreId();
+  const id = pairedStoreId(person) || chromeStoreId(channel);
   const hash = `s=${encodeURIComponent(serverWssUrl)}&c=${code}`;
-  return { code, expiresAt, server: serverWssUrl, pasteCode, connectUrl: id ? `chrome-extension://${id}/connect.html#${hash}` : '', storeUrl: chromeStoreUrl() };
+  return { code, expiresAt, server: serverWssUrl, pasteCode, connectUrl: id ? `chrome-extension://${id}/connect.html#${hash}` : '', storeUrl: chromeStoreUrl(channel) };
 }
 
 /** POST /chromebridge/pair from the extension's confirm page: {code} -> {token}. Only a Chrome extension origin. */
@@ -1169,12 +1213,14 @@ export async function handleChromeBridgePair(req: http.IncomingMessage, res: htt
   }
   const token = redeemPairCode(ctx.person, code, Date.now(), relayPortOf(req));
   if (!token) return send(401, { error: 'This connect code is wrong, used or expired. Click Connect in Taskdesk again.' });
+  pairedExt.set(keyOf(ctx.person), origin.slice('chrome-extension://'.length));
   return send(200, { token });
 }
 
 /** Clears pairing codes (tests only). */
 export function _resetPairCodes() {
   pairCodes.clear();
+  pairedExt.clear();
 }
 
 /** Resets live in-memory state (tests only). */

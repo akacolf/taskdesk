@@ -10,6 +10,8 @@ import com.google.firebase.FirebaseOptions
 class TaskdeskApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Track previews from the first app start, even before anyone opens a chat.
+        PreviewSeen.initialize(this)
         // The app's language also for what runs without a screen (a push, its actions): notification texts, channels.
         I18n.init(this)
         // Push only in a build with the Firebase values of a project (gradle.properties, taskdesk.fcm.*); without them
@@ -34,6 +36,7 @@ class TaskdeskApp : Application() {
         dev.taskdesk.mobile.push.Push.load(this)
         LinkOpening.load(this)
         LiveText.load(this)
+        Haptics.load(this)
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
             override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
                 MeshNode.setForeground(true, Pairing.load(this@TaskdeskApp)?.mesh)

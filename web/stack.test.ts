@@ -5,12 +5,12 @@ import fs from 'node:fs';
 import * as S from './stack.ts';
 import type { ChatEvent, StackData } from './api.ts';
 
-type Case = { name: string; fn: string; skipped?: string[]; at?: string | null; from?: string | null; card?: string; events?: ChatEvent[]; want: unknown };
+type Case = { name: string; fn: string; stack?: StackData; skipped?: string[]; at?: string | null; from?: string | null; card?: string; events?: ChatEvent[]; want: unknown };
 const file = JSON.parse(fs.readFileSync(new URL('./stack.cases.json', import.meta.url), 'utf8')) as { stack: StackData; cases: Case[] };
 
 for (const c of file.cases) {
   test(c.name, () => {
-    const s = file.stack;
+    const s = c.stack ?? file.stack;
     const card = (id: string) => s.cards.find((x) => x.id === id)!;
     const got = (() => {
       switch (c.fn) {
@@ -30,6 +30,8 @@ for (const c of file.cases) {
           return S.positionOf(s, c.card!);
         case 'stackLine':
           return S.stackLine(s);
+        case 'askingCard':
+          return S.askingCard(card(c.card!));
         case 'undoKind':
           return S.undoKind(card(c.card!));
         case 'openStackOf':

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { privateMacServers, privateMode, privateServers, reachesServer, refusePrivatePath } from './private.ts';
+import { codexServersReaching, privateMacServers, privateMode, privateServers, reachesServer, refusePrivatePath } from './private.ts';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-private-home-'));
 const withServer = fs.mkdtempSync(path.join(os.tmpdir(), 'td-private-srv-'));
@@ -72,7 +72,7 @@ test('private sessions get the connectors that drive this Mac', () => {
 });
 
 test('a server on the Taskdesk network: the Mac app\'s proxy is the server, its secret goes on the channel', async () => {
-  const { channelServer, meshHeaders, serverHost } = await import('./private.ts');
+  const { channelServer, meshChromePort, meshHeaders, serverHost } = await import('./private.ts');
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'td-private-mesh-'));
   const dir = path.join(h, 'Library/Application Support/Taskdesk');
   fs.mkdirSync(dir, { recursive: true });
@@ -88,7 +88,30 @@ test('a server on the Taskdesk network: the Mac app\'s proxy is the server, its 
     fs.writeFileSync(path.join(dir, 'mesh-live.json'), JSON.stringify({ url: 'http://127.0.0.1:31234', secret }));
     assert.deepEqual(meshHeaders('http://127.0.0.1:31234', h), { 'X-Taskdesk-Net': secret });
     assert.deepEqual(meshHeaders('https://myserver.tailxxxx.ts.net', h), {}, 'only for the proxy');
+    // The Chrome relay's port goes on the channel too (the phone app's connect code for this Chrome).
+    assert.equal(meshChromePort('http://127.0.0.1:31234', h), 0, 'no relay yet');
+    fs.writeFileSync(path.join(dir, 'mesh-live.json'), JSON.stringify({ url: 'http://127.0.0.1:31234', secret, chromePort: 41000 }));
+    assert.equal(meshChromePort('http://127.0.0.1:31234', h), 41000);
+    assert.equal(meshChromePort('https://myserver.tailxxxx.ts.net', h), 0, 'only for the proxy');
+    fs.writeFileSync(path.join(dir, 'mesh-live.json'), JSON.stringify({ url: 'http://127.0.0.1:31234', secret, chromePort: 80 }));
+    assert.equal(meshChromePort('http://127.0.0.1:31234', h), 0, 'a low port is no relay');
   } finally {
     fs.rmSync(h, { recursive: true, force: true });
   }
+});
+
+test("codexServersReaching: the person's own Codex servers that reach the server, from `codex mcp list --json`", () => {
+  // The shape of Codex 0.177.1's list (transport stdio / streamable_http).
+  const list = [
+    { name: 'gw', enabled: true, transport: { type: 'stdio', command: 'taskdesk', args: ['gateway', 'connect', 'gmail'] } },
+    { name: 'local', enabled: true, transport: { type: 'stdio', command: 'npx', args: ['-y', 'some-mcp@1.0.0'] } },
+    { name: 'remote', enabled: true, transport: { type: 'streamable_http', url: 'https://box.tailXXXX.ts.net/mcp', http_headers_helper: null } },
+    { name: 'server', enabled: true, transport: { type: 'streamable_http', url: 'https://box.example.com/mcp' } },
+    { name: 'helper', enabled: true, transport: { type: 'streamable_http', url: 'https://api.example.org/mcp', http_headers_helper: 'taskdesk headers gmail' } },
+    { name: 'public', enabled: true, transport: { type: 'streamable_http', url: 'https://mcp.example.org/mcp' } },
+    { name: 'off', enabled: false, transport: { type: 'stdio', command: 'taskdesk', args: ['gateway', 'connect', 'x'] } },
+  ];
+  assert.deepEqual(codexServersReaching(list, 'box.example.com'), ['gw', 'remote', 'server', 'helper']);
+  assert.deepEqual(codexServersReaching(null, null), []);
+  assert.deepEqual(codexServersReaching([{ name: 7 }, null], null), []);
 });

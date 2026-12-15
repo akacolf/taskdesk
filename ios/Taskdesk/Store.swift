@@ -25,6 +25,8 @@ final class Store: ObservableObject {
     private var badgeDue = true
     /// The archive comes in pages as the person scrolls (GET /api/tasks/archive); the list leaves it out.
     @Published private(set) var archiveMore = true
+    /// How many tasks the whole archive holds, from its first page (nil: not loaded, or an older server).
+    @Published private(set) var archiveTotal: Int?
     private var archiveCursor: String?
     private var archiveStarted = false
     private var archiveLoading = false
@@ -41,8 +43,13 @@ final class Store: ObservableObject {
     /// Where agents can run (from the Mac); loaded when needed.
     @Published var places: [PlaceItem] = []
     @Published var loaded = false
-    /// A list from the server came in since the pairing (until then the list shows shadow rows).
+    /// The list is ready to show: a list came in since the pairing and the app knows who it acts as (`me`). Until
+    /// then the list shows shadow rows: without `me` the Mine filter cannot work, and the list showed everyone's tasks
+    /// for a moment before it switched to mine.
     @Published var fetched = false
+    /// A list (from the server or the saved one) came in since the pairing; `fetched` waits for `me` too.
+    private var listIn = false
+    private func markFetched() { if listIn && me != nil && !fetched { fetched = true } }
     /// True from opening the app until the list from the Mac is in: the list on screen may be old.
     @Published var updating = false
     /// When the last list came in from the server (nil before the first): while no new one comes in, the list
@@ -108,7 +115,10 @@ final class Store: ObservableObject {
         guard let saved, pairing?.label == key, !fetched, listEtag == nil else { return }
         server = saved.tasks
         if listAt == nil { listAt = saved.at }
-        fetched = true
+        // Who the app acted as when it saved the list: the list opens on Mine at once, not on everyone's tasks.
+        if me == nil, let m = saved.me { me = m; Host.isServer = m.multiplayer }
+        listIn = true
+        markFetched()
         publish()
     }
 
@@ -124,6 +134,20 @@ final class Store: ObservableObject {
     enum Who: String, CaseIterable { case mine = "Mine", all = "Everyone" }
     @Published var who: Who = .mine { didSet { lists = nil } }
     var onlyMine: Bool { who != .all }
+    /// The person's own settings (GET /api/settings/personal), read with /api/me; nil until known (or on an older
+    /// server). The phone applies them as the web does (ListSettings): "Only my tasks" keeps the list on Mine and hides
+    /// the Mine / Everyone switch, Developer shows folders, places and Compact.
+    @Published var personal: PersonalSettings? {
+        didSet {
+            lists = nil
+            let w = ListSettings.who(pick: who, onlyMine: personal?.onlyMine == true)
+            if w != who { who = w }
+        }
+    }
+    /// The Mine / Everyone switch shows (a shared server, "Only my tasks" off).
+    var showsWho: Bool { ListSettings.showsWho(multiplayer: multiplayer, onlyMine: personal?.onlyMine == true) }
+    /// Optional features › Developer is on for the person.
+    var developer: Bool { ListSettings.developer(personal) }
     /// The refusal of an action (e.g. "Only Alice can archive this task."), shown once as an alert.
     @Published var notice: String?
     /// The to-do list's own to-dos and groups (server/todos.ts), loaded with the task list.
@@ -138,10 +162,10 @@ final class Store: ObservableObject {
     private var projectsAt: Date?
     /// A background call that failed after the screen already showed it (a new task that did not start).
     @Published var failure: String?
-    /// The text of a new task that did not start: the New task sheet opens with it again.
+    /// Dictated text that came while New task was closed: the New task sheet opens with it.
     var newTaskDraft: String?
-    /// That task's id: sent again with the same text, it keeps the id, so the server never starts it twice.
-    var newTaskDraftId: String?
+    /// New tasks that did not start (NewTaskDrafts.swift): the next empty New task opens with the first of them.
+    @Published var waitingDrafts: [WaitingDraft] = []
     /// What another app shared (the share sheet, ShareInbox.swift): "Share to…" (SharePicker.swift) opens with it, and
     /// New task or the picked task's chat takes its text and files.
     @Published var shared: SharedDraft?
@@ -243,7 +267,7 @@ final class Store: ObservableObject {
         move(from: old, to: p)
     }
 
-    /// Switches to a saved server (Settings › Server, the switcher in the task list, a tap on another server's
+    /// Switches to a saved server (Settings › Environments › Connection › Your servers, the switcher in the task list, a tap on another server's
     /// notification). Every saved server keeps sending notifications; the new one is told again (a server on the
     /// Taskdesk network is registered only while the app is on it).
     func switchServer(_ id: String) {
@@ -306,7 +330,7 @@ final class Store: ObservableObject {
     /// Forgets what the app knew of the server it was on.
     private func wipe() {
         server = []; local = [:]; tasks = []; resetList(); listAt = nil; fullAt = nil; ListCache.clear(); ChatCache.clear()
-        me = nil; people = [:]
+        me = nil; people = [:]; personal = nil
         if !bots.isEmpty { bots = [] }
         if !ownTodos.isEmpty { ownTodos = [] }
         if !todoGroups.isEmpty { todoGroups = [] }
@@ -319,6 +343,7 @@ final class Store: ObservableObject {
         AgentText.resetAll()  // the agent texts streamed from the server before
         loaded = false
         fetched = false
+        listIn = false
     }
 
     /// Pairs with any Taskdesk code: a phone code at once (`pair`), a computer's join code (`needsToken`) after the
@@ -351,7 +376,7 @@ final class Store: ObservableObject {
         pair(Demo.pairing)
     }
 
-    /// Removes a saved server (Settings › Server: swipe, or Disconnect for the current one). The current one removed:
+    /// Removes a saved server (Settings › Environments › Connection › Your servers: swipe, or Disconnect for the current one). The current one removed:
     /// the next saved server becomes current; the last one removed: the pairing screen, as before.
     /// `tellServer: false`: the server is not told to stop its notifications (a join with a computer's code of the same
     /// network, Store.join: the farewell would wait on the node the join replaces).
@@ -386,7 +411,7 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Disconnect from the current server (Settings › Server, Leave the demo).
+    /// Disconnect from the current server (Settings › Environments, Leave the demo).
     func unpair(tellServer: Bool = true) {
         guard let id = pairing?.id else { return }
         removeServer(id, tellServer: tellServer)
@@ -396,7 +421,7 @@ final class Store: ObservableObject {
     /// Claude accounts and provider keys can be added from the phone (AddAccountView.swift): a shared server, and a single
     /// computer from the server version that sends `addsAccounts`.
     var addsAccounts: Bool { me?.addsAccounts ?? multiplayer }
-    /// Settings › Protected: only when the server has protected connectors or website logins (older servers: always).
+    /// Settings › Passwords and keys: only when the server has protected connectors or website logins (older servers: always).
     var showProtected: Bool {
         guard let c = me?.caps else { return true }
         return (c.vault ?? true) || (c.logins ?? true)
@@ -416,12 +441,14 @@ final class Store: ObservableObject {
             // Another server became current while this one answered: its answer is not for the screen.
             guard pairing == api.pairing else { return }
             me = m
+            if let p = pairing, !p.isDemo, !server.isEmpty { ListCache.save(server, for: p.label, me: m) }
             if let l = m.language, let lang = Lang(rawValue: l) { L10n.shared.set(lang) }
             Host.isServer = m.multiplayer
             if m.multiplayer, let list = try? await api.people() { people = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
             if m.multiplayer { await loadLogins() }
+            if let p = try? await api.personalSettings(), pairing == api.pairing, p != personal { personal = p }
             if let b = try? await api.serverBrowser() { serverBrowser = b.enabled && !b.profiles.isEmpty }
-            withAnimation(.snappy) { publish() }
+            withAnimation(.snappy) { markFetched(); publish() }
         } catch {
             // offline: try again on the next open
         }
@@ -575,8 +602,9 @@ final class Store: ObservableObject {
             listEtag = got.etag
             if let list = got.tasks {
                 server = Store.mergeLoaded(server, list)
-                if let p = pairing, !p.isDemo { ListCache.save(list, for: p.label); touchedAt = Date() }
-                withAnimation(.snappy) { if !fetched { fetched = true }; publish() }
+                if let p = pairing, !p.isDemo { ListCache.save(list, for: p.label, me: me); touchedAt = Date() }
+                listIn = true
+                withAnimation(.snappy) { markFetched(); publish() }
                 ChatCache.prefetch(list, api: api)
                 changed = true
             } else if localExpired() {
@@ -646,6 +674,8 @@ final class Store: ObservableObject {
         async let projectsR = Store.projectsPoll(api, on: wantsProjects)
         let (t, i, b, p) = await (todosR, issuesR, botsR, projectsR)
         guard pairing == api.pairing else { return }
+        // An agent's text for the clipboard that waits for this phone (clipboard_set, AgentClipboard.swift).
+        await AgentClipboard.takePending(api)
         if case .success(let info)? = p {
             projectsAt = Date()
             if info != projects { withAnimation(.snappy) { projects = info } }
@@ -735,6 +765,7 @@ final class Store: ObservableObject {
         server = Store.mergeSome(server, page.tasks)
         archiveCursor = page.next
         archiveMore = page.next != nil
+        if let total = page.total { archiveTotal = total }
         withAnimation(.snappy) { publish() }
     }
 
@@ -747,6 +778,7 @@ final class Store: ObservableObject {
         archiveCursor = nil
         archiveStarted = false
         archiveMore = true
+        archiveTotal = nil
     }
 
     /// The lists the views read, worked out once per change instead of on every read (a list redraw read them about
@@ -788,7 +820,9 @@ final class Store: ObservableObject {
         return v
     }
 
-    var needsInput: [TaskItem] { memo(\.needsInput) { Store.pinned(inView(.input).sorted { $0.listTime > $1.listTime }) } }
+    /// Newest first, then the server's urgency order ("Sort by urgency", ListSettings.rankFirst), priority tasks on top:
+    /// the web's order (App.tsx byTab: sort, rankFirst, priorityFirst).
+    var needsInput: [TaskItem] { memo(\.needsInput) { Store.pinned(ListSettings.rankFirst(inView(.input).sorted { $0.listTime > $1.listTime })) } }
     var working: [TaskItem] { memo(\.working) { Store.pinned(inView(.working).sorted { $0.listTime > $1.listTime }) } }
     /// Without the Bots between their runs: they are in the Bots section (web/view.ts botAway; the iPhone has no search).
     var workflows: [TaskItem] {
@@ -833,6 +867,8 @@ final class Store: ObservableObject {
 
     /// The Mine / Everyone filter. Mine keeps my tasks; a teammate's Bot shows there only in Needs you, when it asks me.
     func shown(_ t: TaskItem) -> Bool {
+        // Not yet known who I am (and whether the server is shared): nothing, rather than everyone's tasks for a moment.
+        guard me != nil else { return false }
         guard multiplayer, who != .all else { return true }
         let person = me?.person
         let inTeam = t.owner == nil || t.owner == person || (person.map { t.bot?.team?.contains($0) } ?? false) == true
@@ -983,9 +1019,12 @@ final class Store: ObservableObject {
 /// The task list as last loaded, on disk (Caches, not backed up): the app opens on it, also after iOS ended it. With
 /// the time it was last current (`touch`: a 304 means the list is still right). One list, for the paired Taskdesk.
 enum ListCache {
-    struct Saved: Codable { var key: String; var at: Date; var tasks: [TaskItem] }
+    /// `me`: who the app acted as (nil in a file from before it), so the next start filters Mine before /api/me answers.
+    struct Saved: Codable { var key: String; var at: Date; var tasks: [TaskItem]; var me: Me? }
     private static let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("task-list.json")
     private static let atKey = "listCacheAt"
+    /// Saves and the clear in order: a save queued before `clear()` never writes the list of the server before after it.
+    private static let disk = DispatchQueue(label: "dev.taskdesk.list-cache", qos: .utility)
 
     static func load(for key: String) -> Saved? {
         guard let data = try? Data(contentsOf: file), var s = try? JSONDecoder().decode(Saved.self, from: data), s.key == key else { return nil }
@@ -994,9 +1033,9 @@ enum ListCache {
         return s
     }
 
-    static func save(_ tasks: [TaskItem], for key: String) {
-        let s = Saved(key: key, at: Date(), tasks: tasks), url = file
-        Task.detached(priority: .utility) {
+    static func save(_ tasks: [TaskItem], for key: String, me: Me? = nil) {
+        let s = Saved(key: key, at: Date(), tasks: tasks, me: me), url = file
+        disk.async {
             guard let data = try? JSONEncoder().encode(s) else { return }
             try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
@@ -1006,7 +1045,11 @@ enum ListCache {
     static func touch() { UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: atKey) }
 
     static func clear() {
-        try? FileManager.default.removeItem(at: file)
+        let url = file
+        disk.async { try? FileManager.default.removeItem(at: url) }
         UserDefaults.standard.removeObject(forKey: atKey)
     }
+
+    /// Waits for the saves queued so far (tests).
+    static func flush() { disk.sync {} }
 }

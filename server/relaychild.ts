@@ -52,6 +52,10 @@ export class RelayChild extends EventEmitter implements SpawnedProcess {
   lastWriteAt = 0;
   /** Claude Code's answer to `initialize` (kept for the next reattach). */
   initResponse: unknown;
+  /** The user messages (by uuid) the SDK wrote to Claude Code through this attach. The SDK takes a message from its
+   *  input before it writes it and may hold it (until Claude Code answers `initialize`): a detach must know which
+   *  ones really went out. */
+  private sentUsers = new Set<string>();
   private initId: string | null = null;
   private answerInit: boolean;
   private held: Buffer[] | null = null;
@@ -97,14 +101,24 @@ export class RelayChild extends EventEmitter implements SpawnedProcess {
     for (const l of opts.replay ?? []) this.deliver(Buffer.from(l.endsWith('\n') ? l : `${l}\n`), false);
     proc.stdout?.on('data', (d: Buffer) => this.read(d));
     proc.stderr?.on('data', (d: Buffer) => this.stderrOut(d.toString()));
-    proc.on('error', (e) => this.emit('error', e));
-    proc.on('exit', (code, signal) => {
-      if (this.rest.length) this.read(Buffer.from('\n'));
+    let errored = false;
+    let exited = false;
+    proc.on('error', (e) => {
+      errored = true;
+      this.emit('error', e);
+    });
+    proc.on('exit', () => {
+      exited = true;
+    });
+    // Wait for 'close' so buffered stdout/stderr (final lines, '\0x', '\0g') drain before ending.
+    proc.on('close', (code, signal) => {
+      if (errored && !exited) return;
       if (this.detached) {
         // Held lines stay in the relay: the next attach starts at this.offset.
         this.exitCode = 0;
         return;
       }
+      if (this.rest.length) this.read(Buffer.from('\n'));
       if (this.held) this.release();
       // The attach itself exited 75 (unit inactive or socket gone, no `\0g` frame): same "gone" as a dropped offset.
       if (this.relayed === null && code === RELAY_GONE) this.gone = true;
@@ -214,6 +228,15 @@ export class RelayChild extends EventEmitter implements SpawnedProcess {
       return;
     }
     if (this.proto !== 'claude') return;
+    if (chunk.indexOf('"user"') >= 0) {
+      for (const l of chunk.toString().split('\n')) {
+        if (!l.includes('"user"')) continue;
+        try {
+          const m = JSON.parse(l) as { type?: string; uuid?: unknown };
+          if (m.type === 'user' && typeof m.uuid === 'string') this.sentUsers.add(m.uuid);
+        } catch {}
+      }
+    }
     if (this.initId === null && this.initResponse === undefined && chunk.indexOf('"initialize"') >= 0) {
       for (const l of chunk.toString().split('\n')) {
         try {
@@ -230,6 +253,12 @@ export class RelayChild extends EventEmitter implements SpawnedProcess {
         if (m.type === 'control_response' && m.response?.request_id) this.pending.delete(m.response.request_id);
       } catch {}
     }
+  }
+
+  /** The SDK wrote this user message to Claude Code (through this attach). Other engines (Codex, agy) send no such
+   *  lines: for them every message counts as given, as before. */
+  gaveUser(uuid: string): boolean {
+    return this.proto !== 'claude' || this.sentUsers.has(uuid);
   }
 
   /** Requests the SDK has not answered yet. */

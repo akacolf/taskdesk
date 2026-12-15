@@ -215,9 +215,16 @@ function messageOf(body) {
 }
 const codeOf = (body) => (body && body.error && typeof body.error === 'object' ? String(body.error.code || '') : '');
 
+/** A provider's facts as one device sees them: a phone (the phone apps' engine, electron/phonesetup.cjs) reads its
+ *  `phone` words where a provider has them (Vultr's IP rule: a phone's address changes with its network). */
+function factsOf(provider, device = 'computer') {
+  const p = PROVIDERS[provider];
+  return p && device === 'phone' && p.phone ? { ...p, ...p.phone } : p;
+}
+
 /** An error answer as {kind, text} in plain words: token, scope, quota, stock, payment, rate, or other. */
-function plainError(provider, status, body) {
-  const p = PROVIDERS[provider] || { name: 'The provider', tokenUrl: '' };
+function plainError(provider, status, body, device = 'computer') {
+  const p = factsOf(provider, device) || { name: 'The provider', tokenUrl: '' };
   const msg = messageOf(body).replace(/\s+/g, ' ').trim().slice(0, 240);
   const code = codeOf(body);
   const said = msg ? ' {provider} said: “{message}”' : '';
@@ -232,7 +239,7 @@ function plainError(provider, status, body) {
   else if (/invalid token|token is (invalid|expired|revoked)|unable to authenticate/.test(t)) kind = 'token';
   // Each variant is a whole key (a sentence with {placeholders}), never pieces put together: a translation needs the sentence.
   const key = {
-    token: `{provider} did not accept this API token. Check that you copied all of it, and that it is not expired or deleted.${provider === 'vultr' ? ' At Vultr, also allow this computer’s IP address under Account › API › Access Control.' : ''}`,
+    token: `{provider} did not accept this API token. Check that you copied all of it, and that it is not expired or deleted.${provider !== 'vultr' ? '' : device === 'phone' ? ' At Vultr, also allow Any IPv4 under Account › API › Access Control: a phone’s IP address changes with its network.' : ' At Vultr, also allow this computer’s IP address under Account › API › Access Control.'}`,
     scope: `This API token may only read. Make a new one with write access${p.scopes ? ' ({scopes})' : ''}.${said}`,
     quota: `Your {provider} account reached its limit of servers or CPUs. Delete a server you no longer need, or ask {provider} to raise the limit.${said}`,
     stock: `{provider} has no free machine of this size in this region right now. Pick another region or size.${said}`,
@@ -253,7 +260,7 @@ function plainError(provider, status, body) {
  * `http(method, path, body, {raw})` for one provider and token: JSON in and out, a ProviderError for any error answer.
  * The token is only in the header; nothing here logs.
  */
-function makeHttp(provider, token, { fetchImpl = fetch, timeoutMs = 30_000 } = {}) {
+function makeHttp(provider, token, { fetchImpl = fetch, timeoutMs = 30_000, device = 'computer' } = {}) {
   const p = PROVIDERS[provider];
   if (!p) throw new Error(`Unknown provider ${provider}`);
   const secret = String(token || '').trim();
@@ -269,7 +276,7 @@ function makeHttp(provider, token, { fetchImpl = fetch, timeoutMs = 30_000 } = {
         redirect: 'error',
       });
     } catch {
-      throw new ProviderError('network', '{provider} cannot be reached from this computer right now. Check the internet connection and try again.', 0, { provider: p.name });
+      throw new ProviderError('network', device === 'phone' ? '{provider} cannot be reached from this phone right now. Check the internet connection and try again.' : '{provider} cannot be reached from this computer right now. Check the internet connection and try again.', 0, { provider: p.name });
     }
     const text = await r.text().catch(() => '');
     let json = null;
@@ -278,7 +285,7 @@ function makeHttp(provider, token, { fetchImpl = fetch, timeoutMs = 30_000 } = {
     } catch {
       json = { message: '' };
     }
-    if (!r.ok) throw plainError(provider, r.status, json);
+    if (!r.ok) throw plainError(provider, r.status, json, device);
     return json;
   };
 }
@@ -426,6 +433,11 @@ const vultr = {
   tokenUrl: 'https://my.vultr.com/settings/#settingsapi',
   tokenHelp: 'Account › API › Enable API. Under Access Control allow this computer’s IP address (or Any IPv4), else Vultr refuses the key.',
   scopes: 'the API key, with this computer’s IP address in Access Control',
+  // On a phone: its IP address changes with its network (mobile data, Wi-Fi), so only Any IPv4 works.
+  phone: {
+    tokenHelp: 'Account › API › Enable API. Under Access Control allow Any IPv4 (a phone’s IP address changes with its network), else Vultr refuses the key.',
+    scopes: 'the API key, with Any IPv4 in Access Control',
+  },
   consoleUrl: (id) => `https://my.vultr.com/subs/?id=${encodeURIComponent(id)}`,
   async catalog(http) {
     const [reg, plans] = await Promise.all([http('GET', '/regions?per_page=500'), http('GET', '/plans?type=vc2&per_page=500')]);
@@ -702,6 +714,7 @@ async function createServer({ provider, http, region, size, vps, userData, key, 
 
 module.exports = {
   fill,
+  factsOf,
   NAME,
   newRequestId,
   requestTag,

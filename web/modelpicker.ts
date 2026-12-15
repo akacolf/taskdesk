@@ -9,6 +9,17 @@ export const favKey = (f: Fav) => `${f.provider}\u0000${f.model}`;
 
 export type PickRow = { kind: 'model'; provider: string; id: string; label: string; isDefault?: boolean; typed?: boolean; recent?: boolean } | { kind: 'more'; provider: string; open: boolean };
 
+/** The providers as a task on `place` sees them: one whose agent cannot run there (`places`, e.g. not installed on
+ *  the person's computer, server/agentready.ts) shows as not ready, with that reason as its status, so the rail dims
+ *  it and its tab says why. Without a place (or a reason) the list stays as it is. */
+export function forPlace<T extends Pick<ProviderStatus, 'ready' | 'status' | 'places'>>(providers: T[], place: string | null | undefined): T[] {
+  if (!place) return providers;
+  return providers.map((p) => {
+    const why = p.places?.[place];
+    return why ? { ...p, ready: false, status: why } : p;
+  });
+}
+
 /** Rows of a provider tab before "Show more" (T3 folds legacy models; we fold the long tail of big lists). */
 export const SHOWN = 8;
 const AUTO_ROW: PickRow = { kind: 'model', provider: 'auto', id: 'auto', label: 'Automatic' }; // i18n-ignore: translated where shown
@@ -209,3 +220,20 @@ export function saveSticky(p: Fav, t: Traits) {
     // storage blocked
   }
 }
+
+/** Automatic's modes (server/modelroute.ts, RouteMode): the Models page's setting and the picker's column for one task. */
+export const ROUTE_MODE_INFO: Record<'economy' | 'balanced' | 'quality', { label: string; tip: string }> = {
+  economy: { label: 'Economy', tip: 'More tasks on the fast model (Sonnet, the Codex default, Gemini Flash): only clearly hard work gets the strong one' }, // i18n-ignore: translated where shown
+  balanced: { label: 'Balanced', tip: 'The fast model only when the router is sure the task is small; in doubt the strong one (Opus, the most capable GPT, Gemini Pro)' }, // i18n-ignore: translated where shown
+  quality: { label: 'Quality', tip: 'Every task on the strong model (Opus, the most capable GPT, Gemini Pro)' }, // i18n-ignore: translated where shown
+};
+/** The id of Automatic's mode as a picker option (it lives in Task.route.mode, not in Task.traits). */
+export const ROUTE_MODE_ID = 'routeMode';
+/** Automatic's modes as the picker's right column; `isDefault` marks the person's own setting (shown as "Default"). */
+export const routeModeOption = (personMode: string) => ({
+  id: ROUTE_MODE_ID,
+  label: 'Mode', // i18n-ignore: translated where shown
+  type: 'select' as const,
+  role: 'reasoning' as const,
+  options: (Object.keys(ROUTE_MODE_INFO) as (keyof typeof ROUTE_MODE_INFO)[]).map((m) => ({ id: m, label: ROUTE_MODE_INFO[m].label, description: ROUTE_MODE_INFO[m].tip, ...(m === personMode ? { isDefault: true } : {}) })),
+});

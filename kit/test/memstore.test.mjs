@@ -11,7 +11,7 @@ const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tdmem-')))
 process.env.HOME = root
 process.env.TASKDESK_KIT_HOME = path.join(root, '.config', 'taskdesk')
 delete process.env.TASKDESK_MEMORY_DIR
-const { Store, parseNote, renderNote, secretIn, similarity, slugOf, importClaude, adoptClaude, unadoptClaude, projectPath, claudeFolders, storeDir, runOp, LIMITS, pathGone, indexLine } = await import('../lib/memstore.mjs')
+const { Store, parseNote, renderNote, secretIn, similarity, slugOf, importClaude, importOthers, importAll, codexItems, antigravityItems, adoptClaude, unadoptClaude, projectPath, claudeFolders, storeDir, runOp, LIMITS, pathGone, indexLine } = await import('../lib/memstore.mjs')
 const { syncSides, localSide } = await import('../lib/memsync.mjs')
 
 let n = 0
@@ -34,6 +34,8 @@ test('a note round-trips, and Claude Code notes (type at the top or under metada
   assert.equal(parseNote('---\nname: x\ndescription: d\ntype: reference\n---\nB').meta.type, 'reference')
   assert.equal(parseNote('no frontmatter').body, 'no frontmatter')
   assert.equal(slugOf('Größe & Über: Test!'), 'grosse-uber-test')
+  assert.equal(slugOf('Æsop Søren Akıncı Łukasz Þór Đakovo Œuvre'), 'aesop-soren-akinci-lukasz-thor-dakovo-oeuvre')
+  assert.equal(slugOf('STRAẞE'), 'strasse')
 })
 
 test('a backslash reads back as it was saved, so saving a note as read never doubles it', () => {
@@ -68,6 +70,18 @@ test('save: creates a note and its index line; the same name updates; the Why go
   assert.equal(store.indexText().split('\n').filter(Boolean).length, 1)
   store.save({ ...fb, name: r.name, title: 'Merge without asking' })
   assert.match(store.indexText(), /^- \[Merge without asking\]/)
+})
+
+test('save: a note whose name is not a slug (Claude Code\'s feedback_testing) is updated in place', () => {
+  const { store } = fresh()
+  fs.mkdirSync(store.dir, { recursive: true })
+  const native = { name: 'feedback_testing', type: 'feedback', description: 'Run the integration tests against a real database, never mocks', body: 'Use the real database.\n\n**Why:** a mock hid a broken migration.' }
+  fs.writeFileSync(path.join(store.dir, 'feedback_testing.md'), renderNote({ name: native.name, description: native.description, type: 'feedback' }, native.body))
+  fs.writeFileSync(path.join(store.dir, 'MEMORY.md'), `- [Testing](feedback_testing.md) — ${native.description}\n`)
+  const r = store.save({ ...native, body: 'Use the real database, also for the payment tests.\n\n**Why:** a mock hid a broken migration.' })
+  assert.deepEqual(r, { name: 'feedback_testing', created: false, updated: true })
+  assert.deepEqual(fs.readdirSync(store.dir).filter((f) => f.endsWith('.md')).sort(), ['MEMORY.md', 'feedback_testing.md'], 'no copy next to it')
+  assert.equal(store.indexText(), `- [Testing](feedback_testing.md) — ${native.description}\n`, 'its index line stays')
 })
 
 test('save: a description or name with no Latin letters (Bengali, Japanese) gets a stable note- name', () => {
@@ -131,8 +145,17 @@ test('save refuses: wrong type, no why for feedback, secrets, near duplicates (u
   store.save(fb)
   assert.throws(() => store.save({ ...fb, name: 'other-name', description: 'Merge Taskdesk PRs without asking once CI is green' }), /nearly the same: "merge-taskdesk-prs/)
   assert.equal(store.save({ ...fb, name: 'other-name', description: 'Merge Taskdesk PRs without asking once CI is green', new: true }).created, true)
+  assert.throws(() => store.save({ type: 'reference', description: 'Stripe key', body: 'Billing uses sk_live_' + 'a1B2c3D4'.repeat(3) }), /secret|Stripe key/i)
+  assert.ok(secretIn('restricted key: rk_test_' + 'a1B2c3D4'.repeat(3)))
+  assert.equal(secretIn('the column pk_user_account_relationship is the primary key'), null)
+  assert.equal(secretIn('push with github_pat_' + 'a1B2c3D4'.repeat(4) + '_' + 'e5F6g7H8'.repeat(4)), 'a GitHub token')
   assert.equal(secretIn('Tokens live in 1Password, item "Sentry"'), null)
   assert.ok(secretIn('password: hunter2hunter2'))
+  assert.equal(secretIn('prod db: postgres://app:S3cr3tPass99@db.example.com:5432/app'), 'a password in a connection string')
+  assert.equal(secretIn('cache is redis://:p4ssw0rdX@cache.example.com:6379/0'), 'a password in a connection string')
+  assert.equal(secretIn('DATABASE_URL=postgres://app:${DB_PASSWORD}@db/app'), null)
+  assert.equal(secretIn('local default is postgres://postgres:postgres@localhost:5432'), null)
+  assert.equal(secretIn('see https://example.com/a:b@c and mailto:team@example.com'), null)
 })
 
 test('forget moves to the trash with a tombstone; restore brings it back', () => {
@@ -165,6 +188,16 @@ test('search ranks title words over body words; brief puts this folder first and
   assert.equal(small.total, 2)
   assert.equal(small.shown + small.more, 2)
   assert.ok(small.more >= 1)
+  // Two-letter words count in search too ("AI", "Go", "db").
+  store.save({ type: 'reference', description: 'AI model routing', body: 'Use the cheap AI model.', new: true })
+  assert.equal(store.search('AI')[0]?.name, 'ai-model-routing')
+  assert.equal(store.search('db').length, 0)
+  // ... only as the exact word: "go" hits no "google" or "good", and "google" no "go".
+  store.save({ type: 'reference', description: 'Google sign-in is good', body: 'Works well.', new: true })
+  assert.ok(!store.search('go').some((h) => h.name === 'google-sign-in-is-good'))
+  store.save({ type: 'reference', description: 'Go toolchain', body: 'Pinned go version.', new: true })
+  assert.deepEqual(store.search('go').map((h) => h.name), ['go-toolchain'])
+  assert.ok(!store.search('googl').some((h) => h.name === 'go-toolchain'))
 })
 
 test('lint finds duplicates, missing types, index drift and paths that are gone', () => {
@@ -397,4 +430,93 @@ test('save: a long non-Latin description keeps whole characters in the index tit
   const title = idx.match(/^- \[(.*)\]\(/m)?.[1] ?? ''
   assert.equal(title.endsWith('😀'), true, idx)
   assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(idx), false)
+})
+
+test('import: Codex memories and Antigravity Knowledge Items come in like Claude Code notes', () => {
+  const { home, store } = fresh()
+  const t0 = Date.parse('2026-12-01T00:00:00Z')
+  const codex = path.join(home, '.codex', 'memories_v2')
+  fs.mkdirSync(codex, { recursive: true })
+  const put = (p, text, t) => {
+    fs.mkdirSync(path.dirname(p), { recursive: true })
+    fs.writeFileSync(p, text)
+    fs.utimesSync(p, new Date(t), new Date(t))
+  }
+  put(path.join(codex, 'MEMORY.md'), [
+    '# Task Group: Billing service deploys',
+    'scope: How the billing service is built and shipped',
+    'applies_to: cwd=/home/a/Source/billing; reuse_rule=same repo',
+    '## Task 1: deploy to staging, worked',
+    '### rollout_summary_files',
+    '- rollout_summaries/x.md (cwd=/home/a/Source/billing, thread_id=1)',
+    '### keywords',
+    '- deploy, staging',
+    '# Task Group: Release notes',
+    'scope: Writing release notes',
+    '## Reusable knowledge',
+    '- notes go in CHANGELOG.md',
+    '',
+  ].join('\n'), t0)
+  put(path.join(codex, 'memory_summary.md'), 'v1\n## User Profile\n- backend developer\n## User preferences\n- short answers\n## General Tips\n- none\n', t0)
+  const ki = path.join(home, '.gemini', 'antigravity', 'knowledge', 'ki-1')
+  put(path.join(ki, 'metadata.json'), JSON.stringify({ title: 'Heating CLI', summary: 'How to run the tado CLI' }), t0)
+  put(path.join(ki, 'artifacts', 'overview.md'), '# tado\n`tado status`\n', t0)
+  put(path.join(home, '.gemini', 'antigravity', 'knowledge', 'empty', 'metadata.json'), '{}', t0)
+
+  const items = codexItems(codex)
+  assert.deepEqual(items.map((i) => i.name), ['codex-billing-service-deploys', 'codex-release-notes', 'codex-user-profile', 'codex-user-preferences'])
+  assert.equal(antigravityItems(path.dirname(ki)).length, 1, 'an item without text is skipped')
+
+  const r = importOthers({ home, store, env: {}, now: t0 + 1 })
+  assert.equal(r.imported.length, 5)
+  const deploy = store.get('codex-billing-service-deploys')
+  assert.equal(deploy.type, 'project')
+  assert.equal(deploy.source, 'codex')
+  assert.equal(deploy.project, '/home/a/Source/billing')
+  assert.equal(deploy.description, 'How the billing service is built and shipped')
+  assert.doesNotMatch(deploy.body, /rollout_summaries/)
+  assert.equal(store.get('codex-user-preferences').type, 'feedback')
+  assert.match(store.get('codex-user-preferences').body, /short answers/)
+  const heat = store.get('antigravity-heating-cli')
+  assert.equal(heat.source, 'antigravity')
+  assert.equal(heat.description, 'How to run the tado CLI')
+  assert.match(heat.body, /tado status/)
+  assert.match(store.indexText(), /antigravity-heating-cli\.md/)
+  assert.deepEqual(importOthers({ home, store, env: {} }).imported, [], 'nothing new: nothing again')
+
+  // Changed in Codex: comes in again; forgotten in the store: stays forgotten.
+  put(path.join(codex, 'memory_summary.md'), 'v1\n## User preferences\n- very short answers\n', t0 + 10_000)
+  assert.deepEqual(importOthers({ home, store, env: {}, now: t0 + 20_000 }).updated, ['codex-user-preferences'])
+  store.forget('antigravity-heating-cli', { now: t0 + 30_000 })
+  fs.writeFileSync(path.join(store.dir, '.imported.json'), '{}')
+  importOthers({ home, store, env: {} })
+  assert.equal(store.get('antigravity-heating-cli'), null)
+
+  // A secret never comes in; CODEX_HOME moves Codex's folder; importAll adds up both imports.
+  const other = path.join(home, 'codexhome', 'memories')
+  put(path.join(other, 'memory_summary.md'), '## User preferences\n- password: hunter2-correct-horse\n', t0 + 50_000)
+  const s = importAll({ home, store, env: { CODEX_HOME: path.join(home, 'codexhome') } })
+  assert.equal(s.secrets.length, 1)
+  assert.ok(s.from.includes(other))
+})
+
+test('import: no Codex or Antigravity folders, nothing happens', () => {
+  const { home, store } = fresh()
+  assert.deepEqual(importOthers({ home, store, env: {} }), { imported: [], updated: [], skipped: 0, secrets: [], renamed: [], from: [] })
+})
+
+test('import: Codex and Antigravity titles in other scripts keep separate notes and their titles in the index', () => {
+  const { home, store } = fresh()
+  const t0 = Date.parse('2026-12-01T00:00:00Z')
+  const codex = path.join(home, '.codex', 'memories_v2')
+  fs.mkdirSync(codex, { recursive: true })
+  fs.writeFileSync(path.join(codex, 'MEMORY.md'), '# Task Group: 会議は毎週10時から\n- Monday 10:00\n# Task Group: 締め切りは毎月10日\n- 10th of each month\n')
+  for (const [id, title] of [['ki-1', '東京 office'], ['ki-2', '大阪 office']]) {
+    const ki = path.join(home, '.gemini', 'antigravity', 'knowledge', id)
+    fs.mkdirSync(path.join(ki, 'artifacts'), { recursive: true })
+    fs.writeFileSync(path.join(ki, 'metadata.json'), JSON.stringify({ title }))
+    fs.writeFileSync(path.join(ki, 'artifacts', 'note.md'), id)
+  }
+  assert.equal(importOthers({ home, store, env: {}, now: t0 }).imported.length, 4)
+  assert.match(store.indexText(), /^- \[東京 office\]\(antigravity-office-[0-9a-f]{8}\.md\)/m)
 })

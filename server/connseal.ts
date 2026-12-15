@@ -37,7 +37,7 @@ import { setAside } from './setaside.ts';
 export const NO_DEVICE = '“Asks you” keeps the sign-in sealed to your devices: set up the phone app or this computer first (Settings › Passwords and keys › Your devices).';
 /** A sealed sign-in no linked device opens any more. */
 export const LOCKED = 'Sign in again: its sign-in was sealed to devices that are no longer linked';
-/** The task id of an unseal request (the person's own, from Taskdesk › Connectors). */
+/** The task id of an unseal request (the person's own, from Settings › Connectors). */
 const UNSEAL = 'connector-level:';
 
 /** keys: the connector's keys moved to "Asks you" with it; cred: a sign-in item was sealed (a connector with keys only
@@ -45,18 +45,15 @@ const UNSEAL = 'connector-level:';
 type Rec = { keys: string[]; cred?: boolean; def?: string; at: number };
 const FILE = () => path.join(DATA_DIR, 'connseal.json');
 function load(): Record<string, Record<string, Rec>> {
-  // Only a missing file is a first start. One that does not read, or is not an object, is kept as
-  // `connseal.json.broken-<time>` (setaside.ts): the next seal would otherwise write over every person's records.
-  let j: unknown;
   try {
-    j = JSON.parse(fs.readFileSync(FILE(), 'utf8'));
+    const j = JSON.parse(fs.readFileSync(FILE(), 'utf8'));
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not an object');
+    return j;
   } catch (e) {
+    // Only a missing file is a first start; a file that does not read is kept aside, not saved over.
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(FILE(), e);
     return {};
   }
-  if (j && typeof j === 'object' && !Array.isArray(j)) return j as Record<string, Record<string, Rec>>;
-  setAside(FILE(), new Error('not an object'));
-  return {};
 }
 function save(all: Record<string, Record<string, Rec>>) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -164,7 +161,7 @@ export function sealConnector(p: KitPerson, name: string): Promise<'sealed' | 'n
       if (had && had.vault.level === 'approval' && opensOn(p.id, had.vault.slug).length) putItem(p.id, had.vault.slug, { id: had.item.id, value });
       else {
         if (had) deleteItem(p.id, had.vault.slug, had.item.id, false);
-        putItem(p.id, credVault(p.id).slug, { kind: 'secret', title: `${name} sign-in`, value, secret: { name, service: CRED_SERVICE } });
+        putItem(p.id, credVault(p.id).slug, { kind: 'secret', title: `${name} sign-in`, value, secret: { name, service: CRED_SERVICE } }, undefined, Date.now(), true);
       }
     }
     // Its own keys follow (a key another connector that does not ask uses stays where it is).
@@ -189,14 +186,23 @@ const nothing = new Map<string, number>();
 /**
  * On every read of the person's connectors (logins.ts): what is in the clear at "Asks you" is sealed (a new sign-in,
  * or one from before sealing: one path for every install). Without a device it stays, and a seal that no longer opens
- * is forgotten so the clear one is used. A seal the kit no longer has (the connector removed or renamed, its level set
- * in a terminal) is forgotten too. Returns whether anything changed.
+ * is forgotten so the clear one is used. A connector renamed while sealed takes its seal along (`moveSeal`); a seal
+ * the kit no longer has (the connector removed, its level set in a terminal) is forgotten. Returns whether anything
+ * changed.
  */
-export async function sealWaiting(p: KitPerson, rows: { name: string; level?: string; clear?: boolean; sealed?: boolean; protected?: unknown }[]): Promise<boolean> {
+export async function sealWaiting(p: KitPerson, rows: { name: string; level?: string; clear?: boolean; sealed?: boolean; protected?: unknown; was?: string[] }[]): Promise<boolean> {
   let changed = false;
+  // Renamed while sealed (kit renameConnector): its seal moves to the new name before anything is forgotten.
+  for (const c of rows) {
+    if (!c.sealed || !c.was?.length || busy(p.id, c.name)) continue;
+    const from = [...c.was].reverse().find((n) => n !== c.name && recOf(p.id, n) && !rows.some((r) => r.name === n) && !busy(p.id, n));
+    if (from && moveSeal(p.id, from, c.name)) changed = true;
+  }
   for (const name of Object.keys(load()[p.id] ?? {})) {
     const row = rows.find((c) => c.name === name);
     if (busy(p.id, name) || (row && (row.sealed || row.clear))) continue;
+    // A move that waits (busy) never loses the sign-in: a name a sealed connector had is kept.
+    if (rows.some((c) => c.sealed && c.was?.includes(name))) continue;
     forget(p.id, name);
     changed = true;
   }
@@ -219,6 +225,21 @@ export async function sealWaiting(p: KitPerson, rows: { name: string; level?: st
   return changed;
 }
 
+/**
+ * Moves a seal to the connector's new name: the record first (both names have it), then the sign-in item's name,
+ * then the old record goes. Each step can run again, so one cut short is finished on the next read; the item is
+ * never deleted, only renamed (its sealed value is tied to its id, not its name).
+ */
+export function moveSeal(person: string, from: string, to: string): boolean {
+  const rec = recOf(person, from);
+  if (!rec) return false;
+  if (!recOf(person, to)) setRec(person, to, rec);
+  const it = credItem(person, from);
+  if (it && !credItem(person, to)) putItem(person, it.vault.slug, { id: it.item.id, title: `${to} sign-in`, secret: { name: to, service: CRED_SERVICE } }, undefined, Date.now(), true);
+  setRec(person, from, null);
+  return true;
+}
+
 /** Forgets a seal (its item goes for good): a new sign-in in the clear replaced it. */
 function forget(person: string, name: string) {
   const it = credItem(person, name);
@@ -233,14 +254,24 @@ export const dropSeal = (person: string, name: string) => recOf(person, name) &&
 
 const modeText = (g: Pick<Grant, 'mode'>) => (g.mode === 'write' ? 'read and write' : 'read only');
 
-/** The key request a sealed connector's task request waits for (vault.ts `request`), or null (not sealed). */
+/** The key request a connector's task request waits for (vault.ts `request`), or null (no linked device). */
 function link(g: Grant): string | null {
-  const name = g.account.replace(/^kit_/, '');
+  if (!g.account.startsWith('kit_')) return null;
+  const name = g.account.slice(4);
   const seal = sealOf(g.person, name);
-  if (seal === 'none') return null;
-  if (seal === 'locked') throw new Error(`${name}: ${LOCKED} (Taskdesk › Connectors).`);
-  const [first, ...more] = itemsOf(g.person, name);
-  const lg = requestSecret({ person: g.person, taskId: g.taskId, taskTitle: g.taskTitle, reason: `${modeText(g)}, ${g.minutes} min · ${g.reason}`, item: first, more, site: `${name} (${modeText(g)})`, minutes: g.minutes });
+  if (seal === 'locked') throw new Error(`${name}: ${LOCKED} (Settings › Connectors).`);
+  if (seal === 'sealed') {
+    const [first, ...more] = itemsOf(g.person, name);
+    const lg = requestSecret({ person: g.person, taskId: g.taskId, taskTitle: g.taskTitle, reason: g.reason, item: first, more, site: `${name} (${modeText(g)})`, minutes: g.minutes });
+    return lg.id;
+  }
+  // Unsealable connector at "Asks you" (e.g. github, or key-only with only shared keys):
+  // ask every linked device (computer Touch ID + phone Face ID) via the person's "Asks you" vault.
+  if (!hasDevice(g.person)) return null;
+  const v = credVault(g.person);
+  if (!opensOn(g.person, v.slug).length) return null;
+  const label = `${name} (${modeText(g)})`;
+  const lg = requestSecret({ person: g.person, taskId: g.taskId, taskTitle: g.taskTitle, reason: g.reason, item: { vault: v.slug, id: '', name: label }, site: label, minutes: g.minutes });
   return lg.id;
 }
 
@@ -270,9 +301,16 @@ function onKeyRequest(lg: LoginGrant) {
     const vals = takeSecretValues(lg.id);
     for (const g of waiting) {
       try {
-        const cred = vals && credOf(g.person, g.account.replace(/^kit_/, ''), vals);
-        if (cred) approve(g.person, g.id, undefined, undefined, undefined, cred);
-        else fail(g.person, g.id, 'The sign-in could not be opened.');
+        const name = g.account.replace(/^kit_/, '');
+        if (recOf(g.person, name)) {
+          const cred = vals && credOf(g.person, name, vals);
+          if (cred) approve(g.person, g.id, undefined, undefined, undefined, cred);
+          else fail(g.person, g.id, 'The sign-in could not be opened.');
+        } else if (vals) {
+          approve(g.person, g.id, undefined, undefined, undefined, undefined, true);
+        } else {
+          fail(g.person, g.id, 'The approval could not be verified.');
+        }
       } catch (e) {
         fail(g.person, g.id, (e as Error).message);
       }
@@ -319,7 +357,7 @@ export function unsealConnector(p: KitPerson, name: string): LoginGrant {
   const had = unsealing(p.id, name);
   if (had) return had;
   const [first, ...more] = itemsOf(p.id, name);
-  const lg = requestSecret({ person: p.id, taskId: `${UNSEAL}${name}`, taskTitle: 'Taskdesk › Connectors', reason: `${name} to “Fills at once”: its sign-in goes back to the server, readable by it`, item: first, more, site: `${name} (Fills at once)`, minutes: 5 });
+  const lg = requestSecret({ person: p.id, taskId: `${UNSEAL}${name}`, taskTitle: 'Settings › Connectors', reason: `${name} to “Fills at once”: its sign-in goes back to the server, readable by it`, item: first, more, site: `${name} (Fills at once)`, minutes: 5 });
   void import('./push.ts').then((m) => m.notifyVault(p.id || null, `${name} to Fills at once?`, 'Its sign-in goes back to the server, readable by it. Approve with Face ID or Touch ID.', lg.id)).catch(() => {});
   broadcast({ type: 'logins', person: p.id });
   return lg;

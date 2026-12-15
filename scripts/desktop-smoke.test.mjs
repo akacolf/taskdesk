@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   compareVersions,
   hasPlatformAssets,
@@ -39,6 +44,28 @@ test('parsePointerTag extracts desktop-vX.Y.Z comment', () => {
   assert.equal(parsePointerTag('No marker here'), null);
 });
 
+test('a queued smoke job keeps the resolved build when beta moves (#2140)', { skip: process.platform === 'win32' }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-pin-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const releases = ['0.4.130', '0.5.163'].map((v) => makeRelease(`desktop-v${v}`, '', [...LINUX_X64, ...MAC_ARM]));
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh
+case "$1" in
+  api) echo '${JSON.stringify(releases)}' ;;
+  release) echo "<!-- desktop: $BETA -->" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  const script = fileURLToPath(new URL('./desktop-smoke.mjs', import.meta.url));
+  const resolve = (beta, ...args) => JSON.parse(execFileSync(process.execPath, [script, '--resolve-only', ...args], {
+    env: { PATH: dir, BETA: beta }, encoding: 'utf8',
+  })).target.tag;
+  const tag = resolve('desktop-v0.4.130', '--platform', 'linux', '--arch', 'x64');
+  assert.equal(tag, 'desktop-v0.4.130');
+  const mac = ['--platform', 'darwin', '--arch', 'arm64'];
+  assert.equal(resolve('desktop-v0.5.163', ...mac), 'desktop-v0.5.163');
+  assert.equal(resolve('desktop-v0.5.163', ...mac, '--tag', tag), tag);
+});
+
 test('releaseArch maps Node arches to release asset names', () => {
   assert.equal(releaseArch('darwin', 'arm64'), 'arm64');
   assert.equal(releaseArch('darwin', 'x64'), 'x64');
@@ -56,6 +83,7 @@ test('parseReleaseInfo parses title version and build', () => {
     build: 118,
     label: '0.4.0 (build 118)',
     assets: MAC_ARM,
+    kind: 'legacy',
   });
 
   const legacy = parseReleaseInfo(makeRelease('desktop-v0.3.94', 'Taskdesk desktop 0.3.94', LINUX_X64));
@@ -63,7 +91,24 @@ test('parseReleaseInfo parses title version and build', () => {
   assert.equal(legacy.build, null);
   assert.equal(legacy.label, '0.3.94');
 
+  // A service release without a build line (from before) is no desktop source; a pre-release desktop-v neither.
   assert.equal(parseReleaseInfo(makeRelease('v0.4.0-beta.1', 'v0.4.0-beta.1', [])), null);
+  assert.equal(parseReleaseInfo(makeRelease('desktop-v0.4.119', 'Taskdesk desktop 0.4.0 (build 119)', [], { prerelease: true })), null);
+  assert.equal(parseReleaseInfo(makeRelease('desktop-beta', 'Taskdesk desktop beta', [], { body: '<!-- desktop: desktop-v0.4.118 -->' })), null);
+});
+
+const mark = (tag) => `Notes.\n\n<!-- desktop: ${tag} -->\n`;
+
+test('parseReleaseInfo reads the new sources: desktop-edge and the v… releases name their build', () => {
+  const edge = parseReleaseInfo(makeRelease('desktop-edge', 'Taskdesk edge 0.5.0 (build 210)', MAC_ARM, { prerelease: true, body: mark('desktop-v0.5.210') }));
+  assert.deepEqual(edge, { tag: 'desktop-edge', technical: '0.5.210', version: '0.5.0', build: 210, label: '0.5.0 (build 210)', assets: MAC_ARM, kind: 'edge' });
+  const beta = parseReleaseInfo(makeRelease('v0.5.0-beta.2', 'v0.5.0-beta.2', [], { prerelease: true, body: mark('desktop-v0.5.205') }));
+  assert.equal(beta.kind, 'beta');
+  assert.equal(beta.label, '0.5.0 (build 205)');
+  const stable = parseReleaseInfo(makeRelease('v0.4.1', 'v0.4.1', [], { body: mark('desktop-v0.4.140') }));
+  assert.deepEqual([stable.kind, stable.version, stable.build], ['stable', '0.4.1', 140]);
+  assert.equal(parseReleaseInfo(makeRelease('desktop-edge', 'x', [], { prerelease: true })), null);
+  assert.equal(parseReleaseInfo(makeRelease('v0.5.0', 'v0.5.0', [], { draft: true, body: mark('desktop-v0.5.1') })), null);
 });
 
 test('hasPlatformAssets checks required files per OS and arch', () => {
@@ -106,6 +151,50 @@ test('selectReleasePair skips releases missing platform assets and picks previou
   );
 });
 
+test('selectReleasePair takes each channel from its new release and the build before from the channel first', () => {
+  const all = (v) => [...MAC_ARM, ...WIN_X64(v), ...LINUX_X64];
+  const releases = [
+    makeRelease('desktop-edge', 'Taskdesk edge 0.5.0 (build 212)', all('0.5.212'), { prerelease: true, body: mark('desktop-v0.5.212') }),
+    makeRelease('v0.5.0-beta.3', 'v0.5.0-beta.3', all('0.5.208'), { prerelease: true, body: mark('desktop-v0.5.208') }),
+    makeRelease('v0.5.0-beta.2', 'v0.5.0-beta.2', all('0.5.204'), { prerelease: true, body: mark('desktop-v0.5.204') }),
+    makeRelease('v0.4.1', 'v0.4.1', all('0.4.140'), { body: mark('desktop-v0.4.140') }),
+    makeRelease('desktop-v0.5.206', 'Taskdesk desktop bridge (0.5.206)', all('0.5.206')),
+    makeRelease('desktop-v0.4.130', 'Taskdesk desktop 0.4.0 (build 130)', all('0.4.130')),
+    makeRelease('v0.4.0', 'v0.4.0', []),
+  ];
+  const pick = (channel, extra = {}) => {
+    const { target, previous } = selectReleasePair(releases, { platform: 'win32', arch: 'x64', channel, ...extra });
+    return [target.tag, previous?.tag ?? null];
+  };
+  // edge: the rolling release; before it the newest older one of any kind (here the bridge from before).
+  assert.deepEqual(pick('edge'), ['desktop-edge', 'v0.5.0-beta.3']);
+  // beta: the newest beta or stable; before it the channel's own (beta.2), not the bridge in between.
+  assert.deepEqual(pick('beta'), ['v0.5.0-beta.3', 'v0.5.0-beta.2']);
+  // stable: the newest vX.Y.Z naming a build; no older stable, so one from before.
+  assert.deepEqual(pick('stable'), ['v0.4.1', 'desktop-v0.4.130']);
+  // An explicit build without a release of its own: the release that carries it.
+  assert.deepEqual(pick('beta', { targetTag: 'desktop-v0.5.204' }), ['v0.5.0-beta.2', 'v0.4.1']);
+  assert.deepEqual(pick('beta', { targetTag: 'v0.4.1' }), ['v0.4.1', 'desktop-v0.4.130']);
+  // The same build also on a release from before (the bridge): never its own "previous".
+  const twin = [...releases, makeRelease('desktop-v0.5.212', 'Taskdesk desktop bridge (0.5.212)', all('0.5.212'))];
+  const e = selectReleasePair(twin, { platform: 'linux', arch: 'x64', channel: 'edge' });
+  assert.deepEqual([e.target.tag, e.previous.tag], ['desktop-edge', 'v0.5.0-beta.3']);
+});
+
+test('selectReleasePair before the first new release: the old pointer, for edge the newest desktop-v', () => {
+  const old = [
+    makeRelease('desktop-v0.5.199', 'Taskdesk desktop 0.5.0 (build 199)', LINUX_X64),
+    makeRelease('desktop-v0.5.163', 'Taskdesk desktop 0.5.0 (build 163)', LINUX_X64),
+    makeRelease('desktop-v0.5.158', 'Taskdesk desktop 0.5.0 (build 158)', LINUX_X64),
+    makeRelease('v0.5.0-beta.1', 'v0.5.0-beta.1', ['chrome-extension-1.2.0.zip'], { prerelease: true }),
+  ];
+  const edge = selectReleasePair(old, { platform: 'linux', arch: 'x64', channel: 'edge' });
+  assert.deepEqual([edge.target.tag, edge.previous.tag], ['desktop-v0.5.199', 'desktop-v0.5.163']);
+  const beta = selectReleasePair(old, { platform: 'linux', arch: 'x64', channel: 'beta', pointerTag: 'desktop-v0.5.163' });
+  assert.deepEqual([beta.target.tag, beta.previous.tag], ['desktop-v0.5.163', 'desktop-v0.5.158']);
+  assert.throws(() => selectReleasePair(old, { platform: 'linux', arch: 'x64', channel: 'stable' }), /No stable build/);
+});
+
 test('parseSmokeOutput and verifySmokeResult handle both legacy and versioned smoke lines', () => {
   const legacy = parseSmokeOutput('noise\n[smoke] ok: linux, 0.4.118, page drawn (1420 chars, service, "Taskdesk")\n');
   assert.deepEqual(legacy, {
@@ -139,4 +228,16 @@ test('verifyPackageVersion validates technical version and taskdesk metadata', (
   );
   const errs = verifyPackageVersion({ version: '0.4.117', taskdesk: { version: '0.3.3', build: 117 } }, { technical: '0.4.118', version: '0.4.0', build: 118 });
   assert.equal(errs.length, 3);
+});
+
+test('a bridge release is its own kind: its app follows the v… releases', async () => {
+  const { parseReleaseInfo } = await import('./desktop-smoke-lib.mjs');
+  const bridge = parseReleaseInfo({ tag_name: 'desktop-v0.5.230', name: 'Taskdesk desktop bridge (0.5.230)', body: 'For apps from before.\n\n<!-- bridge -->\n', assets: [] });
+  assert.equal(bridge.kind, 'bridge');
+  // Its title names no shown version, so the app's "0.5.0 (build 230)" is not compared against it.
+  assert.equal(bridge.label, null);
+  const { verifySmokeResult } = await import('./desktop-smoke-lib.mjs');
+  const shown = { platform: 'linux', technical: '0.5.230', chars: 10, mode: 'service', title: 'Taskdesk', shown: '0.5.0 (build 230)' };
+  assert.deepEqual(verifySmokeResult(shown, { platform: 'linux', technical: bridge.technical, label: bridge.label }), []);
+  assert.equal(parseReleaseInfo({ tag_name: 'desktop-v0.5.198', name: 'Taskdesk desktop 0.5.0 (build 198)', body: 'Notes', assets: [] }).kind, 'legacy');
 });

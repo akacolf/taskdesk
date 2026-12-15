@@ -5,7 +5,10 @@ export const OPEN_FIND = "taskdesk:find";
 
 /** Lower case with the same length, so offsets stay right: "İ" would become two characters. The Turkish İ and ı count
  *  as i, in every locale (toLocaleLowerCase makes "I" an "ı" in Turkish, and "file" would not find "FILE"). */
-const fold = (s: string) => s.replace(/[İı]/g, "i").toLowerCase();
+export const fold = (s: string) => s.replace(/[İı]/g, "i").toLowerCase();
+
+/** Whether `text` contains `query` (already folded, see `fold`): the sidebar's task search. */
+export const hasFolded = (text: string, q: string) => fold(text).includes(q);
 
 /** Where `query` occurs in `text`: start offsets, case-insensitive, no overlaps. An empty query finds nothing. */
 export function matchesIn(text: string, query: string): number[] {

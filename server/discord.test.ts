@@ -1,7 +1,6 @@
 // The Discord adapter against a fake Discord (REST API + a Gateway WebSocket): connecting the bot, linking a user with
 // a one-time code, strangers and servers ignored, buttons that carry their card, slash commands, Disconnect; plus the
 // text rules.
-import './testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { until } from './testuntil.ts';
@@ -101,13 +100,13 @@ test('connect, register commands, link with a code, then only the linked user is
   assert.match(st.invite ?? '', /client_id=500000000000000001&scope=bot\+applications\.commands/);
   const identify = frames.find((f) => f.op === 2) as { d: { intents: number } };
   assert.equal(identify.d.intents, (1 << 12) | (1 << 9) | (1 << 0), 'direct messages, servers and their messages without content');
-  const cmds = calls.find((c) => c.method === 'PUT')!.body as { name: string; contexts: number[] }[];
+  const cmds = calls.find((c) => c.method === 'PUT')!.body as { name: string; contexts: number[]; description_localizations: { de: string } }[];
   assert.deepEqual(
-    cmds.map((c) => [c.name, c.contexts]),
+    cmds.map((c) => [c.name, c.contexts, c.description_localizations.de]),
     [
-      ['new', [1]],
-      ['stop', [1]],
-      ['help', [1]],
+      ['new', [1], 'Einen neuen Chat starten'],
+      ['stop', [1], 'Stoppen, was der Agent gerade tut'],
+      ['help', [1], 'Was du hier schreiben kannst'],
     ],
   );
   assert.equal(dc.discordChannel.live(null), false, 'not live without a linked user');

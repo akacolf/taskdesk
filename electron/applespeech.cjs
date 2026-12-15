@@ -1,5 +1,5 @@
 // Apple's built-in speech to text on the Mac the desktop app runs on, also when Taskdesk itself runs on a server
-// (Settings › Dictation › "On this Mac: Apple Speech"). The audio stays on this Mac; only the text goes to Taskdesk (its
+// (Settings › Voice › "On this Mac: Apple Speech"). The audio stays on this Mac; only the text goes to Taskdesk (its
 // dictionary, filler words and clean-up, POST /api/dictate/cleanup with `finish`). The same Swift helper as the Mac's
 // own service uses (native/applespeech.swift, server/speech/apple.ts): in the app's bundle
 // (Resources/service/bin/taskdesk-applespeech) or built by install.sh (~/.taskdesk/bin/taskdesk-applespeech). macOS 26.
@@ -126,7 +126,7 @@ function create(o = {}) {
     return locales ?? [];
   }
 
-  /** {available, why, locales}: for Settings › Dictation. */
+  /** {available, why, locales}: for Settings › Voice. */
   async function status() {
     const why = missing(o);
     return { available: !why, why, locales: why ? [] : await available() };
@@ -226,7 +226,11 @@ function create(o = {}) {
     const child = spawn(bin, ['stream', ...readyList], { stdio: ['pipe', 'pipe', 'pipe'] });
     child.stdin.on('error', () => {});
     let outBuf = '';
-    const exited = new Promise((resolve) => child.once('close', (code) => resolve(code)));
+    const exited = new Promise((resolve) => {
+      child.once('close', (code) => resolve(code));
+      // A helper that cannot start (missing binary) never closes: settle stop() anyway.
+      child.once('error', () => resolve(-1));
+    });
 
     const runFallback = () => {
       if (stopped || fallbackBusy || pcmBytes <= lastFallbackBytes || pcmBytes < 16000) return;

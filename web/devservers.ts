@@ -66,5 +66,5 @@ export function logTail(log: string | undefined, n = 12): string {
 /** The message the pane puts into the reply box when a dev server did not start (not sent). */
 export function devFixAsk(p: { name: string; url: string; error: string; log: string }): string {
   const log = p.log.trim() ? `\n\nIts last log lines:\n\`\`\`\n${p.log.trim()}\n\`\`\`` : '';
-  return `The dev server "${p.name}" (${p.url}) did not start: ${p.error}${log}\n\nPlease fix it, start it again and open it in the preview.`;
+  return `The dev server "${p.name}" (${p.url}) did not start: ${p.error}${log}\n\nPlease fix it, start it again and open it in the local browser.`;
 }

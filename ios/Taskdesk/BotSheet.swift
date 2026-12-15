@@ -71,7 +71,7 @@ struct BotSheet: View {
                         LabeledContent(tr("State"), value: b.stateText)
                         if let m = b.bot.metric?.text { LabeledContent(tr("Outcome"), value: m) }
                         LabeledContent(tr("Spend"), value: b.spendText)
-                        if let c = b.aiCost { LabeledContent(tr("Claude use this week"), value: BotStats.money(c)) }
+                        if let c = b.aiCost { LabeledContent(tr("AI use this week"), value: BotStats.money(c)) }
                     }
                     if offeredToMe { takeOverSection }
                     Section {
@@ -128,7 +128,7 @@ struct BotSheet: View {
                             ForEach(BotStats.levels.indices, id: \.self) { i in Text("\(i) · \(BotStats.levels[i])").tag(i) }
                         }
                     } footer: {
-                        Text(tr("Budget: company spend it may decide on (domains, tools), not Claude use; 0 = every payment is a card first. Level: what it may do without asking; everything above it becomes a card."))
+                        Text(tr("Budget: company spend it may decide on (domains, tools), not AI use; 0 = every payment is a card first. Level: what it may do without asking; everything above it becomes a card."))
                     }
                     if iOwnIt { ownerSection }
                     if store.multiplayer { teamSection }
@@ -144,7 +144,7 @@ struct BotSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Close")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy == "save" { ProgressView() } else { Button(tr("Save")) { Task { await save() } }.disabled(!changed || !valid || busy != nil) }
+                    Button(tr("Save")) { Task { await save() } }.disabled(!changed || !valid || busy != nil).shimmer(busy == "save")
                 }
             }
             .confirmationDialog(tr("End the Bot? The task and its routines stay."), isPresented: $confirmEnd, titleVisibility: .visible) {
@@ -176,7 +176,7 @@ struct BotSheet: View {
                     .buttonStyle(.borderedProminent)
                 Button { Task { await take(no: true) } } label: { Text(tr("No")).frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered)
-                if busy == "take" { ProgressView() }
+                if busy == "take" { ShimmerMark() }
             }
             .disabled(busy != nil)
         } header: {
@@ -266,7 +266,7 @@ struct BotSheet: View {
                     .disabled(b?.working == true || busy != nil)
                 Button { Task { await act(paused ? "resume-job" : "pause-job", id) } } label: { Label(paused ? tr("Resume") : tr("Pause"), systemImage: paused ? "arrow.clockwise" : "pause.fill") }
                     .disabled(busy != nil)
-                if busy == id { ProgressView() }
+                if busy == id { ShimmerMark() }
             }
             .buttonStyle(.bordered).controlSize(.small).disabled(id.isEmpty)
         }

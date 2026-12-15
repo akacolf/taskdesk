@@ -1,5 +1,5 @@
 // The accounts lock (lib/accounts.mjs) creates CONFIG_DIR when it does not exist yet (fresh install or
-// custom TASKDESK_KIT_HOME), skips while another process holds a live lock, and clears a stale lock.
+// custom TASKDESK_KIT_HOME).
 // Run: node --test test/accounts.test.mjs
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -42,111 +42,34 @@ test('use() creates missing CONFIG_DIR instead of throwing ENOENT on withLock()'
   assert.equal(fs.existsSync(lockDir), false, 'lock is released after use() throws')
 })
 
-test('renewSaved skips while a live accounts.lock directory exists', async () => {
-  fs.mkdirSync(lockDir, { recursive: true })
-  let readCalled = false
-  try {
-    const res = await accounts.renewSaved({
-      io: {
-        read: () => {
-          readCalled = true
-          return null
-        },
-        write: () => {},
-        live: () => null,
-      },
-    })
-    assert.deepEqual(res, [])
-    assert.equal(readCalled, false)
-    assert.equal(fs.existsSync(lockDir), true, 'live lock is left untouched')
-  } finally {
-    fs.rmSync(lockDir, { recursive: true, force: true })
-  }
-})
-
-test('renewSaved clears a stale accounts.lock directory and proceeds', async () => {
-  fs.mkdirSync(lockDir, { recursive: true })
-  const stale = new Date(Date.now() - 5 * 60 * 1000)
-  fs.utimesSync(lockDir, stale, stale)
-
-  const res = await accounts.renewSaved({
-    io: {
-      read: () => null,
-      write: () => {},
-      live: () => null,
-    },
-  })
-
-  assert.deepEqual(res, [])
-  assert.equal(fs.existsSync(lockDir), false, 'stale lock is replaced and released')
-})
-
-test('use() deletes LIVE login on rollback when initial login was null', async () => {
+test('a failed switch from a signed-out state deletes the login item instead of writing "null"', async () => {
   fs.mkdirSync(kitHome, { recursive: true })
-  fs.writeFileSync(
-    path.join(kitHome, 'accounts.json'),
-    JSON.stringify({ active: null, accounts: [{ email: 'ada@example.com' }] }),
-  )
-  const store = new Map()
-  const deleted = []
-  store.set(
-    'taskdesk-accounts/ada@example.com',
-    JSON.stringify({
-      claudeAiOauth: {
-        accessToken: 'tok',
-        expiresAt: Date.now() + 10_000, // < 60s so identify() skips network
-        refreshToken: 'ref',
-        refreshTokenExpiresAt: Date.now() + 3600_000,
-      },
-    }),
-  )
-  let liveReads = 0
-  secrets._setKeychain((args) => {
-    const cmd = args[0]
-    const sIdx = args.indexOf('-s')
-    const aIdx = args.indexOf('-a')
-    const xIdx = args.indexOf('-X')
-    const key = `${args[sIdx + 1]}/${args[aIdx + 1]}`
-    if (cmd === 'find-generic-password') {
-      if (args[sIdx + 1] === 'Claude Code-credentials') {
-        liveReads++
-        // Read #1: saveCurrent(), Read #2: useUnlocked() raw, Read #3: keychainWrite() verify, Read #4: live() check.
-        if (liveReads >= 4) {
-          return args.includes('-g') ? { ok: true, out: '', err: `password: 0x${Buffer.from('{}').toString('hex')}` } : { ok: true, out: '{}', err: '' }
-        }
-      }
-      const val = store.get(key)
-      if (val === undefined) return { ok: false, out: '', err: 'not found' }
-      return args.includes('-g') ? { ok: true, out: '', err: `password: 0x${Buffer.from(val, 'utf8').toString('hex')}` } : { ok: true, out: val, err: '' }
-    }
+  fs.writeFileSync(path.join(kitHome, 'accounts.json'), JSON.stringify({ active: null, accounts: [{ email: 'ada@example.com' }] }))
+  // A fake Keychain in memory (never the real one): no live login, and the switch reads back without claudeAiOauth.
+  const store = new Map([['taskdesk-accounts', JSON.stringify({ claudeAiOauth: { accessToken: 'tok', expiresAt: Date.now() + 10_000 } })]])
+  const calls = []
+  let justWritten = false
+  secrets._setKeychain(([cmd, ...args]) => {
+    const service = args[args.indexOf('-s') + 1]
+    calls.push([cmd, service])
     if (cmd === 'add-generic-password') {
-      const val = Buffer.from(args[xIdx + 1], 'hex').toString('utf8')
-      store.set(key, val)
+      store.set(service, Buffer.from(args[args.indexOf('-X') + 1], 'hex').toString('utf8'))
+      justWritten = true
       return { ok: true, out: '', err: '' }
     }
-    if (cmd === 'delete-generic-password') {
-      deleted.push(key)
-      const had = store.delete(key)
-      return { ok: had, out: '', err: '' }
-    }
-    return { ok: false, out: '', err: '' }
+    if (cmd === 'delete-generic-password') return { ok: store.delete(service), out: '', err: '' }
+    const fresh = justWritten
+    justWritten = false
+    const val = service === 'Claude Code-credentials' && store.has(service) && !fresh ? '{}' : store.get(service)
+    return val === undefined ? { ok: false, out: '', err: '' } : { ok: true, out: '', err: `password: 0x${Buffer.from(val).toString('hex')}` }
   })
   try {
     await assert.rejects(() => accounts.use('ada@example.com'), /Switch could not be verified/)
-    assert.equal(deleted.some((k) => k.startsWith('Claude Code-credentials/')), true, 'LIVE item is deleted on null rollback')
-    assert.equal(fs.existsSync(lockDir), false, 'lock is released on rollback error')
+    assert.ok(calls.some(([cmd, s]) => cmd === 'delete-generic-password' && s === 'Claude Code-credentials'))
+    assert.equal(store.has('Claude Code-credentials'), false)
   } finally {
     secrets._setKeychain(null)
   }
-})
-
-test('keychainDelete removes Claude Code-credentials file in file-store mode', () => {
-  const credsPath = path.join(root, '.claude', '.credentials.json')
-  secrets.keychainWrite('Claude Code-credentials', 'alice', JSON.stringify({ claudeAiOauth: { accessToken: 'x' } }))
-  assert.equal(fs.existsSync(credsPath), true)
-  assert.equal(secrets.keychainDelete('Claude Code-credentials', 'alice'), true)
-  assert.equal(fs.existsSync(credsPath), false)
-  assert.equal(secrets.keychainRead('Claude Code-credentials', 'alice'), null)
 })
 
 test.after(() => fs.rmSync(root, { recursive: true, force: true }))

@@ -55,7 +55,9 @@ export function recentTranscripts(home = HOME, { days = 3, max = 10, now = Date.
     for (const n of names) {
       if (!n.endsWith('.jsonl')) continue
       const f = path.join(dir, n)
-      const m = fs.statSync(f).mtimeMs
+      const stat = fs.statSync(f, { throwIfNoEntry: false })
+      if (!stat?.isFile()) continue
+      const m = stat.mtimeMs
       if (now - m < days * 86400000) files.push([f, m])
     }
   }

@@ -5,105 +5,165 @@ import LocalAuthentication
 import Security
 import SwiftUI
 
-/// Connectors that ask you (server/vault.ts): a task asks for one; this screen shows the request, and "Approve" with
-/// Face ID lets that task use it. Every tool call is listed, and "End now" stops it at once. Google and Microsoft
-/// accounts are signed in on the server now (Taskdesk › Connectors); an account whose sign-in an older version kept on
-/// this phone still mints its access here until PHONE_ACCOUNTS_UNTIL in server/vault.ts (2027-06-30), and its row says
-/// to sign it in again on the server. Nothing new is added here.
+/// Settings › Passwords and keys, in the spec's blocks (SettingsTree.Passwords, web/settings.cases.json): the Passwords
+/// switch (a server's own vaults, FeatureSwitch) and the row to Keys (SecretsView, a page inside this one), Your vaults (Taskdesk's own, PasswordSettings.swift), Your devices
+/// (with the paired computer's Website logins row, ComputerLogins.swift), Copy a connected vault in, the connected password managers and
+/// connecting one (website logins, WebLogins.swift), and at the end the phone's own SMS codes and Fill in other apps
+/// (FillOtherApps.swift: Taskdesk as the phone's AutoFill provider). A connector at "Asks you"
+/// asks for each task's access on Settings › Connectors (LoginsView, ConnectorGrantSections below).
 struct VaultView: View {
     @EnvironmentObject var store: Store
+    @Environment(\.scenePhase) private var scenePhase
     @State private var page: VaultPage?
     /// Website logins from 1Password (WebLogins.swift), when the server has them.
     @State private var logins: WebLoginsPage?
+    /// The paired computer (the Mac part of /api/vault), for Your devices › Website logins.
+    @State private var mac: VaultMac?
+    /// The vaults as the web lists them, the devices and the connected managers (GET /api/passwords); nil: not loaded,
+    /// or a server before the phone could read it.
+    @State private var overview: PwOverview?
+    /// Taskdesk's own vaults, opened with this phone's sealed copy of their keys.
+    @StateObject private var vaults = PwSession()
     @State private var error: String?
-    @State private var busy: String?
-    @State private var note: (ok: Bool, text: String)?
-    @State private var confirmRemove: VaultAccount?
     /// A load is under way: the 3-second poll skips its turn instead of piling up requests behind a slow one.
     @State private var loading = false
-    /// Reload only while this page is on screen: under Passwords (pushed from here) the 3 s reload kept re-drawing
+    /// Reload only while this page is on screen: under a vault (pushed from here) the 3 s reload kept re-drawing
     /// the navigation stack the person was tapping in.
     @State private var onScreen = false
+    /// Keys that need you (GET /api/secrets/needs), shown on the Keys row.
+    @State private var keysNeed = 0
+    private var isDemo: Bool { store.pairing?.isDemo == true }
 
     var body: some View {
         List {
-            if let note {
-                Section { Label(note.text, systemImage: note.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(note.ok ? Color.green : Color.red).font(.subheadline) }
-            }
             if let error {
                 Section { Text(error).foregroundStyle(.red).font(.subheadline) }
             }
-            if let page {
-                let open = page.grants.filter { $0.state == "pending" }
-                if !open.isEmpty {
-                    Section(tr("Asks for access")) {
-                        ForEach(open) { g in requestRow(g, page) }
-                    }
-                }
-                let active = page.grants.filter { $0.state == "active" }
-                if !active.isEmpty {
-                    Section(tr("Account access now")) {
-                        ForEach(active) { g in activeRow(g, page) }
-                    }
-                }
-                SMSSections(requests: page.sms ?? [], reload: { await load(quiet: true) })
-                PasswordVaultsLink()
-                if let logins { WebLoginsSections(page: logins, reload: { await load(quiet: true) }) }
-                Section {
-                    if page.accounts.isEmpty { Text(tr("None yet")).foregroundStyle(.secondary) }
-                    ForEach(page.accounts) { a in
-                        HStack {
-                            let ok = a.isServerConnector || (VaultKeychain.has(a) && a.connector != nil)
-                            Image(systemName: ok ? "lock.fill" : "lock.slash").foregroundStyle(ok ? Color.green : Color.red)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(a.connector ?? a.email).font(.subheadline.weight(.medium))
-                                Text(accountLine(a)).font(.caption).foregroundStyle(.secondary)
-                            }
+            // The spec's top block: the Passwords switch (a server's own vaults) and the row to Keys, a page inside
+            // Passwords and keys on every app (web/settings.cases.json `parent`). Keys shows before the rest has loaded.
+            Section {
+                if page != nil, Host.isServer, !isDemo { FeatureSwitch(id: "passwords") }
+                if !isDemo {
+                    NavigationLink { SecretsView() } label: {
+                        LabeledContent {
+                            if keysNeed > 0 { Text(tr("{n} need you", ["n": keysNeed])).font(.caption.weight(.semibold)).foregroundStyle(.red) }
+                        } label: {
+                            Text(tr(SettingsTree.entry("secrets").key))
+                            Text(tr("Keys for programs and connectors"))
                         }
-                        .swipeActions { if !a.isServerConnector { Button(tr("Remove"), role: .destructive) { confirmRemove = a } } }
                     }
-                } header: { Text(tr("Connectors that ask you")) } footer: {
-                    Text(tr("Connectors at the level “Asks you”: every task needs your approval here first ({biometry}). Add Google, Microsoft and the others in Taskdesk › Connectors; their sign-in stays on the server.", ["biometry": Biometry.name]))
                 }
-                let past = page.grants.filter { $0.state != "pending" && $0.state != "active" }.prefix(10)
-                if !past.isEmpty {
-                    Section(tr("Earlier")) { ForEach(Array(past)) { g in pastRow(g, page) } }
+            }
+            if let page {
+                OwnVaultsSection(s: vaults, overview: overview, reload: { await loadVaults() })
+                let available = overview?.available == true
+                let computerLogins = mac.map(ComputerLoginsRows.shows) == true
+                if available || computerLogins {
+                    PwDevicesSection(overview: available ? overview : nil, mac: computerLogins ? mac : nil, logins: logins, reload: { await load(quiet: true) })
                 }
-            } else {
-                Section { ProgressView() }
+                if let o = overview, o.available {
+                    PwCopyInSection(overview: o, reload: { await loadVaults() })
+                }
+                if let logins { WebLoginsSections(page: logins, reload: { await load(quiet: true) }) }
+                SMSSections(requests: page.sms ?? [], reload: { await load(quiet: true) })
+                if vaults.page != nil { FillOtherAppsSection() }
+            } else if error == nil {
+                Section { SkeletonRows(count: 4) }
             }
         }
-        .navigationTitle(tr("Protected"))
+        .navigationTitle(tr(SettingsTree.entry("passwords").key))
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .refreshable { await load(); await loadVaults() }
         // Reads again every 3 s while the page is open: a loop in .task (ends with the page), not a Timer.publish kept in
         // the view, which started over each time the parent drew it again.
         .task {
+            if !isDemo, let api = store.api { keysNeed = (try? await api.secretsNeeds()) ?? 0 }
+            async let vaultsLoaded: Void = loadVaults()
             await load()
+            await vaultsLoaded
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
                 if onScreen && !loading { await load(quiet: true) }
             }
         }
-        .onAppear { onScreen = true }
-        .onDisappear { onScreen = false }
-        .confirmationDialog(tr("Remove {name}?", ["name": confirmRemove?.email ?? ""]), isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }), titleVisibility: .visible) {
-            Button(tr("Remove"), role: .destructive) { if let a = confirmRemove { Task { await remove(a) } } }
-        } message: { Text(tr("The sign-in is deleted from this phone and agents can no longer ask for it. To revoke it at the provider too, remove Taskdesk in the account's app permissions.")) }
+        .onAppear { onScreen = true; vaults.appeared() }
+        .onDisappear { onScreen = false; vaults.disappeared() }
+        .onChange(of: scenePhase) { _, p in if p == .background { vaults.lock() } }
     }
 
+    private func load(quiet: Bool = false) async {
+        guard let api = store.api else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let data = try await api.send("/api/vault", timeout: 20)
+            page = try JSONDecoder().decode(VaultPage.self, from: data)
+            logins = (try? JSONDecoder().decode(LoginsEnvelope.self, from: data))?.logins
+            mac = (try? JSONDecoder().decode(MacGuardPage.self, from: data))?.mac
+            if let logins { ItemVaults.learn(logins) }
+            error = nil
+        } catch { if !quiet { self.error = error.localizedDescription } }
+    }
 
-    private func accountLine(_ a: VaultAccount) -> String {
-        // A connector whose key or sign-in stays on the server: only the approval happens here.
-        if a.isServerConnector { return tr("Key or sign-in on the server · asks you here") }
-        // Its sign-in on this phone works until 2027-06-30 (server/vault.ts PHONE_ACCOUNTS_UNTIL); then only the server's.
-        // One without a connector (from before connector names) has no row in Connectors to move it from.
-        return a.connector == nil ? a.email : "\(a.email) · " + tr("sign in again on the server: Taskdesk › Connectors")
+    /// The person's own vaults: this phone's copies (PwSession) and the web's list (devices, connected managers).
+    private func loadVaults() async {
+        await vaults.load(store.api)
+        if let api = store.api { overview = try? await api.passwordsOverview() }
+    }
+}
+
+/// Settings › Connectors, the phone's own blocks at the end (server/vault.ts): a task asks for a connector at "Asks you";
+/// "Approve" with {biometry} lets that task use it. Every tool call is listed, and "End now" stops it at once. `middle`:
+/// the block between Account access now and Earlier (Connectors that ask you, LoginsView).
+struct ConnectorGrantSections<Middle: View>: View {
+    @EnvironmentObject var store: Store
+    let page: VaultPage
+    let reload: () async -> Void
+    @ViewBuilder let middle: Middle
+    @State private var busy: String?
+    @State private var note: (ok: Bool, text: String)?
+    private typealias C = SettingsTree.Connectors
+
+    var body: some View {
+        if let note {
+            Section { Label(note.text, systemImage: note.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(note.ok ? Color.green : Color.red).font(.subheadline) }
+        }
+        let open = page.grants.filter { $0.state == "pending" }
+        if !open.isEmpty {
+            Section(tr(C.asksForAccess)) {
+                ForEach(open) { g in requestRow(g) }
+            }
+            // A task's "Approve with Face ID" (ApprovalsCard): a protected-account request starts here at once.
+            .task(id: open.map(\.id).joined(separator: ",")) {
+                if let id = Push.shared.approveNow, let g = open.first(where: { $0.id == id }), busy == nil {
+                    Push.shared.approveNow = nil
+                    await approve(g)
+                }
+            }
+        }
+        let active = page.grants.filter { $0.state == "active" }
+        if !active.isEmpty {
+            Section(tr(C.accessNow)) {
+                ForEach(active) { g in activeRow(g) }
+            }
+        }
+        middle
+        // Earlier accesses on a page of their own (EarlierAccessView; Android: EarlierAccessScreen): the list grew long here.
+        let past = page.grants.filter { $0.state != "pending" && $0.state != "active" }
+        if !past.isEmpty {
+            Section(tr(C.earlier)) {
+                NavigationLink {
+                    EarlierAccessView(grants: past, page: page)
+                } label: {
+                    LabeledContent { Text("\(past.count)") } label: { Label(tr(C.earlierAccesses), systemImage: "clock.arrow.circlepath") } // i18n-ignore: a count
+                }
+            }
+        }
     }
 
     // MARK: - Rows
 
-    private func requestRow(_ g: VaultGrant, _ page: VaultPage) -> some View {
+    private func requestRow(_ g: VaultGrant) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(page.name(g.account)).font(.subheadline.weight(.semibold))
@@ -114,11 +174,12 @@ struct VaultView: View {
             Text("\(g.taskTitle) · \(g.minutes) min").font(.caption).foregroundStyle(.secondary) // i18n-ignore
             HStack {
                 Button {
-                    Task { await approve(g, page) }
+                    Task { await approve(g) }
                 } label: {
-                    if busy == g.id { ProgressView().frame(maxWidth: .infinity) } else { Label(tr("Approve"), systemImage: "faceid").frame(maxWidth: .infinity) }
+                    Label(tr("Approve"), systemImage: "faceid").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle())
+                .shimmer(busy == g.id)
                 Button(tr("Deny"), role: .destructive) { Task { await act(g, "deny") } }.buttonStyle(.bordered)
             }
             .disabled(busy != nil)
@@ -126,7 +187,7 @@ struct VaultView: View {
         .padding(.vertical, 4)
     }
 
-    private func activeRow(_ g: VaultGrant, _ page: VaultPage) -> some View {
+    private func activeRow(_ g: VaultGrant) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(page.name(g.account)).font(.subheadline.weight(.semibold))
@@ -141,18 +202,35 @@ struct VaultView: View {
         .padding(.vertical, 4)
     }
 
-    private func pastRow(_ g: VaultGrant, _ page: VaultPage) -> some View {
-        DisclosureGroup {
-            calls(g)
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(page.name(g.account)) · \(stateText(g))").font(.subheadline)
-                Text("\(g.taskTitle): \(g.reason)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            }
-        }
+    @ViewBuilder private func calls(_ g: VaultGrant) -> some View { GrantCalls(grant: g) }
+
+    // MARK: - Actions
+
+    /// Face ID reads the sign-in; it mints an access token at the provider (ApproveActions.connector).
+    private func approve(_ g: VaultGrant) async {
+        guard let api = store.api else { return }
+        busy = g.id
+        defer { busy = nil }
+        guard let n = await ApproveActions.connector(api: api, g, page) else { return }
+        Haptics.decided(ok: n.ok)
+        note = n
+        await reload()
     }
 
-    @ViewBuilder private func calls(_ g: VaultGrant) -> some View {
+    private func act(_ g: VaultGrant, _ action: String) async {
+        guard let api = store.api else { return }
+        do {
+            _ = try await api.send("/api/vault/grants/\(g.id)/\(action)", method: "POST", body: [:], timeout: 20)
+        } catch { note = (false, error.localizedDescription) }
+        await reload()
+    }
+}
+
+/// The calls of one access, newest first (the active rows above and EarlierAccessView).
+struct GrantCalls: View {
+    let grant: VaultGrant
+    var body: some View {
+        let g = grant
         if g.calls.isEmpty {
             Text(tr("No calls yet")).font(.caption).foregroundStyle(.secondary)
         } else {
@@ -166,6 +244,32 @@ struct VaultView: View {
             }
         }
     }
+}
+
+/// Settings › Connectors › Earlier accesses: every access that ended, was denied or not answered, newest first;
+/// a tap shows its calls.
+struct EarlierAccessView: View {
+    let grants: [VaultGrant]
+    let page: VaultPage
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(grants) { g in
+                    DisclosureGroup {
+                        GrantCalls(grant: g)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(page.name(g.account)) · \(stateText(g))").font(.subheadline) // i18n-ignore: its parts go through tr()
+                            Text("\(g.taskTitle): \(g.reason)").font(.caption).foregroundStyle(.secondary).lineLimit(2) // i18n-ignore: from the server
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(tr("Earlier accesses"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
 
     private func stateText(_ g: VaultGrant) -> String {
         switch g.state {
@@ -173,58 +277,6 @@ struct VaultView: View {
         case "expired": return tr("not answered")
         default: return g.calls.isEmpty ? tr("ended, nothing used") : tr("ended · {n} calls", ["n": g.calls.count])
         }
-    }
-
-    private func providerName(_ id: String, _ page: VaultPage) -> String { page.providers.first { $0.id == id }?.name ?? id }
-
-    // MARK: - Actions
-
-    private func load(quiet: Bool = false) async {
-        guard let api = store.api else { return }
-        loading = true
-        defer { loading = false }
-        do {
-            let data = try await api.send("/api/vault", timeout: 20)
-            page = try JSONDecoder().decode(VaultPage.self, from: data)
-            logins = (try? JSONDecoder().decode(LoginsEnvelope.self, from: data))?.logins
-            if let logins { ItemVaults.learn(logins) }
-            error = nil
-            // A task's "Approve with Face ID" (ApprovalsCard): a protected-account request starts here at once.
-            if let id = Push.shared.approveNow, let page, let g = page.grants.first(where: { $0.id == id && $0.state == "pending" }) {
-                Push.shared.approveNow = nil
-                await approve(g, page)
-            }
-        } catch { if !quiet { self.error = error.localizedDescription } }
-    }
-
-
-    /// Face ID reads the sign-in; it mints an access token at the provider (ApproveActions.connector).
-    private func approve(_ g: VaultGrant, _ page: VaultPage) async {
-        guard let api = store.api else { return }
-        busy = g.id
-        defer { busy = nil }
-        guard let n = await ApproveActions.connector(api: api, g, page) else { return }
-        Haptics.decided(ok: n.ok)
-        note = n
-        await load()
-    }
-
-    private func act(_ g: VaultGrant, _ action: String) async {
-        guard let api = store.api else { return }
-        do {
-            _ = try await api.send("/api/vault/grants/\(g.id)/\(action)", method: "POST", body: [:], timeout: 20)
-        } catch { note = (false, error.localizedDescription) }
-        await load()
-    }
-
-    private func remove(_ a: VaultAccount) async {
-        guard let api = store.api else { return }
-        VaultKeychain.delete(a)
-        do {
-            _ = try await api.send("/api/vault/accounts/remove", method: "POST", body: ["id": a.id], timeout: 20)
-        } catch { note = (false, error.localizedDescription) }
-        confirmRemove = nil
-        await load()
     }
 }
 
@@ -251,7 +303,7 @@ struct VaultAccount: Codable, Identifiable {
     var email: String
     var connector: String?
     var write: Bool?
-    /// Level "Never for agents" (set in Taskdesk › Connectors): no task gets it.
+    /// Level "Never for agents" (set in Settings › Connectors): no task gets it.
     var off: Bool?
     /// "connector": a connector at "Asks you" whose key or sign-in stays on the server; approving needs no sign-in here.
     var kind: String?
@@ -479,4 +531,8 @@ enum VaultKeychain {
     static func delete(_ a: VaultAccount) {
         KeychainNames.delete(service, account: key(a))
     }
+}
+
+extension ConnectorGrantSections where Middle == EmptyView {
+    init(page: VaultPage, reload: @escaping () async -> Void) { self.init(page: page, reload: reload, middle: { EmptyView() }) }
 }

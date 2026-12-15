@@ -27,7 +27,8 @@ const person = (id: string, name: string, admin: boolean) => ({
 fs.writeFileSync(path.join(process.env.TASKDESK_DATA, 'people.json'), JSON.stringify({ people: [person('ann', 'Ann', true), person('bob', 'Bob', false)] }));
 
 const store = await import('./store.ts');
-const { requestRelogin, reloginPerson, RETRY_MS } = await import('./relogin.ts');
+const { blocksReloginProvider, requestRelogin, requestCodexRelogin, reloginPerson, RETRY_MS } = await import('./relogin.ts');
+const { codexReloginIntro, codexReloginRunPrompt } = await import('./prompts.ts');
 
 const sent: { taskId: string; text: string }[] = [];
 const deliver = (taskId: string, text: string) => void sent.push({ taskId, text });
@@ -73,4 +74,39 @@ test('TASKDESK_RELOGIN=off turns it off', () => {
   } finally {
     delete process.env.TASKDESK_RELOGIN;
   }
+});
+
+test('Codex signed out: one run in the person\'s own "Codex re-login" task, per provider, then waits RETRY_MS', () => {
+  const now = 2_000_000_000_000;
+  const before = sent.length;
+  const id = requestCodexRelogin({ id: 'codex', name: 'Codex' }, 'bob', deliver, { now });
+  assert.ok(id);
+  const t = store.getTask(id!)!;
+  assert.equal(t.title, 'Codex re-login');
+  assert.equal(t.owner, 'bob');
+  const text = sent.at(-1)!.text;
+  assert.match(text, /codex login --device-auth/);
+  assert.match(text, /CODEX_HOME="\$HOME\/\.codex"/);
+  assert.match(text, /auth\.openai\.com\/codex\/device/);
+  assert.match(text, /nine boxes/);
+  // Not again within RETRY_MS; forced or later yes, same task.
+  assert.equal(requestCodexRelogin({ id: 'codex', name: 'Codex' }, 'bob', deliver, { now: now + 60_000 }), null);
+  assert.equal(requestCodexRelogin({ id: 'codex', name: 'Codex' }, 'bob', deliver, { now: now + 60_000, force: true }), id);
+  // Another Codex account of Bob: its own folder, its own wait, the same task.
+  assert.equal(requestCodexRelogin({ id: 'codex-2', name: 'Codex 2', account: 'codex-2' }, 'bob', deliver, { now: now + 60_000 }), id);
+  assert.match(sent.at(-1)!.text, /CODEX_HOME="\$HOME\/\.codex-accounts\/codex-2"/);
+  assert.deepEqual(t.codexReloginTargets, ['codex', 'codex-2']);
+  assert.equal(sent.length, before + 3);
+  // Never the Claude re-login task, and nobody's on a shared server without a person.
+  assert.notEqual(id, requestRelogin({ id: 'bob-own', email: 'bob@acme.test', owner: 'bob' }, deliver, { now, force: true }));
+  assert.equal(requestCodexRelogin({ id: 'codex', name: 'Codex' }, null, deliver, { now, force: true }), null);
+  assert.equal(requestCodexRelogin({ id: 'codex', name: 'Codex' }, 'ghost', deliver, { now, force: true }), null);
+});
+
+test('an existing recovery task keeps its exclusion after an upgrade', () => {
+  const task = store.createTask({ prompt: codexReloginIntro('Ann'), cwd: dir, model: 'sonnet' });
+  const target = { id: 'codex-9', kind: 'codex' as const, name: 'Codex 9', account: 'codex-9' };
+  store.addEvent(task.id, { kind: 'user', by: 'system', mode: 'continue', text: codexReloginRunPrompt(target) });
+  assert.equal(blocksReloginProvider(task, target), true);
+  assert.equal(blocksReloginProvider(task, { ...target, id: 'codex' }), false);
 });

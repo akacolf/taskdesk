@@ -54,11 +54,25 @@ function keyLabel(spec) {
   if (spec === 'hidpp:259') return 'Dictation key 🎤 (Logitech)';
   return spec.startsWith('hid:') ? `Special key (${spec.slice(4)})` : spec;
 }
+/** The hands-free key (start, and stop again) as an Electron accelerator. */
+const TOGGLE = 'Control+Alt+D';
+const MODS = ['Control', 'Alt', 'Shift', 'Command', 'Super'];
+/** A hands-free key the person may set: one or more modifiers, then one key (A–Z, 0–9, F1–F24, Space). */
+function validToggle(v) {
+  if (typeof v !== 'string') return false;
+  const parts = v.split('+');
+  const k = parts.pop();
+  return parts.length > 0 && parts.every((m) => MODS.includes(m)) && new Set(parts).size === parts.length && /^([A-Z0-9]|F([1-9]|1[0-9]|2[0-4])|Space)$/.test(k);
+}
+/** A hold key the helper reports (`fn`, `key:<code>`, `hid:…`, `hidpp:<n>`). */
+const validKey = (v) => typeof v === 'string' && /^(fn|key:\d{1,4}|hidpp:\d{1,5}|hid:[\w:.-]{1,40})$/.test(v);
 function loadConfig() {
+  const base = { key: 'fn', fn: true, builtIn: true, toggle: TOGGLE };
   try {
-    return { key: 'fn', fn: true, builtIn: true, ...JSON.parse(fs.readFileSync(CONFIG, 'utf8')) };
+    const c = { ...base, ...JSON.parse(fs.readFileSync(CONFIG, 'utf8')) };
+    return validToggle(c.toggle) ? c : { ...c, toggle: TOGGLE };
   } catch {
-    return { key: 'fn', fn: true, builtIn: true };
+    return base;
   }
 }
 
@@ -86,7 +100,7 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
   let config = loadConfig();
   // The person's dictation languages (GET /api/dictate): Apple Speech needs one.
   let languages = [];
-  // Apple Speech on this Mac (Settings › Dictation, `config.speech`): the audio stays here, only the text goes to Taskdesk.
+  // Apple Speech on this Mac (Settings › Voice, `config.speech`): the audio stays here, only the text goes to Taskdesk.
   // The default where this Mac has it (macOS 26): no model to download and nothing on the service's CPU. `service`:
   // the person turned it off, Taskdesk transcribes.
   let appleHere = false;
@@ -104,10 +118,10 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
     sendKeys();
     onChange();
   }
-  // The person's voice input switch (Settings › Tasks and replies, `voice`): off, the keys are let go (another tool such as
+  // The person's voice input switch (Settings › Voice, `voice`): off, the keys are let go (another tool such as
   // another dictation tool can have fn) and nothing starts. Read from GET /api/dictate (`off`); an unreachable service keeps the last.
   let voiceOff = false;
-  // Also read right before Apple Speech writes something down (`fresh`), so a language just added in Settings › Dictation
+  // Also read right before Apple Speech writes something down (`fresh`), so a language just added in Settings › Voice
   // counts at once and not only after the next 15 s read.
   async function readVoice(ms = 5000) {
     try {
@@ -493,7 +507,7 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
       setTimeout(() => !rec && overlay?.hide(), 700);
       return;
     }
-    // The clean-up (Settings › Dictation › Clean up transcripts, the person's one switch): Taskdesk answers with the text
+    // The clean-up (Settings › Voice › Clean up transcripts, the person's one switch): Taskdesk answers with the text
     // as it is when it is off. Apple Speech's text also gets the person's dictionary and filler words there (`finish`).
     {
       say('dict:text', { text });
@@ -529,6 +543,16 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
   }
 
   // "Set key…": the next special key the person presses becomes the dictation key.
+  // Settings › Voice › Hold to talk › Change: waits for the key the helper learns (null: none or timed out).
+  let learning = null;
+  function learnKey() {
+    if (!helper) return Promise.resolve(null);
+    learning?.(null);
+    return new Promise((resolve) => {
+      learning = resolve;
+      learn();
+    });
+  }
   function learn() {
     if (!helper) return;
     if (!overlay) makeOverlay();
@@ -538,13 +562,18 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
     helper.stdin.write('learn\n');
   }
   function learned(spec) {
+    const fromSettings = learning;
+    learning = null;
     if (spec) {
-      saveConfig(spec === 'fn' ? { fn: true } : { key: spec });
+      // From Settings the key replaces the hold key; from the menu it is added (fn stays on).
+      if (fromSettings) saveConfig(spec === 'fn' ? { fn: true, key: 'fn' } : { fn: false, key: spec });
+      else saveConfig(spec === 'fn' ? { fn: true } : { key: spec });
       send('dict:state', { state: 'learned', message: spec === 'fn' ? 'fn / 🌐' : keyLabel(spec) });
     } else send('dict:state', { state: 'learn-failed' });
     setTimeout(() => {
       if (!rec) overlay?.hide();
     }, spec ? 1800 : 4000);
+    fromSettings?.(spec || null);
   }
 
   function insert(text, target, id = '') {
@@ -751,13 +780,26 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
   if (process.platform !== 'darwin') helperState = 'missing';
   // Windows and Linux have no fn helper: Ctrl+Alt+D starts and stops dictation everywhere, also in another app (the
   // text goes into the app in front), not only while Taskdesk has the focus.
-  if (process.platform !== 'darwin') {
+  let registered = null;
+  /** The hands-free key on Windows and Linux, in every app; true when it works (false: another app has it). */
+  function registerToggle() {
+    if (process.platform === 'darwin') return true;
+    if (registered === config.toggle) return true;
     try {
-      if (!globalShortcut.register('Control+Alt+D', () => (rec ? stop() : start('free')))) log('Ctrl+Alt+D is taken by another app');
+      if (registered) globalShortcut.unregister(registered);
+      registered = null;
+      if (!globalShortcut.register(config.toggle, () => (rec ? stop() : start('free')))) {
+        log(`${config.toggle} is taken by another app`);
+        return false;
+      }
+      registered = config.toggle;
+      return true;
     } catch (err) {
       log('global shortcut:', err.message);
+      return false;
     }
   }
+  registerToggle();
   makeOverlay();
   // The helper starts once the voice input switch is known (an unreachable service: on, as before).
   void readVoice().finally(syncHelper);
@@ -765,6 +807,8 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
   let liveApple = null;
   let liveSeq = 0;
   const stopLiveApple = async (id) => {
+    // A stop while a start is still in flight: the start then stops the session it gets.
+    if (id == null || id === liveSeq) liveSeq++;
     if (!liveApple || (id != null && liveApple.id !== id)) return;
     const s = liveApple.session;
     liveApple = null;
@@ -779,7 +823,7 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
       helper?.stdin.write('ask\n');
     },
     toggle: (target) => (rec ? stop() : start('free', target)),
-    /** Settings › Dictation: Apple Speech on this Mac ({available, why, locales, on}) and turning it on or off. */
+    /** Settings › Voice: Apple Speech on this Mac ({available, why, locales, on}) and turning it on or off. */
     appleSpeech: async () => ({ ...(await apple.status()), on: onMac() }),
     setAppleSpeech: (on) => saveConfig({ speech: on ? 'apple' : 'service' }),
     /** Live on-device Apple Speech preview while recording in a composer box. */
@@ -805,7 +849,7 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
       if (liveApple && liveApple.id === id) liveApple.session.push(pcm);
     },
     appleLiveStop: (id) => stopLiveApple(id),
-    /** Settings › Dictation › Test: a WAV through Apple Speech and the clean-up, the way a dictation goes. */
+    /** Settings › Voice › Test: a WAV through Apple Speech and the clean-up, the way a dictation goes. */
     appleTest: async (audio) => {
       await stopLiveApple();
       await readVoice(1500);
@@ -817,11 +861,36 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
       const text = raw ? await polish(raw, locale.split(/[-_]/)[0].toLowerCase()) : '';
       return { raw, text, ms, cleanupMs: raw ? Date.now() - t : 0, engine: 'Apple Speech', language: locale };
     },
-    /** Settings › Dictation › Microphone: this computer's order (labels, "default" for the system's). */
+    /** Settings › Voice › Shortcuts: this computer's dictation keys. `hold`: fn and/or another key held to talk (only
+     *  where the fn helper runs, the Mac); `toggle`: the hands-free key. */
+    shortcuts: () => ({
+      hold: helperState === 'missing' ? null : { fn: !!config.fn, key: config.key === 'fn' ? null : config.key, label: config.key === 'fn' ? null : keyLabel(config.key) },
+      toggle: config.toggle,
+      taken: process.platform !== 'darwin' && registered !== config.toggle,
+    }),
+    /** Settings › Voice › Shortcuts: `{fn?, key?, toggle?}`; a wrong value is refused (false). */
+    setShortcuts: (patch) => {
+      const next = {};
+      if (patch && typeof patch.fn === 'boolean') next.fn = patch.fn;
+      if (patch && patch.key !== undefined) {
+        if (!validKey(patch.key)) return false;
+        next.key = patch.key;
+      }
+      if (patch && patch.toggle !== undefined) {
+        if (!validToggle(patch.toggle)) return false;
+        next.toggle = patch.toggle;
+      }
+      if (!Object.keys(next).length) return false;
+      saveConfig(next);
+      return registerToggle();
+    },
+    /** Settings › Voice › Hold to talk › Change: the next special key the person holds (the helper's learn). */
+    learnKey: () => learnKey(),
+    /** Settings › Voice › Microphone: this computer's order (labels, "default" for the system's). */
     setMics: (order) => saveConfig({ mics: Array.isArray(order) ? order.filter((x) => typeof x === 'string').slice(0, 50) : [] }),
     /** Menu items for View › Dictation. */
     menu: () => [
-      ...(voiceOff ? [{ label: L('Voice input is off (Settings › Tasks and replies)'), enabled: false }, { type: 'separator' }] : []),
+      ...(voiceOff ? [{ label: L('Voice input is off (Settings › Voice)'), enabled: false }, { type: 'separator' }] : []),
       ...(helperState === 'noperm'
         ? [
             {
@@ -834,7 +903,7 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
             { type: 'separator' },
           ]
         : []),
-      { label: L('Start / Stop Dictation'), accelerator: 'Ctrl+Alt+D', click: () => (rec ? stop() : start('free')) },
+      { label: L('Start / Stop Dictation'), accelerator: config.toggle, click: () => (rec ? stop() : start('free')) },
       // fn and the extra key come from the Mac's helper (taskdesk-fn); elsewhere the shortcut above works in every app
       // (Windows pastes the text there, Linux leaves it on the clipboard).
       ...(process.platform !== 'darwin' ? [...micMenu()] : macKeys()),
@@ -842,11 +911,11 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
     quit: () => {
       quitting = true;
       helper?.kill();
-      if (process.platform !== 'darwin') globalShortcut.unregister('Control+Alt+D');
+      if (registered) globalShortcut.unregister(registered);
     },
     capture: () => overlay?.webContents.capturePage(), // tests and screenshots
     popup: (text) => showPopup(text), // tests and screenshots
   };
 }
 
-module.exports = { setup, keyLabel, micText };
+module.exports = { setup, validToggle, validKey };

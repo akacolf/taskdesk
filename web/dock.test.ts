@@ -85,7 +85,10 @@ test('a new card lets go of the empty reply box, also after a send kept it open 
   // Text the person typed while the agent worked stays where it is.
   assert.equal(letGoOfBox(open(sent), open(next), 'half a sentence'), false);
   assert.equal(letGoOfBox(open(sent), open(next), '  \n'), true, 'blank text is no text');
-  // The same card staying open (an Explain, a question with Q) or a card going away: nothing to do.
+  // A voice message being recorded (or still written down) holds the box like typed text: the card never takes it.
+  assert.equal(letGoOfBox(open(sent), open(next), '', true), false, 'a card must never close the box of a recording');
+  assert.equal(letGoOfBox(open([first]), open(next), '', true), false, 'nor a card that replaces the open one');
+  // The same card staying open (an Explain, a question the agent only answers) or a card going away: nothing to do.
   assert.equal(letGoOfBox(open(next), open(next), ''), false);
   assert.equal(letGoOfBox(open(next), open(sent), ''), false);
   assert.equal(letGoOfBox(null, null, ''), false);
@@ -212,13 +215,13 @@ test('a voice message in which nothing was said does not close the done card', (
 
 test('any message of the person below an open card takes the card off the screen at once (also Q and side questions)', () => {
   const a = ask('Hosting: what next?', { options: [{ label: 'Hetzner' }, { label: 'OVH' }] });
-  // Sent without the card's id (a question with Q, no focused card), the service has not marked it yet.
+  // Sent without the card's id (a question the agent only answers, no focused card), the service has not marked it yet.
   for (const m of [user('What does OVH cost?', { mode: 'wait' }), user('Something else first'), user('typed', { local: true })]) {
     assert.deepEqual(dockOf([a, m], true).asks, [], m.id);
     assert.deepEqual([...answeredBelow([a, m])], [a.id]);
   }
-  // Taskdesk's own messages, an agent's, and an Explain click keep it.
-  for (const m of [user('run', { by: 'system' }), user('go on', { by: 'orchestrator' }), user('from a Bot', { by: 'agent' }), user('?', { explain: true })])
+  // Taskdesk's own messages (also another task's agent's note) and an Explain click keep it.
+  for (const m of [user('run', { by: 'system' }), user('go on', { by: 'orchestrator' }), user('?', { explain: true })])
     assert.equal(dockOf([a, m], true).asks[0]?.id, a.id, m.id);
   // A card the agent puts up again after the message is open.
   const again = ask('Hosting: what next?');

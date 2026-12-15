@@ -4,6 +4,10 @@
 // and sessions. Messages are routed by session id; ids are renumbered so clients never see each other's answers.
 // Agents can be paused (their messages wait until resume) and their activity per tab is tracked for the live view's
 // "agent is using this tab" bar. Message contents are never logged (typed text and pasted keys pass through here).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
 
@@ -83,7 +87,113 @@ export class SocketTransport extends EventEmitter {
 
 /** Methods an agent may not call: closing or crashing the shared browser (the service owns its life). Extensions.* too:
  * only Taskdesk loads extensions (its live video, livevideo.ts), and an agent may not read their storage. */
-const AGENT_BLOCKED = new Set(['Browser.close', 'Browser.crash', 'Browser.crashGpuProcess', 'Target.exposeDevToolsProtocol']);
+const AGENT_BLOCKED = new Set(['Browser.close', 'Browser.crash', 'Browser.crashGpuProcess', 'Target.exposeDevToolsProtocol', 'Target.openDevTools']);
+/**
+ * Where downloads go is Taskdesk's setting (browserdownloads.ts). Chrome runs as the service's user, so an agent's own
+ * `downloadPath` would let a page it opens write a file into any folder the service can write to. The call is answered
+ * with success and never reaches Chrome, so a client that sets it while it connects (Playwright, Puppeteer) still works.
+ */
+const AGENT_DOWNLOAD_SETTING = new Set(['Browser.setDownloadBehavior', 'Page.setDownloadBehavior']);
+/**
+ * A URL the server browser may open: http(s) or about:blank, the address bar's rule (navUrl in browser.ts). Nothing
+ * else (file:, chrome:, devtools:, view-source:, data:, javascript:, extension pages): Chrome runs as the service's
+ * user, so a file: page would show an agent files its own Linux user may not read. Checked on the raw text: Chrome
+ * drops leading spaces before it parses, so " file:" must not pass. Chrome itself refuses a page's own navigation or
+ * window.open to these schemes, so the calls that load a URL by CDP (AGENT_NAV) are the way in.
+ */
+export function webUrl(s: string): string | null {
+  if (s === 'about:blank') return s;
+  if (!/^https?:\/\//i.test(s)) return null;
+  try {
+    const u = new URL(s);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * A file an agent may put into a page's file input (DOM.setFileInputFiles): Chrome runs as the service's user, so a
+ * path there could upload a file only the service may read (its data, tokens, a teammate's task folder) to a site the
+ * agent chose. Only a file every local user may read anyway passes: an absolute path whose real file has the
+ * others-read bit and whose folders all have the others-search bit (an agent may need chmod o+r and o+x on its folders first, with a umask like 027). Tests
+ * `server/cdpfileinput.test.ts`.
+ */
+export function publicFile(p: unknown): boolean {
+  if (typeof p !== 'string' || !path.isAbsolute(p)) return false;
+  try {
+    const real = fs.realpathSync(p);
+    const st = fs.statSync(real);
+    if (!st.isFile() || !(st.mode & 0o004)) return false;
+    for (let d = path.dirname(real); ; d = path.dirname(d)) {
+      if (!(fs.statSync(d).mode & 0o001)) return false;
+      if (d === path.dirname(d)) return true;
+    }
+  } catch {
+    return false;
+  }
+}
+/** Largest file an agent may upload (the live view's limit too). */
+const STAGE_MAX = 50 * 1024 * 1024;
+/** How long a staged copy stays (the page reads it when it submits or reads the input). */
+const STAGE_KEEP_MS = 60 * 60_000;
+/**
+ * A copy of an agent's upload file the page gets instead of the agent's path, or null when publicFile refuses it.
+ * Chrome reads a file input's file only when the page uses it (submit, FileReader), by path: the agent could point the
+ * checked path at a file of the service by then (a symlink or a rename). The copy is read through the descriptor
+ * whose mode was checked and lives in a folder of the service's own (`dir`, 0700).
+ */
+export function stageFile(p: unknown, dir: string): string | null {
+  if (!publicFile(p)) return null;
+  let fd = -1;
+  try {
+    fd = fs.openSync(fs.realpathSync(p as string), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || !(st.mode & 0o004) || st.size > STAGE_MAX) return null;
+    const into = fs.mkdtempSync(path.join(dir, 'agent-upload-'));
+    fs.chmodSync(into, 0o700);
+    const out = path.join(into, path.basename(p as string));
+    fs.writeFileSync(out, fs.readFileSync(fd), { mode: 0o600 });
+    setTimeout(() => fs.rmSync(into, { recursive: true, force: true }), STAGE_KEEP_MS).unref();
+    return out;
+  } catch {
+    return null;
+  } finally {
+    if (fd >= 0) fs.closeSync(fd);
+  }
+}
+/** Agent calls that load the URL in their `url` (when given and not empty: a new tab without one is blank); it must pass webUrl. */
+const AGENT_NAV = new Set(['Page.navigate', 'Target.createTarget', 'Fetch.continueRequest', 'Network.continueInterceptedRequest', 'Network.loadNetworkResource']);
+/**
+ * The rules every agent connection follows, here and in the person's Chrome on the Mac (browser_mac, macrules.ts):
+ * null lets the call go on, else the answer the agent gets instead of Chrome's (AGENT_BLOCKED, AGENT_DOWNLOAD_SETTING,
+ * AGENT_NAV). Local files (uploadFiles) each side checks itself: the server browser copies them (stageFile), the Mac's
+ * Chrome takes none.
+ */
+export function agentRule(method: string, params: Record<string, unknown> | undefined): { error: string } | { result: Record<string, never> } | null {
+  if (AGENT_BLOCKED.has(method) || method.startsWith('Extensions.')) return { error: `${method} is not allowed here: Taskdesk owns this browser.` };
+  // Flat sessions only: a non-flat one carries its calls inside Target.sendMessageToTarget, where none of these rules
+  // look. Puppeteer, Playwright and chrome-devtools-mcp use flat sessions anyway.
+  if (method === 'Target.sendMessageToTarget') return { error: `${method} is not allowed here: use flat sessions (flatten: true).` };
+  if ((method === 'Target.attachToTarget' || (method === 'Target.setAutoAttach' && params?.autoAttach !== false)) && params?.flatten !== true) return { error: `${method}: only flat sessions here (flatten: true).` };
+  if (AGENT_DOWNLOAD_SETTING.has(method)) return { result: {} };
+  const url = params?.url;
+  if (AGENT_NAV.has(method) && typeof url === 'string' && url !== '' && !webUrl(url)) return { error: `${method}: only http(s) pages and about:blank open in this browser.` };
+  return null;
+}
+/**
+ * Where a call names local files for a page, or undefined: a file input's (DOM.setFileInputFiles, always, also without
+ * `files`) or a drop's (Input.dispatchDragEvent's data.files, when given). The object holds the `files` to check.
+ */
+export function uploadFiles(method: string, params: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (method === 'DOM.setFileInputFiles') return params ?? {};
+  const data = method === 'Input.dispatchDragEvent' ? params?.data : undefined;
+  if (data && typeof data === 'object' && (data as Record<string, unknown>).files !== undefined) return data as Record<string, unknown>;
+  return undefined;
+}
+/** A browser target an agent may never attach to: an extension's worker or page (it holds the extension's chrome.* powers). */
+export function extensionTarget(url: unknown): boolean {
+  return typeof url === 'string' && /^chrome-extension:/i.test(url.trimStart());
+}
 /** Agent calls that use a tab (navigate, input, look at it, bring it to the front), not the setup on attach. */
 export const USES_TAB = /^(Page\.(navigate|reload|navigateToHistoryEntry|captureScreenshot|bringToFront|printToPDF)|Input\.\w+|Accessibility\.getFullAXTree|Target\.activateTarget|Emulation\.setDeviceMetricsOverride)$/;
 /** An agent message within this window counts as "the agent is using this tab". */
@@ -94,8 +204,8 @@ export const RESUME_MS = 3_000;
 export const THAW_MS = 5_000;
 /** Each call of a redraw (a tab shown after a thaw in the background) waits at most this long. */
 export const REDRAW_STEP_MS = 3_000;
-/** Brief pause between tab switches in redraw() so Chromium's renderer processes WasShown → WasHidden → WasShown instead of coalescing back-to-back activations under load. */
-export const REDRAW_PAUSE_MS = 50;
+/** redraw() reads the tab's visibility this often while it waits for Chrome to apply a switch. */
+const REDRAW_POLL_MS = 20;
 /**
  * Calls Chrome answers at once on a frozen page (each tested on one): what an agent's client (chrome-devtools-mcp,
  * Puppeteer) and Taskdesk's watchers send to every tab when they attach. They neither thaw a tab nor count as its use,
@@ -282,7 +392,9 @@ export class CdpMux extends EventEmitter {
   private nextClient = 1;
   private readonly clients = new Set<MuxClient>();
   /** our id → who asked and with which id (null client = the mux itself). */
-  private readonly pending = new Map<number, { client: MuxClient | null; id: number | undefined; method: string; target?: string; tab?: string; resolve?: (m: Raw) => void }>();
+  private readonly pending = new Map<number, { client: MuxClient | null; id: number | undefined; method: string; target?: string; parent?: string; tab?: string; resolve?: (m: Raw) => void }>();
+  /** A client's session → the session it was made on (a detach goes there: Chrome refuses it on the root connection). */
+  private readonly parents = new Map<string, string>();
   /** sessionId → owning client. */
   private readonly owners = new Map<string, MuxClient>();
   /** sessionId → targetId (pages the sessions are attached to). */
@@ -296,12 +408,19 @@ export class CdpMux extends EventEmitter {
   /** Tabs thawed in the background and not shown since (redraw): the first time a client brings one to the front, the
    *  mux shows another tab and it again first, so it draws. */
   private readonly thawedHidden = new Set<string>();
-  /** Pause between tab activations inside redraw() so Chromium's compositor processes each visibility change. */
-  redrawPauseMs = REDRAW_PAUSE_MS;
+  /** How long each step of redraw() may take (tests set it lower). */
+  redrawStepMs = REDRAW_STEP_MS;
+  /** The isolated world redraw() reads a tab's visibility in (random: a page cannot look for it). */
+  private readonly redrawWorld = `r${randomBytes(6).toString('hex')}`;
   /** targetId → when a client (not the freezer) last sent something for this tab. */
   readonly lastUse = new Map<string, number>();
   /** targetId → calls of clients on this tab that Chrome has not answered yet (a tab mid-call is never frozen). */
   readonly inFlight = new Map<string, number>();
+  /** Sessions of an agent's auto-attach to an extension, detached at once: their detach event is not passed on. */
+  private readonly hidden = new Set<string>();
+  /** targetId → its url, from Chrome's target discovery (on once the first agent connects): a tab that becomes an extension's page loses its agents. */
+  private readonly urls = new Map<string, string>();
+  private discovering = false;
   paused = false;
   dead = false;
   /** Values Taskdesk filled into pages (website logins, loginfill.ts, cardfill.ts): scrubbed from everything agents get. */
@@ -316,6 +435,8 @@ export class CdpMux extends EventEmitter {
    * only on tabs; the wait keeps the agent's order (it runs in the client's input chain).
    */
   pace: ((target: string, method: string, params: Record<string, unknown>) => number) | null = null;
+  /** Where agents' upload files are copied for Chrome (stageFile): a folder of the service's own Chrome can read. */
+  stageDir: () => string = () => os.tmpdir();
   private readonly transport: Transport;
 
   constructor(transport: Transport) {
@@ -363,6 +484,10 @@ export class CdpMux extends EventEmitter {
     c.browserSession = r.result.sessionId as string;
     this.owners.set(c.browserSession, c);
     this.clients.add(c);
+    if (kind === 'agent' && !this.discovering) {
+      this.discovering = true;
+      void this.root('Target.setDiscoverTargets', { discover: true });
+    }
     return c;
   }
 
@@ -379,7 +504,10 @@ export class CdpMux extends EventEmitter {
     if (c.closed) return;
     c.closed = true;
     this.clients.delete(c);
-    for (const s of c.sessions) this.owners.delete(s);
+    for (const s of c.sessions) {
+      this.owners.delete(s);
+      this.parents.delete(s);
+    }
     this.owners.delete(c.browserSession);
     // Detaching the browser session drops its auto-attach (no tab waits for a debugger that left) and its child sessions.
     if (!this.dead) {
@@ -451,12 +579,14 @@ export class CdpMux extends EventEmitter {
    * A tab frozen and thawed in the background (tabfreeze.ts) that never painted can stay without frames when it is
    * brought to the front: it runs, but Chrome makes no frame for it and a screenshot of it hangs (Chrome's freeze also
    * forces the tab hidden, and the thaw does not show it again). Showing another tab and it again gets it drawing. Done
-   * once, before a client's message that brings it to the front (Target.activateTarget, Page.bringToFront).
+   * once, before a client's message that brings it to the front (Target.activateTarget, Page.bringToFront). Each switch
+   * waits until Chrome applied it (the tab reads visible, then hidden, in an isolated world of the mux's own), at most
+   * redrawStepMs per switch: a fixed pause was too short on a loaded machine, and Chrome merged the switches.
    */
   private async redraw(targetId: string): Promise<void> {
     this.thawedHidden.delete(targetId);
-    const call = (method: string, params: Record<string, unknown>) =>
-      Promise.race([this.root(method, params), new Promise<Raw>((r) => setTimeout(() => r({ error: { code: -32000, message: 'timed out' } }), REDRAW_STEP_MS).unref())]);
+    const call = (method: string, params: Record<string, unknown>, sessionId?: string, until = Date.now() + this.redrawStepMs) =>
+      Promise.race([this.root(method, params, sessionId), new Promise<Raw>((r) => setTimeout(() => r({ error: { code: -32000, message: 'timed out' } }), Math.max(0, until - Date.now())).unref())]);
     const r = await call('Target.getTargets', {});
     const pages = ((r.result?.targetInfos ?? []) as { targetId: string; type: string }[]).filter((t) => t.type === 'page' && t.targetId !== targetId);
     if (!pages.length) return;
@@ -465,17 +595,37 @@ export class CdpMux extends EventEmitter {
     const win = async (t: string) => ((await call('Browser.getWindowForTarget', { targetId: t })).result?.windowId as number | undefined) ?? -1;
     const mine = await win(targetId);
     let other = candidates[0].targetId;
+    let same = false;
     for (const p of candidates) {
       if ((await win(p.targetId)) === mine) {
         other = p.targetId;
+        same = true;
         break;
       }
     }
-    const pause = () => (this.redrawPauseMs > 0 ? new Promise<void>((r) => setTimeout(r, this.redrawPauseMs).unref()) : Promise.resolve());
-    await call('Target.activateTarget', { targetId });
-    await pause();
-    await call('Target.activateTarget', { targetId: other });
-    await pause();
+    // A session and world of the mux's own: no Runtime.enable and nothing in the page's world (bot checks see those).
+    let until = Date.now() + this.redrawStepMs;
+    const sessionId = (await call('Target.attachToTarget', { targetId, flatten: true }, undefined, until)).result?.sessionId as string | undefined;
+    try {
+      // A page target's main frame has the target's id.
+      const contextId = sessionId ? ((await call('Page.createIsolatedWorld', { frameId: targetId, worldName: this.redrawWorld, grantUniveralAccess: false }, sessionId, until)).result?.executionContextId as number | undefined) : undefined;
+      const shown = async (want: 'visible' | 'hidden', until: number) => {
+        if (contextId === undefined) return;
+        while (Date.now() < until) {
+          const v = await call('Runtime.evaluate', { expression: 'document.visibilityState', contextId, returnByValue: true }, sessionId, until);
+          if (v.error || v.result?.result?.value === want) return;
+          await new Promise((r) => setTimeout(r, REDRAW_POLL_MS).unref());
+        }
+      };
+      await call('Target.activateTarget', { targetId }, undefined, until);
+      await shown('visible', until);
+      until = Date.now() + this.redrawStepMs;
+      await call('Target.activateTarget', { targetId: other }, undefined, until);
+      // Showing a tab of another window does not hide this one.
+      if (same) await shown('hidden', until);
+    } finally {
+      if (sessionId) void this.root('Target.detachFromTarget', { sessionId }).catch(() => {});
+    }
   }
 
   /** Agents active on a target within ACTIVE_MS (or on any target when targetId is empty). */
@@ -509,16 +659,28 @@ export class CdpMux extends EventEmitter {
     } catch {
       return;
     }
-    if (typeof m.id !== 'number' || typeof m.method !== 'string') return;
+    if (typeof m?.id !== 'number' || typeof m.method !== 'string') return;
     if (c.kind === 'agent' && this.paused) {
       c.queue.push(text);
       return;
     }
     const answer = (error: string) => c.sink(JSON.stringify({ id: m.id, error: { code: -32000, message: error }, ...(m.sessionId ? { sessionId: m.sessionId } : {}) }));
-    if (c.kind === 'agent' && (AGENT_BLOCKED.has(m.method) || m.method.startsWith('Extensions.'))) return answer(`${m.method} is not allowed here: Taskdesk owns this browser.`);
+    if (c.kind === 'agent') {
+      const rule = agentRule(m.method, m.params);
+      if (rule && 'error' in rule) return answer(rule.error);
+      if (rule) return c.sink(JSON.stringify({ id: m.id, result: rule.result, ...(m.sessionId ? { sessionId: m.sessionId } : {}) }));
+      // Local files into a page: a file input, or the files of a drop (Input.dispatchDragEvent's data.files).
+      const holder = uploadFiles(m.method, m.params);
+      if (holder) {
+        const staged = Array.isArray(holder.files) ? (holder.files as unknown[]).map((f) => stageFile(f, this.stageDir())) : [null];
+        if (staged.some((f) => f === null)) return answer(`${m.method}: only files every user of this computer may read can be uploaded here (chmod o+r, folders o+x).`);
+        holder.files = staged;
+      }
+    }
     let sessionId = m.sessionId;
     if (!sessionId) sessionId = c.browserSession;
     else if (sessionId !== c.browserSession && !c.sessions.has(sessionId)) return answer('Session not found');
+    if (c.kind === 'agent' && sessionId !== c.browserSession && extensionTarget(this.urls.get(this.targets.get(sessionId) ?? ''))) return answer('This tab shows an extension now: it is not open to agents.');
     // A frozen tab is made active before a message that needs it running reaches it (tabfreeze.ts); the client's later
     // messages keep their order behind it.
     const tab = c.exempt || NO_THAW.test(m.method) ? undefined : this.tabOf(sessionId === c.browserSession ? undefined : sessionId, m.params);
@@ -548,13 +710,21 @@ export class CdpMux extends EventEmitter {
     const target = this.targets.get(sessionId);
     const wait = target && c.kind === 'agent' && this.pace ? this.pace(target, m.method, m.params ?? {}) : 0;
     const realHere = !!(this.realInput && target && (c.kind === 'agent' || c.kind === 'view') && m.method.startsWith('Input.'));
-    if (thaw || redraw || wait > 0 || realHere || c.chained > 0) {
+    // An agent attaches to tabs and their frames and workers, never to an extension's worker or page (the live
+    // video's has the debugger and tabs permissions, so it could undo every rule here). Asked of Chrome first.
+    const attach = c.kind === 'agent' && m.method === 'Target.attachToTarget' && typeof m.params?.targetId === 'string' ? (m.params.targetId as string) : undefined;
+    if (thaw || redraw || wait > 0 || realHere || attach || c.chained > 0) {
       const real = realHere ? this.realInput : null;
       const msg = m;
       const sid = sessionId;
       c.chained++;
       c.inputChain = c.inputChain.then(async () => {
         try {
+          if (attach) {
+            const info = await this.root('Target.getTargetInfo', { targetId: attach });
+            if (c.closed || this.dead) return;
+            if (extensionTarget(info.result?.targetInfo?.url)) return answer('Target.attachToTarget: an extension is not open to agents here.');
+          }
           if (thaw) await thaw;
           if (redraw && this.thawedHidden.has(redraw)) await this.redraw(redraw).catch(() => {});
           if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -577,11 +747,12 @@ export class CdpMux extends EventEmitter {
     const target = m.method === 'Target.attachToTarget' && typeof m.params?.targetId === 'string' ? (m.params.targetId as string) : undefined;
     const tab = c.exempt ? undefined : this.tabOf(sessionId === c.browserSession ? undefined : sessionId, m.params);
     if (tab) this.inFlight.set(tab, (this.inFlight.get(tab) ?? 0) + 1);
-    this.pending.set(id, { client: c, id: m.id, method: m.method as string, target, tab });
+    this.pending.set(id, { client: c, id: m.id, method: m.method as string, target, parent: sessionId, tab });
     this.transport.send(JSON.stringify({ ...m, id, sessionId }));
   }
 
-  private own(c: MuxClient, sessionId: string, targetId?: string) {
+  private own(c: MuxClient, sessionId: string, targetId?: string, parent?: string) {
+    if (parent) this.parents.set(sessionId, parent);
     c.sessions.add(sessionId);
     this.owners.set(sessionId, c);
     if (targetId) this.targets.set(sessionId, targetId);
@@ -607,7 +778,7 @@ export class CdpMux extends EventEmitter {
       const c = p.client;
       if (c.closed) return;
       // Sessions a client made itself (attachToTarget, flatten) are its own.
-      if (!m.error && typeof m.result?.sessionId === 'string' && p.method === 'Target.attachToTarget') this.own(c, m.result.sessionId, p.target);
+      if (!m.error && typeof m.result?.sessionId === 'string' && p.method === 'Target.attachToTarget') this.own(c, m.result.sessionId, p.target, p.parent);
       // A tab an agent opens is its own (tabs per task).
       if (!m.error && c.kind === 'agent' && p.method === 'Target.createTarget' && typeof m.result?.targetId === 'string') this.emit('agentTouch', m.result.targetId);
       const out: Raw = { ...m, id: p.id };
@@ -616,11 +787,17 @@ export class CdpMux extends EventEmitter {
       return;
     }
     if (!m.method) return;
-    if (!m.sessionId) return; // root events: only for the mux (it subscribes to none)
+    if (!m.sessionId) return this.rootEvent(m); // root events: only for the mux (target discovery)
     const c = this.owners.get(m.sessionId);
     if (!c || c.closed) return;
     if (m.method === 'Target.attachedToTarget' && m.params?.sessionId) {
-      this.own(c, m.params.sessionId, m.params.targetInfo?.targetId);
+      // An agent's auto-attach never hands it an extension's worker or page either: detached again, not shown.
+      if (c.kind === 'agent' && extensionTarget(m.params.targetInfo?.url)) {
+        this.hidden.add(m.params.sessionId);
+        void this.root('Target.detachFromTarget', { sessionId: m.params.sessionId }, m.sessionId);
+        return;
+      }
+      this.own(c, m.params.sessionId, m.params.targetInfo?.targetId, m.sessionId);
       // A frame or worker attached under a page's session belongs to that page (its tab).
       const page = m.sessionId !== c.browserSession ? this.tabOf(m.sessionId) : undefined;
       if (page) this.pageOf.set(m.params.sessionId, page);
@@ -634,6 +811,7 @@ export class CdpMux extends EventEmitter {
         }, RESUME_MS).unref();
       }
     }
+    if (m.method === 'Target.detachedFromTarget' && this.hidden.delete(m.params?.sessionId)) return;
     const out: Raw = { ...m };
     if (out.sessionId === c.browserSession) delete out.sessionId;
     this.deliver(c, JSON.stringify(out));
@@ -641,8 +819,24 @@ export class CdpMux extends EventEmitter {
       c.sessions.delete(m.params.sessionId);
       this.owners.delete(m.params.sessionId);
       this.targets.delete(m.params.sessionId);
+      this.parents.delete(m.params.sessionId);
       this.pageOf.delete(m.params.sessionId);
     }
+  }
+
+  /**
+   * Target discovery on the root connection: the url of every target. A tab or frame that turns into an extension's
+   * page (a page may open an extension's web-accessible page) loses every agent session on it at once, and an agent's
+   * later call on such a session is refused in fromClient. Between the navigation and this event a call already sent
+   * may still run in the new page: the server browser has no extension with such pages (only the live video's).
+   */
+  private rootEvent(m: Raw) {
+    const info = m.params?.targetInfo as { targetId?: string; url?: string } | undefined;
+    if ((m.method === 'Target.targetCreated' || m.method === 'Target.targetInfoChanged') && typeof info?.targetId === 'string') {
+      this.urls.set(info.targetId, String(info.url ?? ''));
+      if (!extensionTarget(info.url)) return;
+      for (const [sid, t] of this.targets) if (t === info.targetId && this.owners.get(sid)?.kind === 'agent') void this.root('Target.detachFromTarget', { sessionId: sid }, this.parents.get(sid));
+    } else if (m.method === 'Target.targetDestroyed' && typeof m.params?.targetId === 'string') this.urls.delete(m.params.targetId);
   }
 
   shutdown(reason: string) {

@@ -57,7 +57,7 @@ export type WaConfig = {
 };
 /** Cheap state for lists and the setup checklist (GET /api/whatsapp): no QR code, the own number masked. */
 export type WaSummary = { available: boolean; linked: boolean; state: WaState; number: string | null; allowed: number };
-export type WaStatus = { available: boolean; state: WaState; number: string | null; allow: string[]; taskId: string | null; notes: string; line?: string | null; qr?: string; qrFile?: string; code?: string; error?: string };
+export type WaStatus = { available: boolean; state: WaState; number: string | null; allow: string[]; taskId: string | null; notes: string; line?: string | null; qr?: string; qrText?: string; qrFile?: string; code?: string; error?: string };
 
 const ROOT = path.join(DATA_DIR, 'whatsapp');
 /** The chat's folder in the person's home when config.json names none (`notes`). */
@@ -74,7 +74,10 @@ const configFile = (person: string | null) => path.join(dirOf(person), 'config.j
 
 /** A phone number as WhatsApp keys it: digits with the country code ("+1 555 …" and "001555…" → "1555…"). */
 export function normalizeNumber(raw: unknown): string | null {
-  let d = String(raw ?? '').replace(/[^\d+]/g, '');
+  let d = String(raw ?? '').trim();
+  // "+49 (0) 170": the zero in brackets is dialled inside the country only.
+  if (/^(\+|00)/.test(d)) d = d.replace(/\(\s*0\s*\)/, '');
+  d = d.replace(/[^\d+]/g, '');
   if (d.startsWith('+')) d = d.slice(1);
   else if (d.startsWith('00')) d = d.slice(2);
   d = d.replace(/\D/g, '');
@@ -140,22 +143,16 @@ export const chatNotesShown = (person: string | null, home: string) => `~/${path
 // ---------- config ----------
 
 export function readConfig(person: string | null): WaConfig {
-  // Only a missing file is a first start. One that does not read, or is not an object, is kept as
-  // `config.json.broken-<time>` (setaside.ts): the next change would otherwise write over the allowlist and the guests.
   const file = configFile(person);
-  let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const c = JSON.parse(fs.readFileSync(file, 'utf8')) as WaConfig;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) throw new Error('not an object');
+    return { allow: Array.isArray(c.allow) ? c.allow.map(normalizeNumber).filter((x): x is string => !!x) : [], taskId: c.taskId ?? null, replyTo: c.replyTo ?? null, avatar: c.avatar ?? null, guests: c.guests ?? {}, invites: c.invites ?? {}, line: c.line ?? null, notes: typeof c.notes === 'string' ? c.notes : null };
   } catch (e) {
+    // Only a missing file is a first start; a file that does not read is kept aside, not saved over.
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(file, e);
     return { allow: [] };
   }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    setAside(file, new Error('not an object'));
-    return { allow: [] };
-  }
-  const c = raw as WaConfig;
-  return { allow: Array.isArray(c.allow) ? c.allow.map(normalizeNumber).filter((x): x is string => !!x) : [], taskId: c.taskId ?? null, replyTo: c.replyTo ?? null, avatar: c.avatar ?? null, guests: c.guests ?? {}, invites: c.invites ?? {}, line: c.line ?? null, notes: typeof c.notes === 'string' ? c.notes : null };
 }
 
 function writeConfig(person: string | null, patch: Partial<WaConfig>) {
@@ -172,6 +169,9 @@ export function setAllow(ctx: Ctx, numbers: unknown): WaConfig {
   if (ctx.actor.kind === 'agent' || ctx.via) throw new Error('Only the person changes who may write to their agent.');
   const list = (Array.isArray(numbers) ? numbers : [numbers]).map(normalizeNumber);
   if (list.some((x) => !x)) throw new Error('Write each number with its country code, e.g. +1 555 0100.');
+  // The linked number cannot write to itself: a person who adds it has linked their own WhatsApp by mistake.
+  const own = ownNumber(ctx.person, conns.get(keyOf(ctx.person))?.sock);
+  if (own && list.includes(own)) throw new Error(OWN_NUMBER_ALLOW);
   return writeConfig(ctx.person, { allow: [...new Set(list as string[])] });
 }
 
@@ -201,7 +201,7 @@ export function whoWrites(cfg: WaConfig, owner: string | null, from: string, tex
 
 // ---------- the connection ----------
 
-type Conn = { sock: Socket | null; state: WaState; qr?: string; qrFile?: string; code?: string; error?: string; retry?: NodeJS.Timeout; tries: number; stopped?: boolean };
+type Conn = { sock: Socket | null; state: WaState; /** A new link (from link()) until it first opens, also across the restart after the scan. */ fresh?: boolean; qr?: string; qrFile?: string; code?: string; error?: string; retry?: NodeJS.Timeout; tries: number; stopped?: boolean };
 const conns = new Map<string, Conn>();
 /** The link QR's file goes when the link ends (status() makes it while linking). */
 function dropQrFile(c: Conn) {
@@ -253,7 +253,10 @@ export async function status(person: string | null): Promise<WaStatus> {
   const out: WaStatus = { available: whatsappAvailable(), state: c?.state ?? 'off', number: ownNumber(person, c?.sock), allow: cfg.allow, taskId: chatTaskId(person), notes, ...(cfg.line ? { line: cfg.line } : {}) };
   if (c?.error) out.error = c.error;
   if (c?.state === 'linking' && c.qr) {
-    out.qr = await QRCode.toDataURL(c.qr, { margin: 2, width: 360 });
+    // `qrText`: what the code holds, so the web app draws it itself (web/QrCode.tsx: sharp, full screen); `qr` stays for
+    // older apps. Error correction L and the standard quiet zone of 4 modules: fewer, bigger modules, it is on a screen.
+    out.qrText = c.qr;
+    out.qr = await QRCode.toDataURL(c.qr, { errorCorrectionLevel: 'L', margin: 4, width: 360 });
     // A file too, so an agent can show it on a card (media under <data>/uploads is servable).
     const dir = path.join(uploadsDir(person), 'whatsapp');
     fs.mkdirSync(dir, { recursive: true });
@@ -267,7 +270,7 @@ export async function status(person: string | null): Promise<WaStatus> {
     }
     const target = c.qrFile;
     const tmp = `${target}.${randomBytes(4).toString('hex')}.tmp`;
-    await QRCode.toFile(tmp, c.qr, { margin: 2, width: 480, type: 'png' });
+    await QRCode.toFile(tmp, c.qr, { errorCorrectionLevel: 'L', margin: 4, width: 480, type: 'png' });
     // The link may have ended while it was written: then the file must not come back.
     if (c.qrFile === target) {
       fs.renameSync(tmp, target);
@@ -288,6 +291,13 @@ export function summary(person: string | null): WaSummary {
   return { available: true, linked: linked(line), state: c?.state ?? 'off', number: maskNumber(ownNumber(line, c?.sock)), allowed: cfg.allow.length };
 }
 
+/** Why the own WhatsApp cannot be the linked one: the person writes from it, and a WhatsApp account cannot chat with
+ *  itself. Taskdesk needs an account of its own with a second number (e.g. WhatsApp Business as a second app). */
+export const OWN_NUMBER_LINK = "That is your own WhatsApp number. Taskdesk needs a WhatsApp account of its own with a second number: you write to it from your own WhatsApp. Install WhatsApp Business as a second app, register it with a second number and link that account instead.";
+export const OWN_NUMBER_ALLOW = 'That is the number Taskdesk is linked to. Add the number you write from, your own WhatsApp.';
+/** The linked number is one the person writes from (their own WhatsApp): refuse it before or right after the link. */
+export const isOwnNumber = (cfg: WaConfig, n: string | null | undefined) => !!n && cfg.allow.includes(n);
+
 /** Starts the link (shows a QR code; with `phone` also an 8-character pairing code for that number). */
 export async function link(person: string | null, phone?: unknown): Promise<WaStatus> {
   if (!whatsappAvailable()) throw new Error('WhatsApp is off on this server (TASKDESK_WHATSAPP=off).');
@@ -296,6 +306,7 @@ export async function link(person: string | null, phone?: unknown): Promise<WaSt
   if (old?.state === 'connected') return status(person);
   const pair = phone === undefined || phone === '' ? null : normalizeNumber(phone);
   if (phone !== undefined && phone !== '' && !pair) throw new Error('Write the agent number with its country code, e.g. +1 555 0100.');
+  if (isOwnNumber(readConfig(person), pair)) throw new Error(OWN_NUMBER_LINK);
   if (old?.sock && old.state === 'linking' && !pair) return status(person);
   // A device that is linked and only reconnects keeps its keys.
   if (old?.state === 'connecting' && old.tries < 3) return status(person);
@@ -309,7 +320,7 @@ export async function link(person: string | null, phone?: unknown): Promise<WaSt
     conns.delete(keyOf(person));
   }
   fs.rmSync(authDir(person), { recursive: true, force: true });
-  await connect(person, { pair });
+  await connect(person, { pair, fresh: true });
   // Wait a moment for the QR code (or the pairing code) to arrive.
   for (let i = 0; i < 40; i++) {
     const c = conns.get(key);
@@ -338,7 +349,7 @@ export async function unlink(person: string | null): Promise<WaStatus> {
 /** Forgets the chat task: the next message starts a fresh one. */
 export const newChat = newChatCore;
 
-async function connect(person: string | null, opts: { pair?: string | null } = {}) {
+async function connect(person: string | null, opts: { pair?: string | null; fresh?: boolean } = {}) {
   const key = keyOf(person);
   const B = await load();
   const prev = conns.get(key);
@@ -348,7 +359,7 @@ async function connect(person: string | null, opts: { pair?: string | null } = {
     clearTimeout(prev.retry);
     prev.sock?.end(undefined);
   }
-  const conn: Conn = { sock: null, state: linked(person) ? 'connecting' : 'linking', tries: prev?.tries ?? 0 };
+  const conn: Conn = { sock: null, state: linked(person) ? 'connecting' : 'linking', tries: prev?.tries ?? 0, fresh: opts.fresh ?? prev?.fresh };
   conns.set(key, conn);
   fs.mkdirSync(authDir(person), { recursive: true, mode: 0o700 });
   const { state, saveCreds } = await B.useMultiFileAuthState(authDir(person));
@@ -390,6 +401,25 @@ async function connect(person: string | null, opts: { pair?: string | null } = {
       }
     }
     if (u.connection === 'open') {
+      // Linked with the person's own WhatsApp (a QR code scanned with it): log out again at once, nothing is read.
+      if (conn.fresh && isOwnNumber(readConfig(person), ownNumber(person, sock))) {
+        console.log(`[whatsapp] ${key}: linked with the person's own number; logged out again`);
+        conn.stopped = true;
+        conn.state = 'off';
+        conn.qr = undefined;
+        conn.code = undefined;
+        conn.error = OWN_NUMBER_LINK;
+        dropQrFile(conn);
+        void sock
+          .logout()
+          .catch(() => {})
+          .finally(() => {
+            sock.end(undefined);
+            fs.rmSync(authDir(person), { recursive: true, force: true });
+          });
+        return;
+      }
+      conn.fresh = false;
       conn.state = 'connected';
       conn.qr = undefined;
       dropQrFile(conn);
@@ -455,6 +485,24 @@ function inner(m: WAMessage['message']): NonNullable<WAMessage['message']> | nul
   return x;
 }
 
+const messageText = (msg: NonNullable<WAMessage['message']> | null) =>
+  (msg?.conversation ?? msg?.extendedTextMessage?.text ?? msg?.imageMessage?.caption ?? msg?.videoMessage?.caption ?? msg?.documentMessage?.caption ?? '').trim();
+
+/** The text of the message a WhatsApp reply quotes: text replies and replies sent as a voice note, photo, video, file or sticker. */
+export function quotedText(raw: WAMessage['message']): string | undefined {
+  const msg = inner(raw);
+  if (!msg) return undefined;
+  const quoted =
+    msg.extendedTextMessage?.contextInfo?.quotedMessage ??
+    msg.audioMessage?.contextInfo?.quotedMessage ??
+    msg.imageMessage?.contextInfo?.quotedMessage ??
+    msg.videoMessage?.contextInfo?.quotedMessage ??
+    msg.documentMessage?.contextInfo?.quotedMessage ??
+    msg.stickerMessage?.contextInfo?.quotedMessage;
+  const q = quoted ? inner(quoted) : null;
+  return messageText(q) || undefined;
+}
+
 const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'video/mp4': 'mp4', 'application/pdf': 'pdf' };
 
 async function incoming(person: string | null, sock: Socket, m: WAMessage) {
@@ -496,9 +544,8 @@ async function incoming(person: string | null, sock: Socket, m: WAMessage) {
   const cfg = readConfig(person);
   if (cfg.replyTo !== jid || (person !== line && cfg.line !== line)) writeConfig(person, { replyTo: jid, ...(person !== line ? { line } : {}) });
 
-  const text = (msg.conversation ?? msg.extendedTextMessage?.text ?? msg.imageMessage?.caption ?? msg.videoMessage?.caption ?? msg.documentMessage?.caption ?? '').trim();
-  const quoted = msg.extendedTextMessage?.contextInfo?.quotedMessage;
-  const q = quoted ? inner(quoted) : null;
+  const text = messageText(msg);
+  const quoted = quotedText(m.message);
   let audio: Buffer | undefined;
   const files: string[] = [];
   const media = msg.audioMessage ?? msg.imageMessage ?? msg.videoMessage ?? msg.documentMessage ?? msg.stickerMessage;
@@ -511,7 +558,7 @@ async function incoming(person: string | null, sock: Socket, m: WAMessage) {
       files.push(saveFile(buf, name, 'wa', person));
     }
   }
-  await inbound(person, 'whatsapp', { text, audio, files, quoted: (q?.conversation ?? q?.extendedTextMessage?.text ?? '').trim() || undefined, native: m });
+  await inbound(person, 'whatsapp', { text, audio, files, quoted, native: m });
 }
 
 // ---------- outgoing ----------

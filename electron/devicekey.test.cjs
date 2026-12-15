@@ -86,6 +86,11 @@ test('the request and its words: the Mac\'s own checks and texts', async () => {
   assert.deepEqual(dk.askText(dk.readAsk(m)), mac.askText(mac.readAsk(m)));
   const card = { ...m, kind: 'card', amount: '12 EUR', submit: true };
   assert.deepEqual(dk.askText(dk.readAsk(card)), mac.askText(mac.readAsk(card)));
+  const manual = { ...card, submit: false };
+  assert.deepEqual(dk.askText(dk.readAsk(manual)), mac.askText(mac.readAsk(manual)));
+  assert.match(dk.askText(dk.readAsk(manual)).info, /^One payment, the agent presses pay\n/);
+  const secret = { ...m, kind: 'secret', sites: ['google-work (read and write)'], minutes: 30 };
+  assert.deepEqual(dk.askText(dk.readAsk(secret)), mac.askText(mac.readAsk(secret)));
   for (const bad of [{ ...m, id: 'nope' }, { ...m, sealed: {} }, { ...m, vaultNames: {} }, { ...m, sealed: { 'Bad Slug': m.sealed.taxes } }]) assert.equal(dk.readAsk(bad), null);
   const share = { person: 'x', vaults: [{ slug: 'taxes', name: 'Holiday photos', level: 'approval', keepMac: m.sealed.taxes }] };
   assert.deepEqual(dk.readShare(share), mac.readShare(share));
@@ -185,8 +190,8 @@ test('a release: the dialog says what opens, a yes opens the box, a no and anoth
     assert.equal(r.presence, platform === 'windows' ? 'hello' : 'dialog');
     const answer = (m) => new Promise((resolve) => assert.ok(d.ask(m, resolve)));
     assert.deepEqual(await answer(askMsg(r.publicKey, 'alice', 'bank')), { id: 'login_aaaaaaaaaaaa', rev: 1, ok: true, tokens: { bank: 'tok' } });
-    assert.match(asked[0].title, /login for bank\.example\.com/);
-    assert.match(asked[0].info, /Opens: Bank/);
+    assert.equal(asked[0].title, 'Taskdesk: sign you in to bank.example.com?');
+    assert.match(asked[0].info, / · Bank$/, 'the dialog names the vault it opens');
     assert.equal((await answer(askMsg(r.publicKey, 'alice', 'bank', 'release', 'login_bbbbbbbbbbbb'))).ok, false);
     // A keep box handed in as a release opens nothing, even after a yes.
     assert.equal((await answer(askMsg(r.publicKey, 'alice', 'bank', 'keep', 'login_cccccccccccc'))).ok, false);

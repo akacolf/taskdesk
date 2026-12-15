@@ -56,7 +56,7 @@ if (fwd) {
   srv.listen(m[1]);
 }
 const go = () => {
-  const c = spawn('bash', ['-c', script], { stdio: 'inherit' });
+  const c = spawn('bash', ['--norc', '-c', script], { stdio: 'inherit' });
   c.on('exit', (code) => { if (srv) srv.close(); process.exit(code ?? 1); });
 };
 srv ? srv.on('listening', go) : go();

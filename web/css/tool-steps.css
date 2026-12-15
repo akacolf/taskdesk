@@ -1,0 +1,12 @@
+/* The agent's steps (web/ToolSteps.tsx): icon + label; opened, key/value arguments, the command, the output. */
+.tstep-ico { display: inline-flex; flex: none; width: 14px; height: 14px; color: var(--ink-faint); }
+.tstep-ico svg { width: 14px; height: 14px; }
+.tstep.err .tstep-ico { color: var(--danger); }
+.tstep-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.tstep-name { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tstep-kv { margin: 4px 0 6px; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; font-size: var(--fs-xs); }
+.tstep-kv > div { display: contents; }
+.tstep-kv dt { color: var(--ink-faint); }
+.tstep-kv dd { margin: 0; color: var(--ink-muted); white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow: auto; }
+.trow-detail pre.tstep-cmd::before { content: "$ "; color: var(--ink-faint); }
+.tstep-running { font-size: var(--fs-xs); color: var(--ink-faint); margin: 2px 0 6px; }

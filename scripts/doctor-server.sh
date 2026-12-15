@@ -156,6 +156,13 @@ else
     CHROME_PORTS="$(ss -Hltnp 2>/dev/null | grep -E '"(chrome|chromium|chrome_crashpad|headless_shell)"' || true)"
     [ -z "$CHROME_PORTS" ] && ok "no Chrome process listens on a TCP port" || bad "Chrome listens on a TCP port: $CHROME_PORTS"
     WIDE="$(ss -Hltnp 2>/dev/null | grep -E 'users:\(\("(node|chrome)' | awk '{print $4}' | grep -Ev '^(127\.0\.0\.1|\[::1\]|100\.[0-9.]+|\[fd7a:115c:a1e0:[0-9a-f:]*\]):[0-9]+$' || true)"
+    # Public on purpose: the sign-in address (mesh.sh step 5) and the published pages (pages.sh, its own service).
+    SIGNIN="$(envval TASKDESK_SIGNIN_PORT)"
+    case "$SIGNIN" in '' | *[!0-9]*) ;; *) WIDE="$(printf '%s\n' "$WIDE" | grep -Ev ":$SIGNIN\$" || true)" ;; esac
+    if [ -f /etc/taskdesk/pages.conf ]; then
+      PAGES="$(sed -n 's/^TASKDESK_PAGES_PORT=\([0-9]*\).*/\1/p' /etc/taskdesk/pages.conf | tail -1)"
+      WIDE="$(printf '%s\n' "$WIDE" | grep -Ev ":${PAGES:-8443}\$" || true)"
+    fi
     [ -z "$WIDE" ] && ok "Taskdesk and Chrome listen on loopback (and the Tailscale address) only" || bad "Taskdesk or Chrome listens on: $WIDE"
   fi
   check "$(dirname "$DATA")/run is $USER_NAME 0700 (Mac browser tunnel)" "[ \"\$(stat -c '%U %a' $(dirname "$DATA")/run)\" = '$USER_NAME 700' ]" "run install-server.sh again"
@@ -241,8 +248,8 @@ if [ -f "$DATA/people.json" ] || [ -f "$UNITDIR/taskdesk.service.d/multiplayer.c
       problems=""
       id "$u" >/dev/null 2>&1 || problems="no such user"
       [ -z "$problems" ] && ! grep -qxF "$u" /etc/taskdesk/people.allow 2>/dev/null && problems="not in /etc/taskdesk/people.allow"
-      [ -z "$problems" ] && [ ! -x "/home/$u/.local/bin/claude" ] && problems="no Claude Code in ~/.local/bin"
-      [ -z "$problems" ] && ! grep -q -- "-/home/$u" "$UNITDIR/taskdesk.service.d/multiplayer.conf" 2>/dev/null && problems="home not writable for the service (run install-server.sh again)"
+      [ -z "$problems" ] && [ ! -x "/home/$u/.local/bin/claude" ] && [ ! -x /usr/local/bin/claude ] && problems="no Claude Code (scripts/install-claude.sh)"
+      [ -z "$problems" ] && ! cat "$UNITDIR/taskdesk.service.d/multiplayer.conf" "$UNITDIR/taskdesk.service.d/person-$u.conf" 2>/dev/null | grep -Eq -- "-/home/$u( |$)" && problems="home not writable for the service (run install-server.sh again)"
       if [ -z "$problems" ]; then ok "$u"; else bad "$u: $problems (scripts/add-person.sh)"; fi
       if [ -f "/home/$u/.config/taskdesk/gateway.json" ]; then
         systemctl is-active -q "taskdesk-gateway@$u" && ok "taskdesk-gateway@$u runs" || bad "taskdesk-gateway@$u is not running: journalctl -u taskdesk-gateway@$u -n 30"

@@ -1,4 +1,4 @@
-// Settings › Tasks and replies › Agents: the default folder of new tasks (server/folderpick.ts `defaultFolderOf`). A task with
+// Settings › Chats › New tasks: the default folder of new tasks (server/folderpick.ts `defaultFolderOf`). A task with
 // the Automatic folder whose prompt names no project starts there; a project the prompt names still wins.
 import { useEffect, useState } from "react";
 import { api } from "./api.ts";
@@ -12,7 +12,7 @@ import { SetRow } from "./Settings.tsx";
 export function DefaultFolderRow({ value, onSaved, flash }: { value: string | null; onSaved: (v: string | null) => void; flash: (text: string) => void }) {
   const tr = useT();
   const [open, setOpen] = useState(false);
-  const [folders, setFolders] = useState<{ path: string; recent: boolean }[]>([]);
+  const [folders, setFolders] = useState<{ path: string; recent: boolean }[] | null>(null);
   useEffect(() => {
     if (open) api.folders().then(setFolders, () => {});
   }, [open]);
@@ -25,7 +25,7 @@ export function DefaultFolderRow({ value, onSaved, flash }: { value: string | nu
     );
   };
   return (
-    <SetRow label={tr("Default folder")} tip={tr("New tasks with the Automatic folder start here when your message names no project; a project you name still wins. None: your Source folder")}>
+    <SetRow label={tr("Default folder")} tip={tr("New chats with the Automatic folder start here when your message names no project; a project you name still wins. None: your Source folder")}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button variant="ghost" size="sm" className={`pill${open ? " on" : ""}`} tip={tr("Default folder")}>
@@ -34,7 +34,7 @@ export function DefaultFolderRow({ value, onSaved, flash }: { value: string | nu
           </Button>
         </PopoverTrigger>
         <PopoverContent className="pick-pop" aria-label={tr("Choose a folder")} onOpenAutoFocus={(e) => e.preventDefault()}>
-          <FolderPicker folders={folders} current={value ?? AUTO_FOLDER} onClose={() => setOpen(false)} onPick={pick} />
+          <FolderPicker folders={folders ?? []} loading={folders === null} current={value ?? AUTO_FOLDER} onClose={() => setOpen(false)} onPick={pick} />
         </PopoverContent>
       </Popover>
     </SetRow>

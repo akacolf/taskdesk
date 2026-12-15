@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
 /** Markdown blocks the chat draws: paragraphs (with headings and list items as lines) and fenced code. */
@@ -91,6 +92,9 @@ object Md {
         return out
     }
 
+    /** A heading's size against the body: h1 1.25, h2 1.125, h3 to h6 1 (iOS title3 / headline, web 18 / 16 over 14). */
+    fun headingScale(level: Int): Float = when (level) { 1 -> 1.25f; 2 -> 1.125f; else -> 1f }
+
     private val INLINE = Regex("""\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)]\(((?:https?://|/(?!/))[^)\s]+)\)|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)""")
 
     /** Inline marks: **bold**, *italic*, `code`, [links](https://…) and [server files](/path); headings bold, "- " items as "• ". */
@@ -98,7 +102,7 @@ object Md {
         text.split('\n').forEachIndexed { i, raw ->
             if (i > 0) append('\n')
             var line = raw
-            val heading = Regex("^#{1,6}\\s+").find(line)
+            val heading = Regex("^(#{1,6})\\s+").find(line)
             if (heading != null) line = line.substring(heading.value.length)
             Regex("^(\\s*)[-*]\\s+").find(line)?.let { line = it.groupValues[1] + "• " + line.substring(it.value.length) }
             val start = length
@@ -115,7 +119,8 @@ object Md {
                 at = m.range.last + 1
             }
             append(line.substring(at))
-            if (heading != null) addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), start, length)
+            // Headings stay close to the body (h1 at most 1.4x): h1 1.25x, h2 1.125x, h3 to h6 body size, all semibold.
+            if (heading != null) addStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = headingScale(heading.groupValues[1].length).em), start, length)
         }
     }
 }

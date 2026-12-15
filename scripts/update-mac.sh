@@ -17,7 +17,7 @@
 #
 # Only merged code runs: the copy follows its update channel (scripts/update-channel.sh: stable = the newest release tag,
 # beta = the newest beta or release tag, edge = origin's trunk; the channel is in ~/.taskdesk/update-channel, which
-# Settings › Updates and system › Updates writes, or TASKDESK_UPDATE_CHANNEL), refuses local changes and never goes back to an
+# Settings › Maintenance › Update settings writes, or TASKDESK_UPDATE_CHANNEL), refuses local changes and never goes back to an
 # older commit.
 # FORCE=1 installs again also when nothing changed. TASKDESK_APP_DIR moves the copy. To run a checkout of your own
 # instead (developing Taskdesk itself): TASKDESK_INSTALL_HERE=1 ./scripts/install.sh in that checkout.
@@ -204,7 +204,8 @@ if [ "$AUTO" = 1 ] && [ "$SERVES_HERE" = 1 ]; then
   # A restart of the service ends the agent sessions it runs (they resume, but lose the step they were in): an update
   # with server changes waits for a moment without one, at most WAIT_MAX seconds since it first waited.
   WAIT_MAX="${TASKDESK_UPDATE_WAIT:-600}"
-  if ! g diff --quiet "$BEFORE" "$NEW" -- server electron/server.cjs package.json pnpm-lock.yaml; then
+  # Server code includes the web/ and kit/ files the service imports; when that list cannot be made it counts as changed.
+  if ! td_service_same g "$APP_DIR" "$BEFORE" "$NEW" server electron/server.cjs package.json pnpm-lock.yaml; then
     SVC_PID="$(launchctl list 2>/dev/null | awk -v l="$LABEL" '$3 == l { print $1 }')"
     if [ -n "$SVC_PID" ] && [ "$SVC_PID" != - ] && pgrep -a -P "$SVC_PID" -f '(^|/)claude ' >/dev/null 2>&1; then
       SINCE="$(cat "$WAIT_FILE" 2>/dev/null || true)"
