@@ -2222,10 +2222,11 @@ enum Media {
     }
 
     /// Video and image paths written in a message ("Video: /Users/…/ui-walkthroughs/…/walkthrough.mp4", also file:// links).
-    /// Only the folders the Mac serves (~/ui-walkthroughs, ~/.taskdesk/uploads).
+    /// Only the folders the service serves (~/ui-walkthroughs, ~/.taskdesk/uploads), in a home on a Mac (/Users/<name>)
+    /// or on a Linux server (/home/<name>, /root), as server/routes/media.ts serves them.
     static func inText(_ text: String) -> [String] {
         guard text.contains("ui-walkthroughs") || text.contains(".taskdesk/uploads") else { return [] }
-        let re = /(?:file:\/\/)?(\/Users\/[^\/\s]+\/(?:ui-walkthroughs|\.taskdesk\/uploads)\/[^\s)\]"'`<>]+?\.(?i:mp4|webm|mov|png|jpe?g|gif|webp))(?=$|[\s)\]"'`<>.,;:!?])/
+        let re = /(?:file:\/\/)?((?:\/(?:Users|home)\/[^\/\s]+|\/root)\/(?:ui-walkthroughs|\.taskdesk\/uploads)\/[^\s)\]"'`<>]+?\.(?i:mp4|webm|mov|png|jpe?g|gif|webp))(?=$|[\s)\]"'`<>.,;:!?])/
         return unique(text.matches(of: re).map { String($0.1).removingPercentEncoding ?? String($0.1) })
     }
 }
