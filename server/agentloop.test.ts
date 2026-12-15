@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chatUrl, complete, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, type LoopUsage, type Msg } from './agentloop.ts';
 import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, loopWindow, _resetLoopWindowCache, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
-import { loopAfter, loopGuard, matches, postToolHooks, preToolHooks } from './loophooks.ts';
+import { eventHooks, loopAfter, loopGuard, loopPrompt, matches, postToolHooks, preToolHooks } from './loophooks.ts';
 import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loop-'));
@@ -322,6 +322,51 @@ test('PostToolUse hooks run after a call that worked and tell the model what the
   const toModel = s.seen[1].req.messages.filter((m) => m.role === 'tool').map((m) => m.content as string);
   assert.match(toModel[0], /lint: missing semicolon/);
   assert.doesNotMatch(toModel[1], /PostToolUse/);
+});
+
+test('UserPromptSubmit hooks add context to the message or refuse it, as in Claude Code', async () => {
+  const home = fs.mkdtempSync(path.join(dir, 'home-'));
+  const work = fs.mkdtempSync(path.join(dir, 'work-'));
+  fs.mkdirSync(path.join(work, '.git'));
+  fs.mkdirSync(path.join(home, '.claude'));
+  fs.mkdirSync(path.join(work, '.claude'));
+  const seenBy = path.join(dir, 'prompt-seen.json');
+  // Plain stdout is context (the kit's status-reminder answers this way); the matcher is ignored, as in Claude Code.
+  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ hooks: { UserPromptSubmit: [{ matcher: 'nothing', hooks: [{ type: 'command', command: `cat > '${seenBy}'; echo "status page is stale"` }] }] } }));
+  fs.writeFileSync(path.join(work, '.claude', 'settings.json'), JSON.stringify({ hooks: { UserPromptSubmit: [
+    { hooks: [{ type: 'command', command: 'echo \'{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"branch: main"}}\'' }] },
+    { hooks: [{ type: 'command', command: 'echo boom >&2; exit 1' }] },
+  ] } }));
+  const hooks = eventHooks('UserPromptSubmit', work, home);
+  assert.equal(hooks.length, 3);
+  assert.deepEqual(preToolHooks(work, home), [], 'PreToolUse reads only its own event');
+  const env = { PATH: process.env.PATH ?? '', HOME: home };
+  const prompt = loopPrompt({ cwd: work, env, sessionId: 'loop-prompt', hooks });
+  assert.deepEqual(await prompt('fix the bug'), { context: 'status page is stale\nbranch: main' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(seenBy, 'utf8')), { session_id: 'loop-prompt', cwd: work, hook_event_name: 'UserPromptSubmit', prompt: 'fix the bug' });
+  // Exit 2, decision "block" and continue: false refuse it; the first refusal wins.
+  const one = (command: string) => loopPrompt({ cwd: work, env, sessionId: 's', hooks: [{ command, timeoutMs: 5000, source: 'test' }] });
+  assert.deepEqual(await one('echo "no secrets in prompts" >&2; exit 2')('x'), { block: 'no secrets in prompts' });
+  assert.deepEqual(await one('echo \'{"decision":"block","reason":"outside office hours"}\'')('x'), { block: 'outside office hours' });
+  assert.deepEqual(await one('echo \'{"continue":false,"stopReason":"paused"}\'')('x'), { block: 'paused' });
+  assert.equal(await one('exit 0')('x'), null);
+  // In a turn: the model gets the context with the message.
+  const s = await fakeServer([{ text: 'done' }]);
+  await runLoop({ ...base(s.url, 'prompt'), cwd: work, prompt }, 'fix the bug', 'loop-prompt');
+  await s.close();
+  const sent = s.seen[0].req.messages.filter((m) => m.role === 'user').map((m) => m.content as string);
+  assert.deepEqual(sent, ['fix the bug\n\n[UserPromptSubmit hook]\nstatus page is stale\nbranch: main']);
+  // A refused message: no model call, the session is left as it was.
+  const before = fs.readFileSync(path.join(dir, 'prompt.json'), 'utf8');
+  const r = await runLoop({ ...base('http://127.0.0.1:9', 'prompt'), cwd: work, prompt: one('echo nope >&2; exit 2') }, 'another', 'loop-prompt');
+  assert.deepEqual({ stopped: r.stopped, blocked: r.blocked, steps: r.steps }, { stopped: 'blocked', blocked: 'nope', steps: 0 });
+  assert.equal(fs.readFileSync(path.join(dir, 'prompt.json'), 'utf8'), before);
+  // /compact runs no UserPromptSubmit hook.
+  let asked = 0;
+  const c = await fakeServer([{ text: 'summary' }]);
+  await runLoop({ ...base(c.url, 'prompt'), cwd: work, prompt: async () => (asked++, null) }, '/compact', 'loop-prompt');
+  await c.close();
+  assert.equal(asked, 0);
 });
 
 test('PostToolUse: Stop runs no hook after it', async () => {

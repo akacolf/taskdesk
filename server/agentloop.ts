@@ -72,10 +72,14 @@ export type LoopOptions = LoopHooks & {
   /** After a tool call that worked (not refused, not failed, not stopped): what to tell the model about it, added to
    *  the result (loophooks.ts `loopAfter`: the person's PostToolUse hooks). */
   after?: (tool: string, input: Record<string, unknown>, result: string) => Promise<string | null>;
+  /** Before the turn's message goes to the model: `block` refuses it (the model never sees it), `context` goes to the
+   *  model with it (loophooks.ts `loopPrompt`: the person's UserPromptSubmit hooks). Not for `/compact`. */
+  prompt?: (message: string) => Promise<{ block?: string; context?: string } | null>;
   fetch?: typeof fetch;
 };
 
-export type LoopResult = { lastText: string; steps: number; stopped: 'end' | 'max_steps' | 'aborted'; sessionId: string };
+/** `blocked`: a UserPromptSubmit hook refused the message (`blocked` says why); the session did not change. */
+export type LoopResult = { lastText: string; steps: number; stopped: 'end' | 'max_steps' | 'aborted' | 'blocked'; sessionId: string; blocked?: string };
 
 /** An API answered with an error status: the runner maps 402/429 and quota texts to a limit. */
 export class LoopHttpError extends Error {
@@ -569,7 +573,11 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
     save();
     return { lastText: '', steps: 0, stopped: 'end', sessionId: s.id };
   }
-  s.messages.push({ role: 'user', content: message });
+  // UserPromptSubmit, as in Claude Code: a hook may refuse the message, or add context the model gets with it.
+  const hook = o.prompt && !o.signal?.aborted ? await o.prompt(message) : null;
+  if (o.signal?.aborted) return { lastText: '', steps: 0, stopped: 'aborted', sessionId: s.id };
+  if (hook?.block) return { lastText: '', steps: 0, stopped: 'blocked', sessionId: s.id, blocked: hook.block };
+  s.messages.push({ role: 'user', content: hook?.context ? `${message}\n\n[UserPromptSubmit hook]\n${hook.context}` : message });
   save();
   const ext = new Map((o.tools ?? []).map((t) => [t.name, t]));
   const builtins = o.builtins === false ? [] : BUILTINS;

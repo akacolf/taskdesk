@@ -6,13 +6,14 @@
 // always checked in process (`levelBlock`, the rule merge-needs-green runs as a hook), so a Bot below level 2 or 3
 // never merges or deploys, also without the team profile. And on a server the heavy-job slots wrap a heavy Bash
 // command (heavy.ts), as for Claude Code. After a tool call that worked, the PostToolUse hooks run (`loopAfter`: a
-// formatter after Edit, a linter that tells the model what broke). Tests: agentloop.test.ts, loophooks.test.ts.
+// formatter after Edit, a linter that tells the model what broke), and before each turn's message the UserPromptSubmit
+// hooks (`loopPrompt`: context for the model, or a refusal of the message). Tests: agentloop.test.ts, loophooks.test.ts.
 import { levelBlock } from '../kit/hooks/merge-needs-green.mjs';
-import { matches, postToolHooks, preToolHooks, runHook, runPostHook, type GuardAnswer, type HookEntry } from '../kit/lib/pretool.mjs';
+import { eventHooks, matches, postToolHooks, preToolHooks, runEventHook, runHook, runPostHook, type GuardAnswer, type HookEntry } from '../kit/lib/pretool.mjs';
 
 // The hooks themselves live in the kit (kit/lib/pretool.mjs), so the hook Codex runs (kit/hooks/engine-guard.mjs) reads
 // and runs them the same way.
-export { matches, postToolHooks, preToolHooks, runHook, runPostHook, type GuardAnswer, type HookEntry };
+export { eventHooks, matches, postToolHooks, preToolHooks, runEventHook, runHook, runPostHook, type GuardAnswer, type HookEntry };
 
 /** Unwraps a `connectors.call_tool` invocation into the target MCP tool call it forwards to, or null when listing tools. */
 export function unwrapCallTool(tool: string, input: Record<string, unknown>): { tool: string; input: Record<string, unknown> } | null {
@@ -87,5 +88,46 @@ export function loopAfter(o: { cwd: string; env: Record<string, string>; session
       if (text) said.push(text);
     }
     return said.length ? said.join('\n') : null;
+  };
+}
+
+/** A hook's stdout as Claude Code's JSON answer, or null for plain output. */
+function jsonAnswer(out: string): Record<string, any> | null {
+  try {
+    const j = JSON.parse(out) as unknown;
+    return j && typeof j === 'object' && !Array.isArray(j) ? (j as Record<string, any>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The loop's UserPromptSubmit hooks for one session: before a turn's message goes to the model, every hook in order, as
+ * Claude Code runs them (no matcher; the message as `prompt` in the JSON on stdin). Exit 2 (its stderr), `decision:
+ * "block"` (its `reason`) or `continue: false` (its `stopReason`) refuses the message: the model never sees it. Else
+ * exit 0's plain stdout and `hookSpecificOutput.additionalContext` are context the model gets with the message. Another
+ * exit or a timeout says nothing and lets the message go. Stop runs no hook after it.
+ */
+export function loopPrompt(o: { cwd: string; env: Record<string, string>; sessionId: string; hooks?: HookEntry[]; signal?: AbortSignal }) {
+  const hooks = o.hooks ?? eventHooks('UserPromptSubmit', o.cwd);
+  return async (prompt: string): Promise<{ block?: string; context?: string } | null> => {
+    const said: string[] = [];
+    for (const h of hooks) {
+      if (o.signal?.aborted) break;
+      const r = await runEventHook(h, { session_id: o.sessionId, cwd: o.cwd, hook_event_name: 'UserPromptSubmit', prompt }, o);
+      if (!r) continue;
+      if (r.code === 2) return { block: r.err.trim() || 'Blocked by a hook.' };
+      if (r.code !== 0) continue;
+      const j = jsonAnswer(r.out);
+      if (!j) {
+        if (r.out.trim()) said.push(r.out.trim());
+        continue;
+      }
+      if (j.continue === false) return { block: (typeof j.stopReason === 'string' && j.stopReason.trim()) || 'Blocked by a hook.' };
+      if (j.decision === 'block') return { block: (typeof j.reason === 'string' && j.reason.trim()) || 'Blocked by a hook.' };
+      const extra = j.hookSpecificOutput?.additionalContext;
+      if (typeof extra === 'string' && extra.trim()) said.push(extra.trim());
+    }
+    return said.length ? { context: said.join('\n') } : null;
   };
 }

@@ -1,7 +1,7 @@
 // The PreToolUse hooks Claude Code runs, for the other engines (shared by server/loophooks.ts, the agent loop's guard,
 // and kit/hooks/engine-guard.mjs, the hook Codex runs): the person's and the project's command hooks, Claude Code's
 // matcher rules, and one hook's run with its answer. The agent loop also runs the PostToolUse hooks after a tool call
-// (`postToolHooks`, `runPostHook`). Plain Node, no dependencies.
+// (`postToolHooks`, `runPostHook`) and the hooks of other events (`eventHooks`, `runEventHook`). Plain Node, no dependencies.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -18,7 +18,12 @@ export function postToolHooks(cwd, home = os.homedir()) {
   return commandHooks('PostToolUse', cwd, home)
 }
 
-/** The command hooks of one event (`PreToolUse`, `PostToolUse`) in `cwd`. */
+/** The command hooks of one event (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, …) in `cwd`, from the same files in
+ *  the same order as `preToolHooks`. */
+export function eventHooks(event, cwd, home = os.homedir()) {
+  return commandHooks(event, cwd, home)
+}
+
 function commandHooks(event, cwd, home) {
   const files = [path.join(home, '.taskdesk', 'settings.json'), path.join(home, '.claude', 'settings.json')];
   for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
@@ -136,6 +141,12 @@ export async function runPostHook(h, payload, o) {
   } catch {
     return null
   }
+}
+
+/** Runs one hook command of any event: its exit code and output (`{code, out, err}`), or null when it could not start;
+ *  the caller reads the answer the way Claude Code reads it for that event. */
+export function runEventHook(h, payload, o) {
+  return execHook(h, payload, o)
 }
 
 /** Runs one hook command with the payload as JSON on stdin: its exit code and output, or null when it could not start.

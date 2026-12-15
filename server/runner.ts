@@ -88,7 +88,7 @@ import { accountsOf } from './vault.ts';
 import { CALLER, dropEngineServers, handleEngineMcp, registerEngineServers, setTaskdeskHandler, type SdkServer } from './enginemcp.ts';
 import { LoopHttpError, askOnce, lineCount, runLoop, type ExternalTool, type LoopOptions, type LoopUsage } from './agentloop.ts';
 import { loopFunctionName, loopEndpoint, loopInstructions, loopWindow, LOOP_NOTE, loopIntro } from './loopturn.ts';
-import { loopAfter, loopGuard } from './loophooks.ts';
+import { loopAfter, loopGuard, loopPrompt } from './loophooks.ts';
 import { codexHooks } from './codexhooks.ts';
 import { kitDir } from './github.ts';
 import { limitIsAccountWide, limitStops, noteRateLimit } from './accounts.ts';
@@ -3238,6 +3238,8 @@ async function runLoopTurn(task: Task, run: Run, provider: Provider, message: st
       // and on a server the heavy-job slots (loophooks.ts); after a call that worked, the PostToolUse hooks.
       guard: loopGuard({ cwd: task.cwd, env, sessionId, botLevel: env.TASKDESK_BOT_LEVEL, signal: run.abort.signal, rewrite: heavyOn() ? (tool, input) => (tool === 'Bash' ? heavyInput(input, undefined, undefined, task.cwd) : null) : undefined }),
       after: loopAfter({ cwd: task.cwd, env, sessionId, signal: run.abort.signal }),
+      // Before the message goes to the model: the UserPromptSubmit hooks (context for the model, or a refusal).
+      prompt: loopPrompt({ cwd: task.cwd, env, sessionId, signal: run.abort.signal }),
       contextWindow: window,
       onText: (text) => addEvent(task.id, { kind: 'assistant', text }),
       onTool: (id, display, input, result) => {
@@ -3270,6 +3272,8 @@ async function runLoopTurn(task: Task, run: Run, provider: Provider, message: st
     run.outcome.lastText = r.lastText;
     if (r.stopped === 'aborted' || run.abort.signal.aborted) run.outcome.aborted = !run.sendNow;
     else if (r.stopped === 'max_steps') addEvent(task.id, { kind: 'status', text: `Stopped after ${r.steps} model calls in one turn.` });
+    // Same words as a message a hook refused on Claude Code (`promptDropped`).
+    else if (r.stopped === 'blocked') addEvent(task.id, { kind: 'status', text: `The agent did not get your last message (${r.blocked!.replace(/\s+/g, ' ').trim().slice(0, 300)}). Send it again.` });
   } catch (e) {
     if (run.abort.signal.aborted) {
       run.outcome.aborted = !run.sendNow;
