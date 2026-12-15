@@ -13,7 +13,7 @@ export type StackState = 'open' | 'back' | 'decided' | 'running' | 'done' | 'fai
 export type StackItem = { label: string; url?: string };
 
 export type StackDecision = {
-  /** Index into the card's options. */
+  /** Index into the card's options; SKIP (-1): none (skipped, or only the note). */
   option: number;
   label: string;
   /** What the agent reads: the option's reply, else its label. */
@@ -217,6 +217,9 @@ export function applyChange(stack: Stack, ch: Change, now = Date.now()): ChangeR
   return { stack: { ...stack, cards: out }, notes };
 }
 
+/** The option index of a pick without an option: Skip, or the person's instructions alone. */
+export const SKIP = -1;
+
 export type PickInput = { card: string; option: number; rev: number; note?: string; skip?: number[]; by?: string };
 export type PickResult = { stack: Stack; card: StackCard } | { error: string; status: 404 | 409 | 400; card?: StackCard };
 
@@ -229,10 +232,13 @@ export function pick(stack: Stack, p: PickInput, now = Date.now(), nameOf: (pers
   if (c.state === 'withdrawn') return { error: `The agent withdrew this card: ${c.note ?? ''}`.trim(), status: 409, card: c };
   if (c.rev !== p.rev) return { error: 'This card changed just now. Read it again and pick again.', status: 409, card: c };
   if (!waiting(c)) return { error: c.decision ? `Decided already${c.decision.by && c.decision.by !== p.by ? ` by ${nameOf(c.decision.by)}` : ''}: ${c.decision.label}.` : 'Decided already.', status: 409, card: c };
-  const o = c.options[p.option];
+  const note = p.note?.trim();
+  // SKIP (-1): no option. Without a note the person skipped the card (it is done for them, Undo opens it again); with a
+  // note the note is the whole answer ("open a new task for this"), so the card does not come back like a question.
+  const o: { label: string; reply?: string } | undefined = p.option === SKIP ? { label: note ? 'Instructions only' : 'Skipped', reply: note ? 'No option picked: follow the note.' : 'Skipped: the person wants nothing done on this card.' } : c.options[p.option];
   if (!o) return { error: 'No such option.', status: 400 };
   const skip = (p.skip ?? []).filter((i) => Number.isInteger(i) && i >= 0 && i < (c.items?.length ?? 0));
-  const decision: StackDecision = { option: p.option, label: o.label, reply: o.reply ?? o.label, ...(p.note?.trim() ? { note: p.note.trim().slice(0, 2000) } : {}), ...(skip.length ? { skip } : {}), ...(p.by ? { by: p.by } : {}), at: now };
+  const decision: StackDecision = { option: p.option, label: o.label, reply: o.reply ?? o.label, ...(note ? { note: note.slice(0, 2000) } : {}), ...(skip.length ? { skip } : {}), ...(p.by ? { by: p.by } : {}), at: now };
   const card: StackCard = { ...c, state: 'decided', decision };
   return { stack: { ...stack, cards: stack.cards.map((x) => (x.id === c.id ? card : x)) }, card };
 }

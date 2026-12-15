@@ -188,10 +188,18 @@ export function runModelOf(job: { model?: string; fresh?: boolean }, _routed: bo
  *  (`fast`, tierModelsFor), else the task's model. */
 export const judgeModel = (kind: string, taskModel: string, fast = '') => (kind === 'claude' ? 'sonnet' : fast || taskModel);
 
-/** A scheduled run's model on the task's provider: Claude takes it as it is; another provider takes Claude's "sonnet"
- *  (the fast tier, runModelOf) as its own fast model (`fast`). Null: the task's model. */
-export const runModelFor = (kind: string, runModel: string | null | undefined, fast = ''): string | null =>
-  !runModel ? null : kind === 'claude' ? runModel : runModel === 'sonnet' ? fast || null : null;
+/** Claude's own model names: they mean nothing on another provider. */
+const CLAUDE_NAMES = /^(claude-|haiku|sonnet|opus|fable)/i;
+/** A scheduled run's model on the task's provider: Claude takes it as it is; another provider takes Claude's quick
+ *  tiers ("sonnet", "haiku": runModelOf's default, a job's simple triage) as its own fast model (`fast`), keeps one of
+ *  its own model ids (a job set to "gpt-…-mini"), and runs on the task's model for any other Claude name. Null: the
+ *  task's model. */
+export const runModelFor = (kind: string, runModel: string | null | undefined, fast = ''): string | null => {
+  if (!runModel) return null;
+  if (kind === 'claude') return runModel;
+  if (runModel === 'sonnet' || runModel === 'haiku') return fast || null;
+  return CLAUDE_NAMES.test(runModel) ? null : runModel;
+};
 
 /** How a model shows in an activity row: Claude's by name, others by id ('' = the provider's default model). */
 export const modelWords = (model: string) => ({ opus: 'Opus 5.5', sonnet: 'Sonnet 5.5', haiku: 'Haiku 5.5' })[model] ?? (model || 'default model');

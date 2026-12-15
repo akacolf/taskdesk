@@ -8,13 +8,17 @@ import { isServer } from './mode.ts';
 import { RESERVED_NAMES, cleanName, isMultiplayer, listPeople } from './people.ts';
 import { getSettings, type Language } from './settings.ts';
 
+/** "<name>'s" in English; German "<name>s", or "<name>'" after s, ß, x, z ("Max' Server", never "Maxs"). Also the
+ *  devices' names (devicename.ts: "Alex's MacBook Pro"). */
+export const possessive = (name: string, lang: Language = 'en') => (lang === 'de' ? `${name}${/[sßxz]$/i.test(name) ? "'" : 's'}` : `${name}'s`);
+
 const LABEL: Record<Language, { by: (name: string) => string; none: string }> = {
-  en: { by: (name) => `${name}'s server`, none: 'Your server' },
-  de: { by: (name) => `${name}${/[sßxz]$/i.test(name) ? "'" : 's'} Server`, none: 'Dein Server' },
+  en: { by: (name) => `${possessive(name, 'en')} server`, none: 'Your server' },
+  de: { by: (name) => `${possessive(name, 'de')} Server`, none: 'Dein Server' },
 };
 
 /** A login or service name is no person's name ("root", "taskdesk", "ubuntu"): then the label has none. */
-const NOT_A_NAME = new Set([...RESERVED_NAMES, 'root', 'ubuntu', 'debian', 'fedora', 'user', 'server']);
+export const NOT_A_NAME = new Set([...RESERVED_NAMES, 'root', 'ubuntu', 'debian', 'fedora', 'user', 'server']);
 
 /**
  * The name of the person who set this server up: on a shared server the first admin in people.json (the one the

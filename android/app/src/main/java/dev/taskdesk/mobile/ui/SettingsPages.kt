@@ -46,7 +46,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -320,7 +319,7 @@ private fun RadioRow(title: String, selected: Boolean, onClick: () -> Unit) {
  *  `accountRow`, AccountMenu), and each vendor's title folds its section on this device. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List<ProviderUsage>, offline: Boolean, refreshing: Boolean, actions: SettingsActions, onBack: () -> Unit) {
+internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List<ProviderUsage>, offline: Boolean, refreshing: Boolean, actions: SettingsActions, onBack: () -> Unit, loaded: Boolean = true) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
     val clip = LocalClipboardManager.current
@@ -565,8 +564,8 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                 if (call != null) item(key = "top") { AiModelsTop(actions, accounts, providers, offline) }
                 note?.let { n -> item(key = "note") { Text(n, style = MaterialTheme.typography.bodySmall, color = p.inkMuted, modifier = Modifier.padding(horizontal = 4.dp)) } }
                 error?.let { e -> item(key = "error") { Text(e, style = MaterialTheme.typography.bodySmall, color = p.danger, modifier = Modifier.padding(horizontal = 4.dp)) } }
-                if (accounts.isEmpty() && providers.isEmpty()) {
-                    item { Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = p.inkFaint) } }
+                if (accounts.isEmpty() && providers.isEmpty() && !loaded) {
+                    item { SkeletonRows(4) }
                 } else {
                     if (sections.isEmpty()) item {
                         Text(tr(SettingsRules.NO_PROVIDER), color = p.inkFaint, modifier = Modifier.padding(top = 24.dp))

@@ -99,6 +99,7 @@ fun BotsScreen(
                                 }
                             }
                         }
+                        if (!loaded && bots.isEmpty()) item(key = "loading") { SkeletonRows(4) }
                         if (loaded && bots.isEmpty()) item(key = "empty") { Empty(tr("No Bots yet.")) }
                         if (ended.isNotEmpty()) item(key = "ended") {
                             Spacer(Modifier.size(8.dp))

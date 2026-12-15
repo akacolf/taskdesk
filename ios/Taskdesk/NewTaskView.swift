@@ -77,7 +77,7 @@ struct NewTaskView: View {
                                     VoiceRecordingBar(voice: voice, dictation: dictation, done: stopToBox)
                                 }
                                 if dictation.busy && voice.phase == .idle {
-                                    ProgressView().frame(width: 34, height: 34)
+                                    ShimmerMark(size: 20).frame(width: 34, height: 34)
                                 } else if store.me?.micShown != false && voice.phase == .idle {
                                     VoiceMicButton(voice: voice, dictation: dictation, prepare: { focused = false; dictation.prefix = prompt },
                                                    stop: stopToBox)
@@ -422,6 +422,9 @@ struct SettingsView: View {
     @State private var mac: MacPage?
     /// The server's updates, for the Maintenance row's short state (ServerInfo.summary).
     @State private var serverUpdate: ServerUpdate?
+    /// The first answers for the rows' states came (or failed): until then those rows shimmer, never a wrong "Offline".
+    @State private var macLoaded = false
+    @State private var updateLoaded = false
     /// SERVER = DESKTOP = MOBILE: set when this app is not on the server's channel (server/track.ts).
     @State private var track: TrackReport?
     /// The side products' switches and use: the Chat apps row's state (Off while the personal assistant is off).
@@ -457,8 +460,8 @@ struct SettingsView: View {
             }
         }
         .navigationTitle(tr("Settings"))
-        .task { if Host.isServer, let api = store.api { mac = try? await api.mac() } }
-        .task { if Host.isServer, !isDemo, let api = store.api { serverUpdate = try? await api.serverUpdate() } }
+        .task { if Host.isServer, let api = store.api { mac = try? await api.mac() }; macLoaded = true }
+        .task { if Host.isServer, !isDemo, let api = store.api { serverUpdate = try? await api.serverUpdate() }; updateLoaded = true }
         .task { if !isDemo, let api = store.api { track = try? await api.track() } }
         .task { if !isDemo, let api = store.api { facts = try? await FeatureFacts.load(api) } }
         .task { if !isDemo, let api = store.api { keysNeed = (try? await api.secretsNeeds()) ?? 0 } }
@@ -518,7 +521,7 @@ struct SettingsView: View {
                 }
             }
         case "mac":
-            NavigationLink { MacView() } label: { rowLabel(e, value: mac?.online == true ? tr("Connected") : tr("Offline")) }
+            NavigationLink { MacView() } label: { rowLabel(e, value: !macLoaded ? nil : mac?.online == true ? tr("Connected") : tr("Offline"), loading: !macLoaded) }
         case "places":
             NavigationLink { DevicesView() } label: { rowLabel(e) }
         case "usage":
@@ -530,6 +533,8 @@ struct SettingsView: View {
                     Spacer()
                     if track?.mismatch == true {
                         Text(tr("Not on the server's channel")).font(.caption).foregroundStyle(Color.orange).lineLimit(1)
+                    } else if !isDemo, store.pairing != nil, !updateLoaded {
+                        Skeleton(width: 64, height: 11)
                     } else if !isDemo, store.pairing != nil {
                         Text(ServerInfo.summary(offline: store.offline, update: serverUpdate, behind: serverUpdate?.version?.behind))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -566,11 +571,12 @@ struct SettingsView: View {
         }
     }
 
-    private func rowLabel(_ e: SettingsTree.Entry, value: String? = nil) -> some View {
+    private func rowLabel(_ e: SettingsTree.Entry, value: String? = nil, loading: Bool = false) -> some View {
         HStack {
             Label(tr(e.key), systemImage: e.icon)
             Spacer()
-            if let value { Text(value).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            if loading { Skeleton(width: 64, height: 11) }
+            else if let value { Text(value).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
         }
     }
 

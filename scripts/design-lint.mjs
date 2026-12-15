@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // design-lint: keeps every screen of Taskdesk on the design system (docs/ui.md).
-// It reads the web UI (web/**/*.tsx, web/styles.css, web/css/*.css) and the phone apps (ios/**/*.swift,
-// android/**/*.kt) and reports values that bypass the tokens and shared parts:
+// It reads the web UI (web/**/*.tsx, web/styles.css, web/css/*.css, web/index.html), the phone apps (ios/**/*.swift,
+// android/**/*.kt) and the desktop app's own pages (electron/*.cjs, *.html; there only `spinner`) and reports values that bypass the tokens and shared parts:
 //
 //   color-raw       a hex, rgb() or hsl() color outside the token files (CSS :root blocks, Theme.swift, Theme.kt)
 //   font-size-raw   a CSS font-size that is not a var(--fs-*) token
@@ -24,10 +24,12 @@
 //                   clicks to its control); put the text next to it and name it with ariaLabel
 //   control-raw     a native <input> (text-like), <textarea>, <select>, <details> or a hand-made scrim outside the
 //                   shared parts: use Input, Textarea, Select, Collapsible, Dialog (web/ui.tsx, web/components/ui/)
-//   spinner         a turning spinner (a keyframe to rotate(360deg), a `spin` class): waiting is a shimmer
-//                   (Skeleton, Shimmer, <Button busy>; web/css/motion.css)
+//   spinner         a turning spinner (a keyframe to rotate(360deg), a `spin` class; on the phones an indeterminate
+//                   ProgressView, CircularProgressIndicator or LinearProgressIndicator): waiting is a shimmer
+//                   (web: Skeleton, Shimmer, <Button busy> in web/css/motion.css; iPhone: Loading.swift; Android: Loading.kt)
 //   loading-static  an un-animated loading state: <Suspense> with fallback={null}/false/empty element, or static
 //                   "Loading…" / "Checking…" / "Connecting…" / "Searching…" / "Starting…" text without Shimmer/Skeleton
+//                   (on the phones a Text(tr("Loading…")) without ShimmerText / .shimmer())
 //   selector-slow   a CSS selector the browser must check against every element of a tag (or all of them) and that
 //                   marks their parents: a bare tag or `*` next to `+`/`~` (`span + span`, `> * + *`), or :nth-*/:*-of-type
 //                   on a compound without a class, id or attribute (`div:nth-child(2)`). Then every row added to a long
@@ -150,10 +152,13 @@ export function slowSelector(list) {
   })
 }
 
+/** A plain Text of a phone app that says it waits ("Loading…", "Connecting…"): it must shimmer (ShimmerText). */
+const PHONE_WAIT_TEXT = /\bText\(\s*tr\(\s*"(?:Loading|Searching|Checking|Connecting|Starting|Fetching)[^"]*…"/
+
 /** Findings of one file: [{ rule, line, text }]. `file` is the repo-relative path with forward slashes. */
 export function lintText(file, text, defined = null) {
   const ext = path.extname(file)
-  const kind = ext === '.css' ? 'css' : ext === '.swift' ? 'swift' : ext === '.kt' ? 'kt' : 'tsx'
+  const kind = ext === '.css' ? 'css' : ext === '.swift' ? 'swift' : ext === '.kt' ? 'kt' : ext === '.cjs' || ext === '.html' ? 'page' : 'tsx'
   const raw = text.split('\n')
   const lines = stripComments(text, kind).split('\n')
   const roots = kind === 'css' ? rootLines(lines) : new Set()
@@ -215,10 +220,19 @@ export function lintText(file, text, defined = null) {
         if (cls && !/(?:^|[\s"'`{])(?:btn|icon-btn)(?=[\s"'`$}])/.test(cls[1])) hit('button-raw', i)
       }
       if (/className=(?:["']|\{\s*`|\{\s*["'])(?:[^"'`]*\s)?(badge|notice|field-error|dot|progress|empty|seg|chip-btn|menu|menu-sep)(?=[\s"'`$])/.test(l)) hit('part-class', i)
+    } else if (kind === 'page') {
+      // The desktop app's own pages and web/index.html (their CSS sits in a template string): only the loading rule.
+      if (/rotate\(\s*(?:360deg|1turn)\s*\)/.test(l)) hit('spinner', i)
     } else if (kind === 'swift') {
       if (SWIFT_COLOR.test(l)) hit('color-raw', i)
+      // Waiting is a shimmer on the phones too (Loading.swift): no indeterminate ProgressView, no plain "Loading…".
+      if (/\bProgressView\b(?!\s*\(\s*value\s*:)/.test(l) && !/\bstruct\s+ProgressView\b/.test(l)) hit('spinner', i)
+      if (PHONE_WAIT_TEXT.test(l) && !/shimmer|ShimmerText|\.busy\(/.test(l)) hit('loading-static', i)
     } else if (kind === 'kt') {
       if (KT_COLOR.test(l)) hit('color-raw', i)
+      // Waiting is a shimmer on the phones too (Loading.kt): no indeterminate progress indicator, no plain "Loading…".
+      if (/\b(?:CircularProgressIndicator|LinearProgressIndicator)\s*\(/.test(l) && !/progress\s*=/.test(l)) hit('spinner', i)
+      if (PHONE_WAIT_TEXT.test(l) && !/shimmer|ShimmerText|\.busy\(/.test(l)) hit('loading-static', i)
     }
   })
   if (file === 'web/styles.css') {
@@ -260,6 +274,8 @@ export function listFiles(root = ROOT) {
   walk('web', n => /\.(tsx|css)$/.test(n) && !/\.test\./.test(n))
   walk('ios', n => n.endsWith('.swift') && !/Tests?\.swift$/.test(n))
   walk('android', n => n.endsWith('.kt') && !/Test\.kt$/.test(n))
+  walk('electron', n => /\.(cjs|html)$/.test(n) && !/\.test\./.test(n))
+  if (fs.existsSync(path.join(root, 'web/index.html'))) out.push('web/index.html')
   return out.sort()
 }
 

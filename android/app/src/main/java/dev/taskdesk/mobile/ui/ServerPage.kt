@@ -12,7 +12,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import dev.taskdesk.mobile.api.MeshPage
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -266,8 +265,7 @@ internal fun LazyListScope.progressBlock(up: ServerUpdates, offline: Boolean) {
                     Text(s.label, style = MaterialTheme.typography.labelMedium, fontWeight = if (s.state == "now") FontWeight.SemiBold else null, color = when (s.state) { "todo" -> p.inkFaint; "now" -> color; else -> p.ink })
                 }
             }
-            androidx.compose.material3.LinearProgressIndicator(
-                progress = { (v.percent / 100).toFloat() },
+            androidx.compose.material3.LinearProgressIndicator(progress = { (v.percent / 100).toFloat() },
                 color = color,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).semantics { contentDescription = tr("Update progress") },
             )
@@ -308,7 +306,7 @@ internal fun LazyListScope.updatesBlock(up: ServerUpdates, offline: Boolean, fal
     val v = u?.version ?: s?.version
     item { Spacer8() }
     if (s == null) {
-        item { if (fallback != null) InfoRow(tr(SettingsTree.Care.UPDATES), fallback) else if (!up.loaded) CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+        item { if (fallback != null) InfoRow(tr(SettingsTree.Care.UPDATES), fallback) else if (!up.loaded) SkeletonRows(2) }
         return
     }
     item { InfoRow(tr(SettingsTree.Care.UPDATES), u?.let { ServerInfo.updateLabel(it)?.text } ?: ServerInfo.behindLabel(v?.behind?.commits) ?: fallback ?: tr("Up to date")) }

@@ -303,7 +303,7 @@ struct PickView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(mode == .configure ? tr("Done") : tr("Cancel"), action: cancel) }
-                if model.busy { ToolbarItem(placement: .confirmationAction) { ProgressView() } }
+                if model.busy { ToolbarItem(placement: .confirmationAction) { ShimmerMark() } }
             }
         }
     }
@@ -427,12 +427,10 @@ struct SaveView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Not now"), action: cancel) }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else {
-                        Button(tr("Save")) {
-                            busy = true
-                            Task { error = await save(vault, title, user); busy = false }
-                        }.disabled(vault.isEmpty || page == nil)
-                    }
+                    Button(tr("Save")) {
+                        busy = true
+                        Task { error = await save(vault, title, user); busy = false }
+                    }.disabled(vault.isEmpty || page == nil).busy(busy)
                 }
             }
         }
@@ -481,12 +479,10 @@ struct RegisterView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel"), action: cancel) }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else {
-                        Button(tr("Save")) {
-                            busy = true
-                            Task { error = await save(vault); busy = false }
-                        }.disabled(vault.isEmpty)
-                    }
+                    Button(tr("Save")) {
+                        busy = true
+                        Task { error = await save(vault); busy = false }
+                    }.disabled(vault.isEmpty).busy(busy)
                 }
             }
         }

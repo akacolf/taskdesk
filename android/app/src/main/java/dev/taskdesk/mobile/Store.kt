@@ -556,7 +556,7 @@ class Store(app: Application) : AndroidViewModel(app) {
             readError = null
             if (offline.value) error.value = null
             offline.value = false
-            if (me.value == null) runCatching { val m = api.me(); if (pairing.value != p) return; me.value = m; readTeam(api); todos.value = api.todos() }
+            if (me.value == null) runCatching { val m = api.me(); if (pairing.value != p) return; me.value = m; readTeam(api); todos.value = api.todos(); todosLoaded.value = true }
             if (!browserChecked) runCatching { hasBrowser.value = api.hasBrowser() || me.value?.multiplayer == true; browserChecked = true }
             // The Issues tab: checked once, then read with every poll while it is open.
             if (!issuesChecked || tab.value == Tab.ISSUES) readIssues(api)
@@ -674,10 +674,16 @@ class Store(app: Application) : AndroidViewModel(app) {
         action(id, "traits", mapOf("traits" to traits))
     }
 
+    /** False until the first model list answered (or failed): an empty picker before it means "still loading". */
+    val modelsLoaded = MutableStateFlow(false)
+    /** True while New task reads its folders and places (it shows their place shimmering). */
+    val newTaskLoading = MutableStateFlow(false)
+
     fun loadModels() {
         val p = pairing.value ?: return
         viewModelScope.launch {
             runCatching { models.value = Api(p).models() }
+            modelsLoaded.value = true
             // Their names and logos for the picker's tabs.
             if (providers.value.isEmpty()) runCatching { providers.value = Api(p).providers() }
         }
@@ -713,6 +719,8 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     /** True while Refresh asks the server for new numbers (the button shows it). */
     val usageRefreshing = MutableStateFlow(false)
+    /** False until the first usage load answered (or failed): an empty list before it means "still loading". */
+    val usageLoaded = MutableStateFlow(false)
 
     /** The usage overview. `refresh` (the Refresh button): every account is checked with Claude now, so a limit
      * that is gone (an upgraded plan, a reset) disappears at once; a failure says so instead of keeping old numbers silently. */
@@ -726,6 +734,7 @@ class Store(app: Application) : AndroidViewModel(app) {
                 runCatching { providers.value = Api(p).providers() }
                 a.join()
             } finally {
+                usageLoaded.value = true
                 if (refresh) usageRefreshing.value = false
             }
         }
@@ -749,9 +758,12 @@ class Store(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { try { block(Api(p)) } catch (e: Exception) { error.value = e.message } }
     }
 
+    /** False until the first to-do list answered (or failed): an empty list before it means "still loading". */
+    val todosLoaded = MutableStateFlow(false)
+
     fun loadTodos() {
         val p = pairing.value ?: return
-        viewModelScope.launch { try { todos.value = Api(p).todos() } catch (e: Exception) { error.value = e.message } }
+        viewModelScope.launch { try { todos.value = Api(p).todos() } catch (e: Exception) { error.value = e.message } finally { todosLoaded.value = true } }
     }
 
     private fun todoCall(block: suspend (Api) -> Unit): kotlinx.coroutines.Job {
@@ -1289,9 +1301,12 @@ class Store(app: Application) : AndroidViewModel(app) {
         val p = pairing.value ?: return
         if (shared.value == null) NewTaskRules.take(waitingDrafts.value, project) { it.projectId }?.let { (d, rest) -> waitingDrafts.value = rest; shared.value = d }
         loadModels()
+        newTaskLoading.value = true
         viewModelScope.launch {
-            runCatching { folders.value = Api(p).folders() }.onFailure { error.value = it.message }
-            runCatching { places.value = Api(p).places() }
+            try {
+                runCatching { folders.value = Api(p).folders() }.onFailure { error.value = it.message }
+                runCatching { places.value = Api(p).places() }
+            } finally { newTaskLoading.value = false }
         }
     }
 
@@ -1314,6 +1329,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         if (archiveLoading || (archiveStarted && !archiveMore.value)) return
         archiveLoading = true
         val first = !archiveStarted
+        if (first) archiveMore.value = true  // the list shows its loading rows again on a retry
         viewModelScope.launch {
             try {
                 val page = Api(p).archive(if (first) null else archiveCursor)
@@ -1323,6 +1339,9 @@ class Store(app: Application) : AndroidViewModel(app) {
                 archiveMore.value = page.next != null
             } catch (e: Exception) {
                 ErrorLog.add("Reading the archive failed", e)
+                // No endless loading rows: the archive's end stops, and the error line says why.
+                archiveMore.value = false
+                error.value = e.message ?: tr("Failed.")
             } finally {
                 archiveLoading = false
             }
@@ -1335,6 +1354,8 @@ class Store(app: Application) : AndroidViewModel(app) {
         error.value = null; readError = null
         me.value = null; people.value = emptyMap(); brokenLogins.value = 0; personal.value = PersonalPrefs()
         events.value = emptyList(); todos.value = TodosPage(); bots.value = emptyList()
+        // Another server: its lists load again, so their screens shimmer again until the first answer.
+        modelsLoaded.value = false; usageLoaded.value = false; todosLoaded.value = false
         projects.value = null; projectsAt = 0
         chatLoadGen++; chatLoaded.value = false; chatLoadError.value = null; chatLoggedError = null
         starting.clear(); startedAt.clear(); keptIds.clear()

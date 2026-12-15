@@ -90,6 +90,8 @@ fun ModelSheet(
     /** The picks of the model's options; with `onTraits` the sheet shows them as chips under the list. */
     traits: Map<String, JsonPrimitive>? = null,
     onTraits: ((Map<String, JsonPrimitive>) -> Unit)? = null,
+    /** False until the model list answered: loading rows until then (an empty list after it is "No models found"). */
+    loaded: Boolean = true,
     onPick: (provider: String, model: String?) -> Unit,
 ) {
     val p = LocalPalette.current
@@ -163,7 +165,7 @@ fun ModelSheet(
         var picks by remember(here) { mutableStateOf(traits) }
         val inFav = tab == ModelRows.FAV && !searching
         LazyColumn(Modifier.heightIn(min = 200.dp, max = 520.dp).padding(bottom = if (onTraits != null && options.isNotEmpty()) 0.dp else 16.dp)) {
-            if (models.isEmpty()) item { Text(tr("Loading…"), color = p.inkFaint, modifier = Modifier.padding(20.dp)) }
+            if (models.isEmpty() && !loaded) item { SkeletonRows(4) }
             else if (rows.isEmpty()) item { Text(if (inFav) tr("No favorites yet") else tr("No models found"), color = p.inkFaint, modifier = Modifier.padding(20.dp)) }
             else if (inFav) {
                 // Automatic and the favourites, then each provider's last used and recommended model.

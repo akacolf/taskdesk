@@ -225,6 +225,10 @@ function cardParts(frag: DocumentFragment) {
     // A key/value table has an empty head row ("| | |"); it shows no empty band.
     const head = t.querySelector('thead');
     if (head && !head.textContent?.trim()) head.remove();
+    const wrap = document.createElement('div');
+    wrap.className = 'card-facts-wrap';
+    t.replaceWith(wrap);
+    wrap.appendChild(t);
   }
 }
 

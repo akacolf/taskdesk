@@ -284,7 +284,7 @@ struct TaskChat: View {
                     // Scrolled up to the oldest shown row: the next page loads by itself, and the chat stays where it was.
                     // (Where it really is on screen, not onAppear: in this plain VStack every row "appears" at once.)
                     if allRows.count > shown {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 6)
+                        VStack(alignment: .leading, spacing: 10) { SkeletonRows(count: 2) }.padding(.vertical, 6)
                             .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).maxY > -300 }) { near in
                                 layout.spinnerNear = near
                                 loadEarlierIfNear()
@@ -2466,7 +2466,7 @@ struct MediaView: View {
                                 .accessibilityLabel(tr("Full screen"))
                             }
                     } else {
-                        Palette.surfaceHover.aspectRatio(aspect, contentMode: .fit).overlay { ProgressView() }
+                        Palette.surfaceHover.aspectRatio(aspect, contentMode: .fit).shimmer()
                     }
                 } else if let image {
                     Image(uiImage: image).resizable().interpolation(.high).antialiased(true).scaledToFit()
@@ -2475,7 +2475,7 @@ struct MediaView: View {
                         .accessibilityAddTraits(.isButton)
                         .accessibilityHint(tr("Opens the image full screen"))
                 } else {
-                    Palette.surfaceHover.aspectRatio(aspect, contentMode: .fit).overlay { failed ? AnyView(Image(systemName: "photo").foregroundStyle(Palette.inkFaint)) : AnyView(ProgressView()) }
+                    Palette.surfaceHover.aspectRatio(aspect, contentMode: .fit).overlay { if failed { Image(systemName: "photo").foregroundStyle(Palette.inkFaint) } }.shimmer(!failed)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: 420)
@@ -2638,8 +2638,7 @@ struct QueuedBar: View {
     var body: some View {
         if sendingNow {
             HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
-                Text(tr("Sending now…")).font(.caption.weight(.medium)).foregroundStyle(Palette.inkMuted)
+                Text(tr("Sending now…")).font(.caption.weight(.medium)).foregroundStyle(Palette.inkMuted).shimmer()
             }
             .padding(.vertical, 5)
             .accessibilityLabel(tr("Sending now: the agent's current step is being stopped"))

@@ -12,9 +12,22 @@ import { DATA_DIR, addEvent, createTask, getTask, updateTask } from './store.ts'
 import { getPerson, isMultiplayer, listPeople } from './people.ts';
 import { personHome } from './authz.ts';
 import { isServer } from './mode.ts';
+import { listProviders } from './providers.ts';
+import { looksReady } from './modelready.ts';
 import { codexReloginIntro, codexReloginRunPrompt, reloginIntro, reloginRunPrompt } from './prompts.ts';
 
 const FILE = path.join(DATA_DIR, 'relogin.json');
+/** Who runs the Codex re-login task: Claude when the person has it, else another ready provider (a person on ChatGPT
+ *  plus Gemini, OpenRouter or a local model), never the Codex that is signed out. Claude stays when none is ready. */
+function reloginRunner(codexId: string, person: string | null | undefined): { provider: string; model: string } {
+  const who = person ?? null;
+  const providers = listProviders();
+  const claude = providers.find((p) => p.kind === 'claude');
+  if (claude && looksReady(claude, who)) return { provider: claude.id, model: 'sonnet' };
+  const other = providers.find((p) => p.id !== codexId && p.kind !== 'codex' && looksReady(p, who));
+  return other ? { provider: other.id, model: '' } : { provider: 'claude', model: 'sonnet' };
+}
+
 export const RETRY_MS = 6 * 3600_000;
 const COMPANY = 'company';
 
@@ -103,8 +116,7 @@ export function requestCodexRelogin(provider: { id: string; name: string; accoun
     const task = createTask({
       prompt: codexReloginIntro(name),
       cwd: p ? personHome(p) : os.homedir(),
-      model: 'sonnet',
-      provider: 'claude',
+      ...reloginRunner(provider.id, person),
       title: 'Codex re-login',
       ...(person ? { owner: person, createdBy: { kind: 'person' as const, person } } : {}),
     });

@@ -442,7 +442,7 @@ struct VoiceBubble: View {
                     } label: {
                         Group {
                             if mine && player.loading {
-                                ProgressView().controlSize(.mini).tint(Palette.onInk)
+                                ShimmerMark(size: 10)
                             } else {
                                 Image(systemName: mine && player.playing ? "pause.fill" : "play.fill")
                                     .font(.system(size: 11, weight: .bold))
@@ -656,20 +656,8 @@ private struct VoiceProgressBar: View {
 
 /// "Transcribing…" with a light that sweeps across it, while Taskdesk makes the text.
 private struct VoiceTranscribing: View {
-    @State private var sweep: CGFloat = 0
-
     var body: some View {
-        let label = Text(tr("Transcribing…")).font(.callout)
-        label.foregroundStyle(Palette.inkFaint)
-            .overlay {
-                GeometryReader { g in
-                    LinearGradient(colors: [.clear, Palette.ink.opacity(0.85), .clear], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: g.size.width * 0.55)
-                        .offset(x: -g.size.width * 0.55 + sweep * g.size.width * 1.55)
-                }
-                .mask(label)
-            }
-            .onAppear { withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { sweep = 1 } }
+        ShimmerText(tr("Transcribing…"), font: .callout)
             .accessibilityLabel(tr("Transcribing"))
     }
 }

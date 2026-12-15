@@ -37,6 +37,12 @@ test('without a plan the last step says what happens', () => {
   assert.equal(nowOf(null, null), null);
 });
 
+test('a connector tool names its connector as the chat does, also a claude.ai connector or a plugin', () => {
+  assert.equal(stepLabel(tool('mcp__browser-mac__navigate', {})), 'navigate (Browser)');
+  assert.equal(stepLabel(tool('mcp__claude_ai_Gmail__search_threads', {})), 'search threads (Gmail)');
+  assert.equal(stepLabel(tool('mcp__plugin_vercel-plugin_vercel__authenticate', {})), 'authenticate (Vercel)');
+});
+
 test('the store keeps Task.now while the agent works and drops it when it stops', () => {
   const t = store.createTask({ prompt: 'p', cwd: dir, model: 'm' });
   store.updateTask(t.id, { busy: true });

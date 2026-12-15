@@ -355,8 +355,9 @@ function WhereRow({ det, setDet, picker, setPicker, companies, units, area }: { 
     setPicker(null);
   };
   const [folders, setFolders] = useState<{ path: string; recent: boolean }[]>([]);
+  const [foldersLoading, setFoldersLoading] = useState(true);
   useEffect(() => {
-    api.folders().then(setFolders, () => {});
+    api.folders().then(setFolders, () => {}).finally(() => setFoldersLoading(false));
   }, []);
   const teamIdeas = [...new Set([area, ...AREAS].filter((a): a is string => !!a))].filter((a) => !units.includes(a));
   const pillBtn = (w: Where, label: string, value: string | undefined, shown: string, key: string, rest: Record<string, unknown> = {}) => (
@@ -371,7 +372,7 @@ function WhereRow({ det, setDet, picker, setPicker, companies, units, area }: { 
         <Popover open={picker === "cwd"} onOpenChange={(o) => setPicker(o ? "cwd" : null)}>
           <PopoverTrigger asChild>{pillBtn(w, label, value, shown, key)}</PopoverTrigger>
           <PopoverContent className="pick-pop" aria-label={tr("Choose a folder")} onOpenAutoFocus={(e) => e.preventDefault()}>
-            <FolderPicker folders={folders} current={det.cwd ?? AUTO_FOLDER} onClose={() => setPicker(null)} onPick={(p) => put({ cwd: p === AUTO_FOLDER ? undefined : p })} />
+            <FolderPicker folders={folders} loading={foldersLoading} current={det.cwd ?? AUTO_FOLDER} onClose={() => setPicker(null)} onPick={(p) => put({ cwd: p === AUTO_FOLDER ? undefined : p })} />
           </PopoverContent>
         </Popover>
       </span>

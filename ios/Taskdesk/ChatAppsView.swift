@@ -152,7 +152,7 @@ struct ChatAppsView: View {
                         }
                     }
                 } else if error == nil {
-                    ProgressView()
+                    SkeletonRows(count: 3)
                 }
             } footer: {
                 Text(error ?? tr("Its own accounts on your messengers. It answers where you wrote last."))
@@ -246,7 +246,7 @@ struct WhatsAppView: View {
                     Text(tr("Linking uses the WhatsApp Web protocol through an unofficial library (Baileys), not a WhatsApp business API. WhatsApp may limit or block numbers that act like bots, so use a number of its own, not your main one. The link keys and the chat log stay on this server, in Taskdesk's data folder. An admin turns WhatsApp off for the whole server with {env}.", ["env": "TASKDESK_WHATSAPP=off"]))
                 }
             } else if error == nil {
-                ProgressView()
+                Section { SkeletonRows(count: 3) }
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
         }
@@ -312,6 +312,7 @@ struct WhatsAppView: View {
                     Task { await link(st) }
                 }
                 .disabled(busy || (byCode && phone.trimmingCharacters(in: .whitespaces).isEmpty))
+                .shimmer(busy)
             } else {
                 if let code = st.code {
                     Text(tr("Open the second WhatsApp (WhatsApp Business), not your own: Settings › Linked devices › Link a device."))
@@ -322,7 +323,7 @@ struct WhatsAppView: View {
                         Image(uiImage: img).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 240).frame(maxWidth: .infinity)
                             .accessibilityLabel(tr("WhatsApp link QR code"))
                     } else {
-                        ProgressView().frame(maxWidth: .infinity)
+                        Skeleton(width: 240, height: 240, radius: 12).frame(maxWidth: .infinity)
                     }
                     Text(tr("Open the second WhatsApp (WhatsApp Business), not your own."))
                     Text(tr("Settings › Linked devices › Link a device."))
@@ -571,7 +572,7 @@ struct MessengerView: View {
                     allowSection(st)
                 }
             } else if error == nil {
-                ProgressView()
+                Section { SkeletonRows(count: 3) }
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
             Section {
@@ -627,7 +628,7 @@ struct MessengerView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled().font(.body.monospaced())
                 }
             }
-            Button(busy ? tr("Connecting…") : tr("Connect")) { Task { await connect() } }.disabled(busy || !filled)
+            Button(busy ? tr("Connecting…") : tr("Connect")) { Task { await connect() } }.disabled(busy || !filled).shimmer(busy)
         } header: { Text(tr(spec.connectTitle)) } footer: {
             Text(tr("It stays on this server, readable only by Taskdesk"))
         }
@@ -643,6 +644,7 @@ struct MessengerView: View {
                 Spacer()
                 Text(st.state == "connected" ? tr("Connected") : st.state == "error" ? tr("Problem") : tr("Connecting…"))
                     .font(.caption).foregroundStyle(st.state == "connected" ? Palette.live : st.state == "error" ? Color.red : .secondary)
+                    .shimmer(st.state != "connected" && st.state != "error")
             }
             Button(tr("Disconnect"), role: .destructive) { confirmUnlink = true }.disabled(busy)
             if let e = st.error { Text(e).foregroundStyle(.red) }

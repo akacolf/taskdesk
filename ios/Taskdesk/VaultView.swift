@@ -65,8 +65,8 @@ struct VaultView: View {
                 }
                 if let logins { WebLoginsSections(page: logins, reload: { await load(quiet: true) }) }
                 SMSSections(requests: page.sms ?? [], reload: { await load(quiet: true) })
-            } else {
-                Section { ProgressView() }
+            } else if error == nil {
+                Section { SkeletonRows(count: 4) }
             }
         }
         .navigationTitle(tr(SettingsTree.entry("passwords").key))
@@ -174,9 +174,10 @@ struct ConnectorGrantSections<Middle: View>: View {
                 Button {
                     Task { await approve(g) }
                 } label: {
-                    if busy == g.id { ProgressView().frame(maxWidth: .infinity) } else { Label(tr("Approve"), systemImage: "faceid").frame(maxWidth: .infinity) }
+                    Label(tr("Approve"), systemImage: "faceid").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle())
+                .shimmer(busy == g.id)
                 Button(tr("Deny"), role: .destructive) { Task { await act(g, "deny") } }.buttonStyle(.bordered)
             }
             .disabled(busy != nil)

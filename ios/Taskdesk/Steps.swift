@@ -88,7 +88,7 @@ struct StepMark: View {
         case .completed:
             Image(systemName: "checkmark.circle.fill").font(.footnote).foregroundStyle(Palette.live)
         case .in_progress:
-            ProgressView().controlSize(.mini).frame(width: 14, height: 14)
+            ShimmerMark(size: 12).frame(width: 14, height: 14)
         case .pending:
             Circle().strokeBorder(Palette.inkFaint, lineWidth: 1.2).frame(width: 13, height: 13)
         }

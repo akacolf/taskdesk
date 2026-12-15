@@ -6,16 +6,11 @@ import androidx.compose.foundation.layout.offset
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.StartOffset
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -224,6 +219,12 @@ fun TaskListScreen(
     val segments = if (workingChip) listOf(Segment.ACTIVE, Segment.WORKING) else emptyList()
     val sub = segment in SUB_VIEWS
     if (sub) androidx.activity.compose.BackHandler { onSegment(Segment.ACTIVE) }
+    // Chats keeps its own scroll place while a tile page is open, so the way back lands where the person left it (at
+    // the tiles); each tile page starts at its top (the iPhone's `backToTiles`).
+    val chatsScroll = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.foundation.lazy.LazyListState.Saver) {
+        androidx.compose.foundation.lazy.LazyListState()
+    }
+    val subScroll = remember(segment) { androidx.compose.foundation.lazy.LazyListState() }
     // Shared server: Mine or Everyone (web/team.ts filterTasks); a teammate's tasks show only under Everyone.
     val shown = TeamRule.filter(tasks, who, viewer)
     val everyone = viewer.shared && who == Who.ALL
@@ -304,11 +305,8 @@ fun TaskListScreen(
             }
             if (pick == null && tailscaleNotice != null) TailscaleNote(tailscaleNotice)
             // The first read after coming to the front (the iPhone's "Updating…"), else offline or the last error.
-            if (updating && !offline && tasks.isNotEmpty()) Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.CircularProgressIndicator(Modifier.size(12.dp), color = p.inkMuted, strokeWidth = 1.5.dp)
-                Spacer(Modifier.width(6.dp))
-                Text(tr("Updating…"), color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
-            } else if (offline) Text(tr("Offline · view only"), color = p.inkFaint, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            if (updating && !offline && tasks.isNotEmpty()) ShimmerText(tr("Updating…"), Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+            else if (offline) Text(tr("Offline · view only"), color = p.inkFaint, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             else if (error != null) Text(error, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             val found = { t: TaskItem -> dev.taskdesk.mobile.ShareTargets.matches(t.title, t.cwd, want) }
             val rows = listFor(shown, segment, workingChip = workingChip, smartOrder = smartOrder, botsOn = botsOn).filter { it.second.id !in hidden && found(it.second) }
@@ -325,7 +323,7 @@ fun TaskListScreen(
             val botRows = if (pick != null && segment == Segment.ACTIVE && botsOn) bots.filter { dev.taskdesk.mobile.ShareTargets.matches(it.bot.name.ifBlank { it.title }, null, want) } else emptyList()
             val botFolds = rememberBotFolds()
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
-                LazyColumn(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxSize(), state = if (sub) subScroll else chatsScroll) {
                     fun androidx.compose.foundation.lazy.LazyListScope.rowItems(list: List<Pair<View, TaskItem>>) = items(list, key = { it.second.id }) { (v, t) ->
                         // Archive and remind are the owner's: a teammate's task has no swipes and no menu.
                         val own = pick == null && onRowAction != null && TeamRule.isMine(t, viewer) && !offline
@@ -342,7 +340,9 @@ fun TaskListScreen(
                         TaskRowSkeleton(i)
                         HorizontalDivider(color = p.line, modifier = Modifier.padding(start = 16.dp))
                     }
-                    if (loaded && sections.all { it.rows.isEmpty() } && botRows.isEmpty()) item(key = "empty") {
+                    // The Archive's first page still loads: its loading rows show below, not "Nothing archived."
+                    val archiveWaits = segment == Segment.ARCHIVE && archiveMore && want.isEmpty()
+                    if (loaded && !archiveWaits && sections.all { it.rows.isEmpty() } && botRows.isEmpty()) item(key = "empty") {
                         Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
                             Text(
                                 if (want.isNotEmpty()) tr("No task matches “{query}”.", "query" to query.trim()) else when (segment) {
@@ -382,9 +382,7 @@ fun TaskListScreen(
                     // when the Archive opens). Its key changes with each page, so the next end loads again.
                     if (segment == Segment.ARCHIVE && (archiveMore || rows.isEmpty())) item(key = "archive-more-${tasks.size}") {
                         androidx.compose.runtime.LaunchedEffect(tasks.size) { onArchiveMore() }
-                        if (archiveMore) Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-                            androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        }
+                        if (archiveMore) SkeletonRows(if (rows.isEmpty()) 5 else 2)
                     }
                     botsSection(botRows, botFolds, onOpen)
                     // Under the chats: Later, Scheduled and Archived as one row of three tiles, each opening its list.
@@ -559,23 +557,18 @@ private fun SwipeRow(
     }
 }
 
-/** A loading row: the shape of a task row (dot, title, a line, the folder), softly pulsing. */
+/** A loading row: the shape of a task row (dot, title, a line, the folder), with the shared shimmer (Loading.kt). */
 @Composable
 private fun TaskRowSkeleton(index: Int) {
-    val p = LocalPalette.current
     val widths = listOf(0.72f, 0.55f, 0.84f, 0.62f, 0.78f, 0.5f)
-    val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "skeleton").animateFloat(
-        0.45f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(900), androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse",
-    )
-    val bar = p.surfaceStrong.copy(alpha = pulse)
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).semantics { contentDescription = tr("Loading tasks") }) {
-        Box(Modifier.padding(top = 4.dp).size(8.dp).background(bar, CircleShape))
+        Skeleton(Modifier.padding(top = 4.dp), width = 8.dp, height = 8.dp, radius = 4.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.fillMaxWidth(widths[index % widths.size]).height(14.dp).background(bar, RoundedCornerShape(5.dp)))
+            Skeleton(Modifier.fillMaxWidth(widths[index % widths.size]), height = 14.dp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (index % 3 == 0) Box(Modifier.width(54.dp).height(14.dp).background(bar, RoundedCornerShape(5.dp)))
-                Box(Modifier.width(70.dp).height(11.dp).background(bar, RoundedCornerShape(5.dp)))
+                if (index % 3 == 0) Skeleton(width = 54.dp, height = 14.dp)
+                Skeleton(width = 70.dp, height = 11.dp)
             }
         }
     }

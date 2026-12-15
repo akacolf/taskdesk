@@ -139,7 +139,7 @@ struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     SetupPhaseBar(flow: flow, ctx: Self.ctx)
                     if tour == nil {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                        if error == nil { VStack(alignment: .leading, spacing: 12) { SkeletonRows(count: 3) }.padding(.top, 24) }
                     } else {
                         screen
                     }
@@ -180,7 +180,7 @@ struct OnboardingView: View {
         case .model?: model
         case .github?: github
         case .intro?: intro
-        default: ProgressView().frame(maxWidth: .infinity)
+        default: VStack(alignment: .leading, spacing: 12) { SkeletonRows(count: 3) }
         }
     }
 
@@ -253,9 +253,9 @@ struct OnboardingView: View {
                         }
                     }
                     .font(.subheadline.weight(.semibold))
-                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Waiting for GitHub…")).font(.footnote).foregroundStyle(Palette.inkMuted) }
+                    ShimmerText(tr("Waiting for GitHub…"), font: .footnote)
                 } else if gh != nil {
-                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Starting…")).font(.footnote).foregroundStyle(Palette.inkMuted) }
+                    ShimmerText(tr("Starting…"), font: .footnote)
                 } else {
                     SetupPrimaryButton(title: tr("Sign in"), busy: busy) { Task { await startGithub() } }
                 }

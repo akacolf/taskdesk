@@ -2,7 +2,7 @@
 // iPhone's Settings. Left the sections, right the open one. The heavy sections are the existing dialogs
 // (accounts, connectors, Your Mac, places, iPhone pairing, Taskdesk Chrome), drawn inside <Embedded> so they keep
 // their own state and calls; App passes them in `panes`. The small switches live here and call App's toggles.
-import { ariaKeys } from "./keys.ts";
+import { ariaKeys, keyText } from "./keys.ts";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { t as tt, useT } from "./i18n.ts";
 import { api, type ProfilePicture } from "./api.ts";
@@ -492,12 +492,12 @@ export function Settings({
                   onMouseEnter={() => onPreload?.(s.id)}
                   onFocus={() => onPreload?.(s.id)}
                   onClick={() => pick(s.id)}
-                  tip={s.keys ? `${tr(s.label)} · ${s.keys}` : undefined}
+                  tip={s.keys ? `${tr(s.label)} · ${keyText(s.keys)}` : undefined}
                 >
                   <Tile id={s.id} group={s.group} />
                   <span className="settings-item-label">{tr(s.label)}</span>
                   {s.state && <span className={`settings-item-state ${s.warn ? "warn" : ""}`}>{tr(s.state)}</span>}
-                  {s.keys && !s.state && <span className="settings-item-keys" aria-hidden="true">{s.keys}</span>}
+                  {s.keys && !s.state && <span className="settings-item-keys" aria-hidden="true">{keyText(s.keys)}</span>}
                 </Button>
               ))}
             </div>

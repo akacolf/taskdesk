@@ -37,7 +37,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -48,7 +47,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
@@ -185,7 +183,7 @@ fun PreviewsButton(
                         trailingIcon = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 when {
-                                    doing != null -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    doing != null -> ShimmerMark(Modifier.padding(horizontal = 12.dp), size = 18.dp)
                                     s.running -> {
                                         TextButton(onClick = { run(s, "restart") }) { Text(tr("Restart")) }
                                         TextButton(onClick = { run(s, "stop") }) { Text(tr("Stop")) }
@@ -406,10 +404,12 @@ fun PreviewScreen(preview: TaskItem.PreviewRef, api: Api?, demo: Boolean, beside
                         else -> tr("This page can't be shown here.")
                     },
                     preview.url,
+                    waiting = kind == Previews.Kind.PORT && portError == null,
                 )
             } else {
                 AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter), color = p.inkMuted, trackColor = p.surfaceStrong)
+                // WebView gives no real progress here: a thin shimmering bar while the page loads.
+                if (loading) Skeleton(Modifier.align(Alignment.TopCenter), height = 3.dp, radius = 0.dp)
                 failed?.let { why ->
                     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
@@ -495,11 +495,11 @@ private fun shareResponse(api: Api?, address: String, method: String, headers: M
 }
 
 @Composable
-private fun Note(text: String, url: String) {
+private fun Note(text: String, url: String, waiting: Boolean = false) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(Glyphs.Preview, null, tint = p.inkFaint, modifier = Modifier.padding(bottom = 12.dp))
-        Text(text, color = p.ink, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+        Text(text, color = p.ink, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.shimmer(waiting))
         Text(url, color = p.inkFaint, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
     }
 }

@@ -211,3 +211,15 @@ test('CSS: selector-slow flags tags and * next to sibling combinators and positi
   assert.deepEqual(rules('web/css/x.css', '.a span + span { color: inherit; }'), ['selector-slow'])
   assert.deepEqual(rules('web/css/x.css', '.a > span:not(:first-child) { color: inherit; }'), [])
 })
+
+test('spinner and loading-static on the phones and the desktop app pages: one shimmer everywhere', () => {
+  // iPhone: an indeterminate ProgressView is a spinner; a determinate one (value:) is progress.
+  assert.deepEqual(rules('ios/Taskdesk/X.swift', 'ProgressView()\nProgressView().controlSize(.small)\nProgressView(value: 0.4)\nProgressView(tr("Loading…"))'), ['spinner', 'spinner', 'spinner'])
+  assert.deepEqual(rules('ios/Taskdesk/X.swift', 'Text(tr("Loading…")).foregroundStyle(.secondary)\nShimmerText(tr("Loading…"))\nText(tr("Connecting…")).shimmer()'), ['loading-static'])
+  // Android: indeterminate indicators are spinners; with progress = they show a real value.
+  assert.deepEqual(rules('android/app/X.kt', 'CircularProgressIndicator(Modifier.size(20.dp))\nLinearProgressIndicator(progress = { p })\nLinearProgressIndicator()'), ['spinner', 'spinner'])
+  assert.deepEqual(rules('android/app/X.kt', 'Text(tr("Loading…"), color = p.inkMuted)\nShimmerText(tr("Loading…"))'), ['loading-static'])
+  // The desktop app's own pages and the boot page: only a turning spinner counts.
+  assert.deepEqual(rules('electron/x.cjs', "const css = `.spin { animation: spin .8s } @keyframes spin { to { transform:rotate(360deg) } }`"), ['spinner'])
+  assert.deepEqual(rules('electron/x.cjs', "const css = `.shim { animation: shim 1.6s linear infinite }`; button.className = 'btn'"), [])
+})

@@ -340,7 +340,12 @@ struct AIModelsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if accounts == nil && error == nil {
-                    ProgressView().padding(.top, 40)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Skeleton(height: 96, radius: 14)
+                        Skeleton(height: 96, radius: 14)
+                        Skeleton(height: 96, radius: 14)
+                    }
+                    .padding(.top, 8)
                 } else {
                     topBlock
                     if shown.isEmpty && vendorSections.isEmpty && !loadingProviders {
@@ -383,10 +388,7 @@ struct AIModelsView: View {
                         }
                     }
                     if loadingProviders && vendorSections.isEmpty && accounts != nil {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(tr("Checking providers…")).font(.caption).foregroundStyle(Palette.inkFaint)
-                        }
+                        ShimmerText(tr("Checking providers…"), font: .caption)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4).padding(.top, 6)
                     }
@@ -1682,7 +1684,11 @@ struct AccountSwitchView: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                     }
                     if accounts == nil && error == nil {
-                        ProgressView().padding(.top, 40)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Skeleton(height: 96, radius: 14)
+                            Skeleton(height: 96, radius: 14)
+                        }
+                        .padding(.top, 8)
                     } else if accounts != nil && shown.isEmpty {
                         Text(tr("No Claude account yet.")).font(.subheadline).foregroundStyle(Palette.inkFaint).padding(.top, 40)
                     }

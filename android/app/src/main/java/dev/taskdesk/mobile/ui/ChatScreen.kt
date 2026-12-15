@@ -1,11 +1,6 @@
 package dev.taskdesk.mobile.ui
 
 import dev.taskdesk.mobile.tr
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import dev.taskdesk.mobile.PreviewSeen
 import dev.taskdesk.mobile.PreviewTap
 import androidx.compose.foundation.background
@@ -167,6 +162,8 @@ fun ChatScreen(
     voiceOn: Boolean,
     models: List<Model>,
     onBack: () -> Unit,
+    /** False until the model list answered: the model picker shows loading rows until then. */
+    modelsLoaded: Boolean = true,
     /** The providers (their logos and names in the model picker) and the favourite models (♥ in the picker). */
     providers: List<dev.taskdesk.mobile.api.ProviderUsage> = emptyList(),
     favorites: List<dev.taskdesk.mobile.ModelRows.Pick> = emptyList(),
@@ -635,7 +632,7 @@ fun ChatScreen(
     if (working && task != null) botSheet?.invoke { working = false }
     if (remindAt && task != null) RemindAtDialog(onPick = { at -> remindAt = false; actions.later(at) }, onDismiss = { remindAt = false })
     if (picking && task != null) {
-        ModelSheet(currentOf(task), models, providers, favorites, onToggleFavorite, onDismiss = { picking = false }, traits = task.traits, onTraits = actions.traits) { prov, m -> picking = false; actions.model(prov, m) }
+        ModelSheet(currentOf(task), models, providers, favorites, onToggleFavorite, onDismiss = { picking = false }, traits = task.traits, onTraits = actions.traits, loaded = modelsLoaded) { prov, m -> picking = false; actions.model(prov, m) }
     }
     if (renaming && task != null) {
         var title by rememberSaveable(task.id) { mutableStateOf(task.title) }
@@ -747,33 +744,20 @@ private fun quoteLabel(q: Quote): String = when (q.who) {
     else -> q.label
 }
 
-/** Loading placeholders while an uncached chat's first load is in flight (#1417, like iOS ChatSkeleton). */
+/** Loading placeholders while an uncached chat's first load is in flight (#1417, like iOS ChatSkeleton): the shared shimmer. */
 @Composable
 private fun ChatSkeleton() {
-    val p = LocalPalette.current
-    val pulse by rememberInfiniteTransition(label = "chat-skeleton").animateFloat(
-        0.45f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse",
-    )
-    val bar = p.surfaceStrong.copy(alpha = pulse)
     Column(
         Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { contentDescription = tr("Loading the chat") },
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.width(190.dp).height(40.dp).background(bar, RoundedCornerShape(16.dp)))
-        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { Skeleton(width = 190.dp, height = 40.dp, radius = 16.dp) }
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            listOf(0.95f, 0.8f, 0.85f, 0.4f).forEach { w ->
-                Box(Modifier.fillMaxWidth(w).height(13.dp).background(bar, RoundedCornerShape(5.dp)))
-            }
+            listOf(0.95f, 0.8f, 0.85f, 0.4f).forEach { w -> Skeleton(Modifier.fillMaxWidth(w), height = 13.dp) }
         }
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.width(150.dp).height(36.dp).background(bar, RoundedCornerShape(16.dp)))
-        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { Skeleton(width = 150.dp, height = 36.dp, radius = 16.dp) }
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            listOf(0.9f, 0.6f).forEach { w ->
-                Box(Modifier.fillMaxWidth(w).height(13.dp).background(bar, RoundedCornerShape(5.dp)))
-            }
+            listOf(0.9f, 0.6f).forEach { w -> Skeleton(Modifier.fillMaxWidth(w), height = 13.dp) }
         }
     }
 }

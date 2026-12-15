@@ -99,6 +99,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "voice", label: "Apple Speech", words: "apple speech mac on device local siri dictation", find: "Speech service" }, // i18n-ignore
   { section: "voice", label: "Test dictation", words: "test it test try record transcription check speech microphone" }, // i18n-ignore
   { section: "voice", label: "Languages", words: "language languages english german deutsch spoken dictation detect multilingual" }, // i18n-ignore
+  { section: "voice", label: "Shortcuts", words: "shortcuts hotkeys keys dictation key fn hands free voice message", find: "Hold to talk" }, // i18n-ignore
+  { section: "voice", label: "Hold to talk", group: "Shortcuts", words: "shortcut hotkey key fn globe right option command control hold push to talk dictation key change", find: "Hold to talk" }, // i18n-ignore
+  { section: "voice", label: "Hands-free", group: "Shortcuts", words: "shortcut hotkey key toggle start stop dictation ctrl alt d hands free", find: "Hands-free" }, // i18n-ignore
+  { section: "voice", label: "Voice message in a task", group: "Shortcuts", words: "shortcut hotkey key voice message record reply box ctrl alt r", find: "Voice message in a task" }, // i18n-ignore
   { section: "voice", label: "Microphone", words: "mic microphone input headset airpods usb order", find: "Voice input uses the first" }, // i18n-ignore
   { section: "voice", label: "Your dictionary", words: "dictionary custom words names vocabulary spelling learn corrections" }, // i18n-ignore
   { section: "voice", label: "Your snippets", words: "snippets text expansion shortcut cue saved text" }, // i18n-ignore

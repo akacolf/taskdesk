@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -170,10 +169,7 @@ fun StackDockCard(stack: ChatEvent, a: StackActions) {
         }
         when {
             overview -> StackOverview(cards) { id -> overview = false; at = id }
-            finishing != null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = p.inkMuted)
-                Text(tr("All decided. Sending your answers to the agent…"), color = p.ink, style = MaterialTheme.typography.bodyMedium)
-            }
+            finishing != null -> ShimmerText(tr("All decided. Sending your answers to the agent…"), Modifier.padding(vertical = 6.dp))
             card == null -> Text(tr("Every card is decided. The agent works on them; their state shows in the overview."), color = p.inkMuted, style = MaterialTheme.typography.bodyMedium)
             else -> {
                 val waits = Stacks.waiting(card)

@@ -193,9 +193,10 @@ struct StackDockCard: View {
                 StackOverview(cards: cards) { id in go(id); overview = false }
             } else if let f = finishing {
                 HStack(spacing: 8) {
-                    if f == .sending { ProgressView().controlSize(.small) } else { Image(systemName: "checkmark").foregroundStyle(Palette.live) }
+                    if f != .sending { Image(systemName: "checkmark").foregroundStyle(Palette.live) }
                     Text(f == .sending ? tr("All decided. Sending your answers to the agent…") : tr("All decided. Your answers go to the agent."))
                         .font(.callout)
+                        .shimmer(f == .sending)
                 }
                 .padding(.vertical, 6)
             } else if let c = card {

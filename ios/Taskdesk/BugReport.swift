@@ -267,10 +267,9 @@ struct BugReportSheet: View {
                         HStack {
                             Text(tr("See what is sent"))
                             Spacer()
-                            if busy { ProgressView().controlSize(.small) }
                         }
                     }
-                    .disabled(busy)
+                    .busy(busy)
                 } header: { Text(tr("Sent along")) } footer: {
                     Text(error ?? (sending
                         ? tr("Keys, emails, names, addresses and hosts are masked before it leaves. The task's steps are tool names and errors, never what you or the agent wrote.")
@@ -328,7 +327,7 @@ struct BugReportSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() }
+                    if busy { ShimmerMark() }
                 }
             }
             .navigationDestination(isPresented: $showPreview) { BugReportPreview(json: preview ?? "") }
@@ -612,7 +611,7 @@ struct BugOfferRows: View {
                 Toggle(tr(C.offerReport), isOn: Binding(get: { page.offers }, set: { v in Task { await set(v) } }))
                     .tint(Palette.live)
             } else {
-                HStack { Text(tr(C.offerReport)); Spacer(); ProgressView().controlSize(.small) }
+                HStack { Text(tr(C.offerReport)); Spacer(); Skeleton(width: 51, height: 31, radius: 16) }
             }
         }
         .task { await load() }

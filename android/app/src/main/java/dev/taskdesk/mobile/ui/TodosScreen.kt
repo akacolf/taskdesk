@@ -106,6 +106,8 @@ fun TodosScreen(
     handing: String? = null,
     /** The ticked to-dos for a group filter (null: All), for the folded Done section. */
     done: (String?) -> List<TodoRules.Done> = { emptyList() },
+    /** The first list has not answered yet: loading rows instead of "Nothing to do." */
+    loading: Boolean = false,
 ) {
     val p = LocalPalette.current
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
@@ -136,6 +138,7 @@ fun TodosScreen(
             if (error != null) Text(error, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             val shown = entries.filter { filter == null || it.group == filter }
             val doneRows = done(filter)
+            if (shown.isEmpty() && doneRows.isEmpty() && loading) { SkeletonRows(4); return@Column }
             if (shown.isEmpty() && doneRows.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(tr("Nothing to do."), color = p.inkFaint) }
                 return@Column

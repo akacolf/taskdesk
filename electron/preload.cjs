@@ -55,6 +55,10 @@ const calls = {
     ipcRenderer.on('speech:apple-live-text', on);
     return () => ipcRenderer.removeListener('speech:apple-live-text', on);
   },
+  // Settings › Voice › Shortcuts: this computer's dictation keys, changing them, and learning the next key held.
+  dictShortcuts: () => ipcRenderer.invoke('dictation:shortcuts'),
+  setDictShortcuts: (patch) => ipcRenderer.invoke('dictation:set-shortcuts', patch && typeof patch === 'object' ? { ...patch } : {}),
+  learnDictKey: () => ipcRenderer.invoke('dictation:learn'),
   // Settings › Voice › Microphone: the order this computer's dictation uses (labels).
   setMics: (order) => ipcRenderer.invoke('speech:mics', Array.isArray(order) ? order.map(String) : []),
   // The Needs you sound asks first (web/sound.ts): false on a Mac whose output device is also an input while the

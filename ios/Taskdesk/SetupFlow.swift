@@ -391,12 +391,12 @@ struct SetupPrimaryButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if busy { ProgressView().tint(Palette.onInk) }
                 Text(title).font(.headline)
             }
             .frame(maxWidth: .infinity).frame(height: 48)
             .background(Palette.ink, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .foregroundStyle(Palette.onInk)
+            .shimmer(busy)
         }
         .buttonStyle(PressableStyle())
         .disabled(disabled || busy)

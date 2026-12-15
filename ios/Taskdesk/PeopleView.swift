@@ -126,7 +126,7 @@ struct PeopleView: View {
                         }
                     }
                 } else if error == nil {
-                    ProgressView()
+                    SkeletonRows(count: 3)
                 }
             }
         }

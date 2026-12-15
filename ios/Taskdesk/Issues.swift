@@ -436,7 +436,8 @@ struct IssuesView: View {
                     columnChips(cols).listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
             }
-            if !isBoard { listSections(all) } else if lanes { laneSection(all) } else { columnSection(all, cols) }
+            if store.issueList == nil { Section { SkeletonRows(count: 4) } }
+            else if !isBoard { listSections(all) } else if lanes { laneSection(all) } else { columnSection(all, cols) }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)

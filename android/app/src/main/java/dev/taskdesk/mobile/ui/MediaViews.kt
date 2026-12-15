@@ -32,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -221,10 +220,13 @@ private fun MediaThumb(path: String, size: Modifier = Modifier.widthIn(max = 320
         }
         return
     }
-    val img by produceState<ImageBitmap?>(null, path) { value = loader.image(path, 1024) }
+    var tried by remember(path) { mutableStateOf(false) }
+    val img by produceState<ImageBitmap?>(null, path) { value = loader.image(path, 1024); tried = true }
     Box(size.heightIn(min = 80.dp, max = 360.dp).clip(shape).background(p.surfaceStrong).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         val b = img
-        if (b == null) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        // While it loads, the picture's place shimmers; one that did not load shows its name.
+        if (b == null && !tried) Skeleton(height = 160.dp, radius = 0.dp)
+        else if (b == null) Text(path.substringAfterLast('/'), color = p.inkMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
         else Image(b, path.substringAfterLast('/'), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth())
     }
 }
@@ -251,7 +253,8 @@ fun MediaViewer(paths: List<String>, start: Int, onClose: () -> Unit) {
 @Composable
 private fun ZoomImage(path: String) {
     val loader = LocalMedia.current
-    val img by produceState<ImageBitmap?>(null, path) { value = loader.image(path) }
+    var tried by remember(path) { mutableStateOf(false) }
+    val img by produceState<ImageBitmap?>(null, path) { value = loader.image(path); tried = true }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     Box(
@@ -266,7 +269,8 @@ private fun ZoomImage(path: String) {
         contentAlignment = Alignment.Center,
     ) {
         val b = img
-        if (b == null) CircularProgressIndicator(color = Color.White)
+        if (b == null && !tried) ShimmerMark(size = 28.dp)
+        else if (b == null) Text(path.substringAfterLast('/'), color = Color.White)
         else Image(b, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y))
     }
 }
@@ -274,10 +278,12 @@ private fun ZoomImage(path: String) {
 @Composable
 private fun VideoPage(path: String) {
     val loader = LocalMedia.current
-    val file by produceState<File?>(null, path) { value = loader.file("path", path) }
+    var tried by remember(path) { mutableStateOf(false) }
+    val file by produceState<File?>(null, path) { value = loader.file("path", path); tried = true }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val f = file
-        if (f == null) CircularProgressIndicator(color = Color.White)
+        if (f == null && !tried) ShimmerMark(size = 28.dp)
+        else if (f == null) Text(path.substringAfterLast('/'), color = Color.White)
         else AndroidView(
             factory = { c -> VideoView(c).apply { setMediaController(MediaController(c).also { it.setAnchorView(this) }); setVideoPath(f.path); start() } },
             modifier = Modifier.fillMaxWidth(),
@@ -312,7 +318,7 @@ fun VoicePlay(id: String, seconds: Double?) {
             }
         }
     }.padding(vertical = 2.dp)) {
-        if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        if (loading) ShimmerMark(size = 18.dp)
         else Icon(if (playing) Glyphs.Pause else Icons.Filled.PlayArrow, if (playing) tr("Pause") else tr("Play"), tint = p.ink, modifier = Modifier.size(20.dp))
         Text(
             seconds?.let { tr("Voice message · {time}", "time" to "%d:%02d".format(it.toInt() / 60, it.toInt() % 60)) } ?: tr("Voice message"),

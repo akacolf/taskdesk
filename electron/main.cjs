@@ -822,6 +822,20 @@ ipcMain.handle('speech:apple-live-stop', async (e, id) => {
   return true;
 });
 
+// Settings › Voice › Shortcuts (dictation.cjs): the hold-to-talk and hands-free keys of this computer.
+ipcMain.handle('dictation:shortcuts', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return dict ? dict.shortcuts() : null;
+});
+ipcMain.handle('dictation:set-shortcuts', (e, patch) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return dict ? dict.setShortcuts(patch && typeof patch === 'object' ? patch : {}) : false;
+});
+ipcMain.handle('dictation:learn', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return dict ? dict.learnKey() : null;
+});
+
 ipcMain.handle('speech:mics', (e, order) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
   dict?.setMics(order);

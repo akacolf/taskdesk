@@ -290,6 +290,8 @@ struct PreviewsList: View {
     var open: (TaskPreview) -> Void
     @State private var shown = PreviewsList.step
     @State private var servers: [DevServer] = []
+    /// The first answer for the dev servers came (or failed): until then the list shimmers, not "No previews".
+    @State private var serversLoaded = false
     @State private var busy: [String: String] = [:]
     @State private var failed: [String: String] = [:]
     @Environment(\.scenePhase) private var phase
@@ -297,7 +299,10 @@ struct PreviewsList: View {
     static let step = 8
 
     var body: some View {
-        if previews.isEmpty && servers.isEmpty {
+        if previews.isEmpty && servers.isEmpty && !serversLoaded && api != nil && taskId != nil {
+            List { Section { SkeletonRows(count: 3) } }
+                .task(id: taskId) { await poll() }
+        } else if previews.isEmpty && servers.isEmpty {
             ContentUnavailableView(tr("No previews"), systemImage: "macwindow", description: Text(tr("Pages the agent opens show here.")))
                 .task(id: taskId) { await poll() }
         } else {
@@ -346,7 +351,7 @@ struct PreviewsList: View {
                 .buttonStyle(.plain)
                 .disabled(!s.running || s.url == nil)
                 if doing != nil {
-                    ProgressView().controlSize(.small)
+                    ShimmerMark()
                 } else if s.running {
                     Button(tr("Restart")) { run(s, "restart") }.buttonStyle(.bordered).controlSize(.small)
                     Button(tr("Stop")) { run(s, "stop") }.buttonStyle(.borderless).controlSize(.small)
@@ -371,6 +376,7 @@ struct PreviewsList: View {
 
     private func load() async {
         guard let api, let taskId else { return }
+        defer { serversLoaded = true }
         guard let list = try? await api.devServers(taskId) else { return }
         servers = list.servers.filter { $0.configured || $0.running }
     }
@@ -621,7 +627,7 @@ struct PreviewPage: View {
                 }
                 .frame(maxHeight: .infinity)
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                Skeleton(height: 240, radius: 12).padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .task { await sharePort(port, path) }
             }
         case .note(let why):

@@ -70,3 +70,19 @@
 .aic-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .aic-foot .btn.ghost { color: var(--ink-muted); }
 .aic-uncounted { font-size: var(--fs-xs); color: var(--ink-faint); }
+
+/* Per person: who worked when. One row per person (avatar and name, a cell per day, their tokens), the day numbers
+   under it. A cell is the person's colour, stronger the more tokens that day; an empty day is a faint square. */
+.aic-who { display: flex; flex-direction: column; gap: 6px; padding: var(--space-3) var(--space-4); }
+.aic-who-row { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.aic-who-name { flex: 0 0 96px; min-width: 0; display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); }
+.aic-who-name > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aic-who-cells { flex: 1; min-width: 0; display: flex; gap: 3px; }
+.aic-who.dense .aic-who-cells { gap: 2px; }
+.aic-who-cell { flex: 1; min-width: 0; height: 18px; border-radius: var(--radius-2xs); background: var(--surface-hover); }
+.aic-who-cell.today { box-shadow: inset 0 0 0 1px var(--ink-faint); }
+.aic-who-cell.on:hover { outline: 1px solid var(--ink-muted); outline-offset: 1px; }
+.aic-who-total { flex: 0 0 64px; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.aic-who-total b { font-size: var(--fs-sm); }
+.aic-who-cost { font-size: var(--fs-2xs); color: var(--ink-faint); }
+.aic-who-axis .aic-who-cells > span { flex: 1; min-width: 0; text-align: center; font-size: var(--fs-2xs); line-height: 14px; color: var(--ink-faint); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: visible; }

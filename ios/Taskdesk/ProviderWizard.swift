@@ -464,7 +464,7 @@ struct ProviderWizardView: View {
                         Text(tr("Here accounts and keys are added on the computer (Settings › AI providers in the desktop app). Update Taskdesk there to add them from the phone too."))
                             .font(.footnote).foregroundStyle(Palette.inkMuted)
                     } else if catalog == nil {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
+                        VStack(alignment: .leading, spacing: 10) { SkeletonRows(count: 4) }.padding(.top, 24)
                     } else {
                         switch step {
                         case .provider: providerStep
@@ -666,7 +666,7 @@ struct ProviderWizardView: View {
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading).raisedCard()
                 }
             } else {
-                ProgressView().frame(maxWidth: .infinity).padding(.top, 16)
+                Skeleton(height: 120, radius: 12).padding(.top, 16)
             }
         }
     }
@@ -830,10 +830,7 @@ struct ProviderSignInCard: View {
             if terminalId == nil && !busy {
                 Button(action: start) { signInPill(tr("Start sign-in"), primary: true) }.buttonStyle(PressableStyle())
             } else if busy || state == nil || (state?.url == nil && state?.done != true) {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(tr("Getting the sign-in link…")).font(.footnote).foregroundStyle(Palette.inkMuted)
-                }
+                ShimmerText(tr("Getting the sign-in link…"), font: .footnote)
             } else if let s = state {
                 if s.done {
                     if s.ok {
@@ -871,12 +868,9 @@ struct ProviderSignInCard: View {
                         Button(action: sendCode) {
                             signInPill(sendingCode ? tr("Checking…") : tr("Finish"), primary: true)
                         }
-                        .buttonStyle(PressableStyle()).disabled(sendingCode || codeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .buttonStyle(PressableStyle()).disabled(sendingCode || codeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).shimmer(sendingCode)
                     } else {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(tr("Waiting for sign-in to finish…")).font(.caption).foregroundStyle(Palette.inkFaint)
-                        }
+                        ShimmerText(tr("Waiting for sign-in to finish…"), font: .caption)
                     }
                 }
             }

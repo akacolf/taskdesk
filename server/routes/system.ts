@@ -13,7 +13,7 @@ import { modelFor } from './accounts.ts';
 import { claudeBin } from '../runner.ts';
 import { recentFolders, subfolders } from '../folderpick.ts';
 import { getProvider, listProviders } from '../providers.ts';
-import { modelsReady } from '../modelready.ts';
+import { defaultProvider, modelsReady } from '../modelready.ts';
 import { claudeInstalled } from '../claudebin.ts';
 import { activeAccount, chromeProfiles, cliLogin, connections, hasKit } from '../accounts.ts';
 import { broadcast, createTask, getEvents, getTask, listTasks } from '../store.ts';
@@ -425,8 +425,10 @@ export function register(router: Router) {
       const s = DEMO ? DEMO_SYSTEM : await systemStatus();
       const problems = systemProblems(s);
       if (!problems.length) return json(res, 400, { error: 'Disk, memory and CPU are fine right now.' });
+      // The person's default for new tasks; on Automatic (no saved pick) the provider Automatic starts on, not Claude:
+      // a person on ChatGPT or Gemini alone has no Claude to run it.
       const use = getSettings().use;
-      const provider = use && listProviders().some((p) => p.id === use.provider) ? use.provider : 'claude';
+      const provider = use && listProviders().some((p) => p.id === use.provider) ? use.provider : defaultProvider(me ?? null).provider;
       const model = await modelFor(getProvider(provider), provider === use?.provider ? use.model : undefined);
       if (model === null) return json(res, 400, { error: `Pick a model for ${getProvider(provider).name} first.` });
       const task = createTask({

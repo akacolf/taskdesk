@@ -33,6 +33,16 @@ test('translate: German text, English fallback, placeholders filled', () => {
   assert.equal(translate('en', 'No task here matches “{q}”.', { q: 'x' }), 'No task here matches “x”.');
 });
 
+test('translate: key hints inside a text read Ctrl, Alt and Shift outside the Mac; values in vars stay as they are', () => {
+  assert.equal(translate('en', 'New mail: ⌘↵ sends, Esc closes and keeps the draft'), 'New mail: Ctrl+↵ sends, Esc closes and keeps the draft');
+  assert.equal(translate('en', 'Connectors · ⇧M'), 'Connectors · Shift+M');
+  assert.equal(
+    translate('en', 'Saved texts for your replies and new mail. Insert one with ⌘; or by typing ;name in any compose.'),
+    'Saved texts for your replies and new mail. Insert one with Ctrl+; or by typing ;name in any compose.',
+  );
+  assert.equal(translate('en', '“{title}” needs you', { title: 'Notes ⌘K' }), '“Notes ⌘K” needs you');
+});
+
 test('a context after ## picks the German but shows the plain English', () => {
   assert.equal(translate('en', 'Archive##verb'), 'Archive');
   assert.equal(translate('de', 'Archive##verb'), 'Archivieren');
