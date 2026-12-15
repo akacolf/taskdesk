@@ -223,6 +223,24 @@ test('githubReportPrompt: reports stop at the issue or comment', async () => {
   }
 });
 
+test('issueOf and prefilledIssueUrl: a long first line or body is never cut through an emoji (the address would throw)', () => {
+  const i = br.issueOf({ kind: 'bug', text: `${'x'.repeat(118)}😀 and the rest of the line` });
+  assert.equal(i.title, `${'x'.repeat(118)}…`);
+  assert.doesNotThrow(() => br.prefilledIssueUrl('o/r', i));
+  // Cut to fit the address: the cut lands right after the first half of an emoji.
+  const url = br.prefilledIssueUrl('o/r', { title: 't', body: `${'😀'.repeat(3000)}` });
+  assert.ok(url.length <= 7000 + 200);
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(decodeURIComponent(url)));
+  // A report kept from before with half an emoji in it still gives an address.
+  assert.doesNotThrow(() => br.prefilledIssueUrl('o/r', { title: 'a\uD83D', body: 'b\uD83D' }));
+});
+
+test('buildReport: the text and summary cut at their limits never end in half an emoji', () => {
+  const r = br.buildReport({ person: null, text: `${'a'.repeat(br.TEXT_MAX - 1)}😀`, summary: `${'s'.repeat(499)}😀`, include: { system: false, errors: false, steps: false, screenshot: false } });
+  assert.equal(r.text, 'a'.repeat(br.TEXT_MAX - 1));
+  assert.equal(r.summary, 's'.repeat(499));
+});
+
 test('issueOf: the report as a GitHub issue, and the prefilled new-issue address stays short', () => {
   const r = { kind: 'bug', text: 'The card did not close.\nSecond line.', summary: 'TypeError: x', app: { version: '0.5.0', commit: 'abc', mode: 'server' }, system: { os: 'linux', release: '6.8', arch: 'x64', node: 'v22' }, client: { platform: 'web' }, task: { steps: ['10:00 message', '10:01 tool Bash'], error: 'boom' }, errors: { service: ['line 1'] } };
   const i = br.issueOf(r);

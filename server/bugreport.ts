@@ -27,6 +27,7 @@ import { getSettings, saveSettings } from './settings.ts';
 import { isMultiplayer, listPeople } from './people.ts';
 import { isServer } from './mode.ts';
 import { getProvider } from './providers.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export const SCHEMA = 'taskdesk.bug-report/1';
 export const DEFAULT_REPORT_URL = 'https://reports.taskdesk.dev/api/taskdesk-reports';
@@ -359,9 +360,9 @@ export function buildReport(input: BuildInput): Report {
     created_at: new Date(now).toISOString(),
     kind: input.kind === 'idea' ? 'idea' : 'bug',
     source: input.source ?? 'manual',
-    text: m((input.text ?? '').trim().slice(0, TEXT_MAX)),
+    text: m(clip((input.text ?? '').trim(), TEXT_MAX)),
   };
-  if (input.summary?.trim()) report.summary = m(input.summary.trim().slice(0, 500));
+  if (input.summary?.trim()) report.summary = m(clip(input.summary.trim(), 500));
   const contact = input.contact?.trim();
   if (contact && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(contact) && contact.length <= 254) report.contact = contact;
   if (include.system) {
@@ -380,7 +381,7 @@ export function buildReport(input: BuildInput): Report {
       status: task.status,
       pending: task.pending ?? null,
       age_min: Math.round((now - task.createdAt) / 60_000),
-      ...(include.errors && lastError ? { error: m(lastError.text.slice(0, 4000)) } : {}),
+      ...(include.errors && lastError ? { error: m(clip(lastError.text, 4000)) } : {}),
       ...(include.steps ? { steps: trailOf(events).map(m) } : {}),
     };
   }
@@ -432,7 +433,7 @@ export const reportsOf = (person: string | null) =>
   listStored()
     .filter((s) => (s.person ?? null) === (person ?? null) && s.status !== 'offered' && s.status !== 'declined')
     .slice(0, 30)
-    .map((s) => ({ id: s.id, at: s.at, kind: s.report.kind, source: s.report.source, status: s.status, text: s.report.text.slice(0, 140), summary: s.report.summary?.slice(0, 140) ?? null, task: s.task ?? null, githubTask: s.githubTask ?? null }));
+    .map((s) => ({ id: s.id, at: s.at, kind: s.report.kind, source: s.report.source, status: s.status, text: clip(s.report.text, 140), summary: s.report.summary ? clip(s.report.summary, 140) : null, task: s.task ?? null, githubTask: s.githubTask ?? null }));
 
 // ---------- sending ----------
 
@@ -542,7 +543,7 @@ export function offerReport(taskId: string, source: Exclude<ReportSource, 'manua
   offered.set(sig, now);
   const report = buildReport({ person, source, summary, task, kind: 'bug' });
   saveStored({ id: report.report_id, person, task: taskId, status: 'offered', at: now, tries: 0, report });
-  const short = summary.length > 220 ? `${summary.slice(0, 220)}…` : summary;
+  const short = summary.length > 220 ? `${clip(summary, 220)}…` : summary;
   addEvent(taskId, {
     kind: 'ask',
     question: 'Report this error to the Taskdesk team?',
@@ -572,8 +573,8 @@ export function offerDraft(taskId: string, kind: ReportKind, title: string, body
   const task = getTask(taskId);
   if (!task || task.incognito) return { ok: false, why: 'no task' };
   const known = knownWords();
-  const t = mask(title.replace(/\s+/g, ' ').trim().slice(0, 200), known);
-  const b = mask(body.trim().slice(0, TEXT_MAX), known);
+  const t = mask(clip(title.replace(/\s+/g, ' ').trim(), 200), known);
+  const b = mask(clip(body.trim(), TEXT_MAX), known);
   if (!t) return { ok: false, why: 'title: the issue title' };
   if (!b) return { ok: false, why: 'text: the issue text in Markdown' };
   const person = task.owner ?? null;
@@ -630,7 +631,7 @@ const firstLine = (s: string | undefined) => (s ?? '').split('\n').map((x) => x.
 export function issueOf(r: PreviewReport): { title: string; body: string } {
   const idea = r.kind === 'idea';
   const head = firstLine(r.text) || firstLine(r.summary) || (idea ? 'Idea' : 'Bug');
-  const title = head.length > 120 ? `${head.slice(0, 119)}…` : head;
+  const title = head.length > 120 ? `${clip(head, 119)}…` : head;
   const out: string[] = [];
   const section = (name: string, lines: (string | undefined | null | false)[], code = false) => {
     const l = lines.filter((x): x is string => !!x);
@@ -654,9 +655,10 @@ export function issueOf(r: PreviewReport): { title: string; body: string } {
 /** GitHub's "new issue" page with the title and body filled in. The address stays under GitHub's limit: the body is
  *  cut (with a note) when the address would get too long. */
 export function prefilledIssueUrl(repo: string, issue: { title: string; body: string }, max = 7000): string {
-  const base = `https://github.com/${repo}/issues/new?title=${encodeURIComponent(issue.title)}&body=`;
-  let body = issue.body;
+  // Half an emoji (a report kept from before, a cut below) makes encodeURIComponent throw: never into the address.
+  const base = `https://github.com/${repo}/issues/new?title=${encodeURIComponent(issue.title.toWellFormed())}&body=`;
+  let body = issue.body.toWellFormed();
   const note = '\n\n_(cut: the rest did not fit into the address)_';
-  while (body && base.length + encodeURIComponent(body).length > max) body = body.slice(0, Math.floor(body.length * 0.8));
-  return base + encodeURIComponent(body === issue.body ? body : body + note);
+  while (body && base.length + encodeURIComponent(body).length > max) body = clip(body, Math.floor(body.length * 0.8));
+  return base + encodeURIComponent(body === issue.body.toWellFormed() ? body : body + note);
 }
