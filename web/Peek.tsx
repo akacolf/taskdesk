@@ -7,6 +7,7 @@ import { CHAT_TAIL } from "./chattail.ts";
 import { isPriority } from "./priority.ts";
 import { viewOf } from "./view.ts";
 import { getLang, translate, useT } from "./i18n.ts";
+import { noMarks } from "./headline.ts";
 import { Button } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 
@@ -30,7 +31,7 @@ function openCard(events: ChatEvent[]): Open | null {
   return null;
 }
 // Markdown marks out (emphasis, code, heading and quote marks at a line start); a "#channel" in the text stays.
-const plain = (s: string) => s.replace(/^\s*(#{1,6}|>)\s+/gm, "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
+const plain = (s: string) => noMarks(s.replace(/^\s*(#{1,6}|>)\s+/gm, "")).replace(/\s+/g, " ").trim();
 
 export function Peek({ tasks, selected, now, onOpen, flash }: { tasks: Task[]; selected: string | null; now: number; onOpen: (id: string) => void; flash: (text: string) => void }) {
   const tr = useT();

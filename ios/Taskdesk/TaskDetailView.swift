@@ -2187,12 +2187,14 @@ struct DoneCard: View {
         return many.isEmpty ? (event.chosen.map { [$0] } ?? []) : many
     }
 
-    /// The first sentence of a summary as plain text, for a one-line preview (web/Chat.tsx `headline`).
+    /// The first sentence of a summary as plain text, for a one-line preview (web/headline.ts `headline`).
     static func headline(_ md: String) -> String {
         let line = md.split(separator: "\n").lazy.map { l in
             String(l).replacingOccurrences(of: #"^[#>*\-\s]+"#, with: "", options: .regularExpression)
                 .replacingOccurrences(of: #"\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
-                .replacingOccurrences(of: #"[*_`]"#, with: "", options: .regularExpression)
+                // `_`/`__` only as emphasis: an underscore inside a name (`parse_date`) stays (web/headline.ts `noMarks`).
+                .replacingOccurrences(of: #"(^|[^\p{L}\p{N}_])(__?)(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}_])"#, with: "$1$3", options: .regularExpression)
+                .replacingOccurrences(of: #"[*`]"#, with: "", options: .regularExpression)
                 .trimmingCharacters(in: .whitespaces)
         }.first { !$0.isEmpty } ?? ""
         if let r = line.range(of: #"^.+?[.!?](?=\s|$)"#, options: .regularExpression) { return String(line[r]) }

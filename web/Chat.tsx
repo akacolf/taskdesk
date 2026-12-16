@@ -82,6 +82,7 @@ import { cachedRows, newRowCache, type RowCache } from "./chatrows.ts";
 import { useHasStream, useStream } from "./streamstore.ts";
 import { StackRow } from "./Stack.tsx";
 import { EmbeddedChat, owns, useOwns } from "./chatowner.ts";
+import { headline } from "./headline.ts";
 
 /** An "Explain" click as a short message: only what it asks about, not the whole instruction to the agent. */
 function explainText(text: string): string {
@@ -825,13 +826,6 @@ export function AskCard({
       </CollapsibleContent>
     </Collapsible>
   );
-}
-
-/** The first sentence of a summary as plain text, for a one-line preview. */
-export function headline(md: string): string {
-  const line = md.split("\n").map((l) => l.replace(/^[#>*\-\s]+/, "").replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, "$1").trim()).find(Boolean) ?? "";
-  const m = /^(.+?[.!?])(\s|$)/.exec(line);
-  return m ? m[1] : line;
 }
 
 /** A done card that is no longer open (a reply came after it, a step was picked): it stays in the chat, folded to the
