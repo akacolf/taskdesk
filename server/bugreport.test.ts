@@ -44,6 +44,11 @@ test('mask: Windows and WSL home folders', () => {
   assert.equal(br.mask(String.raw`C:\Documents and Settings\td-alice\x`, []), String.raw`~\x`);
   assert.equal(br.mask(String.raw`\\wsl.localhost\Ubuntu\home\td-alice\repo`, []), String.raw`~\repo`);
   assert.equal(br.mask(String.raw`\\wsl$\Ubuntu\home\td-alice\repo`, []), String.raw`~\repo`);
+  // A name with spaces, when a folder follows it; else only its first word is known to be the name.
+  assert.equal(br.mask(String.raw`Error at C:\Users\Alice Smith\proj\a.js:3`, []), String.raw`Error at ~\proj\a.js:3`);
+  assert.equal(br.mask(String.raw`{"cwd":"C:\\Users\\Alice van Smith\\repo"}`, []), String.raw`{"cwd":"~\\repo"}`);
+  assert.equal(br.mask('C:/Users/Alice Smith/x.js', []), '~/x.js');
+  assert.equal(br.mask(String.raw`C:\Users\alice is not set`, []), '~ is not set');
   // Other Windows paths stay readable.
   assert.equal(br.mask(String.raw`C:\Program Files\Taskdesk\x.exe`, []), String.raw`C:\Program Files\Taskdesk\x.exe`);
   assert.equal(br.mask('C:\\Users\\ ', []), 'C:\\Users\\ ');
