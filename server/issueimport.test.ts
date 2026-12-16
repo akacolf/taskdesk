@@ -73,6 +73,28 @@ test('Linear again: an issue closed there is asked by id and closed here; a chan
   mock.restoreAll();
 });
 
+test('Linear again: an issue deleted or archived there is asked with the archived ones and closed here', async () => {
+  mock.restoreAll();
+  const one = (n: number, extra: object = {}) => ({ ...node(n), id: `t-${n}`, identifier: `TRA-${n}`, team: { key: 'TRA', name: 'Trash team' }, ...extra });
+  let open = [one(1), one(2)];
+  // Linear's answer by id: archived issues only with includeArchived (a deleted one is archived and trashed).
+  const archived = [one(1, { trashed: true }), one(2, { state: { name: 'Done', type: 'completed' } })];
+  mock.method(globalThis, 'fetch', async (_url: string, init: { body: string }) => {
+    const b = JSON.parse(init.body) as { query: string; variables: { ids?: string[] } };
+    if (b.variables.ids) {
+      const nodes = /includeArchived:\s*true/.test(b.query) ? archived.filter((x) => b.variables.ids!.includes(x.id)) : [];
+      return Response.json({ data: { issues: { nodes } } });
+    }
+    return Response.json({ data: { issues: { nodes: open, pageInfo: { hasNextPage: false, endCursor: null } } } });
+  });
+  assert.equal((await importLinear(null, 'k', ['TRA'])).added, 2);
+  open = [];
+  assert.equal((await importLinear(null, 'k', ['TRA'])).updated, 2);
+  assert.equal(issues.findIssue(null, 'TRA-1')!.status, 'canceled', 'deleted there');
+  assert.equal(issues.findIssue(null, 'TRA-2')!.status, 'done', 'done and archived there');
+  mock.restoreAll();
+});
+
 test('a run again follows only what changed there (followsOutside)', () => {
   assert.equal(issues.followsOutside('todo', 'done', 'todo'), true);
   assert.equal(issues.followsOutside('todo', 'todo', 'progress'), false, 'unchanged there: ours stays');

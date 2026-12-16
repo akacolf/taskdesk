@@ -45,6 +45,8 @@ export type LinearNode = {
   team: { key: string; name: string };
   labels: { nodes: { name: string; color?: string | null; parent?: { name: string } | null }[] };
   assignee?: { email?: string | null; name?: string | null } | null;
+  /** In Linear's trash (deleted there): its state still says what it was before. */
+  trashed?: boolean | null;
 };
 
 /** Linear's state → ours: a started state named like "review" is In review. */
@@ -72,7 +74,7 @@ export function fromLinear(n: LinearNode, personOf: (email: string) => string | 
     return name;
   });
   const assignee = n.assignee?.email ? personOf(n.assignee.email) : null;
-  const status = statusOf(n.state);
+  const status = n.trashed ? 'canceled' : statusOf(n.state);
   return {
     ext: { linear: n.id, url: n.url },
     key: n.identifier,
@@ -90,10 +92,12 @@ export function fromLinear(n: LinearNode, personOf: (email: string) => string | 
   };
 }
 
-const FIELDS = 'id identifier title description priority dueDate url createdAt state { name type } team { key name } labels { nodes { name color parent { name } } } assignee { email name }';
+const FIELDS = 'id identifier title description priority dueDate url createdAt state { name type } team { key name } labels { nodes { name color parent { name } } } assignee { email name } trashed';
 const QUERY = `query($after: String, $teams: [String!]) { issues(first: 100, after: $after, filter: { state: { type: { nin: ["completed", "canceled"] } }, team: { key: { in: $teams } } }) { nodes { ${FIELDS} } pageInfo { hasNextPage endCursor } } }`;
 const QUERY_ALL = QUERY.replace(', $teams: [String!]', '').replace(', team: { key: { in: $teams } }', '');
-const QUERY_IDS = `query($ids: [ID!]) { issues(first: 100, filter: { id: { in: $ids } }) { nodes { ${FIELDS} } } }`;
+// With the archived ones: Linear archives a done issue after a while and a deleted one at once (its trash), and lists
+// neither without includeArchived, so they would stay open here for good.
+const QUERY_IDS = `query($ids: [ID!]) { issues(first: 100, includeArchived: true, filter: { id: { in: $ids } }) { nodes { ${FIELDS} } } }`;
 
 /** The Linear key this person imports with: their own (LINEAR_API_KEY in their Keys), else the server's. */
 export function linearKeyFor(person: string | null): { key: string; own: boolean } | null {
