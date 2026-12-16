@@ -517,6 +517,12 @@ test('the phone may check a connector and set its level (the route refuses agent
   ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
 });
 
+test('Settings › Maintenance › Your computers: the phone starts Update now on a paired computer', () => {
+  assert.equal(ok('POST', '/api/mac/update'), true);
+  assert.equal(ok('GET', '/api/mac/update'), false);
+  assert.equal(ok('POST', '/api/mac/update/x'), false);
+});
+
 test('Settings parity: Settings › GitHub on the phone reads and changes the GitHub App and signs out (the routes refuse agents)', () => {
   assert.equal(ok('GET', '/api/github/app'), true);
   assert.equal(ok('POST', '/api/github/app'), true);

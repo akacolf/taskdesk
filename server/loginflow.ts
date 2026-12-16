@@ -8,6 +8,8 @@ import { type ItemChange, cleanChange } from './itemlogins.ts';
 import { syncItemVaultsNow } from './itemsonmac.ts';
 import { agentChange, isOwnVault, overviewOf } from './pwstore.ts';
 import { activity } from './activity.ts';
+import { isServer } from './mode.ts';
+import { proposeRiskyLogin, riskyAllowed, warnBeforeSignIn } from './hardsites.ts';
 import {
   type LoginGrant,
   type Tier,
@@ -227,6 +229,8 @@ export async function loginFill(ctx: FlowCtx, args: { reason?: string; url?: str
   }
   if (!host || !/^https?:$/.test(new URL(tab.url).protocol)) return { text: `The tab is on ${tab.url.slice(0, 80)}, not a web page.`, isError: true };
   const site = siteOf(host);
+  // A site that locks accounts signed in from a server (hardsites.ts): the person sees a warning first and may go on.
+  if ((tab.where === 'server' || (!tab.where && isServer())) && warnBeforeSignIn(site) && !riskyAllowed(ctx.taskId, site)) return { text: proposeRiskyLogin(ctx.taskId, site, host, ctx.name) };
   const submit = args.submit !== false;
   const { list, all, notes } = await candidates(ctx, host, run);
   let pick = args.item_id ? all.find((c) => c.meta.id === args.item_id) : undefined;

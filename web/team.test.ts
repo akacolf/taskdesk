@@ -60,6 +60,18 @@ test('Mine keeps only what I own or a Bot that asks me; Everyone keeps all', () 
   assert.equal(nextWho('all'), 'mine');
 });
 
+test('Mine also keeps a teammate’s task offered to me, until I take it', () => {
+  asBen();
+  const offered = { ...task('o', 'ana'), status: 'input', ownerOffer: { to: 'ben', from: 'ana', at: 1 } } as unknown as Task;
+  const toAna = { ...task('p', 'ana'), status: 'input', ownerOffer: { to: 'ana', from: 'ana', at: 1 } } as unknown as Task;
+  const taken = { ...task('q', 'ana'), status: 'working', ownerOffer: { to: 'ben', from: 'ana', at: 1, taken: true } } as unknown as Task;
+  const offeredBot = { ...task('r', 'ana'), status: 'working', bot: { name: 'r', team: ['ben'] }, ownerOffer: { to: 'ben', from: 'ana', at: 1 } } as unknown as Task;
+  const list = [task('b', 'ben'), offered, toAna, taken, offeredBot];
+  assert.deepEqual(filterTasks(list, 'mine').map((t) => t.id), ['b', 'o', 'r']);
+  asAna();
+  assert.deepEqual(filterTasks(list, 'mine').map((t) => t.id), ['o', 'p', 'q', 'r'], 'the owner still sees it in Mine');
+});
+
 test('answered by: the first person message after the answered card', () => {
   asAna();
   const evs = [

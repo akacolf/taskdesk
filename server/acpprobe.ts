@@ -32,6 +32,24 @@ export function acpBin(spec: AcpAgentSpec): string | null {
   return fs.existsSync(spec.system) ? spec.system : null;
 }
 
+/**
+ * When a local ACP CLI sits next to its own `node` (e.g. under nvm, fnm, volta or mise), put that folder first on
+ * `PATH` so `#!/usr/bin/env node` uses the companion Node instead of a different one earlier on PATH.
+ */
+function binRuntimePath(bin: string, basePath: string): string {
+  const dir = path.dirname(bin);
+  const node = path.join(dir, 'node');
+  try {
+    if (!fs.statSync(node).isFile()) return basePath;
+    fs.accessSync(node, fs.constants.X_OK);
+  } catch {
+    return basePath;
+  }
+  const norm = dir.length > 1 ? dir.replace(/\/+$/, '') : dir;
+  const parts = basePath.split(':').filter((p) => p && (p.length > 1 ? p.replace(/\/+$/, '') : p) !== norm);
+  return [dir, ...parts].join(':');
+}
+
 /** The person's home, where a shared server's agent starts when no folder is given. */
 const homeOf = (linuxUser: string) => path.join(process.env.TASKDESK_PEOPLE_HOME ?? '/home', linuxUser);
 
@@ -58,7 +76,8 @@ export function acpSpawn(spec: AcpAgentSpec, person: string | null | undefined, 
   const base = Object.fromEntries(Object.entries(cleanEnv()).filter(([k]) => !/^ANTHROPIC_|^OPENROUTER_|^CLAUDE_CODE_OAUTH|^OPENAI_/.test(k))) as Record<string, string>;
   // `o.env`: the provider's own API key (KIRO_API_KEY, …; providers.ts agentKeyEnv).
   // `o.zone`: the person's TZ for an agent turn (runner.ts sessionZoneEnv, #2864).
-  const env = { ...base, ...agentEnv(spec, base.PATH ?? ''), ...(o.zone ?? {}), ...(o.env ?? {}) };
+  const basePath = binRuntimePath(bin, base.PATH ?? '');
+  const env = { ...base, ...(basePath ? { PATH: basePath } : {}), ...agentEnv(spec, basePath), ...(o.zone ?? {}), ...(o.env ?? {}) };
   return spawn(bin, args, { cwd: o.cwd ?? os.homedir(), env, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 

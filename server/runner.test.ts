@@ -586,6 +586,24 @@ test('recover: a Codex turn attached again records the owner\'s place', async (t
   assert.deepEqual(store.getEvents(task.id).filter(e => e.kind === 'error'), []);
 });
 
+test('recover: Stop before the session is attached again ends the agent', async (t) => {
+  codexFallback(t);
+  for (const provider of ['claude', 'codex-fb']) {
+    const task = store.createTask({ prompt: 'p', cwd: work, model: '', provider, owner: 'sam' });
+    const unit = unitForTask(task.id);
+    fs.writeFileSync(path.join(log, `${unit}.events`), '');
+    const run = { mode: 'continue', fresh: false, scheduled: false, person: 'sam', tools: [], toolEvents: [], unread: [], outcome: { ask: null, done: null, lastText: '', error: null, aborted: false, limit: null } };
+    const engine = provider === 'claude' ? undefined : { kind: 'codex', lines: 0, metered: false };
+    store.updateTask(task.id, { busy: true, status: 'working', relay: { unit, offset: 0, pending: [], at: Date.now(), run, engine } as never });
+    recover();
+    stop(task.id);
+    await until('the turn ended', () => !store.getTask(task.id)?.busy);
+    assert.ok(fs.existsSync(path.join(log, 'stop')) && fs.readFileSync(path.join(log, 'stop'), 'utf8').includes(unit), `${provider}: the unit is stopped`);
+    assert.equal(store.getTask(task.id)?.pending, 'stopped');
+    assert.equal(store.getEvents(task.id).filter((e) => e.kind === 'activity' && e.text === 'Stopped').length, 1);
+  }
+});
+
 test('a failed turn with no other subscription ends in the error card and never runs again (#2867)', async (t) => {
   const { resumeOnFallback } = await import('./runner.ts');
   const { loadCare } = await import('./care.ts');
@@ -1390,7 +1408,7 @@ test('a task on the Mac waits for it when the session ended because the Mac was 
 test('failOverAllowed: only a task on the Mac place of a server, never incognito or when turned off', async () => {
   const { failOverAllowed, macFailoverIn } = await import('./runner.ts');
   assert.ok(failOverAllowed({ place: 'my-mac' }, true, {}));
-  assert.ok(!failOverAllowed({ place: 'my-mac' }, false, {}), "a Mac's own Taskdesk (also its private sessions) never moves a task");
+  assert.ok(!failOverAllowed({ place: 'my-mac' }, false, {}), "a Mac's own Taskdesk never moves a task");
   assert.ok(!failOverAllowed({ place: 'my-mac', incognito: true }, true, {}));
   assert.ok(!failOverAllowed({ place: 'my-mac' }, true, { TASKDESK_MAC_FAILOVER: '0' }));
   assert.ok(!failOverAllowed({ place: undefined }, true, {}), 'already on the server');
@@ -1968,6 +1986,42 @@ test('external verification resumes after the exact subscription becomes ready, 
     await check(true, 'kim');
     assert.equal(store.getTask(t.id)?.limitSignedOut, true);
     await check(true);
+    assert.ok(!store.getTask(t.id)?.limitSignedOut);
+    await until('the test turn ends', () => !store.getTask(t.id)?.busy);
+  } finally {
+    removeProvider(p.id);
+  }
+});
+
+test('Google can list models throughout verification: wait for a successful prompt from that account', async () => {
+  const { checkWaitingSignIns, resumeAfterSignIn } = await import('./runner.ts');
+  const { addProvider, removeProvider } = await import('./providers.ts');
+  const p = addProvider({ kind: 'antigravity' });
+  const t = ownTask('sam');
+  const wait = (at: number) => store.updateTask(t.id, { provider: p.id, pending: 'limit', status: 'input', limitSignedOut: true, googleVerificationAt: at });
+  wait(1);
+  let attempts = 0;
+  const check = (ok: boolean, sharedFrom?: string, pct = 10) => checkWaitingSignIns(
+    async (provider, person) => ({ ready: provider.id === p.id && person === 'sam', sharedFrom, usage: [{ pct, group: 'Google', window: 'week', resetsAt: null }] }),
+    async (provider, person) => {
+      assert.equal(provider.id, p.id);
+      assert.equal(person, 'sam');
+      attempts++;
+      return ok;
+    },
+  );
+  try {
+    resumeAfterSignIn(p, 'sam');
+    await check(true, 'another');
+    await check(true, undefined, 100);
+    assert.equal(attempts, 0);
+    await check(false);
+    await check(true);
+    assert.equal(attempts, 1);
+    assert.equal(store.getTask(t.id)?.limitSignedOut, true);
+    wait(2);
+    await Promise.all([check(true), check(true)]);
+    assert.equal(attempts, 2);
     assert.ok(!store.getTask(t.id)?.limitSignedOut);
     await until('the test turn ends', () => !store.getTask(t.id)?.busy);
   } finally {

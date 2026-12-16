@@ -10,7 +10,7 @@ import { api, logoKey, type Model, type ProviderStatus, type RouteMode, type Tas
 import { I } from './icons.tsx';
 import { useT } from './i18n.ts';
 import { Logo } from './Logo.tsx';
-import { barOptions, claudeOptions, columnOptions, currentValue, nextTraits, reasoningOf, triggerDetail, validTraits, type OptionDescriptor, type Traits } from './modeloptions.ts';
+import { barOptions, claudeOptions, columnOptions, currentValue, levelLabel, nextTraits, reasoningOf, triggerDetail, validTraits, type OptionDescriptor, type Traits } from './modeloptions.ts';
 import { FAV, favKey, foldAccounts, foldPicks, forPlace, initialTab, kindTags, readRecents, routeModeOption, rowsFor, ROUTE_MODE_ID, ROUTE_MODE_INFO, saveRecent, stickyTraits, saveSticky, type Fav, type PickRow } from './modelpicker.ts';
 import { AUTO_PICK, isAutoPick, useModels, type Pick } from './Models.tsx';
 import { Badge, Chip, Segmented, Kbd, SkeletonRows } from './ui.tsx';
@@ -454,23 +454,26 @@ export function ModelTrigger({ task, align = 'end' }: { task: Task; align?: 'sta
   // button. A virtual anchor: Radix measures it each time it places the popup.
   const btn = useRef<HTMLButtonElement>(null);
   const frame = useRef({ getBoundingClientRect: () => (btn.current?.closest('.composer') ?? btn.current)?.getBoundingClientRect() ?? new DOMRect() });
-  const current: Pick = task.route && !task.provider ? AUTO_PICK : { provider: task.provider || 'claude', model: task.model };
+  const current: Pick = task.route ? AUTO_PICK : { provider: task.provider || 'claude', model: task.model };
   // A task on one of an agent's accounts (`codex-3`) shows as its agent; the account's email is in the tooltip.
   const real: Pick = { provider: agentIdOf(task.provider, providers), model: task.model };
   const account = accountOf(task.provider, providers);
   const opts = optionsOf(models, providers, real);
-  // An Automatic task with its own mode shows the mode ("Quality") instead of the routed model's reasoning level.
-  const ownMode = task.route && !task.provider ? task.route.mode : undefined;
+  const reasoning = reasoningOf(opts);
+  const effectiveTraits = task.route?.effort && reasoning && task.traits?.[reasoning.id] === undefined ? { ...task.traits, [reasoning.id]: task.route.effort } : task.traits;
+  // An Automatic task with its own mode shows the mode ("Quality") alongside the routed model's reasoning level.
+  const ownMode = task.route?.mode;
   // While Automatic is still picking ("Automatic · picking…") there is no model yet, so no level either: it shows once
   // the pick is made.
-  const picking = task.route?.pick === 'pending' && (!task.provider || task.provider === 'claude');
-  const detail = ownMode ? ROUTE_MODE_INFO[ownMode].label : picking ? '' : triggerDetail(opts, task.traits);
+  const picking = task.route?.pick === 'pending';
+  const effortDetail = picking ? '' : (triggerDetail(opts, effectiveTraits) || (task.route?.effort ? levelLabel(task.route.effort) : ''));
+  const detail = [ownMode ? ROUTE_MODE_INFO[ownMode].label : '', effortDetail].filter(Boolean).join(' · ');
   const detailParts = detail?.split(' · ') ?? [];
   const iconOnlyDetails = new Set(['Fast', 'Ultracode']);
   const visibleDetail = detailParts.filter((w) => !iconOnlyDetails.has(w)).map((w) => tr(w)).join(' · ');
   const iconDetail = detailParts.filter((w) => iconOnlyDetails.has(w)).map((w) => tr(w)).join(' · ');
-  // The model's own name (T3: the icon says the provider); Automatic keeps its "· Auto".
-  const shortName = task.route && !task.provider ? taskLabel(task) : (models.find((m) => m.provider === real.provider && m.id === real.model)?.label ?? taskLabel(task));
+  // The model's own name (the icon says the provider); Automatic keeps its "· Auto".
+  const shortName = task.route ? taskLabel(task) : (models.find((m) => m.provider === real.provider && m.id === real.model)?.label ?? taskLabel(task));
 
   const triggerLabel = [shortName, visibleDetail, iconDetail].filter(Boolean).join(' ');
 

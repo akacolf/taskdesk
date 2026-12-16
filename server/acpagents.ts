@@ -384,14 +384,15 @@ function takes(o: AcpConfigOption, v: unknown): v is string | boolean {
 }
 
 /** The task's picks as set_config_option calls: only options the live session has, only values it lists, only changes. */
-export function traitCalls(s: AcpSession, sessionId: string, traits: Traits | undefined, spec?: Pick<AcpAgentSpec, 'fullAccess' | 'fullAccessModes'>): AcpCall[] {
+export function traitCalls(s: AcpSession, sessionId: string, traits: Traits | undefined, spec?: Pick<AcpAgentSpec, 'fullAccess' | 'fullAccessModes'>, routeEffort?: string): AcpCall[] {
   const reasoning = reasoningOf(sessionOptions(s, spec));
   const recommended = reasoning?.type === 'select' ? reasoning.options.find(o => o.isDefault)?.id : undefined;
   const calls: AcpCall[] = [];
   const mine = owned(s, spec);
   for (const o of s.configOptions ?? []) {
     if (!okId(o.id) || isModel(o) || o.category === 'model' || mine.has(o.id)) continue;
-    const v = traits?.[o.id] ?? (reasoning?.id === o.id ? recommended : undefined);
+    const fallback = reasoning?.id === o.id ? (routeEffort && takes(o, routeEffort) ? routeEffort : recommended) : undefined;
+    const v = traits?.[o.id] ?? fallback;
     if (v === undefined || !takes(o, v) || o.currentValue === v) continue;
     calls.push({ method: 'session/set_config_option', params: { sessionId, configId: o.id, value: v } });
   }

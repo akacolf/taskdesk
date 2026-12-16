@@ -59,13 +59,13 @@ export const STATES = [
   ['settings-search', '#/settings/app', [{ click: '.settings-search input' }, { type: 'language' }]],
   ['design-setup-open', '#/design', [{ click: '.dg-rail .sr-head' }]],
   // The open cards of the demo tasks (DEMO_TASKS), each opened with ?task=: the tick boxes, "?" Explain buttons and
-  // reminder chips only show on a card (cards-web.md, issue #1108). On a phone ?task= only selects the row in the
-  // list, so a click on it opens the chat (on the desktop the same click keeps it open).
+  // reminder chips only show on a card (cards-web.md, issue #1108). ?task= opens the chat in every view (on a phone
+  // the list, and its selected row, is hidden then), so the audit only waits for the card's own control.
   ...[
     ['card-multi', 'audit-multi', '.dock [role="checkbox"]'],
     ['card-remind', 'audit-remind', '.dock-reminds button'],
     ['card-done', 'audit-done', '.dock .opt-explain'],
-  ].map(([id, task, sel]) => [id, '#/', [{ until: '.srow.sel' }, { click: '.srow.sel' }, { until: sel }], `&task=${task}`]),
+  ].map(([id, task, sel]) => [id, '#/', [{ until: sel }], `&task=${task}`]),
 ]
 
 export const VIEWS = [
@@ -204,7 +204,7 @@ export async function startTaskdesk() {
   const home = path.join(data, 'home')
   fs.mkdirSync(home, { recursive: true })
   seedDemoTasks(data)
-  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TASKDESK_DATA: data, TASKDESK_PORT: String(port), TASKDESK_MODE: 'mac', TASKDESK_BROWSER: 'off', TASKDESK_WHATSAPP: 'off', TASKDESK_RETRO: 'off', TASKDESK_RELOGIN: 'off', TASKDESK_INBOX_SYNC: 'off', TASKDESK_PRICES: 'off', TASKDESK_VERSION_CHECK: 'off', TASKDESK_PUSH_RELAY: 'off', TASKDESK_REPORT_URL: 'off', TASKDESK_CLEANUP: 'off', TASKDESK_PRIVATE: '0' }
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TASKDESK_DATA: data, TASKDESK_PORT: String(port), TASKDESK_MODE: 'mac', TASKDESK_BROWSER: 'off', TASKDESK_WHATSAPP: 'off', TASKDESK_RETRO: 'off', TASKDESK_RELOGIN: 'off', TASKDESK_INBOX_SYNC: 'off', TASKDESK_PRICES: 'off', TASKDESK_VERSION_CHECK: 'off', TASKDESK_PUSH_RELAY: 'off', TASKDESK_REPORT_URL: 'off', TASKDESK_CLEANUP: 'off' }
   delete env.TASKDESK_SOCKET
   for (const k of Object.keys(env)) if (/^(CLAUDE_|ANTHROPIC_|TASKDESK_ACCOUNT_|TASKDESK_SECRET_)/.test(k)) delete env[k]
   delete env.TASKDESK_ADMIN_SOCKET

@@ -34,7 +34,7 @@ test("a key press reads as its step, on the Mac and elsewhere", () => {
 
 test("the keydown sent for a step reads back as the same step", () => {
   for (const mac of [true, false]) {
-    for (const t of ["⌘K", "⇧⌘,", "⌘\\", "⇧⌘\\", "⇧⌘↵", "⇧←", "⇧A", "E", "?", "/", "↵", "⇧↵", "⌃⌥R", "#", "+", "-", "⌥⌘P", "↓", "esc", "⌫"]) {
+    for (const t of ["⌘K", "⇧⌘,", "⌘\\", "⇧⌘\\", "⇧⌘↵", "⇧←", "⇧A", "E", "?", "/", "↵", "⇧↵", "⌃⌥R", "#", "+", "-", "⌥⌘L", "↓", "esc", "⌫"]) {
       const q = parseSeq(t)!;
       const init = eventInit(q[0], mac);
       // Outside the Mac ⌃ is Ctrl, the command key: it reads back as ⌘.

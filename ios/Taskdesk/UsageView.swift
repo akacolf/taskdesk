@@ -28,6 +28,8 @@ struct AccountUsage: Codable, Identifiable {
     /// A full login of its owner: their tasks get their claude.ai connectors (server/claudelogin.ts).
     var connectors: Bool?
     var org: String?
+    /// Past its usage cap now (state "capped"): which window and until when (ms; nil: not known).
+    var capped: Capped?
 
     /// `noFiveHour`: the account has only a weekly limit (e.g. Claude Ultra), so there is no 5-hour bar. `extra`:
     /// claude.ai's extra usage, when known.
@@ -35,12 +37,13 @@ struct AccountUsage: Codable, Identifiable {
     struct Window: Codable, Equatable { var pct: Double; var resetsAt: Double? }
     struct TaskRef: Codable { var id: String; var title: String }
     struct Cap: Codable, Equatable { var fiveHour: Int?; var sevenDay: Int? }
+    struct Capped: Codable, Equatable { var window: String?; var until: Double? }
     /// Money in minor units (cents) of `currency`; `usedMinor` nil: on, the amount not known.
     struct Extra: Codable, Equatable { var enabled: Bool; var usedMinor: Double?; var limitMinor: Double?; var currency: String? }
 
     enum CodingKeys: String, CodingKey {
         case accountId = "id", email, name, plan, active, expired, usage, limitedUntil, state, checkedAt, problem, mayUse, hasToken, rank, tasks
-        case owner, sharedWith, cap, connectors, org
+        case owner, sharedWith, cap, connectors, org, capped
     }
 
     var id: String { accountId ?? email }
@@ -67,12 +70,17 @@ struct AccountUsage: Codable, Identifiable {
 /// One non-Claude provider with its usage windows and optional runtime limit (GET /api/providers).
 /// Mirrors the web's vendor grouping and limit rules (web/vendors.ts), tested in ProviderUsageTests.swift.
 struct ProviderUsage: Codable, Identifiable {
+    var runningTasks: Int?
+    var checkedAt: Double?
     var id: String
     var kind: String
     var name: String
     /// An ACP provider's agent (its own logo in the model picker).
     var agent: String?
     var email: String?
+    /// The subscription the sign-in reports, in words ("ChatGPT Plus"): an account row's subtitle, like a Claude
+    /// account's plan. Nil: not known.
+    var plan: String?
     var emailReported: Bool?
     var baseUrl: String?
     var keyless: Bool?
@@ -96,9 +104,65 @@ struct ProviderUsage: Codable, Identifiable {
     /// status here, itself first, in the person's order, and their ids. A task's `provider` may name one of these ids.
     var accounts: [ProviderUsage]?
     var accountIds: [String]?
+    /// A Codex, Antigravity or plan sign-in's usage cap (whole percents), like a Claude account's.
+    var cap: AccountUsage.Cap?
+    /// An ACP agent signed in with its plan (Grok Build on SuperGrok or X Premium), signed in or not; nil with an API key.
+    var subscription: Bool?
 
     /// The accounts listed under the agent (two or more); empty: the agent is its one account.
     var accountList: [ProviderUsage] { (accounts ?? []).count > 1 ? accounts ?? [] : [] }
+
+    /// Whether the provider shows as account rows, drawn like the Claude accounts (web ProviderAccounts.tsx
+    /// `showsAccounts`): Codex and Antigravity signed in with a subscription, one account or several, and an ACP agent
+    /// on its plan (Grok Build with SuperGrok or X Premium, `subscription`). An API key instead of a sign-in keeps its
+    /// provider card.
+    var showsAccounts: Bool {
+        (Self.takesAccounts(kind) && ((accounts ?? []).count > 1 || status.range(of: "API key", options: .caseInsensitive) == nil))
+            || (kind == "acp" && subscription == true)
+    }
+
+    /// The account rows in the person's order: its accounts, else the provider itself (one sign-in, one row).
+    var accountRows: [ProviderUsage] { (accounts ?? []).isEmpty ? [self] : accounts ?? [] }
+
+    /// The account new tasks take ("In use"): the first one in order that is ready, not at a limit and not at its
+    /// usage cap.
+    func inUseId(now: Double = Date().timeIntervalSince1970 * 1000) -> String? {
+        accountRows.first { $0.ready && $0.limit(now: now) == nil && $0.capHit(now: now) == nil }?.id
+    }
+
+    /// Whether the account is at its usage cap, like a Claude account (web/provideraccount.ts `capHit`, the server's
+    /// fallback.ts overWindowCap): a 5-hour or weekly window at or over its cap whose reset has not passed. `until`:
+    /// when it frees up (the latest such reset), nil when unknown. Nil while it has room or has no cap.
+    struct CapHit: Equatable { var until: Double? }
+    func capHit(now: Double = Date().timeIntervalSince1970 * 1000) -> CapHit? {
+        guard let cap, let usage, !usage.isEmpty else { return nil }
+        var hit: CapHit?
+        for (c, name) in [(cap.fiveHour, "5h"), (cap.sevenDay, "week")] { // i18n-ignore: window ids
+            guard let c, c > 0 else { continue }
+            for w in usage where w.window == name && w.pct >= Double(c) {
+                if let r = w.resetsAt, r <= now { continue }
+                if hit == nil || (w.resetsAt ?? .infinity) > (hit?.until ?? .infinity) { hit = CapHit(until: w.resetsAt) }
+            }
+        }
+        return hit
+    }
+
+    /// An account row's state badge: the one rule of every account row (AccountRowState).
+    static func accountBadge(_ a: ProviderUsage, inUse: Bool, now: Double = Date().timeIntervalSince1970 * 1000,
+                             reset: (Double) -> String = { resetText($0) }) -> AccountRowState.Badge {
+        AccountRowState.of(a, inUse: inUse, now: now).badge(reset: reset) ?? AccountRowState.Badge(text: tr("Ready"), bad: false, strong: false)
+    }
+
+
+    /// The accounts of other agents (Codex, Antigravity, an ACP agent on its plan) a task's limit row offers next to
+    /// the Claude accounts ("Use this account" moves the task there, the task `model` action with the account's id):
+    /// every account row that is ready, not limited and not at its cap, except the one the task is on (`current`).
+    struct SwitchOption: Identifiable { var agent: ProviderUsage; var account: ProviderUsage; var id: String { account.id } }
+    static func switchOptions(_ list: [ProviderUsage], current: String?, now: Double = Date().timeIntervalSince1970 * 1000) -> [SwitchOption] {
+        list.filter(\.showsAccounts).flatMap { p in
+            p.accountRows.filter { $0.id != current && $0.ready && $0.limit(now: now) == nil && $0.capHit(now: now) == nil }.map { SwitchOption(agent: p, account: $0) }
+        }
+    }
 
     /// Agents that take further accounts of their own (codex-2, antigravity-2, …): Add account on their card.
     static func takesAccounts(_ kind: String) -> Bool { kind == "codex" || kind == "antigravity" }
@@ -381,6 +445,7 @@ struct AIModelsView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 4)
                             }
                         case .vendor(let v):
+                            // No add button here: the Claude heading has none either (each account's ⋯ menu adds one).
                             SectionHeading(title: v.label, folded: shut) { fold(section.id) }.padding(.top, 6)
                             if !shut {
                                 ForEach(v.providers) { p in providerCard(p) }
@@ -557,21 +622,15 @@ struct AIModelsView: View {
     }
 
     /// A provider's card and its ⋯ menu (ProviderMenu.items): Sharing, Move up / down within its vendor, Account email,
-    /// Use … first, Sign in / Sign in again, Edit, Replace / Enter key, Remove.
+    /// Use … first, Sign in / Sign in again, Edit, Replace / Enter key, Remove. Codex and Antigravity signed in with a
+    /// subscription (`showsAccounts`) have no card of their own: one row per account, drawn like a Claude account's.
     @ViewBuilder private func providerCard(_ p: ProviderUsage) -> some View {
-        let list = p.accountList
-        if list.isEmpty {
-            providerAccountCard(p, agent: nil, pos: 0)
+        if p.showsAccounts {
+            let rows = p.accountRows
+            let inUse = p.inUseId()
+            ForEach(Array(rows.enumerated()), id: \.element.id) { i, a in providerAccountCard(a, agent: p, pos: i, inUse: a.id == inUse) }
         } else {
-            // One provider per agent: the agent's card (its place among the subscriptions, Add account, Edit), then each
-            // of its accounts in the person's order, like the Claude accounts.
-            let vSubs = self.vendorSubs(of: p)
-            let items = ProviderMenu.agentItems(p, vendorSubs: vSubs, viewer: viewer, adds: store.addsAccounts)
-            let below: AnyView? = editFor == p.id
-                ? AnyView(ProviderEditFormView(provider: p, onCancel: { editFor = nil }) { body in saveProviderEdit(p, body: body) })
-                : nil
-            ProviderUsageCard(provider: p, menu: items, onMenu: { actProvider($0, p, vendorSubs: vSubs) }, below: below, showUsage: false)
-            ForEach(Array(list.enumerated()), id: \.element.id) { i, a in providerAccountCard(a, agent: p, pos: i) }
+            providerAccountCard(p, agent: nil, pos: 0)
         }
     }
 
@@ -584,15 +643,19 @@ struct AIModelsView: View {
         }
     }
 
-    /// One provider's card, or one account's under its agent (`agent` set, `pos` its place in the person's order).
-    @ViewBuilder private func providerAccountCard(_ p: ProviderUsage, agent: ProviderUsage?, pos: Int) -> some View {
+    /// One provider's card, or one account's row of its agent (`agent` set, `pos` its place in the person's order,
+    /// `inUse`: the account new tasks take).
+    @ViewBuilder private func providerAccountCard(_ p: ProviderUsage, agent: ProviderUsage?, pos: Int, inUse: Bool = false) -> some View {
         let grants = p.accountGrants ?? []
         let canShare = viewer.admin && !grants.isEmpty
         let key = "provider:\(p.id)" // i18n-ignore: an id
         let vSubs = agent == nil ? self.vendorSubs(of: p) : []
-        let items = agent.map { ProviderMenu.accountItems(p, pos: pos, agent: $0, viewer: viewer, personName: personName) }
+        let items = agent.map { ProviderMenu.accountItems(p, pos: pos, agent: $0, viewer: viewer, personName: personName, adds: store.addsAccounts) }
             ?? ProviderMenu.items(p, vendorSubs: vSubs, viewer: viewer, personName: personName, adds: store.addsAccounts)
         let below: AnyView? = {
+            if agent != nil && capFor == key {
+                return AnyView(CapForm(cap: p.cap, onCancel: { capFor = nil }, onSave: { five, week in saveProviderCap(p, five, week) }))
+            }
             if canShare && sharingFor == key {
                 return AnyView(VStack(alignment: .leading, spacing: 14) {
                     ForEach(grants) { g in
@@ -617,15 +680,24 @@ struct AIModelsView: View {
                     saveProviderKey(p, value: val)
                 })
             }
-            // The first account has the agent's own id: Edit belongs to the agent's card only.
-            if agent == nil && editFor == p.id {
-                return AnyView(ProviderEditFormView(provider: p, onCancel: { editFor = nil }) { body in
-                    saveProviderEdit(p, body: body)
+            // Edit is the agent's (`editFor` holds its id): under its card, or under its first account row.
+            let edited = agent ?? p
+            if editFor == edited.id && (agent == nil || pos == 0) {
+                return AnyView(ProviderEditFormView(provider: edited, onCancel: { editFor = nil }) { body in
+                    saveProviderEdit(edited, body: body)
                 })
             }
             return nil
         }()
-        ProviderUsageCard(provider: p, menu: items, onMenu: { actProvider($0, p, vendorSubs: vSubs, agent: agent) }, below: below, isAccount: agent != nil)
+        // An account row: a tap on one that is not first puts it first, like a tap on a Claude account.
+        if let agent {
+            let pick: (() -> Void)? = pos > 0 ? { useFirst(agent, p.id) } : nil
+            let logo = ModelRows.logoKey(ModelRows.Provider(id: agent.id, name: agent.name, kind: agent.kind, ready: agent.ready, agent: agent.agent))
+            ProviderUsageCard(provider: p, menu: items, onMenu: { actProvider($0, p, vendorSubs: vSubs, agent: agent) }, below: below,
+                              account: ProviderUsageCard.AccountRow(logo: logo, inUse: inUse, onPick: pick))
+        } else {
+            ProviderUsageCard(provider: p, menu: items, onMenu: { actProvider($0, p, vendorSubs: vSubs) }, below: below)
+        }
     }
 
     private func actProvider(_ item: ProviderMenu.Item, _ p: ProviderUsage, vendorSubs: [String], agent: ProviderUsage? = nil) {
@@ -637,9 +709,9 @@ struct AIModelsView: View {
                 emailFor = nil; keyFor = nil; editFor = nil
             }
         case .moveUp:
-            Task { await moveInVendor(vendorSubs, p.id, -1) }
+            if let agent { moveAccount(agent, p.id, -1) } else { Task { await moveInVendor(vendorSubs, p.id, -1) } }
         case .moveDown:
-            Task { await moveInVendor(vendorSubs, p.id, 1) }
+            if let agent { moveAccount(agent, p.id, 1) } else { Task { await moveInVendor(vendorSubs, p.id, 1) } }
         case .email(let current, let editable):
             if editable {
                 withAnimation(.snappy) {
@@ -655,12 +727,14 @@ struct AIModelsView: View {
         case .useFirst:
             if let agent { useFirst(agent, p.id) }
         case .addAccount:
-            addAccount(p)
+            addAccount(agent ?? p)
         case .signIn:
             providerSignIn = p
         case .edit:
+            // The agent's own settings: its form opens under its first account row.
+            let id = (agent ?? p).id
             withAnimation(.snappy) {
-                editFor = editFor == p.id ? nil : p.id
+                editFor = editFor == id ? nil : id
                 sharingFor = nil; emailFor = nil; keyFor = nil
             }
         case .key:
@@ -670,6 +744,35 @@ struct AIModelsView: View {
             }
         case .remove:
             removingProvider = p
+        case .checkAgain:
+            guard let api = store.api else { return }
+            Task {
+                do { _ = try await api.providerCheck(p.id); error = nil } catch { self.error = error.localizedDescription }
+                await load(refresh: false)
+            }
+        case .cap:
+            withAnimation(.snappy) {
+                capFor = capFor == key ? nil : key
+                sharingFor = nil; emailFor = nil; keyFor = nil; editFor = nil
+            }
+        }
+    }
+
+    /// A Codex, Antigravity or plan account's usage cap, like a Claude account's (saveCap).
+    private func saveProviderCap(_ p: ProviderUsage, _ five: Int?, _ week: Int?) {
+        guard let api = store.api else { return }
+        capFor = nil
+        let name = p.email.flatMap { $0.isEmpty ? nil : $0 } ?? p.name
+        Task {
+            do {
+                let cap = try await api.providerCap(p.id, fiveHour: five, sevenDay: week)
+                let text = AccountMenu.capText(cap)
+                note = text.isEmpty ? tr("{name}: no usage cap", ["name": name]) : tr("{name}: tasks stop using it at {cap}", ["name": name, "cap": text])
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+            await load(refresh: false)
         }
     }
 
@@ -684,6 +787,23 @@ struct AIModelsView: View {
         subs = order
         let ok = await saveFallback(["order": order])
         if !ok { subs = was }
+    }
+
+    /// Move up / Move down: the account swaps places with its neighbour in the agent's order (web `movedOrder`).
+    private func moveAccount(_ agent: ProviderUsage, _ id: String, _ delta: Int) {
+        guard let api = store.api else { return }
+        let before = agent.accountRows.map(\.id)
+        let order = AccountMenu.moveInOrder(before, id, delta)
+        guard order != before else { return }
+        Task {
+            do {
+                try await api.providerAccountOrder(agent.id, order: order)
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+            await load(refresh: false)
+        }
     }
 
     /// Use first: the account (or a shared server's grant of it) goes first in the agent's order.
@@ -1015,6 +1135,23 @@ struct AIModelsView: View {
     }
 
     private func load(refresh: Bool) async {
+        #if targetEnvironment(simulator)
+        // Give each subscription its own screenshot without needing a live sign-in on CI.
+        if let kind = UserDefaults.standard.string(forKey: "demoAccounts") {
+            let now = Date().timeIntervalSince1970 * 1000
+            let grok = kind == "acp"
+            let google = kind == "antigravity"
+            let name = grok ? "Grok Build" : (google ? "Antigravity" : "Codex")
+            let plan = grok ? "SuperGrok" : (google ? "Google AI Pro" : "ChatGPT Plus")
+            accounts = []
+            providers = [ProviderUsage(runningTasks: 2, checkedAt: now, id: grok ? "grok-build" : kind,
+                kind: kind, name: name, agent: grok ? "grok-build" : nil, email: "alex@example.com",
+                plan: plan, ready: true, status: tr("Signed in"),
+                usage: [.init(group: "", window: "5h", pct: kind == "codex" ? 85 : 35, resetsAt: now + 7200000)],
+                cap: .init(fiveHour: 80), subscription: true)]
+            return
+        }
+        #endif
         guard let api = store.api else { return }
         loadingProviders = true
         await withTaskGroup(of: Void.self) { group in
@@ -1099,6 +1236,18 @@ extension API {
         let body: [String: Any] = ["fiveHour": fiveHour.map { $0 as Any } ?? (NSNull() as Any), "sevenDay": sevenDay.map { $0 as Any } ?? (NSNull() as Any)]
         let data = try await send("/api/accounts/\(API.pathPart(id))/cap", method: "POST", body: body, timeout: 20)
         return (try? JSONDecoder().decode(R.self, from: data))?.cap
+    }
+    /// A Codex, Antigravity or plan account's usage cap (routes/accounts.ts), like `accountCap`; nil: no cap there.
+    func providerCap(_ id: String, fiveHour: Int?, sevenDay: Int?) async throws -> AccountUsage.Cap? {
+        struct R: Decodable { var cap: AccountUsage.Cap? }
+        let body: [String: Any] = ["fiveHour": fiveHour.map { $0 as Any } ?? (NSNull() as Any), "sevenDay": sevenDay.map { $0 as Any } ?? (NSNull() as Any)]
+        let data = try await send("/api/providers/\(API.pathPart(id))/cap", method: "POST", body: body, timeout: 20)
+        return (try? JSONDecoder().decode(R.self, from: data))?.cap
+    }
+    /// Checks a provider account again now (a limited or capped one may have room again); answers its status.
+    func providerCheck(_ id: String) async throws -> ProviderUsage? {
+        let data = try await send("/api/providers/\(API.pathPart(id))/check", method: "POST", body: [:], timeout: 35)
+        return try? JSONDecoder().decode(ProviderUsage.self, from: data)
     }
     /// Owner and who shares the account (admins).
     func accountSharing(_ id: String, _ change: AccountMenu.SharingChange) async throws {
@@ -1194,87 +1343,126 @@ private struct ProviderUsageCard: View {
     var menu: [ProviderMenu.Item] = []
     var onMenu: ((ProviderMenu.Item) -> Void)? = nil
     var below: AnyView? = nil
-    /// An account under its agent: titled by its email (else its name), set in a little from the agent's card.
-    var isAccount = false
-    /// The agent of several accounts shows no bars of its own: each account's card has them.
-    var showUsage = true
+    /// One account row of an agent (Codex, Antigravity, an ACP agent on its plan), drawn like a Claude account: the
+    /// agent's logo, the account's email (else its name), the plan and the usage cap as the subtitle, the same badges
+    /// and footer as a Claude account, a tap puts it first.
+    var account: AccountRow? = nil
+
+    struct AccountRow {
+        var logo: String
+        var inUse: Bool
+        var onPick: (() -> Void)?
+    }
 
     private var title: String {
-        guard isAccount, let mail = provider.email, !mail.isEmpty else { return provider.name }
+        guard account != nil, let mail = provider.email, !mail.isEmpty else { return provider.name }
         return mail
     }
 
     var body: some View {
         let now = Date().timeIntervalSince1970 * 1000
-        let groups = provider.ready && showUsage ? provider.groups(now: now) : []
+        let groups = provider.ready ? provider.groups(now: now) : []
         let limit = provider.ready ? provider.limit(now: now) : nil
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 12) {
+                head(limit: limit)
+                if account == nil, let until = limit?.resetsAt {
+                    Text(tr("Usable again {when}", ["when": resetText(until)])).font(.footnote).foregroundStyle(Palette.inkMuted)
+                }
+                bars(groups)
+                // An account row: the same footer as a Claude account's (what it has: when it is usable again).
+                if let account {
+                    AccountFooter(tasks: provider.runningTasks, usableAgain: AccountRowState.of(provider, inUse: account.inUse, now: now).usableAgain, checked: .some(provider.checkedAt.map { Date(timeIntervalSince1970: $0 / 1000) }))
+                }
+            }
+            .contentShape(Rectangle())
+            // Only an account row that is not first takes a tap (the menu and the forms below keep their own).
+            .gesture(TapGesture().onEnded { account?.onPick?() }, including: account?.onPick != nil ? .all : .subviews)
+            .accessibilityAddTraits(account?.onPick != nil ? .isButton : [])
+            if let below { below }
+        }
+        .padding(14)
+        .raisedCard()
+        .accessibilityElement(children: menu.isEmpty ? .combine : .contain)
+    }
+
+    @ViewBuilder private func head(limit: ProviderUsage.LimitState?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let account {
+                    HStack(spacing: 8) {
+                        ProviderLogo(key: account.logo, size: 16)
+                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
+                    }
+                    let sub = ProviderMenu.accountSub(provider)
+                    if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true) }
+                    if !provider.ready && !provider.status.isEmpty {
+                        Text(provider.status).font(.caption).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
                     Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
-                    if !isAccount, showUsage, let email = provider.email { Text(email).font(.caption).textSelection(.enabled) }
+                    if let email = provider.email { Text(email).font(.caption).textSelection(.enabled) }
                     if !provider.status.isEmpty {
                         Text(provider.status).font(.caption).foregroundStyle(provider.ready ? Palette.inkFaint : Palette.danger)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Spacer(minLength: 4)
+            }
+            Spacer(minLength: 4)
+            if let account {
+                RowBadgeView(state: AccountRowState.of(provider, inUse: account.inUse))
+            } else {
                 ProviderStateBadge(ready: provider.ready, limited: limit != nil)
-                if !menu.isEmpty {
-                    Menu {
-                        ForEach(menu, id: \.self) { item in
-                            Button(role: item.isDestructive ? ButtonRole.destructive : nil) { onMenu?(item) } label: {
-                                Text(ProviderMenu.label(item))
-                            }
-                            .disabled(item.disabled)
+            }
+            if !menu.isEmpty {
+                Menu {
+                    ForEach(menu, id: \.self) { item in
+                        Button(role: item.isDestructive ? ButtonRole.destructive : nil) { onMenu?(item) } label: {
+                            Text(ProviderMenu.label(item))
                         }
-                    } label: { MoreIcon() }
-                    .accessibilityLabel(tr("More for {label}", ["label": title]))
-                }
-            }
-            if let until = limit?.resetsAt {
-                Text(tr("Usable again {when}", ["when": resetText(until)])).font(.footnote).foregroundStyle(Palette.inkMuted)
-            }
-            if groups.count == 1 {
-                VStack(spacing: 10) {
-                    ForEach(groups[0].windows) { w in
-                        UsageBar(label: w.label, window: w.window)
+                        .disabled(item.disabled)
                     }
-                }
-            } else if groups.count > 1 {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(groups.enumerated()), id: \.element.id) { idx, g in
-                        if idx > 0 { Divider().overlay(Palette.line) }
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(g.name).font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
-                                Spacer(minLength: 4)
-                                if g.limited {
-                                    Text(tr("Limited")).font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 8).frame(minHeight: 20)
-                                        .background(Palette.dangerSoft, in: Capsule())
-                                        .foregroundStyle(Palette.danger)
-                                        .fixedSize()
-                                }
-                            }
-                            if g.limited, let until = g.limitedUntil {
-                                Text(tr("Usable again {when}", ["when": resetText(until)])).font(.caption).foregroundStyle(Palette.inkMuted)
-                            }
-                            VStack(spacing: 10) {
-                                ForEach(g.windows) { w in
-                                    UsageBar(label: w.label, window: w.window)
-                                }
-                            }
-                        }
-                    }
-                }
+                } label: { MoreIcon() }
+                .accessibilityLabel(tr("More for {label}", ["label": title]))
             }
-            if let below { below }
         }
-        .padding(14)
-        .raisedCard()
-        .padding(.leading, isAccount ? 16 : 0)
-        .accessibilityElement(children: menu.isEmpty ? .combine : .contain)
+    }
+
+    @ViewBuilder private func bars(_ groups: [ProviderUsage.Group]) -> some View {
+        if groups.count == 1 {
+            VStack(spacing: 10) {
+                ForEach(groups[0].windows) { w in
+                    UsageBar(label: w.label, window: w.window)
+                }
+            }
+        } else if groups.count > 1 {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(Array(groups.enumerated()), id: \.element.id) { idx, g in
+                    if idx > 0 { Divider().overlay(Palette.line) }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(g.name).font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
+                            Spacer(minLength: 4)
+                            if g.limited {
+                                Text(tr("Limited")).font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 8).frame(minHeight: 20)
+                                    .background(Palette.dangerSoft, in: Capsule())
+                                    .foregroundStyle(Palette.danger)
+                                    .fixedSize()
+                            }
+                        }
+                        if g.limited, let until = g.limitedUntil {
+                            Text(tr("Usable again {when}", ["when": resetText(until)])).font(.caption).foregroundStyle(Palette.inkMuted)
+                        }
+                        VStack(spacing: 10) {
+                            ForEach(g.windows) { w in
+                                UsageBar(label: w.label, window: w.window)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1424,20 +1612,27 @@ private struct UsageCard: View {
     var below: AnyView? = nil
 
     var body: some View {
+        let state = AccountRowState.of(account)
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     if menu != nil {
-                        Text(account.displayName).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
+                        HStack(spacing: 8) {
+                            ProviderLogo(key: "claude", size: 16) // i18n-ignore: a logo key
+                            Text(account.displayName).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
+                        }
                         let sub = AccountMenu.sub(account)
                         if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true) }
                     } else {
-                        Text(account.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
+                        HStack(spacing: 8) {
+                            ProviderLogo(key: "claude", size: 16) // i18n-ignore: a logo key
+                            Text(account.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
+                        }
                         if let p = account.plan, !p.isEmpty { Text(p).font(.caption).foregroundStyle(Palette.inkFaint) }
                     }
                 }
                 Spacer(minLength: 4)
-                StateBadge(account: account)
+                RowBadgeView(state: state)
                 if let menu, !menu.isEmpty {
                     Menu {
                         ForEach(menu, id: \.self) { item in
@@ -1455,9 +1650,6 @@ private struct UsageCard: View {
             } else if account.effectiveState == "rejected" {
                 Text(tr("Claude rejected its token. Sign it in again on the computer.")).font(.footnote).foregroundStyle(Palette.danger)
             }
-            if let until = account.limitedUntil, account.effectiveState == "limited" {
-                Text(tr("Usable again {when}", ["when": resetText(until)])).font(.footnote).foregroundStyle(Palette.inkMuted)
-            }
             VStack(spacing: 10) {
                 if account.usage?.noFiveHour == true {
                     UsageBar(label: tr("Week"), window: account.usage?.sevenDay)
@@ -1468,22 +1660,7 @@ private struct UsageCard: View {
                     UsageBar(label: tr("Week"), window: account.usage?.sevenDay)
                 }
             }
-            HStack(spacing: 6) {
-                let n = account.tasks?.count ?? 0
-                if n > 0 {
-                    Dot(tone: .ok, size: .sm)
-                    Text(n == 1 ? tr("{n} task running", ["n": n]) : tr("{n} tasks running", ["n": n])).foregroundStyle(Palette.inkMuted)
-                } else {
-                    Text(tr("No task running")).foregroundStyle(Palette.inkFaint)
-                }
-                Spacer()
-                if let d = account.checked {
-                    Text(tr("checked {when}", ["when": d.formatted(Date.RelativeFormatStyle(presentation: .named, locale: L10n.shared.locale))])).foregroundStyle(Palette.inkFaint)
-                } else {
-                    Text(tr("not checked yet")).foregroundStyle(Palette.inkFaint)
-                }
-            }
-            .font(.caption)
+            AccountFooter(tasks: account.tasks?.count ?? 0, usableAgain: state.usableAgain, checked: .some(account.checked))
             if onUse != nil || onRelogin != nil {
                 HStack(spacing: 10) {
                     if let onRelogin {
@@ -1647,9 +1824,12 @@ private struct CardButtonLabel: View {
 struct AccountSwitchView: View {
     /// The task waits for an expired login (else for a usage limit): the lede says so.
     let login: Bool
+    /// The task of the limit row: its other agents' accounts (Codex, Antigravity, …) are offered too.
+    var taskId: String? = nil
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
     @State private var accounts: [AccountUsage]?
+    @State private var options: [ProviderUsage.SwitchOption] = []
     @State private var error: String?
     @State private var note: String?
     @State private var busy: String?
@@ -1690,6 +1870,15 @@ struct AccountSwitchView: View {
                                   onRelogin: a.accountId != nil && (a.effectiveState == "rejected" || a.effectiveState == "no-token") ? { relogin(a) } : nil,
                                   busy: busy != nil)
                     }
+                    // Another agent's account: the task moves there and goes on.
+                    ForEach(options) { o in
+                        let logo = ModelRows.logoKey(ModelRows.Provider(id: o.agent.id, name: o.agent.name, kind: o.agent.kind, ready: o.agent.ready, agent: o.agent.agent))
+                        ProviderUsageCard(provider: o.account, below: AnyView(HStack {
+                            Button { useProvider(o.account) } label: { CardButtonLabel(text: busy == o.id ? tr("Switching…") : tr("Use this account"), primary: true) }
+                                .buttonStyle(PressableStyle()).disabled(busy != nil)
+                            Spacer(minLength: 0)
+                        }), account: ProviderUsageCard.AccountRow(logo: logo, inUse: false, onPick: nil))
+                    }
                 }
                 .padding(16)
             }
@@ -1709,6 +1898,28 @@ struct AccountSwitchView: View {
             withAnimation(.snappy) { accounts = list; error = nil }
         } catch {
             self.error = error.localizedDescription
+        }
+        if let taskId, let page = try? await api.providersPage() {
+            let current = store.task(taskId)?.provider
+            withAnimation(.snappy) { options = ProviderUsage.switchOptions(page.providers, current: current) }
+        }
+    }
+
+    /// Moves the task to another agent's account (the task `model` action with the account's id); a task that waits
+    /// on its limit goes on at once.
+    private func useProvider(_ a: ProviderUsage) {
+        guard let api = store.api, let taskId, busy == nil else { return }
+        busy = a.id
+        Task {
+            do {
+                try await api.action(taskId, "model", body: ["provider": a.id])
+                _ = await store.refresh()
+                busy = nil
+                dismiss()
+            } catch {
+                busy = nil
+                self.error = error.localizedDescription
+            }
         }
     }
 
@@ -1743,25 +1954,55 @@ struct AccountSwitchView: View {
     }
 }
 
-private struct StateBadge: View {
-    let account: AccountUsage
+/// An account row's badge, a Claude account's and an agent's alike (AccountRowState): red when it cannot run, the
+/// accent for the account in use.
+private struct RowBadgeView: View {
+    let state: AccountRowState
 
     var body: some View {
-        let (text, bad): (String, Bool) = {
-            switch account.effectiveState {
-            case "limited": return (tr("Limited"), true)
-            case "capped": return (tr("At its cap"), true)
-            case "problem": return (tr("Skipped"), true)
-            case "rejected": return (tr("Token rejected"), true)
-            case "no-token": return (tr("No token"), true)
-            default: return (account.active == true ? tr("In use") : tr("OK"), false)
+        if let b = state.badge(reset: { resetText($0) }) {
+            Text(b.text).font(.caption.weight(.semibold))
+                .padding(.horizontal, 8).frame(minHeight: 20)
+                .background(b.bad ? Palette.dangerSoft : (b.strong ? Palette.ink : Palette.surfaceStrong), in: Capsule())
+                .foregroundStyle(b.bad ? Palette.danger : (b.strong ? Palette.onInk : Palette.inkMuted))
+                .fixedSize()
+        }
+    }
+}
+
+/// The footer line of every account row: the tasks running on it (nil: not known for this kind), when it is usable
+/// again, and when it was checked (nil: not known for this kind; `.some(nil)`: not checked yet).
+private struct AccountFooter: View {
+    let tasks: Int?
+    let usableAgain: Double?
+    let checked: Date??
+
+    var body: some View {
+        if tasks != nil || usableAgain != nil || checked != nil {
+            HStack(spacing: 6) {
+                if let n = tasks {
+                    if n > 0 {
+                        Dot(tone: .ok, size: .sm)
+                        Text(n == 1 ? tr("{n} task running", ["n": n]) : tr("{n} tasks running", ["n": n])).foregroundStyle(Palette.inkMuted)
+                    } else {
+                        Text(tr("No task running")).foregroundStyle(Palette.inkFaint)
+                    }
+                }
+                if let until = usableAgain {
+                    if tasks != nil { Text("·").foregroundStyle(Palette.inkFaint) } // i18n-ignore: a separator
+                    Text(tr("Usable again {when}", ["when": resetText(until)])).foregroundStyle(Palette.inkMuted)
+                }
+                Spacer()
+                if let checked {
+                    if let d = checked {
+                        Text(tr("checked {when}", ["when": d.formatted(Date.RelativeFormatStyle(presentation: .named, locale: L10n.shared.locale))])).foregroundStyle(Palette.inkFaint)
+                    } else {
+                        Text(tr("not checked yet")).foregroundStyle(Palette.inkFaint)
+                    }
+                }
             }
-        }()
-        Text(text).font(.caption.weight(.semibold))
-            .padding(.horizontal, 8).frame(minHeight: 20)
-            .background(bad ? Palette.dangerSoft : (account.active == true ? Palette.ink : Palette.surfaceStrong), in: Capsule())
-            .foregroundStyle(bad ? Palette.danger : (account.active == true ? Palette.onInk : Palette.inkMuted))
-            .fixedSize()
+            .font(.caption)
+        }
     }
 }
 
@@ -1789,7 +2030,7 @@ private struct UsageBar: View {
 }
 
 /// "03:00" today, "Fri 03:00" within a week, else "21 Nov".
-private func resetText(_ ms: Double) -> String {
+func resetText(_ ms: Double) -> String {
     let d = Date(timeIntervalSince1970: ms / 1000)
     let cal = Calendar.current
     if cal.isDateInToday(d) { return d.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale)) }

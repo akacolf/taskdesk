@@ -98,7 +98,16 @@ final class ApprovalCenter: ObservableObject {
         if vault != data { vault = data }
         let page = try? JSONDecoder().decode(VaultPage.self, from: data)
         let logins = (try? JSONDecoder().decode(LoginsEnvelope.self, from: data))?.logins
-        if let logins { ItemVaults.learn(logins) }
+        if let logins {
+            ItemVaults.learn(logins)
+            // Sealed connector approvals held on this phone: answer any remint ask and drop ended ones.
+            let activeIds = Set(logins.grants.filter { $0.state == "active" || $0.state == "approving" }.map(\.id))
+            let remintIds = logins.grants.filter { $0.remint == true }.map(\.id)
+            Task {
+                await MintHolder.shared.prune(activeIds: activeIds)
+                for id in remintIds { await MintHolder.shared.remint(id: id, api: API(pairing: pairing)) }
+            }
+        }
         var list: [PendingApproval] = []
         for g in page?.mac?.grants ?? [] where g.state == "pending" { list.append(.mac(g)) }
         if let logins { for g in logins.grants where g.state == "pending" { list.append(.login(g, logins)) } }
@@ -339,6 +348,18 @@ struct ApprovalFace {
                                      lines: (s.items ?? []).map { ApprovalFace.itemLine(ApprovalFace.repeatsSite($0.title, hosts: (s.sites ?? []) + [$0.host]) ? nil : itemLabel($0), vault: s.vaultName($0.vault), manager: page.manager(of: $0.vault)) },
                                      rows: [(tr("Task"), s.task), (tr("Lasts"), tr("{n} h, only these logins", ["n": (s.minutes ?? 120) / 60]))], reason: s.reason)
                 }
+            } else if let m = g.mint, m.reveal == true {
+                // Fixed device wording so the server cannot disguise a reveal ("Fills at once") as a normal approval.
+                f = ApprovalFace(symbol: "exclamationmark.triangle.fill", kind: tr("Connector sign-in"),
+                                 headline: tr("Hand {name} back to the server?", ["name": m.name]),
+                                 rows: [(tr("Effect"), tr("Every task can then use it without asking."))],
+                                 reason: tr("Its sign-in goes back to the server, readable by it."), danger: true)
+            } else if g.mint != nil {
+                f = ApprovalFace(symbol: "key.fill", kind: tr("Connector sign-in"),
+                                 headline: g.sites.joined(separator: ", "),
+                                 rows: [(tr("Task"), g.taskTitle), (tr("Lasts"), "\(g.minutes / 60) h")],
+                                 reason: g.reason,
+                                 warning: tr("This phone refreshes the sign-in itself; the server gets only an access token that ends within an hour."))
             } else {
                 let card = g.kind == "card"
                 f = ApprovalFace(symbol: card ? "creditcard.fill" : g.kind == "change" ? "square.and.pencil" : "key.fill",

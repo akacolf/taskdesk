@@ -3,8 +3,8 @@
 // app's pairing screen (on the iPhone the Camera app opens it too), and "Open in the app" for when this page is open in
 // the phone's own browser. The token text never shows. Beside it the app's download (TestFlight) as a QR code too
 // (GetPhoneApp.tsx), so nothing has to be copied to the phone.
-// On a computer that is connected to a server, the phone belongs to the server: this page says so first, and this
-// computer's own code (its private side only) stays folded behind a button.
+// On a computer that is connected to a server, the phone belongs to the server: this page says so and shows no code of
+// this computer.
 // A server on the Taskdesk network (docs/mesh.md) shows the phone invite link instead (POST /api/mesh/join, the same as
 // Settings › Environments › Taskdesk network › Add a phone; one scan connects and pairs, no Tailscale on the phone). When the
 // server runs Tailscale too, its code stays one click away ("Use Tailscale instead").
@@ -25,7 +25,7 @@ const SERVER_PAIRING = '#settings=iphone';
 export function PairPhone({ onClose, serverHost }: { onClose: () => void; serverHost?: string | null }) {
   const tr = useT();
   const tn = useTN();
-  const [showLocal, setShowLocal] = useState(!serverHost);
+  const showLocal = !serverHost;
   const [link, setLink] = useState<{ url: string; host: string; port: number } | null>(null);
   const [error, setError] = useState('');
   // The Taskdesk network: its phone invite link (expires) and whether Tailscale's code is offered beside it.
@@ -112,19 +112,13 @@ export function PairPhone({ onClose, serverHost }: { onClose: () => void; server
             <span className="set-label">
               {tn("Connects to {host}", { host: <span className="mono">{serverHost.replace(/^https?:\/\//, '')}</span> })}
             </span>
-            {!showLocal && (
-              <Button variant="ghost" size="sm" onClick={() => setShowLocal(true)} tip={tr("Connects the phone to this computer's private side only (private chats)")}>
-                {tr("Show this computer's code")}
-              </Button>
-            )}
-            {showLocal && openInApp}
           </div>
         </div>
       )}
       {showLocal && (
         <div className="mgroup">
           <div className="mgroup-head" data-tip={mesh ? tr("The device connects to this server's own network with it; no account needed") : link ? tr('The phone must be on the same Tailscale network as {where}; the app connects to {host}:{port}', { where: tr(here()), host: link.host, port: link.port }) : tr('The phone must be on the same Tailscale network as {where}', { where: tr(here()) })}>
-            {serverHost ? tr("This computer's private side: scan it on the phone app's start screen, then confirm in the app") : tr("Scan it on the phone app's start screen, then confirm in the app")}
+            {tr("Scan it on the phone app's start screen, then confirm in the app")}
           </div>
           <p className="mgroup-note">{tr("iPhone: the Camera app opens the code too. Android: scan it on the app's own start screen, not with the camera app.")}</p>
           {error ? (

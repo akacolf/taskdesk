@@ -67,7 +67,7 @@ It checks the tools above, builds the UI, starts the background service (launchd
 
 Check: `curl -s -H 'x-taskdesk: 1' http://127.0.0.1:5270/api/setup` returns JSON. `claude`, `chrome` and `walkthrough` are `true` and `login` is not `null`.
 
-**With a Taskdesk server** (recommended; set one up with File › Set Up a New Server… in the app, [docs/deploy.md](docs/deploy.md)): the Mac connects to it with the server's invite link (`taskdesk://join?…`, the end of its setup, Settings › Environments › Taskdesk network or `sudo taskdesk-join` on the server). For a person who only uses Taskdesk this whole section is not needed: the downloaded desktop app (README, the Mac's .dmg) carries Taskdesk, joins with the link on its first page or File › Server › Add Server…, and that join connects the Mac to the server as theirs (no OK on top). With this checkout: run the install with it, `TASKDESK_JOIN='taskdesk://join?…' ./scripts/install.sh` (the app opens the link and asks once, naming the server), or paste it later: the welcome tour's first screen ("I already have a server › Taskdesk is already on it", or paste the link anywhere in the tour) or File › Server › Add Server…. No SSH login, host name or Tailscale address is needed. The local service stays for private sessions.
+**With a Taskdesk server** (recommended; set one up with File › Set Up a New Server… in the app, [docs/deploy.md](docs/deploy.md)): the Mac connects to it with the server's invite link (`taskdesk://join?…`, the end of its setup, Settings › Environments › Taskdesk network or `sudo taskdesk-join` on the server). For a person who only uses Taskdesk this whole section is not needed: the downloaded desktop app (README, the Mac's .dmg) carries Taskdesk, joins with the link on its first page or File › Server › Add Server…, and that join connects the Mac to the server as theirs (no OK on top). With this checkout: run the install with it, `TASKDESK_JOIN='taskdesk://join?…' ./scripts/install.sh` (the app opens the link and asks once, naming the server), or paste it later: the welcome tour's first screen ("I already have a server › Taskdesk is already on it", or paste the link anywhere in the tour) or File › Server › Add Server…. No SSH login, host name or Tailscale address is needed. The local service stays as the Mac's link to the server.
 
 ## 3. taskdesk: accounts and connectors (recommended)
 
@@ -107,7 +107,7 @@ Known limit: the extension has its own claude.ai login. After a Claude account s
 
 ## 5. Dictation (optional, like Wispr Flow)
 
-Hold **fn** and speak; on release the text is typed where the cursor is (Taskdesk or any other app). A short tap on fn = hands-free until the next fn press; esc cancels. To keep fn for macOS or another app, untick View › Dictation › **Hold fn / 🌐 to Dictate** (`"fn": false` in `~/.taskdesk/dictation.json`); ⌃⌥D, the mic button and an extra key still work. Speech to text uses Apple Speech on this Mac by default (on the device; nothing leaves the machine). `scripts/install.sh` installs the fn helper; whisper-cpp, llama.cpp and their models (`~/.taskdesk/models`, about 3 GB) only with `WITH_DICTATION=1`, or pick a model that fits this computer in Settings › Voice.
+Hold **fn** and speak in the Taskdesk reply box; on release the text is typed there. Hands-free (⌃⌥D) also works only in that box. Esc cancels. To keep fn for macOS or another app, untick View › Dictation › **Hold fn / 🌐 to Dictate** (`"fn": false` in `~/.taskdesk/dictation.json`); the mic button and an extra key still work inside Taskdesk. Speech to text uses Apple Speech on this Mac by default (on the device; nothing leaves the machine). `scripts/install.sh` installs the fn helper; whisper-cpp, llama.cpp and their models (`~/.taskdesk/models`, about 3 GB) only with `WITH_DICTATION=1`, or pick a model that fits this computer in Settings › Voice.
 
 - **Mic button** in the reply box: click, speak, click again.
 - **Own words:** names and terms Whisper should know go into `~/.taskdesk/dictation.json` as `"words": ["Alex", "Acme"]`; `pnpm restart` after a change.
@@ -195,7 +195,7 @@ version in the background and starts it the next time the app starts (it starts 
 changes on master (`.github/workflows/desktop-release.yml`); the app takes the files of its channel's release: the
 rolling `desktop-edge`, or the beta or stable release `vX.Y.Z…` itself (`electron/updater.cjs`).
 
-The app starts at sign-in, links and sign-ins open in your default browser, and the menu keys use Ctrl instead of ⌘. Mac only: private sessions, the
+The app starts at sign-in, links and sign-ins open in your default browser, and the menu keys use Ctrl instead of ⌘. Mac only: the
 claude.ai sign-in copy for the local browser, and fn dictation (Ctrl+Alt+D works; for another app the text is left on the
 clipboard).
 
@@ -332,7 +332,7 @@ the GitHub CLI and Cua Driver (`server/installer.ts`, no admin rights or Homebre
 (whisper.cpp, llama.cpp and their models; the setup session sets it up, or a checkout's `install.sh`). It never touches
 a service `install.sh` set up: that one stays and the app shows it. With a server set (File › Server › Add Server…), the
 app still starts this service at every start, in the background and without a window: it is the Mac's link to the
-server ("Connect your computer", `server/macagent.ts`) and the private side (⌥⌘P only opens its window). The app also
+server ("Connect your computer", `server/macagent.ts`). The app also
 keeps Cua Driver on the Mac (`electron/cuadriver.cjs`, with or without a server). It installs a missing one only after
 the person's yes to computer use (the welcome tour, or Settings › Your computer › Computer use; the tour's install on this
 app goes through the app too, `~/.taskdesk/cua-install-request.json`, so two installers never run at once) and then
@@ -531,7 +531,7 @@ Not in these scripts (do it your own way if you want it): a regular malware/root
 Where the server browser appears to be on the internet (the routing is in "Server browser" above). Each exit is a proxy on `127.0.0.1` used only by the server browser:
 
 - **VPN (WireGuard):** `sudo ./scripts/server/browser-exit.sh wireguard us 25344 ~/us.conf` runs a wg-quick config from any VPN provider as a SOCKS5 proxy with `wireproxy` (a pinned release, SHA-256 checked; unit `taskdesk-exit-wireproxy@us`). The config is copied to `/etc/taskdesk/exits/us.conf` (root 0600) and given to the unit as a systemd credential; delete your copy.
-- **Proxy with a login (residential or ISP proxy):** `sudo ./scripts/server/browser-exit.sh forward careful 25346` asks for `http://user:pass@host:port` (hidden) and runs a small forwarder that adds the login (`deploy/proxy-forward.mjs`, unit `taskdesk-exit-forward@careful`), so Chrome and Taskdesk only see `http://127.0.0.1:25346`.
+- **Proxy with a login (residential or ISP proxy):** easiest in the app: Settings › Agent browser › Home IP (admins) takes the address with its login, checks it and puts the recommended hard sites on it (`server/homeip.ts`, kept in `<data>/browser/home-ip.json`). Or by hand: `sudo ./scripts/server/browser-exit.sh forward careful 25346` asks for `http://user:pass@host:port` (hidden) and runs a small forwarder that adds the login (`deploy/proxy-forward.mjs`, unit `taskdesk-exit-forward@careful`), so Chrome and Taskdesk only see `http://127.0.0.1:25346`.
 - `list` and `remove <name>` manage them. The script never edits `/etc/taskdesk/env`; it prints the lines to add, e.g. `TASKDESK_BROWSER_PROXY=socks5://127.0.0.1:25344` or `TASKDESK_BROWSER_EXITS=careful=http://127.0.0.1:25346`, then `sudo systemctl restart taskdesk`.
 
 ### Backups and restore

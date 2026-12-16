@@ -693,6 +693,36 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
     Page(tr(dev.taskdesk.mobile.SettingsTree.section("mac").key), onBack) {
         item { NoteRow(note) }
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
+        // The security switch's last step (web/BindSwitch.tsx): the computer made a new, safer key and waits for this
+        // phone. One block on top with one button; the code to compare and the confirmation follow right here.
+        val relink = page?.logins?.relink
+        val rg = page?.mac
+        if (relink != null && rg != null) item(key = "relink") {
+            val confirm by vm.confirmLogins.collectAsState()
+            val name = dev.taskdesk.mobile.ComputerName.label(relink.label, relink.host)
+            Panel {
+                Text(tr("Link {host} again", "host" to name), fontWeight = FontWeight.SemiBold)
+                HelpText(tr("{host} has a new, safer key for your passwords. Link this phone once more so both open the same vaults.", "host" to name))
+                val c = confirm
+                val shown = code
+                if (c != null) {
+                    Text(tr("Did your computer show exactly {code}, and did you click Trust there?", "code" to c.second))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.confirmPairing(true) }, modifier = Modifier.weight(1f)) { Text(tr("Yes, the same code")) }
+                        OutlinedButton(onClick = { vm.confirmPairing(false) }) { Text(tr("No"), color = p.danger) }
+                    }
+                } else if (shown != null) {
+                    Text(tr("Your computer shows a code now:"))
+                    Text(shown, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                    HelpText(tr("Click Trust on your computer if it shows exactly this code."))
+                } else {
+                    Button(onClick = vm::pair, enabled = busy == null && rg.connected, modifier = Modifier.fillMaxWidth()) {
+                        Text(tr("Link again"), modifier = Modifier.busy(busy == "pair"))
+                    }
+                    if (!rg.connected) Text(tr("Your computer must be online for this."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                }
+            }
+        }
         mac?.pendingList?.takeIf { it.isNotEmpty() }?.let { asking ->
             asking.forEach { c ->
                 item(key = "mp-" + c.id) {
@@ -730,7 +760,7 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
                 val m = mac
                 Text(tr("Computer"), style = MaterialTheme.typography.labelMedium, color = p.inkFaint)
                 if (m == null) Skeleton(width = 160.dp, height = 14.dp)
-                else Text(if (m.paired == null) tr("Not set up") else "${m.host ?: m.paired.name.ifEmpty { tr("Computer") }} · ${if (m.online == true) tr("Connected") else tr("Offline")}")
+                else Text(if (m.paired == null) tr("Not set up") else "${m.shownName} · ${if (m.online == true) tr("Connected") else tr("Offline")}")
                 if (m != null && m.paired == null) Text(tr("Connect your computer in Taskdesk on the computer first (⇧D on the web)."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
             }
         } else {
@@ -1038,21 +1068,29 @@ fun ApprovalPopup(vm: VaultModel) {
                     }
                     is Pending.Login -> {
                         val s = item.g.shown
-                        if (s != null && s.kind == "logins-change") Approve.changeLines(s).orEmpty().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        else if (s != null) s.items.orEmpty().forEach { i ->
-                            val manager = item.page.vaults.firstOrNull { it.slug == i.vault }?.manager
-                            val title = if (Approve.repeatsSite(i.title, s.sites.orEmpty() + i.host)) null else i.label
-                            Text(listOfNotNull(title, s.vaultName(i.vault), Approve.managerName(manager)).joinToString(" · "), style = MaterialTheme.typography.bodySmall) // i18n-ignore: names joined
+                        val m = item.g.mint
+                        if (m != null && m.reveal == true) {
+                            Text(tr("Hand {name} back to the server?", "name" to m.name), style = MaterialTheme.typography.titleSmall)
+                            Text(tr("Its sign-in goes back to the server, readable by it."), color = p.danger)
+                            Text(tr("Every task can then use it without asking."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                        } else {
+                            if (s != null && s.kind == "logins-change") Approve.changeLines(s).orEmpty().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            else if (s != null) s.items.orEmpty().forEach { i ->
+                                val manager = item.page.vaults.firstOrNull { it.slug == i.vault }?.manager
+                                val title = if (Approve.repeatsSite(i.title, s.sites.orEmpty() + i.host)) null else i.label
+                                Text(listOfNotNull(title, s.vaultName(i.vault), Approve.managerName(manager)).joinToString(" · "), style = MaterialTheme.typography.bodySmall) // i18n-ignore: names joined
+                            }
+                            Text(s?.reason ?: item.g.reason)
+                            val task = s?.task ?: item.g.taskTitle
+                            val submit = if (s != null) s.card?.submit else if (item.g.kind == "card") item.g.submit == true else null
+                            val detail = when (submit) {
+                                true -> tr("{task} · one payment, Taskdesk presses pay", "task" to task)
+                                false -> tr("{task} · one payment, the agent presses pay", "task" to task)
+                                null -> task
+                            }
+                            Text(detail, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                            if (m != null) Text(tr("This phone refreshes the sign-in itself; the server gets only an access token that ends within an hour."), style = MaterialTheme.typography.bodySmall, color = p.info)
                         }
-                        Text(s?.reason ?: item.g.reason)
-                        val task = s?.task ?: item.g.taskTitle
-                        val submit = if (s != null) s.card?.submit else if (item.g.kind == "card") item.g.submit == true else null
-                        val detail = when (submit) {
-                            true -> tr("{task} · one payment, Taskdesk presses pay", "task" to task)
-                            false -> tr("{task} · one payment, the agent presses pay", "task" to task)
-                            null -> task
-                        }
-                        Text(detail, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                         if (Approve.loginCannotShow(item.g)) Text(tr("This change cannot be shown as it would be signed. Update Taskdesk on the server."), color = p.danger, style = MaterialTheme.typography.bodySmall)
                     }
                     is Pending.Connector -> {
@@ -1101,3 +1139,4 @@ fun ApprovalsCard(items: List<Pending>, onShow: (String) -> Unit) {
         }
     }
 }
+

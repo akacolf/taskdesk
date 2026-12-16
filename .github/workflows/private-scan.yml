@@ -12,6 +12,9 @@ on:
     types: [opened, edited, synchronize, reopened]
   push:
     branches: [master]
+  # The merge queue's combined state: the added lines and commit messages are scanned again; title, body and branch
+  # name belong to the PR and were checked on its own run.
+  merge_group:
 
 permissions:
   contents: read
@@ -44,8 +47,8 @@ jobs:
           fi
       - name: Scan
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_BRANCH: ${{ github.event.pull_request.head.ref }}

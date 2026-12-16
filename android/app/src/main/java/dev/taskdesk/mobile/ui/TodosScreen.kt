@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -85,6 +86,8 @@ class TodoActions(
     val addGroup: (name: String, made: (TodoGroup?) -> Unit) -> Unit = { _, _ -> },
     /** Removes a group; its to-dos stay, without a group. */
     val removeGroup: (String) -> Unit = {},
+    /** "Let an agent do it": a new task does the to-do (`note`: the person's own text along with it) and opens. */
+    val handOff: (TodoRules.Entry, String?) -> Unit = { _, _ -> },
 )
 
 /** The to-do list (docs/todos.md): own to-dos and the open to-dos of done cards by due date, group chips to filter. */
@@ -96,6 +99,10 @@ fun TodosScreen(
     offline: Boolean,
     error: String?,
     actions: TodoActions,
+    /** The status of the task an agent does a to-do in (null: not in the list), for "Open the agent's task". */
+    agentStatus: (String) -> String? = { null },
+    /** The to-do being handed to an agent right now (its key). */
+    handing: String? = null,
     /** The ticked to-dos for a group filter (null: All), for the folded Done section. */
     done: (String?) -> List<TodoRules.Done> = { emptyList() },
     /** The first list has not answered yet: loading rows instead of "Nothing to do." */
@@ -193,7 +200,17 @@ fun TodosScreen(
     }
     if (adding) TodoEditor(null, groups, addGroup = actions.addGroup, onDismiss = { adding = false }, onDelete = null) { t, n, g, d, r -> adding = false; actions.save(null, t, n, g, d, r) }
     editing?.let { e ->
-        TodoEditor(e, groups, addGroup = actions.addGroup, onDismiss = { editing = null }, onDelete = { editing = null; e.ownId?.let(actions.delete) }) { t, n, g, d, r ->
+        // The agent's task while it is live (in the list, not archived): open it; else a new task can do the to-do.
+        val agent = e.agentTask?.takeIf { agentStatus(it).let { s -> s != null && s != "archived" } }
+        TodoEditor(
+            e, groups, addGroup = actions.addGroup, onDismiss = { editing = null }, onDelete = { editing = null; e.ownId?.let(actions.delete) },
+            onAgent = when {
+                agent != null -> ({ _ -> editing = null; actions.openTask(agent) })
+                offline || handing != null -> null
+                else -> ({ note -> editing = null; actions.handOff(e, note) })
+            },
+            agentIsOpen = agent != null,
+        ) { t, n, g, d, r ->
             editing = null; actions.save(e.ownId, t, n, g, d, r)
         }
     }
@@ -304,6 +321,9 @@ private fun TodoEditor(
     addGroup: (name: String, made: (TodoGroup?) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
+    /** "Let an agent do it" (changed notes go along), or open the agent's task when `agentIsOpen`; null hides it. */
+    onAgent: ((note: String?) -> Unit)? = null,
+    agentIsOpen: Boolean = false,
     onSave: (text: String, notes: String?, group: String?, due: String?, remind: List<Int>) -> Unit,
 ) {
     val p = LocalPalette.current
@@ -331,6 +351,13 @@ private fun TodoEditor(
                             leadingIcon = if (group == g.id) ({ Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) }) else null)
                     }
                     FilterChip(selected = false, onClick = { newGroup = true }, label = { Text(tr("New group…")) })
+                }
+                if (onAgent != null) {
+                    TextButton(onClick = { onAgent(notes.takeIf { !agentIsOpen && e != null && e.ownId != null && it.trim() != e.notes.orEmpty().trim() && it.isNotBlank() }) }) {
+                        if (!agentIsOpen) Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp).padding(end = 4.dp))
+                        Text(if (agentIsOpen) tr("Open the agent's task") else tr("Let an agent do it"))
+                    }
+                    if (!agentIsOpen) Text(tr("A new task does this to-do and ticks it when done."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                 }
                 if (onDelete != null) TextButton(onClick = onDelete) { Text(tr("Delete"), color = p.danger) }
             }

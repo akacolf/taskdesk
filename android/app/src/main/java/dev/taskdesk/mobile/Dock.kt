@@ -63,10 +63,18 @@ object Cards {
      */
     fun proposalShown(p: Proposal?, me: String?): Boolean = p?.kind != "takeover" || (me != null && p.to == me)
 
-    /** The open cards. `live`: the task is not archived (an archived task has none). `me`: the viewer's person id
+    /**
+     * A handover offered to `me` that waits for their answer (web/takeover.ts `offeredToMe`, the `offered` cases of
+     * web/takeover.cases.json): it heads my list, above the pins, with its own mark.
+     */
+    fun offeredToMe(o: dev.taskdesk.mobile.api.TaskItem.OwnerOffer?, status: String?, me: String?): Boolean =
+        me != null && o != null && o.to == me && o.taken != true && status != "archived"
+
+    /** The open cards. `live`: the task is not archived (an archived task has none, but a takeover card offered to me,
+     *  web/dock.ts). `me`: the viewer's person id
      *  (null on a single-user Taskdesk): a takeover offer for someone else is never this person's card. */
     fun dockOf(events: List<ChatEvent>, live: Boolean, me: String? = null): Dock {
-        if (!live) return Dock()
+        if (!live) return Dock(proposal = events.lastOrNull { askIsOpen(it) && it.proposal?.kind == "takeover" && me != null && proposalShown(it.proposal, me) })
         val byVoice = voiceAnswered(events)
         val open = events.filter { askIsOpen(it) && it.id !in byVoice }
         open.lastOrNull { it.proposal == null }?.let { return Dock(ask = it) }
@@ -229,6 +237,7 @@ object Cards {
         fun first(t: String?) = t.orEmpty().replace(Regex("[*`_#>]"), "").lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
         return when {
             card.kind == "done" -> "Done · " + first(card.summary)
+            card.proposal?.kind == "risky-login" || card.proposal?.kind == "hard-site" -> "Taskdesk warns · " + first(card.question)
             card.proposal != null -> "Taskdesk suggests · " + first(card.question)
             else -> first(card.question)
         }

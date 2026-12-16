@@ -186,6 +186,7 @@ export const DE_UNDO: Record<string, string> = {
   'Set it again in Connectors.': 'Stell sie in Connectors wieder um.',
 
   // Server browser
+  'Changed the home IP settings': 'Einstellungen für die Home-IP geändert',
   'Changed where a site goes out': 'Geändert, worüber eine Website rausgeht',
   "Change it again in the browser's settings.": 'Ändere es in den Einstellungen des Browsers erneut.',
   'Changed the sensitive sites': 'Sensible Websites geändert',

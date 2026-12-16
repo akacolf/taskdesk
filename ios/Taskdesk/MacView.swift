@@ -32,6 +32,9 @@ struct MacView: View {
     /// The computer whose Forget waits for the confirmation (then Face ID).
     @State private var forgetting: MacPage.Paired?
 
+    /// "Link <computer> again" from its notification: linking starts at once once the page has loaded (Push.relinkNow).
+    @ObservedObject private var push = Push.shared
+
     /// The Command history (the `log` of GET /api/mac).
     @State private var log: [MacLogEntry] = []
     private typealias M = SettingsTree.Mac
@@ -46,6 +49,7 @@ struct MacView: View {
             if let error {
                 Section { Text(error).foregroundStyle(.red).font(.subheadline) }
             }
+            if let r = logins?.relink, let g = guardState { relinkSection(r, g) }
             computerSection
             if let m = mac, m.paired != nil || guardState != nil { securitySection(m) }
             if let g = guardState {
@@ -81,6 +85,33 @@ struct MacView: View {
         }
     }
 
+    /// The security switch's last step (web/BindSwitch.tsx): the computer made a new, safer key and waits for this phone.
+    /// One block on top with one button; the code to compare and the Face ID confirmation follow right here.
+    private func relinkSection(_ r: LoginRelink, _ g: VaultMac) -> some View {
+        let name = ComputerName.label(r.label, r.host)
+        return Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(tr("Link {host} again", ["host": name]), systemImage: "lock.shield").font(.headline)
+                Text(tr("{host} has a new, safer key for your passwords. Link this phone once more so both open the same vaults.", ["host": name]))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
+            if confirmLogins != nil {
+                confirmLoginsRows
+            } else if let pairCode {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tr("Your computer shows a code now:")).font(.subheadline)
+                    Text(pairCode).font(.title2.monospaced().weight(.semibold))
+                    Text(tr("Click Trust on your computer if it shows exactly this code.")).font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            } else {
+                pairButton(g, label: tr("Link again"))
+                if !g.connected { Text(tr("Your computer must be online for this.")).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+    }
+
     /// The first block (no title): the computer, computers that wait for an OK or were refused, then the spec's rows
     /// Computer use (its own switch), Import from your computer and Closing your computer.
     private var computerSection: some View {
@@ -89,7 +120,7 @@ struct MacView: View {
                 // One row per paired computer (web/Mac.tsx); an older server sends only `paired` (one line).
                 let computers = m.macs ?? []
                 if computers.isEmpty {
-                    LabeledContent(tr("Computer"), value: m.paired == nil ? tr("Not set up") : "\(m.host ?? m.paired?.name ?? tr("Computer")) · \(m.online == true ? tr("Connected") : tr("Offline"))") // i18n-ignore
+                    LabeledContent(tr("Computer"), value: m.paired == nil ? tr("Not set up") : "\(m.shownName) · \(m.online == true ? tr("Connected") : tr("Offline"))") // i18n-ignore
                 } else {
                     ForEach(computers) { c in computerRow(c, several: computers.count > 1) }
                 }
@@ -126,7 +157,7 @@ struct MacView: View {
                 }
             }
             if let g = guardState { guardRows(g) }
-            if let g = guardState, pairedHere(g) { confirmLoginsRows }
+            if let g = guardState, pairedHere(g), logins?.relink == nil { confirmLoginsRows }
         } header: { Text(tr(M.security)) } footer: {
             if let g = guardState {
                 let hasGuard = ComputerCheck.hasGuard(platform)
@@ -183,7 +214,7 @@ struct MacView: View {
         } else {
             pairButton(g, label: g.paired ? tr("Approve on this phone instead") : on ? tr("Approve on this phone too") : tr("Link with your computer"))
             if !g.connected { Text(tr("Your computer must be online for this.")).font(.caption).foregroundStyle(.secondary) }
-            pairCodeView
+            if logins?.relink == nil { pairCodeView }
         }
         if here && g.unpairQueued != true {
             // Only for the phone that approves: without it there is nothing to stop (turning on again replaces a half-done key).
@@ -599,6 +630,12 @@ struct MacView: View {
             // Paired, but the Mac's logins key is not added yet (Face ID was cancelled, or the app opened for it): ask
             // once per visit, with Face ID only.
             myKey = MacGuardKey.existingPublicKey()
+            // Opened from "Link <computer> again": linking starts at once (the computer then shows the code).
+            if push.relinkNow, busy == nil, logins?.relink != nil, let g = guardState, g.connected {
+                push.relinkNow = false
+                Task { await pairMac(g) }
+                return
+            }
             if !triedAdd, busy == nil, confirmLogins == nil, let g = guardState, pairedHere(g), let k = MacGuardKey.pairedLoginsKey, g.loginsMac != k, logins?.macToAdd != nil {
                 triedAdd = true
                 Task { await addMacLogins(k) }

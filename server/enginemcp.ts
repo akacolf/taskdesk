@@ -131,7 +131,13 @@ async function callerAnswer(taskId: string, msg: Rpc): Promise<Answer> {
     return text(JSON.stringify(tools));
   }
   if (p.name === 'call_tool') {
-    const r = await link.request({ id: 0, method: 'tools/call', params: { name: a.tool, arguments: a.arguments ?? {} } });
+    // The guards check the target by its name and with `arguments` as an object (unwrapCallTool in
+    // kit/lib/pretool.mjs): a name in a list, or JSON as text or a list, would reach a lenient connector without any
+    // guard seeing it, so only a text name and an object go out.
+    if (typeof a.tool !== 'string') return text('`tool` must be the tool\'s name as text.', true);
+    const input: unknown = a.arguments ?? {};
+    if (typeof input !== 'object' || Array.isArray(input)) return text('`arguments` must be a JSON object, not text or a list. Call the tool again with an object.', true);
+    const r = await link.request({ id: 0, method: 'tools/call', params: { name: a.tool, arguments: input } });
     return r.error ? text(r.error.message, true) : ok(r.result);
   }
   return text(`Unknown tool ${p.name}.`, true);

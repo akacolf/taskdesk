@@ -11,7 +11,7 @@ import { ago } from "./md.tsx";
 import { I } from "./icons.tsx";
 import { CloseButton, Surface, keyAway } from './surface.tsx';
 import { RowMenu, rowMenuOpen } from './RowMenu.tsx';
-import { clientOs, computerName } from "./device.ts";
+import { clientOs, computerLabel, computerName } from "./device.ts";
 import { approvalWays } from "./approvalways.ts";
 import { inOverlay, isTyping } from './typing.ts';
 import { Badge, Dot, Notice, Segmented, Select, Skeleton, Switch, Kbd, Shimmer } from "./ui.tsx";
@@ -352,7 +352,7 @@ export function MacLogins() {
   };
   const missing = p.mac ? p.vaults.filter((v) => v.tier === "request" && !v.sealedMac) : [];
   const tip = p.mac
-    ? `${tr("Unlock on {host} approves logins on request · key {code}", { host: p.mac.host, code: p.mac.code })}${missing.length ? ` · ${tr("not yet for {names} (run the setup again)", { names: missing.map((v) => v.name).join(", ") })}` : ""}`
+    ? `${tr("Unlock on {host} approves logins on request · key {code}", { host: computerLabel(p.mac), code: p.mac.code })}${missing.length ? ` · ${tr("not yet for {names} (run the setup again)", { names: missing.map((v) => v.name).join(", ") })}` : ""}`
     : p.macToAdd
       ? tr("Open Taskdesk on your phone (Settings › Your computer) and confirm with your fingerprint or face")
       : tr("Link the phone app with this computer (Settings › Your computer): then approving on this computer works too");
@@ -395,7 +395,7 @@ export function PendingComputerNotice({ onOpen }: { onOpen: () => void }) {
   const [error, setError] = useState("");
   const p = mac?.side === "server" ? mac.pending : null;
   if (!p || p.id === hidden) return null;
-  const name = p.hostName ?? p.name;
+  const name = computerLabel(p);
   const answer = async (allow: boolean) => {
     setBusy(true);
     setError("");
@@ -413,7 +413,7 @@ export function PendingComputerNotice({ onOpen }: { onOpen: () => void }) {
     try {
       localStorage.setItem(HIDDEN_PENDING, p.id);
     } catch {
-      // private window: hidden for this session only
+      // private browsing: hidden for this session only
     }
   };
   return (
@@ -520,7 +520,7 @@ export function MacCmd({
   }, [clicked]);
   const shown = state ?? clicked ?? undefined;
   const ok = run?.exitCode === 0;
-  const name = mac?.side === "server" ? (mac.host ?? mac.paired?.name ?? tr("your computer")) : tr("your computer");
+  const name = mac?.side === "server" ? (mac.paired ? computerLabel({ ...mac.paired, label: mac.label ?? mac.paired.label, hostName: mac.host ?? mac.paired.hostName }) : tr("your computer")) : tr("your computer");
   const label = tr(shown?.state === "running" ? "Running on the computer…" : shown?.state === "queued" ? "Waits for the computer" : run ? "Run again on computer" : online ? "Run on computer" : "Approve for later");
   return (
     <div className={`cmd mac${run ? (ok ? " ok" : " failed") : ""}`}>
@@ -650,7 +650,7 @@ let logWish = false;
 export const openMacLog = () => void (logWish = true);
 
 /** ⇧D: the Mac channel. */
-export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: () => void; onImport?: () => void; /** right under the paired computers: Computer use */ top?: ReactNode; /** this computer's own rows (the desktop app's private side) */ thisComputer?: ReactNode }) {
+export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: () => void; onImport?: () => void; /** right under the paired computers: Computer use */ top?: ReactNode; /** this computer's own rows (keep awake) */ thisComputer?: ReactNode }) {
   const tr = useT();
   const tn = useTN();
   const mac = useMac();
@@ -746,7 +746,7 @@ export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: (
             {waiting.map((p) => (
               <div className="mac-pending" key={p.id}>
                 <span>
-                  {tn(rows.length ? "{name} waits for your OK to run your tasks (as another computer). Allow it if it is yours." : "{name} waits for your OK to run your tasks. Allow it if it is yours.", { name: <b>{p.hostName ?? p.name}</b> })}
+                  {tn(rows.length ? "{name} waits for your OK to run your tasks (as another computer). Allow it if it is yours." : "{name} waits for your OK to run your tasks. Allow it if it is yours.", { name: <b>{computerLabel(p)}</b> })}
                 </span>
                 <Button variant="primary" size="sm" tip={tr("Trust this computer: agents can run commands on it")} onClick={() => void act(() => api.macPairing(true, p.id), { pendingGone: p.id })}>
                   {tr("Allow")}
@@ -762,7 +762,7 @@ export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: (
                   <div className="mrow" key={p.id}>
                     <div className="mrow-main">
                       <span className="team-state bad" />
-                      <span className="set-label">{p.hostName ?? p.name}</span>
+                      <span className="set-label">{computerLabel(p)}</span>
                       <Badge>{tr("Refused")}</Badge>
                       <span className="mrow-actions">
                         <Button size="sm" tip={tr("Trust it after all: it connects within a minute")} onClick={() => void act(() => api.macPairing(true, p.id), { refusedGone: p.id })}>
@@ -791,7 +791,7 @@ export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: (
                 <div className="mrow" key={m.id} data-tip={`${tr("Agents run a command on your computer only when it concerns that machine; the computer connects by itself while Taskdesk runs on it")}${rows.length > 1 ? ` · ${tr(m.primary ? "Default: agents use it when they name no computer" : "Agents use it when they name it")}` : ""}`}>
                   <div className="mrow-main">
                     <span className={`team-state ${m.online ? "ok" : "wait"}`} />
-                    <span className="set-label">{m.host ?? m.name}</span>
+                    <span className="set-label">{computerLabel(m)}</span>
                     <Badge>{tr(computerName(m.platform ?? "mac"))}</Badge>
                     <Badge tone={m.online ? "ok" : "neutral"}>{tr(m.online ? "Connected" : "Offline")}</Badge>
                     {rows.length > 1 && m.primary && <Badge>{tr("Default")}</Badge>}

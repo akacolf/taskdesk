@@ -293,13 +293,16 @@ async function main() {
       const all = loadConnectors()
       const c = all[name]
       if (!c) throw new Error(`taskdesk: no connector ${name}`)
-      const { exportCred, dropCred, importCred, credHash, defOf } = await import('../lib/credseal.mjs')
+      const { exportCred, dropCred, importCred, credHash, defOf, withMint } = await import('../lib/credseal.mjs')
       if (sub === 'export') {
         const b = exportCred(name, c)
+        // With what the approving device needs to refresh it itself (the hash stays the one of what is here).
+        const { getSecret } = await import('../lib/secrets.mjs')
+        const sealedB = withMint(c, b, { secret: getSecret })
         // Its keys, and those another connector that does not ask uses too (they stay where they are).
         const keys = secretsOf(c)
         const shared = keys.filter(k => Object.entries(all).some(([n, o]) => n !== name && o.level !== 'approval' && secretsOf(o).includes(k)))
-        return console.log(JSON.stringify({ ...(b ? { bundle: b, hash: credHash(b) } : { bundle: null }), keys, shared, def: defOf(c) }))
+        return console.log(JSON.stringify({ ...(b ? { bundle: sealedB, hash: credHash(b) } : { bundle: null }), keys, shared, def: defOf(c) }))
       }
       if (sub === 'drop') {
         const dropped = dropCred(name, c, { hash: opt('--hash') })

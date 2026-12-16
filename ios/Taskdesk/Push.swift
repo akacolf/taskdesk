@@ -19,6 +19,11 @@ final class Push: NSObject, ObservableObject {
     @Published var approveNow: String?
     /// A tap on a Mac guard request: open Settings › Your Mac.
     @Published var openMac = false
+    /// A tap on "Link <computer> again" (the security switch's last step, routes/passwords.ts switch-phone): Your
+    /// computer opens and starts linking at once (MacView takes it back to false).
+    @Published var relinkNow = false
+    /// When the app last opened Your computer by itself for a computer to link again (at most every 10 minutes).
+    private var relinkAskedAt: Date?
     /// A tap on a to-do reminder: open the To-dos list.
     @Published var openTodos = false
     /// A priority task's card came in while the app is open (`priority: true` in the push): the list loads again at
@@ -194,7 +199,13 @@ final class Push: NSObject, ObservableObject {
         guard ApprovalCenter.shared.shown.isEmpty, let data = ApprovalCenter.shared.vault,
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         let logins = o["logins"] as? [String: Any]
-        if logins?["macToAdd"] is [String: Any] && MacGuardKey.pairedLoginsKey != nil { openMac = true }
+        if logins?["macToAdd"] is [String: Any] && MacGuardKey.pairedLoginsKey != nil { openMac = true; return }
+        // A computer made its new, safer key (the security switch) and waits for this phone to link it again: the
+        // phone asks by itself, so nobody has to find the page (MacView's "Link … again").
+        if logins?["relink"] is [String: Any], relinkAskedAt.map({ Date().timeIntervalSince($0) > 600 }) ?? true {
+            relinkAskedAt = Date()
+            openMac = true
+        }
     }
 
     /// A test notification to this person's phones. Returns what to show.
@@ -296,7 +307,7 @@ final class Push: NSObject, ObservableObject {
     }
 
     /// A button run while the app stays in the background started the Taskdesk network's node: end it again.
-    private nonisolated static func stopNetInBackground() async {
+    nonisolated static func stopNetInBackground() async {
         await MainActor.run { if UIApplication.shared.applicationState == .background { MeshNet.stop() } }
     }
 
@@ -349,16 +360,15 @@ final class Push: NSObject, ObservableObject {
 extension Push: UNUserNotificationCenterDelegate {
     /// The app is open: still show it, unless that task is on screen anyway.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        let info = PushSeal.opened(notification.request.content.userInfo)
         // A server no longer saved: nothing shows.
-        if !PushBadges.known(PushSeal.opened(notification.request.content.userInfo)["sid"] as? String) { return [] }
-        // A request for an approval while the app is open: the approval popup opens at once, no banner needed.
-        let open = PushSeal.opened(notification.request.content.userInfo)["open"] as? String
-        if open == "vault" || open == "mac" {
+        if !PushBadges.known(info["sid"] as? String) { return [] }
+        // Only suppress the banner when the approval popup takes its place. Linking needs a tap.
+        if ComputerPush.usesApprovalPopup(info) {
             await ApprovalCenter.shared.refresh(force: true)
             return [.list]
         }
         // A priority task's card: the app's own heads-up shows it (not while that task is open), with a sound.
-        let info = PushSeal.opened(notification.request.content.userInfo)
         if info["priority"] as? Bool == true, let id = info["taskId"] as? String {
             await MainActor.run { Push.shared.priorityCard = id }
             return [.list, .sound]
@@ -395,6 +405,8 @@ extension Push: UNUserNotificationCenterDelegate {
             await Push.perform(action, info: info, text: text)
             return
         }
+        // Dismissing a linking banner must not switch servers or start a pairing.
+        if action == UNNotificationDismissActionIdentifier, ComputerPush(info) != nil { return }
         // A notification of another saved server: the app goes to that server first (its tasks, its approvals).
         let sid = info["sid"] as? String
         if let id = info["taskId"] as? String, info["open"] == nil {
@@ -402,12 +414,15 @@ extension Push: UNUserNotificationCenterDelegate {
             return
         }
         if await switchTo(sid) { try? await Task.sleep(for: .milliseconds(300)) }
-        // A computer that asks to be paired (grant "pair-<id>", server macchannel.ts): Your computer, where Allow decides.
-        if info["open"] as? String == "mac", (info["grant"] as? String)?.hasPrefix("pair-") == true {
-            await MainActor.run { Push.shared.openMac = true }
+        // A pairing request opens Your computer. A tap on the security switch also starts linking again.
+        if let computer = ComputerPush(info) {
+            await MainActor.run {
+                Push.shared.relinkNow = computer == .relink
+                Push.shared.openMac = true
+            }
             return
         }
-        if ["vault", "mac"].contains(info["open"] as? String) {
+        if ComputerPush.usesApprovalPopup(info) {
             await Push.shared.checkVault()
             return
         }
@@ -444,6 +459,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         let sid = userInfo["sid"] as? String
         // A server no longer saved (removed while it could not be told): its pushes are dropped.
         guard PushBadges.known(sid) else { return .noData }
+        if let id = userInfo["mintForget"] as? String {
+            await MintHolder.shared.forget(id)
+            return .newData
+        }
+        if let id = userInfo["mintRemint"] as? String {
+            let named = sid.map { !$0.isEmpty } ?? false
+            if let pairing = named ? Pairing.load(id: sid!) : Pairing.load() {
+                var api = API(pairing: pairing)
+                api.direct = true
+                await MintHolder.shared.remint(id: id, api: api)
+                await Push.stopNetInBackground()
+            }
+            return .newData
+        }
         if let ids = userInfo["clear"] as? [String] { await Push.clear(ids, sid: sid) }
         // Each server sends its own count (with several servers in the payload, also as a silent push of its own): the
         // badge is the sum over every saved server.

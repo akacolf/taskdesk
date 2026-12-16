@@ -120,7 +120,8 @@ export function resolveRemind(task: Task, body: Record<string, unknown>, now = D
 async function remindTask(ctx: Ctx, task: Task, until: number, then: Task['remindThen'], title?: string, tz?: unknown): Promise<{ newTaskId?: string; error?: string }> {
   tz = zoneOrNull(tz) ?? personZone(task.owner);
   if (task.workflow?.jobs?.length && then?.reply) return splitReminder(ctx, task, until, then, title, tz);
-  updateTask(task.id, { remindAt: until, remindThen: then ?? null, status: task.status === 'archived' ? 'input' : task.status });
+  // Who set a follow-up: fireReminders names them (a teammate in a Bot's thread, or the person before a handover).
+  updateTask(task.id, { remindAt: until, remindThen: then ? { ...then, ...(ctx.person ? { by: ctx.person } : {}) } : null, status: task.status === 'archived' ? 'input' : task.status });
   activity(task.id, 'remind', `Reminder set for ${remindLabel(until, tz)}${then ? ', then the agent goes on' : ''}`, { by: byOf(ctx, task.id) });
   if (title) renameForLater(task.id, title);
   else void laterTitle(task.id, then?.reply);
@@ -210,7 +211,7 @@ async function splitReminder(ctx: Ctx, task: Task, until: number, then: NonNulla
   }
   const next = createTask({ prompt, cwd: task.cwd, provider: want, model, title: title || then.reply.split('\n')[0].slice(0, 80), place: task.place, parentTaskId: task.id, ...(routed ? { route: { pick: 'pending' } as const } : {}), ...origin(ctx, task.owner) });
   // No turn now: it waits in Later, and when it is due its first message starts the session (fireReminders).
-  updateTask(next.id, { status: 'input', pending: null, remindAt: until, remindThen: { reply: prompt } });
+  updateTask(next.id, { status: 'input', pending: null, remindAt: until, remindThen: { reply: prompt, ...(ctx.person ? { by: ctx.person } : {}) } });
   if (then.askId) patchEvent(task.id, then.askId, { answered: true });
   activity(next.id, 'remind', `Reminder set for ${remindLabel(until, tz)}, then the agent starts`, { by: byOf(ctx, task.id) });
   activity(task.id, 'split', `Reminder for ${remindLabel(until, tz)} split off`, { ref: refOf(next.id) });
@@ -270,6 +271,10 @@ async function slashData(task: Task, name: SlashOutName): Promise<SlashData> {
   if (name === 'agents') d.subagents = task.subagents ?? [];
   return d;
 }
+
+/** Requests that start or feed a turn of the task (a message, an answer, a next step, a resume): refused while a task
+ *  taken over waits to move, since they would run in the old owner's session. Stop and the takeover itself pass. */
+const TURN_ACTIONS = new Set(['reply', 'next', 'explain', 'stack-ask', 'stack-pick', 'slash', 'compact', 'send-now', 'resume', 'start-now', 'voice-retry', 'voice-cancel', 'side', 'work', 'run-job']);
 
 function actionOf(method: string, action: string | undefined, body: Record<string, unknown>): Action | null {
   // A slash command's result in the chat (/context, /status, …): it adds a row to the chat, like a message.
@@ -614,6 +619,24 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
     patchEvent(task.id, card.id, { answered: true });
     void send(task.id, `${userName()} approved: ${card.question} It runs now (\`${p.action}\`); wait for \`GET /api/server-security\` to say done and report it in one line.`, 'continue', 'system');
     return { status: 200, body: { ok: true } };
+  }
+  if (p.kind === 'risky-login' || p.kind === 'hard-site') {
+    // A site that may lock the account or block the server (hardsites.ts): only the owner goes on, by their own click.
+    if (personOnly(ctx) || notOwner) return { status: 403, body: { error: 'Only the owner of this task decides this, by their own click.' } };
+    const setup = choice === 'risky-setup' || choice === 'hard-setup';
+    const ok = choice === 'risky-yes';
+    patchEvent(task.id, card.id, { answered: true, proposal: { ...p, ok, setup } });
+    if (setup) {
+      // homeip.ts messages this task again once a home IP is set up (homeIpReady).
+      void send(task.id, p.kind === 'risky-login'
+        ? `[Taskdesk: ${userName()} chose to set up a home IP before signing in to ${p.host}. Do not sign in there now; Taskdesk messages you once the home IP is ready. End your turn with one short line.]`
+        : `[Taskdesk: ${userName()} is setting up a home IP for sites like ${p.host}. Go on with your work; Taskdesk messages you once it is ready.]`, 'continue', 'system');
+    } else if (p.kind === 'risky-login') {
+      void send(task.id, ok
+        ? `[Taskdesk: ${userName()} chose Sign in anyway for ${p.host} after the warning. Call login_fill again now.]`
+        : `[Taskdesk: ${userName()} chose not to sign in to ${p.host} from the server browser. Do not sign in there from the server browser in any other way. If you still need the site, use browser_mac when you have it, or ask ${userName()} with ask_user to do that step in their own browser.]`, 'continue', 'system');
+    }
+    return { status: 200, body: { ok: true, setup } };
   }
   if (p.kind === 'dictation') {
     // Installing local speech to text as root: an admin's own click, never an agent.
@@ -1053,7 +1076,15 @@ export function register(router: Router) {
       const act = actionOf(method, action, body);
       // An admin has the owner's rights on every Bot's settings and routines (Bot settings, its jobs); docs/bots.md.
       const adminBot = act === 'schedule' && !!task.bot && !task.channel && isAdmin(ctx);
-      if (act && !adminBot && !can(ctx, task, act)) return json(res, 403, { error: deniedMessage(task, act) });
+      // The person a task is offered to (handover.ts) may bring it back from Archive or Reminders to take it over.
+      const offeredHere = (action === 'unarchive' || action === 'unremind') && method === 'POST' && !!ctx.person && task.ownerOffer?.to === ctx.person && !task.ownerOffer.taken;
+      if (act && !adminBot && !offeredHere && !can(ctx, task, act)) return json(res, 403, { error: deniedMessage(task, act) });
+      // Taken over while it works (handover.ts): it moves when this turn ends. A message now would still run in the
+      // old owner's session, as them; it waits for the move instead.
+      if (method === 'POST' && task.ownerOffer?.taken && !task.bot && TURN_ACTIONS.has(action ?? '')) {
+        const to = getPerson(task.ownerOffer.to)?.name ?? task.ownerOffer.to;
+        return json(res, 409, { error: `This task moves to ${to} when its current step ends. Send your message after that.` });
+      }
       // Incognito (incognito.ts): the task stays in its box. No other place, no terminal or command in a folder of
       // the server, no fork (the session lives in the box).
       if (task.incognito && method !== 'GET' && ['place', 'fork', 'command', 'terminal', 'open-claude'].includes(action)) return json(res, 400, { error: action === 'place' ? INCOGNITO_ONLY_HERE : 'Not for an incognito task: it has no folder on this server.' });

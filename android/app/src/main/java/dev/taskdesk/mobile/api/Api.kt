@@ -248,6 +248,9 @@ class Api(private val pairing: Pairing) {
         if (seen["status"] == "304") return null to (seen["etag"] ?: etag)
         return json.decodeFromString(ListSerializer(TaskItem.serializer()), text) to seen["etag"]
     }
+    /** A notification may reference an archived task outside the pages loaded on this phone. */
+    suspend fun task(id: String): TaskItem = json.decodeFromString(TaskItem.serializer(), send("/api/tasks/${enc(id)}"))
+
     /** One page of the archive, newest first (`before`: the last page's `next`). */
     suspend fun archive(before: String? = null): ArchivePage =
         json.decodeFromString(ArchivePage.serializer(), send("/api/tasks/archive" + (before?.let { "?before=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: "")))
@@ -297,8 +300,6 @@ class Api(private val pairing: Pairing) {
     /** `kind`: "desktop" (a code to paste into the desktop app) or "phone" (a QR code another phone app scans). */
     suspend fun meshJoin(kind: String): MeshJoin = json.decodeFromString(MeshJoin.serializer(), send("/api/mesh/join", "POST", mapOf("kind" to kind)))
     suspend fun meshRemove(id: String) { send("/api/mesh/devices/$id", "DELETE") }
-    /** Add a phone while the Taskdesk network is off: the person's own pairing link (only theirs; the server refuses agents). */
-    suspend fun mobilePair(): MobilePair = json.decodeFromString(MobilePair.serializer(), send("/api/mobile/pair"))
     /** Settings › Environments › Load: `computer` for the paired computer's history. */
     suspend fun loadHistory(days: Int, computer: Boolean): LoadHistory =
         json.decodeFromString(LoadHistory.serializer(), send("/api/system/history?days=$days" + if (computer) "&machine=computer" else ""))
@@ -389,6 +390,10 @@ class Api(private val pairing: Pairing) {
     suspend fun addTodoGroup(name: String): TodoGroup = json.decodeFromString(TodoGroup.serializer(), send("/api/todos/groups", "POST", mapOf("name" to name)))
     /** Removes a group; its to-dos stay, without a group. */
     suspend fun deleteTodoGroup(id: String) { send("/api/todos/groups/$id", "DELETE") }
+    /** "Let an agent do it": a new task does the to-do and ticks it. `todo`: `id` for an own to-do or an issue, `task` +
+     *  `index` for one of a done card. `note`: the person's own text along with it. */
+    suspend fun todoTask(todo: Map<String, Any?>, note: String? = null): TaskItem =
+        json.decodeFromString(TaskItem.serializer(), send("/api/tasks", "POST", buildMap { put("todo", todo); if (!note.isNullOrBlank()) put("prompt", note.trim()) }))
 
     /** The issue tracker (server/routes/issues.ts). A server without it answers 404 (or the listener 403). */
     suspend fun issues(): IssueList = json.decodeFromString(IssueList.serializer(), send("/api/issues"))

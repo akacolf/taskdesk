@@ -11,7 +11,6 @@ const data = path.join(dir, 'data');
 const file = path.join(data, 'places.json');
 process.env.TASKDESK_DATA = data;
 process.env.HOME = dir;
-process.env.TASKDESK_PRIVATE = '0';
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 beforeEach(() => fs.rmSync(file, { force: true }));
 

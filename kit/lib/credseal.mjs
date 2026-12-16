@@ -1,21 +1,25 @@
 // Sealed connector credentials (docs/security-model.md, kit/docs/connectors.md "Levels"). A connector at "Asks you"
 // keeps its credential on the server only sealed to the person's devices: Taskdesk (server/connseal.ts) seals what
-// this file exports into the person's vault that asks (the same ECIES as a Passwords vault at "Asks you"), and this
-// file then deletes the clear copies. An approval of a task opens it again on one of the person's devices; Taskdesk
-// hands it to the gateway for that approval only (POST /u/<person>/grant, loopback), and the gateway uses it in memory
-// or in the approval's own folder on tmpfs (`materialize`), which goes when the approval ends.
+// this file exports into the person's vault "Connector sign-ins" (level "Never": the same ECIES as a Passwords vault),
+// and this file then deletes the clear copies. An approval of a task makes one of the person's devices open it,
+// refresh it at the provider and hand over only the access token (electron/connmint.cjs); the gateway runs the
+// connector with that token alone (gateway.mjs sealedCall).
 //
 // What a connector's credential is (the bundle, `v: 1`):
 //   logins  its entry in gateway-logins.json: the OAuth sign-in of a remote connector (access and refresh token)
 //   files   its token files: a Google account's (workspace-mcp, <credentials dir>/<email>.json) and Microsoft 365's
 //           (token cache, selected account), each with the env name that points to it
+//   mint    what the approving device needs to refresh the sign-in itself (`withMint`, docs/security-model.md
+//           "Connector sign-ins: the device mints the access token"): the token endpoint, client id and secret, the
+//           refresh token, scopes, resource, account; or, for a sign-in without a refresh token, its access token
+//           (`kind: 'static'`). The device hands the server only the access token it gets (electron/connmint.cjs).
 // Its API keys are not in here: they are secrets in the person's vaults, and Taskdesk moves them to "Asks you" with
 // the connector (server/connseal.ts). The GitHub connector's sign-in is not sealed either: `gh` and git on the server
 // use the same GitHub App sign-in.
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { CONFIG_DIR, HOME, readJson, writeJson } from './util.mjs'
+import { CONFIG_DIR, HOME, fill, readJson, writeJson } from './util.mjs'
 import { tokenFile } from './signin.mjs'
 
 export const CRED_V = 1
@@ -116,48 +120,51 @@ export function importCred(name, c, bundle, { dir = CONFIG_DIR } = {}) {
   }
 }
 
-const safeName = n => typeof n === 'string' && n.length > 0 && n !== '.' && n !== '..' && !/[/\\\0]/.test(n)
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 
 /**
- * An approval's own copy of the files, in its folder (tmpfs): the env that points the connector's server there.
- * Returns { env, files: [{ env, path, name? }] }.
+ * The mint part of a bundle (see the top): from the OAuth entry of a remote connector, a Google token file or a
+ * Microsoft token cache. `secret` reads a key of the person (an own OAuth app's secret, never kept in the entry).
+ * null when the sign-in has nothing a device could refresh with or hand over.
  */
-export function materialize(c, bundle, grantDir) {
-  const env = {}
-  const files = []
-  for (const f of bundle?.files ?? []) {
-    if (!Object.hasOwn(CRED_ENV, f.env) || typeof f.content !== 'string') continue
-    const name = f.name !== undefined ? f.name : path.basename(expand(c.env?.[f.env] ?? 'credential.json', grantDir))
-    // Keep token files strictly inside the approval folder (reject separators, traversal, or empty names).
-    if (!safeName(name)) continue
-    const d = path.join(grantDir, f.env.toLowerCase())
-    fs.mkdirSync(d, { recursive: true, mode: 0o700 })
-    const file = path.join(d, name)
-    fs.writeFileSync(file, f.content, { mode: 0o600 })
-    env[f.env] = CRED_ENV[f.env] === 'dir' ? d : file
-    files.push({ env: f.env, path: file, ...(f.name ? { name: f.name } : {}) })
+export function mintOf(c, bundle, { secret = () => null } = {}) {
+  const l = bundle?.logins
+  if (l && typeof l === 'object') {
+    const own = c?.oauthClient?.id && c.oauthClient.secret ? fill(c.oauthClient.secret, n => secret(n) ?? '') || undefined : undefined
+    if (l.refreshToken && l.clientId && l.tokenEndpoint) {
+      return { kind: 'oauth', tokenUrl: l.tokenEndpoint, clientId: l.clientId, ...(own ?? l.clientSecret ? { clientSecret: own ?? l.clientSecret } : {}), refreshToken: l.refreshToken, ...(l.resource ? { resource: l.resource } : {}) }
+    }
+    // No refresh token (a provider whose tokens do not expire, Notion, Slack without rotation): the token itself.
+    if (l.accessToken && !l.refreshToken) return { kind: 'static', accessToken: l.accessToken, ...(l.expiresAt ? { expiresAt: l.expiresAt } : {}) }
+    return null
   }
-  return { env, files }
+  for (const f of bundle?.files ?? []) {
+    let j
+    try {
+      j = JSON.parse(f.content)
+    } catch {
+      continue
+    }
+    if (f.env === 'WORKSPACE_MCP_CREDENTIALS_DIR' && j?.refresh_token && j.client_id) {
+      const scope = Array.isArray(j.scopes) ? j.scopes.join(' ') : typeof j.scopes === 'string' ? j.scopes : undefined
+      return { kind: 'oauth', tokenUrl: j.token_uri || GOOGLE_TOKEN_URL, clientId: j.client_id, ...(j.client_secret ? { clientSecret: j.client_secret } : {}), refreshToken: j.refresh_token, ...(scope ? { scope } : {}), ...(f.name ? { account: f.name.replace(/\.json$/, '') } : {}) }
+    }
+    if (f.env === 'MS365_MCP_TOKEN_CACHE_PATH' && j?.RefreshToken && typeof j.RefreshToken === 'object') {
+      const rt = Object.values(j.RefreshToken).find(e => e?.secret && e.client_id)
+      if (!rt) continue
+      const tenant = String(c?.env?.MS365_MCP_TENANT_ID || 'common').replace(/[^A-Za-z0-9.-]/g, '') || 'common'
+      const targets = Object.values(j.AccessToken ?? {}).map(e => e?.target).filter(t => typeof t === 'string')
+      const scopes = [...new Set(targets.join(' ').split(/\s+/).filter(Boolean).filter(x => !/^(openid|profile|offline_access|email)$/i.test(x)))]
+      const account = Object.values(j.Account ?? {}).find(a => a?.username)?.username
+      return { kind: 'oauth', tokenUrl: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`, clientId: rt.client_id, refreshToken: rt.secret, scope: [...scopes, 'offline_access'].join(' '), ...(account ? { account } : {}) }
+    }
+  }
+  return null
 }
 
-/** The bundle with the approval's files as they are now (the server may have renewed its token), or null when
- *  nothing changed. */
-export function collect(bundle, files) {
-  let changed = false
-  const next = { ...bundle, files: (bundle.files ?? []).map(f => {
-    const at = files.find(x => x.env === f.env && (x.name ?? null) === (f.name ?? null))
-    if (!at) return f
-    let now
-    try {
-      const st = fs.lstatSync(at.path)
-      if (!st.isFile() || st.size > MAX_FILE) return f
-      now = fs.readFileSync(at.path, 'utf8')
-    } catch {
-      return f
-    }
-    if (now === f.content) return f
-    changed = true
-    return { ...f, content: now }
-  }) }
-  return changed ? next : null
+/** The bundle with its mint part (for Taskdesk's seal: `taskdesk cred export`). */
+export const withMint = (c, bundle, opts) => {
+  if (!bundle) return bundle
+  const mint = mintOf(c, bundle, opts)
+  return mint ? { ...bundle, mint } : bundle
 }

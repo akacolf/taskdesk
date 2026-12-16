@@ -161,6 +161,10 @@ object Approve {
             s.card?.let { c -> return tr("Pay on {sites} with {card}: {reason}", "sites" to s.sites.orEmpty().joinToString(", ") + (if (c.amount.isEmpty()) "" else " (${c.amount})"), "card" to (s.items?.firstOrNull()?.label ?: tr("a card")), "reason" to s.reason) }
             return tr("Login for {sites} ({vaults}): {reason}", "sites" to s.sites.orEmpty().joinToString(", "), "vaults" to s.items.orEmpty().map { s.vaultName(it.vault) }.toSortedSet().joinToString(", ") + (if (g.opens.isEmpty()) "" else "; " + tr("opens {vaults}", "vaults" to g.opens.joinToString(", "))), "reason" to s.reason)
         }
+        g.mint?.let { m ->
+            if (m.reveal == true) return tr("Hand {name} back to the server?", "name" to m.name) + " " + tr("Its sign-in goes back to the server, readable by it.")
+            return tr("Use {sites}?", "sites" to g.sites.joinToString(", ")) + " " + g.reason
+        }
         if (g.kind == "secret") return tr("Use {sites}?", "sites" to g.sites.joinToString(", ")) + " " + g.reason
         return if (g.kind == "card") tr("Pay on {sites} with {card}: {reason}", "sites" to g.sites.joinToString(", ") + (g.amount?.let { " ($it)" } ?: ""), "card" to (g.items.firstOrNull()?.title ?: tr("a card")), "reason" to g.reason)
         else tr("Login for {sites} ({vaults}): {reason}", "sites" to g.sites.joinToString(", "), "vaults" to tr("opens {vaults}", "vaults" to g.opens.joinToString(", ")), "reason" to g.reason)
@@ -191,7 +195,14 @@ object Approve {
         }
         try {
             sig = if (g.signText != null && !api.demo) GuardKey.prepare() else null
-            Auth.confirm(if (g.kind == "change") tr("Change in 1Password") else if (g.kind == "card") tr("Pay with a card") else tr("Website login"), loginReason(g), crypto = sig)
+            val title = when {
+                g.mint?.reveal == true -> tr("Hand {name} back to the server?", "name" to g.mint.name)
+                g.mint != null -> tr("Connector sign-in")
+                g.kind == "change" -> tr("Change in 1Password")
+                g.kind == "card" -> tr("Pay with a card")
+                else -> tr("Website login")
+            }
+            Auth.confirm(title, loginReason(g), crypto = sig)
         } catch (e: Cancelled) {
             return null
         } catch (e: Exception) {
@@ -221,6 +232,25 @@ object Approve {
                     body["text"] = text
                     body["signature"] = GuardKey.finish(sig, Signed.shownBytes(text))
                 }
+            } else if (g.mint != null) {
+                val tokens = mutableMapOf<String, String>()
+                for ((slug, s) in g.sealed.orEmpty()) {
+                    s ?: throw IllegalStateException(tr("{vault} is not set up for this phone: run the setup on the computer again.", "vault" to (g.vaultNames?.get(slug) ?: slug)))
+                    tokens[slug] = LoginsKey.open(s, SealPurpose.RELEASE, page.person, slug, g.vaultNames?.get(slug) ?: slug)
+                }
+                val vaultToken = LoginsKey.open(g.mint.keep, SealPurpose.KEEP, page.person, g.mint.vault, g.mint.name.ifBlank { g.mint.vault })
+                val targetToken = g.mint.moveTo?.let { mv -> LoginsKey.open(mv.keep, SealPurpose.KEEP, page.person, mv.vault, mv.vault) }
+                // Claim before refreshing so only one device uses a rotating refresh token. If another device claimed it
+                // first, return without calling /fail (which would abort the other device's approval).
+                try {
+                    api.call("$path/claim", "POST", mapOf("rev" to (g.rev ?: 1)))
+                } catch (e: Exception) {
+                    return Note(false, e.message ?: tr("Approved on another device."))
+                }
+                val minted = ConnMint.mintFromAsk(page.person, g.mint, vaultToken, targetToken)
+                if (minted.held != null) MintHolder.hold(g.id, minted.held, g.minutes)
+                body["tokens"] = tokens
+                body["mint"] = minted.answer
             } else {
                 val tokens = mutableMapOf<String, String>()
                 for ((slug, s) in g.sealed.orEmpty()) {
@@ -258,6 +288,9 @@ object Approve {
             if (g.kind == "change") {
                 result?.let { r -> return if ((r["ok"] as? JsonPrimitive)?.booleanOrNull == true) Note(true, tr("Done in 1Password.")) else Note(false, tr("1Password refused the change: {error}", "error" to (r["error"]?.jsonPrimitive?.contentOrNull ?: tr("unknown")))) }
                 return if (state == "approving" || state == "ended") Note(true, tr("Approved. Your computer makes the change.")) else Note(false, tr("The change could not be handed to the computer."))
+            }
+            if (g.mint?.reveal == true) {
+                return if (state == "active" || state == "ended") Note(true, tr("Handed back to the server.")) else Note(false, tr("Could not hand the sign-in back to the server."))
             }
             if (state == "active") Note(true, if (g.kind == "card") tr("Approved for one payment.") else tr("Approved for {n} hours.", "n" to g.minutes / 60))
             else Note(false, if (g.kind == "card") tr("Approved, but the card could not be read.") else tr("Approved, but no login could be fetched."))

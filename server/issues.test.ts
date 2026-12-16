@@ -218,10 +218,12 @@ test('a task a person starts gets its issue; it follows the task: title, folder 
   const h = issues.addIssue(ann, { title: 'Handed over', assignee: null });
   const t4 = store.createTask({ prompt: 'x', cwd: dir, model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
   issues.startedByAgent('ann', h.id, t4.id);
-  assert.deepEqual([issues.findIssue('ann', h.id)!.status, issues.findIssue('ann', h.id)!.assignee], ['progress', 'agent']);
+  // It stays on the person's list (assigned to them) while the agent does it.
+  assert.deepEqual([issues.findIssue('ann', h.id)!.status, issues.findIssue('ann', h.id)!.assignee], ['progress', 'ann']);
+  assert.ok(issues.listIssues('ann', { open: 'mine' }).issues.some((i) => i.id === h.id), 'open=mine lists it');
   store.deleteTask(t4.id);
   const back = issues.findIssue('ann', h.id)!;
-  assert.deepEqual([back.status, back.assignee, back.agentTask], ['backlog', null, undefined]);
+  assert.deepEqual([back.status, back.assignee, back.agentTask], ['todo', 'ann', undefined]);
 
   // The WhatsApp chat, Bots and incognito tasks get none; a task that becomes a Bot loses its issue.
   const wa = store.createTask({ prompt: 'hi', cwd: dir, model: 'm', owner: 'ann', channel: 'whatsapp' } as Parameters<typeof store.createTask>[0]);

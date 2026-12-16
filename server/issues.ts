@@ -236,11 +236,13 @@ function ensureLabels(f: File, names: string[]) {
 
 export type IssueList = { issues: Issue[]; groups: Group[]; labels: Label[]; people: { id: string; name: string }[]; me: string };
 
-export function listIssues(person: string | null, opts: { task?: string } = {}): IssueList {
+export function listIssues(person: string | null, opts: { task?: string; open?: 'mine' } = {}): IssueList {
   const f = load();
   const me = meOf(person);
   let issues = f.issues.filter((i) => sees(f, me, i));
   if (opts.task) issues = issues.filter((i) => i.agentTask === opts.task || i.taskId === opts.task);
+  // `open=mine`: the person's own open to-dos (what an agent checks before it ticks one it finished).
+  if (opts.open === 'mine') issues = issues.filter((i) => i.assignee === me && !closed(i.status));
   const people = isMultiplayer() ? listPeople().map((p) => ({ id: p.id, name: p.name })) : [{ id: 'me', name: 'You' }];
   const used = new Set(issues.flatMap((i) => i.labels));
   return { issues, groups: f.groups.filter((g) => seesGroup(me, g)), labels: f.labels.filter((l) => used.has(l.name)), people, me };
@@ -615,7 +617,8 @@ export function startedByAgent(person: string | null, ref: string, taskId: strin
   const f = load();
   const i = findIssue(person, ref);
   if (!i) return;
-  apply(f, i, { agentTask: taskId, assignee: 'agent', status: 'progress' }, meOf(person));
+  // The to-do stays the person's (on their list, with the agent's state): the agent does it and ticks it.
+  apply(f, i, { agentTask: taskId, assignee: i.assignee && i.assignee !== 'agent' ? i.assignee : meOf(person), status: 'progress' }, meOf(person));
   save(f);
   pushToCard(i);
 }

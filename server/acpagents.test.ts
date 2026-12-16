@@ -207,6 +207,12 @@ test('traitCalls: only options the session has, only listed values, only changes
   ]);
   assert.deepEqual(traitCalls(KIRO, 's1', { effortLevel: 'ultra', web: 'yes', mode: 'kiro_default' }, kiro), []);
   assert.deepEqual(traitCalls(KIRO, 's1', undefined, kiro), []);
+  // Automatic's routed effort applies to the session's reasoning control when no explicit trait overrides it.
+  assert.deepEqual(traitCalls(KIRO, 's1', undefined, kiro, 'low').map((c) => c.params), [{ sessionId: 's1', configId: 'effortLevel', value: 'low' }]);
+  assert.deepEqual(traitCalls(KIRO, 's1', undefined, kiro, 'high').map((c) => c.params), [{ sessionId: 's1', configId: 'effortLevel', value: 'high' }]);
+  assert.deepEqual(traitCalls(KIRO, 's1', undefined, kiro, 'medium'), [], 'already at medium');
+  assert.deepEqual(traitCalls(KIRO, 's1', { effortLevel: 'low' }, kiro, 'high').map((c) => c.params), [{ sessionId: 's1', configId: 'effortLevel', value: 'low' }], 'explicit trait wins');
+  assert.deepEqual(traitCalls(KIRO, 's1', undefined, kiro, 'xhigh'), [], 'unsupported level falls back to recommended (medium)');
 });
 
 test('fullAccessCalls: the agent\'s own setting, else a full-access mode the session lists', () => {
@@ -358,4 +364,37 @@ test('readPlan: Grok Build\'s _x.ai/billing gives the plan and its weekly usage'
   assert.equal(readPlan('xai-billing', null), null);
   assert.equal(readPlan('xai-billing', { config: {} }), null);
   assert.equal(agentSpec('grok-build')?.plan?.method, '_x.ai/billing');
+});
+
+test('acpSpawn puts the CLI folder first on PATH when a companion node sits beside it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-acp-node-'));
+  const brokenDir = path.join(dir, 'broken-bin');
+  const nvmDir = path.join(dir, 'nvm-bin');
+  fs.mkdirSync(brokenDir);
+  fs.mkdirSync(nvmDir);
+  fs.writeFileSync(path.join(brokenDir, 'node'), '#!/bin/sh\necho "broken node" >&2\nexit 134\n', { mode: 0o755 });
+  fs.symlinkSync(process.execPath, path.join(nvmDir, 'node'));
+  const bin = path.join(nvmDir, 'pi-acp');
+  fs.writeFileSync(bin, FAKE, { mode: 0o755 });
+
+  const was = { PATH: process.env.PATH, BIN: process.env.TASKDESK_ACP_PI_ACP_BIN, DATA: process.env.TASKDESK_DATA };
+  try {
+    process.env.PATH = `${brokenDir}:${nvmDir}:/usr/bin:/bin`;
+    process.env.TASKDESK_ACP_PI_ACP_BIN = bin;
+    process.env.TASKDESK_DATA = dir;
+    const { probe, forgetProbe } = await import('./acpprobe.ts');
+    const spec = agentSpec('pi-acp')!;
+    forgetProbe('pi-acp');
+    const r = await probe(spec, null, 10_000);
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual(r.models.map((m) => m.id), ['auto', 'claude-sonnet-5.5']);
+    forgetProbe('pi-acp');
+  } finally {
+    process.env.PATH = was.PATH;
+    if (was.BIN === undefined) delete process.env.TASKDESK_ACP_PI_ACP_BIN;
+    else process.env.TASKDESK_ACP_PI_ACP_BIN = was.BIN;
+    if (was.DATA === undefined) delete process.env.TASKDESK_DATA;
+    else process.env.TASKDESK_DATA = was.DATA;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

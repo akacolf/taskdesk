@@ -177,6 +177,8 @@ export type Task = {
   limitNoModel?: boolean | null;
   /** The wait is for another provider's sign-in (Codex, Antigravity, an ACP agent): signed out, not out of quota. */
   limitSignedOut?: boolean | null;
+  /** Google rejected a prompt even though the CLI can still list models. */
+  googleVerificationAt?: number | null;
   /** The wait follows a failed turn (settleTurn): the name of the provider that could not finish it, for the banner. */
   limitFailed?: string | null;
   /** The task's provider was removed in Settings (#1369): its id, the only name left, for the banner. */
@@ -192,7 +194,7 @@ export type Task = {
   remindAt?: number | null;
   /** What happens when the reminder is due, besides coming back: the agent goes on with `reply` (a "remind" step or
    *  option of a card that has one; `askId`: the question card it answers). Null: the task only comes back. */
-  remindThen?: { reply: string; askId?: string } | null;
+  remindThen?: { reply: string; askId?: string; by?: string } | null;
   /** Recurring runs Taskdesk starts itself (a Workflow). */
   workflow?: Workflow | null;
   /** A Bot (bots.ts, docs/bots.md): this task has a job instead of an end; its workflow's runs are its wake-ups. */
@@ -308,11 +310,11 @@ export type Command = { label: string; command: string; cwd?: string; secret?: b
 /** `more`: a rare choice of a "Taskdesk suggests" card; the web shows it in the card's ⋯ menu (its key 1–9 still works). */
 /** A question on a card (cardqa.ts): the event (an ask or done card, or a decision stack) and, on a stack, the card. */
 export type CardQRef = { card: string; stackCard?: string; q: string };
-export type Option = { label: string; reply?: string; description?: string; kind?: 'remind'; at?: string; title?: string; more?: boolean };
+export type Option = { label: string; reply?: string; description?: string; kind?: 'remind'; at?: string; atMs?: number; title?: string; more?: boolean };
 /** A button on the done card: "here" sends `reply` to this session; "new" starts a new task with `prompt` (this one
  *  stays open); "remind" hides the task until `at` and then brings it back (and sends `reply` to the agent, if set), with
  *  `title` as the task's title while it waits (see Option). */
-export type NextStep = { label: string; description?: string; kind: 'here' | 'new' | 'remind'; reply?: string; prompt?: string; at?: string; title?: string };
+export type NextStep = { label: string; description?: string; kind: 'here' | 'new' | 'remind'; reply?: string; prompt?: string; at?: string; atMs?: number; title?: string };
 /** Something left that only the person can do. While any is open, the done card offers no Archive. */
 /** A to-do of a done card. `due`, `remind`, `group`, `fired`: the to-do list's fields (server/todos.ts, web/todos.ts). */
 export type Todo = { text: string; done?: boolean; doneAt?: number; due?: string; remind?: number[]; group?: string; fired?: string[]; /** the task an agent does it in */ agentTask?: string };
@@ -326,7 +328,12 @@ export type UserBy = 'person' | 'orchestrator' | 'system' | 'coordinator';
 
 /** A card Taskdesk itself shows (streams.ts), answered by Taskdesk and not by the agent: merge this task into
  *  another one (`other`), or split a part off into its own task. */
-export type Proposal = { kind: 'merge'; other: string } | { kind: 'split'; title: string; brief: string } | { kind: 'move'; place: string } | { kind: 'mac' } | { kind: 'budget'; usd: number; from: number } | { kind: 'bug'; report: string } | { kind: 'security'; action: 'apply-close-ssh' | 'undo' | 'confirm' } | { kind: 'dictation' } | { kind: 'takeover'; to: string; from: string };
+export type Proposal = { kind: 'merge'; other: string } | { kind: 'split'; title: string; brief: string } | { kind: 'move'; place: string } | { kind: 'mac' } | { kind: 'budget'; usd: number; from: number } | { kind: 'bug'; report: string } | { kind: 'security'; action: 'apply-close-ssh' | 'undo' | 'confirm' } | { kind: 'dictation' } | { kind: 'takeover'; to: string; from: string } | HardSiteProposal;
+
+/** The cards of hardsites.ts: a sign-in that waits (risky-login) or a hint (hard-site). */
+export type HardSiteProposal =
+  | { kind: 'risky-login'; site: string; host: string; /** the person chose Sign in anyway */ ok?: boolean; /** the person chose Set up a home IP (homeip.ts messages the task once it is ready) */ setup?: boolean; /** that message went out */ told?: boolean }
+  | { kind: 'hard-site'; site: string; host: string; ok?: boolean; setup?: boolean; told?: boolean };
 
 /** Where a user message sits in the Claude Code session, for rewind: `uuid` is the message's own id in the session,
  *  `parentUuid` the entry before it (resume there to drop it and all after), `sessionId` the session it went into.

@@ -1,3 +1,7 @@
+// EXPERIMENTAL BETA — NOT READY TO USE:
+// The Inbox is an experimental beta feature and is NOT ready for general use. It is hidden by default for new users
+// and must be explicitly enabled in Settings › App › Advanced (web/features.ts).
+//
 // The Inbox page (docs/inbox.md), like Superhuman: one list of every conversation from every channel (#/inbox, G I);
 // a row opens the whole thread in the middle, with its draft under it, next to that conversation's own session (App.tsx
 // puts its chat on the right). Taskdesk reads the channels itself (server/inboxsync.ts), no agent fills the list. Keys: J/K move, ↵ opens, E archive, H later, / search (inboxsearch.ts), Esc back; in a thread ↵ sends the draft,
@@ -7,7 +11,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type Rea
 import { api, type InboxAuto, type InboxRemoteHit, type InboxSearchResult, type ProviderStatus } from "./api.ts";
 import { I, RowMark } from "./icons.tsx";
 import type { RowMark as RowMarkKind } from "./rowstatus.ts";
-import { Button, Chip, CloseX, Empty, IconButton, Notice, Segmented, Select, Shimmer, Switch, Kbd, SkeletonRows } from "./ui.tsx";
+import { Badge as UiBadge, Button, Chip, CloseX, Empty, IconButton, Notice, Segmented, Select, Shimmer, Switch, Kbd, SkeletonRows } from "./ui.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
@@ -802,6 +806,7 @@ export function InboxList(props: {
     <div className="ib-page" ref={pageRef}>
       <header className="ib-head">
         <h1>{tr("Inbox")}</h1>
+        <UiBadge tone="warn">{tr("Experimental beta")}</UiBadge>
         <Segmented as="nav" tabs className="ib-views" label={tr("Views")} value={view} onChange={setView} options={[{ value: "inbox", label: tr("Inbox") }, { value: "done", label: tr("Archive") }, { value: "snoozed", label: tr("Later") }, { value: "scheduled", label: tr("Scheduled") }]} />
         <span className="ib-sp" />
         {sources.some((x) => x.channel === "email" && x.connector) && (
@@ -821,6 +826,10 @@ export function InboxList(props: {
           <I.gear /> <span className="ib-chan-label">{tr("Channels and style")}</span>
         </Button>
       </header>
+      <Notice tone="warn" className="ib-beta-note">
+        <strong>{tr("Experimental beta — not ready to use.")}</strong>{" "}
+        {tr("Inbox is still in early development and may change or break. You can turn it off in Settings › App › Advanced.")}
+      </Notice>
       <div className="ib-cols">
         <div className="ib-colmain">
           {searching && view !== "channels" && (

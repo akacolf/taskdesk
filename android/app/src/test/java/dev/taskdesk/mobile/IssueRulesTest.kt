@@ -141,6 +141,12 @@ class IssueRulesTest {
             val x = i("x", status = c["status"].str()!!, doneAt = now - c["doneAgoDays"]!!.jsonPrimitive.double * 86_400_000)
             assertEquals("$c", c["shown"]!!.jsonPrimitive.boolean, IssueRules.recentEnough(x, now))
         }
+        for (c in root["lanes"]!!.jsonObject["cases"]!!.jsonArray.map { it.jsonObject }) {
+            val who = IssueRules.Who.of(c["who"].str()!!.uppercase())
+            val team = c["team"]!!.jsonPrimitive.boolean
+            assertEquals("lanes $c", c["lanes"]!!.jsonArray.map { it.jsonPrimitive.content }, IssueRules.boardLanes(who, team).map { it.name.lowercase() })
+            assertEquals("people's lane $c", c["people"].str(), IssueRules.peopleLaneName(who, team))
+        }
     }
 
     @Test fun search() {

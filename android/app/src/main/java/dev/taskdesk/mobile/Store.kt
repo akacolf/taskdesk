@@ -223,6 +223,39 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     private fun resetHeadsUp() { headsUp.value = null; headsUpKeys = null; headsUpLater.clear() }
 
+    // Keep an unhandled tap across a turn, including while the person decides whether to leave an editor.
+    class NotificationTap(
+        val sid: String?, val task: String?, val page: String? = null, val grant: String? = null,
+        val action: String? = null, val ask: String? = null, val answer: String? = null, val reply: String? = null,
+    )
+    val notificationTap = MutableStateFlow<NotificationTap?>(null)
+
+    /** A tap can wait for confirmation. Recheck the server before leaving the editor or sending a reply. */
+    fun openNotification(tap: NotificationTap): Boolean {
+        if (!notificationTap.compareAndSet(tap, null)) return false
+        val sid = tap.sid
+        if (sid != null && (servers.value.none { it.id == sid } || !switchServer(sid))) return false
+        if (pairing.value == null) return false
+        when (tap.page) {
+            "vault", "mac" -> {
+                vault.refresh()
+                tap.grant?.let { vault.showGrant(it) }
+            }
+            "todos" -> openTodos()
+            else -> {
+                val id = tap.task ?: return false
+                tap.action?.let { notificationAction(it, id, tap.ask, tap.answer, tap.reply, sid) }
+                setTab(Tab.TASKS)
+                if (openTask.value == id) reloadChat() else open(id)
+            }
+        }
+        shared.value = null
+        sharePick.value = null
+        if (bugSheet.value != null) closeBugReport()
+        addingServer.value = false
+        return true
+    }
+
     /** A to-do reminder's notification: the to-do list (the Issues tab when the server has issues). */
     fun openTodos() {
         open(null)
@@ -408,6 +441,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         val oldId = currentServer.value
         val old = pairing.value
         if (oldId != id) {
+            notificationTap.value = null
             // Every saved server keeps pushing to this phone (docs/multi-server-push.md): nothing to stop here.
             Passwords.reset()
             if (keepOld && oldId != null && oldId != SavedServers.DEMO) ServerFiles.stash(ctx, oldId) else ServerFiles.clearLive(ctx)
@@ -436,11 +470,14 @@ class Store(app: Application) : AndroidViewModel(app) {
         } else addingServer.value = false
     }
 
-    /** Opens a chat a project page loaded (archived chats are not in the list): it joins the list first, and an
-     *  archived one stays across list loads like a page of the archive. */
-    fun openLoaded(t: TaskItem) {
+    /** A project page or notification loaded this task separately. Keep it across list loads like an archive page. */
+    private fun includeTask(t: TaskItem) {
         tasks.value = TaskListMerge.some(tasks.value, listOf(t))
         if (t.status == "archived") archiveStarted = true
+    }
+
+    fun openLoaded(t: TaskItem) {
+        includeTask(t)
         open(t.id)
     }
 
@@ -555,11 +592,26 @@ class Store(app: Application) : AndroidViewModel(app) {
             // The open chat's news is seen: mark it read with every load, not only when it opened (#1106).
             openTask.value?.let { id -> list.firstOrNull { it.id == id }?.takeIf { Unread.seeOpen(it, viewer.person ?: "", id in starting) }?.let { markSeen(it, false) } }
             openTask.value?.takeIf { it !in starting || list.any { t -> t.id == it } }?.let { id ->
+                // A notification can outlive the task's place on the active list. Ask for that one task
+                // before loading its chat, so an archived task still has a title and working controls.
+                if (list.none { it.id == id }) {
+                    if (gen != chatLoadGen) return
+                    val task = try { api.task(id) } catch (e: ApiException) {
+                        if (pairing.value != p || gen != chatLoadGen) return
+                        if (e.code != 404) throw e
+                        if (NewTaskRules.notYet(e.code, id, startedAt, System.currentTimeMillis())) return
+                        open(null)
+                        toast.value = Toast(tr("This task is no longer available."))
+                        return
+                    }
+                    if (pairing.value != p || gen != chatLoadGen || task.id != id) return
+                    includeTask(task)
+                }
                 // A task this phone just started may not be on the server yet: its 404 waits for the next poll (#1106).
                 val ev = try { api.events(id) } catch (e: ApiException) { if (NewTaskRules.notYet(e.code, id, startedAt, System.currentTimeMillis())) null else throw e }
                 if (ev != null && pairing.value == p) {
                     VoiceOutbox.settle(id, ev)
-                    if (openTask.value == id) {
+                    if (gen == chatLoadGen && openTask.value == id) {
                         events.value = Stacks.applyingClosed(ev, closedFor(id))
                         chatLoaded.value = true
                         chatLoadError.value = null
@@ -808,6 +860,43 @@ class Store(app: Application) : AndroidViewModel(app) {
         todoCall { made = it.addTodoGroup(name.trim()) }.invokeOnCompletion { viewModelScope.launch { done(made) } }
     }
     fun deleteTodoGroup(id: String) = todoCall { it.deleteTodoGroup(id) }
+
+    /** The to-do being handed to an agent right now (its row's key or its issue's id; one at a time). */
+    val handingTodo = MutableStateFlow<String?>(null)
+
+    /** "Let an agent do it" (web/Todos.tsx) for an own or a done card's to-do: a new task does it and ticks it when
+     *  done; its chat opens at once. */
+    fun todoToAgent(e: TodoRules.Entry, note: String? = null) {
+        val todo: Map<String, Any?> = when {
+            e.ownId != null -> mapOf("id" to e.ownId)
+            e.taskId != null && e.index != null -> mapOf("task" to e.taskId, "index" to e.index)
+            else -> return
+        }
+        handTodo(e.key, todo, note)
+    }
+
+    /** "Let an agent do it" for a to-do of the To-dos tab (an issue): the to-do stays the person's, a new task does it. */
+    fun issueToAgent(i: Issue, note: String? = null) = handTodo(i.id, mapOf("id" to i.id), note)
+
+    private fun handTodo(key: String, todo: Map<String, Any?>, note: String?) {
+        val p = pairing.value ?: return
+        if (offline.value || handingTodo.value != null) return
+        handingTodo.value = key
+        viewModelScope.launch {
+            val api = Api(p)
+            try {
+                val t = api.todoTask(todo, note)
+                runCatching { todos.value = api.todos() }
+                if (issues.value != null) readIssues(api)
+                setTab(Tab.TASKS)
+                open(t.id)
+            } catch (ex: Exception) {
+                toast.value = Toast(ex.message ?: tr("The agent did not start"))
+            } finally {
+                handingTodo.value = null
+            }
+        }
+    }
 
     fun setIssueView(v: IssueView) {
         issueView.value = v

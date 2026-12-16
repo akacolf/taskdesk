@@ -24,7 +24,6 @@
 .wiz-entry { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .wiz-entry-name { font-weight: 500; }
 .wiz-entry-hint { flex-basis: 100%; color: var(--ink-muted); font-size: var(--fs-xs); }
-.wiz-status { color: var(--ink-muted); font-size: var(--fs-xs); min-width: 0; overflow-wrap: anywhere; }
 .wiz-field { display: flex; flex-direction: column; gap: 4px; }
 .wiz-label { font-size: var(--fs-xs); color: var(--ink-muted); }
 .wiz-hint { color: var(--ink-faint); font-size: var(--fs-xs); }
@@ -41,3 +40,21 @@
 }
 .wiz .dialog-bar a { text-decoration: none; }
 .wiz-host { color: var(--ink-faint); }
+
+.wiz-steps li.done .wiz-n { background: var(--surface-hover); box-shadow: none; }
+.wiz-account { display: flex; align-items: center; gap: var(--space-3); padding-block: var(--space-1); }
+.wiz-account > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.wiz-email { color: var(--ink-muted); font-size: var(--fs-sm); }
+.wiz-status { align-items: center; flex-wrap: wrap; font-size: var(--fs-sm); }
+.wiz-status.warn { color: var(--ink); }
+.wiz-status > .notice-body { flex-basis: 18em; }
+.wiz-status > .notice-acts { margin-left: auto; }
+.wiz-signin .wiz-methods { align-self: stretch; margin: 0; }
+.wiz-methods button { white-space: normal; height: auto; min-height: 32px; }
+.wiz-start > button { width: 100%; }
+.wiz-signin + .dialog-bar { border-top: 1px solid var(--line); padding-top: var(--space-3); }
+@media (max-width: 480px) {
+  .wiz-signin + .dialog-bar { gap: var(--space-1); }
+  .wiz-signin + .dialog-bar .btn { padding-inline: var(--space-2); }
+  .wiz-steps { flex-wrap: wrap; }
+}

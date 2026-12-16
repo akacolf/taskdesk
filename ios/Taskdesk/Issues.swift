@@ -47,6 +47,15 @@ enum IssueRules {
         return .people
     }
 
+    /// The lanes the board shows (web/issues.ts boardLaneIds, web/issues.cases.json "lanes"): with several people Mine
+    /// has no Todo lane, since what nobody does yet is never mine; alone, every lane.
+    static func boardLanes(who: Who, team: Bool) -> [Lane] { team && who == .mine ? [.people, .done] : Lane.allCases }
+    /// The people's lane's name (web/issues.ts peopleLaneName): "We do it" with several people under Everyone (it holds
+    /// the whole team's), else "I do it". English; translated where shown.
+    static func peopleLaneName(who: Who, team: Bool) -> String { team && who != .mine ? "We do it" : "I do it" } // i18n-ignore
+    /// A lane's name as shown under the filter.
+    static func laneName(_ l: Lane, who: Who, team: Bool) -> String { l == .people ? tr(peopleLaneName(who: who, team: team)) : l.name }
+
     /// Whether a to-do shows on the To-dos tab at all: never the issues agents do, each task's own (web/issues.ts forPeople).
     static func forPeople(_ i: Issue) -> Bool { i.assignee != "agent" }
 
@@ -320,6 +329,24 @@ extension Store {
         }
     }
 
+    /// The live task an agent does this to-do in: in the list and not archived.
+    func agentTask(of i: Issue) -> TaskItem? { i.agentTask.flatMap { task($0) }.flatMap { $0.status == "archived" ? nil : $0 } }
+
+    /// "Let an agent do it" (web/Todos.tsx): a new task does the to-do and ticks it when done; the to-do stays the
+    /// person's. `note`: changed notes along with it. Returns the new task's id to open.
+    func handIssueToAgent(_ i: Issue, note: String? = nil) async -> String? {
+        guard let api else { return nil }
+        do {
+            let t = try await api.todoTask(["id": i.id], note: note)
+            await refresh()
+            return t.id
+        } catch {
+            notice = error.localizedDescription
+            await loadIssues()
+            return nil
+        }
+    }
+
     var issueGroups: [IssueGroup] { issueList?.groups ?? [] }
     func issueGroup(_ id: String?) -> IssueGroup? { issueGroups.first { $0.id == id } }
     func labelColor(_ name: String) -> Color { Color(personHex: issueList?.labels.first { $0.name == name }?.color ?? "") ?? Palette.inkFaint }
@@ -407,7 +434,14 @@ struct IssuesView: View {
     /// Several people on this server: Mine · Everyone shows (web/issues.ts whoShown).
     private var team: Bool { IssueRules.whoShown(people: store.issueList?.people.count ?? 0) }
     private var who: IssueRules.Who { IssueRules.cleanWho(whoRaw) }
-    private var currentLane: IssueRules.Lane { IssueRules.Lane(rawValue: lane) ?? .people }
+    /// The board's lanes under the filter (Mine has no Todo lane with several people).
+    private var shownLanes: [IssueRules.Lane] { IssueRules.boardLanes(who: who, team: team) }
+    /// The open lane; a saved lane the filter does not show (Todo under Mine) opens I do it.
+    private var currentLane: IssueRules.Lane {
+        let l = IssueRules.Lane(rawValue: lane) ?? .people
+        return shownLanes.contains(l) ? l : .people
+    }
+    private var laneBinding: Binding<String> { Binding(get: { currentLane.rawValue }, set: { lane = $0 }) }
     private var orderBy: IssueRules.OrderBy { IssueRules.OrderBy(rawValue: orderRaw) ?? .priority }
     private var isBoard: Bool { view != "list" }
     private var groupBy: IssueRules.GroupBy {
@@ -456,8 +490,8 @@ struct IssuesView: View {
                     .listRowSeparator(.hidden)
                 }
                 if lanes && !simple {
-                    Picker(tr("Lane"), selection: Haptics.ticking($lane)) {
-                        ForEach(IssueRules.Lane.allCases) { Text($0.name).tag($0.rawValue) }
+                    Picker(tr("Lane"), selection: Haptics.ticking(laneBinding)) {
+                        ForEach(shownLanes) { Text(IssueRules.laneName($0, who: who, team: team)).tag($0.rawValue) }
                     }
                     .pickerStyle(.segmented)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
@@ -1000,7 +1034,10 @@ struct IssueEditor: View {
                             .padding(10)
                             .raisedCard()
                     }
-                    if let i = issue { fromPart(i) }
+                    if let i = issue {
+                        agentPart(i)
+                        fromPart(i)
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
@@ -1123,9 +1160,40 @@ struct IssueEditor: View {
         due = TodoRules.dayString(d)
     }
 
+    // MARK: Let an agent do it
+
+    /// An open to-do: "Let an agent do it" (a new task does it and ticks it when done), or the agent's task while one
+    /// works on it (web/Todos.tsx).
+    @ViewBuilder private func agentPart(_ i: Issue) -> some View {
+        if let agent = store.agentTask(of: i) {
+            actionRow("bubble.left.and.text.bubble.right", tr("Open the agent's task")) { dismiss(); openTask(agent.id) }
+                .raisedCard()
+                .padding(.top, 10)
+        } else if !IssueRules.closed(i) {
+            VStack(alignment: .leading, spacing: 8) {
+                actionRow("play", tr("Let an agent do it")) { Task { await handOff(i) } }
+                    .disabled(busy)
+                    .raisedCard()
+                Text(tr("A new task does this to-do and ticks it when done."))
+                    .font(.footnote).foregroundStyle(Palette.inkFaint)
+            }
+            .padding(.top, 10)
+        }
+    }
+
+    /// Hands it to a new task and opens that task. Changed notes go along (the web does the same).
+    private func handOff(_ i: Issue) async {
+        busy = true
+        defer { busy = false }
+        let changed = notes.trimmingCharacters(in: .whitespacesAndNewlines) != (i.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let id = await store.handIssueToAgent(i, note: changed ? notes : nil) else { return }
+        dismiss()
+        openTask(id)
+    }
+
     // MARK: Where it came from
 
-    /// A done card's to-do: the chat it came from (to-dos are things people do: no agent is started from here).
+    /// A done card's to-do: the chat it came from.
     @ViewBuilder private func fromPart(_ i: Issue) -> some View {
         if let from = i.taskId.flatMap({ store.task($0) }) {
             actionRow("arrow.uturn.backward", tr("Open the chat it came from")) { dismiss(); openTask(from.id) }

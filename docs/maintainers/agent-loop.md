@@ -86,6 +86,9 @@ before each of its tool calls (`guard` in `LoopOptions`, `loopGuard`):
   the call run. Stop starts no hook after it.
 - A Bot's level always, also without the team profile: `levelBlock` from `kit/hooks/merge-needs-green.mjs` (below level
   2 no PR merge, below 3 no deploy or publish command).
+- A connector call through `connectors.call_tool` is checked twice: as itself and as the target tool with its
+  `arguments` (`unwrapCallTool` in `kit/lib/pretool.mjs`; the hook Codex runs, `kit/hooks/engine-guard.mjs`, does the
+  same). `arguments` must be an object: `enginemcp.ts` refuses JSON text or a list, whose content no hook would see.
 - On a Linux server the heavy-job slots wrap a heavy Bash command (`heavyInput`), as for Claude Code.
 
 ## Instructions files

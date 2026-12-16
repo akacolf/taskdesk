@@ -40,6 +40,8 @@ export const joinSaid = (typed: string, said: string) => [typed.trim(), said.tri
 export const appendSaid = (saved: string, said: string) => (saved.trim() ? `${saved.replace(/\s+$/, "")} ${said.trim()}` : said.trim());
 
 type Job = {
+  recording: Recording;
+  draft?: BoxDraft;
   /** the service's recording (Taskdesk transcribes), null for Apple Speech on this Mac */
   rec: Promise<string | null>;
   text: Promise<string>;
@@ -51,13 +53,15 @@ type Job = {
   result?: { said: string; error?: string };
 };
 
+type Failed = { error: string; recording: Recording; draft?: BoxDraft };
+
 /** Recording order per box (a task id, or "new"). Transcriptions run in parallel. */
 const jobs = new Map<string, Job[]>();
 const watchers = new Set<() => void>();
 /** The box that shows a text now (its cursor); else the text goes into the box's saved draft. */
 const boxes = new Map<string, (said: string) => void>();
-/** Errors per box, shown in it until the next recording. */
-const errors = new Map<string, string>();
+/** Failed recordings per box, shown until retried or closed. */
+const errors = new Map<string, Failed[]>();
 
 const changed = () => watchers.forEach((w) => w());
 
@@ -87,7 +91,6 @@ async function serverText(id: string): Promise<string> {
 
 /** Starts writing down a recording for a box. */
 export function dictate(box: string, recording: Recording, draft?: BoxDraft): void {
-  errors.delete(box);
   let resolveRec: (id: string | null) => void = () => {};
   const rec = new Promise<string | null>((ok) => (resolveRec = ok));
   const text = (async () => {
@@ -109,7 +112,7 @@ export function dictate(box: string, recording: Recording, draft?: BoxDraft): vo
     resolveRec(id);
     return (await serverText(id)).trim();
   })();
-  const job: Job = { rec, text, seconds: recording.seconds, preview: (recording.live ?? "").trim() };
+  const job: Job = { recording, draft, rec, text, seconds: recording.seconds, preview: (recording.live ?? "").trim() };
   const queue = jobs.get(box) ?? [];
   queue.push(job);
   jobs.set(box, queue);
@@ -127,9 +130,13 @@ function finish(box: string, job: Job, said: string, error?: string) {
   if (queue?.[0] !== job) return; // An earlier recording is pending, or Send or Drop already took this job.
   const parts: string[] = [];
   while (queue[0]?.result) {
-    const result = queue[0].result;
-    queue.shift();
-    if (result.error) errors.set(box, result.error);
+    const finished = queue.shift()!;
+    const result = finished.result!;
+    if (result.error) {
+      const failed = errors.get(box) ?? [];
+      failed.push({ error: result.error, recording: finished.recording, draft: finished.draft });
+      errors.set(box, failed);
+    }
     if (result.said) parts.push(result.said);
   }
   if (!queue.length) jobs.delete(box);
@@ -156,10 +163,24 @@ export type Dictated = { rec: Promise<string | null>; text: () => Promise<string
 export const working = (box: string) => jobs.get(box)?.length ?? 0;
 /** Combined live preview of pending jobs for this box (shown in grey until the final cleaned text replaces it). */
 export const previewOf = (box: string) => (jobs.get(box) ?? []).map((j) => j.preview).filter(Boolean).join(" ");
-export const errorOf = (box: string) => errors.get(box) ?? null;
+export const errorOf = (box: string) => errors.get(box)?.[0]?.error ?? null;
 export const clearError = (box: string) => {
-  if (errors.delete(box)) changed();
+  const failed = errors.get(box);
+  if (!failed?.length) return;
+  failed.shift();
+  if (!failed.length) errors.delete(box);
+  changed();
 };
+
+/** Try the oldest failed recording again; the same audio is kept if it fails once more. */
+export function retryFailed(box: string): boolean {
+  const pending = errors.get(box);
+  const failed = pending?.shift();
+  if (!failed) return false;
+  if (!pending?.length) errors.delete(box);
+  dictate(box, failed.recording, failed.draft);
+  return true;
+}
 
 /** Drops the box's texts still being written down (the box's ×). */
 export function dropWorking(box: string) {

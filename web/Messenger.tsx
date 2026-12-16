@@ -192,20 +192,24 @@ export function channelStateText(s: Pick<ChannelStatus, "state" | "bot" | "linke
 
 /** The line on top of every personal assistant channel page: this is the assistant's own channel, not one of the
  * person's accounts. Agents that read the person's own mail or Slack and write drafts live in the Inbox. */
-export function AssistantNote({ mail }: { mail?: boolean }) {
+export function AssistantNote({ mail, inboxOn }: { mail?: boolean; inboxOn?: boolean }) {
   const tr = useT();
   const tn = useTN();
   const marks = { title: <b>{tr("Personal assistant channel.")}</b>, inbox: <a href="#/inbox">{tr("Inbox")}</a> };
   return (
     <Notice tone="info" as="p" className="pa-note">
-      {mail
-        ? tn("{title} The assistant has this mailbox for itself and writes here only with you and the people you allow. Not your own mailbox: agents that read your own mail and Slack and write drafts for you are set up in the {inbox} › Channels and style.", marks)
-        : tn("{title} The assistant has this account for itself and writes here only with you and the people you allow. Not your own accounts: agents that read your own mail and Slack and write drafts for you are set up in the {inbox} › Channels and style.", marks)}
+      {inboxOn
+        ? mail
+          ? tn("{title} The assistant has this mailbox for itself and writes here only with you and the people you allow. Not your own mailbox: agents that read your own mail and Slack and write drafts for you are set up in the {inbox} › Channels and style.", marks)
+          : tn("{title} The assistant has this account for itself and writes here only with you and the people you allow. Not your own accounts: agents that read your own mail and Slack and write drafts for you are set up in the {inbox} › Channels and style.", marks)
+        : mail
+          ? tn("{title} The assistant has this mailbox for itself and writes here only with you and the people you allow.", marks)
+          : tn("{title} The assistant has this account for itself and writes here only with you and the people you allow.", marks)}
     </Notice>
   );
 }
 
-export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChanged: () => void; flash: (m: string) => void }) {
+export function MessengerPage({ id, onChanged, flash, inboxOn }: { id: ChannelId; onChanged: () => void; flash: (m: string) => void; inboxOn?: boolean }) {
   const tr = useT();
   const [confirmUi, ask] = useConfirm();
   const tn = useTN();
@@ -340,7 +344,7 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
           <Badge tone={state.tone || "neutral"}>{state.text.endsWith("…") ? <Shimmer>{state.text}</Shimmer> : state.text}</Badge>
         </span>
       </SetTitle>
-      <AssistantNote mail={spec.email} />
+      <AssistantNote mail={spec.email} inboxOn={inboxOn} />
 
       {!st.bot ? (
         <SetGroup title={tr(spec.connectTitle)}>

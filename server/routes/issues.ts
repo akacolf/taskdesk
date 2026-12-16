@@ -30,8 +30,9 @@ export function register(router: Router) {
       if (parts.length === 2) {
         if (method === 'GET') {
           const task = url.searchParams.get('task');
+          const open = url.searchParams.get('open') === 'mine' ? 'mine' : undefined;
           // With an ETag (router.ts jsonCached): the phones read it with every list poll and mostly get a 304.
-          return jsonCached(req, res, listIssues(person, task ? { task } : {}));
+          return jsonCached(req, res, listIssues(person, { ...(task ? { task } : {}), ...(open ? { open } : {}) }));
         }
         if (method === 'POST') {
           const body = await readBody(req);

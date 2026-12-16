@@ -133,8 +133,6 @@ fun DevicesScreen(
                     if (mesh?.on == true) {
                         DropdownMenuItem(text = { Text(tr("Add phone")) }, onClick = { addMenu = false; net.add("phone") })
                         DropdownMenuItem(text = { Text(tr("Add computer")) }, onClick = { addMenu = false; net.add("desktop") })
-                    } else if (mesh != null && !pairing.isDemo) {
-                        DropdownMenuItem(text = { Text(tr("Add phone")) }, onClick = { addMenu = false; net.pairPhone() })
                     }
                     if (servers != null) DropdownMenuItem(text = { Text(tr("Add server")) },
                         onClick = { addMenu = false; servers.onAdd() })

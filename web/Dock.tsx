@@ -695,7 +695,7 @@ function RemindChips({ task, items, onRemind }: { task: Task; items: { at: strin
   );
 }
 
-const PROPOSAL_ICON: Partial<Record<NonNullable<AskEv["proposal"]>["kind"], typeof I.merge>> = { merge: I.merge, split: I.split, move: I.server, mac: I.server, bug: I.bug, takeover: I.user };
+const PROPOSAL_ICON: Partial<Record<NonNullable<AskEv["proposal"]>["kind"], typeof I.merge>> = { merge: I.merge, split: I.split, move: I.server, mac: I.server, bug: I.bug, takeover: I.user, "risky-login": I.warn, "hard-site": I.warn };
 
 /** "Taskdesk suggests": the icon, the question and its first line of context, then the main choice, the others as
  *  plain buttons, the last one (Not now, Keep separate, …) quiet on the right and rare ones (`more`) in a ⋯ menu.
@@ -706,14 +706,19 @@ function DockProposal({ p, ask }: { p: DockProps; ask: AskEv }) {
   // An approved Mac command waits or runs: its buttons are done.
   const opts = ask.proposal?.kind === "mac" && ask.mac?.[0] ? [] : ask.options;
   const { sending, run } = useSending();
-  const pick = (o: (typeof opts)[number]) => run(o.reply || o.label, () => p.onProposal(o.reply || o.label, ask.id));
+  // "Set up a home IP" on a hard-site card (server/hardsites.ts) also opens Settings › Agent browser › Home IP.
+  const pick = (o: (typeof opts)[number]) =>
+    run(o.reply || o.label, async () => {
+      await p.onProposal(o.reply || o.label, ask.id);
+      if (/^(risky|hard)-setup$/.test(o.reply || "")) location.hash = "#/settings/home-ip";
+    });
   useDockKey(true, (n) => {
     const o = opts[n - 1];
     if (o) pick(o);
   });
   const b = proposalButtons(opts);
   // A bug offer and a task handover say what it means in their first line of context.
-  const why = (ask.proposal?.kind === "bug" || ask.proposal?.kind === "takeover") && ask.context ? ask.context.split("\n\n")[0] : "";
+  const why = (ask.proposal?.kind === "bug" || ask.proposal?.kind === "takeover" || ask.proposal?.kind === "risky-login" || ask.proposal?.kind === "hard-site") && ask.context ? ask.context.split("\n\n")[0] : "";
   const btn = (x: { o: (typeof opts)[number]; key: number }, cls: "primary" | "outline" | "ghost") => (
     <Button key={x.o.label} size="sm" variant={cls} onClick={() => pick(x.o)} busy={sending === (x.o.reply || x.o.label)} disabled={!!sending} tip={x.o.description} kbd={x.key <= 9 ? String(x.key) : undefined}>
       {x.o.label}
@@ -726,13 +731,13 @@ function DockProposal({ p, ask }: { p: DockProps; ask: AskEv }) {
           <Icon />
         </span>
         <span className="dock-suggest-text">
-          <span className="dock-suggest-k">{ask.proposal?.kind === "takeover" ? tr("Handover from {name}", { name: personName(ask.proposal.from) }) : tr("Taskdesk suggests")}</span>
+          <span className="dock-suggest-k">{ask.proposal?.kind === "takeover" ? tr("Handover from {name}", { name: personName(ask.proposal.from) }) : ask.proposal?.kind === "risky-login" || ask.proposal?.kind === "hard-site" ? tr("Taskdesk warns") : tr("Taskdesk suggests")}</span>
           <span className="dock-suggest-q" title={ask.question}>
             {ask.question.replace(/\s+/g, " ")}
           </span>
         </span>
       </div>
-      {why && <p className={`dock-suggest-why${ask.proposal?.kind === "takeover" ? " full" : ""}`} title={why}>{why}</p>}
+      {why && <p className={`dock-suggest-why${ask.proposal?.kind === "takeover" || ask.proposal?.kind === "risky-login" || ask.proposal?.kind === "hard-site" ? " full" : ""}`} title={why}>{why}</p>}
       {ask.commands.length > 0 && (
         <div className="dock-suggest-cmd">
           {ask.commands.map((c, i) => (

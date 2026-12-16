@@ -22,7 +22,7 @@ import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { CdpCaller, CdpMux, PipeTransport, SocketTransport, webUrl, type MuxClient } from './cdpmux.ts';
-import { blockedSite, cookiesForSite, normSite, storageForSite, type Cookie, type StorageEntry } from './sitefilter.ts';
+import { blockedSite, cookiesForSite, normSite, siteOf, storageForSite, type Cookie, type StorageEntry } from './sitefilter.ts';
 import { isMultiplayer, listPeople, type Person, type PersonId } from './people.ts';
 import type { Ctx } from './ctx.ts';
 import { LiveVideo, NotCapturable, liveVideoArgs } from './livevideo.ts';
@@ -34,9 +34,11 @@ import { openApprovalTaskIds } from './taskapprovals.ts';
 import { startDisplay, xvfbBin } from './xdisplay.ts';
 import { hostSocket } from './browserhost.ts';
 import { RealInput } from './realinput.ts';
-import { applyWebRtcPolicy, browserExits, browserNetworkArgs, browserTimeZone, carefulSites, loadSiteRoutes, proxyConfig, saveSiteRoute, setLocalProxyPort, siteOfUrl } from './browsernet.ts';
+import { applyWebRtcPolicy, browserExits, browserNetworkArgs, browserTimeZone, carefulSites, loadSiteRoutes, localProxyPort, proxyConfig, saveSiteRoute, setLocalProxyPort, siteOfUrl } from './browsernet.ts';
 import { SiteProxy } from './browserproxy.ts';
 import { Pacer, pacedMethod } from './careful.ts';
+import { noteRouteChoice, seedHomeIp } from './homeip.ts';
+import { hardSiteHint } from './hardsites.ts';
 import { type Download, SEND_MAX, watchDownloads } from './browserdownloads.ts';
 import { freezeIdleMs, TabFreezer } from './tabfreeze.ts';
 import { PasskeyRelay } from './passkeyrelay.ts';
@@ -2518,6 +2520,18 @@ function tabTask(profile: string, targetId: string): { task?: string; at?: numbe
   return t ? { task: t.task, at: t.at } : {};
 }
 
+/** The hint card of hardsites.ts for the task of the tab an agent navigates (no home IP yet, a site on the list). */
+function hardSiteSeen(profile: string, target: string, url: string) {
+  try {
+    const task = tabTask(profile, target).task;
+    if (!task || !/^https?:/i.test(url)) return;
+    const host = new URL(url).hostname.toLowerCase();
+    hardSiteHint(task, siteOf(host), host);
+  } catch {
+    /* a hint is never worth a failed navigation */
+  }
+}
+
 /** A tab opened again after a restart (browsertabs.ts) gets the task and time it had before. */
 function restoreTabTask(profile: string, targetId: string, task: string | undefined, at: number | undefined) {
   if (!task) return;
@@ -2680,6 +2694,12 @@ export async function startBrowsers() {
   // The local proxy (browserproxy.ts) before the first Chrome: its flags point at it.
   localProxyHost = host;
   await applyProxyConfig().catch((e) => console.error(`[browser] local proxy: ${(e as Error).message}; the routes go into a PAC script (a route change then needs a browser restart)`));
+  // A home IP (homeip.ts) gets the recommended sites of hardsites.ts once per list version.
+  try {
+    if (seedHomeIp().length) await applyBrowserNetwork();
+  } catch (e) {
+    console.error(`[browser] home IP list: ${(e as Error).message}`);
+  }
   for (const name of names) {
     if (profiles.has(name)) continue;
     // A real window on a virtual screen when Xvfb is there: the panel's video then follows its size (xdisplay.ts).
@@ -2728,6 +2748,8 @@ export async function startBrowsers() {
       if (realInput) m.realInput = realInput.handle;
       // Careful mode (careful.ts): agents act like a person on the careful sites (the "careful" exit, browsernet.ts).
       m.pace = (target, method, params) => {
+        // An agent opens a site that bans or blocks servers while there is no home IP: one hint card per task.
+        if (method === 'Page.navigate' && typeof params.url === 'string') hardSiteSeen(name, target, params.url);
         if (!pacedMethod(method)) return 0;
         const url = method === 'Page.navigate' && typeof params.url === 'string' ? params.url : p.view.urlOf(target);
         const site = siteOfUrl(url, careful.sites());
@@ -3040,6 +3062,8 @@ export function browserRoutes(_ctx?: Ctx) {
  */
 export async function setBrowserRoute(ctx: Ctx | undefined, site: string, exit: string | null) {
   const routes = saveSiteRoute(site, exit);
+  // A recommended site taken off the home IP stays off when the list is put on again (homeip.ts).
+  noteRouteChoice(site, exit);
   careful.cache = null;
   let closed = 0;
   let live = false;
@@ -3062,6 +3086,22 @@ export async function setBrowserRoute(ctx: Ctx | undefined, site: string, exit: 
 
 let localProxyHost: string | null = null;
 let ownProxy: SiteProxy | null = null;
+
+/** After the home IP changed (homeip.ts): the careful sites again and the local proxy's new settings. */
+export async function applyBrowserNetwork(): Promise<boolean> {
+  careful.cache = null;
+  const before = localProxyPort();
+  try {
+    const r = await applyProxyConfig();
+    // The first exit of this server (a home IP set up on a server without any): the running Chromes started without
+    // the local proxy, so they start again once with it (their tabs come back, browsertabs.ts).
+    if (r && before === null) for (const p of profiles.values()) void p.browser.restartChrome();
+    return r !== null;
+  } catch (e) {
+    console.error(`[browser] local proxy: ${(e as Error).message}`);
+    return false;
+  }
+}
 
 /** Sends the current settings to the local proxy (starts it the first time). Null: no exits configured, no proxy. */
 async function applyProxyConfig(): Promise<{ port: number; closed: number } | null> {

@@ -93,6 +93,11 @@ export function lanesFor(who: Who): LaneId[] {
   if (who === 'mine') return ['people', 'done'];
   return LANES.map((l) => l.id);
 }
+/** The board's lanes as shown, on the web and the phones alike (web/issues.cases.json "lanes"): with several people
+ *  (`team`, whoShown) Mine has no backlog, since what nobody does yet is never mine; alone, every lane. */
+export const boardLaneIds = (who: Who, team: boolean): LaneId[] => lanesFor(team ? who : 'all');
+/** The people's lane's name: "We do it" with several people under Everyone (it holds the whole team's), else "I do it". */
+export const peopleLaneName = (who: Who, team: boolean): 'We do it' | 'I do it' => (team && who !== 'mine' ? 'We do it' : 'I do it'); // i18n-ignore: translated where shown
 /** Where the quick add puts a new to-do: under Mine, or always in simple mode, to me (else it would vanish from the
  *  list), else the backlog. */
 export const quickAddHow = (who: Who, how: 'backlog' | 'me', simple = false): 'backlog' | 'me' => (simple || who === 'mine' ? 'me' : how);

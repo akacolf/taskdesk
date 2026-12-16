@@ -2,6 +2,15 @@
 // brief cut (server/tasklist.ts ARCHIVED_TEXT) while the service searches them whole, so the app's own filter
 // must not hide what it found. Pure, tested in tasksearch.test.ts.
 
+import { hasFolded } from './find.ts';
+
+/** The search box's own filter: every word of `q` (already folded, find.ts `fold`) somewhere in the task's title, folder
+ *  or prompt, in any order, as the service searches the archive (server/tasklist.ts `matches`). */
+export const taskMatches = (t: { title: string; cwd: string; prompt: string }, q: string) => {
+  const hay = `${t.title}\n${t.cwd}\n${t.prompt}`;
+  return q.split(/\s+/).filter(Boolean).every((w) => hasFolded(hay, w));
+};
+
 /** What the service found in the archive for one search. */
 export type ArchiveFound = { q: string; ids: ReadonlySet<string> };
 

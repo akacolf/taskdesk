@@ -38,7 +38,7 @@ import { readableConnectorError } from './vaulterrors.ts';
 import { kitText } from './kit.ts';
 import { isSealed } from './sealed.ts';
 import { deleteItem, isOwnVault, itemView, phoneVaultsOf, putSealedItem, resealForPhone, restoreItem, setLevel, setKeepMac, macKeepNeeds } from './pwstore.ts';
-import { macSignedKey, failLogin, retryLogin, approveLogin, checkFreeToken, checkOneVault, phoneKeyOf, slugOf, vaultsOf, denyLogin, endLogin, macKeyOf, notePairing, phoneView, putVault, removeMacKey, removeVault, setMacKey, setPhoneKey, setPhoneList, setPhoneToken, vaultInfo } from './sitelogins.ts';
+import { macSignedKey, failLogin, retryLogin, approveLogin, answerRemint, claimLogin, checkFreeToken, checkOneVault, phoneKeyOf, slugOf, vaultsOf, denyLogin, endLogin, macKeyOf, notePairing, phoneView, putVault, removeMacKey, removeVault, setMacKey, setPhoneKey, setPhoneList, setPhoneToken, vaultInfo } from './sitelogins.ts';
 import { dismissAllOnMac } from './loginsonmac.ts';
 /** The channel id of the person's default computer (the one the phone pairs with), or null. */
 const defaultNode = (person: string | null) => {
@@ -458,7 +458,7 @@ export function allowed(method: string, parts: string[]): boolean {
   // and one-time code, and send the code Google shows (providersignin.ts; only the person who started it).
   if (parts[1] === 'providers' && parts.length === 3) return parts[2] === 'catalog' ? method === 'GET' : method === 'POST';
   if (parts[1] === 'providers' && parts.length === 4 && parts[3] === 'status') return method === 'GET';
-  if (parts[1] === 'providers' && parts.length === 4 && ['delete', 'email', 'login', 'account-order'].includes(parts[3])) return method === 'POST';
+  if (parts[1] === 'providers' && parts.length === 4 && ['delete', 'email', 'login', 'account-order', 'cap', 'check'].includes(parts[3])) return method === 'POST';
   if (parts[1] === 'providers' && parts.length === 5 && parts[3] === 'login') return method === 'GET';
   if (parts[1] === 'providers' && parts.length === 6 && parts[3] === 'login' && parts[5] === 'code') return method === 'POST';
   // Adding a Claude account (or signing one in again) from the phone, as on the web's Team page: start the sign-in,
@@ -510,7 +510,8 @@ export function allowed(method: string, parts: string[]): boolean {
   // with its own Touch ID (routes/mac.ts, macguard.ts setMacGuard, forgetMacPhone). The phone's own signed way to turn
   // the guard off is /api/vault/mac/unpair (vaultRoute).
   // Settings › Maintenance › Update settings: the update channel of a paired computer (the route refuses agents).
-  if (parts[1] === 'mac') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && ['auto', 'closing', 'pairing', 'primary', 'unpair', 'guard', 'update-channel'].includes(parts[2]) && method === 'POST') || (parts.length === 4 && ((parts[2] === 'refused' && parts[3] === 'forget') || (parts[2] === 'guard' && parts[3] === 'forget')) && method === 'POST');
+  // Settings › Maintenance › Your computers › Update now (POST /api/mac/update; the route refuses agents).
+  if (parts[1] === 'mac') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && ['auto', 'closing', 'pairing', 'primary', 'unpair', 'guard', 'update-channel', 'update'].includes(parts[2]) && method === 'POST') || (parts.length === 4 && ((parts[2] === 'refused' && parts[3] === 'forget') || (parts[2] === 'guard' && parts[3] === 'forget')) && method === 'POST');
   // The brief of a task that connects one service of the catalog (Settings › Connectors › Connect a service).
   // Connectors: the brief of a Connect, the person's connectors and a search of every catalog (read), add one (a
   // catalog name or a URL) and remove one, and the connectors per folder (read, save). The route refuses agents for
@@ -684,7 +685,7 @@ export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.
         if (r.ok && isServer()) {
           // The pairing is with the default computer: its channel id goes with the key (several computers per person).
           const node = defaultNode(ctx.person);
-          notePairing(person, { phoneKey: body.publicKey as string, loginsKey: typeof r.loginsKey === 'string' ? r.loginsKey : null, host: macStatus(ctx.person).host ?? 'Mac', platform: computerPlatform(ctx.person), node });
+          notePairing(person, { phoneKey: body.publicKey as string, loginsKey: typeof r.loginsKey === 'string' ? r.loginsKey : null, host: macStatus(ctx.person).label ?? 'Mac', platform: computerPlatform(ctx.person), node });
           dismissAllOnMac(person, node);
         }
         return json(res, 200, r);
@@ -774,6 +775,13 @@ export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.
         return json(res, 200, { grant, connectors: grant.kind === 'secret' ? connectorResults(person, grant.id) : [] });
       }
       if (parts.length === 5 && parts[4] === 'deny') return json(res, 200, { grant: denyLogin(person, parts[3]) });
+      // A sealed connector's sign-in (docs/security-model.md "Connector sign-ins: the device mints the access token"):
+      // the claim after Face ID, before the phone refreshes; later in the approval a refresh the server asked for.
+      if (parts.length === 5 && parts[4] === 'claim') {
+        const g = claimLogin(person, parts[3], body.rev, 'phone', 'phone');
+        return json(res, 200, { grant: { id: g.id, state: g.state } });
+      }
+      if (parts.length === 5 && parts[4] === 'minted') return json(res, 200, { ok: answerRemint(person, parts[3], 'phone', body) });
       // Face ID passed but the phone could not do it (1Password, the network, the app): ended with why, never denied.
       if (parts.length === 5 && parts[4] === 'fail') {
         const g = failLogin(person, parts[3], body.error, 'phone');

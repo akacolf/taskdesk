@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountOf, antigravityErrorStatus, cannotRunText, catalogExisting, claudeCannotRun, defaultKeyName, firstWorking, inferProvider, pickKey, probeAntigravity, refusedModel, nearAddress, needsKey, parseCodexRateLimits, parseOpenRouterUsage, withCustomKey, type Provider } from './providers.ts';
+import { accountOf, antigravityErrorStatus, cannotRunText, catalogExisting, claudeCannotRun, defaultKeyName, firstWorking, inferProvider, pickKey, probeAntigravity, refusedModel, takesCap, nearAddress, needsKey, parseCodexRateLimits, parseOpenRouterUsage, withCustomKey, type Provider } from './providers.ts';
 
 const claude: Provider = { id: 'claude', kind: 'claude', name: 'Claude', models: ['opus', 'sonnet'] };
 const openrouter: Provider = { id: 'openrouter', kind: 'openrouter', name: 'OpenRouter', models: ['moonshotai/kimi-k3.1-pro', 'shared/model'] };
@@ -269,6 +269,14 @@ test('antigravityErrorStatus only says Not signed in for auth errors or empty ou
   );
   assert.equal(antigravityErrorStatus('ETIMEDOUT contacting cloudcode-pa.googleapis.com'), 'ETIMEDOUT contacting cloudcode-pa.googleapis.com');
   assert.equal(antigravityErrorStatus('x'.repeat(200)).length, 160);
+});
+
+test('takesCap: the subscription sign-ins take a usage cap like a Claude account (Codex, Antigravity, Grok Build)', () => {
+  assert.equal(takesCap({ kind: 'codex' }), true);
+  assert.equal(takesCap({ kind: 'antigravity' }), true);
+  assert.equal(takesCap({ kind: 'acp', agent: 'grok-build' }), true);
+  assert.equal(takesCap({ kind: 'acp', agent: 'kiro' }), false);
+  assert.equal(takesCap({ kind: 'openrouter' }), false);
 });
 
 test('pickKey: a working own key stays private; a missing or refused own key uses a shared key', () => {

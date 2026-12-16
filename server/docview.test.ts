@@ -139,13 +139,33 @@ test('Excel preview: a clock without hours starts at the minutes (built-in mm:ss
 test('number formats: a comma after the last digit shows thousands or millions (a report "in thousands")', () => {
   // Each comma that ends the digits divides by 1,000; one between digits stays the thousands separator.
   assert.equal(formatNumber(1234567, '#,##0,'), '1,235');
-  assert.equal(formatNumber(1234567, '#,##0,"K"'), '1,235');
+  assert.equal(formatNumber(1234567, '#,##0,"K"'), '1,235K');
   assert.equal(formatNumber(1234567, '0.0,,'), '1.2');
   assert.equal(formatNumber(-1234567, '#,##0.0,,;(#,##0.0,,)'), '(1.2)');
   assert.equal(formatNumber(987654321, '#,##0,,'), '988');
   assert.equal(formatNumber(1500, '0,'), '2');
   assert.equal(formatNumber(1234567, '#,##0'), '1,234,567', 'a comma between digits only separates');
   assert.equal(formatNumber(1234567, '#,##0.00'), '1,234,567.00');
+});
+
+test('number formats: text around the number stays (1.2K, 3 items, USD 1,234), signs are not written twice', () => {
+  assert.equal(formatNumber(1234, '0.0,"K"'), '1.2K');
+  assert.equal(formatNumber(1234567, '#,##0,,"M"'), '1M');
+  assert.equal(formatNumber(3, '0 "items"'), '3 items');
+  assert.equal(formatNumber(-5, '0" pcs"'), '-5 pcs');
+  assert.equal(formatNumber(1234, '"USD "#,##0'), 'USD 1,234');
+  assert.equal(formatNumber(1234, '"US$ "#,##0'), 'US$ 1,234');
+  assert.equal(formatNumber(1234.5, '#,##0.00\\ "kg"'), '1,234.50 kg');
+  assert.equal(formatNumber(5, '0\\h'), '5h');
+  assert.equal(formatNumber(0.5, '0%" done"'), '50% done');
+  assert.equal(formatNumber(1, '"Total: "0'), 'Total: 1');
+  // What formatNumber writes itself stays once: the currency sign, a negative section's brackets and minus, %.
+  assert.equal(formatNumber(1234.5, '#,##0.00\\ "€"'), '1,234.50 €');
+  assert.equal(formatNumber(-1234.5, '"$"#,##0.00;\\("$"#,##0.00\\)'), '($1,234.50)');
+  assert.equal(formatNumber(1234.5, '_("$"* #,##0.00_)'), '$1,234.50');
+  assert.equal(formatNumber(-1234, '#,##0;[Red]\\-#,##0'), '-1,234');
+  assert.equal(formatNumber(1234, '#,##0 ;(#,##0)'), '1,234');
+  assert.equal(formatNumber(0.25, '0.0%'), '25.0%');
 });
 
 test('columns, CSV and links', () => {
@@ -341,7 +361,7 @@ test('an xlsx of a few hundred bytes cannot keep the service busy', () => {
   // Excel keeps a format to 255 characters: up to that it applies, a longer one leaves the cell General.
   const fits = xlsxPage('x.xlsx', book('0.00' + '"x"'.repeat(80), 1), '');
   const long = xlsxPage('x.xlsx', book('0.00' + '"x"'.repeat(100), 1), '');
-  assert.equal(fits.match(/>1234\.50<\/td>/g)?.length, 1);
+  assert.equal(fits.match(/>1234\.50x{80}<\/td>/g)?.length, 1);
   assert.equal(long.match(/>1234\.5<\/td>/g)?.length, 1);
   assert.equal((fits + long).match(/>1,234\.50<\/td>/g)?.length, 2, 'a real format on the same sheet still applies');
 });

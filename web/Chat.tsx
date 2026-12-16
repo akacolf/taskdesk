@@ -4,7 +4,7 @@ import { withFace } from "./botface.ts";
 import { BotFace, parseFace } from "./BotFace.tsx";
 import { deferSend, keptKey, RefChips, useAttachments } from "./Attach.tsx";
 import { dropRef, goneRefs, imageRef, insertRef, refParts, splitAttachments } from "./imagerefs.ts";
-import { DictationState, HoldLive, useDictationBox, useHoldMark, useVoice, VoiceBar, VoiceError, VoiceHead, VoiceLive, VoiceMic, VOICE_CANCEL, VOICE_RETRY, isVoiceCancelKey, isVoiceRetryKey } from "./Voice.tsx";
+import { DictationState, HoldBar, useDictationBox, useHoldMark, useVoice, VoiceBar, VoiceError, VoiceHead, VoiceLive, VoiceMic, VOICE_CANCEL, VOICE_RETRY, isVoiceCancelKey, isVoiceRetryKey } from "./Voice.tsx";
 import { around, dictate, takeWorking, type Dictated } from "./voicetext.ts";
 import { cancelableVoice, retryableVoice, type Recording } from "./voice.ts";
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -2611,7 +2611,8 @@ export function Chat(props: {
       // A task takeover card is only for the person it is offered to (takeover.ts); the others see its activity rows.
       if (!proposalShown(ev.proposal, myId())) return null;
       // An open card shows at the end of the chat (OpenCards); a past one stays here, whole.
-      if (live && askIsOpen(ev) && !byMsg.has(ev.id)) return null;
+      // On an archived task only a takeover offered to me is open (dock.ts).
+      if ((live || ev.id === dock.proposal?.id) && askIsOpen(ev) && !byMsg.has(ev.id)) return null;
       return <AskCard key={ev.id} ev={ev} task={task} by={isMultiplayer() ? answeredBy(events ?? [], ev.id, task) : undefined} runs={cardRuns(events ?? [], ev)} answer={answers[ev.id]} />;
     case "stack":
       return <StackRow key={ev.id} stack={ev} />;
@@ -3046,7 +3047,7 @@ export function Chat(props: {
         {composing && strip}
         {composing && (
           // Its state as classes, not `:has()` in the CSS (the box changes on every key; styles.css).
-          <div className={`composer${voice.recording ? " voicing" : ""}${canSend || dictation.working ? " can-send" : ""}${hold === "dictating" ? " holding" : ""}${hold === "polishing" ? " hold-polish" : ""}`}>
+          <div className={`composer${voice.recording || hold.phase === "dictating" ? " voicing" : ""}${canSend || dictation.working ? " can-send" : ""}`}>
             {quote && (
               <QuoteBlock
                 quote={quote}
@@ -3072,7 +3073,7 @@ export function Chat(props: {
             <Textarea
               bare
               ref={composerRef}
-              className={[liveText && !draft ? "has-live" : "", hold === "dictating" ? "dictating" : "", hold === "polishing" ? "polishing" : ""].filter(Boolean).join(" ") || undefined}
+              className={[liveText && !draft ? "has-live" : "", hold.phase === "dictating" ? "dictating" : "", hold.phase === "polishing" ? "polishing" : ""].filter(Boolean).join(" ") || undefined}
               // On a phone the box is always there: no keyboard until it is tapped.
               autoFocus={!props.onBack}
               // A reopened draft continues at its end, not before the old text.
@@ -3173,8 +3174,13 @@ export function Chat(props: {
               <span className="composer-btns">
                 {/* Dictation as one pill next to the send button: recording (× · time · wave · ✓), then
                     "Transcribing…" until the text is in the box; ↵ meanwhile sends it once it is ready. */}
-                {voice.recording ? <VoiceBar voice={voice} /> : <DictationState box={task.id} />}
-                {!voice.recording && <HoldLive phase={hold} />}
+                {voice.recording ? <VoiceBar voice={voice} /> : hold.phase === "dictating" ? <HoldBar started={hold.started} levels={hold.levels} /> : hold.phase === "polishing" ? (
+                  <div className="voice-pill" role="status" aria-label={tr("Transcribing…")}>
+                    <span className="voice-pill-text td-shimmer-text">{tr("Transcribing…")}</span>
+                  </div>
+                ) : (
+                  <DictationState box={task.id} />
+                )}
                 {/* The mic sits next to the send button; while its text is written down the pill takes its place. */}
                 {!dictation.working && <VoiceMic voice={voice} />}
                 {voice.recording ? null : task.busy && !draft.trim() && !files.items.length && !dictation.working ? (

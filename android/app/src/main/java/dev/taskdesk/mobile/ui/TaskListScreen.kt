@@ -99,9 +99,9 @@ import dev.taskdesk.mobile.api.TaskItem
  *  idle Bot lives in the Bots section; off, it lists in Flows like any task (web view.ts botAway). */
 fun listFor(
     tasks: List<TaskItem>, segment: Segment, now: Double = System.currentTimeMillis().toDouble(), workingChip: Boolean = false,
-    smartOrder: Boolean = false, botsOn: Boolean = true,
+    smartOrder: Boolean = false, botsOn: Boolean = true, viewer: Viewer = Viewer.SINGLE,
 ): List<Pair<View, TaskItem>> =
-    tasks.map { ViewRule.viewOf(it, now) to it }
+    tasks.map { TeamRule.viewFor(it, viewer, now) to it }
         // A Bot idle between wake-ups shows only in the Bots section (docs/bots.md), not in Flows.
         .filter { (v, t) -> Segment.of(v, workingChip) == segment && !ViewRule.botAway(t, now, botsOn) }
         .sortedWith(compareBy<Pair<View, TaskItem>> { if (it.first == View.INPUT) 0 else 1 }
@@ -133,6 +133,16 @@ fun sectionsOf(rows: List<Pair<View, TaskItem>>, segment: Segment): List<ListSec
  * segment's other rows as sectionsOf sorts them ("Tasks · n" where they had no head). Archive shows as it is. Pure, tested.
  */
 fun sectionsWithPins(rows: List<Pair<View, TaskItem>>, all: List<TaskItem>, segment: Segment, who: String): List<ListSection> {
+    // Handovers offered to me (web/takeover.ts withOffers): their own group on top of every list but Archive, above the pins.
+    val offers = if (segment == Segment.ARCHIVE) emptyList() else all.filter { dev.taskdesk.mobile.Cards.offeredToMe(it.ownerOffer, it.status, who.ifEmpty { null }) }
+    if (offers.isNotEmpty()) {
+        val ids = offers.map { it.id }.toSet()
+        val rest = sectionsWithPins(rows.filter { it.second.id !in ids }, all.filter { it.id !in ids }, segment, who)
+            .filter { it.head != null || it.rows.isNotEmpty() }
+            .map { if (it.head == null) it.copy(head = "Tasks · ${it.rows.size}") else it }
+        // i18n-ignore: English heads (tested); sectionHead translates them where they show
+        return listOf(ListSection("$OFFER_HEAD · ${offers.size}", offers.map { ViewRule.viewOf(it) to it })) + rest
+    }
     val pins = if (segment == Segment.ARCHIVE) emptyList() else Pins.group(all, who)
     if (pins.isEmpty()) return sectionsOf(rows, segment)
     val ids = pins.map { it.id }.toSet()
@@ -142,6 +152,9 @@ fun sectionsWithPins(rows: List<Pair<View, TaskItem>>, all: List<TaskItem>, segm
     // i18n-ignore: English heads (tested); sectionHead translates them where they show
     return listOf(ListSection("Pinned · ${pins.size}", pins.map { ViewRule.viewOf(it) to it })) + rest
 }
+
+/** The head of the handovers offered to me (English, translated by sectionHead). */
+const val OFFER_HEAD = "Waiting for you to take over"
 
 /** What a row's swipes and long-press menu do (the iPhone's swipe actions): the trailing one, the leading one. Pure, tested. */
 data class RowActions(val trailing: Pair<String, String>?, val leading: Pair<String, String>?)
@@ -212,6 +225,9 @@ fun TaskListScreen(
     onNewInProject: ((String) -> Unit)? = null,
     /** The server browser's live view (the globe in the top bar); null: this server has none for me. */
     onBrowser: (() -> Unit)? = null,
+    /** Settings › App › Sidebar: whether the Later and Scheduled tiles show under Chats on this device. */
+    showLater: Boolean = true,
+    showScheduled: Boolean = true,
 ) {
     val p = LocalPalette.current
     // Chats: Active (with the working chip, Needs you · Working as two segments); Later, Scheduled and Archived open
@@ -252,7 +268,6 @@ fun TaskListScreen(
                 title = { if (servers != null) ServerSwitcher(servers) else Text(tr("Chats"), fontWeight = FontWeight.SemiBold) },
                 actions = {
                     if (onBrowser != null) IconButton(onClick = onBrowser) { Icon(Glyphs.Globe, tr("Server browser"), tint = p.inkMuted) }
-                    QuickLinkButton()
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = p.bg),
             )
@@ -280,7 +295,7 @@ fun TaskListScreen(
                 )
             }
             val labels = segments.map { s ->
-                val count = if (s == Segment.ACTIVE) shown.count { ViewRule.viewOf(it) == View.INPUT } else 0
+                val count = if (s == Segment.ACTIVE) shown.count { TeamRule.viewFor(it, viewer) == View.INPUT } else 0
                 val label = Segment.label(s, workingChip)
                 if (count > 0) "$label $count" else label
             }
@@ -309,13 +324,14 @@ fun TaskListScreen(
             else if (offline) Text(tr("Offline · view only"), color = p.inkFaint, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             else if (error != null) Text(error, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             val found = { t: TaskItem -> dev.taskdesk.mobile.ShareTargets.matches(t.title, t.cwd, want) }
-            val rows = listFor(shown, segment, workingChip = workingChip, smartOrder = smartOrder, botsOn = botsOn).filter { it.second.id !in hidden && found(it.second) }
+            val rows = listFor(shown, segment, workingChip = workingChip, smartOrder = smartOrder, botsOn = botsOn, viewer = viewer).filter { it.second.id !in hidden && found(it.second) }
             val pinWho = viewer.person ?: ""
             val sections = sectionsWithPins(rows, shown.filter { it.id !in hidden && found(it) }, segment, pinWho)
             // Sorted by projects (web/projects.ts): Pinned stays on top, the other rows go under their project's heading.
             val byProject = pick == null && dev.taskdesk.mobile.Projects.showsProjects(projects)
-            val pinned = if (byProject) sections.firstOrNull { it.head?.startsWith("Pinned") == true } else null
-            val projectRows = if (byProject) sections.filter { it !== pinned }.flatMap { it.rows } else emptyList()
+            // Handovers offered to me and Pinned stay on top; the other rows go under their projects.
+            val top = if (byProject) sections.filter { it.head?.startsWith(OFFER_HEAD) == true || it.head?.startsWith("Pinned") == true } else emptyList()
+            val projectRows = if (byProject) sections.filter { s -> top.none { it === s } }.flatMap { it.rows } else emptyList()
             val projectSections = if (byProject) dev.taskdesk.mobile.Projects.projectSections(projectRows.map { it.second }, projects, foldedProjects,
                 showEmpty = segment == Segment.ACTIVE && want.isEmpty()) else emptyList()
             val projectRowOf = projectRows.associateBy { it.second.id }
@@ -331,7 +347,8 @@ fun TaskListScreen(
                         val unread = Unread.isUnread(t, pinWho)
                         val seen = if (pick != null || offline || t.status == "archived") null else onSeen
                         SwipeRow(t, if (own) onRowAction else null, Pins.isPinned(t, pinWho), pin, unread, seen) { menu ->
-                            TaskRow(t, v, unread = unread, owner = dev.taskdesk.mobile.PeopleRules.rowOwner(t, viewer, people, everyone), onClick = { onOpen(t.id) }, onLongClick = menu)
+                            val offerFrom = if (dev.taskdesk.mobile.Cards.offeredToMe(t.ownerOffer, t.status, viewer.person)) (t.ownerOffer?.from?.let { people[it]?.name ?: it } ?: "") else null
+                            TaskRow(t, v, unread = unread, owner = if (offerFrom != null) null else dev.taskdesk.mobile.PeopleRules.rowOwner(t, viewer, people, everyone), offerFrom = offerFrom, onClick = { onOpen(t.id) }, onLongClick = menu)
                         }
                         HorizontalDivider(color = p.line, modifier = Modifier.padding(start = 16.dp))
                     }
@@ -356,10 +373,13 @@ fun TaskListScreen(
                             )
                         }
                     }
-                    (if (byProject) listOfNotNull(pinned) else sections).forEach { s ->
+                    (if (byProject) top else sections).forEach { s ->
                         if (s.head != null) item(key = "head-" + s.head.substringBefore(" ·")) {
-                            Text(sectionHead(s.head), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, color = p.inkMuted,
-                                modifier = Modifier.semantics { heading() }.padding(start = 16.dp, top = 14.dp, bottom = 4.dp))
+                            val offer = s.head.startsWith(OFFER_HEAD)
+                            Row(Modifier.semantics(mergeDescendants = true) { heading() }.padding(start = 16.dp, top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (offer) { Icon(Glyphs.Handover, null, tint = p.info, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(6.dp)) }
+                                Text(sectionHead(s.head), style = MaterialTheme.typography.labelMedium, fontWeight = if (offer) FontWeight.SemiBold else FontWeight.Medium, color = if (offer) p.info else p.inkMuted)
+                            }
                         }
                         if (s.head?.startsWith("Needs you") == true && s.rows.isEmpty() && loaded) item(key = "needs-empty") {
                             Text(if (everyone) tr("Nothing waits for anyone.") else tr("Nothing needs you."), color = p.inkFaint, style = MaterialTheme.typography.bodyMedium,
@@ -385,13 +405,13 @@ fun TaskListScreen(
                         if (archiveMore) SkeletonRows(if (rows.isEmpty()) 5 else 2)
                     }
                     botsSection(botRows, botFolds, onOpen)
-                    // Under the chats: Later, Scheduled and Archived as one row of three tiles, each opening its list.
+                    // Under the chats: Later, Scheduled and Archived as one row of tiles (respecting Settings › App › Sidebar).
                     if (!sub && loaded && want.isEmpty()) item(key = "view-tiles") {
-                        val count = { s: Segment -> listFor(shown, s, workingChip = workingChip, botsOn = botsOn).count { it.second.id !in hidden } }
+                        val count = { s: Segment -> listFor(shown, s, workingChip = workingChip, botsOn = botsOn, viewer = viewer).count { it.second.id !in hidden } }
                         ViewTiles(
-                            listOf(
-                                ViewTile(Segment.LATER, Glyphs.Schedule, count(Segment.LATER)),
-                                ViewTile(Segment.FLOWS, Glyphs.Event, count(Segment.FLOWS)),
+                            listOfNotNull(
+                                if (showLater) ViewTile(Segment.LATER, Glyphs.Schedule, count(Segment.LATER)) else null,
+                                if (showScheduled) ViewTile(Segment.FLOWS, Glyphs.Event, count(Segment.FLOWS)) else null,
                                 ViewTile(Segment.ARCHIVE, Glyphs.Archive, count(Segment.ARCHIVE)),
                             ),
                             onSegment,
@@ -576,21 +596,22 @@ private fun TaskRowSkeleton(index: Int) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun TaskRow(t: TaskItem, v: View, unread: Boolean = false, owner: dev.taskdesk.mobile.api.PersonItem? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+internal fun TaskRow(t: TaskItem, v: View, unread: Boolean = false, owner: dev.taskdesk.mobile.api.PersonItem? = null, offerFrom: String? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     val p = LocalPalette.current
     val text = RowStatus.text(t, v)
     val since = if (t.busy) t.turnStartedAt else null
     // One line, like the desktop sidebar: the icon, the title, a robot glyph for a Bot, then the run time while it works.
     // The task open beside the list on a wide screen is shaded (WideFrame.kt).
     Row(
-        Modifier.fillMaxWidth().background(if (LocalOpenTask.current == t.id) p.bubble else Color.Transparent)
+        Modifier.fillMaxWidth().background(if (LocalOpenTask.current == t.id) p.bubble else if (offerFrom != null) p.info.copy(alpha = 0.1f) else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = if (onLongClick != null) tr("Actions") else null)
             .padding(horizontal = 16.dp, vertical = 14.dp)
             // i18n-ignore: the title and status are translated already, "Bot" is the same word
             .semantics(mergeDescendants = true) { contentDescription = "${RowStatus.title(t)}, $text${if (t.bot != null) ", Bot" else ""}" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RowMark(RowStatus.mark(RowStatus.input(t, v)))
+        // A handover offered to me: the handover mark instead of the status mark (web/takeover.ts offeredToMe).
+        if (offerFrom != null) Icon(Glyphs.Handover, null, tint = p.info, modifier = Modifier.size(20.dp)) else RowMark(RowStatus.mark(RowStatus.input(t, v)))
         Spacer(Modifier.width(12.dp))
         owner?.let { OwnerBadge(it); Spacer(Modifier.width(6.dp)) }
         // Priority: an amber bolt before the title, and how long it still lasts when it has an end.
@@ -599,7 +620,10 @@ internal fun TaskRow(t: TaskItem, v: View, unread: Boolean = false, owner: dev.t
             Icon(Glyphs.Bolt, tr("Priority"), tint = p.amber, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
         }
-        Text(RowStatus.title(t), fontWeight = if (unread) FontWeight.ExtraBold else FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (offerFrom != null) Column(Modifier.weight(1f)) {
+            Text(RowStatus.title(t), fontWeight = if (unread) FontWeight.ExtraBold else FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(tr("From {name} · take it over?", "name" to offerFrom), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = p.info, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else Text(RowStatus.title(t), fontWeight = if (unread) FontWeight.ExtraBold else FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (priority) Priority.left(t)?.let { left ->
             Text(left, style = MaterialTheme.typography.labelSmall, color = p.amber, fontWeight = FontWeight.Medium, maxLines = 1)
         }

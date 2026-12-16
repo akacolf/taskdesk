@@ -2,8 +2,8 @@
 // run is the retro (reads the day's interruptions, GET /api/retro/episodes, labels them, keeps a ledger in the person's
 // ~/.claude/retro and opens "retro:" PRs that make the agents need the person less; kit/retro/NIGHTLY.md) and the
 // care steps (updates, the failure log, upstream reports; `careNightlyNote`, added by startRun in runner.ts). Report +
-// PR mode: nothing merges by itself. On servers and computers alike (not a computer's private side while it is linked
-// to a server: the server runs it). A person who ends its workflow (removes the job) is off for good (retro.json);
+// PR mode: nothing merges by itself. On servers and computers alike (not a computer linked to a server: the server runs
+// it there). A person who ends its workflow (removes the job) is off for good (retro.json);
 // Settings › Maintenance pauses and resumes it (`setNightly`); TASKDESK_RETRO=off turns it off for everyone.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,7 +17,7 @@ import { nextCron, personZone } from './cronzone.ts';
 import { retroIntro, retroRunPrompt } from './prompts.ts';
 import { userName } from './settings.ts';
 import { isServer } from './mode.ts';
-import { privateMode } from './private.ts';
+import { linkedServer } from './linkedserver.ts';
 import { careForJob, loadCare } from './care.ts';
 import { dayMessages } from './memoryday.ts';
 import { computerChannel, serverUpdate } from './serverupdate.ts';
@@ -65,8 +65,8 @@ const hasRetroJob = (t: Task | undefined) => !!t && !!t.workflow?.jobs?.some((j)
 
 /** Makes sure every person has their nightly retro task (once; never again after they turned it off). */
 export function ensureRetro(): string[] {
-  // A computer linked to a server is the private side (private.ts): the server runs the person's nightly care.
-  if (process.env.TASKDESK_RETRO === 'off' || (!isServer() && privateMode())) return [];
+  // A computer linked to a server: the server runs the person's nightly care.
+  if (process.env.TASKDESK_RETRO === 'off' || (!isServer() && linkedServer())) return [];
   const state = load();
   const made: string[] = [];
   const people = isMultiplayer() ? listPeople().map((p) => p.id) : [SINGLE];
@@ -209,7 +209,7 @@ export type NightlyStatus = { available: boolean; on: boolean; taskId: string | 
 /** The person's nightly care for Settings › Maintenance. */
 export function nightlyStatus(person: string | null): NightlyStatus {
   if (process.env.TASKDESK_RETRO === 'off') return { available: false, on: false, taskId: null, why: 'Turned off for this whole install (TASKDESK_RETRO=off).' };
-  if (!isServer() && privateMode()) return { available: false, on: false, taskId: null, why: 'Your server runs it; this computer is the private side.' };
+  if (!isServer() && linkedServer()) return { available: false, on: false, taskId: null, why: 'Your server runs it.' };
   const entry = load()[person ?? SINGLE];
   const task = entry?.taskId ? getTask(entry.taskId) : undefined;
   const jobs = ownJobs(task, person);

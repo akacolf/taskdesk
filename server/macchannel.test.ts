@@ -27,7 +27,7 @@ fs.writeFileSync(
     people: ['ann', 'bob'].map((id, i) => ({ id, name: id === 'ann' ? 'Ann' : 'Bob', logins: [`${id}@example.com`], linuxUser: `td-${id}`, admin: i === 0, git: { name: id, email: `${id}@example.com` }, gateway: { port: 7400 + i }, accountOrder: [], allowAgentWake: 'no' })),
   }),
 );
-// Two company accounts for everyone (private sessions on the Mac get their logins from here, privatelogin.ts).
+// Two company accounts for everyone.
 process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'secrets');
 process.env.TASKDESK_ACCOUNT_ONE_TOKEN = `sk-ant-oat01-${'a'.repeat(40)}`;
 process.env.TASKDESK_ACCOUNT_ONE_EMAIL = 'one@example.com';
@@ -777,33 +777,3 @@ test('one computer under two names', () => {
   assert.equal(mc.sameComputer({ name: 'x', hostName: 'Janes-MacBook-Pro.example.box' }, { name: 'janes-macbook-pro-example-box' }), true);
 });
 
-test('a private session on the Mac gets a login of the server; what its Mac reports moves only its own next picks', async () => {
-  from = '100.64.0.201';
-  login = 'ann@example.com';
-  agent.startMacAgent();
-  await until('hello', () => mc.macStatus('ann').pending?.id === 'nMac' || mc.macConnected('ann'));
-  if (!mc.macConnected('ann')) mc.answerPairing('ann', true);
-  await until('connected', () => mc.macConnected('ann') && agent.macAgentStatus().state === 'connected');
-  const first = await agent.askServer({ t: 'claude-login' });
-  assert.equal(first?.account, 'one');
-  assert.equal(first?.email, 'one@example.com');
-  assert.equal(first?.token, `sk-ant-oat01-${'a'.repeat(40)}`);
-  assert.ok(agent.tellServer({ t: 'claude-account', kind: 'limit', account: 'one', resetsAt: Date.now() + 3_600_000 }));
-  // The report has no answer: the next question goes out after it on the same socket, so the server has it by then.
-  const next = await agent.askServer({ t: 'claude-login' });
-  assert.equal(next?.account, 'two');
-  // A report about an account this Mac was not given changes nothing.
-  agent.tellServer({ t: 'claude-account', kind: 'limit', account: 'nope' });
-  assert.equal((await agent.askServer({ t: 'claude-login' }))?.account, 'two');
-  // A problem with the last one: no account left for this person's private sessions.
-  agent.tellServer({ t: 'claude-account', kind: 'problem', account: 'two' });
-  assert.deepEqual(Object.keys((await agent.askServer({ t: 'claude-login' })) ?? {}).sort(), ['id', 't']);
-  // The private window's list: both accounts, in pick order, out for now as the Mac reported; no tokens.
-  const list = (await agent.askServer({ t: 'claude-accounts' }))?.accounts as { id: string; name: string; state: string; until: number | null }[];
-  assert.deepEqual(list.map((a) => [a.id, a.name, a.state]), [['one', 'one@example.com', 'limited'], ['two', 'TWO', 'limited']]);
-  assert.ok(!JSON.stringify(list).includes('sk-ant-'));
-  // The Mac's word counts only there: the person's tasks on the server still get the first account.
-  const accounts = await import('./accounts.ts');
-  assert.equal((await accounts.loginFor('ann'))?.accountId, 'one');
-  agent.stopMacAgent();
-});

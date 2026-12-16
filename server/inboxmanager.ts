@@ -1,3 +1,7 @@
+// EXPERIMENTAL BETA — NOT READY TO USE:
+// The Inbox is an experimental beta feature and is NOT ready for general use. It is hidden by default for new users
+// and gated behind an explicit opt-in setting in Settings › App › Advanced (web/features.ts).
+//
 // The Inbox manager (docs/inbox.md, "The Inbox manager"): one fixed Bot per person, like the Personal Assistant, that
 // does the Inbox's work on its own while "Inbox manager" is on (Inbox › Channels and style; off by default). After every
 // sync (every 2 minutes) it gets a round: the open conversations with a message from someone else it has not looked at

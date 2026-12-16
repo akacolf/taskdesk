@@ -75,7 +75,6 @@ export const DE_SERVER: Record<string, string> = {
   'New tasks run on {place}': 'Neue Aufgaben laufen auf {place}',
   'New tasks use {provider}': 'Neue Aufgaben nutzen {provider}',
   'New chat day: new session (the chat log and open threads carry over)': 'Neuer Chattag: neue Sitzung (Chatverlauf und offene Themen bleiben erhalten)',
-  'Claude account {email} from your Taskdesk server': 'Claude-Konto {email} von deinem Taskdesk-Server',
   'Claude account switched to {email}': 'Claude-Konto gewechselt zu {email}',
   'Account switched from {from} to {to}: {reason}': 'Konto gewechselt von {from} zu {to}: {reason}',
   "Account switched from {from} to this computer's Claude login: {reason}": 'Konto gewechselt von {from} zur Claude-Anmeldung dieses Computers: {reason}',
@@ -88,11 +87,16 @@ export const DE_SERVER: Record<string, string> = {
   'Moved from {from} to {to}: {name} has room': 'Von {from} zu {to} verschoben: {name} hat Platz',
   'Moved from {from} to {to}: {name} has room; back to {home} when it has room': 'Von {from} zu {to} verschoben: {name} hat Platz; zurück zu {home}, sobald dort Platz ist',
   'Back on {provider}: it has room again': 'Wieder auf {provider}: dort ist wieder Platz',
+  'Automatic: {provider} · {model} · {effort} · {reason}': 'Automatisch: {provider} · {model} · {effort} · {reason}',
+  'Automatic: moved up to {provider} · {model} · {effort} · {reason}': 'Automatisch: hochgestuft auf {provider} · {model} · {effort} · {reason}',
   'Automatic: {provider} · {model} · {reason}': 'Automatisch: {provider} · {model} · {reason}',
   'Automatic: moved up to {provider} · {model} · {reason}': 'Automatisch: hochgestuft auf {provider} · {model} · {reason}',
   'Quality mode runs every task on the strong model.': 'Der Qualitätsmodus lässt jede Aufgabe auf dem starken Modell laufen.',
   'The router did not answer in time, so the task runs on the strong model.': 'Der Router hat nicht rechtzeitig geantwortet, deshalb läuft die Aufgabe auf dem starken Modell.',
   'The router gave no answer, so the task runs on the strong model.': 'Der Router hat nicht geantwortet, deshalb läuft die Aufgabe auf dem starken Modell.',
+  'The router gave no clear answer, so the task runs on the strong model.': 'Der Router hat keine klare Antwort gegeben, deshalb läuft die Aufgabe auf dem starken Modell.',
+  'The router gave no clear answer; Economy runs it on the fast model.': 'Der Router hat keine klare Antwort gegeben; Sparsam führt sie auf dem schnellen Modell aus.',
+  'The router gave no clear answer; Quality runs it at high effort.': 'Der Router hat keine klare Antwort gegeben; Qualität führt sie mit hohem Aufwand aus.',
 
   // Activity rows: schedules, Bots, handovers (server/routes/tasks.ts, server/addjob.ts, server/handover.ts)
   'Scheduled {cron}, next run {when}': '{cron} geplant, nächster Lauf {when}',
@@ -208,7 +212,6 @@ export const DE_SERVER: Record<string, string> = {
   'Taskdesk chose the folder {dir}: {reason}.': 'Taskdesk hat den Ordner {dir} gewählt: {reason}.',
   'Taskdesk chose {place}: {reason}.': 'Taskdesk hat {place} gewählt: {reason}.',
   'Forked from “{title}” before “{text}”.': 'Abgezweigt von „{title}“ vor „{text}“.',
-  "Private chat: without the server's connectors ({list})": 'Private Chat: ohne die Konnektoren des Servers ({list})',
   'Same work stream as “{title}”? {reason}. Taskdesk asks there whether to merge the two.': 'Derselbe Arbeitsstrang wie „{title}“? {reason}. Taskdesk fragt dort, ob die beiden zusammengeführt werden.',
 
   // Orchestrator reasons (server/runner.ts)
@@ -376,6 +379,9 @@ export const DE_SERVER: Record<string, string> = {
   '{from} hands this task over to you. Open its chat to take it over or say no.': '{from} übergibt dir diese Aufgabe. Öffne ihren Chat, um sie zu übernehmen oder abzulehnen.',
   '{name} wants to connect': '{name} möchte sich verbinden',
   'Allow it to run your tasks, or refuse it.': 'Erlaube ihm, deine Aufgaben auszuführen, oder lehne ab.',
+  // The security switch's last step (routes/passwords.ts switch-phone)
+  'Link {host} again': '{host} erneut verbinden',
+  'Tap to finish the security switch: one tap here, then Trust on your computer.': 'Tippe, um die Sicherheitsumstellung abzuschließen: ein Tipp hier, dann Vertrauen am Computer.',
   // A text an agent put into the clipboard while no window is open (clipsend.ts); the phone's action is "Kopieren"
   'Copy: {title}': 'Kopieren: {title}',
   'Tap Copy to put the text into your clipboard. {preview} ({n} characters)': 'Tippe auf „Kopieren“, um den Text in deine Zwischenablage zu legen. {preview} ({n} Zeichen)',

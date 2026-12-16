@@ -27,6 +27,18 @@ class TaskdeskMessaging : FirebaseMessagingService() {
         val saved = dev.taskdesk.mobile.SavedServers.list(this)
         val entry = sid?.let { s -> saved.firstOrNull { it.id == s } }
         if (sid != null && entry == null && saved.isNotEmpty()) return
+        // Silent background pushes for sealed connector approvals held in memory on this phone (MintHolder).
+        d["mintForget"]?.takeIf { it.isNotEmpty() }?.let { id ->
+            dev.taskdesk.mobile.vault.MintHolder.forget(id)
+            return
+        }
+        d["mintRemint"]?.takeIf { it.isNotEmpty() }?.let { id ->
+            val pairing = (if (sid != null) dev.taskdesk.mobile.SavedServers.pairing(this, sid) else null) ?: dev.taskdesk.mobile.Pairing.load(this)
+            if (pairing != null) {
+                kotlinx.coroutines.runBlocking { dev.taskdesk.mobile.vault.MintHolder.remint(id, dev.taskdesk.mobile.api.Api(pairing)) }
+            }
+            return
+        }
         val nm = NotificationManagerCompat.from(this)
         // A retraction clears only that server's notifications.
         d["clear"]?.split(',')?.filter { it.isNotBlank() }?.forEach { nm.cancel(Push.tag(sid, it), 1) }

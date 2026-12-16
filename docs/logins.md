@@ -134,6 +134,40 @@ is then the provider's account, so it is the one to keep in a vault:
 > profile as a suspected hijack and locks the personal account immediately, requiring recovery from a previously trusted
 > device. Use your own computer's browser instead (or Meta API tokens / system users where supported).
 
+Other sites do the same: LinkedIn, TikTok and X restrict or lock accounts, Amazon and PayPal can put the whole account
+(orders, money) on hold for review.
+
+Taskdesk warns before it happens, but only until the server has a home IP. One fixed list in `server/hardsites.ts`
+(`HARD_SITES`) names the sites that lock accounts signed in from a server (Meta: `facebook.com` with
+`business.facebook.com`, `instagram.com`, `meta.com`, `threads.net`, `threads.com`, `messenger.com`; `linkedin.com`,
+`tiktok.com`, `x.com`, `twitter.com`, `amazon.com`, `amazon.de`, `paypal.com`) and the sites that block or keep
+checking a server's address (Reddit, Discord, Uber, Shopify, Claude, Lufthansa, Miles & More, Deutsche Bahn, Vodafone,
+Indeed, ZipRecruiter, Glassdoor, Wellfound).
+
+Before a home IP exists:
+
+- `login_fill` and `login_otp` do not fill a site on the list in the server browser until the person saw a warning card
+  in the task and chose **Sign in anyway**. Only the person can pick it (an agent's click gets 403), and it holds for
+  that site in that task. **Not from the server** allows nothing; the agent is told to use `browser_mac` or ask the
+  person to do the step in their own browser. **Set up a home IP** opens Settings › Agent browser › Home IP.
+- An agent's first visit to a site on the list puts up a hint card once per task (no wait; **Set up a home IP** or
+  **Not now**).
+- Fills in the person's own Chrome (`browser_mac`) never get a warning.
+
+The home IP (`server/homeip.ts`, Settings › Agent browser › Home IP, admins only) is a residential or ISP proxy (IPRoyal's
+static residential proxies are the recommended provider) as the server browser's `careful` exit. The admin pastes its
+address with the login (`http://user:pass@host:port`, `socks5://…`, or IPRoyal's `host:port:user:pass`); Taskdesk checks
+it through a TLS request to a "what is my IP" page, keeps it in `<data>/browser/home-ip.json` (mode 600, never shown
+again; the local proxy `server/browserproxy.ts` sends the login upstream: `Proxy-Authorization` for HTTP, RFC 1929 for
+SOCKS5) and puts the whole list (plus `challenges.cloudflare.com`) on it, with careful pacing (`server/careful.ts`). Each
+site can be taken off again (it stays off when the list grows, `off`), or **Every site through the home IP** sends
+everything there. A careful exit from the server's own settings (`TASKDESK_BROWSER_EXITS`, e.g. Taskdesk Cloud's
+dedicated ISP proxy) counts as set up too and gets the same list once per list version (`HARD_LIST_VERSION`). Tasks
+whose card waited for it are told when it is set up.
+
+Once a home IP exists, Taskdesk never warns again: the sites on it go through it, and a site the admin took off it is
+their choice.
+
 ## On-request vaults
 
 - At setup the token is sealed to the iPhone's key for the purpose `release` ("Sealed tokens" below). The server
@@ -521,9 +555,14 @@ it, also not one that runs as the same person (an agent with a shell there):
   start (no dismiss for good), and a sidebar notice stays until it is done (elsewhere it says to open Taskdesk on that
   computer). "Switch now" runs the steps one after the other and shows each: the vaults only that computer holds go to
   the phone first (Give phone N vaults, approved there with Touch ID; no phone or not linked: the dialog says what is
-  needed, since the old key's copies would be lost), then the new bound key (`key --rebind`,
-  `setUpComputer(replace)`, Touch ID), then the phone pairs again (it seals its vaults to the key the pairing covers);
-  the dialog follows the pairing and says when it is done. Settings › Passwords and keys › Your devices › Computers ›
+  needed, since the old key's copies would be lost; the step shows only when there are such vaults), then the new
+  bound key (`key --rebind`, `setUpComputer(replace)`, Touch ID), then the phone pairs again (it seals its vaults to
+  the key the pairing covers). For that last step the dialog sends the phone a notification by itself
+  (`POST /api/passwords/switch-phone`, `notifyVault` with `grant: relink-<computer>`, "Send again" repeats it); its tap
+  opens Your computer and starts linking at once, so the person only compares the code and clicks Trust on the
+  computer, then confirms on the phone. Without the tap the phone apps ask by themselves: `relink` in GET /api/vault
+  (`relinkOf` in sitelogins.ts: a bound key no phone signed yet) opens Your computer at the app's start (at most every
+  10 minutes) with one "Link again" block on top. The dialog follows the pairing and says when it is done. Settings › Passwords and keys › Your devices › Computers ›
   Bind key (C; on the web only) opens the same dialog. The phone apps only say it on Your devices (`switchKey`: "needs a
   one-time security switch; open Taskdesk on it"), with no button: the switch needs Touch ID on that computer.
 - Left open: the dialog's text comes from whoever starts the helper, so an agent could show a request that reads

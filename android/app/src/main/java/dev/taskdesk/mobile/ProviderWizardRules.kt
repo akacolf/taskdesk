@@ -186,10 +186,14 @@ object ProviderMenu {
         data object Edit : Item()
         data class Key(val replace: Boolean) : Item()
         data object Remove : Item()
-        /** An account under its agent: put it first in my order (POST /api/providers/<agent>/account-order). */
+        /** An account row: put it first in my order (POST /api/providers/<agent>/account-order). */
         data object UseFirst : Item()
-        /** The agent's card: sign in one more account of it (the add-provider flow with the same kind: codex-N). */
+        /** An account row: sign in one more account of its agent (the add-provider flow with the same kind: codex-N). */
         data object AddAccount : Item()
+        /** An account row while it is limited or at its cap: check it again now (POST /api/providers/<id>/check). */
+        data object CheckAgain : Item()
+        /** An account row: its usage cap, like a Claude account's (POST /api/providers/<id>/cap); [cap] its text now. */
+        data class Cap(val cap: String) : Item()
     }
 
     fun canEdit(v: AccountMenu.Viewer): Boolean = !v.multiplayer || v.admin
@@ -214,30 +218,43 @@ object ProviderMenu {
         return out
     }
 
-    /** The menu of an agent that lists its accounts under it: its place among the subscriptions, Add account, Edit.
-     *  Everything about one account (email, sign-in, key, sharing, remove) is on that account's own card. */
-    fun agentItems(p: ProviderUsage, vendorSubs: List<String>, viewer: AccountMenu.Viewer, adds: Boolean): List<Item> {
+    /** The menu of one account row (web ProviderAccounts.tsx; [pos] its place in my order among the agent's
+     *  `accountRows`): Move up, Move down and Use first (with more than one account), Account email, Sign in / Sign in
+     *  again, then what the agent's card had (Add account, Edit, Replace / Enter key), Sharing, Use … first (a shared
+     *  server's grants), Remove. There is no card of the agent: every account carries the agent's items. */
+    fun accountItems(a: ProviderUsage, pos: Int, agent: ProviderUsage, viewer: AccountMenu.Viewer, adds: Boolean = false, personName: (String) -> String): List<Item> {
+        val count = agent.accountRows.size
+        val base = items(a, emptyList(), viewer, order = agent.accountOrder, adds = adds, personName = personName)
         val out = mutableListOf<Item>()
-        val pos = vendorSubs.indexOf(p.id)
-        if (pos >= 0 && vendorSubs.size > 1) {
+        if (count > 1) {
             out += Item.MoveUp(disabled = pos == 0)
-            out += Item.MoveDown(disabled = pos == vendorSubs.lastIndex)
+            out += Item.MoveDown(disabled = pos == count - 1)
+            if (pos > 0) out += Item.UseFirst
         }
-        if (adds && ProviderUsage.takesAccounts(p.kind)) out += Item.AddAccount
-        if (canEdit(viewer)) out += Item.Edit
+        out += base.filterIsInstance<Item.Email>()
+        out += base.filterIsInstance<Item.SignIn>()
+        out += base.filter { it == Item.AddAccount || it == Item.Edit }
+        out += base.filterIsInstance<Item.Key>()
+        out += base.filter { it == Item.Sharing }
+        out += base.filterIsInstance<Item.PreferGrant>()
+        // Like a Claude account: Check again while it is skipped (limited or at its cap), and its usage cap.
+        if (managesAccount(a, viewer)) {
+            if (a.ready && (SettingsRules.limit(a) != null || SettingsRules.capHit(a) != null)) out += Item.CheckAgain
+            out += Item.Cap(AccountMenu.capText(a.cap))
+        }
+        out += base.filter { it == Item.Remove }
         return out
     }
 
-    /** The menu of one account under its agent ([pos] its place in my order): Sharing, Use first, Account email,
-     *  Use … first (a shared server's grants), Sign in / Sign in again, Replace / Enter key, Remove. */
-    fun accountItems(a: ProviderUsage, pos: Int, agent: ProviderUsage, viewer: AccountMenu.Viewer, personName: (String) -> String): List<Item> {
-        val out = mutableListOf<Item>()
-        if (viewer.admin && a.accountGrants.orEmpty().isNotEmpty()) out += Item.Sharing
-        if (pos > 0) out += Item.UseFirst
-        out += items(a, emptyList(), viewer, order = agent.accountOrder, personName = personName).filter {
-            it != Item.Sharing && it != Item.Edit && it !is Item.MoveUp && it !is Item.MoveDown && it != Item.AddAccount && it != Item.UseFirst
-        }
-        return out
+    /** Who may change an account's usage cap and check it again (web ModelsPage.tsx `managesAccount`): on a single
+     *  computer always, on a shared server an admin or the person whose sign-in it is (one of its grants is theirs). */
+    fun managesAccount(a: ProviderUsage, v: AccountMenu.Viewer): Boolean =
+        !v.multiplayer || v.admin || (a.sharedFrom == null && a.accountGrants.orEmpty().any { v.me != null && it.owner == v.me })
+
+    /** An account row's second line, like a Claude account's: the plan and the usage cap. */
+    fun accountSub(a: ProviderUsage): String {
+        val c = AccountMenu.capText(a.cap)
+        return listOfNotNull(a.plan?.takeIf { it.isNotBlank() }, c.takeIf { it.isNotEmpty() }?.let { tr("Usage cap ({cap})", "cap" to it) }).joinToString(" · ")
     }
 
     fun items(
@@ -294,6 +311,8 @@ object ProviderMenu {
         Item.Remove -> tr("Remove")
         Item.UseFirst -> tr("Use first")
         Item.AddAccount -> tr("Add account")
+        Item.CheckAgain -> tr("Check again")
+        is Item.Cap -> if (item.cap.isEmpty()) tr("Usage cap") else tr("Usage cap ({cap})", "cap" to item.cap)
     }
 
     fun editBody(baseUrl: String, key: String, keyless: Boolean, models: String, provider: ProviderUsage): Map<String, Any?> {

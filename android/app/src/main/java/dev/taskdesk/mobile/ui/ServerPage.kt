@@ -387,8 +387,7 @@ internal fun LazyListScope.updateSettingsBlock(up: ServerUpdates, offline: Boole
  * The network blocks at the end of Settings › Environments (DevicesScreen; the web's NetworkPage in web/Network.tsx, the
  * iPhone's NetworkSections), in the groups of web/settings.cases.json (SettingsTree.Places): the Taskdesk network (a
  * one-time code for another phone, a QR code, or a computer, text to paste into the desktop app; only the person makes a
- * code; the code shows right below; while the network is off, Add a phone shows the person's own Tailscale pairing link
- * as a QR code, GET /api/mobile/pair), the Connection (the server this phone is connected to: address, the saved servers
+ * code; the code shows right below), the Connection (the server this phone is connected to: address, the saved servers
  * to switch, add or remove (web/servers.ts), how it is reached, Disconnect: the current one is removed, the next saved
  * one takes over) and Shared links under Advanced, folded like the web's. In the demo only Leave the demo.
  * The state lives here (`rememberNetworkBlocks`), so a code survives scrolling; `networkBlocks` puts the items into the
@@ -408,18 +407,6 @@ class NetworkBlocks internal constructor(private val api: Api, private val scope
     var advanced by mutableStateOf(false)
 
     suspend fun loadMesh() { runCatching { api.mesh() }.onSuccess { mesh = it; error = null }.onFailure { error = it.message } }
-
-    /** Add a phone while the Taskdesk network is off: the QR code of the person's own Tailscale pairing link. */
-    fun pairPhone() = scope.launch {
-        busy = true
-        runCatching { api.mobilePair() }
-            .onSuccess { r ->
-                if (r.url != null) { join = MeshJoinCode("pair", r.url, null); copied = false; error = null }
-                else error = tr("Tailscale is not running on this server, so the phone cannot reach it.")
-            }
-            .onFailure { error = it.message }
-        busy = false
-    }
 
     fun add(kind: String) = scope.launch {
         busy = true
@@ -450,7 +437,7 @@ internal fun LazyListScope.networkInvite(b: NetworkBlocks) {
     // The code (or an error) right below the buttons, where the tap was.
     b.error?.let { e -> item { Text(e, color = LocalPalette.current.danger, modifier = Modifier.padding(16.dp)) } }
     b.join?.let { j ->
-        val forPhone = j.kind == "phone" || j.kind == "pair"
+        val forPhone = j.kind == "phone"
         item { Head(if (forPhone) tr("Scan it with the other phone's Taskdesk app") else tr("Paste it into the desktop app on the computer")) }
         item {
             val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -474,9 +461,7 @@ internal fun LazyListScope.networkInvite(b: NetworkBlocks) {
                 TextButton(onClick = { b.join = null; b.copied = false }) { Text(tr("Done")) }
             }
         }
-        // The Tailscale pairing link does not expire: it is this phone's own sign-in.
-        if (j.kind == "pair") item { Foot(tr("The other phone needs Tailscale on, signed in to the same tailnet. Keep it private: whoever scans it acts as you.")) }
-        else item {
+        item {
             val until = j.expires?.let { java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault()).format(it) }
             Foot((if (until != null) tr("Valid once, until {time}. Keep it private: whoever uses it acts as you.", "time" to until) else tr("Valid once. Keep it private: whoever uses it acts as you.")) + if (j.kind == "phone") "" else " " + tr("On the computer: the desktop app's start page, or its menu File › Server › Add Server…"))
         }

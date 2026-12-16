@@ -54,6 +54,11 @@ export type Ctx = {
   keys: boolean;
 };
 
+// The menu skips initial setup, but a Mac connected to a server still uses that server's API.
+export function menuTourContext(mac: boolean, onServer: boolean): Ctx {
+  return { app: false, onServer, canLocal: false, computer: mac, mac, bring: false, keys: true };
+}
+
 /** The person's answers. Each screen's forward sets its own answer, so a stale one from a path given up never counts. */
 export type Answers = {
   /** S1: rent a new server, a server the person has (one command), Taskdesk already on a server (invite link), or only this computer. */

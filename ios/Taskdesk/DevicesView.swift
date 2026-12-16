@@ -124,8 +124,6 @@ struct DevicesView: View {
             if mesh?.on == true {
                 Button(tr("Add phone"), systemImage: "iphone") { joinKind = "phone" }
                 Button(tr("Add computer"), systemImage: "laptopcomputer") { joinKind = "desktop" }
-            } else if mesh != nil, store.pairing?.isDemo != true {
-                Button(tr("Add phone"), systemImage: "iphone") { joinKind = "pair" }
             }
             Button(tr("Add server"), systemImage: "server.rack") { addingServer = true }
             if admin {

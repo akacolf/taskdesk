@@ -33,7 +33,7 @@ import { computerDir, loadHistory } from '../loadhistory.ts';
 import { macStatusOf } from '../macchannel.ts';
 import { MODE, caps, isServer } from '../mode.ts';
 import { serverLabel } from '../servername.ts';
-import { linkedServer, privateMode } from '../private.ts';
+import { linkedServer } from '../linkedserver.ts';
 import { uiCaps } from '../caps.ts';
 import { mobileListening } from '../mobile.ts';
 import { pushConfigured } from '../push.ts';
@@ -159,7 +159,7 @@ export function setupBase(ctx: Ctx) {
     return {
       name: userName(), claude: true, login: DEMO_LOGIN, chrome: caps.chromeLocal, extension: caps.chromeLocal,
       profiles: caps.chromeLocal ? [{ name: 'Work', email: 'alex@example.com', extension: true }] : [],
-      folders: 12, connections: DEMO_CONNECTIONS, kit: false, walkthrough: true, root: ROOT, mode: MODE, hub: serverLabel(getSettings().language), private: privateMode(), incognito: false, whatsapp: false, caps: capsFor(ctx),
+      folders: 12, connections: DEMO_CONNECTIONS, kit: false, walkthrough: true, root: ROOT, mode: MODE, hub: serverLabel(getSettings().language), incognito: false, whatsapp: false, caps: capsFor(ctx),
     };
   const claude = claudeInstalled();
   const profiles = chromeProfiles();
@@ -179,8 +179,6 @@ export function setupBase(ctx: Ctx) {
     mode: MODE,
     /** The machine's name: "This computer", or the server's "<name>'s server" in the person's language (servername.ts). */
     hub: serverLabel(getSettings().language),
-    /** The Mac's own Taskdesk while a server is set up: private sessions, cut off from the server (private.ts). */
-    private: privateMode(),
     /** This server can run incognito tasks (incognito.ts): New task shows the switch. */
     incognito: incognitoAvailable(),
     /** This server runs the WhatsApp chat (whatsapp.ts; TASKDESK_WHATSAPP=off turns it off): the app shows WhatsApp. */
@@ -451,7 +449,12 @@ export function register(router: Router) {
       const rows = readRoutes(since, until, ctx.person);
       const outcomes = routeOutcomes(rows, (id) => (getTask(id) ? getEvents(id).filter((e) => e.kind === 'user').length : undefined));
       const count = (v: string) => outcomes.filter((o) => o.verdict === v).length;
-      return json(res, 200, { summary: { tasks: outcomes.length, sonnet: outcomes.filter((o) => o.start === 'sonnet').length, opus: outcomes.filter((o) => o.start === 'opus').length, underPicks: count('under-pick'), check: count('check') }, outcomes, rows });
+      const effort = {
+        low: outcomes.filter((o) => o.startEffort === 'low').length,
+        medium: outcomes.filter((o) => o.startEffort === 'medium').length,
+        high: outcomes.filter((o) => o.startEffort === 'high').length,
+      };
+      return json(res, 200, { summary: { tasks: outcomes.length, sonnet: outcomes.filter((o) => o.start === 'sonnet').length, opus: outcomes.filter((o) => o.start === 'opus').length, effort, underPicks: count('under-pick'), check: count('check') }, outcomes, rows });
     }
     if (parts[1] === 'setup' && method === 'GET') return json(res, 200, await setupCheck(ctx));
     if (parts[1] === 'build') {

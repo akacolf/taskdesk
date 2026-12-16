@@ -46,7 +46,10 @@
 .side-drawer-list { padding: 1px 0 4px; }
 .side-drawer-list .srow { padding: 5px 8px; }
 .side-drawer-list .srow-title { font-weight: 400; color: var(--ink-muted); }
-.side-drawer-list .srow.sel { background: var(--surface); }
+.srow.sel { z-index: 1; }
+.srow.sel:not(.prio, .offer) { background: var(--sidebar-sel); }
+.srow.sel .srow-title { font-weight: 600; }
+.srow-selection { position: absolute; inset: 0; border: 1px solid var(--ink-faint); border-radius: inherit; pointer-events: none; }
 .side-drawer-list .srow.sel .srow-title { color: var(--ink); }
 .side-drawer-empty { padding: 4px 8px 6px; font-size: var(--fs-xs); color: var(--ink-faint); }
 .side-actions.compact > .side-sort-slot { order: 1; flex: none; flex-basis: auto; margin-top: 6px; display: flex; align-items: center; }

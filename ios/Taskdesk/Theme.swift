@@ -244,7 +244,7 @@ struct FlowLayout: Layout {
         for row in arrange(width: bounds.width, subviews: subviews) {
             var x = bounds.minX
             for i in row.items {
-                let s = subviews[i].sizeThatFits(.unspecified)
+                let s = size(subviews[i], width: bounds.width)
                 subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
                 x += s.width + spacing
             }
@@ -252,12 +252,20 @@ struct FlowLayout: Layout {
         }
     }
 
+    /// A child's natural size, but never wider than the line: a long one gets the line's width (and wraps or truncates
+    /// inside) instead of running out of the card.
+    private func size(_ v: LayoutSubview, width: CGFloat) -> CGSize {
+        let s = v.sizeThatFits(.unspecified)
+        guard width.isFinite, s.width > width else { return s }
+        return v.sizeThatFits(ProposedViewSize(width: width, height: nil))
+    }
+
     private struct Row { var items: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
 
     private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
         var rows = [Row()]
         for i in subviews.indices {
-            let s = subviews[i].sizeThatFits(.unspecified)
+            let s = size(subviews[i], width: width)
             if !rows[rows.count - 1].items.isEmpty && rows[rows.count - 1].width + spacing + s.width > width { rows.append(Row()) }
             var r = rows[rows.count - 1]
             r.width += (r.items.isEmpty ? 0 : spacing) + s.width

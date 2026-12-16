@@ -43,7 +43,7 @@ money or messages to others; never a looser limit), run it again, resume a pause
 ## 3. Nightly care
 
 The nightly retro became the nightly care run: one "Nightly care" task per person with one job at 03:30
-(`server/retro.ts`; on servers and on computers alike, except a computer's private side while it is linked to a server).
+(`server/retro.ts`; on servers and on computers alike, except a computer linked to a server, whose server runs it).
 Its runs follow `kit/retro/NIGHTLY.md` as before, and Taskdesk adds the care steps to the prompt when the run starts
 (`careNightlyNote`):
 
@@ -129,6 +129,8 @@ Like the web, Update settings also has:
   (`GET /api/devices`, the rows of `deviceRows` in `web/devices.ts`; cases `devices`).
 - **Your computers** (on a server): the update channel of Taskdesk on each paired computer, picked here and switched by
   the computer itself (`POST /api/mac/update-channel {channel, mac?}`, below). Offline or too old a computer says so.
+  Each also has **Update now** (below), with the computer's own steps under it; off while it runs, when the computer
+  says it is up to date, and offline.
 - **Update progress:** Update now shows the update's steps, a progress bar, what happens now and the time, read every
   2 s from `GET /api/server-update` (`updateView` and `serverFeed` of `web/updateprogress.ts`; cases `progress` and
   `feed`). A failure stays with Try again; an end goes after 2 s.
@@ -142,6 +144,28 @@ in its hello and stats. `POST /api/mac/update-channel {channel: stable|beta|edge
 itself (`channelHere` in `server/macagent.ts`, `channelAnswer` in `electron/computeragent.cjs`) and follows it from its
 next update. It is no job, so the computer guard asks nothing. 409 when the computer is offline or too old; a computer
 that runs a checkout by hand (no channel file) refuses. The phone listener allows it and `GET /api/devices`.
+
+## Update now on a paired computer
+
+Web, iPhone and Android, Settings › Maintenance › Your computers (on a server): `POST /api/mac/update {mac?}` (the
+person's own click only, 403 for agents; the phone listener allows it) sends the named action `taskdesk.update`
+(`server/macactions.ts`, no argument, no shell) over the computer channel (`updateComputerNow` in
+`server/macchannel.ts`, rules in `server/computerupdate.ts`). The computer updates its own install the way its own
+Update Now does:
+
+- a Mac that runs `~/.taskdesk/app`: `scripts/update-mac.sh --now` (`updateHere` in `server/macagent.ts`);
+- the Mac app that carries the service: the service leaves `~/.taskdesk/update-request.json`, the app takes it within
+  2 s and runs its updater (`watchUpdateRequests` in `electron/main.cjs`); a closed app says so;
+- the desktop app on Windows and the Linux AppImage: its updater (`remoteUpdate` in `electron/main.cjs`, through
+  `electron/computeragent.cjs`); a Linux .deb or .rpm answers `package`: the system's package manager updates it;
+- a checkout run by hand has no cap `update-now` and refuses.
+
+The answer is `{state: started|latest|package}`. The steps come back as `info.update` of `GET /api/mac` (a Mac's
+service reads `~/.taskdesk/update-progress.json`, which update-mac.sh and the Mac app write; the desktop app sends its
+updater's steps; `update-progress` on the channel), shown with `updateView`; `info.available` says whether a newer
+version is out (false: the button reads Up to date). With the computer guard on, it needs an approval like a command
+(scope `shell`, request of task `update`); the Windows and Linux desktop app asks nothing locally, since no command of
+the server runs there, only its own updater with the newest signed release of its channel.
 
 ## API (`server/routes/care.ts`; the phone listener allows the status and the settings)
 

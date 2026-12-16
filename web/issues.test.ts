@@ -2,7 +2,7 @@
 // columns each shows, the quick add, the simple checklist's sections and the sidebar's count.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanWho, dueSections, forPeople, lanesFor, myOpenCount, nextWho, othersShown, quickAddHow, shownFor, visibleGroupIds, todoStyleOf, whoShown, WHO } from './issues.ts';
+import { boardLaneIds, cleanWho, peopleLaneName, type Who, dueSections, forPeople, lanesFor, myOpenCount, nextWho, othersShown, quickAddHow, shownFor, visibleGroupIds, todoStyleOf, whoShown, WHO } from './issues.ts';
 
 const items = [
   { status: 'todo', assignee: 'me' },
@@ -192,6 +192,7 @@ test('the shared Display cases (web/issues.cases.json, also run by the phone app
     dueOrdering: { rows: Row[]; ordering: { order: Parameters<typeof orderSorter>[0]; dir: 'asc' | 'desc'; expect: string }[] };
     names: { titles: string[]; titleOrder: string[]; labels: string[]; labelOrder: string[] };
     defaults: { list: string; board: string; boardHasNone: boolean }; recent: { now: number; cases: { status: string; doneAgoDays: number; shown: boolean }[] };
+    lanes: { cases: { who: Who; team: boolean; lanes: string[]; people: string }[] };
   };
   for (const o of c.ordering) assert.equal([...c.rows].sort(orderSorter<Row>(o.order, o.dir)).map((x) => x.n).join(''), o.expect, `${o.order} ${o.dir}`);
   for (const o of c.dueOrdering.ordering) assert.equal([...c.dueOrdering.rows].sort(orderSorter<Row>(o.order, o.dir)).map((x) => x.n).join(''), o.expect, `due times: ${o.order} ${o.dir}`);
@@ -205,6 +206,10 @@ test('the shared Display cases (web/issues.cases.json, also run by the phone app
   assert.equal(cleanGroupBy(null, 'board'), c.defaults.board);
   assert.equal(groupingsFor('board').some((x) => x.id === 'none'), c.defaults.boardHasNone);
   for (const r of c.recent.cases) assert.equal(recentEnough({ status: r.status, doneAt: c.recent.now - r.doneAgoDays * 86_400_000, updatedAt: 0 }, c.recent.now), r.shown, JSON.stringify(r));
+  for (const l of c.lanes.cases) {
+    assert.deepEqual(boardLaneIds(l.who, l.team), l.lanes, `lanes ${JSON.stringify(l)}`);
+    assert.equal(peopleLaneName(l.who, l.team), l.people, `people's lane ${JSON.stringify(l)}`);
+  }
 });
 
 test('a drop into a label column tags the label as it is written ("Bug"), not as its lower-case column key', () => {

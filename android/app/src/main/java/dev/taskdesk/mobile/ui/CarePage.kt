@@ -101,6 +101,33 @@ fun CarePage(
         computerBusy = false
     }
 
+    // Update now on a paired computer (POST /api/mac/update): its own install updates; the steps come with /api/mac.
+    var updatingMac by remember { mutableStateOf<String?>(null) }
+    fun updateComputer(m: MacPage.Paired) = scope.launch {
+        val c = call ?: return@launch
+        updatingMac = m.id
+        runCatching { c.send<UpdateAnswer>("/api/mac/update", mapOf("mac" to m.id)) }
+            .onSuccess { a ->
+                computerNote = Note(true, when (a.state) {
+                    "latest" -> tr("Taskdesk on {computer} is up to date", "computer" to m.label)
+                    "package" -> tr("Taskdesk on {computer} is updated by its system's package manager (sudo apt upgrade or sudo dnf upgrade)", "computer" to m.label)
+                    else -> tr("Updating Taskdesk on {computer}…", "computer" to m.label)
+                })
+                loadDevices()
+            }
+            .onFailure { computerNote = Note(false, it.message ?: tr("Did not work")) }
+        updatingMac = null
+    }
+    // While an update runs on one of them: read the computers again every 2 s for its steps.
+    val anyRunning = computers.any { m -> m.info?.update?.let { !CareRules.ended(it) } == true }
+    LaunchedEffect(anyRunning) {
+        while (anyRunning) {
+            kotlinx.coroutines.delay(2_000)
+            val c = call ?: break
+            runCatching { c.read<MacPage>("/api/mac") }.onSuccess { computers = it.macs }
+        }
+    }
+
     LaunchedEffect(Unit) {
         if (load != null) runCatching { load() }.onSuccess { care = it; failed = null }.onFailure { if (care == null) failed = it.message ?: tr("Could not load") }
     }
@@ -139,7 +166,10 @@ fun CarePage(
         computerNote?.let { n -> item { NoteRow(n) } }
         if (isServer && computers.isNotEmpty()) {
             item { Head(tr("Your computers")) }
-            computers.forEach { m -> item(key = "pc-" + m.id) { ComputerChannelRow(m, !computerBusy && !offline) { ch -> pickChannel(m, ch) } } }
+            computers.forEach { m ->
+                item(key = "pc-" + m.id) { ComputerChannelRow(m, !computerBusy && !offline) { ch -> pickChannel(m, ch) } }
+                if (m.canSwitchChannel && m.canUpdate) item(key = "pcu-" + m.id) { ComputerUpdateRow(m, !offline && updatingMac == null, updatingMac == m.id) { updateComputer(m) } }
+            }
             item { SetFoot(tr("The update channel of Taskdesk on each of your computers; the computer switches it itself")) }
         }
         devices?.takeIf { it.isNotEmpty() }?.let { list ->
@@ -274,6 +304,42 @@ private fun careUpstreamText(repo: String, github: String?, sending: Boolean): S
 
 @kotlinx.serialization.Serializable private data class DeviceList(val devices: List<SeenDevice> = emptyList())
 @kotlinx.serialization.Serializable private data class ChannelAnswer(val channel: String = "")
+@kotlinx.serialization.Serializable private data class UpdateAnswer(val state: String = "started")
+
+/** Your computers › Update now: that computer updates its own install to the newest version of its channel; its steps
+ *  show here as it reports them. Off while it runs, when it is up to date, and offline. */
+@Composable
+private fun ComputerUpdateRow(m: MacPage.Paired, enabled: Boolean, asking: Boolean, update: () -> Unit) {
+    val p = LocalPalette.current
+    val feed = m.info?.update
+    val running = feed != null && !CareRules.ended(feed)
+    val upToDate = m.info?.available == false
+    val v = feed?.let { CareRules.updateView(it) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                when {
+                    v != null -> {
+                        Text(v.line, color = p.ink)
+                        v.detail?.takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.inkFaint) }
+                    }
+                    upToDate -> Text(tr("Taskdesk there is up to date"), color = p.inkFaint)
+                }
+            }
+            androidx.compose.material3.OutlinedButton(onClick = update, enabled = enabled && !asking && !running && !upToDate) {
+                Text(if (running) tr("Updating…") else if (upToDate) tr("Up to date") else tr("Update now"), modifier = Modifier.busy(asking))
+            }
+        }
+        if (v != null && running) {
+            Progress(
+                value = v.percent,
+                tone = if (v.tone == "failed") ProgressTone.bad else ProgressTone.ok,
+                label = tr("Update progress"),
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+}
 
 /** Update settings › Your computers: one paired computer and its own update channel, picked here, switched there. */
 @Composable

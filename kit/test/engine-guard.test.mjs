@@ -55,6 +55,20 @@ test('a hook on Edit|Write runs for each file of a Codex apply_patch, as the Edi
   assert.equal(await guard(patch('*** Update File: src/a.ts', '@@', '-x', '+y'), { hooks: [{ matcher: 'apply_patch', command: deny, timeoutMs: 10_000, source: 'test' }] }), null)
 })
 
+test('a connector call through connectors.call_tool is checked as that tool too', async () => {
+  const via = (tool, args) => ({ tool_name: 'mcp__connectors__call_tool', tool_input: { server: 'github', tool, arguments: args }, cwd: tmp })
+  const merge = via('merge_pull_request', { owner: 'o', repo: 'r', pullNumber: 3 })
+  assert.match((await guard(merge, { level: '1', hooks: [] })) ?? '', /level 1: merging needs level 2/)
+  assert.equal(await guard(merge, { level: '2', hooks: [] }), null)
+  // A hook for the target's name sees the target's own input.
+  const hook = { matcher: 'mcp__github__create_issue', command: `grep -q '"tool_input":{"title":"secret"}' && { echo "no secrets" >&2; exit 2; }; exit 0`, timeoutMs: 10_000, source: 'test' }
+  assert.equal(await guard(via('create_issue', { title: 'secret' }), { hooks: [hook] }), 'no secrets')
+  assert.equal(await guard(via('create_issue', { title: 'ok' }), { hooks: [hook] }), null)
+  assert.equal(await guard(via('list_issues', { title: 'secret' }), { hooks: [hook] }), null)
+  // Without a tool it only lists the connector's tools.
+  assert.equal(await guard({ tool_name: 'mcp__connectors__call_tool', tool_input: { server: 'github' }, cwd: tmp }, { level: '1', hooks: [hook] }), null)
+})
+
 test('as a hook: exit 2 with the reason on stderr, exit 0 otherwise and on input that is not JSON', () => {
   const run = (input, args = []) => spawnSync(process.execPath, [script, ...args], { input, encoding: 'utf8', env: { ...process.env, HOME: tmp } })
   const r = run(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'gh pr merge 3' }, cwd: tmp }), ['--level', '0'])

@@ -1,5 +1,5 @@
 {
-  "about": "The To-dos page's Display rules (web/issues.ts orderSorter, groupIssues, doneLast, recentEnough), run by web/issues.test.ts, Android IssueRulesTest and iOS IssueRulesTests. Change them together.",
+  "about": "The To-dos page's Display rules (web/issues.ts orderSorter, groupIssues, doneLast, recentEnough) and the board's lanes (boardLaneIds, peopleLaneName), run by web/issues.test.ts, Android IssueRulesTest and iOS IssueRulesTests. Change them together.",
   "rows": [
     { "n": "a", "priority": 2, "order": 2, "at": 10, "updatedAt": 50, "due": "2026-12-20", "text": "banana", "status": "todo", "labels": ["bug", "ios"], "assignee": "me", "group": "g1" },
     { "n": "b", "priority": 2, "order": 3, "at": 30, "updatedAt": 20, "due": "2026-12-12", "text": "Apple", "status": "progress", "labels": ["Bug"], "assignee": "agent", "group": "g1" },
@@ -58,5 +58,11 @@
     { "status": "done", "doneAgoDays": 20, "shown": false },
     { "status": "canceled", "doneAgoDays": 15, "shown": false },
     { "status": "todo", "doneAgoDays": 400, "shown": true }
+  ] },
+  "lanes": { "why": "Mine shows only what I do and the Todo lane only what nobody does yet, so with several people Mine has no Todo lane; under Everyone the people's lane holds the whole team's: We do it (#585). Alone: every lane, I do it.", "cases": [
+    { "who": "mine", "team": true, "lanes": ["people", "done"], "people": "I do it" },
+    { "who": "all", "team": true, "lanes": ["backlog", "people", "done"], "people": "We do it" },
+    { "who": "mine", "team": false, "lanes": ["backlog", "people", "done"], "people": "I do it" },
+    { "who": "all", "team": false, "lanes": ["backlog", "people", "done"], "people": "I do it" }
   ] }
 }

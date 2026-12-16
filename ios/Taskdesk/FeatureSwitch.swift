@@ -81,7 +81,8 @@ struct FeatureFacts: Equatable {
     /// The web's FEATURES, in its order (the labels are the spec's rows on their pages).
     static let all: [Feature] = [
         Feature(id: "developer", label: SettingsTree.App.developer, about: "Folders and branches on New task, the terminal, code changes, places, the machine list and model details"), // i18n-ignore: tr() where shown
-        Feature(id: "inbox", label: "Inbox", about: "Mail and chats other people send you, sorted and drafted by agents (G M)"), // i18n-ignore: tr() where shown
+        // EXPERIMENTAL BETA — NOT READY TO USE: Inbox is hidden by default. Opt in only in Settings › App › Advanced (web).
+        Feature(id: "inbox", label: "Inbox", about: "Experimental beta (not ready to use): mail and chats other people send you, sorted and drafted by agents (G M)"), // i18n-ignore: tr() where shown
         Feature(id: "assistant", label: SettingsTree.Chats.assistant, about: "Talk to your agent from WhatsApp, Telegram, Slack, Discord or email"), // i18n-ignore: tr() where shown
         Feature(id: "passwords", label: SettingsTree.Passwords.passwords, about: "Taskdesk's own vaults: logins, cards and passkeys for agents and your phone"), // i18n-ignore: tr() where shown
         Feature(id: "computerUse", label: SettingsTree.Mac.computerUse, about: "Agents use apps on your computer in the background (Cua Driver); the computer asks for its permissions once"), // i18n-ignore: tr() where shown

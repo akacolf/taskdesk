@@ -143,11 +143,10 @@ function createWatcher({ base, headers = {}, fetchImpl, onRead, log = () => {}, 
 
 /**
  * Which saved servers get a watcher: every one but the current. `local` (this computer's own service) only where it
- * runs while a server is shown (the Mac: the private side) and not while its own window is open (that window tells
- * itself). A server on the Taskdesk network needs its own node running (main.cjs starts it in the background).
+ * runs while a server is shown (the Mac). A server on the Taskdesk network needs its own node running (main.cjs starts it in the background).
  */
-function watchPlan(entries, currentId, { localRuns = false, privateOpen = false } = {}) {
-  return entries.filter((e) => e.id !== currentId && (e.id !== 'local' || (localRuns && !privateOpen)));
+function watchPlan(entries, currentId, { localRuns = false } = {}) {
+  return entries.filter((e) => e.id !== currentId && (e.id !== 'local' || localRuns));
 }
 
 /** The pending "open this task" after a click switched servers: kept only for that server and for 2 minutes. */

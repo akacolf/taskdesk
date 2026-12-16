@@ -2,7 +2,7 @@
 // teammate may do. App sets it once /api/me answers; components read it while they render (like mode.ts).
 // Single-user (the Mac, or a server without people.json): nothing changes, every helper says "mine" and "allowed".
 import type { ChatEvent, KitConnector, Task } from './api.ts';
-import { inBotTeam, needsPerson, viewOf, type PeopleTask, type ViewTask } from './view.ts';
+import { inBotTeam, needsPerson, offeredTo, viewOf, type PeopleTask, type ViewTask } from './view.ts';
 import { t as tr } from './i18n.ts';
 
 /** `avatar`: the address of the person's profile picture (server/avatars.ts), when they have one; else the initial. */
@@ -46,7 +46,8 @@ export function isMine(t: Pick<Task, 'owner'>): boolean {
 /** Things only the owner of a task may do (server/authz.ts). Reply, answer, next step, stop and resume are shared. */
 export type OwnerAction = 'archive' | 'unarchive' | 'delete' | 'rename' | 'remind' | 'schedule' | 'model' | 'place' | 'command' | 'terminal' | 'open-claude' | 'browser';
 
-export const canDo = (t: Pick<Task, 'owner'> | null | undefined, _action: OwnerAction): boolean => !t || isMine(t);
+export const canDo = (t: (Pick<Task, 'owner'> & PeopleTask) | null | undefined, action: OwnerAction): boolean =>
+  !t || isMine(t) || (action === 'unarchive' && !!me.person && offeredTo(t, me.person));
 
 // One sentence per action (one key each, so German can order the words its own way).
 const ONLY: Record<OwnerAction, string> = {
@@ -73,12 +74,13 @@ export const nextWho = (w: Who): Who => (w === 'mine' ? 'all' : 'mine');
 /**
  * The task list for the filter. Single-user: all. "Everyone": all, also the Bots a teammate works with.
  * "Mine": only the tasks I own; a teammate's Bot only in Needs you,
- * and only when it asks me (view.ts `needsPerson`).
+ * and only when it asks me (view.ts `needsPerson`). A teammate's task or Bot offered to me (handover.ts) too, until I
+ * take it or say no: its takeover card is only for me.
  */
 export const filterTasks = <T extends Pick<Task, 'owner'> & PeopleTask & ViewTask>(tasks: T[], who: Who): T[] => {
   if (!me.multiplayer || who === 'all') return tasks;
   const p = me.person;
-  return tasks.filter((t) => (t.bot && p && viewOf(t) === 'input' ? needsPerson(t, p) : isMine(t)));
+  return tasks.filter((t) => (p && offeredTo(t, p)) || (t.bot && p && viewOf(t) === 'input' ? needsPerson(t, p) : isMine(t)));
 };
 /** A Bot I see in my Bots: mine or one I am on the team of. */
 export const myBot = (t: PeopleTask) => !me.multiplayer || !me.person || inBotTeam(t, me.person) || (!t.owner && me.admin === true);
