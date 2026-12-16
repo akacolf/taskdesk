@@ -671,8 +671,10 @@ const sectionOf = (text, heading) => {
   return m ? m[1].trim() : ''
 }
 
-/** Codex: one note per "# Task Group" of MEMORY.md, and the profile and preferences of memory_summary.md / MEMORY.md. */
-export function codexItems(dir) {
+/** Codex: one note per "# Task Group" of MEMORY.md, and the profile and preferences of memory_summary.md / MEMORY.md.
+ * A group's folder (applies_to: cwd=…) is kept as ~/… under the home, as Claude Code's project notes are, so the note
+ * fits the same project on another computer or the server after memory sync. */
+export function codexItems(dir, home = os.homedir()) {
   const items = []
   const read = (f) => {
     try {
@@ -693,7 +695,7 @@ export function codexItems(dir) {
       const body = block.replace(/^# Task Group:.*\n?/, '').replace(/^### rollout_summary_files[\s\S]*?(?=^#{1,3} |(?![\s\S]))/gm, '').trim()
       const sub = noteName(title)
       if (!sub) continue
-      items.push({ key: `${mem.src}#${title}`, name: `codex-${sub}`, ...(sub === slugOf(title) ? {} : { title }), type: 'project', description: scope || title, body, mtime: mem.mtime, project: cwd && path.isAbsolute(cwd) ? cwd : null })
+      items.push({ key: `${mem.src}#${title}`, name: `codex-${sub}`, ...(sub === slugOf(title) ? {} : { title }), type: 'project', description: scope || title, body, mtime: mem.mtime, project: cwd && path.isAbsolute(cwd) ? homeRelative(cwd, home) : null })
     }
   }
   const profile = [sum && sectionOf(sum.text, 'User Profile'), mem && sectionOf(mem.text, 'User Profile')].filter(Boolean).join('\n')
@@ -747,7 +749,7 @@ export function antigravityItems(dir) {
  */
 export function importOthers({ home = os.homedir(), store = new Store(storeDir(home), home), env = process.env, now = Date.now(), tz = null } = {}) {
   const sources = [
-    ...codexFolders(home, env).map((d) => ({ from: d, source: 'codex', items: () => codexItems(d) })),
+    ...codexFolders(home, env).map((d) => ({ from: d, source: 'codex', items: () => codexItems(d, home) })),
     ...antigravityFolders(home).map((d) => ({ from: d, source: 'antigravity', items: () => antigravityItems(d) })),
   ]
   const res = { imported: [], updated: [], skipped: 0, secrets: [], renamed: [], from: sources.map((s) => s.from) }
@@ -846,9 +848,10 @@ export function projectPath(encoded, home = os.homedir()) {
     return null
   }
   const found = walk('/', 0)
-  if (!found) return null
-  return found === home || found.startsWith(`${home}/`) ? found.replace(home, '~') : found
+  return found ? homeRelative(found, home) : null
 }
+/** A folder under the home as ~/…; others as they are. */
+const homeRelative = (p, home) => (p === home || p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p)
 const firstLine = (body) => oneLine(body.split('\n').find((l) => l.trim()) ?? '').replace(/^[#>*-]+\s*/, '').slice(0, 150)
 
 /**

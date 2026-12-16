@@ -453,6 +453,7 @@ test('import: Codex memories and Antigravity Knowledge Items come in like Claude
     '- deploy, staging',
     '# Task Group: Release notes',
     'scope: Writing release notes',
+    `applies_to: cwd=${home}/Source/notes; reuse_rule=same repo`,
     '## Reusable knowledge',
     '- notes go in CHANGELOG.md',
     '',
@@ -472,7 +473,10 @@ test('import: Codex memories and Antigravity Knowledge Items come in like Claude
   const deploy = store.get('codex-billing-service-deploys')
   assert.equal(deploy.type, 'project')
   assert.equal(deploy.source, 'codex')
-  assert.equal(deploy.project, '/home/a/Source/billing')
+  assert.equal(deploy.project, '/home/a/Source/billing', 'a folder outside the home stays as it is')
+  // Under the home: ~/…, like Claude Code's project notes, so it fits the same project on the server after memory sync.
+  assert.equal(store.get('codex-release-notes').project, '~/Source/notes')
+  assert.equal(codexItems(codex, home).find((i) => i.name === 'codex-release-notes').project, '~/Source/notes')
   assert.equal(deploy.description, 'How the billing service is built and shipped')
   assert.doesNotMatch(deploy.body, /rollout_summaries/)
   assert.equal(store.get('codex-user-preferences').type, 'feedback')
