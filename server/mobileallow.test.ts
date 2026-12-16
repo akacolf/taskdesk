@@ -363,7 +363,7 @@ test('Settings › Memory on the phone: the notes, one note, save, forget, resto
   ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
 });
 
-test('Settings › Chat apps on the phone: WhatsApp and the other messengers set up, link and allow; no sending', () => {
+test('Settings › Messenger apps on the phone: WhatsApp and the other messengers set up, link and allow; no sending', () => {
   for (const [m, p] of [
     ['GET', '/api/chat'],
     ['GET', '/api/whatsapp'],

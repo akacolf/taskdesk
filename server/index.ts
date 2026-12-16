@@ -516,7 +516,7 @@ function handleMcpRequest(req: http.IncomingMessage, res: http.ServerResponse, u
   if (!vault && connector === CHAT_CONTEXT) {
     req.resume();
     const context = chatContextFor(taskId);
-    json(res, context === null ? 404 : 200, context === null ? { error: 'Not a chat task' } : { context });
+    json(res, context === null ? 404 : 200, context === null ? { error: 'Not a chat' } : { context });
     return;
   }
   readBody(req)

@@ -127,7 +127,7 @@ const missing = (what = 'Not in the demo'): DemoAnswer => ({ status: 404, body: 
 function newTask(s: DemoState, now: number, prompt: string, cwd: unknown, d: DemoData): Obj {
   s.n += 1;
   const id = `t${s.n}`;
-  const title = (prompt.split('\n')[0] || 'New task').slice(0, 48);
+  const title = (prompt.split('\n')[0] || 'New chat').slice(0, 48);
   const t: Obj = { id, title, cwd: typeof cwd === 'string' && cwd ? cwd : `${d.dir}api`, status: 'working', busy: true, updatedAt: now, now: { text: d.newTaskNow } };
   s.tasks.unshift(t);
   s.events[id] = [{ id: `u${s.n}`, at: now, kind: 'user', text: prompt, by: 'person', mode: 'continue' }];
@@ -231,7 +231,7 @@ export function handle(s: DemoState, method: string, path: string, body: unknown
   if (url === '/api/tasks' && method === 'POST') {
     const todo = b.todo as Obj | undefined;
     const own = todo?.id ? s.todos.find((x) => x.id === todo.id) : undefined;
-    return ok(newTask(s, now, String(own?.text ?? (typeof b.prompt === 'string' && b.prompt.trim() ? b.prompt : 'New task')), b.cwd, d));
+    return ok(newTask(s, now, String(own?.text ?? (typeof b.prompt === 'string' && b.prompt.trim() ? b.prompt : 'New chat')), b.cwd, d));
   }
   if (p[1] === 'settings' && p.length === 3) {
     // Settings the person changes in the demo stay for the demo only.

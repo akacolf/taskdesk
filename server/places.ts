@@ -230,7 +230,7 @@ export async function prepareFolder(p: Place, localCwd: string, log: (text: stri
     `${placeGhToken() ?? ''}\n`,
   );
   if (r.code !== 0) {
-    throw new Error(`Could not clone ${origin} on ${p.name}: ${r.err.trim().slice(0, 300)}\nCheck that ${hubOwns()} GitHub login (\`gh auth status\`) can read it, or move this task back to ${serverLabel()}.`);
+    throw new Error(`Could not clone ${origin} on ${p.name}: ${r.err.trim().slice(0, 300)}\nCheck that ${hubOwns()} GitHub login (\`gh auth status\`) can read it, or move this chat back to ${serverLabel()}.`);
   }
   return dir;
 }

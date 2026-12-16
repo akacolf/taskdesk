@@ -259,8 +259,16 @@ final class LiveBrowser: ObservableObject {
     /// most two frames on their way and makes them no larger than shown.
     /// `focus`: tell this app when a tap focuses a text field, so the keyboard comes up by itself.
     func sendSize() {
-        let b = UIScreen.main.bounds.size
-        send(["t": "size", "ack": true, "focus": true, "w": Int(b.width.rounded()), "h": Int(b.height.rounded()), "dpr": Double(UIScreen.main.scale), "zoom": Double(zoom)])
+        let screen = Self.screen
+        let b = screen?.bounds.size ?? .zero
+        send(["t": "size", "ack": true, "focus": true, "w": Int(b.width.rounded()), "h": Int(b.height.rounded()), "dpr": Double(screen?.scale ?? 2), "zoom": Double(zoom)])
+    }
+
+    /// The screen the app shows on, from its window scene: on the iPhone Duo `UIScreen.main` is ambiguous (two displays,
+    /// Apple deprecates it there) and went stale when the app moved between them.
+    private static var screen: UIScreen? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen
     }
 
     /// The person zoomed the picture: frames as sharp as the zoom needs (the server keeps them at most 1600 px).
@@ -279,7 +287,7 @@ final class LiveBrowser: ObservableObject {
         fit = size
         desktop = size == nil
         if let size {
-            send(["t": "viewport", "on": true, "w": Int(size.width.rounded()), "h": Int(size.height.rounded()), "dpr": Double(UIScreen.main.scale), "mobile": true, "reload": reload])
+            send(["t": "viewport", "on": true, "w": Int(size.width.rounded()), "h": Int(size.height.rounded()), "dpr": Double(Self.screen?.scale ?? 2), "mobile": true, "reload": reload])
         } else {
             send(["t": "viewport", "on": false, "reload": reload])
         }

@@ -172,7 +172,7 @@ export function useModels() {
   };
 }
 
-/** What the task runs on; a click opens "Model of this task" (⌘K → Model). */
+/** What the task runs on; a click opens "Model of this chat" (⌘K → Model). */
 export function ModelLabel({ task, button }: { task: Task; button?: boolean }) {
   const tr = useT();
   const { taskLabel, providerKind, providers } = useModels();
@@ -183,7 +183,7 @@ export function ModelLabel({ task, button }: { task: Task; button?: boolean }) {
   const logo = <Logo kind={providerKind(task.provider) ?? (task.provider || 'claude')} size={12} />;
   if (!button) return <span className="model-label">{logo}<span className="model-text">{text}</span></span>;
   return (
-    <Button variant="ghost" size="sm" className="link-btn model-btn" data-tip={`${text}${account ? ` · ${accountLabel(account)}` : ''} · ${tr('Change the model of this task · ⌘K → Model')}`} onClick={() => window.dispatchEvent(new CustomEvent('taskdesk:cmd', { detail: 'model' }))}>
+    <Button variant="ghost" size="sm" className="link-btn model-btn" data-tip={`${text}${account ? ` · ${accountLabel(account)}` : ''} · ${tr('Change the model of this chat · ⌘K → Model')}`} onClick={() => window.dispatchEvent(new CustomEvent('taskdesk:cmd', { detail: 'model' }))}>
       {logo}
       <span className="model-text">{text}</span>
     </Button>

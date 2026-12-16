@@ -42,7 +42,7 @@ struct NewTaskView: View {
         NavigationStack {
             Form {
                 if store.offline { Section { OfflineNote() }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()) }
-                Section(tr("Task")) {
+                Section(tr("Chat")) {
                     // As in the reply box: tap the mic to speak the task, live grey text shows while recording and
                     // transcribing, ✓ puts the cleaned text into the box to edit, and Start sends it once ready.
                     VoiceObserving(voice: voice, dictation: dictation) {
@@ -95,7 +95,7 @@ struct NewTaskView: View {
                     Section {
                         ForEach(voiceOutbox.unsentNewTasks) { it in unsentRow(it) }
                     } header: { Text(tr("Not started")) } footer: {
-                        Text(tr("These voice tasks could not start. The recordings are kept on this {device} until you send or delete them.", ["device": Device.name]))
+                        Text(tr("These new chats by voice could not start. The recordings are kept on this {device} until you send or delete them.", ["device": Device.name]))
                     }
                 }
                 if store.me?.incognito == true {
@@ -121,7 +121,7 @@ struct NewTaskView: View {
                 } footer: {
                     if cwd == "auto", let f = project?.cwd, !f.isEmpty {
                         Text(tr("Default working folder: {folder}", ["folder": f]))
-                    } else if cwd == "auto" { Text(tr("Taskdesk picks the folder from the task, or makes a new one.")) }
+                    } else if cwd == "auto" { Text(tr("Taskdesk picks the folder from the chat, or makes a new one.")) }
                 }
                 }
                 if !incognito && store.developer { Section { modelField } }
@@ -143,7 +143,7 @@ struct NewTaskView: View {
                 if let error { Text(error).foregroundStyle(.red) }
                 // More drafts that did not start wait: one comes back each time New task opens empty (web NewSession).
                 if !store.waitingDrafts.isEmpty {
-                    Text(prompt.isEmpty ? tr("Reopen New task to recover the saved draft.") : tr("Send or clear this draft, then reopen New task to recover the previous one."))
+                    Text(prompt.isEmpty ? tr("Reopen New chat to recover the saved draft.") : tr("Send or clear this draft, then reopen New chat to recover the previous one."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -158,7 +158,7 @@ struct NewTaskView: View {
                     }
                 }
             }
-            .navigationTitle(project.map { tr("New task in {project}", ["project": $0.name]) } ?? tr("New task"))
+            .navigationTitle(project.map { tr("New chat in {project}", ["project": $0.name]) } ?? tr("New chat"))
             .scrollDismissesKeyboard(.interactively)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -330,7 +330,7 @@ struct NewTaskView: View {
             .map { $0.replacing(#/[ \t]+/#, with: " ").trimmingCharacters(in: .whitespaces) }
             .first(where: { !$0.isEmpty }) ?? ""
         // The server's title for a voice task until its transcript is in (routes/tasks.ts VOICE_TITLE).
-        let title = first.count > 80 ? String(first.prefix(77)) + "…" : (first.isEmpty ? (voice ? "Voice message" : "New task") : first)
+        let title = first.count > 80 ? String(first.prefix(77)) + "…" : (first.isEmpty ? (voice ? "Voice message" : "New chat") : first)
         return TaskItem(id: id, title: title, prompt: text, cwd: cwd == "auto" || incognito ? "~" : cwd, status: "working", busy: true, pending: nil, updatedAt: now, createdAt: now, place: place.isEmpty || incognito ? nil : place, owner: store.me?.person, incognito: incognito ? true : nil)
     }
 
@@ -386,7 +386,7 @@ struct NewTaskView: View {
                     return
                 }
                 store.drop(id)
-                let why = tr("The task did not start: {message}", ["message": error.localizedDescription])
+                let why = tr("The chat did not start: {message}", ["message": error.localizedDescription])
                 store.waitingDrafts.append(WaitingDraft(text: text, id: id, projectId: incognito ? nil : projectId, error: why))
                 store.failure = why
             }
@@ -431,7 +431,7 @@ struct SettingsView: View {
     @State private var updateLoaded = false
     /// SERVER = DESKTOP = MOBILE: set when this app is not on the server's channel (server/track.ts).
     @State private var track: TrackReport?
-    /// The side products' switches and use: the Chat apps row's state (Off while the personal assistant is off).
+    /// The side products' switches and use: the Messenger apps row's state (Off while the personal assistant is off).
     @State private var facts: FeatureFacts?
     /// Keys that need the person (a missing value, a failed check), for the Keys row.
     @State private var keysNeed = 0
@@ -615,7 +615,7 @@ struct SettingsView: View {
     /// The Sessions row's hint: what differs from the defaults, else "Default".
     private var behaviorSummary: String {
         var on: [String] = []
-        if autoNext { on.append(tr("Next task")) }
+        if autoNext { on.append(tr("Next chat")) }
         if store.me?.workingChip == true { on.append(tr("Working chip")) }
         return on.isEmpty ? tr("Default") : on.joined(separator: " · ")
     }
@@ -708,7 +708,7 @@ struct NotificationsView: View {
                     ? tr("This build of the app has no push notifications (it was built without a paid Apple developer team). Everything else works: open the app to see what needs you. For push, build it with a paid team and give Taskdesk an Apple push key (docs/iphone.md).")
                     : push.serverReady == false && push.enabled
                     ? tr("Taskdesk cannot reach this phone: it has no Apple push key for this app and its push relay is off or not reachable. Its admin adds a key with scripts/push-key.sh or leaves TASKDESK_PUSH_RELAY on (docs/iphone.md). Open the app to see what needs you.")
-                    : push.enabled ? tr("A tap opens the task or the request.") : tr("Off: Taskdesk sends this {device} no notifications. Requests for your computer and protected accounts still wait in the app.", ["device": Device.name])))
+                    : push.enabled ? tr("A tap opens the chat or the request.") : tr("Off: Taskdesk sends this {device} no notifications. Requests for your computer and protected accounts still wait in the app.", ["device": Device.name])))
             }
             if push.enabled && push.permission != .denied && !push.buildHasNoPush {
                 // Sound when a task needs you, like the web's switch and Sound picker (PushSound.swift): picking plays it.
@@ -728,7 +728,7 @@ struct NotificationsView: View {
                         }
                     }
                 } footer: {
-                    Text(tr("Plays on a task's notification, also while the app is open. System sound: this device's own. This device only."))
+                    Text(tr("Plays on a chat's notification, also while the app is open. System sound: this device's own. This device only."))
                 }
                 Section {
                     ForEach(Push.kinds) { k in
@@ -828,7 +828,7 @@ struct AppView: View {
                 Toggle(tr(A.haptics), isOn: $haptics)
                     .tint(Palette.live)
             } header: { Text(tr(A.thisDevice)) } footer: {
-                Text(tr("Full width: on a wide screen a task opens with the chat over the whole width. This device only."))
+                Text(tr("Full width: on a wide screen a chat opens over the whole width. This device only."))
             }
             Section {
                 Button { showTour = true } label: { Label(tr(A.welcomeTour), systemImage: "hand.wave") }
@@ -931,7 +931,7 @@ struct BehaviorView: View {
                         .tint(Palette.live)
                 }
             } header: { Text(tr(B.needsYou)) } footer: {
-                Text(personalError ?? tr("Urgency: the most important tasks in Needs you come first. Next task: after a decision, the next task that needs you opens by itself; this device only. Runs: a workflow run or a Bot's wake-up with only a low-impact report goes back to Scheduled or Bots; the report stays in its chat."))
+                Text(personalError ?? tr("Urgency: the most important chats in Needs you come first. Next chat: after a decision, the next chat that needs you opens by itself; this device only. Runs: a scheduled run or a Bot's wake-up with only a low-impact report goes back to Scheduled or Bots; the report stays in its chat."))
             }
             if personal != nil || store.me?.namesInAppLanguage != nil {
                 Section {
@@ -945,7 +945,7 @@ struct BehaviorView: View {
                             .tint(Palette.live)
                     }
                 } header: { Text(tr(B.newTasks)) } footer: {
-                    Text(namesError ?? tr("Default folder: new tasks with the Automatic folder start here when your message names no project. Follow-ups: agents start no new task for a follow-up and propose no splits. On all your devices."))
+                    Text(namesError ?? tr("Default folder: new chats with the Automatic folder start here when your message names no project. Follow-ups: agents start no new chat for a follow-up and propose no splits. On all your devices."))
                 }
             }
         }
@@ -1091,7 +1091,7 @@ struct VoiceView: View {
 
     /// The footer: what each row does, and the scope.
     private var note: String {
-        let s = tr("Voice input: the mic in the reply box and in New task. On all your devices.") + " " + tr("Speech service: who makes the final text. On this {device}, Apple's speech to text makes it and Taskdesk gets only the text; voice messages are always transcribed by Taskdesk. Live text: a quick preview in this language while you speak. This device only.", ["device": Device.name])
+        let s = tr("Voice input: the mic in the reply box and in New chat. On all your devices.") + " " + tr("Speech service: who makes the final text. On this {device}, Apple's speech to text makes it and Taskdesk gets only the text; voice messages are always transcribed by Taskdesk. Live text: a quick preview in this language while you speak. This device only.", ["device": Device.name])
         return SpeechToText.deviceAvailable ? s : s + " " + tr("Needs iOS 26.")
     }
 

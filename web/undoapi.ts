@@ -30,9 +30,9 @@ const setupBack: Record<string, string> = { done: "undone", undone: "done", skip
 export const UNDO_TABLE: Record<string, Entry> = {
   // Tasks and the agent. Archive, unarchive and reminders record at the click (App.tsx remember).
   action: {
-    what: (a) => (a[1] === "stop" ? t("Stopped the agent") : a[1] === "unschedule" ? t("Ended the workflow") : t("Deleted a task")),
+    what: (a) => (a[1] === "stop" ? t("Stopped the agent") : a[1] === "unschedule" ? t("Ended the schedule") : t("Deleted a chat")),
     skip: (a) => !["stop", "unschedule", "delete"].includes(String(a[1])),
-    why: (a) => (a[1] === "unschedule" ? t("Ask the task's agent to schedule it again.") : t("The task is gone.")),
+    why: (a) => (a[1] === "unschedule" ? t("Ask the chat's agent to schedule it again.") : t("The chat is gone.")),
     inverse: (api, a) => (a[1] === "stop" ? () => api.action(...([a[0], "resume"] as never[])) : null),
   },
   setContext: {
@@ -73,13 +73,13 @@ export const UNDO_TABLE: Record<string, Entry> = {
   next: { what: () => t("Picked a next step"), why: MESSAGE },
   nextMany: { what: () => t("Picked next steps"), why: MESSAGE },
   compact: { what: () => t("Compacted the chat"), why: () => t("The summary already replaced the conversation.") },
-  rewind: { what: () => t("Rewound the task"), why: () => t("The later messages and file changes are gone from the chat.") },
-  startNow: { what: () => t("Started a waiting task now"), why: () => t("Its turn already started; stop it with X.") },
-  setPlace: { what: () => t("Moved a task to another place"), why: () => t("It moved with a handover; move it back with ⇧P.") },
+  rewind: { what: () => t("Rewound the chat"), why: () => t("The later messages and file changes are gone from the chat.") },
+  startNow: { what: () => t("Started a waiting chat now"), why: () => t("Its turn already started; stop it with X.") },
+  setPlace: { what: () => t("Moved a chat to another place"), why: () => t("It moved with a handover; move it back with ⇧P.") },
   brief: { what: () => t("Asked for a brief"), why: MESSAGE },
   replyBugCard: { what: () => t("Answered the bug report card"), why: () => t("The answer is already sent.") },
   bugSend: { what: () => t("Sent a bug report"), why: () => t("The report is already sent.") },
-  bugGithub: { what: () => t("Took a bug report to GitHub"), why: () => t("A task already started on it; stop it with X.") },
+  bugGithub: { what: () => t("Took a bug report to GitHub"), why: () => t("A chat already started on it; stop it with X.") },
   fixSystem: {
     what: () => t("Started an agent to free up this computer"),
     inverse: (api, _a, t) => {
@@ -91,11 +91,11 @@ export const UNDO_TABLE: Record<string, Entry> = {
   handoverTask: { what: () => t("Changed the handover offer"), why: () => t("Take an offer back with Hand over to… (⇧L).") },
   takeBot: { what: () => t("Answered the Bot offer"), why: () => t("The answer is already sent.") },
   endBot: { what: () => t("Ended a Bot"), why: () => t("Make it a Bot again in Hire a Bot (⇧N).") },
-  unscheduleJob: { what: () => t("Ended a workflow job"), why: () => t("Ask the task's agent to schedule it again.") },
-  pauseJob: { what: () => t("Paused a workflow job"), inverse: (api, a) => () => api.resumeJob(...([a[0], a[1]] as never[])) },
-  resumeJob: { what: () => t("Resumed a workflow job"), inverse: (api, a) => () => api.pauseJob(...([a[0], a[1]] as never[])) },
-  runJob: { what: () => t("Ran a workflow now"), why: () => t("The run already started.") },
-  moveJob: { what: () => t("Moved a workflow job"), why: () => t("Move it back in the panel.") },
+  unscheduleJob: { what: () => t("Ended a schedule"), why: () => t("Ask the chat's agent to schedule it again.") },
+  pauseJob: { what: () => t("Paused a schedule"), inverse: (api, a) => () => api.resumeJob(...([a[0], a[1]] as never[])) },
+  resumeJob: { what: () => t("Resumed a schedule"), inverse: (api, a) => () => api.pauseJob(...([a[0], a[1]] as never[])) },
+  runJob: { what: () => t("Ran a scheduled chat now"), why: () => t("The run already started.") },
+  moveJob: { what: () => t("Moved a schedule"), why: () => t("Move it back in the panel.") },
   // Setup checklist: ticks and skips go back.
   setupItem: {
     what: (a) => ({ done: t("Ticked a setup item"), undone: t("Unticked a setup item"), skip: t("Put a setup item off"), decline: t("Said no to a setup item"), unskip: t("Brought a setup item back") })[String(a[1])] ?? t("Changed a setup item"),
@@ -148,9 +148,9 @@ export const UNDO_TABLE: Record<string, Entry> = {
   removePerson: { what: () => t("Removed a person from the server"), why: SECURITY },
   newInvite: { what: () => t("Made an invite link"), why: SECURITY },
   // WhatsApp
-  whatsappLink: { what: () => t("Linked WhatsApp"), why: () => t("Unlink it in Settings › Chat apps › WhatsApp.") },
+  whatsappLink: { what: () => t("Linked WhatsApp"), why: () => t("Unlink it in Settings › Messenger apps › WhatsApp.") },
   whatsappUnlink: { what: () => t("Unlinked WhatsApp"), why: () => t("Link it again with a new QR code.") },
-  whatsappAllow: { what: () => t("Changed who may write on WhatsApp"), why: () => t("Change the list again in Settings › Chat apps › WhatsApp.") },
+  whatsappAllow: { what: () => t("Changed who may write on WhatsApp"), why: () => t("Change the list again in Settings › Messenger apps › WhatsApp.") },
   whatsappInvite: { what: () => t("Made a WhatsApp invite"), why: () => t("The code is out; it runs out after 24 h.") },
   whatsappNewChat: { what: () => t("Started a new WhatsApp chat"), why: () => t("The old chat is in the chat log.") },
   // Passwords and website logins
@@ -184,7 +184,7 @@ export const UNDO_TABLE: Record<string, Entry> = {
   macUnpair: { what: () => t("Unpaired a computer"), why: SECURITY },
   macPrimary: { what: () => t("Changed the default computer"), why: () => t("Pick it again in ⇧D.") },
   macAuto: { what: () => t("Changed “Run without asking”"), why: SECURITY },
-  macClosing: { what: () => t("Moved tasks off your computer"), why: () => t("They go on on the server; move one back with ⇧P.") },
+  macClosing: { what: () => t("Moved chats off your computer"), why: () => t("They go on on the server; move one back with ⇧P.") },
   macGuard: { what: () => t("Changed the Mac guard"), why: SECURITY },
   macGuardForget: { what: () => t("Forgot the phone"), why: SECURITY },
   macGuardWindow: { what: () => t("Changed how long an approval lasts"), why: SECURITY },
@@ -212,6 +212,7 @@ export const UNDO_TABLE: Record<string, Entry> = {
   setGithubApp: { what: () => t("Changed the GitHub App"), why: () => t("Set the other app again in Settings › Connectors › GitHub and sign in again.") },
   // Server browser
   setHomeIp: { what: () => t("Changed the home IP settings"), why: () => t("Change it again in the browser's settings.") },
+  setCardTick: { what: () => t("Changed a card's tickbox"), why: () => t("Click it again on the card.") },
   browserRoute: { what: () => t("Changed where a site goes out"), why: () => t("Change it again in the browser's settings.") },
   setSensitiveSites: { what: () => t("Changed the sensitive sites"), why: () => t("Change the list again.") },
   macBrowserSettings: { what: () => t("Changed the Taskdesk Chrome settings"), why: () => t("Change them again.") },

@@ -560,9 +560,9 @@ export function offerReport(taskId: string, source: Exclude<ReportSource, 'manua
   addEvent(taskId, {
     kind: 'ask',
     question: 'Report this error to the Taskdesk team?',
-    context: `${source === 'orchestrator' ? 'Taskdesk noticed a problem' : 'Taskdesk hit an error'}: ${short}\n\nVia GitHub, an agent writes a public issue in ${reportRepo()} with steps to reproduce it and shows it to you before it posts; it signs you in to GitHub first if needed and changes no code.${reportUrl() ? ` Via Email, Taskdesk sends it to ${SUPPORT_EMAIL}, not public; no mail account needed.` : ''} Either way it holds the error with its stack trace, the versions and this task's technical steps (no chat text), with keys, emails, names, addresses and hosts masked.`,
+    context: `${source === 'orchestrator' ? 'Taskdesk noticed a problem' : 'Taskdesk hit an error'}: ${short}\n\nVia GitHub, an agent writes a public issue in ${reportRepo()} with steps to reproduce it and shows it to you before it posts; it signs you in to GitHub first if needed and changes no code.${reportUrl() ? ` Via Email, Taskdesk sends it to ${SUPPORT_EMAIL}, not public; no mail account needed.` : ''} Either way it holds the error with its stack trace, the versions and this chat's technical steps (no chat text), with keys, emails, names, addresses and hosts masked.`,
     options: [
-      { label: 'Report it (via GitHub)', reply: 'bug-github', description: `A new task writes a public issue in ${reportRepo()} for you to review; no fork, no code change` },
+      { label: 'Report it (via GitHub)', reply: 'bug-github', description: `A new chat writes a public issue in ${reportRepo()} for you to review; no fork, no code change` },
       ...(reportUrl() ? [{ label: 'Report it (via Email)', reply: 'bug-send', description: `To ${SUPPORT_EMAIL}, not public` }] : []),
       { label: 'Show me how the report will look first', reply: 'bug-look', description: 'Opens the report: what goes along, a screenshot and your note' },
       { label: 'Not now', reply: 'bug-no' },
@@ -597,7 +597,7 @@ export function offerDraft(taskId: string, kind: ReportKind, title: string, body
   const card = addEvent(taskId, {
     kind: 'ask',
     question: `Report this ${what} to the Taskdesk team?`,
-    context: `**${t}**\n\n${b}\n\n---\n\nVia GitHub, a new task posts it as a public issue in ${reportRepo()} with your GitHub account, exactly as shown (keys, emails, names and hosts are masked).${reportUrl() ? ` Via Email, Taskdesk sends exactly this text to ${SUPPORT_EMAIL}, not public.` : ''} To change it, write what to change.`,
+    context: `**${t}**\n\n${b}\n\n---\n\nVia GitHub, a new chat posts it as a public issue in ${reportRepo()} with your GitHub account, exactly as shown (keys, emails, names and hosts are masked).${reportUrl() ? ` Via Email, Taskdesk sends exactly this text to ${SUPPORT_EMAIL}, not public.` : ''} To change it, write what to change.`,
     options: [
       { label: 'Report it (via GitHub)', reply: 'report-send', description: `Post it in ${reportRepo()} (public)` },
       ...(reportUrl() ? [{ label: 'Report it (via Email)', reply: 'report-email', description: `To ${SUPPORT_EMAIL}, not public` }] : []),

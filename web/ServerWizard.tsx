@@ -368,7 +368,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
             </Button>
           )}
           {demoOn && (
-            <Button variant="ghost" size="sm" className="tw-local" onClick={openDemo} tip={tr('Try Taskdesk with sample tasks first. Nothing leaves this computer (D)')}>
+            <Button variant="ghost" size="sm" className="tw-local" onClick={openDemo} tip={tr('Try Taskdesk with sample chats first. Nothing leaves this computer (D)')}>
               {tr('Try the demo')}
             </Button>
           )}

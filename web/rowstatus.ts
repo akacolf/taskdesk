@@ -85,6 +85,6 @@ export function rowMarkLabel(t: RowTask, mark: RowMark): string | null {
 
 /** The plain English text of a word without a time ("Your turn", "Error", …); `now`, `back`, `nextRun` need theirs. */
 export const ROW_WORD_TEXT: Record<RowWord, string> = {
-  room: 'Waiting for room', now: 'Working', passkey: 'Passkey', back: 'Later', later: 'Later', nextRun: 'Workflow',
-  workflow: 'Workflow', loginExpired: 'Login expired', noModel: 'No model', limit: 'Limit', turnFailed: 'Turn failed', error: 'Error', done: 'Done', yourTurn: 'Your turn', '': '',
+  room: 'Waiting for room', now: 'Working', passkey: 'Passkey', back: 'Later', later: 'Later', nextRun: 'Scheduled',
+  workflow: 'Scheduled', loginExpired: 'Login expired', noModel: 'No model', limit: 'Limit', turnFailed: 'Turn failed', error: 'Error', done: 'Done', yourTurn: 'Your turn', '': '',
 };

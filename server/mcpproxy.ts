@@ -13,7 +13,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -117,15 +117,19 @@ function oauthKey(item: Record<string, unknown> | null, name: string, url: strin
 }
 
 /** OAuth for an HTTP connector with this Mac's login. A refresh is written back, so Claude Code here keeps working. */
-function keychainAuth(name: string, url: string): OAuthClientProvider {
+export function keychainAuth(name: string, url: string): OAuthClientProvider {
   let kept: OAuthEntry | null = null; // a refresh the Keychain did not take
-  const entry = (): OAuthEntry | null => {
+  // The SDK reads redirectUrl and clientMetadata sync, after it awaited clientInformation(): the last read's value.
+  let redirectUri: string | undefined;
+  const entry = async (): Promise<OAuthEntry | null> => {
     if (kept) return kept;
-    const item = readLive();
+    const item = await readLive();
     const k = oauthKey(item, name, url);
-    return k ? ((item!.mcpOAuth as Record<string, OAuthEntry>)[k] ?? null) : null;
+    const e = k ? ((item!.mcpOAuth as Record<string, OAuthEntry>)[k] ?? null) : null;
+    redirectUri = e?.redirectUri;
+    return e;
   };
-  const redirect = () => entry()?.redirectUri ?? 'http://localhost/callback';
+  const redirect = () => redirectUri ?? 'http://localhost/callback';
   return {
     get redirectUrl() {
       return redirect();
@@ -133,12 +137,12 @@ function keychainAuth(name: string, url: string): OAuthClientProvider {
     get clientMetadata() {
       return { redirect_uris: [redirect()], client_name: 'Claude Code' };
     },
-    clientInformation() {
-      const e = entry();
+    async clientInformation() {
+      const e = await entry();
       return e?.clientId ? { client_id: e.clientId, ...(e.clientSecret ? { client_secret: e.clientSecret } : {}) } : undefined;
     },
-    tokens() {
-      const e = entry();
+    async tokens() {
+      const e = await entry();
       if (!e?.accessToken) return undefined;
       return {
         access_token: e.accessToken,
@@ -147,10 +151,10 @@ function keychainAuth(name: string, url: string): OAuthClientProvider {
         ...(e.expiresAt ? { expires_in: Math.max(0, Math.round((e.expiresAt - Date.now()) / 1000)) } : {}),
       };
     },
-    saveTokens(t) {
+    async saveTokens(t) {
       const fresh = { accessToken: t.access_token, ...(t.refresh_token ? { refreshToken: t.refresh_token } : {}), ...(t.expires_in ? { expiresAt: Date.now() + t.expires_in * 1000 } : {}) };
       try {
-        updateLive((item) => {
+        await updateLive((item) => {
           const k = oauthKey(item, name, url);
           if (!k) return;
           const all = item.mcpOAuth as Record<string, OAuthEntry>;
@@ -158,7 +162,7 @@ function keychainAuth(name: string, url: string): OAuthClientProvider {
         });
         kept = null;
       } catch (e) {
-        kept = { ...(entry() ?? {}), ...fresh };
+        kept = { ...((await entry()) ?? {}), ...fresh };
         console.error(`taskdesk: ${name}: the refreshed login could not be saved to the Keychain (${(e as Error).message}); it is kept in memory`);
       }
     },
@@ -329,10 +333,36 @@ const macOs = (cfg: Cfg) => (cfg.type as string | undefined) === 'mac' && (!cfg.
 
 type Req = { jsonrpc: '2.0'; id: string | number; method: string; params?: Record<string, unknown> };
 
+/** One request on the shared connection. A 404 for its session means the server forgot it (restart, expiry) and did not
+ *  handle the request, so it is sent once more on a new connection. The old one closes after its last call: closing it
+ *  earlier would fail the calls still waiting on it, which get their own 404. */
+async function request(key: string, cacheKey: string, name: string, cfg: Cfg, cwd: string, m: Req, signal?: AbortSignal, again = false) {
+  if (signal?.aborted) throw signal.reason ?? new Error('Cancelled');
+  const client = await upstream(key, cacheKey, name, cfg, cwd);
+  if (signal?.aborted) throw signal.reason ?? new Error('Cancelled');
+  const running = ups.get(key);
+  if (running) running.busy++;
+  try {
+    return await client.request({ method: m.method, params: m.params } as never, ResultSchema, { signal, timeout: CALL_TIMEOUT, resetTimeoutOnProgress: true });
+  } catch (e) {
+    const lost = e instanceof StreamableHTTPError && e.code === 404 && !!client.transport?.sessionId;
+    if (!lost || again) throw e;
+    // Another call may have opened the new connection already: that one stays.
+    if (running && ups.get(key) === running) {
+      if (running.timer) clearTimeout(running.timer);
+      ups.delete(key);
+    }
+  } finally {
+    if (running) {
+      running.busy--;
+      running.last = Date.now();
+      if (!running.busy && ups.get(key) !== running) void client.close().catch(() => {});
+    }
+  }
+  return request(key, cacheKey, name, cfg, cwd, m, signal, true);
+}
+
 async function answer(key: string, cacheKey: string, name: string, cfg: Cfg, cwd: string, m: Req, signal?: AbortSignal): Promise<{ result?: unknown; error?: { code: number; message: string; data?: unknown } }> {
-  const throwIfAborted = () => {
-    if (signal?.aborted) throw signal.reason ?? new Error('Cancelled');
-  };
   const cached = loadCache()[cacheKey];
   if (m.method === 'ping') return { result: {} };
   if (m.method === 'initialize') {
@@ -353,20 +383,7 @@ async function answer(key: string, cacheKey: string, name: string, cfg: Cfg, cwd
   }
   const isList = m.method.endsWith('/list') && !m.params?.cursor;
   if (isList && fresh(cached) && cached!.lists[m.method]) return { result: cached!.lists[m.method] };
-  throwIfAborted();
-  const client = await upstream(key, cacheKey, name, cfg, cwd);
-  throwIfAborted();
-  const running = ups.get(key);
-  if (running) running.busy++;
-  let result;
-  try {
-    result = await client.request({ method: m.method, params: m.params } as never, ResultSchema, { signal, timeout: CALL_TIMEOUT, resetTimeoutOnProgress: true });
-  } finally {
-    if (running) {
-      running.busy--;
-      running.last = Date.now();
-    }
-  }
+  const result = await request(key, cacheKey, name, cfg, cwd, m, signal);
   if (isList) {
     const entry = currentEntry(cacheKey);
     // The same list again (the common case) changes nothing on disk: no rewrite of the whole file.

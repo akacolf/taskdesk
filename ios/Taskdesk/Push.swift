@@ -19,11 +19,6 @@ final class Push: NSObject, ObservableObject {
     @Published var approveNow: String?
     /// A tap on a Mac guard request: open Settings › Your Mac.
     @Published var openMac = false
-    /// A tap on "Link <computer> again" (the security switch's last step, routes/passwords.ts switch-phone): Your
-    /// computer opens and starts linking at once (MacView takes it back to false).
-    @Published var relinkNow = false
-    /// When the app last opened Your computer by itself for a computer to link again (at most every 10 minutes).
-    private var relinkAskedAt: Date?
     /// A tap on a to-do reminder: open the To-dos list.
     @Published var openTodos = false
     /// A priority task's card came in while the app is open (`priority: true` in the push): the list loads again at
@@ -46,11 +41,11 @@ final class Push: NSObject, ObservableObject {
     /// The kinds of notifications, as server/push.ts `NOTIFY_KINDS` names them. Each can be turned off on its own.
     struct Kind: Identifiable { let id: String; let title: String; let detail: String }
     static var kinds: [Kind] { [
-        Kind(id: "question", title: tr("Questions"), detail: tr("A task asks you something or waits for your reply")),
+        Kind(id: "question", title: tr("Questions"), detail: tr("A chat asks you something or waits for your reply")),
         Kind(id: "approval", title: tr("Approvals"), detail: tr("{biometry} requests: protected accounts, your computer, logins, cards, SMS codes, passkeys", ["biometry": Biometry.name])),
-        Kind(id: "done", title: tr("Done"), detail: tr("A task finished and shows its result")),
-        Kind(id: "problem", title: tr("Errors and limits"), detail: tr("A task stopped with an error or hit a usage limit")),
-        Kind(id: "reminder", title: tr("Back from Later"), detail: tr("A task you put away comes back")),
+        Kind(id: "done", title: tr("Done"), detail: tr("A chat finished and shows its result")),
+        Kind(id: "problem", title: tr("Errors and limits"), detail: tr("A chat stopped with an error or hit a usage limit")),
+        Kind(id: "reminder", title: tr("Back from Later"), detail: tr("A chat in Later comes back")),
         Kind(id: "todo", title: tr("To-do reminders"), detail: tr("A reminder you set on a to-do")),
         Kind(id: "account", title: tr("Logins and handovers"), detail: tr("A login or connector broke, a Bot is handed over to you")),
     ] }
@@ -199,13 +194,9 @@ final class Push: NSObject, ObservableObject {
         guard ApprovalCenter.shared.shown.isEmpty, let data = ApprovalCenter.shared.vault,
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         let logins = o["logins"] as? [String: Any]
-        if logins?["macToAdd"] is [String: Any] && MacGuardKey.pairedLoginsKey != nil { openMac = true; return }
-        // A computer made its new, safer key (the security switch) and waits for this phone to link it again: the
-        // phone asks by itself, so nobody has to find the page (MacView's "Link … again").
-        if logins?["relink"] is [String: Any], relinkAskedAt.map({ Date().timeIntervalSince($0) > 600 }) ?? true {
-            relinkAskedAt = Date()
-            openMac = true
-        }
+        // A pending security switch is handled by the approval poll, including while the app stays open.
+        if !(logins?["relink"] is [String: Any]), logins?["macToAdd"] is [String: Any],
+           MacGuardKey.pairedLoginsKey != nil { openMac = true }
     }
 
     /// A test notification to this person's phones. Returns what to show.
@@ -282,7 +273,7 @@ final class Push: NSObject, ObservableObject {
             // Not sent: say so, so the answer is not silently lost (a tap opens the task).
             let c = UNMutableNotificationContent()
             c.title = tr("Not sent")
-            c.body = tr("Taskdesk was not reachable. Open the task to answer.")
+            c.body = tr("Taskdesk was not reachable. Open the chat to answer.")
             c.userInfo = sid.map { ["taskId": id, "sid": $0] } ?? ["taskId": id]
             c.threadIdentifier = PushBadges.thread(sid: sid, taskId: id)
             try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "failed-\(PushBadges.thread(sid: sid, taskId: id))", content: c, trigger: nil))
@@ -363,7 +354,10 @@ extension Push: UNUserNotificationCenterDelegate {
         let info = PushSeal.opened(notification.request.content.userInfo)
         // A server no longer saved: nothing shows.
         if !PushBadges.known(info["sid"] as? String) { return [] }
-        // Only suppress the banner when the approval popup takes its place. Linking needs a tap.
+        if ComputerPush(info) == .relink, await ApprovalCenter.shared.refreshRelink(sid: info["sid"] as? String) {
+            return [.list]
+        }
+        // Regular approvals have their own popup.
         if ComputerPush.usesApprovalPopup(info) {
             await ApprovalCenter.shared.refresh(force: true)
             return [.list]
@@ -414,12 +408,9 @@ extension Push: UNUserNotificationCenterDelegate {
             return
         }
         if await switchTo(sid) { try? await Task.sleep(for: .milliseconds(300)) }
-        // A pairing request opens Your computer. A tap on the security switch also starts linking again.
-        if let computer = ComputerPush(info) {
-            await MainActor.run {
-                Push.shared.relinkNow = computer == .relink
-                Push.shared.openMac = true
-            }
+        // A tap opens the page. Only the button there starts a new pairing.
+        if ComputerPush(info) != nil {
+            await MainActor.run { Push.shared.openMac = true }
             return
         }
         if ComputerPush.usesApprovalPopup(info) {

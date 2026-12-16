@@ -113,6 +113,36 @@ test('job: Google wants a password → the kit is stopped, the error says what t
   assert.match(j.to!, /^taskdesk:\/\/logins\?connectorLogin=google-work&error=Google\+needs/);
 });
 
+test('job on a sealed connector: a failure shows on its row (needs-login with the error) until a sign-in succeeds', async () => {
+  // The kit's row of a sealed Google account (signed in while its seal opens), with what withSeal adds from the job.
+  const row = (signedInAt = '2026-12-12T00:00:00Z') => {
+    const failed = L.signinFailedOf('alice', 'google-sealed', signedInAt);
+    const c = { name: 'google-sealed', kind: 'local', email: EMAIL, loginable: true, signedIn: true, level: 'approval' as const, sealed: true, signedInAt, ...(failed ? { signinFailed: failed } : {}) };
+    return L.summarize({ person: 'alice', port: 1, connectors: [c] }, []).connectors[0];
+  };
+  // An earlier test's failure of another connector does not count here.
+  assert.ok(L.signinFailedOf('alice', 'google-work'));
+  assert.equal(row().state, 'ok');
+  G.setGoogleSigninIo({ login: async (_p, _n, onLine) => (onLine(URL_LINE), { ok: false, error: 'login: google-sealed: exited early (1)' }), browser: async () => null, drive: async () => 'stuck', done: () => {} });
+  const j = G.ticketJob(G.googleTicket('alice', 'google-sealed', EMAIL), 'alice', 'google-sealed')!;
+  await G.runJob(alice, j);
+  assert.equal(j.state, 'error');
+  const bad = row();
+  assert.equal(bad.state, 'needs-login');
+  assert.equal(bad.error, `${L.SIGNIN_FAILED}${j.error}`);
+  assert.ok(bad.errorAt);
+  assert.equal(bad.canLogin, true);
+  assert.equal(L.reasonOf(bad), bad.error, 'Needs you, the notice and the push say why');
+  // A sign-in the kit recorded after the failure (`taskdesk login` in a terminal) ends it; so does a job that succeeds.
+  assert.equal(row(new Date(Date.now() + 1000).toISOString()).state, 'ok');
+  G.setGoogleSigninIo({ login: async (_p, _n, onLine) => (onLine(URL_LINE), { ok: true }), drive: async () => 'done' });
+  const ok = G.ticketJob(G.googleTicket('alice', 'google-sealed', EMAIL), 'alice', 'google-sealed')!;
+  await G.runJob(alice, ok);
+  assert.equal(ok.state, 'ok');
+  assert.equal(L.signinFailedOf('alice', 'google-sealed'), null);
+  assert.equal(row().state, 'ok');
+});
+
 test('the route: status only with the ticket, the page escapes the address', async () => {
   const res = () => {
     const r = { status: 0, headers: {} as Record<string, string>, body: '', writeHead(s: number, h: Record<string, string>) { r.status = s; r.headers = h; return r; }, end(b: string) { r.body = b; } };

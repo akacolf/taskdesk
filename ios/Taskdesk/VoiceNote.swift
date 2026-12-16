@@ -429,7 +429,7 @@ struct VoiceBubble: View {
                 .buttonStyle(.plain)
                 .disabled(busy)
                 .opacity(busy ? 0.5 : 1)
-                .accessibilityHint(action == .cancel ? tr("Stops transcribing; the agent gets the recording and the task goes on") : tr("Transcribes the recording again; the agent gets the text"))
+                .accessibilityHint(action == .cancel ? tr("Stops transcribing; the agent gets the recording and the chat goes on") : tr("Transcribes the recording again; the agent gets the text"))
             }
         }
         .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 10)

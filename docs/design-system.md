@@ -68,8 +68,8 @@ problem fails; a fixed one asks you to lower the baseline (`--update`), so it ca
 
 - The phone apps use the web's zinc colors. Their page background is the web's `--sidebar` tone, so white cards
   stand off it. The named differences (each with its reason in `design/tokens.json`, `mobile`): the amber of priority
-  tasks (`prio`, `prio-soft`), darker on the phones, because there the ⚡ and the time left are small text; `live`,
-  the phones' green for a running task; `action`, ink on the phones (no blue accent there).
+  chats (`prio`, `prio-soft`), darker on the phones, because there the ⚡ and the time left are small text; `live`,
+  the phones' green for a running chat; `action`, ink on the phones (no blue accent there).
 - On the phones the status dots, usage bars, error notes and loading states use the parts (loading:
   `ios/Taskdesk/Loading.swift`, `android/…/ui/Loading.kt`, docs/ui.md "Loading and motion"). Still drawn by hand on
   purpose: the animated dots of a working row, the voice recorder's light and player bar, and colour swatches of

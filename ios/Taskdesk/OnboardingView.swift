@@ -205,7 +205,7 @@ struct OnboardingView: View {
         return VStack(alignment: .leading, spacing: 14) {
             heading(modelReady ? tr("Your AI account is connected") : tr("Connect your AI account"),
                     modelReady ? tr("That is the one thing Taskdesk needs. Then an agent sets up the rest with you: your apps and the phone.")
-                        : tr("Your agents think with an AI subscription you already have. Sign in once; Taskdesk uses it for every task."))
+                        : tr("Your agents think with an AI subscription you already have. Sign in once; Taskdesk uses it for every chat."))
             if modelReady {
                 Label(tr("Ready"), systemImage: "checkmark.circle.fill").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.live)
                 SetupPrimaryButton(title: tr("Continue"), busy: busy) { Task { await modelDone() } }

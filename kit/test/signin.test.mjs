@@ -87,3 +87,42 @@ test('taskdesk max-age sets it and reports the end; gateway status shows it', ()
   assert.equal(fs.existsSync(tokenFile(c)), false)
   assert.throws(() => execFileSync(process.execPath, [bin, 'max-age', 'google-cli', '0'], { env, stdio: 'pipe' }))
 })
+
+test('a sealed connector (no token file here) signs in again with login --fresh: a clear sign-in Taskdesk seals, with a mint part', () => {
+  const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'taskdesk')
+  // A stand-in for workspace-mcp: without its token file it answers with Google's address and, as Google's consent
+  // would, the token file appears a moment later.
+  const fake = path.join(root, 'fake-workspace.mjs')
+  fs.writeFileSync(fake, `import fs from 'node:fs'
+import readline from 'node:readline'
+const f = process.env.WORKSPACE_MCP_CREDENTIALS_DIR + '/' + process.env.USER_GOOGLE_EMAIL + '.json'
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
+readline.createInterface({ input: process.stdin }).on('line', (l) => {
+  const m = JSON.parse(l)
+  if (m.method === 'initialize') return out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake', version: '1' } } })
+  if (m.method !== 'tools/call') return
+  if (fs.existsSync(f)) return out({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'calendars:\\n- Work' }] } })
+  setTimeout(() => fs.writeFileSync(f, JSON.stringify({ token: 'at', refresh_token: 'rt', client_id: 'cid', client_secret: 'cs', token_uri: 'https://oauth2.googleapis.com/token', scopes: ['a'] })), 200)
+  out({ jsonrpc: '2.0', id: m.id, result: { isError: true, content: [{ type: 'text', text: 'Authorization required: https://accounts.google.com/o/oauth2/auth?client_id=cid' }] } })
+})
+`)
+  const c = { ...google('sealed@example.com'), command: process.execPath, args: [fake], level: 'approval', sealed: { at: '2026-12-14T16:50:27.210Z' } }
+  fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: { 'google-sealed': c } }))
+  const env = { ...process.env, HOME: root, TASKDESK_KIT_HOME: dir, TASKDESK_KIT_SECRETS: 'file', TASKDESK_RUN_EXEC: '0' }
+  const status = () => JSON.parse(execFileSync(process.execPath, [bin, 'gateway', 'status', '--json'], { env, encoding: 'utf8' })).connectors.find((r) => r.name === 'google-sealed')
+  const before = status()
+  assert.equal(before.sealed, true)
+  assert.equal(before.signedIn, true, 'a healthy seal reports signed in')
+  assert.equal(fs.existsSync(tokenFile(c)), false)
+  const out = execFileSync(process.execPath, [bin, 'login', 'google-sealed', '--fresh'], { env, encoding: 'utf8', timeout: 30_000 })
+  assert.match(out, /https:\/\/accounts\.google\.com\//, 'Google\'s address for Taskdesk to open')
+  assert.match(out, /google-sealed works as sealed@example\.com/)
+  assert.ok(fs.existsSync(tokenFile(c)), 'the new sign-in is in the clear, where the kit looks for it')
+  assert.ok(Date.parse(loadSignins()['google-sealed'].signedInAt) > Date.now() - 60_000, 'recorded')
+  const after = status()
+  assert.equal(after.clear, true, 'Taskdesk seals it next (connseal.ts sealWaiting)')
+  assert.equal(after.sealed, undefined)
+  const exported = JSON.parse(execFileSync(process.execPath, [bin, 'cred', 'export', 'google-sealed'], { env, encoding: 'utf8' }))
+  assert.equal(exported.bundle.mint.kind, 'oauth')
+  assert.equal(exported.bundle.mint.account, 'sealed@example.com')
+})

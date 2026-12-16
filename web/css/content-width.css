@@ -1,0 +1,3 @@
+/* Pages share two content widths (:root in styles.css): --w-read for text, --w-page for lists, cards and tables. */
+/* The title bar and the group chips line up with the centered list (not while the detail pane takes the right side). */
+.issues-pg.centered:not(.with-detail) .is-top, .issues-pg.centered:not(.with-detail) .is-filters { padding-left: max(18px, calc((100% - var(--w-page)) / 2)); padding-right: max(18px, calc((100% - var(--w-page)) / 2)); }

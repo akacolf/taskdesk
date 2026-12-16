@@ -28,7 +28,7 @@ export function toggleJob(task: Task, job: WorkflowJob) {
 /** ⇧Z: pauses every run of the task, or resumes them all when all are paused. */
 export function toggleAllJobs(task: Task) {
   const jobs = task.workflow?.jobs ?? [];
-  if (!jobs.length) return flash(tr('This task has no scheduled runs.'));
+  if (!jobs.length) return flash(tr('This chat has no scheduled runs.'));
   const resume = jobs.every((j) => j.paused);
   const todo = jobs.filter((j) => !!j.paused === resume);
   Promise.all(todo.map((j) => (resume ? api.resumeJob(task.id, j.id) : api.pauseJob(task.id, j.id)))).then(
@@ -41,7 +41,7 @@ export function toggleAllJobs(task: Task) {
 export function runNextNow(task: Task) {
   const jobs = task.workflow?.jobs ?? [];
   const job = [...jobs].sort((a, b) => Number(!!a.paused) - Number(!!b.paused) || a.nextRunAt - b.nextRunAt)[0];
-  if (!job) return flash(tr('This task has no scheduled runs.'));
+  if (!job) return flash(tr('This chat has no scheduled runs.'));
   runJobNow(task, job);
 }
 

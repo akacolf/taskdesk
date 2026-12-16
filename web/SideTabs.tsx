@@ -38,7 +38,7 @@ export function SideTabs({ main, sides, current, onOpen, onNew, onClose }: Props
     );
   };
   return (
-    <div className="side-tabs" role="tablist" aria-label={tr("Chats of this task")}>
+    <div className="side-tabs" role="tablist" aria-label={tr("This chat and its side chats")}>
       {main && tab(main, false)}
       {sides.map((s) => tab(s, true))}
       {onNew && (

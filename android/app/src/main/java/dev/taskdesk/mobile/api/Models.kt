@@ -137,6 +137,9 @@ data class TaskItem(
 }
 /** "Taskdesk suggests" (merge, split, move, mac, budget, bug, …): any kind parses; the rest of its fields are read only
  *  where the app needs them. `report`: a bug offer's report id (proposal kind "bug"). */
+/** A card's tickbox: its label and whether it is ticked (the person's own tap, `card-tick`). */
+@Serializable data class CardTick(val label: String = "", val on: Boolean = true, val hint: String? = null)
+
 @Serializable data class Proposal(
     val kind: String = "",
     val report: kotlinx.serialization.json.JsonElement? = null,
@@ -184,6 +187,8 @@ data class ChatEvent(
     val browser: String? = null,
     val approval: Approval? = null,
     val proposal: Proposal? = null,
+    /** A tickbox under a card's buttons (a blocked-site card's Report to Taskdesk, server/siteblock.ts). */
+    val tick: CardTick? = null,
     val nextSteps: List<NextStep>? = null,
     val todos: List<Todo>? = null,
     val chosen: Int? = null,

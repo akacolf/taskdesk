@@ -193,7 +193,7 @@ enum PreviewLink: Equatable {
         if url.hasPrefix("/local-browser/") || url.hasPrefix("/preview/") {
             let parts = url.split(separator: "/", omittingEmptySubsequences: true)
             let file = parts.count > 2 ? parts[2...].joined(separator: "/") : ""
-            return file.isEmpty ? "Files of this task" : (file.removingPercentEncoding ?? file)
+            return file.isEmpty ? "Files of this chat" : (file.removingPercentEncoding ?? file)
         }
         guard let u = URLComponents(string: url), let host = u.host else { return url }
         let short = host.split(separator: ".").first.map(String.init) ?? host
@@ -222,7 +222,7 @@ enum PreviewLink: Equatable {
     static func detailShown(_ url: String) -> String {
         let d = detail(url)
         if d == "Shared page", case .share = NetLinks.route(url, .none) { return tr("Shared page") }
-        return (url.hasPrefix("/local-browser/") || url.hasPrefix("/preview/")) && d == "Files of this task" ? tr("Files of this task") : d
+        return (url.hasPrefix("/local-browser/") || url.hasPrefix("/preview/")) && d == "Files of this chat" ? tr("Files of this chat") : d
     }
 
     /// A `.note`'s reason in the app's language (the notes stay English: PicksTests compares them).

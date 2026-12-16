@@ -240,7 +240,7 @@ fun AddAccountScreen(api: Api, shared: Boolean, adds: Boolean = shared, onChange
                     val count = ProviderWizard.existingOf(e, existing).size
                     Text(
                         if (e.multi && count > 0) {
-                            if (e.account == true) tr("You have {n} of these already; this one is another account. Sign in with a different login next: when one account hits its limit, tasks go on with the other.", "n" to count.toString())
+                            if (e.account == true) tr("You have {n} of these already; this one is another account. Sign in with a different login next: when one account hits its limit, chats go on with the other.", "n" to count.toString())
                             else tr("You have {n} of these already; this one is added next to it.", "n" to count.toString())
                         } else "",
                         style = MaterialTheme.typography.bodySmall, color = p.inkFaint,
@@ -282,8 +282,8 @@ fun AddAccountScreen(api: Api, shared: Boolean, adds: Boolean = shared, onChange
                     val pr = prov
                     when {
                         e.kind == "claude" -> AddClaude(api, shared = shared) { email, full ->
-                            note = if (full) tr("{email} added. Your tasks now get your claude.ai connectors.", "email" to email)
-                                else if (shared) tr("{email} added. Everyone's tasks can use it.", "email" to email) else tr("{email} added. New tasks use it now.", "email" to email)
+                            note = if (full) tr("{email} added. Your chats now get your claude.ai connectors.", "email" to email)
+                                else if (shared) tr("{email} added. Everyone's chats can use it.", "email" to email) else tr("{email} added. New chats use it now.", "email" to email)
                             error = null; finish(note.orEmpty())
                         }
                         pr == null -> Busy(tr("Checking…"))
@@ -588,7 +588,7 @@ private fun KeyRow(api: Api, pr: ProviderUsage, shared: Boolean, onSaved: (Provi
                 }, enabled = !busy && value.isNotBlank()) { Text(if (busy) tr("Checking…") else tr("Save")) }
                 OutlinedButton(onClick = { open = false; value = "" }) { Text(tr("Cancel")) }
             }
-            Text(if (shared) tr("Your own key, kept on the server for your tasks only and never shown again.") else tr("Kept on the computer for your tasks and never shown again."), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
+            Text(if (shared) tr("Your own key, kept on the server for your chats only and never shown again.") else tr("Kept on the computer for your chats and never shown again."), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
         }
         error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodySmall) }
     }

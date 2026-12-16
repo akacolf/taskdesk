@@ -80,6 +80,61 @@ function mintPartOf(bundle) {
   return m;
 }
 
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+
+/**
+ * The mint part of a sign-in sealed before it carried one (sealed before the device minted, kit/lib/credseal.mjs
+ * `mintOf`, which this mirrors): from its OAuth entry, a Google token file or a Microsoft token cache. null when it has
+ * nothing a device could refresh with. A person's own OAuth app secret is not in the bundle (the kit fills it from a key
+ * at export); such a sign-in refreshes without it or fails at the provider, and needs a new sign-in either way.
+ */
+function mintOfBundle(bundle) {
+  const l = bundle?.logins;
+  if (l && typeof l === 'object') {
+    if (typeof l.refreshToken === 'string' && l.refreshToken && typeof l.clientId === 'string' && l.clientId && typeof l.tokenEndpoint === 'string') {
+      return { kind: 'oauth', tokenUrl: l.tokenEndpoint, clientId: l.clientId, ...(typeof l.clientSecret === 'string' && l.clientSecret ? { clientSecret: l.clientSecret } : {}), refreshToken: l.refreshToken, ...(typeof l.resource === 'string' && l.resource ? { resource: l.resource } : {}) };
+    }
+    if (typeof l.accessToken === 'string' && l.accessToken && !l.refreshToken) return { kind: 'static', accessToken: l.accessToken, ...(Number(l.expiresAt) > 0 ? { expiresAt: Number(l.expiresAt) } : {}) };
+    return null;
+  }
+  for (const f of Array.isArray(bundle?.files) ? bundle.files : []) {
+    let j;
+    try {
+      j = JSON.parse(f.content);
+    } catch {
+      continue;
+    }
+    if (f.env === 'WORKSPACE_MCP_CREDENTIALS_DIR' && typeof j?.refresh_token === 'string' && j.refresh_token && typeof j.client_id === 'string' && j.client_id) {
+      const scope = Array.isArray(j.scopes) ? j.scopes.join(' ') : typeof j.scopes === 'string' ? j.scopes : undefined;
+      return { kind: 'oauth', tokenUrl: typeof j.token_uri === 'string' && j.token_uri ? j.token_uri : GOOGLE_TOKEN_URL, clientId: j.client_id, ...(typeof j.client_secret === 'string' && j.client_secret ? { clientSecret: j.client_secret } : {}), refreshToken: j.refresh_token, ...(scope ? { scope } : {}), ...(typeof f.name === 'string' && f.name ? { account: f.name.replace(/\.json$/, '') } : {}) };
+    }
+    if (f.env === 'MS365_MCP_TOKEN_CACHE_PATH' && j?.RefreshToken && typeof j.RefreshToken === 'object') {
+      const rt = Object.values(j.RefreshToken).find((e) => typeof e?.secret === 'string' && e.secret && typeof e.client_id === 'string' && e.client_id);
+      if (!rt) continue;
+      // The tenant the cache's tokens were issued in (the kit takes the connector's MS365_MCP_TENANT_ID, not in the bundle).
+      const realm = Object.values(j.AccessToken ?? {}).find((e) => typeof e?.realm === 'string' && e.realm)?.realm;
+      const tenant = String(realm || 'common').replace(/[^A-Za-z0-9.-]/g, '') || 'common';
+      const targets = Object.values(j.AccessToken ?? {}).map((e) => e?.target).filter((t) => typeof t === 'string');
+      const scopes = [...new Set(targets.join(' ').split(/\s+/).filter(Boolean).filter((x) => !/^(openid|profile|offline_access|email)$/i.test(x)))];
+      const account = Object.values(j.Account ?? {}).find((a) => typeof a?.username === 'string')?.username;
+      return { kind: 'oauth', tokenUrl: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`, clientId: rt.client_id, refreshToken: rt.secret, scope: [...scopes, 'offline_access'].join(' '), ...(account ? { account } : {}) };
+    }
+  }
+  return null;
+}
+
+/**
+ * A sign-in sealed before it carried its mint part gets one from what it holds, and is sealed again with it (`moved`:
+ * the next answer carries `resealed`), so the earlier seal migrates on its first approval instead of failing for good.
+ */
+function withMintPart(held) {
+  if (held.bundle?.mint && typeof held.bundle.mint === 'object') return;
+  const m = mintOfBundle(held.bundle);
+  if (!m) return;
+  held.bundle = { ...held.bundle, mint: m };
+  held.moved = true;
+}
+
 /**
  * Refreshes at the provider: { accessToken, expiresAt, scope?, refreshToken? } (refreshToken only when the provider
  * sent a new one). A static sign-in hands over its token as it is.
@@ -151,6 +206,7 @@ async function mintFromAsk({ person, mint, vaultToken, targetToken }, { open, se
 
 /** A refresh with what the device holds (the first one, and each later one in the same approval). */
 async function mintHeld(held, { seal, fetch: f = fetch, now = Date.now() }) {
+  withMintPart(held);
   const m = mintPartOf(held.bundle);
   const got = await refresh(m, { fetch: f, now });
   let resealed;
@@ -246,4 +302,4 @@ function createMinter({ open, seal, fetch: f = fetch, now = () => Date.now(), lo
   };
 }
 
-module.exports = { fieldAad, vaultKey, readMint, refresh, rotate, mintFromAsk, mintHeld, mintPartOf, createMinter };
+module.exports = { fieldAad, vaultKey, readMint, refresh, rotate, mintFromAsk, mintHeld, mintPartOf, mintOfBundle, createMinter };

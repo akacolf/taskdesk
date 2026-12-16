@@ -790,5 +790,5 @@ export function RowMark({ mark, label: own }: { mark: RowMarkKind; label?: strin
 const ROW_MARK_LABEL: Record<RowMarkKind, string> = { // i18n-ignore
   // i18n-ignore
   working: 'Working', question: 'Needs you', passkey: 'Waits for your passkey', error: 'Error', limit: 'Limit',
-  done: 'Done', later: 'Later', workflow: 'Workflow', archived: 'Archived', idle: 'Idle',
+  done: 'Done', later: 'Later', workflow: 'Scheduled', archived: 'Archived', idle: 'Idle',
 };

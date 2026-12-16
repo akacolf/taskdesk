@@ -67,7 +67,7 @@ export function unsupported(e: Engine, cap: Exclude<keyof EngineCaps, 'label'>, 
   const on = `${name} (${ENGINES[e].label})`;
   switch (cap) {
     case 'rewind':
-      return `${on} keeps no checkpoints of the code or the conversation, so Taskdesk cannot go back to a message. Fork the task instead.`;
+      return `${on} keeps no checkpoints of the code or the conversation, so Taskdesk cannot go back to a message. Fork the chat instead.`;
     case 'forkSession':
       return `${on} cannot copy its session: the fork starts a new session with a handover of the chat.`;
     case 'compact':
@@ -75,7 +75,7 @@ export function unsupported(e: Engine, cap: Exclude<keyof EngineCaps, 'label'>, 
     case 'liveMessages':
       return `${on} reads new messages when its turn ends.`;
     case 'incognito':
-      return `${on} runs in this service's own process, so it has no empty box of its own for an incognito task.`;
+      return `${on} runs in this service's own process, so it has no empty box of its own for an incognito chat.`;
     case 'elsewhere':
       return `${on} runs only on this server or computer, not on the person's own computer as a place.`;
     case 'ssh':

@@ -14,12 +14,16 @@ test("readHidden: known rows once, in sidebar order", () => {
   assert.deepEqual(readHidden('["bots","later","bots","x"]'), ["later", "bots"]);
 });
 
+test("readHidden: an Inbox hidden by an older version drops out (its switch is the feature in Advanced)", () => {
+  assert.deepEqual(readHidden('["inbox","todos"]'), ["todos"]);
+});
+
 test("setHidden: hide and show again", () => {
-  const a = setHidden([], "inbox", true);
-  assert.deepEqual(a, ["inbox"]);
+  const a = setHidden([], "bots", true);
+  assert.deepEqual(a, ["bots"]);
   const b = setHidden(a, "later", true);
-  assert.deepEqual(b, ["later", "inbox"]);
-  assert.deepEqual(setHidden(b, "later", true), ["later", "inbox"]);
-  assert.deepEqual(setHidden(b, "inbox", false), ["later"]);
+  assert.deepEqual(b, ["later", "bots"]);
+  assert.deepEqual(setHidden(b, "later", true), ["later", "bots"]);
+  assert.deepEqual(setHidden(b, "bots", false), ["later"]);
   assert.deepEqual(setHidden([], "todos", false), []);
 });

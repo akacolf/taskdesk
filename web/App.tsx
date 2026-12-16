@@ -293,19 +293,19 @@ const EMPTY: Record<View, [string, string]> = {
   ],
   working: [
     "No agent is at work.",
-    "Start a task and the agent works on it in the background.",
+    "Start a chat and the agent works on it in the background.",
   ],
   workflows: [
     "Nothing scheduled.",
-    "Start a task with Repeat on, or ask a task to do something again and again (“check this channel every morning”). It waits here between runs.",
+    "Start a chat with Repeat on, or ask a chat to do something again and again (“check this channel every morning”). It waits here between runs.",
   ],
   reminders: [
     "Nothing for later.",
-    "Press H on a task to hide it until a time. Then it comes back to Needs you.",
+    "Press H on a chat to be reminded at a time. Then it comes back to Needs you.",
   ],
   archived: [
     "Nothing archived yet.",
-    "Press E on a task when you are done with it.",
+    "Press E on a chat when you are done with it.",
   ],
 };
 export /** The Archive list sorts by when a task was archived, not by its last change. */
@@ -377,7 +377,7 @@ const store = {
   },
 };
 
-/** Settings › Chat apps: each messenger's own mark on a small white tile (web/public/channels, as the Inbox), Email a mail icon. */
+/** Settings › Messenger apps: each messenger's own mark on a small white tile (web/public/channels, as the Inbox), Email a mail icon. */
 function ChatLogo({ id }: { id: "whatsapp" | "telegram" | "slack" | "discord" | "email" }) {
   return (
     <span className="ib-ch logo chat-logo" aria-hidden>
@@ -1023,7 +1023,7 @@ export function App() {
   // step, a reply) stays open.
   const [autoNext, setAutoNext] = useState(() => store.get("autoNext") === "1");
   const [keyHints, setKeyHints] = useState(() => store.get(KEY_HINTS_OFF) !== "0");
-  // "Sound when a task needs you" (this device, on by default): a short chime when a task newly lands in Needs you.
+  // "Sound when a chat needs you" (this device, on by default): a short chime when a task newly lands in Needs you.
   const [soundOn, setSoundOn] = useState(() => store.get(SOUND_OFF_KEY) !== "1");
   const soundRef = useRef(soundOn);
   soundRef.current = soundOn;
@@ -1609,7 +1609,7 @@ export function App() {
     setTab(viewFor(t, isMultiplayer() ? myId() : null, Date.now()));
     setSelected(t.id);
   }, []);
-  // The toast's "Next task" (→): on to the session in Needs you that waits longest.
+  // The toast's "Next chat" (→): on to the session in Needs you that waits longest.
   const toastNext = useCallback(() => {
     const id = toastRef.current?.next;
     if (!id) return;
@@ -1977,9 +1977,9 @@ export function App() {
       };
       // Z: the agent stops, the task goes, and its text comes back into New task (Tim, 07.12.2026).
       let made: Promise<unknown> = Promise.resolve();
-      record(tr("Started the new task {title}", { title: quote(t.title || text) }), async () => {
+      record(tr("Started the new chat {title}", { title: quote(t.title || text) }), async () => {
         await made.catch(() => {});
-        if (!tasksRef.current.some((x) => x.id === t.id)) throw new Error(tr("The task is gone already."));
+        if (!tasksRef.current.some((x) => x.id === t.id)) throw new Error(tr("The chat is gone already."));
         await api.action(t.id, "stop").catch(() => {});
         await api.action(t.id, "delete");
         setTasks((l) => l.filter((x) => x.id !== t.id));
@@ -2042,7 +2042,7 @@ export function App() {
       }
       storeChat(id, evs.slice(0, at).filter((e) => !("local" in e && e.local)));
       setSelected(id);
-      flash(tr("Forked into a new task"), { undo: true });
+      flash(tr("Forked into a new chat"), { undo: true });
       record(tr("Forked {title}", { title: quote(from.title) }), async () => {
         await api.action(id, "delete");
         setTasks((l) => l.filter((x) => x.id !== id));
@@ -2085,7 +2085,7 @@ export function App() {
       .then((a) => {
         if (!on) return say(tr("Keep awake off: the computer sleeps as usual."));
         if (!a.ready) return say(tr("Keep awake on, but this computer does not let Taskdesk stop sleep yet. SETUP.md, “Keep awake”, has the one-time step."));
-        say(a.working ? tr(a.working === 1 ? "Keep awake on: the computer stays awake while {n} task work, lid closed too." : "Keep awake on: the computer stays awake while {n} tasks work, lid closed too.", { n: a.working }) : tr("Keep awake on: the computer stays awake while a task works, lid closed too."));
+        say(a.working ? tr(a.working === 1 ? "Keep awake on: the computer stays awake while {n} chat work, lid closed too." : "Keep awake on: the computer stays awake while {n} chats work, lid closed too.", { n: a.working }) : tr("Keep awake on: the computer stays awake while a chat works, lid closed too."));
       })
       .catch((e) => {
         setKeepAwake(!on);
@@ -2102,7 +2102,7 @@ export function App() {
     if (!on) setWho("mine");
     api
       .saveSettings({ onlyMine: on })
-      .then(() => say(on ? tr("Only your tasks: the Everyone tab is hidden (⇧O shows it again).") : tr("The Everyone tab is back (O switches).")))
+      .then(() => say(on ? tr("Only your chats: the Everyone tab is hidden (⇧O shows it again).") : tr("The Everyone tab is back (O switches).")))
       .catch((e) => {
         setOnlyMine(!on);
         flash((e as Error).message);
@@ -2116,18 +2116,18 @@ export function App() {
     const say: typeof flash = isMuted() ? () => {} : flash;
     setAutoNext(on);
     store.set("autoNext", on ? "1" : "0");
-    say(on ? tr("After Archive or a reminder the next task that needs you opens.") : tr("After Archive or a reminder the task stays open; → opens the next one."));
+    say(on ? tr("After Archive or a reminder the next chat that needs you opens.") : tr("After Archive or a reminder the chat stays open; → opens the next one."));
   }, [flash]);
 
   const toggleSound = useCallback(() => {
     const on = !soundRef.current;
-    record(tr(on ? "{name} on" : "{name} off", { name: tr("Sound when a task needs you") }), () => togglesRef.current.toggleSound());
+    record(tr(on ? "{name} on" : "{name} off", { name: tr("Sound when a chat needs you") }), () => togglesRef.current.toggleSound());
     // Taken back by Z: the toast says "Undone: …", not this switch's own note.
     const say: typeof flash = isMuted() ? () => {} : flash;
     setSoundOn(on);
     store.set(SOUND_OFF_KEY, on ? "0" : "1");
     if (on) chime();
-    say(on ? tr("A sound plays when a task needs you.") : tr("No sound when a task needs you."));
+    say(on ? tr("A sound plays when a chat needs you.") : tr("No sound when a chat needs you."));
   }, [flash]);
 
   const toggleKeyHints = useCallback(() => {
@@ -2146,7 +2146,7 @@ export function App() {
     leaveForTask();
     setTab("working");
     setSelected(id);
-    flash(tr("Taken to GitHub: this task opens the issue and, when it can, the fix"));
+    flash(tr("Taken to GitHub: this chat opens the issue and, when it can, the fix"));
   }, [flash]); // eslint-disable-line react-hooks/exhaustive-deps
   // Bug report offers (server/bugreport.ts): each person's own, on by default.
   // Sending reports to the Taskdesk team at all (TASKDESK_REPORT_URL=off on this install: reports stay there).
@@ -2284,7 +2284,7 @@ export function App() {
     setSameTask(on);
     api
       .saveSettings({ sameTask: on })
-      .then(() => say(on ? tr("Follow-ups stay in the same task: agents offer no new-task buttons and no splits.") : tr("Agents may offer follow-ups as new tasks again.")))
+      .then(() => say(on ? tr("Follow-ups stay in the same chat: agents offer no new-chat buttons and no splits.") : tr("Agents may offer follow-ups as new chats again.")))
       .catch((e) => {
         setSameTask(!on);
         flash((e as Error).message);
@@ -2325,7 +2325,7 @@ export function App() {
       setFullContext(on);
       api
         .saveSettings({ fullContext: on })
-        .then(() => flash(on ? tr("Tasks compact only near 1M from their next message: more context, uses more of the limits.") : tr("Tasks compact at 400k again from their next message.")))
+        .then(() => flash(on ? tr("Chats compact only near 1M from their next message: more context, uses more of the limits.") : tr("Chats compact at 400k again from their next message.")))
         .catch((e) => {
           setFullContext(!on);
           flash((e as Error).message);
@@ -2342,7 +2342,7 @@ export function App() {
     setBringToFront(on);
     api
       .saveSettings({ bringToFront: on })
-      .then(() => say(on ? tr("The desktop app comes to the front when a task needs you.") : tr("The desktop app stays in the background when a task needs you.")))
+      .then(() => say(on ? tr("The desktop app comes to the front when a chat needs you.") : tr("The desktop app stays in the background when a chat needs you.")))
       .catch((e) => {
         setBringToFront(!on);
         flash((e as Error).message);
@@ -2456,7 +2456,7 @@ export function App() {
       if (denied(t, "remind")) return Promise.resolve();
       return api
         .setPriority(t.id, on, minutes)
-        .then(() => flash(on ? (minutes ? tr("Priority for {time}: pinned at the top, its questions pop up over other tasks.", { time: priorityLeft({ priority: { at: 0, until: minutes * 60_000 } }, 0) ?? "" }) : tr("Priority: pinned at the top, its questions pop up over other tasks.")) : tr("Priority off.")))
+        .then(() => flash(on ? (minutes ? tr("Priority for {time}: pinned at the top, its questions pop up over other chats.", { time: priorityLeft({ priority: { at: 0, until: minutes * 60_000 } }, 0) ?? "" }) : tr("Priority: pinned at the top, its questions pop up over other chats.")) : tr("Priority off.")))
         .catch((e) => flash((e as Error).message));
     },
     [flash, denied],
@@ -2557,7 +2557,7 @@ export function App() {
     // Server mode switches the account by itself at a limit: a short notice, never a window that opens on its own.
     // No model connected at all (#1361): no usage limit to wait for, the same words as the chat's banner.
     if (server && limited.every((t) => t.limitNoModel)) flash(tr("No AI model is connected yet · ⇧A connect a model"));
-    else if (server) flash(ids.size === 1 ? tr("A task waits for a usage limit; Taskdesk moves them to an account with room · ⇧A accounts") : tr("{n} tasks wait for a usage limit; Taskdesk moves them to an account with room · ⇧A accounts", { n: ids.size }));
+    else if (server) flash(ids.size === 1 ? tr("A chat waits for a usage limit; Taskdesk moves it to an account with room · ⇧A accounts") : tr("{n} chats wait for a usage limit; Taskdesk moves them to an account with room · ⇧A accounts", { n: ids.size }));
     // Never over the welcome tour: it would replace the tour's page; the footer and Needs you still show the limit.
     else if (!tourRef.current && !firstStart.current) setAccounts(true);
   }, [loaded, limited.map((t) => t.id).join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2855,7 +2855,7 @@ export function App() {
             } else if (isCloseLocalBrowser && msg.taskId) setPreviewFor(msg.taskId, null);
             if (["select_task", "open_local_browser", "open_artifact", "open_browser"].includes(msg.action)) {
               const title = tasksRef.current.find((t) => t.id === from)?.title;
-              flashRef.current(title ? tr("“{title}” wants to show you something: open it to see it", { title }) : tr("Another task wants to show you something: open it to see it"));
+              flashRef.current(title ? tr("“{title}” wants to show you something: open it to see it", { title }) : tr("Another chat wants to show you something: open it to see it"));
             }
             return;
           }
@@ -2871,7 +2871,7 @@ export function App() {
             const target = String(msg.taskId);
             const other = tasksRef.current.find((t) => t.id === target);
             if (!other || agentTarget(target, selectedRef.current)) setSelected(target);
-            else flashRef.current(tr("This task points you to “{title}”", { title: other.title }), { open: target });
+            else flashRef.current(tr("This chat points you to “{title}”", { title: other.title }), { open: target });
           }
           else if (isOpenLocalBrowser && typeof msg.url === "string" && msg.url.startsWith("#/settings")) {
             // Taskdesk's own Settings (`#/settings/<section>`): beside the chat, so the person reads the task while
@@ -2895,14 +2895,14 @@ export function App() {
             const show = agentTarget(String(msg.taskId), selectedRef.current);
             if (show) {
               setSelected(show);
-            } else flashRef.current(tr("A page waits in the local browser of “{title}”", { title: tasksRef.current.find((t) => t.id === msg.taskId)?.title ?? tr("another task") }), { open: String(msg.taskId) });
+            } else flashRef.current(tr("A page waits in the local browser of “{title}”", { title: tasksRef.current.find((t) => t.id === msg.taskId)?.title ?? tr("another chat") }), { open: String(msg.taskId) });
           } else if (isCloseLocalBrowser && msg.taskId) setPreviewFor(msg.taskId, null);
           else if (msg.action === "open_browser") {
             // The agent shows the server browser for its task (docked on a wide screen), on its address; never by
             // taking the person to another task.
             const show = msg.taskId ? agentTarget(String(msg.taskId), selectedRef.current) : selectedRef.current;
             if (msg.taskId && !show) {
-              flashRef.current(tr("“{title}” wants to show you the browser", { title: tasksRef.current.find((t) => t.id === msg.taskId)?.title ?? tr("Another task") }), { open: String(msg.taskId) });
+              flashRef.current(tr("“{title}” wants to show you the browser", { title: tasksRef.current.find((t) => t.id === msg.taskId)?.title ?? tr("Another chat") }), { open: String(msg.taskId) });
               return;
             }
             if (show) setSelected(show);
@@ -3812,7 +3812,7 @@ export function App() {
   const openShell = useCallback((tab?: TabId) => {
     if (!task || denied(task, "terminal")) return;
     // An incognito task has no folder on the server.
-    if (task.incognito) return flash(tr("An incognito task has no terminal: it runs in its own box."));
+    if (task.incognito) return flash(tr("An incognito chat has no terminal: it runs in its own box."));
     const id = task.id;
     const at = tab ?? instanceOf(id, "terminal");
     const key = instKey(id, at);
@@ -3840,7 +3840,7 @@ export function App() {
     if (before.status === "working" && !before.busy) Object.assign(before, { status: "input", pending: "stopped" });
     // A reminder may rename the task for Later (server runner.ts); taking the reminder back takes that name back too.
     record(tr(what, { ...vars, title: quote(t.title) }), async () => {
-      if (!tasksRef.current.some((x) => x.id === before.id)) throw new Error(tr("The task is gone."));
+      if (!tasksRef.current.some((x) => x.id === before.id)) throw new Error(tr("The chat is gone."));
       const p = mutateRef.current(before.id, { status: before.status, pending: before.pending, remindAt: before.remindAt }, () =>
         api.restore(before.id, { status: before.status, pending: before.pending, remindAt: before.remindAt, resume: before.busy }),
       );
@@ -3897,7 +3897,7 @@ export function App() {
   const whoRef = useRef(who);
   whoRef.current = who;
   // After a decision (an option, a next step, a proposal, Archive, a reminder) the task stays open. A toast says what
-  // happened, with Undo (Z) where it can be taken back and "Next task" (→) for the session in Needs you that waits longest.
+  // happened, with Undo (Z) where it can be taken back and "Next chat" (→) for the session in Needs you that waits longest.
   // Only a task that is put away (`away`: Archive, a merge, a reminder) moves on to that task at once, with autoNext on.
   const listRef = useRef(visibleRows);
   listRef.current = visibleRows;
@@ -4181,7 +4181,7 @@ export function App() {
         else void setReminder(until, { step: index }, task);
         return;
       }
-      decided(task, step.kind === "new" ? tr("New task started") : tr("Sent"), false);
+      decided(task, step.kind === "new" ? tr("New chat started") : tr("Sent"), false);
       // A step for this task shows as my message at once (the service sends its reply or label, routes/tasks.ts).
       const call = (key?: string) => api.next(task.id, index, note, key);
       await mutate(task.id, step.kind === "new" ? {} : patches.reply("continue"), () =>
@@ -4205,7 +4205,7 @@ export function App() {
       if (!steps.length) return;
       const allNew = steps.every((x) => x.kind === "new");
       const nNew = steps.filter((x) => x.kind === "new").length;
-      decided(task, allNew ? tr("{n} new tasks started", { n: nNew }) : tr("Sent"), false);
+      decided(task, allNew ? tr("{n} new chats started", { n: nNew }) : tr("Sent"), false);
       await mutate(task.id, allNew ? {} : patches.reply("continue"), () => api.nextMany(task.id, indices, note)).catch((e) => {
         keepDraft(task.id, note);
         flash((e as Error).message);
@@ -4233,9 +4233,9 @@ export function App() {
       }
       if (card?.kind === "ask" && card.proposal && card.options.some((o) => (o.reply ?? o.label) === text)) {
         const merge = card.proposal.kind === "merge" && text === "merge";
-        recordCant(merge ? tr("Merged {title}", { title: quote(task.title) }) : tr("Answered “{question}”", { question: card.question.slice(0, 40) }), merge ? tr("The state went to the other task; unarchive this one with Archive's Undo there.") : tr("Taskdesk already acted on it."));
+        recordCant(merge ? tr("Merged {title}", { title: quote(task.title) }) : tr("Answered “{question}”", { question: card.question.slice(0, 40) }), merge ? tr("The state went to the other chat; unarchive this one with Archive's Undo there.") : tr("Taskdesk already acted on it."));
         await mutate(task.id, merge ? patches.archive() : {}, () => api.reply(task.id, text, mode, askId))
-          .then(() => ((t: string) => decided(task, t.replace(/\.$/, ""), false, merge))(merge ? tr("Merged. This task is archived.") : text === "split" ? tr("Split off into a new task.") : text === "move" ? tr("It goes on on your computer.") : text === "move-always" ? tr("It goes on on your computer. From now on your computer runs without asking (⇧D).") : text === "mac-run" ? tr("Runs on your computer.") : text === "mac-always" ? tr("Runs on your computer. From now on without asking (⇧D to switch off).") : text === "mac-no" ? tr("Not run. The agent goes on without it.") : text === "stay" ? tr("It stays here.") : text === "takeover-yes" ? tr("Taken over. The Bot is yours now.") : text === "takeover-no" ? tr("Said no. It stays with its owner.") : tr("Got it. Taskdesk won’t ask again.")))
+          .then(() => ((t: string) => decided(task, t.replace(/\.$/, ""), false, merge))(merge ? tr("Merged. This chat is archived.") : text === "split" ? tr("Split off into a new chat.") : text === "move" ? tr("It goes on on your computer.") : text === "move-always" ? tr("It goes on on your computer. From now on your computer runs without asking (⇧D).") : text === "mac-run" ? tr("Runs on your computer.") : text === "mac-always" ? tr("Runs on your computer. From now on without asking (⇧D to switch off).") : text === "mac-no" ? tr("Not run. The agent goes on without it.") : text === "stay" ? tr("It stays here.") : text === "takeover-yes" ? tr("Taken over. The Bot is yours now.") : text === "takeover-no" ? tr("Said no. It stays with its owner.") : tr("Got it. Taskdesk won’t ask again.")))
           .catch((e) => flash((e as Error).message));
         return;
       }
@@ -4669,16 +4669,16 @@ export function App() {
     const c: (PaletteCommand & { run: () => void; when?: boolean })[] = [
       {
         id: "new",
-        label: tr("New task"),
-        group: "Tasks",
+        label: tr("New chat"),
+        group: "Chats",
         keys: "C",
         run: () => setCreating(true),
       },
       {
         id: "new-scheduled",
-        label: tr("New scheduled task"),
-        group: "Tasks",
-        hint: tr("A task that runs again every day, weekday, week or month"),
+        label: tr("New scheduled chat"),
+        group: "Chats",
+        hint: tr("A chat that runs again every day, weekday, week or month"),
         run: newScheduled,
       },
       ...(flowsPage
@@ -4699,7 +4699,7 @@ export function App() {
       // Projects (web/projects.ts): open one, start a task in one, fold or unfold them all in the sidebar.
       ...sidebarSort.projects.flatMap((p) => [
         { id: `project-open-${p.id}`, label: tr("Open project {project}", { project: p.name }), group: "Projects", run: () => go({ page: "project", id: p.id }) },
-        { id: `project-new-${p.id}`, label: tr("New task in {project}", { project: p.name }), group: "Projects", keys: route.page === "project" && route.id === p.id ? "C" : undefined, run: () => newProjectTask(p.name) },
+        { id: `project-new-${p.id}`, label: tr("New chat in {project}", { project: p.name }), group: "Projects", keys: route.page === "project" && route.id === p.id ? "C" : undefined, run: () => newProjectTask(p.name) },
       ]),
       ...(route.page === "project"
         ? [{ id: "project-settings", label: tr("Project settings"), group: "Projects", keys: "S", run: () => window.dispatchEvent(new Event(PROJECT_SETTINGS)) }]
@@ -4713,7 +4713,7 @@ export function App() {
       {
         id: "todos",
         label: tr("To-dos (board and list)"),
-        group: "Tasks",
+        group: "Chats",
         keys: "G T",
         run: () => showTodos(),
       },
@@ -4722,7 +4722,7 @@ export function App() {
       ...WHO.map((w) => ({
         id: `todos-${w.id}`,
         label: tr(w.id === "mine" ? "To-dos: only mine" : "To-dos: everyone's"),
-        group: "Tasks",
+        group: "Chats",
         run: () => {
           store.set("issues:who", w.id);
           window.dispatchEvent(new CustomEvent(TODOS_WHO, { detail: w.id }));
@@ -4734,7 +4734,7 @@ export function App() {
       {
         id: "todos-display",
         label: tr("To-dos: display options (layout, grouping, ordering)"),
-        group: "Tasks",
+        group: "Chats",
         keys: "D",
         hint: tr("On the To-dos page"),
         run: () => {
@@ -4745,7 +4745,7 @@ export function App() {
       ...ORDER_FIELDS.map((o) => ({
         id: `todos-order-${o.id}`,
         label: tr("To-dos: order by {name}", { name: tr(o.name).toLowerCase() }),
-        group: "Tasks",
+        group: "Chats",
         run: () => {
           store.set("issues:orderBy", o.id);
           store.set("issues:orderDir", "asc");
@@ -4756,7 +4756,7 @@ export function App() {
       ...GROUPINGS.map((g) => ({
         id: `todos-group-${g.id}`,
         label: g.id === "none" ? tr("To-dos: no grouping") : tr("To-dos: group by {name}", { name: tr(g.name).toLowerCase() }),
-        group: "Tasks",
+        group: "Chats",
         run: () => {
           // The layout on screen takes it (the board has no "no grouping": the list shows then).
           if (store.get("issues:view") === "board" && g.id !== "none") store.set("issues:boardBy", g.id);
@@ -4768,7 +4768,7 @@ export function App() {
       ...DONE_WINDOWS.map((w) => ({
         id: `todos-done-${w.id}`,
         label: tr("To-dos: show done ones: {name}", { name: tr(w.hint) }),
-        group: "Tasks",
+        group: "Chats",
         // The person's own setting (`doneWindow`); the To-dos page reads it again when the service says it changed.
         run: () => {
           api.saveSettings({ doneWindow: w.id }).catch((e: Error) => flash(e.message));
@@ -4778,7 +4778,7 @@ export function App() {
       {
         id: "inbox",
         label: tr("Inbox: mail and chats"),
-        group: "Tasks",
+        group: "Chats",
         keys: "G M",
         when: inboxOn,
         run: () => showInbox(),
@@ -4786,27 +4786,27 @@ export function App() {
       {
         id: "snippets",
         label: tr("Manage snippets"),
-        group: "Tasks",
+        group: "Chats",
         when: inboxOn && !inboxPage,
         run: () => runSnippet("manage"),
       },
       {
         id: "snippet-new",
         label: tr("New snippet"),
-        group: "Tasks",
+        group: "Chats",
         when: inboxOn && !inboxPage,
         run: () => runSnippet("new"),
       },
       {
         id: "new-todo",
         label: tr("New to-do"),
-        group: "Tasks",
+        group: "Chats",
         keys: "⇧T",
         run: () => window.dispatchEvent(new Event(NEW_TODO)),
       },
       {
         id: "side-todos",
-        label: side ? tr("Hide the to-dos beside the task") : tr("Show the to-dos beside the task"),
+        label: side ? tr("Hide the to-dos beside the chat") : tr("Show the to-dos beside the chat"),
         group: "View",
         keys: "⇧J",
         run: () => showSide(),
@@ -4814,15 +4814,15 @@ export function App() {
       },
       {
         id: "search",
-        label: tr("Search tasks"),
-        group: "Tasks",
+        label: tr("Search chats"),
+        group: "Chats",
         keys: "/",
         run: () => setTimeout(() => searchRef.current?.focus(), 0),
       },
       {
         id: "reply",
         label: tr("Write a reply"),
-        group: "This task",
+        group: "This chat",
         keys: "↵",
         when: !!task,
         run: openComposer,
@@ -4830,7 +4830,7 @@ export function App() {
       {
         id: "quote",
         label: tr("Reply to a message"),
-        group: "This task",
+        group: "This chat",
         keys: "A",
         hint: tr("Quotes the agent's last message; ⌥↑ ⌥↓ pick another"),
         when: !!task,
@@ -4839,14 +4839,14 @@ export function App() {
       {
         id: "voice",
         label: tr("Record a voice message"),
-        group: "This task",
+        group: "This chat",
         when: !!task && has("voice", caps),
         run: () => window.dispatchEvent(new Event("taskdesk:voice")),
       },
       {
         id: "voice-retry",
         label: tr("Transcribe the voice message again"),
-        group: "This task",
+        group: "This chat",
         keys: "⌃⌥T",
         hint: tr("Its transcription failed: the recording is transcribed once more and the agent gets the text"),
         when: !!task && !!retryableVoice(events[task.id] ?? []),
@@ -4855,16 +4855,16 @@ export function App() {
       {
         id: "voice-cancel",
         label: tr("Cancel the transcription"),
-        group: "This task",
+        group: "This chat",
         keys: "⌃⌥X",
-        hint: tr("The voice message stops transcribing; the agent gets the audio and the task goes on"),
+        hint: tr("The voice message stops transcribing; the agent gets the audio and the chat goes on"),
         when: !!task && !!cancelableVoice(events[task.id] ?? []),
         run: () => window.dispatchEvent(new Event(VOICE_CANCEL)),
       },
       {
         id: "remind",
         label: task?.remindAt ? tr("Change the reminder…") : tr("Remind me…"),
-        group: "This task",
+        group: "This chat",
         keys: "H",
         when: !!task && task.status !== "archived",
         run: () => !denied(task, "remind") && setRemind(true),
@@ -4872,14 +4872,14 @@ export function App() {
       {
         id: "unremind",
         label: tr("Remove the reminder"),
-        group: "This task",
+        group: "This chat",
         when: !!task?.remindAt,
         run: () => void setReminder(null),
       },
       {
         id: "undo",
         label: tr("Undo"),
-        group: "This task",
+        group: "This chat",
         keys: "Z",
         when: true,
         run: () => void undo(),
@@ -4887,7 +4887,7 @@ export function App() {
       {
         id: "archive",
         label: task?.status === "archived" ? tr("Unarchive") : task ? tr(archiveKey(task)) : tr("Archive##verb"),
-        group: "This task",
+        group: "This chat",
         keys: "E",
         when: !!task,
         run: () => void archive(),
@@ -4895,7 +4895,7 @@ export function App() {
       {
         id: "stop",
         label: tr("Stop the agent"),
-        group: "This task",
+        group: "This chat",
         keys: "X",
         when: !!task?.busy,
         run: () => task && void stopTask(task),
@@ -4903,7 +4903,7 @@ export function App() {
       {
         id: "resume",
         label: tr("Resume the agent"),
-        group: "This task",
+        group: "This chat",
         keys: "X",
         hint: tr("It goes on where it stopped"),
         when: !!task && canResume(task),
@@ -4912,7 +4912,7 @@ export function App() {
       {
         id: "start-now",
         label: tr("Start now on this server"),
-        group: "This task",
+        group: "This chat",
         keys: "S",
         hint: tr("It waits for room on the server or your computer"),
         when: !!task?.placeWait,
@@ -4921,7 +4921,7 @@ export function App() {
       {
         id: "steps",
         label: tr("Show or hide the steps"),
-        group: "This task",
+        group: "This chat",
         keys: "⌃ T",
         hint: tr("The agent's step list above the reply box"),
         when: !!task?.busy,
@@ -4930,7 +4930,7 @@ export function App() {
       {
         id: "rewind",
         label: tr("Rewind…"),
-        group: "This task",
+        group: "This chat",
         keys: "⇧ R",
         hint: tr("Code, conversation or both"),
         when: !!task,
@@ -4938,8 +4938,8 @@ export function App() {
       },
       {
         id: "context",
-        label: taskFull ? tr("Context window: 400k for this task") : tr("Context window: 1M for this task"),
-        group: "This task",
+        label: taskFull ? tr("Context window: 400k for this chat") : tr("Context window: 1M for this chat"),
+        group: "This chat",
         keys: "⇧ K",
         hint: taskFull ? tr("Compacts at 400k, uses less of the limits") : tr("Compacts only near 1M: more context, uses more of the limits"),
         when: devOn && !!task && !task.incognito && (task.provider ?? "claude") === "claude",
@@ -4948,35 +4948,35 @@ export function App() {
       {
         id: "side-chat",
         label: tr("New side chat"),
-        group: "This task",
+        group: "This chat",
         keys: "N",
-        hint: tr("Another chat in this task, as a tab: the sidebar keeps one row"),
+        hint: tr("Another chat beside this one, as a tab: the sidebar keeps one row"),
         when: !!mainTask && !mainTask.channel && !mainTask.incognito && mainTask.status !== "archived",
         run: () => void newSideChat(),
       },
       {
         id: "side-next",
         label: tr("Next side chat"),
-        group: "This task",
+        group: "This chat",
         keys: "⇧ →",
-        hint: tr("The tabs of this task, wrapping around"),
+        hint: tr("The tabs of this chat, wrapping around"),
         when: sideTabs.length > 0,
         run: () => stepSideChat(1),
       },
       {
         id: "side-prev",
         label: tr("Previous side chat"),
-        group: "This task",
+        group: "This chat",
         keys: "⇧ ←",
         when: sideTabs.length > 0,
         run: () => stepSideChat(-1),
       },
       {
         id: "pin",
-        label: task && isPinned(task, pinWho()) ? tr("Unpin the task") : tr("Pin the task"),
-        group: "This task",
+        label: task && isPinned(task, pinWho()) ? tr("Unpin the chat") : tr("Pin the chat"),
+        group: "This chat",
         keys: "I",
-        hint: tr("Pinned tasks stay on top of the list"),
+        hint: tr("Pinned chats stay on top of the list"),
         when: !!task && task.status !== "archived" && !task.channel,
         run: () => task && void setPinned(task, !isPinned(task, pinWho())),
       },
@@ -4985,7 +4985,7 @@ export function App() {
             {
               id: "priority-off",
               label: tr("Priority off"),
-              group: "This task",
+              group: "This chat",
               keys: "⇧ X",
               hint: priorityLeft(task) ? tr("{time} left", { time: priorityLeft(task) ?? "" }) : tr("Until you turn it off"),
               when: true,
@@ -4995,16 +4995,16 @@ export function App() {
         : PRIORITY_CHOICES.map((c, i) => ({
             id: `priority-${c.minutes}`,
             label: tr("Priority: {choice}", { choice: lang === "de" ? tr(c.label) : c.label.toLowerCase() }),
-            group: "This task",
+            group: "This chat",
             keys: i === 0 ? "⇧ X" : undefined,
-            hint: tr("Pinned at the top, its questions pop up over other tasks"),
+            hint: tr("Pinned at the top, its questions pop up over other chats"),
             when: !!task,
             run: () => task && void setPriority(task, true, c.minutes),
           }))),
       {
         id: "compact",
         label: tr("Compact the chat"),
-        group: "This task",
+        group: "This chat",
         keys: "⇧ C",
         hint: task?.busy ? tr("The agent is working: compact it when it is done") : tr("The agent summarizes the conversation and goes on from the summary"),
         when: !!task && !task.incognito && providerCan(task.provider, "compact"),
@@ -5012,8 +5012,8 @@ export function App() {
       },
       {
         id: "run-now",
-        label: tr("Run the workflow now"),
-        group: "This task",
+        label: tr("Run the scheduled chat now"),
+        group: "This chat",
         keys: "⇧ F",
         hint: task?.busy ? tr("The agent is working: run it when this turn has ended") : tr("The next scheduled run starts at once, without its gate; the schedule stays"),
         when: !!task?.workflow?.jobs.length && isMine(task),
@@ -5022,36 +5022,36 @@ export function App() {
       {
         id: "pause-runs",
         label: task?.workflow?.jobs.every((j) => j.paused) ? tr("Resume the scheduled runs") : tr("Pause the scheduled runs"),
-        group: "This task",
+        group: "This chat",
         keys: "⇧ Z",
-        hint: task?.workflow?.jobs.every((j) => j.paused) ? tr("They run on their schedule again") : tr("No runs until you resume them; the workflow stays"),
+        hint: task?.workflow?.jobs.every((j) => j.paused) ? tr("They run on their schedule again") : tr("No runs until you resume them; the schedule stays"),
         when: !!task?.workflow?.jobs.length && isMine(task),
         run: () => task && toggleAllJobs(task),
       },
       ...(task && isMine(task) && (task.workflow?.jobs.length ?? 0) > 1
         ? task.workflow!.jobs.flatMap((j) => [
-            { id: `run-job-${j.id}`, label: tr("Run now: {cron}", { cron: j.cron }), group: "This task", hint: j.prompt.slice(0, 80), run: () => runJobNow(task, j) },
-            { id: `pause-job-${j.id}`, label: tr(j.paused ? "Resume: {cron}" : "Pause: {cron}", { cron: j.cron }), group: "This task", hint: j.prompt.slice(0, 80), run: () => toggleJob(task, j) },
+            { id: `run-job-${j.id}`, label: tr("Run now: {cron}", { cron: j.cron }), group: "This chat", hint: j.prompt.slice(0, 80), run: () => runJobNow(task, j) },
+            { id: `pause-job-${j.id}`, label: tr(j.paused ? "Resume: {cron}" : "Pause: {cron}", { cron: j.cron }), group: "This chat", hint: j.prompt.slice(0, 80), run: () => toggleJob(task, j) },
           ])
         : []),
       {
         id: "unschedule",
-        label: tr("End this workflow"),
-        group: "This task",
+        label: tr("End this schedule"),
+        group: "This chat",
         hint: tr("No more runs"),
         when: !!task?.workflow?.jobs.length,
         run: () =>
           task &&
           !denied(task, "schedule") &&
           void mutate(task.id, patches.unschedule(), () => api.action(task.id, "unschedule")).then(
-            () => flash(tr("Workflow ended.")),
+            () => flash(tr("Schedule ended.")),
             (e) => flash((e as Error).message),
           ),
       },
       {
         id: "links",
         label: tr("Open a link…"),
-        group: "This task",
+        group: "This chat",
         keys: "L",
         when: !!task,
         run: () => setLinkPicker(true),
@@ -5059,7 +5059,7 @@ export function App() {
       {
         id: "forget-link-choice",
         label: tr("Ask again where links open"),
-        group: "This task",
+        group: "This chat",
         when: server,
         run: () => {
           forgetLinkChoice();
@@ -5069,7 +5069,7 @@ export function App() {
       {
         id: "artifact",
         label: tr("Local browser"),
-        group: "This task",
+        group: "This chat",
         keys: "V",
         when: !!task,
         run: () => togglePreview(),
@@ -5077,15 +5077,15 @@ export function App() {
       {
         id: "changes",
         label: tr("Changes: the folder's uncommitted diff"),
-        group: "This task",
+        group: "This chat",
         keys: "D",
         when: devOn && !!task && !task.incognito,
         run: () => toggleSidePane("changes"),
       },
       {
         id: "files",
-        label: tr("Files of the task folder"),
-        group: "This task",
+        label: tr("Files of the chat folder"),
+        group: "This chat",
         keys: "F",
         when: !!task && !task.incognito,
         run: () => toggleSidePane("files"),
@@ -5093,7 +5093,7 @@ export function App() {
       {
         id: "preview-full",
         label: tr("Side panel: full screen"),
-        group: "This task",
+        group: "This chat",
         keys: "⇧ V",
         hint: tr("Esc goes back next to the chat"),
         when: !!panelOpen,
@@ -5112,7 +5112,7 @@ export function App() {
       {
         id: "pick",
         label: tr("Pick an element in the local browser"),
-        group: "This task",
+        group: "This chat",
         keys: "P",
         when: !!task && showPreview && (inElectron || !!(preview && (isFilePreview(preview.url) || routeLink(preview.url, { mesh: false, hosts: [location.hostname] }).kind === "share"))),
         run: () => window.dispatchEvent(new Event(ELEMENT_PICK)),
@@ -5120,7 +5120,7 @@ export function App() {
       {
         id: "preview-shot",
         label: tr("Screenshot of the local browser"),
-        group: "This task",
+        group: "This chat",
         keys: "⇧⌘S",
         when: !!task && showPreview && (inElectron || !!(window as Window & { taskdeskApp?: { capture?: unknown } }).taskdeskApp?.capture),
         run: () => window.dispatchEvent(new Event(PREVIEW_SHOT)),
@@ -5128,7 +5128,7 @@ export function App() {
       {
         id: "dev-restart",
         label: tr("Restart the local browser's dev server"),
-        group: "This task",
+        group: "This chat",
         keys: "⌥⇧R",
         hint: tr("The project dev server this page belongs to"),
         when: !!task && showPreview && !task.incognito,
@@ -5137,7 +5137,7 @@ export function App() {
       {
         id: "terminal",
         label: "Terminal",
-        group: "This task",
+        group: "This chat",
         keys: "T",
         when: devOn && !!task && !task.incognito,
         run: () => void openShell(),
@@ -5145,7 +5145,7 @@ export function App() {
       {
         id: "model",
         label: tr("Model…"),
-        group: "This task",
+        group: "This chat",
         keys: "⌘ ⇧ M",
         when: !!task,
         hint: task ? models.taskLabel(task) : undefined,
@@ -5155,7 +5155,7 @@ export function App() {
       {
         id: "effort",
         label: tr("Reasoning…"),
-        group: "This task",
+        group: "This chat",
         keys: "⌘ ⇧ E",
         hint: task ? tr(triggerDetail(optionsOf(models.models, models.providers, { provider: task.provider || "claude", model: task.model }), task.traits) || "Default") : undefined,
         when: !!task && optionsOf(models.models, models.providers, { provider: task.provider || "claude", model: task.model }).length > 0,
@@ -5165,7 +5165,7 @@ export function App() {
       {
         id: "place",
         label: task ? tr("Run on…") : tr("Places…"),
-        group: task ? "This task" : "Taskdesk",
+        group: task ? "This chat" : "Taskdesk",
         keys: "⇧ P",
         hint: tr("{place} or another machine", { place: tr(here()) }),
         // An incognito task stays in its box.
@@ -5175,16 +5175,16 @@ export function App() {
       {
         id: "handover",
         label: task?.ownerOffer ? tr("Cancel handover offer") : tr("Hand over to…"),
-        group: "This task",
+        group: "This chat",
         keys: "⇧ L",
-        hint: tr("Another person takes the task over once they accept"),
+        hint: tr("Another person takes the chat over once they accept"),
         when: !!task && isMultiplayer() && handoverShown(task, myId()),
         run: () => window.dispatchEvent(new Event(HANDOVER_EVENT)),
       },
       {
         id: "rename",
         label: tr("Rename"),
-        group: "This task",
+        group: "This chat",
         when: !!task,
         run: () =>
           !denied(task, "rename") &&
@@ -5193,7 +5193,7 @@ export function App() {
       {
         id: "export-markdown",
         label: tr("Export as Markdown"),
-        group: "This task",
+        group: "This chat",
         keys: "M",
         hint: tr("Title, folder, messages, cards and done summaries"),
         when: !!task,
@@ -5280,14 +5280,14 @@ export function App() {
       })),
       {
         id: "next",
-        label: tr("Next task"),
+        label: tr("Next chat"),
         group: "View",
         keys: "J",
         run: () => move(1),
       },
       {
         id: "prev",
-        label: tr("Previous task"),
+        label: tr("Previous chat"),
         group: "View",
         keys: "K",
         run: () => move(-1),
@@ -5465,7 +5465,7 @@ export function App() {
               label: tr("I'm closing my computer"),
               group: "Taskdesk",
               keys: "⇧ D, C",
-              hint: tr("Its tasks push their work and go on here"),
+              hint: tr("Its chats push their work and go on here"),
               run: () => {
                 api
                   .macClosing()
@@ -5534,7 +5534,7 @@ export function App() {
               : [
                   {
                     id: "who",
-                    label: who === "all" ? tr("Show only my tasks") : tr("Show everyone's tasks"),
+                    label: who === "all" ? tr("Show only my chats") : tr("Show everyone's chats"),
                     group: "View",
                     keys: "O",
                     run: () => setWho((w) => nextWho(w)),
@@ -5583,7 +5583,7 @@ export function App() {
         id: `route-${m}`,
         label: tr("Automatic leans to {mode}", { mode: tr(`${m[0].toUpperCase()}${m.slice(1)}`) }),
         group: "Taskdesk",
-        hint: m === "economy" ? tr("More tasks on the fast model") : m === "quality" ? tr("Every task on the strong model") : tr("The fast model only when sure"),
+        hint: m === "economy" ? tr("More chats on the fast model") : m === "quality" ? tr("Every chat on the strong model") : tr("The fast model only when sure"),
         run: () =>
           api
             .saveSettings({ routeMode: m })
@@ -5605,14 +5605,14 @@ export function App() {
         id: "auto-next",
         label: autoNext ? tr("Open the next chat after a decision: off") : tr("Open the next chat after a decision: on"),
         group: "Taskdesk",
-        hint: tr("Straight on to the next task that needs you"),
+        hint: tr("Straight on to the next chat that needs you"),
         run: toggleAutoNext,
       },
       {
         id: "needs-you-sound",
-        label: soundOn ? tr("Sound when a task needs you: off") : tr("Sound when a task needs you: on"),
+        label: soundOn ? tr("Sound when a chat needs you: off") : tr("Sound when a chat needs you: on"),
         group: "Taskdesk",
-        hint: tr("A sound when a task lands in Needs you; pick it in Settings › Profile"),
+        hint: tr("A sound when a chat lands in Needs you; pick it in Settings › Profile"),
         run: toggleSound,
       },
       {
@@ -5625,22 +5625,22 @@ export function App() {
       ...(server && macPage?.side === "server" && (macPage.macs?.length || macPage.paired)
         ? USE_MAC.map(([m, label, hint]) => ({
             id: `use-mac-${m}`,
-            label: tr("Use my computer for tasks: {choice}", { choice: tr(label) }),
+            label: tr("Use my computer for chats: {choice}", { choice: tr(label) }),
             group: "Taskdesk",
             keys: "⇧ D, U",
             hint: tr(hint),
             run: () =>
               api
                 .saveSettings({ useMac: m })
-                .then(() => flash(tr("Use my computer for tasks: {choice}.", { choice: tr(label) })))
+                .then(() => flash(tr("Use my computer for chats: {choice}.", { choice: tr(label) })))
                 .catch((e) => flash((e as Error).message)),
           }))
         : []),
       ...(server && macPage?.side === "server" && (macPage.macs?.length || macPage.paired)
         ? [
             ...([
-              ["more", 1, "Tasks on my computer at once: more", "Its CPU and memory are checked too"],
-              ["fewer", -1, "Tasks on my computer at once: fewer", "At least 1"],
+              ["more", 1, "Chats on my computer at once: more", "Its CPU and memory are checked too"],
+              ["fewer", -1, "Chats on my computer at once: fewer", "At least 1"],
             ] as const).map(([id, by, label, hint]) => ({
               id: `mac-tasks-${id}`,
               label: tr(label),
@@ -5652,20 +5652,20 @@ export function App() {
                   .settings()
                   .then((v) => {
                     const n = v.macTasks === null ? MAC_TASKS.default : Math.min(MAC_TASKS.max, Math.max(MAC_TASKS.min, (v.macTasks ?? MAC_TASKS.default) + by));
-                    return api.saveSettings({ macTasks: n }).then(() => flash(tr("Tasks on my computer at once: {n}.", { n })));
+                    return api.saveSettings({ macTasks: n }).then(() => flash(tr("Chats on my computer at once: {n}.", { n })));
                   })
                   .catch((e) => flash((e as Error).message)),
             })),
             {
               id: "mac-no-task-limit",
-              label: tr("Tasks on my computer at once: no limit"),
+              label: tr("Chats on my computer at once: no limit"),
               group: "Taskdesk",
               keys: "⇧ D, 0",
-              hint: tr("No task-count limit; its CPU and memory are still checked"),
+              hint: tr("No limit on the number of chats; its CPU and memory are still checked"),
               run: () =>
                 api
                   .saveSettings({ macTasks: null })
-                  .then(() => flash(tr("Tasks on my computer at once: no limit.")))
+                  .then(() => flash(tr("Chats on my computer at once: no limit.")))
                   .catch((e) => flash((e as Error).message)),
             },
           ]
@@ -5700,14 +5700,14 @@ export function App() {
         id: "same-task",
         label: sameTask ? tr("Follow-ups in the same chat: off") : tr("Follow-ups in the same chat: on"),
         group: "Taskdesk",
-        hint: tr("No splits, no new-task buttons"),
+        hint: tr("No splits, no new-chat buttons"),
         run: toggleSameTask,
       },
       {
         id: "quiet-fyi",
         label: quietFyi ? tr("Scheduled runs decide what needs you: off") : tr("Scheduled runs decide what needs you: on"),
         group: "Taskdesk",
-        hint: tr("Low-impact reports of workflows and Bots stay out of Needs you"),
+        hint: tr("Low-impact reports of scheduled chats and Bots stay out of Needs you"),
         run: toggleQuietFyi,
       },
       // One command per sidebar row: hide it, or show it again (web/sidehide.ts). Not `side-…`: that is the side
@@ -5758,7 +5758,7 @@ export function App() {
         group: "Taskdesk",
         when: !server,
         keys: "⇧ W",
-        hint: tr("No sleep while a task works"),
+        hint: tr("No sleep while a chat works"),
         run: toggleAwake,
       },
       {
@@ -5773,12 +5773,12 @@ export function App() {
         id: "notify",
         label: tr("Browser notifications: on"),
         group: "Taskdesk",
-        hint: tr("When a task needs you"),
+        hint: tr("When a chat needs you"),
         when: !inElectron && !notifyOn && canNotify() === "ask",
         run: () =>
           void Notification.requestPermission().then((p) => {
             setNotifyOn(p === "granted");
-            flash(p === "granted" ? tr("Notifications on: you hear from Taskdesk when a task needs you.") : tr("Notifications are blocked in this browser's site settings."));
+            flash(p === "granted" ? tr("Notifications on: you hear from Taskdesk when a chat needs you.") : tr("Notifications are blocked in this browser's site settings."));
           }),
       },
       {
@@ -5824,7 +5824,7 @@ export function App() {
       },
       {
         id: "report-bug",
-        label: task ? tr("Report a bug in this task…") : tr("Report a bug…"),
+        label: task ? tr("Report a bug in this chat…") : tr("Report a bug…"),
         group: "Taskdesk",
         keys: "⇧ Q",
         when: true,
@@ -5864,7 +5864,7 @@ export function App() {
         group: "Taskdesk",
         keys: undefined,
         when: mp && !!me?.admin,
-        hint: tr("Settings › Team: a new person gets their own tasks, keys and connectors"),
+        hint: tr("Settings › Team: a new person gets their own chats, keys and connectors"),
         run: () => setSettings("people"),
       },
       // Settings › Environments' Add menu and its map full size (web/Environments.tsx takes the action once it is open).
@@ -5960,7 +5960,7 @@ export function App() {
       {
         id: "to-newest",
         label: tr("Go to the newest message"),
-        group: "This task",
+        group: "This chat",
         keys: "⌘ ↓",
         hint: tr("Messages that came in while you read above"),
         when: !!task,
@@ -5968,8 +5968,8 @@ export function App() {
       },
       {
         id: "find",
-        label: tr("Find in this task"),
-        group: "This task",
+        label: tr("Find in this chat"),
+        group: "This chat",
         keys: "⌘ F",
         hint: tr("↵ older · ⇧↵ newer"),
         when: !!task,
@@ -5978,7 +5978,7 @@ export function App() {
       {
         id: "quote-selection",
         label: tr("Reply quoting the selected text"),
-        group: "This task",
+        group: "This chat",
         keys: "⌘ L",
         hint: tr("Select text in the chat first"),
         when: !!task,
@@ -5987,7 +5987,7 @@ export function App() {
       {
         id: "pick-send",
         label: tr("Send ticked options"),
-        group: "This task",
+        group: "This chat",
         keys: "⇧ ↵",
         hint: tr("Tick with ⇧1–⇧9"),
         when: !!task,
@@ -6006,7 +6006,7 @@ export function App() {
         label: besideSettings ? tr("Settings full screen") : tr("Settings beside the chat"),
         group: "Taskdesk",
         keys: "⇧ ⌘ ,",
-        hint: tr("Read the task while you change a setting"),
+        hint: tr("Read the chat while you change a setting"),
         when: !!task && !phone,
         run: toggleSettingsBeside,
       },
@@ -6055,7 +6055,7 @@ export function App() {
       {
         id: "bot-settings",
         label: tr("Bot settings"),
-        group: "This task",
+        group: "This chat",
         keys: "⇧ G",
         when: botsShown && !!task?.bot,
         run: () => task && setBotEdit(task.id),
@@ -6063,7 +6063,7 @@ export function App() {
       {
         id: "work-add",
         label: tr("Bot work: add work"),
-        group: "This task",
+        group: "This chat",
         keys: "⇧ E",
         when: !!task?.bot && !task.channel,
         run: () => openWork("backlog", true),
@@ -6071,14 +6071,14 @@ export function App() {
       ...(["doing", "backlog", "jobs", "done"] as const).map((tab) => ({
         id: `work-${tab}`,
         label: tr("Bot work: {tab}", { tab: tr({ doing: "Now", backlog: "Backlog", jobs: "Schedule", done: "Done" }[tab]) }),
-        group: "This task",
+        group: "This chat",
         when: !!task?.bot && !task.channel,
         run: () => openWork(tab),
       })),
       {
         id: "make-bot",
-        label: tr("Make this task a Bot"),
-        group: "This task",
+        label: tr("Make this chat a Bot"),
+        group: "This chat",
         when: botsShown && !!task && !task.bot && !task.incognito,
         run: () =>
           task &&
@@ -6677,11 +6677,11 @@ export function App() {
       else if (sk === "G" && botsShown && task?.bot && !botsBoard) act(() => setBotEdit(task.id));
       else if (sk === "E" && task?.bot && !task.channel) act(() => openWork("backlog", true));
       else if (sk === "W" && !server) act(toggleAwake);
-      else if (sk === "P" && placesShown) act(() => (task?.incognito ? flash(tr("An incognito task stays in its box on this server.")) : task ? !(!isMine(task) && denied(task, "place")) && setPlacesOpen(true) : setSettings("places")));
+      else if (sk === "P" && placesShown) act(() => (task?.incognito ? flash(tr("An incognito chat stays in its box on this server.")) : task ? !(!isMine(task) && denied(task, "place")) && setPlacesOpen(true) : setSettings("places")));
       else if (sk === "R" && task) act(() => window.dispatchEvent(new Event("taskdesk:rewind")));
       else if (sk === "K" && kt) act(() => void toggleContext(kt));
       else if (sk === "X" && kt) act(() => void setPriority(kt, !isPriority(kt)));
-      else if (sk === "L" && task && mp) act(() => (handoverShown(task, myId()) ? window.dispatchEvent(new Event(HANDOVER_EVENT)) : flash(task.bot ? tr("Hand a Bot over in its Bot settings (⇧G).") : tr("Only the owner can hand this task over."))));
+      else if (sk === "L" && task && mp) act(() => (handoverShown(task, myId()) ? window.dispatchEvent(new Event(HANDOVER_EVENT)) : flash(task.bot ? tr("Hand a Bot over in its Bot settings (⇧G).") : tr("Only the owner can hand this chat over."))));
       else if (sk === "C" && kt) act(() => void compactTask(kt));
       else if (sk === "F" && task?.workflow?.jobs.length && isMine(task)) act(() => runNextNow(task));
       else if (sk === "Z" && task?.workflow?.jobs.length && isMine(task)) act(() => toggleAllJobs(task));
@@ -6924,7 +6924,7 @@ export function App() {
       // The sites that go out through another exit and the sites signed out after each task: lists that grow, so each
       // a page of its own inside Agent browser.
       browser: server && has("browser", caps)
-        ? [{ id: "home-ip" as const, label: tr("Home IP") }, { id: "browser-sites" as const, label: tr("Network exit per site") }, { id: "browser-signout" as const, label: tr("Sign out after each task") }]
+        ? [{ id: "home-ip" as const, label: tr("Home IP") }, { id: "browser-sites" as const, label: tr("Network exit per site") }, { id: "browser-signout" as const, label: tr("Sign out after each chat") }]
         : [],
     },
   );
@@ -6946,14 +6946,14 @@ export function App() {
   const loadRow = <SubpageRow label={tr("Load")} status={server ? tr("Is this server big enough for its agents?") : tr("Is this computer big enough for its agents?")} keys="G L" onOpen={() => setSettings("load")} />;
   const keysRow = <SubpageRow label={tr("Keys##api keys")} status={accessNeeds.secrets ? tr("{n} need you", { n: accessNeeds.secrets }) : tr("Keys for programs and connectors")} warn={accessNeeds.secrets > 0} keys="G K" onOpen={() => setSettings("secrets")} />;
   // A module's switch (web/features.ts) sits on top of its own domain: Inbox in App › Advanced, Developer tools in App,
-  // Personal assistant in Chat apps, Passwords in Passwords and keys, Computer use in Your computer.
+  // Personal assistant in Messenger apps, Passwords in Passwords and keys, Computer use in Your computer.
   const featureSwitch = (id: Feature) => {
     const f = FEATURES.find((x) => x.id === id)!;
     if (f.id === "passwords" && !server) return null;
     return (
       <SetSwitch
         label={tr(f.label)}
-        tip={`${tr(f.about)}. ${typeof featureSet[f.id] === "boolean" ? tr("Set by you") : featureUse[f.id] ? (f.id === "developer" ? tr("On by itself: a task ran in a git folder") : f.id === "computerUse" ? tr("On until you turn it off") : tr("On by itself: in use")) : f.id === "developer" ? tr("Off until a task runs in a git folder") : f.id === "inbox" ? tr("Off by default — turn on only to test") : tr("Off until you use it")}`}
+        tip={`${tr(f.about)}. ${typeof featureSet[f.id] === "boolean" ? tr("Set by you") : featureUse[f.id] ? (f.id === "developer" ? tr("On by itself: a chat ran in a git folder") : f.id === "computerUse" ? tr("On until you turn it off") : tr("On by itself: in use")) : f.id === "developer" ? tr("Off until a chat runs in a git folder") : f.id === "inbox" ? tr("Off by default — turn on only to test") : tr("Off until you use it")}`}
         on={featOn(f.id)}
         onChange={(on) => setFeature(f.id, on)}
       />
@@ -7042,11 +7042,11 @@ export function App() {
   // Your computer › This computer: its power.
   const thisComputer = !server && (
             <SetGroup title={tr("This computer")}>
-              {<SetSwitch label={tr("Keep the computer awake while tasks work")} keys="⇧W" tip={tr("No sleep, lid closed too, while a task works")} status={caps.awakeReady ? undefined : tr("This computer does not allow it yet: SETUP.md, “Keep awake”, has the one-time step")} on={keepAwake} onChange={toggleAwake} />}
+              {<SetSwitch label={tr("Keep the computer awake while chats work")} keys="⇧W" tip={tr("No sleep, lid closed too, while a chat works")} status={caps.awakeReady ? undefined : tr("This computer does not allow it yet: SETUP.md, “Keep awake”, has the one-time step")} on={keepAwake} onChange={toggleAwake} />}
               {!server && keepAwake && (
                 <>
                   <SetSwitch
-                    label={tr("Also while the server runs tasks here")}
+                    label={tr("Also while the server runs chats here")}
                     on={awakeFor.awakeServer}
                     onChange={(on) => {
                       record(tr(on ? "{name} on" : "{name} off", { name: tr("Keep awake for the server") }), () => (setAwakeFor((a) => ({ ...a, awakeServer: !on })), api.saveSettings({ awakeServer: !on })));
@@ -7094,8 +7094,8 @@ export function App() {
             <SetGroup>
               {!inElectron && <BrowserNotify onChange={setNotifyOn} />}
               {!inElectron && notifyOn && <WebPushRow onEndpoint={setPushEndpoint} />}
-              {inElectron && <SetSwitch label={tr("Bring Taskdesk to the front when a task needs you")} on={bringToFront} onChange={toggleBringToFront} />}
-              <SetSwitch label={tr("Sound when a task needs you")} on={soundOn} onChange={toggleSound} />
+              {inElectron && <SetSwitch label={tr("Bring Taskdesk to the front when a chat needs you")} on={bringToFront} onChange={toggleBringToFront} />}
+              <SetSwitch label={tr("Sound when a chat needs you")} on={soundOn} onChange={toggleSound} />
               {soundOn && <SoundPick flash={flash} />}
             </SetGroup>
             {/* The kinds of notifications, like the phones' page: only while this browser has a Web Push subscription. */}
@@ -7109,7 +7109,7 @@ export function App() {
             <SetTitle title={tr("Chats")} />
             <SetGroup title={tr("Chat list")}>
               <SetSwitch label={tr("Working chats in their own tab")} tip={tr("On: the list has the tabs Needs you and Working. Off (default): one Active tab with Working below Needs you. Your own setting, on all your devices")} on={workingTab} onChange={toggleWorkingTab} />
-              <SetSwitch label={tr("Show Bots")} tip={tr("Bots: chats with a scheduled job that wake up on their own; off hides them for you, your Bots keep waking up")} on={showBots} onChange={toggleShowBots} />
+              <SetSwitch label={tr("Show Bots")} tip={tr("Bots: chats with a schedule that wake up on their own; off hides them for you, your Bots keep waking up")} on={showBots} onChange={toggleShowBots} />
               {mp && <SetSwitch label={tr("Only my chats")} keys="⇧O" tip={tr("Hides the Mine / Everyone switch; your own setting")} on={onlyMine} onChange={toggleOnlyMine} />}
             </SetGroup>
             <SetGroup title={tr("To-dos")}>
@@ -7133,7 +7133,7 @@ export function App() {
             <SetGroup title={tr("Needs you")}>
               <SetSwitch label={tr("Sort by urgency")} tip={tr("Quietly puts the most important chats in Needs you at the top")} on={smartOrder} onChange={(on: boolean) => { record(tr(on ? "{name} on" : "{name} off", { name: tr("Sort by urgency") }), () => (setSmartOrder(!on), api.saveSettings({ smartOrder: !on }))); setSmartOrder(on); void api.saveSettings({ smartOrder: on }); }} />
               <SetSwitch label={tr("Open the next chat after a decision")} tip={tr("After Archive, a merge or a reminder the chat in Needs you that waits longest opens at once; a chat that goes on stays open; this device")} on={autoNext} onChange={toggleAutoNext} />
-              <SetSwitch label={tr("Scheduled runs decide what needs you")} tip={tr("On (default): a workflow run or a Bot's wake-up with only a low-impact report (an FYI, routine work) goes back to Scheduled or Bots; the report stays in its chat")} on={quietFyi} onChange={toggleQuietFyi} />
+              <SetSwitch label={tr("Scheduled runs decide what needs you")} tip={tr("On (default): a scheduled run or a Bot's wake-up with only a low-impact report (an FYI, routine work) goes back to Scheduled or Bots; the report stays in its chat")} on={quietFyi} onChange={toggleQuietFyi} />
             </SetGroup>
             <SetGroup title={tr("New chats")}>
               <DefaultFolderRow value={defaultFolder} onSaved={setDefaultFolder} flash={flash} />
@@ -7158,7 +7158,7 @@ export function App() {
               <SetSwitch label={tr("Agents may use the clipboard")} tip={tr("An agent puts text you will paste (a command, a draft, an address) into the clipboard of the device you use: at once in the desktop app and the phone app, with a Copy button (⌥⇧C) in a browser; never passwords or codes; all your devices")} on={clipboardOn} onChange={toggleClipboard} />
             </SetGroup>
             <SetGroup title={tr("Sidebar")} note={tr("These switches control which rows can appear in the sidebar on this device.")}>
-              {SIDE_ROWS.filter((row) => row !== "inbox" || inboxOn).map((row) => (
+              {SIDE_ROWS.map((row) => (
                 <SetSwitch key={row} label={SIDE_ROW_NAME[row]} on={sideShown(row)} onChange={(on) => hideSideRow(row, !on)} />
               ))}
             </SetGroup>
@@ -7215,7 +7215,7 @@ export function App() {
                   {tr("Back")}
                 </Button>
               </SetTitle>
-              <SetGroup title={care.summary.total ? tr("{open} open, {fixed} fixed", { open: care.summary.open, fixed: care.summary.fixed }) : undefined} tip={tr("Failed scheduled runs, gates that failed or were too slow, jobs Taskdesk paused, stuck Bots and errors")}>
+              <SetGroup title={care.summary.total ? tr("{open} open, {fixed} fixed", { open: care.summary.open, fixed: care.summary.fixed }) : undefined} tip={tr("Failed scheduled runs, gates that failed or were too slow, schedules Taskdesk paused, stuck Bots and errors")}>
                 {care.failures.length === 0 && <SetRow label={tr("None")} />}
                 {care.failures.map((f) => {
                   const st = failureState(f);
@@ -7302,7 +7302,7 @@ export function App() {
               )}
             </SetGroup>
             {care && (
-              <SetGroup title={tr("Failures, last 7 days")} tip={tr("Failed scheduled runs, gates that failed or were too slow, jobs Taskdesk paused, stuck Bots and errors")}>
+              <SetGroup title={tr("Failures, last 7 days")} tip={tr("Failed scheduled runs, gates that failed or were too slow, schedules Taskdesk paused, stuck Bots and errors")}>
                 <SetRow label={tr("Show all failures")}>
                   <Button size="sm" onClick={() => setAllFailures(true)}>
                     {care.summary.total ? tr("{open} open, {fixed} fixed", { open: care.summary.open, fixed: care.summary.fixed }) : tr("None")} ›
@@ -7313,7 +7313,7 @@ export function App() {
             <SetAdvanced>
               {care && (
                 <>
-                  <SetSwitch label={tr("Repair failures at once")} tip={tr("When a scheduled job fails, an agent repairs it in that task right away (once a day per job, no card); it asks you only when only you can fix it")} on={care.settings.repair} onChange={(on) => changeCare({ repair: on }, on ? tr("Failures get repaired at once.") : tr("No repairs at once; the nightly care run still looks at them."))} />
+                  <SetSwitch label={tr("Repair failures at once")} tip={tr("When a scheduled run fails, an agent repairs it in that chat right away (once a day per schedule, no card); it asks you only when only you can fix it")} on={care.settings.repair} onChange={(on) => changeCare({ repair: on }, on ? tr("Failures get repaired at once.") : tr("No repairs at once; the nightly care run still looks at them."))} />
                   <SetRow label={tr("Send problems to the Taskdesk team")} tip={tr(care.github ? (care.sending ? "Problems whose cause is in Taskdesk itself go to {repo} on GitHub as {login}, else privately to the Taskdesk team. Masked: keys, emails, phone numbers, IPs, home folders, names and hosts. Your own scripts are never reported." : "Problems whose cause is in Taskdesk itself go to {repo} on GitHub as {login}. Masked: keys, emails, phone numbers, IPs, home folders, names and hosts. Your own scripts are never reported.") : care.sending ? "Problems whose cause is in Taskdesk itself go to {repo} on GitHub, else privately to the Taskdesk team. Masked: keys, emails, phone numbers, IPs, home folders, names and hosts. Your own scripts are never reported." : "Problems whose cause is in Taskdesk itself go to {repo} on GitHub. Masked: keys, emails, phone numbers, IPs, home folders, names and hosts. Your own scripts are never reported.", { repo: care.repo, login: care.github ?? "" })}>
                     <Segmented
                       as="span"
@@ -7325,7 +7325,7 @@ export function App() {
                   </SetRow>
                 </>
               )}
-                  <SetSwitch label={tr("Offer a report when Taskdesk hits an error")} tip={tr("A card in the task asks you; nothing is sent without your click; all your devices")} on={bugOffers !== false} onChange={() => void toggleBugOffers()} />
+                  <SetSwitch label={tr("Offer a report when Taskdesk hits an error")} tip={tr("A card in the chat asks you; nothing is sent without your click; all your devices")} on={bugOffers !== false} onChange={() => void toggleBugOffers()} />
             </SetAdvanced>
           </>
         );
@@ -7369,7 +7369,7 @@ export function App() {
             {/* The model's context size: how long a chat gets before it is compacted. */}
             {devOn && (
               <SetAdvanced>
-                <SetRow label={tr("Compact long chats at")} tip={tr("When a task's conversation gets compacted: 400k is cheaper and faster per request, 1M keeps more context and uses more of the limits; for all your tasks, ⇧K changes one task")}>
+                <SetRow label={tr("Compact long chats at")} tip={tr("When a chat's conversation gets compacted: 400k is cheaper and faster per request, 1M keeps more context and uses more of the limits; for all your chats, ⇧K changes one chat")}>
                   <Segmented as="span" label={tr("Compact long chats at")} value={fullContext ? "1M" : "400k"} options={[{ value: "400k", label: "400k" }, { value: "1M", label: "1M" }]} onChange={(v) => pickFullContext(v === "1M")} />
                 </SetRow>
               </SetAdvanced>
@@ -7479,7 +7479,7 @@ export function App() {
       case "chats":
         return (
           <>
-            <SetTitle title={tr("Chat apps")} sub={tr("Its own accounts on your messengers. It answers where you wrote last.")} />
+            <SetTitle title={tr("Messenger apps")} sub={tr("Its own accounts on your messengers. It answers where you wrote last.")} />
             <SetGroup>
               {featureSwitch("assistant")}
               {chatApps.map((c) => (
@@ -7532,7 +7532,7 @@ export function App() {
     all: tasks,
     onOpen: (t: Task) => {
       const full = tasks.find((x) => x.id === t.id);
-      if (!full) return flash(tr("That task is gone."));
+      if (!full) return flash(tr("That chat is gone."));
       setCreating(false);
       leaveListPage();
       setTab(viewFor(full, isMultiplayer() ? myId() : null, Date.now()));
@@ -7649,11 +7649,11 @@ export function App() {
             variant="outline"
             className="sched-strip-stop"
             disabled={!isMine(task)}
-            tip={tr("Stop all scheduled runs on this task")}
+            tip={tr("Stop all scheduled runs on this chat")}
             onClick={() =>
               !denied(task, "schedule") &&
               void mutate(task.id, patches.unschedule(), () => api.action(task.id, "unschedule")).then(
-                () => flash(tr("Workflow ended.")),
+                () => flash(tr("Schedule ended.")),
                 (e) => flash((e as Error).message),
               )
             }
@@ -7666,7 +7666,7 @@ export function App() {
             <div className="sched-pill">
               <span className="sched-dot" aria-hidden />
               <span className="sched-strip-text">
-                {activeSched.length === 1 ? cronText(firstJob.cron, true) : tr("{n} scheduled jobs", { n: activeSched.length })}
+                {activeSched.length === 1 ? cronText(firstJob.cron, true) : tr("{n} schedules", { n: activeSched.length })}
                 <span className="sched-pill-note"> · {tr("keeps running even if archived")}</span>
               </span>
               {stopBtn}
@@ -7896,7 +7896,7 @@ export function App() {
       .filter((t) => hasPr(t.prs, pr))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 8)
-      .map((t) => ({ id: `pr-task:${t.id}`, label: t.title, group: "Tasks", hint: (t.prs ?? []).filter((p) => hasPr([p], pr)).join(", ") }));
+      .map((t) => ({ id: `pr-task:${t.id}`, label: t.title, group: "Chats", hint: (t.prs ?? []).filter((p) => hasPr([p], pr)).join(", ") }));
   };
   const paletteExtra = (q: string): PaletteCommand[] => [...prTaskCommands(q), ...settingCommands(q)];
   // ⌘K in the Inbox (inboxcommands.ts): the commands for the selected conversation come first, each with its key.
@@ -7976,7 +7976,7 @@ export function App() {
         if (!t) return;
         return void api
           .clear(t.id)
-          .then((r) => say(r.already ? tr("This task has no conversation yet.") : tr("Conversation cleared: the next message starts a new chat.")))
+          .then((r) => say(r.already ? tr("This chat has no conversation yet.") : tr("Conversation cleared: the next message starts fresh.")))
           .catch((err: Error) => say(err.message));
       }
       if (run.kind !== "command") return;
@@ -8003,7 +8003,7 @@ export function App() {
       return (
         <Fragment key={t.id}>
         {head === OFFER_HEAD && <div className="side-group side-offer"><I.handover />{tr("Waiting for you to take over")}</div>}
-        {head && (head === PINNED_HEAD || head === REST_HEAD || head === WORKING_HEAD) && <div className="side-group">{tr(head === PINNED_HEAD ? "Pinned" : head === WORKING_HEAD ? "Working" : "Tasks")}</div>}
+        {head && (head === PINNED_HEAD || head === REST_HEAD || head === WORKING_HEAD) && <div className="side-group">{tr(head === PINNED_HEAD ? "Pinned" : head === WORKING_HEAD ? "Working" : "Chats")}</div>}
         {head && head !== OFFER_HEAD && head !== PINNED_HEAD && head !== REST_HEAD && head !== WORKING_HEAD && (
           <div
             className={`side-group ${dropOn === head ? "drop" : ""}`}
@@ -8264,8 +8264,8 @@ export function App() {
                 role="button"
                 tabIndex={-1}
                 className="srow-pin"
-                aria-label={tr("Later")}
-                data-tip={`${tr("Later")} · H`}
+                aria-label={tr("Remind me later…")}
+                data-tip={`${tr("Remind me later…")} · H`}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (denied(t, "remind")) return;
@@ -8309,7 +8309,7 @@ export function App() {
               variant="ghost"
               size="sm"
               className="side-brand"
-              tip={tr("New task")}
+              tip={tr("New chat")}
               onClick={goHome}
               onKeyDown={(e) => { if (e.key === "Enter") e.stopPropagation(); }}
             >
@@ -8375,7 +8375,7 @@ export function App() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={tr("Search")}
-              aria-label={tr("Search tasks")}
+              aria-label={tr("Search chats")}
               aria-keyshortcuts={ariaKeys("/")}
               spellCheck={false}
             />
@@ -8421,7 +8421,7 @@ export function App() {
                   <span className="count">{rows.length}</span>
                 )}
                 {t.id === "workflows" && rows.some((r) => needsYouShown(r)) && (
-                  <span className="count strong" title={tr("Workflows that need you")}>
+                  <span className="count strong" title={tr("Scheduled chats that need you")}>
                     {rows.filter((r) => needsYouShown(r)).length}
                   </span>
                 )}
@@ -8429,7 +8429,7 @@ export function App() {
               </div>
             );
           })}
-          {inboxOn && sideShown("inbox") && <div className="side-row"><button type="button" className={`side-item${inboxPage && !creating ? " sel" : ""}`} onClick={showInbox} data-tip={tr("Inbox: mail and chats · G M")}>
+          {inboxOn && <div className="side-row"><button type="button" className={`side-item${inboxPage && !creating ? " sel" : ""}`} onClick={showInbox} data-tip={tr("Inbox: mail and chats · G M")}>
             <I.tray />
             <span>{tr("Inbox")}</span>
             {!!inbox && inboxNeeds(inbox.threads, now) > 0 && <span className="count strong">{inboxNeeds(inbox.threads, now)}</span>}
@@ -8813,7 +8813,7 @@ export function App() {
                 if ("task" in row) return rowFor(row.task, null, false);
                 if (row.head === OFFER_HEAD) return <div key={`head-${row.head}`} className="side-group side-offer"><I.handover />{tr("Waiting for you to take over")}</div>;
                 if (row.head === PINNED_HEAD || row.head === REST_HEAD || row.head === WORKING_HEAD)
-                  return <div key={`head-${row.head}`} className="side-group">{tr(row.head === PINNED_HEAD ? "Pinned" : row.head === WORKING_HEAD ? "Working" : "Tasks")}</div>;
+                  return <div key={`head-${row.head}`} className="side-group">{tr(row.head === PINNED_HEAD ? "Pinned" : row.head === WORKING_HEAD ? "Working" : "Chats")}</div>;
                 const id = row.projectId;
                 const open = !id || !collapsedProjects.has(id);
                 const head = row.head;
@@ -9084,11 +9084,11 @@ export function App() {
           <>
           {phone && (
             <header className="phone-new-head">
-              <Button variant="ghost" size="sm" className="phone-back" onClick={() => setCreating(false)} aria-label={tr("Back to the tasks")}>
+              <Button variant="ghost" size="sm" className="phone-back" onClick={() => setCreating(false)} aria-label={tr("Back to the chats")}>
                 <I.back />
-                <span>{tr("Tasks")}</span>
+                <span>{tr("Chats")}</span>
               </Button>
-              <span className="phone-new-title">{tr("New task")}</span>
+              <span className="phone-new-title">{tr("New chat")}</span>
             </header>
           )}
           <NewSession
@@ -9146,9 +9146,9 @@ export function App() {
                 bar the page has no way back to the list. */}
             {phone && (
               <header className="phone-new-head phone-empty-head">
-                <Button variant="ghost" size="sm" className="phone-back" onClick={() => setPhoneChat(false)} aria-label={tr("Back to the tasks")}>
+                <Button variant="ghost" size="sm" className="phone-back" onClick={() => setPhoneChat(false)} aria-label={tr("Back to the chats")}>
                   <I.back />
-                  <span>{tr("Tasks")}</span>
+                  <span>{tr("Chats")}</span>
                 </Button>
               </header>
             )}
@@ -9160,7 +9160,7 @@ export function App() {
                 variant="primary"
                 onClick={() => setCreating(true)}
                kbd="C">
-                <I.plus /> {tr("New task")}</Button>
+                <I.plus /> {tr("New chat")}</Button>
             )}
             </>}
           </div>
@@ -9659,18 +9659,18 @@ function ServerUpdates({ s, onAsk, onNow, busy, desktop, onMatch }: { s: ServerU
         {s.checkedAt && <span className="muted">{tr("checked {t} ago", { t: ago(s.checkedAt) })}</span>}
       </SetRow>
       {s.state === "waiting" && (
-        <SetRow label={tr("Why it waits")} tip={tr("The new version restarts the service. While tasks work, restarts are bundled: at most one every 45 minutes. The tasks resume after the restart")}>
-          {s.working ? tr(s.working === 1 ? "{n} task working: it updates when they are done" : "{n} tasks working: it updates when they are done", { n: s.working }) : tr("It updates when no task works")}
+        <SetRow label={tr("Why it waits")} tip={tr("The new version restarts the service. While chats work, restarts are bundled: at most one every 45 minutes. The chats resume after the restart")}>
+          {s.working ? tr(s.working === 1 ? "{n} chat working: it updates when they are done" : "{n} chats working: it updates when they are done", { n: s.working }) : tr("It updates when no chat works")}
           {s.waitUntil ? tr(", by {time} at the latest", { time: clockAt(s.waitUntil) }) : ""}
         </SetRow>
       )}
       {s.state === "failed" && s.message && <SetRow label="Why">{s.message}</SetRow>}
       <SetRow
         label={tr("Update now")}
-        tip={s.state === "waiting" ? tr("Updates at once instead of waiting: working tasks stop for a moment and resume after the restart") : tr("Optional: the server updates itself. This looks for a new version at once; working tasks resume after a restart")}
+        tip={s.state === "waiting" ? tr("Updates at once instead of waiting: working chats stop for a moment and resume after the restart") : tr("Optional: the server updates itself. This looks for a new version at once; working chats resume after a restart")}
       >
         <Button size="sm" variant={s.state === "waiting" ? "primary" : "outline"} onClick={onNow} tip={busy ? tr("Show the update's progress · ⇧U") : tr("Update now · ⇧U")} kbd="⇧U">
-          {busy ? tr("Show progress") : s.state === "waiting" ? tr("Update now, tasks resume") : tr("Update now")}
+          {busy ? tr("Show progress") : s.state === "waiting" ? tr("Update now, chats resume") : tr("Update now")}
         </Button>
       </SetRow>
       {s.version?.behind && s.version.behind.commits > 0 && (
@@ -9685,7 +9685,7 @@ function ServerUpdates({ s, onAsk, onNow, busy, desktop, onMatch }: { s: ServerU
         <>
           <SetSwitch
             label={tr("Update automatically")}
-            tip={tr("Checks every 5 minutes and installs a new version by itself. While tasks work, a restart waits: at most one every 45 minutes")}
+            tip={tr("Checks every 5 minutes and installs a new version by itself. While chats work, a restart waits: at most one every 45 minutes")}
             on={s.auto !== false}
             onChange={(on) => onAsk({ auto: on }, on ? tr("Automatic updates on") : tr("Automatic updates paused (Update now still works)"))}
           />
@@ -9749,7 +9749,7 @@ function SystemLine({ sys, hosts, fixing, onFix, server = false, hub = "", fixTa
               .join(" · ")}
           </span>
           {fixTask ? (
-            <Button variant="ghost" size="sm" className="disk-warn-fix" onClick={onFix} disabled={fixing} data-tip={tr("Open the task “{title}”", { title: fixTask.title })}>
+            <Button variant="ghost" size="sm" className="disk-warn-fix" onClick={onFix} disabled={fixing} data-tip={tr("Open the chat “{title}”", { title: fixTask.title })}>
               {tr("Open")}
             </Button>
           ) : (

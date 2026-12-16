@@ -108,9 +108,9 @@ export function localBrowserDetail(url: string): string {
     const rest = m ? m[1] : url.replace(/^file:\/\//, '');
     const name = rest.split('/').filter(Boolean).pop() ?? '';
     try {
-      return decodeURIComponent(name) || 'Files of this task';
+      return decodeURIComponent(name) || 'Files of this chat';
     } catch {
-      return name || 'Files of this task';
+      return name || 'Files of this chat';
     }
   }
   try {

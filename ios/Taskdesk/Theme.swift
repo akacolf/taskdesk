@@ -156,21 +156,32 @@ enum Picks {
 }
 
 /// The primary button (instead of `.borderedProminent`, whose label is always white: white on white in dark mode,
-/// where the tint `Palette.ink` is near white).
+/// where the tint `Palette.ink` is near white). design-lint's `prominent-raw` keeps `.borderedProminent` out.
+/// `large`: full-width actions next to a `.bordered` `.controlSize(.large)` button (the same capsule and height).
 struct InkButtonStyle: ButtonStyle {
     var small = false
+    var large = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font((small ? Font.caption : .subheadline).weight(.semibold))
-            .padding(.horizontal, small ? 10 : 14).frame(minHeight: small ? 28 : 36)
+        let shape = large ? AnyShape(Capsule()) : AnyShape(RoundedRectangle(cornerRadius: small ? 8 : 10, style: .continuous))
+        return configuration.label
+            .font(large ? Font.body.weight(.semibold) : (small ? Font.caption : .subheadline).weight(.semibold))
+            .padding(.horizontal, small ? 10 : large ? 20 : 14).frame(minHeight: small ? 28 : large ? 50 : 36)
             .foregroundStyle(Palette.onInk).tint(Palette.onInk)
-            .background(Palette.ink, in: RoundedRectangle(cornerRadius: small ? 8 : 10, style: .continuous))
+            .background(Palette.ink, in: shape)
             .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.75 : 1)
             // iPad with a pointer: the button lights up under it, as the system's own buttons do (nothing on a phone).
-            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: small ? 8 : 10, style: .continuous))
+            .contentShape(.hoverEffect, shape)
             .hoverEffect(.highlight)
+    }
+}
+
+/// Every switch: the live green when on. The app's tint is `Palette.ink`, near white in dark mode, where the
+/// switch's white knob would vanish into an ink track (set once on the root, TaskdeskApp.swift).
+struct LiveSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(configuration).toggleStyle(.switch).tint(Palette.live)
     }
 }
 
@@ -296,7 +307,7 @@ struct OwnerBadge: View {
             if showName { Text(person.name).font(.caption.weight(.medium)).foregroundStyle(Palette.inkMuted).lineLimit(1) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tr("{name}'s task", ["name": person.name]))
+        .accessibilityLabel(tr("{name}'s chat", ["name": person.name]))
     }
 }
 

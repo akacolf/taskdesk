@@ -99,7 +99,7 @@ fun TodosScreen(
     offline: Boolean,
     error: String?,
     actions: TodoActions,
-    /** The status of the task an agent does a to-do in (null: not in the list), for "Open the agent's task". */
+    /** The status of the task an agent does a to-do in (null: not in the list), for "Open the agent's chat". */
     agentStatus: (String) -> String? = { null },
     /** The to-do being handed to an agent right now (its key). */
     handing: String? = null,
@@ -355,9 +355,9 @@ private fun TodoEditor(
                 if (onAgent != null) {
                     TextButton(onClick = { onAgent(notes.takeIf { !agentIsOpen && e != null && e.ownId != null && it.trim() != e.notes.orEmpty().trim() && it.isNotBlank() }) }) {
                         if (!agentIsOpen) Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp).padding(end = 4.dp))
-                        Text(if (agentIsOpen) tr("Open the agent's task") else tr("Let an agent do it"))
+                        Text(if (agentIsOpen) tr("Open the agent's chat") else tr("Let an agent do it"))
                     }
-                    if (!agentIsOpen) Text(tr("A new task does this to-do and ticks it when done."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                    if (!agentIsOpen) Text(tr("A new chat does this to-do and ticks it when done."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                 }
                 if (onDelete != null) TextButton(onClick = onDelete) { Text(tr("Delete"), color = p.danger) }
             }

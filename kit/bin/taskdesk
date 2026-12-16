@@ -67,7 +67,7 @@ Connectors
   rename <old> <new>         rename it (e.g. notion → notion-work), keeping its login
   list [--json]              your connectors and whether their keys are set
   level <name> [free|approval|never]
-                             its level: free (Fills at once, the default), approval (Asks you: a task gets it
+                             its level: free (Fills at once, the default), approval (Asks you: a chat gets it
                              only after you approve on your phone, through Taskdesk) or never (Never for agents:
                              the gateway refuses it); without a level: prints it
   login <name> [--fresh]     log a connector in now and check it works (e.g. a Google account); --fresh:
@@ -109,7 +109,7 @@ store, the macOS Keychain (service "taskdesk") or ~/.config/taskdesk/secrets.jso
   secret link [--stdin|--hash]  the link to Taskdesk's vaults (Taskdesk sets it; --hash prints the key's hash and address)
   secret migrate [--json]    move this computer's own keys into the vaults (Taskdesk runs it; again changes nothing)
   secret tidy                delete old copies the vaults replaced, raised or deleted (Taskdesk runs it)
-  A read of a key that asks you waits for your approval in that task; exit 3 when it is not given (yet) or never is.
+  A read of a key that asks you waits for your approval in that chat; exit 3 when it is not given (yet) or never is.
 
 GitHub (Taskdesk's GitHub App: only the repositories you pick, lib/github.mjs)
   github login [--wait]      sign in with a one-time code (enough for bug reports), hand the token to gh and git;

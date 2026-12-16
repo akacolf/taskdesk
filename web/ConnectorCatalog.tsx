@@ -138,7 +138,7 @@ export function ConnectorCatalog({
         <div className={`cc-note ${rowNote.ok ? "ok" : "bad"}`} role="status">
           <span>{rowNote.text}</span>
           {rowNote.agent && (
-            <Button size="sm" onClick={rowNote.agent} tip={tr("A Taskdesk task connects it for you")}>
+            <Button size="sm" onClick={rowNote.agent} tip={tr("A Taskdesk chat connects it for you")}>
               {tr("Let an agent do it")}
             </Button>
           )}

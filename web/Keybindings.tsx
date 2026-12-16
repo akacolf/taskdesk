@@ -186,7 +186,7 @@ export function KeybindingsPage({ shown, flash, hints }: { shown: (a: KeyAction)
 
   return (
     <>
-      <SetTitle title={tr("Keybindings")} info={tr("Click a key to change it. Your keys apply on every computer and browser you use Taskdesk on. Agents can change them for you too: ask in any task.")}>
+      <SetTitle title={tr("Keybindings")} info={tr("Click a key to change it. Your keys apply on every computer and browser you use Taskdesk on. Agents can change them for you too: ask in any chat.")}>
         {changed > 0 && (
           <Button size="sm" variant="outline" onClick={() => void resetAll()}>
             {tr("Reset all")}

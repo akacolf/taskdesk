@@ -349,7 +349,7 @@ fun ChatScreen(
     val sentAfter = dock.card?.let { c -> Cards.sentAfterCard(events, c.id) } ?: 0
     val folded = dock.card?.let { Cards.cardFolded(it.id, sent = sentAfter, fold = cardFold, opened = cardOpened, openedAt = cardOpenedAt) } ?: false
     val openCards = remember(cards, chatLinks) {
-        CardActions({ c, i -> dev.taskdesk.mobile.KeyHints.tapped(ctx, "option"); cards.pick(c, i) }, cards.explain, cards.remindOption, cards.remindStep, cards.run, cards.next, cards.todo, { dev.taskdesk.mobile.KeyHints.tapped(ctx, "archive"); cards.archive() }, { url -> if (PreviewTap.of(url, task?.effectiveLocalBrowserPages.orEmpty()) == PreviewTap.Result.Other) cards.openUrl(url) else chatLinks.openUri(url) }, cards.openBrowser, cards.answer, cards.stackPick, cards.stackUndo, cards.stackAsk, cards.stackClose)
+        CardActions({ c, i -> dev.taskdesk.mobile.KeyHints.tapped(ctx, "option"); cards.pick(c, i) }, cards.explain, cards.remindOption, cards.remindStep, cards.run, cards.next, cards.todo, { dev.taskdesk.mobile.KeyHints.tapped(ctx, "archive"); cards.archive() }, { url -> if (PreviewTap.of(url, task?.effectiveLocalBrowserPages.orEmpty()) == PreviewTap.Result.Other) cards.openUrl(url) else chatLinks.openUri(url) }, cards.openBrowser, cards.answer, cards.stackPick, cards.stackUndo, cards.stackAsk, cards.stackClose, cards.tick)
     }
     val total = rows.size + (if (dock.card != null) 1 else 0)
     // The chat holds still while the person reads (ChatScroll.kt, web/chatscroll.ts): only at the very bottom does it
@@ -411,7 +411,7 @@ fun ChatScreen(
                                     waiting != null -> tr("Waiting for room")
                                     v == View.WORKING -> task.now?.text ?: tr("Working")
                                     // A teammate's task: whose it is.
-                                    else -> owner?.let { tr("{name}'s task · {folder}", "name" to it.name, "folder" to task.folderName) } ?: task.folderName
+                                    else -> owner?.let { tr("{name}'s chat · {folder}", "name" to it.name, "folder" to task.folderName) } ?: task.folderName
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (waiting != null) p.inkMuted else if (v == View.WORKING) p.live else p.inkFaint,
@@ -436,9 +436,9 @@ fun ChatScreen(
                             IconButton(onClick = { menuByKey = false; menu = true; actions.loadPlaces() }) { Icon(Icons.Filled.MoreVert, tr("More")) }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 if (!archived) RemindTimes.presets().forEach { pr ->
-                                    DropdownMenuItem(text = { Text(tr("Later: {when}", "when" to tr(pr.label))) }, onClick = { menu = false; if (!menuByKey) dev.taskdesk.mobile.KeyHints.tapped(ctx, "later"); actions.later(pr.at) })
+                                    DropdownMenuItem(text = { Text(tr("Remind me: {when}", "when" to tr(pr.label))) }, onClick = { menu = false; if (!menuByKey) dev.taskdesk.mobile.KeyHints.tapped(ctx, "later"); actions.later(pr.at) })
                                 }
-                                if (!archived) DropdownMenuItem(text = { Text(tr("Later: At…")) }, onClick = { menu = false; remindAt = true })
+                                if (!archived) DropdownMenuItem(text = { Text(tr("Remind me: At…")) }, onClick = { menu = false; remindAt = true })
                                 if ((task.remindAt ?: 0.0) > System.currentTimeMillis()) DropdownMenuItem(
                                     text = { Text(tr("Unremind")) },
                                     onClick = { menu = false; actions.act("unremind", emptyMap()) {} },
@@ -461,7 +461,7 @@ fun ChatScreen(
                                 DropdownMenuItem(text = { Text(tr("Rename")) }, onClick = { menu = false; renaming = true })
                                 // Compact the session now (Claude Code's /compact), only while the agent is idle.
                                 if (developer && ChatMenu.compacts(task)) DropdownMenuItem(
-                                    text = { Text(tr("Compact session")) },
+                                    text = { Text(tr("Compact chat")) },
                                     enabled = !offline,
                                     onClick = { menu = false; actions.act("compact", emptyMap()) {} },
                                 )

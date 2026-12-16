@@ -2,7 +2,7 @@
 // judged, and the queue's order. Nothing here calls GitHub.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkState, runVerdict, trunkHealth, trunkHealthOf, trunkCapacity, order, forkWait, reviewedHead, canUpdate, headSources, hasMergeQueue, CORE_CHECKS, TRUNK_JOBS } from './merge-queue/merge-queue.mjs'
+import { checkState, runVerdict, trunkHealth, trunkHealthOf, trunkCapacity, order, forkWait, reviewedHead, canUpdate, headSources, hasMergeQueue, needsWorkflowScope, CORE_CHECKS, TRUNK_JOBS } from './merge-queue/merge-queue.mjs'
 
 const run = (name, status = 'COMPLETED', conclusion = 'SUCCESS', startedAt = '2026-12-10T10:00:00Z') =>
   ({ __typename: 'CheckRun', name, status, conclusion, startedAt })
@@ -222,4 +222,9 @@ test("native mode is on exactly when the trunk has GitHub's merge queue", () => 
   assert.equal(hasMergeQueue({ repository: { mergeQueue: { id: 'MQ_1' } } }), true)
   assert.equal(hasMergeQueue({ repository: { mergeQueue: null } }), false)
   assert.equal(hasMergeQueue(null), false)
+})
+
+test('the token refusal for workflow files is recognised', () => {
+  assert.equal(needsWorkflowScope('enqueue refused: gh: Pull request refusing to allow a Personal Access Token to create or update workflow `.github/workflows/ci.yml` without `workflow` scope'), true)
+  assert.equal(needsWorkflowScope('enqueue refused: not mergeable'), false)
 })

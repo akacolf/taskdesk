@@ -679,7 +679,7 @@ async function protectedCall(store, name, c, req, res, body, { locals, runComman
   const answer = async m => {
     if (m.id === undefined) return null
     if (!grant) {
-      if (!FREE.has(m.method)) return rpcError(m.id, `${name} asks you first (level "Asks you"): it runs only after its owner approves it on their phone (Taskdesk asks when a task calls it).`)
+      if (!FREE.has(m.method)) return rpcError(m.id, `${name} asks you first (level "Asks you"): it runs only after its owner approves it on their phone (Taskdesk asks when a chat calls it).`)
       if (m.method === 'ping') return { jsonrpc: '2.0', id: m.id, result: {} }
       if (cache?.[m.method === 'initialize' ? 'init' : 'tools']) {
         if (m.method === 'initialize') return { jsonrpc: '2.0', id: m.id, result: { ...cache.init, protocolVersion: m.params?.protocolVersion ?? cache.init.protocolVersion ?? PROTOCOL } }
@@ -843,7 +843,7 @@ function keepFree(store, name, body, text) {
  *  tools/list or a notification, or null when all of them may pass. */
 export function asksRefusal(name, body) {
   let j
-  const text = `${name} asks you first (level "Asks you"): it runs only after its owner approves it on their phone (Taskdesk asks when a task calls it).`
+  const text = `${name} asks you first (level "Asks you"): it runs only after its owner approves it on their phone (Taskdesk asks when a chat calls it).`
   try {
     j = JSON.parse(body.toString())
   } catch {

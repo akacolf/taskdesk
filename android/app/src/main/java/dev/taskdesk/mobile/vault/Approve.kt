@@ -382,9 +382,9 @@ object Approve {
     suspend fun mac(api: Api, g: MacGrant, window: Int): Note? = try {
         val text = Signed.grant(g.id, g.mac, g.reason, g.taskId, g.scopes, window)
         val signature = if (window == 0) GuardKey.sign(text, tr("Let the server use your computer"), tr("{scope}, this step", "scope" to g.scopeText), g.reason)
-        else GuardKey.sign(text, tr("Open your computer to the server"), tr("Every kind of access, all tasks, for {time}", "time" to Signed.windowText(window)), g.reason)
+        else GuardKey.sign(text, tr("Open your computer to the server"), tr("Every kind of access, all chats, for {time}", "time" to Signed.windowText(window)), g.reason)
         api.call("/api/vault/mac/${g.id}/approve", "POST", mapOf("text" to text, "signature" to signature), long = true)
-        Note(true, if (window == 0) tr("Approved for this step.") else tr("Your computer is open for all tasks until {time}.", "time" to time(window)))
+        Note(true, if (window == 0) tr("Approved for this step.") else tr("Your computer is open for all chats until {time}.", "time" to time(window)))
     } catch (e: Cancelled) {
         null
     } catch (e: Exception) {

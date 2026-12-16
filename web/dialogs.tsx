@@ -369,15 +369,15 @@ export function AccountSwitch({
     const was = accounts?.find((x) => x.active && x.email !== a.email);
     const wasUse = use;
     if (a.active ? wasUse : was)
-      record(a.active ? tr('New tasks back on Automatic') : tr('Switched to {email}', { email: a.email }), () =>
+      record(a.active ? tr('New chats back on Automatic') : tr('Switched to {email}', { email: a.email }), () =>
         a.active && wasUse ? api.use(wasUse.provider, wasUse.model) : was ? api.switchAccount(was.email, chrome && !server) : undefined,
       );
-    else recordCant(a.active ? tr('New tasks back on Automatic') : tr('Switched to {email}', { email: a.email }), tr('The account before it is not known here; switch with ⇧A.'));
-    const req = a.active ? api.use('auto', 'auto').then((r) => ({ message: tr('New tasks run on Automatic again ({email}).', { email: a.email }), resumed: r.resumed })) : api.switchAccount(a.email, chrome && !server);
-    onSwitched(a.active ? tr('Switching new tasks back to Automatic…') : tr('Switching to {email}…', { email: a.email }));
+    else recordCant(a.active ? tr('New chats back on Automatic') : tr('Switched to {email}', { email: a.email }), tr('The account before it is not known here; switch with ⇧A.'));
+    const req = a.active ? api.use('auto', 'auto').then((r) => ({ message: tr('New chats run on Automatic again ({email}).', { email: a.email }), resumed: r.resumed })) : api.switchAccount(a.email, chrome && !server);
+    onSwitched(a.active ? tr('Switching new chats back to Automatic…') : tr('Switching to {email}…', { email: a.email }));
     onClose();
     req
-      .then((r) => (void refreshModels(), onSwitched(r.resumed ? `${r.message} ${tr(r.resumed > 1 ? '{n} tasks go on.' : '{n} task goes on.', { n: r.resumed })}` : r.message)))
+      .then((r) => (void refreshModels(), onSwitched(r.resumed ? `${r.message} ${tr(r.resumed > 1 ? '{n} chats go on.' : '{n} chat goes on.', { n: r.resumed })}` : r.message)))
       .catch((e) => (void refreshModels(), onSwitched(tr('Could not switch: {error}', { error: (e as Error).message }))));
   };
 
@@ -418,7 +418,7 @@ export function AccountSwitch({
   // An account added with setup-token (the phone's Add account): ⌫ or Remove asks first, then forgets it and its token.
   // Instant: the row goes at once; a failure brings it back with the error. Was it the active one, new tasks use the
   // computer's own login again.
-  const accountNote = (a: Account) => `${tr('Its token is forgotten.')}${a.active ? ` ${tr("New tasks then use this computer's own login.")}` : ''}`;
+  const accountNote = (a: Account) => `${tr('Its token is forgotten.')}${a.active ? ` ${tr("New chats then use this computer's own login.")}` : ''}`;
   const providerNote = (p: ProviderStatus) => (p.key ? tr('Its key stays on Settings › Passwords and keys › Keys.') : undefined);
   const removeAccount = (a: Account) => void ask({ title: tr('Remove {name}?', { name: a.email }), body: accountNote(a), action: tr('Remove') }).then((yes) => yes && removeAccountNow(a));
   const removeProvider = (p: ProviderStatus) => void ask({ title: tr('Remove {name}?', { name: p.name }), body: providerNote(p), action: tr('Remove') }).then((yes) => yes && removeProviderNow(p));
@@ -491,12 +491,12 @@ export function AccountSwitch({
   const pickModel = (p: ProviderStatus, model: string) => {
     setChoose(null);
     setCachedUse({ provider: p.id, model });
-    const message = tr('New tasks run on {model}.', { model: modelName(models, providers, { provider: p.id, model }) });
+    const message = tr('New chats run on {model}.', { model: modelName(models, providers, { provider: p.id, model }) });
     onSwitched(message);
     onClose();
     api
       .use(p.id, model)
-      .then((r) => (void refreshModels(), r.resumed && onSwitched(`${message} ${tr(r.resumed > 1 ? '{n} tasks go on.' : '{n} task goes on.', { n: r.resumed })}`)))
+      .then((r) => (void refreshModels(), r.resumed && onSwitched(`${message} ${tr(r.resumed > 1 ? '{n} chats go on.' : '{n} chat goes on.', { n: r.resumed })}`)))
       .catch((e) => (void refreshModels(), onSwitched(tr('Could not switch: {error}', { error: (e as Error).message }))));
   };
 
@@ -624,7 +624,7 @@ export function AccountSwitch({
               </>
             }
             aside={a.usage && a.source === 'cached' ? tr('checked {when}', { when: minutesAgo(a.usage.at) }) : undefined}
-            sub={[a.org, a.plan, a.token ? tr('added in the app, for tasks only') : ''].filter(Boolean).join(' · ')}
+            sub={[a.org, a.plan, a.token ? tr('added in the app, for chats only') : ''].filter(Boolean).join(' · ')}
             note={
               a.usage
                   ? undefined
@@ -685,7 +685,7 @@ export function AccountSwitch({
           {tr('Several Claude accounts')}
           <InfoTip>
             {server
-              ? tr('To use several Claude accounts on this server, add one token per account as TASKDESK_ACCOUNT_<LABEL>_TOKEN in /etc/taskdesk/env (claude setup-token) and restart the service. At a usage limit new tasks then move to the next account.')
+              ? tr('To use several Claude accounts on this server, add one token per account as TASKDESK_ACCOUNT_<LABEL>_TOKEN in /etc/taskdesk/env (claude setup-token) and restart the service. At a usage limit new chats then move to the next account.')
               : tr('To switch between several Claude accounts, add each one here (N); they then show here with their usage.')}
           </InfoTip>
         </p>
@@ -782,7 +782,7 @@ export function AccountSwitch({
                   badges={
                     <>
                       {!p.ready && checkingIds.includes(p.id) ? <Badge><Shimmer>{tr('Checking…')}</Shimmer></Badge> : !p.ready ? <Badge tone="bad">{tr('Not ready')}</Badge> : limit ? <Badge tone="bad">{tr('Limited')}{limit.resetsAt ? ` · ${resetText(limit.resetsAt)}` : ''}</Badge> : <Badge tone="ok">{tr('Ready')}</Badge>}
-                      {isUse && <Badge tone="now">{tr('New tasks')} · {modelName(models, providers, use!).split(' · ')[0]}</Badge>}
+                      {isUse && <Badge tone="now">{tr('New chats')} · {modelName(models, providers, use!).split(' · ')[0]}</Badge>}
                       {busy === p.id && <Badge>{tr('Switching…')}</Badge>}
                     </>
                   }
@@ -824,19 +824,19 @@ export function AccountSwitch({
         sub={
           noModel && noModel === waiting
             ? waiting > 1
-              ? tr('No AI model is connected yet, so {n} tasks wait. Connect one below, then reply to go on.', { n: waiting })
-              : tr('No AI model is connected yet, so 1 task waits. Connect one below, then reply to go on.')
+              ? tr('No AI model is connected yet, so {n} chats wait. Connect one below, then reply to go on.', { n: waiting })
+              : tr('No AI model is connected yet, so 1 chat waits. Connect one below, then reply to go on.')
             : loginExpired && loginExpired === waiting
               ? waiting > 1
-                ? tr('The Claude login expired, so {n} tasks wait. Sign in again (S on the account) or pick another account, then reply to go on.', { n: waiting })
-                : tr('The Claude login expired, so 1 task waits. Sign in again (S on the account) or pick another account, then reply to go on.')
+                ? tr('The Claude login expired, so {n} chats wait. Sign in again (S on the account) or pick another account, then reply to go on.', { n: waiting })
+                : tr('The Claude login expired, so 1 chat waits. Sign in again (S on the account) or pick another account, then reply to go on.')
               : waiting
                 ? waiting > 1
-                  ? tr('{n} tasks wait for a usage limit. Pick an account or a model and they go on.', { n: waiting })
-                  : tr('{n} task waits for a usage limit. Pick an account or a model and it goes on.', { n: waiting })
+                  ? tr('{n} chats wait for a usage limit. Pick an account or a model and they go on.', { n: waiting })
+                  : tr('{n} chat waits for a usage limit. Pick an account or a model and it goes on.', { n: waiting })
                 : providersOnly
-                  ? tr('Google Antigravity, OpenAI Codex, OpenRouter, local models or a custom endpoint. Pick one and new tasks run on it.')
-                  : tr('New tasks run on the account or provider you pick.')
+                  ? tr('Google Antigravity, OpenAI Codex, OpenRouter, local models or a custom endpoint. Pick one and new chats run on it.')
+                  : tr('New chats run on the account or provider you pick.')
         }
       >
         <span className="pcards-head-acts">
@@ -903,7 +903,7 @@ export function AccountSwitch({
         </div>
       )}
       {error && <Notice tone="danger">{error}</Notice>}
-      {!providersOnly && accounts && accounts.length > 1 && server && <p className="acct-note">{tr('New tasks use the account in use; running tasks keep theirs. At a usage limit Taskdesk moves on to the next account by itself.')}</p>}
+      {!providersOnly && accounts && accounts.length > 1 && server && <p className="acct-note">{tr('New chats use the account in use; running chats keep theirs. At a usage limit Taskdesk moves on to the next account by itself.')}</p>}
       {accounts && accounts.length > 1 && !server && (
         <div className="acct-opts">
           <span className="acct-opt">
@@ -950,8 +950,8 @@ export function TaskModel({ task, onClose, onDone }: { task: Task; onClose: () =
   const { models, providers } = useModels();
   return (
     <Surface className="acct-dialog" onClose={onClose}>
-        <h2>{tr('Model of this task')}</h2>
-        <p className="dialog-lede">{tr('Now: {model}.', { model: task.route ? (task.route.pick === 'pending' ? tr('Automatic') : tr('Automatic ({model})', { model: modelName(models, providers, { provider: task.provider ?? 'claude', model: task.model }) })) : modelName(models, providers, { provider: task.provider ?? 'claude', model: task.model }) })} {task.incognito ? tr('An incognito task stays in its box: only agents that have one are listed.') : tr('Another provider starts a new chat with a handover of the chat.')}</p>
+        <h2>{tr('Model of this chat')}</h2>
+        <p className="dialog-lede">{tr('Now: {model}.', { model: task.route ? (task.route.pick === 'pending' ? tr('Automatic') : tr('Automatic ({model})', { model: modelName(models, providers, { provider: task.provider ?? 'claude', model: task.model }) })) : modelName(models, providers, { provider: task.provider ?? 'claude', model: task.model }) })} {task.incognito ? tr('An incognito chat stays in its box: only agents that have one are listed.') : tr('Another provider starts a new chat with a handover of the chat.')}</p>
         <div className="acct-models static">
           <ModelPicker
             className="pick"

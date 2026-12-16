@@ -30,7 +30,7 @@ struct LoadView: View {
                     .pickerStyle(.segmented)
                 }
             } footer: {
-                Text(onComputer ? tr("Is your computer big enough for the tasks that move there?") : Host.isServer ? tr("Is this server big enough for its agents?") : tr("Is this computer big enough for its agents?"))
+                Text(onComputer ? tr("Is your computer big enough for the chats that move there?") : Host.isServer ? tr("Is this server big enough for its agents?") : tr("Is this computer big enough for its agents?"))
             }
             if let error { Section { Text(error).foregroundStyle(.red).font(.subheadline) } }
             if let h = history {
@@ -43,7 +43,7 @@ struct LoadView: View {
                     } else {
                         stat(number(h.stats.loadP95), tr("load at busy times"))
                     }
-                    stat("\(Int(h.stats.tasksMax))", onComputer ? tr("tasks working there at once (most)") : tr("tasks working at once (most)"))
+                    stat("\(Int(h.stats.tasksMax))", onComputer ? tr("chats working there at once (most)") : tr("chats working at once (most)"))
                     stat("\(Int(h.stats.disk.rounded())) %", tr("disk used"))
                 }
                 Section { chart(h) } header: { Text(tr("CPU and memory")) }

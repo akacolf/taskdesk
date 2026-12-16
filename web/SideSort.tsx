@@ -39,11 +39,11 @@ export function SideSort({ sidebar, onChange, who, onWho, showWho, bots = false 
     <div className="side-sort">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <IconButton size="sm" className={`side-sort-btn ${active ? 'on' : ''}`} label={tr("Sort and filter tasks")}>
+          <IconButton size="sm" className={`side-sort-btn ${active ? 'on' : ''}`} label={tr("Sort and filter chats")}>
             <I.filter />
           </IconButton>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="side-sort-menu" aria-label={tr("Sort and filter tasks")}>
+        <DropdownMenuContent align="start" className="side-sort-menu" aria-label={tr("Sort and filter chats")}>
           {showWho && (
             <>
               <DropdownMenuLabel>{tr("Show")}</DropdownMenuLabel>

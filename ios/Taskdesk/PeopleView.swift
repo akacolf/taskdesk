@@ -88,7 +88,7 @@ struct PeopleView: View {
             Section {
                 EmptyView()
             } footer: {
-                Text(tr("Everyone who can sign in to this server. Each person has their own tasks, keys and connectors."))
+                Text(tr("Everyone who can sign in to this server. Each person has their own chats, keys and connectors."))
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
             if let data, !data.status.installed {
@@ -115,7 +115,7 @@ struct PeopleView: View {
                         if confirming == p.id {
                             // Remove asks once more inside the list, no dialog: one sentence, Cancel, a red Remove.
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(tr("{name} can no longer sign in; their tasks and files stay on the server.", ["name": p.name])).font(.subheadline)
+                                Text(tr("{name} can no longer sign in; their chats and files stay on the server.", ["name": p.name])).font(.subheadline)
                                 HStack {
                                     Spacer()
                                     Button(tr("Cancel")) { confirming = nil }.buttonStyle(.borderless).disabled(acting)
@@ -138,7 +138,7 @@ struct PeopleView: View {
                     adding.toggle()
                     nameFocused = adding
                 }
-                .buttonStyle(.borderedProminent).tint(Palette.ink)
+                .buttonStyle(InkButtonStyle(small: true))
                 .disabled(data?.status.installed != true)
             }
         }
@@ -166,7 +166,7 @@ struct PeopleView: View {
                 .pickerStyle(.menu).labelsHidden().disabled(sending)
                 Spacer()
                 Button(tr("Cancel")) { closeAdd() }.buttonStyle(.borderless)
-                Button(tr("Add")) { Task { await add() } }.buttonStyle(.borderedProminent).tint(Palette.ink).disabled(!canAdd)
+                Button(tr("Add")) { Task { await add() } }.buttonStyle(InkButtonStyle()).disabled(!canAdd)
             }
         }
     }

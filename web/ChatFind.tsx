@@ -136,8 +136,8 @@ export function ChatFind(props: {
         bare
         ref={input}
         value={query}
-        placeholder={tr("Find in this task")}
-        aria-label={tr("Find in this task")}
+        placeholder={tr("Find in this chat")}
+        aria-label={tr("Find in this chat")}
         spellCheck={false}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {

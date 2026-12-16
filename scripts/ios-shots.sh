@@ -7,13 +7,16 @@ OUT="$ROOT/ios-shots"; DATA="$(mktemp -d)"; IP="${SHOTS_IP:-100.64.0.11}"; PORT=
 # A quick local run: SHOTS_IP="$(tailscale ip -4)" SHOTS_PORT=5282 (the address is already there, no alias), and
 # SHOTS_ONLY=remind for only the Remind me shots.
 # SHOTS_ONLY=dark for only the dark mode shots.
+# SHOTS_ONLY=bugreport for the bug report sheet, light and dark.
 # SHOTS_ONLY=approval or approval-de for only the approval popup shots.
+# SHOTS_ONLY=relink for a computer that needs linking again while Settings is already open (no push).
 # SHOTS_ONLY=bots for the Chats tab's Later · Scheduled · Archived tiles and a tile's page, the Bots tab (its folder tree,
 # also on the in-app demo's projects and teams) and a Bot's tiles, then (on the in-app demo's shared server, -demoTeam)
 # Bot settings with company, team, people and owner, and a Bot takeover card offered to the person.
 # SHOTS_ONLY=addbutton for New task / New to-do in the bars.
 # SHOTS_ONLY=workingchip for the list with Working as its own chip (the person's setting `workingChip`).
-# SHOTS_ONLY=issues for the Issues tab (on the in-app demo: the Agents and You lanes, the list, and one issue's page).
+# SHOTS_ONLY=issues for the To-dos tab's advanced list (on the in-app demo: by who does it, alone and with a team, by
+# status, and one to-do's page).
 # SHOTS_ONLY=steps for the agent's step list above the reply box (one line, then open).
 # SHOTS_ONLY=stream for the agent's text while it writes (the push stream's delta, AgentText.swift).
 # SHOTS_ONLY=imagerefs for a sent message whose "[image #n]" labels show as chips with thumbnails.
@@ -304,8 +307,25 @@ JSON
 # The welcome tour is done: a fresh data folder would open the app on its first step, over every page the shots go to.
 echo "{\"marks\":{},\"finishedAt\":$NOW,\"finishedBy\":\"person\"}" > "$DATA/onboarding.json"
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-TASKDESK_MODE=server TASKDESK_BOTS=on TASKDESK_DATA="$DATA" TASKDESK_PORT=5290 TASKDESK_MOBILE_PORT=$PORT TASKDESK_MOBILE_HOST=$IP \
-  TASKDESK_ACCOUNT_USAGE=off TASKDESK_BROWSER_BIN="$CHROME" node "$ROOT/server/index.ts" > "$OUT/server.log" 2>&1 &
+# Only in the simulator's temporary server. Trigger a pending relink between shots, in the same process
+# that serves the cached vault. The phone and computer keys are disposable and there are no vaults.
+server_args=()
+if [ "${SHOTS_ONLY:-}" = relink ]; then
+  cat > "$DATA/relink.mjs" <<'JS'
+import { createECDH } from 'node:crypto';
+import { dirname, join } from 'node:path';
+process.once('SIGUSR2', async () => {
+  const { setPhoneKey, registerComputerKey } = await import(join(dirname(process.argv[1]), 'sitelogins.ts'));
+  const key = () => createECDH('prime256v1').generateKeys('base64');
+  setPhoneKey('', key());
+  registerComputerKey('', { publicKey: key(), host: 'Sam’s laptop', bound: true });
+});
+JS
+  server_args=(--import "$DATA/relink.mjs")
+fi
+env -u TASKDESK_SOCKET -u TASKDESK_ADMIN_SOCKET TASKDESK_MODE=server TASKDESK_BOTS=on TASKDESK_DATA="$DATA" TASKDESK_PORT=5290 TASKDESK_MOBILE_PORT=$PORT TASKDESK_MOBILE_HOST=$IP \
+  TASKDESK_ACCOUNT_USAGE=off TASKDESK_BROWSER_BIN="$CHROME" node ${server_args[@]+"${server_args[@]}"} "$ROOT/server/index.ts" > "$OUT/server.log" 2>&1 &
+server_pid=$!
 for _ in $(seq 1 60); do grep -q "Chrome .* up\|did not start" "$OUT/server.log" 2>/dev/null && break; sleep 1; done
 cat "$OUT/server.log"
 TOKEN="$(cat "$DATA/mobile-token")"
@@ -325,6 +345,19 @@ shot() { # name, wait seconds, launch args…
 # One launch before the first shot: the first launches on a fresh server and simulator come up without the person
 # (Settings' profile card says "Add your name") or with an empty screen.
 shot _warmup 15; rm -f "$OUT/_warmup.png"
+if [ "${SHOTS_ONLY:-}" = relink ]; then
+  trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+  shot relink-before 8 -demoSettings 1
+  kill -USR2 "$server_pid"
+  sleep 12
+  xcrun simctl io "$DEV" screenshot "$OUT/relink-after.png"
+  grep -q "Sam’s laptop" "$DATA/site-logins.json" || { echo "No pending link on the test server" >&2; exit 1; }
+  if grep -q 'the phone sent pairing step' "$OUT/server.log"; then
+    echo "Linking started without a tap" >&2
+    exit 1
+  fi
+  exit 0
+fi
 # SHOTS_ONLY=serve: set up the demo server and the app, write $OUT/shot.sh (shot <name> <wait> <args…>) and keep the
 # server running, so shots can be taken by hand between pose changes (the Duo's Closed/Open in the simulator's
 # Device Hub). SHOTS_DISPLAY picks the screen (the Duo: primary = outer, primary-1 = inner).
@@ -447,6 +480,14 @@ share_shots() {
 }
 if [ "${SHOTS_ONLY:-}" = share ]; then share_shots; kill %1 2>/dev/null || true; exit 0; fi
 if [ "${SHOTS_ONLY:-}" = dark ]; then dark_shots; kill %1 2>/dev/null || true; exit 0; fi
+# SHOTS_ONLY=bugreport: the bug report sheet in light and dark mode (its primary button: dark text on the light ink fill in dark mode).
+if [ "${SHOTS_ONLY:-}" = bugreport ]; then
+  xcrun simctl ui "$DEV" appearance light
+  shot 80-bug-report 12 -demoOpen demo-done -demoBugReport 1
+  xcrun simctl ui "$DEV" appearance dark
+  shot 81-dark-bug-report 12 -demoOpen demo-done -demoBugReport 1
+  kill %1 2>/dev/null || true; exit 0
+fi
 # SHOTS_ONLY=bots: the Chats tab's tiles and the Scheduled page, the Bots tab's tree and a Bot's stat tiles.
 bot_shots() {
   shot 78-chats-tiles 10 -demoScrollTiles 1
@@ -543,10 +584,10 @@ if [ "${SHOTS_ONLY:-}" = preview ]; then
 fi
 if [ "${SHOTS_ONLY:-}" = imagerefs ]; then shot 40-image-refs 10 -demoOpen demo-imgref; kill %1 2>/dev/null || true; exit 0; fi
 issue_shots() { # the Issues tab (Issues.swift), on the in-app demo (Demo.swift)
-  shot 80-issues-lanes 10 -demoInApp 1 -demoTab issues -issueView lanes -issueLane agents -issueMine 0 -issueGroupFilter all
-  shot 81-issues-you 10 -demoInApp 1 -demoTab issues -issueView lanes -issueLane people -issueMine 0 -issueGroupFilter all
-  shot 82-issues-list 10 -demoInApp 1 -demoTab issues -issueView list -issueMine 0 -issueGroupFilter all
-  shot 83-issue-page 10 -demoInApp 1 -demoTab issues -issueView lanes -issueLane people -demoIssue CO-11
+  shot 80-issues-who 10 -demoInApp 1 -demoTab issues -todoStyle advanced -issueGrouping who -issueGroupFilter all
+  shot 81-issues-team 10 -demoInApp 1 -demoTeam 1 -demoTab issues -todoStyle advanced -issueGrouping who -issueWho all -issueGroupFilter all
+  shot 82-issues-status 10 -demoInApp 1 -demoTab issues -todoStyle advanced -issueGrouping status -issueGroupFilter all
+  shot 83-issue-page 10 -demoInApp 1 -demoTab issues -todoStyle advanced -issueGrouping who -demoIssue CO-11
 }
 if [ "${SHOTS_ONLY:-}" = issues ]; then issue_shots; kill %1 2>/dev/null || true; exit 0; fi
 # SHOTS_ONLY=quote: a sent reply with its quote, and a quote above the reply box.

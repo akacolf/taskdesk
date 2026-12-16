@@ -17,7 +17,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./component
 const MODES: [MemoryMode, string, string][] = [
   ["taskdesk", "Taskdesk memory", "One memory for every model: Claude Code, Codex, Antigravity and local models read and write the same notes, also after a switch"],
   ["native", "Each model its own", "Each agent keeps its own memory, if it has one; Taskdesk adds none"],
-  ["off", "Off", "No memory: agents start every session without notes"],
+  ["off", "Off", "No memory: agents start every chat without notes"],
 ];
 const TYPES: MemoryType[] = ["user", "feedback", "project", "reference"];
 const TYPE_TIP: Record<MemoryType, string> = {

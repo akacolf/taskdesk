@@ -457,7 +457,11 @@ final class ChatModel: ObservableObject {
                 if t == r || t.hasPrefix(r + "\n\n") { note = String(t.dropFirst(r.count)) }
             }
             if let n = note {
-                let clean = n.components(separatedBy: "\n\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("(Started as their own tasks") }
+                let clean = n.components(separatedBy: "\n\n").filter { b in
+                    // Taskdesk's own line (server routes/tasks.ts), in its older wording ("tasks") too.
+                    let s = b.trimmingCharacters(in: .whitespaces)
+                    return !(s.hasPrefix("(Started as their own chats") || s.hasPrefix("(Started as their own tasks"))
+                }
                     .joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
                 dones[d.id] = PastAnswer(eventId: e.id, text: t, picked: idx, note: clean)
             }

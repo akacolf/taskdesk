@@ -28,10 +28,10 @@ test('multiplayer: owner-only actions on a teammate’s task are refused with wh
   asBen();
   assert.equal(canDo(task('a', 'ben'), 'archive'), true);
   assert.equal(canDo(task('a', 'ana'), 'terminal'), false);
-  assert.equal(onlyText(task('a', 'ana'), 'archive'), 'Only Ana can archive this task.');
+  assert.equal(onlyText(task('a', 'ana'), 'archive'), 'Only Ana can archive this chat.');
   // A task without an owner (from before multiplayer) is the admin's.
   assert.equal(isMine(task('old')), false);
-  assert.equal(onlyText(task('old'), 'rename'), 'Only the admin can rename this task.');
+  assert.equal(onlyText(task('old'), 'rename'), 'Only the admin can rename this chat.');
   asAna();
   assert.equal(isMine(task('old')), true);
 });

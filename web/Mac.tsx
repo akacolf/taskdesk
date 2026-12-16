@@ -420,7 +420,7 @@ export function PendingComputerNotice({ onOpen }: { onOpen: () => void }) {
     <div className="login-requests" aria-label={tr("Computer waiting for your OK")}>
       <div className="login-request">
         <span className="login-request-head">
-          <b>{tr("{name} waits for your OK to run your tasks", { name })}</b>
+          <b>{tr("{name} waits for your OK to run your chats", { name })}</b>
           <IconButton size="sm" className="login-request-x" label={tr("Hide")} tip={tr("Hide this notice (Your computer, ⇧D, still lists it)")} onClick={hide}>
             <I.close />
           </IconButton>
@@ -746,7 +746,7 @@ export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: (
             {waiting.map((p) => (
               <div className="mac-pending" key={p.id}>
                 <span>
-                  {tn(rows.length ? "{name} waits for your OK to run your tasks (as another computer). Allow it if it is yours." : "{name} waits for your OK to run your tasks. Allow it if it is yours.", { name: <b>{computerLabel(p)}</b> })}
+                  {tn(rows.length ? "{name} waits for your OK to run your chats (as another computer). Allow it if it is yours." : "{name} waits for your OK to run your chats. Allow it if it is yours.", { name: <b>{computerLabel(p)}</b> })}
                 </span>
                 <Button variant="primary" size="sm" tip={tr("Trust this computer: agents can run commands on it")} onClick={() => void act(() => api.macPairing(true, p.id), { pendingGone: p.id })}>
                   {tr("Allow")}
@@ -826,7 +826,7 @@ export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: (
             {thisComputer}
             {/* What agents may do there without you. */}
             <SetGroup title={tr("Security")}>
-              <div className="mrow set-row" data-tip={tr("Commands of your agents (shell syntax and file writes too), named actions and moves of a task to your computer run at once, without a card. Offline, they wait for the computer · A")}>
+              <div className="mrow set-row" data-tip={tr("Commands of your agents (shell syntax and file writes too), named actions and moves of a chat to your computer run at once, without a card. Offline, they wait for the computer · A")}>
                 <Label htmlFor="mac-auto" className="set-label">
                   {tr("Run on my {cw} without asking", { cw: cwT })} <Kbd hint>A</Kbd>
                 </Label>
@@ -883,10 +883,10 @@ export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: (
 /** What "I'm closing my computer" says it did. */
 export const closingText = (r: { moving: number; working: number }, cw: string) =>
   r.moving === 0
-    ? t("No task runs on your {cw}: close it whenever you like.", { cw: t(cw) })
+    ? t("No chat runs on your {cw}: close it whenever you like.", { cw: t(cw) })
     : !r.working
-      ? t(r.moving === 1 ? "Moving 1 task to this server." : "Moving {n} tasks to this server.", { n: r.moving })
-      : t(r.working === 1 ? (r.moving === 1 ? "Moving 1 task to this server: the working one finishes its step, pushes and goes on here (up to a minute)." : "Moving {n} tasks to this server: the working one finishes its step, pushes and goes on here (up to a minute).") : "Moving {n} tasks to this server: the {w} working ones finish their step, pushes and goes on here (up to a minute).", { n: r.moving, w: r.working });
+      ? t(r.moving === 1 ? "Moving 1 chat to this server." : "Moving {n} chats to this server.", { n: r.moving })
+      : t(r.working === 1 ? (r.moving === 1 ? "Moving 1 chat to this server: the working one finishes its step, pushes and goes on here (up to a minute)." : "Moving {n} chats to this server: the working one finishes its step, pushes and goes on here (up to a minute).") : "Moving {n} chats to this server: the {w} working ones finish their step, pushes and goes on here (up to a minute).", { n: r.moving, w: r.working });
 
 /** "I'm closing my computer" (server/closing.ts): every task there moves to this server. C. */
 function ClosingRow({ cw }: { cw: string }) {
@@ -910,9 +910,9 @@ function ClosingRow({ cw }: { cw: string }) {
     return () => window.removeEventListener("keydown", on);
   }, [close]);
   return (
-    <div className="mrow set-row" data-tip={tr("Every task on your {cw} finishes its current step, pushes its work to its branch and goes on on this server. No new tasks go there until it connects again · C", { cw: tr(cw) })}>
+    <div className="mrow set-row" data-tip={tr("Every chat on your {cw} finishes its current step, pushes its work to its branch and goes on on this server. No new chats go there until it connects again · C", { cw: tr(cw) })}>
       <span className="set-label">
-        {note ?? tr("Closing your {cw}? Move its tasks here first", { cw: tr(cw) })} <Kbd>C</Kbd>
+        {note ?? tr("Closing your {cw}? Move its chats here first", { cw: tr(cw) })} <Kbd>C</Kbd>
       </span>
       <Button size="sm" onClick={close}>
         {tr("I'm closing my {cw}", { cw: tr(cw) })}
@@ -923,11 +923,11 @@ function ClosingRow({ cw }: { cw: string }) {
 
 // English here (App.tsx's ⌘K reads it too); translated where it shows.
 export const USE_MAC: [UseMac, string, string][] = [
-  ["off", "Off", "New tasks always start on this server"], // i18n-ignore: translated at render
+  ["off", "Off", "New chats always start on this server"], // i18n-ignore: translated at render
   // i18n-ignore: translated at render
-  ["busy", "When the server is busy", "A new task or a message to an idle task goes to your computer while the server is busy (CPU over 80 % for 5 min, under 20 % of its memory free) and your computer has room (its CPU and memory under 80 %, fewer tasks there than your limit)"],
+  ["busy", "When the server is busy", "A new chat or a message to an idle chat goes to your computer while the server is busy (CPU over 80 % for 5 min, under 20 % of its memory free) and your computer has room (its CPU and memory under 80 %, fewer chats there than your limit)"],
   // i18n-ignore: translated at render
-  ["prefer", "Prefer my computer", "New tasks and messages to idle tasks go to your computer whenever it has room"],
+  ["prefer", "Prefer my computer", "New chats and messages to idle chats go to your computer whenever it has room"],
 ];
 
 /** "Use my computer" (server/placement.ts): when new turns go to the paired computer. U steps through the choices. */
@@ -978,7 +978,7 @@ function UseMacRow({ cw }: { cw: string }) {
   const saveMax = useCallback((next: number | null) => {
     const was = maxRef.current;
     if (next === was) return;
-    const label = next === null ? t("Tasks on my computer at once: no limit") : t("Tasks on my computer at once: {n}", { n: next });
+    const label = next === null ? t("Chats on my computer at once: no limit") : t("Chats on my computer at once: {n}", { n: next });
     record(label, () => {
       setMax(was);
       if (was !== null) {
@@ -1047,14 +1047,14 @@ function UseMacRow({ cw }: { cw: string }) {
   const tip = hint ? tr(hint) : "";
   return (
     <>
-      <div className="mrow set-row" data-tip={tr("{tip}. Bots, workflows, browser work and folders with work that is not pushed stay on this server · U", { tip })}>
+      <div className="mrow set-row" data-tip={tr("{tip}. Bots, scheduled chats, browser work and folders with work that is not pushed stay on this server · U", { tip })}>
         <span className="set-label">
-          {tr("Use my {cw} for tasks", { cw: tr(cw) })} <Kbd>U</Kbd>
+          {tr("Use my {cw} for chats", { cw: tr(cw) })} <Kbd>U</Kbd>
         </span>
         {mode === null ? (
           <Skeleton shape="block" className="mtop-skel-seg" />
         ) : (
-          <Segmented as="span" label={tr("Use my {cw} for tasks", { cw: tr(cw) })} value={mode} options={USE_MAC.map(([m, label]) => ({ value: m, label: tr(label) }))} onChange={pick} />
+          <Segmented as="span" label={tr("Use my {cw} for chats", { cw: tr(cw) })} value={mode} options={USE_MAC.map(([m, label]) => ({ value: m, label: tr(label) }))} onChange={pick} />
         )}
       </div>
       {mode && mode !== "off" && (
@@ -1062,12 +1062,12 @@ function UseMacRow({ cw }: { cw: string }) {
           className="mrow set-row"
           data-tip={
             max === null
-              ? tr("No task-count limit on your {cw}; its CPU and memory are still checked · − + 0", { cw: tr(cw) })
-              : tr("When this many of your tasks work on your {cw}, new ones stay on this server or wait for room. Its CPU and memory are checked too · − + 0", { cw: tr(cw) })
+              ? tr("No limit on the number of chats on your {cw}; its CPU and memory are still checked · − + 0", { cw: tr(cw) })
+              : tr("When this many of your chats work on your {cw}, new ones stay on this server or wait for room. Its CPU and memory are checked too · − + 0", { cw: tr(cw) })
           }
         >
           <span className="set-label">
-            {tr("Tasks on my {cw} at once", { cw: tr(cw) })} <Kbd>−</Kbd> <Kbd>+</Kbd> <Kbd>0</Kbd>
+            {tr("Chats on my {cw} at once", { cw: tr(cw) })} <Kbd>−</Kbd> <Kbd>+</Kbd> <Kbd>0</Kbd>
           </span>
           <span className="mac-tasks-step">
             {max !== null && (
@@ -1080,7 +1080,7 @@ function UseMacRow({ cw }: { cw: string }) {
                   className="mac-tasks-num"
                   type="text"
                   inputMode="numeric"
-                  aria-label={tr("Tasks on my {cw} at once", { cw: tr(cw) })}
+                  aria-label={tr("Chats on my {cw} at once", { cw: tr(cw) })}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value.replace(/\D+/g, "").slice(0, 3))}
                   onBlur={commitDraft}
@@ -1105,7 +1105,7 @@ function UseMacRow({ cw }: { cw: string }) {
             )}
             <Segmented
               as="span"
-              label={tr("Task limit on my {cw}", { cw: tr(cw) })}
+              label={tr("Chat limit on my {cw}", { cw: tr(cw) })}
               value={max === null ? "none" : "limit"}
               options={[
                 { value: "limit", label: tr("Limit") },
@@ -1169,7 +1169,7 @@ export function ComputerPlacement() {
   useEffect(() => void refreshMac(), []);
   if (!p || p.windowsOnly) return null;
   return (
-    <SetGroup title={tr("Where new tasks run")}>
+    <SetGroup title={tr("Where new chats run")}>
       <UseMacRow cw={p.cw} />
     </SetGroup>
   );

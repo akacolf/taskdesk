@@ -64,6 +64,12 @@ export function register(router: Router) {
             // Cards that waited for a home IP: their agents go on now.
             const { send } = await import('../runner.ts');
             for (const w of markHomeIpReady()) {
+              if (w.kind === 'site-blocked') {
+                // A site that is not on the list yet: the person chose Set up a home IP for it, so it goes on it now.
+                const { keepOnHomeIp, siteOfHost } = await import('../siteblock.ts');
+                keepOnHomeIp(siteOfHost(w.host));
+                await applyBrowserNetwork();
+              }
               void send(w.task, w.kind === 'risky-login'
                 ? `[Taskdesk: a home IP is set up now, so ${w.host} goes through a home internet address and agents act at a person's pace there. Call login_fill again now.]`
                 : `[Taskdesk: a home IP is set up now: ${w.host} and similar sites go through a home internet address. Reload the tab if a page there did not work.]`, 'continue', 'system');
@@ -214,8 +220,8 @@ export function register(router: Router) {
         const raw = url.searchParams.get('task') ?? 'self';
         const taskId = raw === 'self' || raw === 'this' ? (ctx.actor.kind === 'agent' ? ctx.actor.taskId : ctx.via ?? '') : raw;
         const task = taskId ? getTask(taskId) : undefined;
-        if (!task || !can(ctx, task, 'reply')) return json(res, 404, { error: 'No such task. Call this from a task, or pass ?task=<id>.' });
-        if ((task.owner ?? null) !== (ctx.person ?? null)) return json(res, 403, { error: "Only the task's owner can share their own Chrome tabs with it." });
+        if (!task || !can(ctx, task, 'reply')) return json(res, 404, { error: 'No such chat. Call this from a chat, or pass ?task=<id>.' });
+        if ((task.owner ?? null) !== (ctx.person ?? null)) return json(res, 403, { error: "Only the chat's owner can share their own Chrome tabs with it." });
         try {
           if (method === 'GET') return json(res, 200, { tabs: await listChromeTabs(ctx.person, task.id) });
           const tabId = Number(parts[3]);

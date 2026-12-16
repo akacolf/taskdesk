@@ -275,7 +275,7 @@ object Demo {
                 url == "/api/projects" -> encode(mapOf("sort" to "folders", "projects" to s.projects, "taskProjects" to s.taskProjects))
                 url == "/api/tasks/archive" -> encode(mapOf("tasks" to s.tasks.filter { it["status"] == "archived" }, "next" to null))
                 p.size == 3 && p[1] == "tasks" -> encode(s.tasks.firstOrNull { it["id"] == p[2] }
-                    ?: throw dev.taskdesk.mobile.api.ApiException(404, tr("No such task")))
+                    ?: throw dev.taskdesk.mobile.api.ApiException(404, tr("No such chat")))
                 url == "/api/me" -> encode(s.me)
                 url == "/api/models" -> encode(listOf(model("claude", "claude-opus-5-5", "Opus 5.5") + ("isDefault" to true) + ("options" to OPUS_OPTIONS), model("claude", "claude-sonnet-5-5", "Sonnet 5.5")))
                 url == "/api/todos" -> encode(mapOf("todos" to s.todos, "groups" to s.groups))
@@ -405,7 +405,7 @@ object Demo {
                 return encode(i)
             }
             url == "/api/tasks" -> {
-                val prompt = (b["prompt"] as? String).orEmpty().ifBlank { "New task" } // i18n-ignore: demo data, English like the demo's other tasks
+                val prompt = (b["prompt"] as? String).orEmpty().ifBlank { "New chat" } // i18n-ignore: demo data, English like the demo's other tasks
                 // The app picks the id (it opens the task at once); the same id again is the same task.
                 (b["id"] as? String)?.let { want -> s.tasks.firstOrNull { it["id"] == want }?.let { return encode(it) } }
                 val cwd = (b["cwd"] as? String)?.takeIf { it.isNotBlank() && it != "auto" } ?: s.projects.firstOrNull { it["id"] == b["projectId"] }?.get("cwd") as? String ?: (S + "api")
@@ -418,7 +418,7 @@ object Demo {
                 return encode(t)
             }
         }
-        val t = s.tasks.firstOrNull { it["id"] == p.getOrNull(2) } ?: throw dev.taskdesk.mobile.api.ApiException(404, tr("No such task"))
+        val t = s.tasks.firstOrNull { it["id"] == p.getOrNull(2) } ?: throw dev.taskdesk.mobile.api.ApiException(404, tr("No such chat"))
         val id = t["id"] as String
         val list = s.events.getOrPut(id) { mutableListOf() }
         fun work() { t.putAll(mapOf("busy" to true, "status" to "working", "pending" to null, "asking" to false, "remindAt" to null, "now" to mutableMapOf("text" to s.workingNow))); s.workUntil[id] = now + s.workMs }
@@ -534,7 +534,7 @@ object Demo {
             "send-now" -> { list.firstOrNull { it["id"] == b["eventId"] }?.remove("queued"); work() }
             "cancel-queued" -> list.removeAll { it["id"] == b["eventId"] }
             "place" -> t["place"] = b["place"]
-            "compact" -> list.add(mutableMapOf("id" to "c${++s.n}", "at" to now, "kind" to "assistant", "text" to "The session was compacted. I keep the summary and go on from there."))
+            "compact" -> list.add(mutableMapOf("id" to "c${++s.n}", "at" to now, "kind" to "assistant", "text" to "The chat was compacted. I keep the summary and go on from there."))
         }
         t["updatedAt"] = now
         return OK

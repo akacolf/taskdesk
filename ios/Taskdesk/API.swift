@@ -173,7 +173,7 @@ struct TaskItem: Codable, Identifiable, Equatable {
     var isReminded: Bool { (remindAt ?? 0) > Date().timeIntervalSince1970 * 1000 }
     var isWorkflow: Bool { !(workflow?.jobs.isEmpty ?? true) }
     /// Archive on a task with a schedule sends it back to Workflows (its runs go on): the buttons say so (web/view.ts archiveLabel).
-    var archiveLabel: String { isWorkflow ? "Back to Workflows" : "Archive" }
+    var archiveLabel: String { isWorkflow ? "Back to Scheduled" : "Archive" }
 
     /// The list the task belongs in: the rule of web/view.ts (web, Mac app and the server's push), written again here.
     /// The cases both must pass: web/view.cases.json (web/view.test.ts, ios/TaskdeskTests/ViewTests.swift).
@@ -521,6 +521,10 @@ struct ChatEvent: Codable, Identifiable, Equatable {
     var handover: Bool?
     /// A merge or split card ("merge" / "split"): only its buttons answer it.
     var proposal: Proposal?
+    /// A tickbox under a card's buttons (a blocked-site card's Report to Taskdesk, server/siteblock.ts): the person's
+    /// own tap sets it (`card-tick`), the pick sends the report only when it is on.
+    var tick: Tick?
+    struct Tick: Codable, Equatable { var label: String; var on: Bool; var hint: String? }
     /// An activity row (kind "activity"): what happened (its icon), the other task it names, who did it.
     var act: String?
     var ref: TaskRef?
@@ -699,7 +703,7 @@ struct PlaceItem: Codable, Hashable, Identifiable {
 
     var isAuto: Bool { id == "auto" }
     var subtitle: String {
-        if isAuto { return "Taskdesk picks per task" }
+        if isAuto { return "Taskdesk picks per chat" }
         guard let s = status else { return "" }
         if !s.ok { return s.error ?? tr("Not reachable") }
         if let a = s.memAvailableMb, let t = s.memTotalMb { return String(format: "%.1f of %.0f GB free", a / 1024, t / 1024) }

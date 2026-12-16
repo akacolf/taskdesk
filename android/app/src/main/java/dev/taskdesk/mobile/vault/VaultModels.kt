@@ -87,7 +87,7 @@ data class MacGrant(
     val allTasks: Boolean? = null,
     val once: Boolean? = null,
 ) {
-    val scopeText: String get() = scopes.joinToString(", ") { when (it) { "shell" -> tr("commands and files"); "session" -> tr("a whole task session"); "tools" -> tr("tools (Cua Driver)"); else -> it } }
+    val scopeText: String get() = scopes.joinToString(", ") { when (it) { "shell" -> tr("commands and files"); "session" -> tr("a whole chat"); "tools" -> tr("tools (Cua Driver)"); else -> it } }
 }
 
 /** The Mac part of /api/vault (ios VaultMac). */

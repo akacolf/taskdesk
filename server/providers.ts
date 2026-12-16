@@ -1264,8 +1264,8 @@ export function elsewhereProblem(p: Provider, placeName: string, here: string, s
   if (p.kind === 'claude') return null;
   // The place's name ("This server") stands in the middle of a sentence here.
   const at = here.charAt(0).toLowerCase() + here.slice(1);
-  if (!can(engineOf(p), ssh ? 'ssh' : 'elsewhere')) return `${p.name} runs only on ${at}, not on ${placeName}. Move this task to ${at} (⌘K → Run this task on…), or pick another model.`;
-  if (isLocalAddress(p)) return `${p.name} listens at ${p.baseUrl ?? KINDS[p.kind].baseUrl} on ${at}, which ${placeName} cannot reach. Move this task to ${at} (⌘K → Run this task on…), or pick another model.`;
+  if (!can(engineOf(p), ssh ? 'ssh' : 'elsewhere')) return `${p.name} runs only on ${at}, not on ${placeName}. Move this chat to ${at} (⌘K → Run this chat on…), or pick another model.`;
+  if (isLocalAddress(p)) return `${p.name} listens at ${p.baseUrl ?? KINDS[p.kind].baseUrl} on ${at}, which ${placeName} cannot reach. Move this chat to ${at} (⌘K → Run this chat on…), or pick another model.`;
   return null;
 }
 

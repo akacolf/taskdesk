@@ -55,6 +55,12 @@ test('Exempt files: icons and the shared parts', () => {
   assert.deepEqual(rules('web/ui.tsx', '<div role="dialog" />'), [])
 })
 
+test('iPhone: no .borderedProminent (white label on the near-white ink tint in dark mode)', () => {
+  assert.deepEqual(rules('ios/Taskdesk/X.swift', 'Button("Go") {}.buttonStyle(.borderedProminent)'), ['prominent-raw'])
+  assert.deepEqual(rules('ios/Taskdesk/X.swift', 'Button("Go") {}.buttonStyle(InkButtonStyle())'), [])
+  assert.deepEqual(rules('ios/Taskdesk/X.swift', '/// instead of `.borderedProminent`'), [], 'comments')
+})
+
 test('Phone apps: colors only in the theme files', () => {
   assert.deepEqual(rules('ios/Taskdesk/Todos.swift', 'let c = Color(hex: 0xff0000)'), ['color-raw'])
   assert.deepEqual(rules('ios/Taskdesk/Theme.swift', 'let c = Color(hex: 0xff0000)'), [])

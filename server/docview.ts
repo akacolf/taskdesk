@@ -220,23 +220,33 @@ function ref(r: string): { row: number; col: number } | null {
   return m ? { col: colIndex(m[1]!), row: Number(m[2]) - 1 } : null;
 }
 
-function tableHtml(rows: Map<number, Map<number, Cell>>, widths: Map<number, number>, nRows: number, nCols: number): string {
+/** Rows and columns a sheet hides: left out of the grid, as Excel shows it (the numbers and letters skip them). */
+type Hidden = { rows: Set<number>; cols: Set<number> };
+
+function tableHtml(rows: Map<number, Map<number, Cell>>, widths: Map<number, number>, nRows: number, nCols: number, hidden: Hidden = { rows: new Set(), cols: new Set() }): string {
   // A few empty rows and columns after the data, like a spreadsheet; the cut-off note counts only the data.
   const cols = Math.min(Math.max(nCols + 2, 26), MAX_COLS);
   const shownRows = Math.min(Math.max(nRows + 10, 60), MAX_ROWS);
+  // How many of `n` rows or columns from `at` show: a merge spans only those.
+  const shown = (set: Set<number>, at: number, n: number, end: number) => {
+    let k = 0;
+    for (let i = at; i < Math.min(at + n, end); i++) if (!set.has(i)) k++;
+    return k;
+  };
   let h = '<div class="grid"><table class="cells"><colgroup><col>';
-  for (let c = 0; c < cols; c++) h += widths.has(c) ? `<col style="width:${widths.get(c)}px;min-width:${widths.get(c)}px">` : '<col>';
+  for (let c = 0; c < cols; c++) if (!hidden.cols.has(c)) h += widths.has(c) ? `<col style="width:${widths.get(c)}px;min-width:${widths.get(c)}px">` : '<col>';
   h += '</colgroup><thead><tr><th></th>';
-  for (let c = 0; c < cols; c++) h += `<th>${colName(c)}</th>`;
+  for (let c = 0; c < cols; c++) if (!hidden.cols.has(c)) h += `<th>${colName(c)}</th>`;
   h += '</tr></thead><tbody>';
   for (let r = 0; r < shownRows; r++) {
+    if (hidden.rows.has(r)) continue;
     const row = rows.get(r);
     h += `<tr><th>${r + 1}</th>`;
-    // After a merged cell the place in the row no longer gives the column: such cells name it (data-c).
+    // After a merged cell or a hidden column the place in the row no longer gives the column: such cells name it (data-c).
     let shifted = false;
     for (let c = 0; c < cols; c++) {
       const cell = row?.get(c);
-      if (cell?.skip) {
+      if (cell?.skip || hidden.cols.has(c)) {
         shifted = true;
         continue;
       }
@@ -246,7 +256,9 @@ function tableHtml(rows: Map<number, Map<number, Cell>>, widths: Map<number, num
         continue;
       }
       const cls = [cell.num ? 'n' : '', cell.loc ? 'loc' : '', cell.cls ?? ''].filter(Boolean).join(' ');
-      h += `<td${at}${cls ? ` class="${cls}"` : ''}${cell.rs && cell.rs > 1 ? ` rowspan="${cell.rs}"` : ''}${cell.cs && cell.cs > 1 ? ` colspan="${Math.min(cell.cs, cols - c)}"` : ''}${cell.style ? ` style="${esc(cell.style)}"` : ''}${cell.f ? ` data-f="${esc(cell.f)}"` : ''}>${esc(cell.v)}</td>`;
+      const rs = cell.rs && cell.rs > 1 ? shown(hidden.rows, r, cell.rs, shownRows) : 1;
+      const cs = cell.cs && cell.cs > 1 ? shown(hidden.cols, c, cell.cs, cols) : 1;
+      h += `<td${at}${cls ? ` class="${cls}"` : ''}${rs > 1 ? ` rowspan="${rs}"` : ''}${cs > 1 ? ` colspan="${cs}"` : ''}${cell.style ? ` style="${esc(cell.style)}"` : ''}${cell.f ? ` data-f="${esc(cell.f)}"` : ''}>${esc(cell.v)}</td>`;
       if (cell.cs && cell.cs > 1) shifted = true;
     }
     h += '</tr>';
@@ -594,6 +606,8 @@ function textOf(n: XmlNode, skip: Set<string> = new Set()): string {
 
 function sheetHtml(t: XmlNode, shared: string[], styles: XfStyle[], date1904: boolean): string {
   const rows = new Map<number, Map<number, Cell>>();
+  const hidden: Hidden = { rows: new Set(), cols: new Set() };
+  const isOn = (v: string | undefined) => v === '1' || v === 'true';
   let nRows = 0;
   let nCols = 0;
   const data = find(t, 'sheetData');
@@ -604,6 +618,7 @@ function sheetHtml(t: XmlNode, shared: string[], styles: XfStyle[], date1904: bo
       nRows = Math.max(nRows, rowIdx + 1);
       continue;
     }
+    if (isOn(r.attrs.hidden)) hidden.rows.add(rowIdx);
     const m = new Map<number, Cell>();
     let colIdx = -1;
     for (const c of kids(r, 'c')) {
@@ -639,6 +654,7 @@ function sheetHtml(t: XmlNode, shared: string[], styles: XfStyle[], date1904: bo
   }
   // One budget of cell writes for all merges and column widths together: repeated or overlapping ranges cannot add up.
   let budget = MAX_ROWS * MAX_COLS;
+  const merges: { s: { row: number; col: number }; e: { row: number; col: number } }[] = [];
   for (const mc of findAll(find(t, 'mergeCells'), 'mergeCell')) {
     const [a, b] = (mc.attrs.ref ?? '').split(':');
     const s = a ? ref(a) : null;
@@ -655,6 +671,7 @@ function sheetHtml(t: XmlNode, shared: string[], styles: XfStyle[], date1904: bo
     first.rs = e.row - s.row + 1;
     first.cs = e.col - s.col + 1;
     row.set(s.col, first);
+    merges.push({ s, e });
     for (let r = s.row; r <= Math.min(e.row, MAX_ROWS - 1); r++) {
       let rr = rows.get(r);
       if (!rr) rows.set(r, (rr = new Map()));
@@ -666,15 +683,28 @@ function sheetHtml(t: XmlNode, shared: string[], styles: XfStyle[], date1904: bo
   const widths = new Map<number, number>();
   for (const col of findAll(find(t, 'cols'), 'col')) {
     const w = Number(col.attrs.width);
-    if (!Number.isFinite(w) || col.attrs.customWidth === '0') continue;
-    const hidden = col.attrs.hidden === '1' || col.attrs.hidden === 'true';
+    const off = isOn(col.attrs.hidden);
+    if (!off && (!Number.isFinite(w) || col.attrs.customWidth === '0')) continue;
     const from = Math.max(0, Math.floor(Number(col.attrs.min)) - 1 || 0);
     if (budget <= 0) break;
     budget -= Math.max(0, Math.min(Math.floor(Number(col.attrs.max)) || 0, MAX_COLS) - from);
-    for (let c = from; c < Math.min(Math.floor(Number(col.attrs.max)) || 0, MAX_COLS); c++) widths.set(c, hidden ? 0 : Math.round(w * 7 + 5));
+    for (let c = from; c < Math.min(Math.floor(Number(col.attrs.max)) || 0, MAX_COLS); c++) {
+      if (off) hidden.cols.add(c);
+      else widths.set(c, Math.round(w * 7 + 5));
+    }
+  }
+  // A merge whose first cell is hidden is no merge here: its other cells show as cells of their own.
+  for (const { s, e } of merges) {
+    if (!hidden.rows.has(s.row) && !hidden.cols.has(s.col)) continue;
+    const first = rows.get(s.row)?.get(s.col);
+    if (first) {
+      delete first.rs;
+      delete first.cs;
+    }
+    for (let r = s.row; r <= e.row; r++) for (let c = s.col; c <= e.col; c++) if (r !== s.row || c !== s.col) rows.get(r)?.delete(c);
   }
   if (!nRows || !nCols) return '<div class="empty">This sheet is empty.</div>';
-  return tableHtml(rows, widths, nRows, nCols);
+  return tableHtml(rows, widths, nRows, nCols, hidden);
 }
 
 // ---------- Word ----------

@@ -451,7 +451,7 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
           <p className="bots-intro">
             {tr("A teammate with a standing job. Popular ones to start with:")}
             <InfoTip>
-              {tr("A Bot is a teammate with a job, not a task with an end. It wakes up on its own, does the work, keeps its own notes, and asks you only when it must. Each one has a level of trust and, when its job costs money, a monthly budget for company spend.")}
+              {tr("A Bot is a teammate with a job, not a chat with an end. It wakes up on its own, does the work, keeps its own notes, and asks you only when it must. Each one has a level of trust and, when its job costs money, a monthly budget for company spend.")}
             </InfoTip>
           </p>
           <div className="bots-grid">
@@ -802,7 +802,7 @@ function TakeOver({ task, flash, onClose }: { task: Task; flash: (m: string) => 
   return (
     <div className="bot-team">
       <span className="bot-team-label">{tr("{name} hands this Bot over to you", { name: personName(task.owner) })}</span>
-      <span className="bot-hint">{tr("It then runs as you, with your accounts and logins; its cards, approvals and to-dos come to you, and {name} leaves it. The open tasks it started for {name} come along. Its routines pause: resume them after a look.", { name: personName(task.owner) })}</span>
+      <span className="bot-hint">{tr("It then runs as you, with your accounts and logins; its cards, approvals and to-dos come to you, and {name} leaves it. The open chats it started for {name} come along. Its routines pause: resume them after a look.", { name: personName(task.owner) })}</span>
       <div className="bot-chips">
         <Button variant="primary" size="sm" disabled={busy} onClick={() => void act(false)}>
           {tr("Take it over")}
@@ -963,7 +963,7 @@ export function BotSettings({ task, companies, units, onClose, flash }: { task: 
       await quiet(() => api.endBot(task.id));
       const old = { face: bot.face, name: bot.name, job: bot.job, company: bot.company ?? "", unit: bot.unit ?? "", budget: bot.budget, level: bot.level, ...(isMultiplayer() ? { team: bot.team ?? [], manager: bot.manager ?? null, notify: bot.notify ?? "manager" } : {}) };
       record(tr("Ended the Bot {name}", { name: bot.name }), () => api.setBot(task.id, old));
-      flash(tr("{name} is a normal task again. Its scheduled runs go on until you end the workflow.", { name: bot.name }));
+      flash(tr("{name} is a normal chat again. Its scheduled runs go on until you end the schedule.", { name: bot.name }));
       onClose();
     } catch (e) {
       flash((e as Error).message);
@@ -1012,7 +1012,7 @@ export function BotSettings({ task, companies, units, onClose, flash }: { task: 
           <div className="bot-actions">
             {ending ? (
               <span className="bot-end">
-                {tr("End the Bot? The task and its runs stay.")}
+                {tr("End the Bot? The chat and its runs stay.")}
                 <Button variant="danger" size="sm" onClick={() => void end()}>
                   {tr("End Bot")}
                 </Button>

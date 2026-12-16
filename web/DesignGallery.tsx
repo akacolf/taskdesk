@@ -100,7 +100,7 @@ function MenuDemo() {
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent aria-label={tr("Context menu")}>
-          <ContextMenuLabel>{tr("Task")}</ContextMenuLabel>
+          <ContextMenuLabel>{tr("Chat")}</ContextMenuLabel>
           <ContextMenuItem><Icon name="pin" /> {tr("Pin")}</ContextMenuItem>
           <ContextMenuItem aria-keyshortcuts={ariaKeys("E")}><Icon name="archive" /> {tr("Archive##verb")} <Kbd hint>E</Kbd></ContextMenuItem>
           <ContextMenuSub>
@@ -300,7 +300,7 @@ export function DesignGallery({ onBack }: { onBack: () => void }) {
         <div className="dg-rows">
           {groups.type.filter((r) => r.name.startsWith("fs-")).map((r) => (
             <div key={r.name} className="dg-row">
-              <span className="dg-sample" style={{ fontSize: `var(--${r.name})` }}>{tr("Needs you · 3 tasks")}</span>
+              <span className="dg-sample" style={{ fontSize: `var(--${r.name})` }}>{tr("Needs you · 3 chats")}</span>
               <Name r={r} />
             </div>
           ))}
@@ -363,7 +363,7 @@ export function DesignGallery({ onBack }: { onBack: () => void }) {
           <Button variant="primary" kbd="⌘↵">
             {tr("Send")}
           </Button>
-          <Button icon={<I.plus />}>{tr("New task")}</Button>
+          <Button icon={<I.plus />}>{tr("New chat")}</Button>
           <Button disabled>{tr("Disabled")}</Button>
           <Button variant="primary" disabled>
             {tr("Disabled")}
@@ -531,7 +531,7 @@ export function DesignGallery({ onBack }: { onBack: () => void }) {
             </Notice>
           ))}
           <Notice tone="warn" action={<Button size="sm">{tr("Update")}</Button>} onClose={() => {}}>
-            {tr("Taskdesk is 23 changes behind. Update now, tasks resume by themselves.")}
+            {tr("Taskdesk is 23 changes behind. Update now, chats resume by themselves.")}
           </Notice>
           {NOTICE_TONES.map((t) => (
             <Notice key={t} tone={t} inline>
@@ -551,7 +551,7 @@ export function DesignGallery({ onBack }: { onBack: () => void }) {
         </div>
         {dialog && (
           <Dialog onClose={() => setDialog(false)} className="dg-dialog">
-            <h2>{tr("Archive this task?")}</h2>
+            <h2>{tr("Archive this chat?")}</h2>
             <p className="dialog-lede">{tr("It moves to the archive. Undo with Z.")}</p>
             <div className="dialog-bar">
               <Button variant="ghost" kbd="esc" onClick={() => setDialog(false)}>

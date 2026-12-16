@@ -68,9 +68,9 @@ describe('authz rules', () => {
   test('actor and messages', () => {
     assert.equal(actorPerson(ann), 'ann');
     assert.equal(actorPerson(bobsAgent), undefined);
-    assert.equal(deniedMessage({ owner: 'bob' }, 'archive'), 'Only Bob can archive this task.');
-    assert.equal(deniedMessage({ owner: 'bob' }, 'terminal'), 'Only Bob can open a terminal of this task.');
-    assert.equal(deniedMessage({}, 'delete'), 'Only the admin can delete this task.');
+    assert.equal(deniedMessage({ owner: 'bob' }, 'archive'), 'Only Bob can archive this chat.');
+    assert.equal(deniedMessage({ owner: 'bob' }, 'terminal'), 'Only Bob can open a terminal of this chat.');
+    assert.equal(deniedMessage({}, 'delete'), 'Only the admin can delete this chat.');
   });
 
   test('live messages: ui only to the owner, person-addressed only to that person', () => {
@@ -467,7 +467,7 @@ describe('service: multiplayer', () => {
   test('owner-only actions', async () => {
     const r = await as('ann@example.com', 'POST', '/api/tasks/bobt/rename', { title: 'Hijacked' });
     assert.equal(r.status, 403);
-    assert.equal(r.json().error, 'Only Bob can rename this task.');
+    assert.equal(r.json().error, 'Only Bob can rename this chat.');
     for (const a of ['archive', 'delete', 'remind', 'unschedule', 'model', 'place', 'restore']) assert.equal((await as('ann@example.com', 'POST', `/api/tasks/bobt/${a}`, {})).status, 403, a);
     assert.equal((await as('ann@example.com', 'POST', '/api/tasks/bobt/terminal', {})).status, 403);
     // Dev servers (also reachable from the phone apps): only the task's owner lists, starts or stops them.
@@ -503,7 +503,7 @@ describe('service: multiplayer', () => {
     // An incognito task gets a teammate's text as it is: Ann may not run a command there.
     const r = await as('ann@example.com', 'POST', '/api/tasks/incb/reply', { text: '/compact', mode: 'wait' });
     assert.equal(r.status, 403, r.body);
-    assert.match(r.json().error, /can run \/compact in this task/);
+    assert.match(r.json().error, /can run \/compact in this chat/);
     assert.equal((await as('ann@example.com', 'POST', '/api/tasks/incb/reply', { text: '\n  /some-skill now', mode: 'wait' })).status, 403);
     assert.equal((await as('ann@example.com', 'POST', '/api/tasks/incb/reply', { text: '/tmp/x.log is broken', mode: 'wait' })).status, 200);
     const events = (await as('bob@example.com', 'GET', '/api/tasks/incb/events')).json() as { kind: string; text?: string }[];

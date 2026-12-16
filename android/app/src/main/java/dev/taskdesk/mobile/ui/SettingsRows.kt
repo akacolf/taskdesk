@@ -190,7 +190,7 @@ internal fun CompactRow(s: PersonalSettings, offline: Boolean) {
             }
         }
     }
-    SetFoot(tr("400k is cheaper and faster per request, 1M keeps more context and uses more of the limits. For all your tasks."))
+    SetFoot(tr("400k is cheaper and faster per request, 1M keeps more context and uses more of the limits. For all your chats."))
 }
 
 /** Settings › Profile › Profile picture (a shared server only): upload one from this phone, or take the sign-in account's. */

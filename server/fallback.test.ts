@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LimitBook, byRoom, cappedUntil, exhaustedUntil, overWindowCap, fallbackOf, firstLive, isSubscription, orderSubscriptions, pickFallback, quotaText, rankFallbacks, resetsIn, roomOf, sameKindFirst, signedOutError, tierModels } from './fallback.ts';
+import { LimitBook, byRoom, cappedUntil, exhaustedUntil, overWindowCap, fallbackOf, firstLive, isSubscription, limitMarkOf, limitNote, orderSubscriptions, pickFallback, quotaText, rankFallbacks, resetsIn, roomOf, sameKindFirst, signedOutError, tierModels } from './fallback.ts';
 
 const c = (id: string, ready = true) => ({ id, ready });
 const none = () => false;
@@ -42,6 +42,23 @@ test('quotaText: the short quota note counts, the agent work does not', () => {
   assert.equal(quotaText('Now the App edits.'), false);
   assert.equal(quotaText(''), false);
   assert.equal(quotaText(`${'x'.repeat(600)} quota reached`), false);
+});
+
+test('limitNote: an agent\'s own error line counts, its answer about a quota does not', () => {
+  const answer = "The upload failed: the bucket's quota exceeded its 5 GB.";
+  const agy = '⚠ agent executor error: generating and executing: Error 429, Message: Individual quota reached. Resets in 4h55m16s., Status: RESOURCE_EXHAUSTED';
+  const copilot = 'Error: 402 You have run out of credits.';
+  const cursor = 'Error: T: [resource_exhausted] Error';
+  const mark = (agent: string) => limitMarkOf('acp', agent);
+  assert.equal(limitNote(agy, limitMarkOf('antigravity')), agy);
+  assert.equal(limitNote(`I read the file.\n${agy}`, limitMarkOf('antigravity')), agy, 'only the error line, not the words before it');
+  assert.equal(limitNote(copilot, mark('github-copilot-cli')), copilot);
+  assert.equal(limitNote(`Let me read the comments:\n\n${cursor}`, mark('cursor')), cursor);
+  for (const m of [limitMarkOf('antigravity'), mark('github-copilot-cli'), mark('cursor'), mark('grok-build'), limitMarkOf('codex'), limitMarkOf('loop'), limitMarkOf('claude')]) assert.equal(limitNote(answer, m), null, m);
+  const log = `${'x'.repeat(600)}\nThe log says:\nError: Storage quota exceeded\nDelete old files or raise the limit.`;
+  assert.equal(limitNote(log, mark('cursor')), null, 'an error the answer quotes is not its own: that one is the last line');
+  // How Kiro ends a turn at a limit is not known: any short text with the words counts.
+  assert.equal(limitNote('Quota exceeded.', mark('kiro')), 'Quota exceeded.');
 });
 
 test('LimitBook: per person and provider, until the time, and clearable', () => {

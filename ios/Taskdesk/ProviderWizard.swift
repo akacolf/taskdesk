@@ -571,7 +571,7 @@ struct ProviderWizardView: View {
             let count = ProviderWizard.existingOf(entry, in: existing).count
             Text(entry.multi && count > 0
                  ? (entry.account == true
-                    ? tr("You have {n} of these already; this one is another account. Sign in with a different login next: when one account hits its limit, tasks go on with the other.", ["n": count])
+                    ? tr("You have {n} of these already; this one is another account. Sign in with a different login next: when one account hits its limit, chats go on with the other.", ["n": count])
                     : tr("You have {n} of these already; this one is added next to it.", ["n": count]))
                  : "")
                 .font(.caption).foregroundStyle(Palette.inkFaint)
@@ -625,8 +625,8 @@ struct ProviderWizardView: View {
                 AddClaudeCard { done in
                     let email = done.email
                     note = done.connectors
-                        ? tr("{email} added. Your tasks now get your claude.ai connectors.", ["email": email])
-                        : (store.multiplayer ? tr("{email} added. Everyone's tasks can use it.", ["email": email]) : tr("{email} added. New tasks use it now.", ["email": email]))
+                        ? tr("{email} added. Your chats now get your claude.ai connectors.", ["email": email])
+                        : (store.multiplayer ? tr("{email} added. Everyone's chats can use it.", ["email": email]) : tr("{email} added. New chats use it now.", ["email": email]))
                     store.show(note ?? email, undo: nil, reopen: nil)
                     onChange()
                     dismiss()

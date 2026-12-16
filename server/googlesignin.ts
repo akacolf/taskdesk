@@ -13,14 +13,17 @@
 //   3. The page polls …/status and goes on like oauthCallback: back into the iPhone app (APP_RETURN) or to
 //      /?connectorLogin=<name>&ok=1 (or &error=).
 // When Google asks for a password or passkey (the browser's Google session is gone), it stops, leaves the tab open
-// and says so: the person signs in once in Taskdesk › Browser and tries again. The kit puts the old token back.
+// and says so: the person signs in once in Taskdesk › Browser and tries again. The kit puts the old token back. A
+// connector at "Asks you" whose sign-in is sealed works the same way (no token file here, the new one is in the clear
+// until connseal.ts seals it); its row would still say signed in after a failure, so the failure is kept for the row
+// (logins.ts noteSignin) until a sign-in succeeds.
 // Never Runtime.enable on the page (bot checks see it): Runtime.evaluate works without it.
 import { randomBytes } from 'node:crypto';
 import type http from 'node:http';
 import type { CdpCaller } from './cdpmux.ts';
 import type { KitPerson } from './kit.ts';
 import { googleLogin } from './kit.ts';
-import { APP_RETURN, refreshLogins, takeAppLogin } from './logins.ts';
+import { APP_RETURN, noteSignin, refreshLogins, takeAppLogin } from './logins.ts';
 import { takeWebReturn } from './signinreturn.ts';
 
 // ---- What to do on Google's page (pure, tested) ----
@@ -260,6 +263,8 @@ export async function runJob(p: KitPerson, j: Job): Promise<void> {
     j.error = driveFailed ?? (e as Error).message;
   }
   console.log(`${tag} ${j.state === 'ok' ? 'signed in' : `failed: ${j.error}`}`);
+  // A sealed connector still reports signed in (its old seal): its row shows this failure until a sign-in succeeds.
+  noteSignin(j.person, j.connector, j.state === 'ok' ? null : (j.error ?? 'The sign-in did not finish.'));
   io.done(p);
   const back = new URLSearchParams({ connectorLogin: j.connector, ...(j.state === 'ok' ? { ok: '1' } : { error: (j.error ?? '').slice(0, 200) }) });
   j.app = takeAppLogin(j.person, j.connector);

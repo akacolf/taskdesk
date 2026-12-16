@@ -428,7 +428,7 @@ export function UsagePage({ onOpenTask, onLimits }: { onOpenTask?: (id: string) 
             </SetGroup>
           )}
           {tasks.length > 0 && (
-            <SetGroup title={tr("Per task")} tip={workTip}>
+            <SetGroup title={tr("Per chat")} tip={workTip}>
               {(allTasks ? tasks : tasks.slice(0, TASKS_FIRST)).map((x) => (
                 <ShareRow key={x.id} name={x.id === "k:unassigned-plan" ? tr("Unassigned subscriptions") : x.label} share={x.share} cost={x.cost} color="var(--ink-muted)" lead={s.scope === "all" && people.length > 0 && x.person ? <Avatar person={x.person} size={16} title={personName(x.person)} /> : undefined} onOpen={onOpenTask && !x.id.includes(":") ? () => onOpenTask(x.id) : undefined} />
               ))}

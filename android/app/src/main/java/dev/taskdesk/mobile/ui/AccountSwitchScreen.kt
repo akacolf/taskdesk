@@ -94,7 +94,7 @@ fun AccountSwitchScreen(api: Api, login: Boolean?, offline: Boolean, onSwitched:
         busy = id
         scope.launch {
             runCatching { api.reloginAccount(id) }
-                .onSuccess { note = Note(true, tr("Taskdesk signs {name} in again by itself; its own task shows how it goes.", "name" to a.title)); error = null }
+                .onSuccess { note = Note(true, tr("Taskdesk signs {name} in again by itself; its own chat shows how it goes.", "name" to a.title)); error = null }
                 .onFailure { error = it.message }
             busy = null
         }
@@ -104,7 +104,7 @@ fun AccountSwitchScreen(api: Api, login: Boolean?, offline: Boolean, onSwitched:
     Page(if (login == true) tr("Sign in again") else tr("Switch account"), onBack) {
         item {
             Text(
-                if (login != null) AccountRules.lede(login) else tr("Put an account first for new tasks. Tasks that wait on a usage limit go on with it."),
+                if (login != null) AccountRules.lede(login) else tr("Put an account first for new chats. Chats that wait on a usage limit go on with it."),
                 style = MaterialTheme.typography.bodyMedium, color = p.inkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).widthIn(max = 640.dp),
             )
         }

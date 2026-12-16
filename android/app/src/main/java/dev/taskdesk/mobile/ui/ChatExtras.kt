@@ -52,7 +52,7 @@ object ChatMenu {
      *  busy=false; #1357). The iPhone's `t.busy || t.status == "working"`. */
     fun stops(t: TaskItem): Boolean = t.busy || t.status == "working"
 
-    /** "Compact session": every engine can (server/engines.ts), not incognito, while the agent is idle. */
+    /** "Compact chat": every engine can (server/engines.ts), not incognito, while the agent is idle. */
     fun compacts(t: TaskItem): Boolean =
         t.incognito != true && !t.busy && t.status != "working" && t.status != "archived"
 

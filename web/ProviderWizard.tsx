@@ -291,7 +291,7 @@ export function ProviderWizard({ initialKind, existing, onClose, onAdded }: { in
           <p className="acct-note">
             {entry.multi && existingOf(entry, providers).length > 0
               ? entry.account
-                ? tr('You have {n} of these already; this one is another account. Sign in with a different login next: when one account hits its limit, tasks go on with the other.', { n: existingOf(entry, providers).length })
+                ? tr('You have {n} of these already; this one is another account. Sign in with a different login next: when one account hits its limit, chats go on with the other.', { n: existingOf(entry, providers).length })
                 : tr('You have {n} of these already; this one is added next to it.', { n: existingOf(entry, providers).length })
               : null}
           </p>
@@ -590,10 +590,10 @@ function SignInStep({
         </Notice>
 
         {/* Claude adds an account each time (several accounts take turns at their limits), also when one is ready. */}
-        {claude && ready && catalog.admin !== false && <p className="tm-note">{tr('Claude is ready. Add another Claude account here: tasks move to the next account when one reaches its limit.')}</p>}
+        {claude && ready && catalog.admin !== false && <p className="tm-note">{tr('Claude is ready. Add another Claude account here: chats move to the next account when one reaches its limit.')}</p>}
         {claude && ready && catalog.admin === false && <p className="tm-note">{tr('Claude is ready. Add your own Claude account here to bring your claude.ai connectors.')}</p>}
         {ready && !claude ? (
-          <p className="tm-note">{tr('{name} is ready. New tasks can run on it: pick it in the model picker.', { name: status?.name ?? tr(entry.label) })}</p>
+          <p className="tm-note">{tr('{name} is ready. New chats can run on it: pick it in the model picker.', { name: status?.name ?? tr(entry.label) })}</p>
         ) : missing ? (
           <div className="wiz-install">
             {catalog.admin && entry.install ? (

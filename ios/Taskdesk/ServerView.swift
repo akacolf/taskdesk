@@ -350,7 +350,7 @@ struct ServerUpdatesSections: View {
         var parts: [String] = []
         if let u, u.installed {
             if u.admin == true {
-                parts.append(tr("Checks every 5 minutes and installs a new version by itself. While tasks work, a restart waits: at most one every 45 minutes") + ". " + (ServerInfo.channels.first { $0.id == ServerInfo.channelId(u.channel) }?.tip ?? ""))
+                parts.append(tr("Checks every 5 minutes and installs a new version by itself. While chats work, a restart waits: at most one every 45 minutes") + ". " + (ServerInfo.channels.first { $0.id == ServerInfo.channelId(u.channel) }?.tip ?? ""))
             } else {
                 parts.append(u.admins?.isEmpty == false ? tr("{admins} can change the channel and automatic updates.", ["admins": u.admins!.joined(separator: ", ")]) : tr("An admin of the server can change the channel and automatic updates."))
             }
@@ -388,7 +388,7 @@ struct ServerUpdatesSections: View {
                     startUpdate()
                 } label: {
                     HStack {
-                        Text(u.state == "waiting" ? tr("Update now, tasks resume") : tr("Update now"))
+                        Text(u.state == "waiting" ? tr("Update now, chats resume") : tr("Update now"))
                         Spacer()
                     }
                 }
@@ -424,7 +424,7 @@ struct ServerUpdatesSections: View {
     }
 
     private func waitLine(_ u: ServerUpdate) -> String {
-        var s = u.working.map { $0 == 1 ? tr("1 task works") : tr("{n} tasks work", ["n": $0]) } ?? tr("Waits for no task working")
+        var s = u.working.map { $0 == 1 ? tr("1 chat works") : tr("{n} chats work", ["n": $0]) } ?? tr("Waits for no chat working")
         if let w = u.waitUntil { s += tr(", by {time} at the latest", ["time": Date(timeIntervalSince1970: w / 1000).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))]) }
         return s
     }

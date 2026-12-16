@@ -63,9 +63,9 @@ export function LaterPage({ tasks, onBackNow, ...c }: Common & { tasks: Task[]; 
   const tr = useT();
   const rows = [...tasks].sort((a, b) => (a.remindAt ?? Infinity) - (b.remindAt ?? Infinity));
   return (
-    <Page title={tr("Later")} lede={tr("Tasks you put away until a time. Each one comes back to Needs you by itself.")} onBack={c.onBack} back={false} className="tp-pg">
+    <Page title={tr("Later")} lede={tr("Chats with a reminder. Each one comes back to Needs you by itself at its time.")} onBack={c.onBack} back={false} className="tp-pg">
       {rows.length === 0 ? (
-        <Empty>{tr("Nothing for later. Press H on a task to hide it until a time.")}</Empty>
+        <Empty>{tr("Nothing for later. Press H on a chat to be reminded at a time.")}</Empty>
       ) : (
         <div className="tp-list">
           {rows.map((t) => (
@@ -137,7 +137,7 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
       void (r.j.paused ? api.resumeJob(r.t.id, r.j.id) : api.pauseJob(r.t.id, r.j.id)).then(() => flash(tr(r.j.paused ? "Resumed: {name}" : "Paused: {name}", { name })), fail);
     else if (a === "edit") setEditing(key(r));
     else
-      void ask({ title: tr("Delete the schedule {name}?", { name }), body: tr("The task stays; it no longer runs on this schedule."), action: tr("Delete") }).then(
+      void ask({ title: tr("Delete the schedule {name}?", { name }), body: tr("The chat stays; it no longer runs on this schedule."), action: tr("Delete") }).then(
         (yes) => void (yes && api.unscheduleJob(r.t.id, r.j.id).then(() => flash(tr("Deleted: {name}", { name })), fail)),
       );
   };
@@ -174,16 +174,16 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
     };
   }, []);
   return (
-    <Page title={tr("Scheduled")} lede={tr("Tasks that run again on a schedule. Each row is one schedule.")} onBack={c.onBack} back={false} className="tp-pg sch-pg">
+    <Page title={tr("Scheduled")} lede={tr("Chats that run again on a schedule. Each row is one schedule.")} onBack={c.onBack} back={false} className="tp-pg sch-pg">
       {confirmUi}
       <div className="sch-top">
-        <Button variant="primary" size="sm" onClick={onNew} tip={tr("A new task with Repeat on · ⇧⌘E on New task")}>
+        <Button variant="primary" size="sm" onClick={onNew} tip={tr("A new chat with Repeat on · ⇧⌘E on New chat")}>
           <I.plus />
-          <span>{tr("New scheduled task")}</span>
+          <span>{tr("New scheduled chat")}</span>
         </Button>
       </div>
       {rows.length === 0 ? (
-        <Empty>{tr("Nothing scheduled. Start a task with Repeat on, or ask a task to do something again and again.")}</Empty>
+        <Empty>{tr("Nothing scheduled. Start a chat with Repeat on, or ask a chat to do something again and again.")}</Empty>
       ) : (
         <div className="tp-list" role="list">
           {rows.map((r, i) => {
@@ -195,7 +195,7 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
             const who = c.owner(t);
             return (
               <div key={k} role="listitem" className={`tp-row sch-row${on ? " sel" : ""}${j.paused ? " paused" : ""}`} onMouseDown={() => setSel({ key: k, index: i })}>
-                <button type="button" className="tp-main" onClick={() => c.onOpen(t)} data-tip={tr("Open its task · ↵")}>
+                <button type="button" className="tp-main" onClick={() => c.onOpen(t)} data-tip={tr("Open its chat · ↵")}>
                   <RowMark mark={rowMark(t, viewOf(t, c.now), needsYou(t))} label={rowMarkLabel(t, rowMark(t, viewOf(t, c.now), needsYou(t)))} />
                   <span className="tp-text">
                     <span className="tp-title">{name}</span>

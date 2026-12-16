@@ -511,7 +511,7 @@ export function LinkChips({ links: all }: { links: Link[] }) {
   // desktop app, the preview), unless the person told it to remember. ⌥-click or a right click always asks.
   if (isServerMode()) return <ChoiceChips links={links} />;
   return (
-    <div className="links" data-tip={tr("All links of this task · L")}>
+    <div className="links" data-tip={tr("All links of this chat · L")}>
       {links.map((l) => (
         <a
           key={l.url + l.label}
@@ -860,7 +860,7 @@ export function DoneCard({ ev, answer }: { ev: Ev<"done">; answer?: DoneAnswer }
           <div className="fold-answer">
             {chosenAll.length > 0 && (
               <span className="fold-pick">
-                <I.check /> {chosenAll.map((c) => (c.kind === "new" ? tr("{label} (new task)", { label: c.label }) : c.label)).join(" · ")}
+                <I.check /> {chosenAll.map((c) => (c.kind === "new" ? tr("{label} (new chat)", { label: c.label }) : c.label)).join(" · ")}
               </span>
             )}
             {answer?.note && <span className="fold-note">{answer.note}</span>}
@@ -907,7 +907,7 @@ export function DoneCard({ ev, answer }: { ev: Ev<"done">; answer?: DoneAnswer }
               {picked.includes(i) ? <I.check /> : <span className="past-dot" />}
               <span>
                 {c.label}
-                {c.kind === "new" && <span className="past-kind"> · {tr("new task")}</span>}
+                {c.kind === "new" && <span className="past-kind"> · {tr("new chat")}</span>}
                 {c.kind === "remind" && <span className="past-kind"> · {tr("reminder")}</span>}
               </span>
             </div>
@@ -930,7 +930,7 @@ export function DoneCard({ ev, answer }: { ev: Ev<"done">; answer?: DoneAnswer }
 export function remindTip(at: string, reply?: string): string {
   const until = remindAtOf(at);
   if (until === null) return translate(getLang(), "This time has passed: pick another one in Remind me");
-  return reply?.trim() ? translate(getLang(), "Hides this task until {when}; then the agent goes on by itself", { when: whenAt(until) }) : translate(getLang(), "Hides this task until {when}; then it comes back to Needs you", { when: whenAt(until) });
+  return reply?.trim() ? translate(getLang(), "Puts this chat in Later until {when}; then the agent goes on by itself", { when: whenAt(until) }) : translate(getLang(), "Puts this chat in Later until {when}; then it comes back to Needs you", { when: whenAt(until) });
 }
 
 /** The time of an agent's remind button, with a bell. `bare`: inside a next step's kind tag. */
@@ -1059,7 +1059,7 @@ function ActivityRow({ ev, onOpenTask, taskId, events }: { ev: Ev<"activity">; o
         {ev.ref && (
           <>
             {" "}
-            <UiButton type="button" variant="link" size="sm" className="act-link" data-tip={tr("Open this task")} onClick={() => onOpenTask?.(ev.ref!.id)}>
+            <UiButton type="button" variant="link" size="sm" className="act-link" data-tip={tr("Open this chat")} onClick={() => onOpenTask?.(ev.ref!.id)}>
               {serverText(ev.ref.title)}
             </UiButton>
           </>
@@ -1988,7 +1988,7 @@ export function Chat(props: {
       } catch {
         // storage blocked
       }
-      flashNote(tr("Forked into a new task"));
+      flashNote(tr("Forked into a new chat"));
       // The new task reaches the list over the socket; open it as soon as it is there.
       let tries = 0;
       const open = () => {
@@ -2574,7 +2574,7 @@ export function Chat(props: {
             </IconButton>
           )}
           {ev.by === "person" && !ev.queued && !ev.local && isMine(task) && !task.incognito && (
-            <IconButton size="sm" className="msg-act" onClick={() => void stable.fork(ev.id)} tip={tr("Fork: a new task with the conversation before this message")} label={tr("Fork")}>
+            <IconButton size="sm" className="msg-act" onClick={() => void stable.fork(ev.id)} tip={tr("Fork: a new chat with the conversation before this message")} label={tr("Fork")}>
               <I.fork />
             </IconButton>
           )}
@@ -2589,7 +2589,7 @@ export function Chat(props: {
           <Md text={splitCite(ev.text).body} className="msg-agent" onRun={runBlock ? stable.runBlock : undefined} />
           <ArtifactCards items={artifactsIn([], ev.text)} />
           {ev.id === replyArchiveId && (
-            <Button size="sm" className="reply-archive" data-hint="archive" onClick={stable.onArchive} tip={task.workflow?.jobs.length ? tr("Send this task back to Scheduled; its runs go on · E") : tr("Archive this task · E")} icon={<I.archive />} kbd="E">
+            <Button size="sm" className="reply-archive" data-hint="archive" onClick={stable.onArchive} tip={task.workflow?.jobs.length ? tr("Send this chat back to Scheduled; its runs go on · E") : tr("Archive this chat · E")} icon={<I.archive />} kbd="E">
               {tr(archiveKey(task))}
             </Button>
           )}
@@ -2677,9 +2677,9 @@ export function Chat(props: {
           className={cls}
           onClick={props.onRemindCustom}
           disabled={!canDo(task, "remind")}
-          tip={tipFor(task, "remind", tr("Later: hide until a time · H"))}
+          tip={tipFor(task, "remind", tr("Remind me later… · H"))}
           data-hint="later"
-          label={tr("Later")}
+          label={tr("Remind me later…")}
         >
           <I.clock />
         </IconButton>
@@ -2716,9 +2716,9 @@ export function Chat(props: {
       {files.overlay}
       {!embedded && <header className="chat-head">
         {props.onBack && (
-          <Button variant="ghost" className="phone-back" onClick={props.onBack} aria-label={tr("Back to the tasks")}>
+          <Button variant="ghost" className="phone-back" onClick={props.onBack} aria-label={tr("Back to the chats")}>
             <I.back />
-            <span>{tr("Tasks")}</span>
+            <span>{tr("Chats")}</span>
           </Button>
         )}
         <div className="chat-title">
@@ -2778,16 +2778,16 @@ export function Chat(props: {
             </span>
           )}
           {isMultiplayer() && task.owner && !isMine(task) && (
-            <span className="chip owner-chip" title={tr("{name}’s task: you can read, reply, answer and stop it", { name: personName(task.owner) })}>
+            <span className="chip owner-chip" title={tr("{name}’s chat: you can read, reply, answer and stop it", { name: personName(task.owner) })}>
               <Avatar person={task.owner} size={16} />
-              <span className="chip-text">{tr("{name}’s task", { name: personName(task.owner) })}</span>
+              <span className="chip-text">{tr("{name}’s chat", { name: personName(task.owner) })}</span>
             </span>
           )}
           {props.parent && (
             <Chip
               className="chip chip-link"
               onClick={() => props.onOpenTask?.(props.parent!.id)}
-              data-tip={tr("Open the task that started this one")}
+              data-tip={tr("Open the chat that started this one")}
             >
               <I.repeat />
               <span className="chip-text">{tr("started by {title}", { title: props.parent.title })}</span>
@@ -2835,7 +2835,7 @@ export function Chat(props: {
           {/* Quick actions as buttons while the header has room (CSS container query); the menu has them too. */}
           <div className="head-quick">
             {props.next && (
-              <Button variant="ghost" size="sm" className="next-btn" onClick={props.next.run} tip={`${tr("Next task · {n} more need you", { n: props.next.left })} · ${props.next.keys}`} kbd={props.next.keys}>
+              <Button variant="ghost" size="sm" className="next-btn" onClick={props.next.run} tip={`${tr("Next chat · {n} more need you", { n: props.next.left })} · ${props.next.keys}`} kbd={props.next.keys}>
                 {tr("Next##step")}
               </Button>
             )}
@@ -2864,7 +2864,7 @@ export function Chat(props: {
           </div>
           <HeadMenu
             items={[
-              ...(props.next ? [{ icon: I.forward, label: tr("Next task · {n} more need you", { n: props.next.left }), keys: props.next.keys, run: props.next.run }] : []),
+              ...(props.next ? [{ icon: I.forward, label: tr("Next chat · {n} more need you", { n: props.next.left }), keys: props.next.keys, run: props.next.run }] : []),
               ...(task.status !== "archived" ? [{ icon: I.clock, label: tr("Later…"), keys: "H", run: props.onRemindCustom, off: !canDo(task, "remind") }] : []),
               {
                 icon: task.status === "archived" ? I.unarchive : I.archive,
@@ -2882,7 +2882,7 @@ export function Chat(props: {
               // (server/incognito.ts).
               ...(!task.incognito
                 ? [
-                    ...(!props.shellInPanel ? [{ icon: I.terminal, label: tr("Terminal in the task folder"), keys: "T", run: props.onShell, off: !canDo(task, "terminal") }] : []),
+                    ...(!props.shellInPanel ? [{ icon: I.terminal, label: tr("Terminal in the chat folder"), keys: "T", run: props.onShell, off: !canDo(task, "terminal") }] : []),
                   ]
                 : []),
               ...(props.onExport ? [{ icon: I.download, label: tr("Export as Markdown"), keys: "M", run: props.onExport }] : []),
@@ -2998,12 +2998,12 @@ export function Chat(props: {
                   : creditOffers.length > 0
                     ? tr("Usage limit reached on all resetting providers. Continue with a credit-based provider or switch account.")
                     : task.limitSignedOut && task.incognito && task.provider && task.provider !== "claude"
-                      ? tr("{provider} needs an API key in an incognito task: its sign-in stays out of the box. Add a key (⇧A → {provider} → API key) or start the task without incognito.", { provider: currentProviderName })
+                      ? tr("{provider} needs an API key in an incognito chat: its sign-in stays out of the box. Add a key (⇧A → {provider} → API key) or start the chat without incognito.", { provider: currentProviderName })
                     : task.limitSignedOut && task.provider && task.provider !== "claude"
                       ? tr("{provider} is not signed in here. Sign in (⇧A → {provider}) or switch the provider, then reply to go on.", { provider: currentProviderName })
                     : task.provider && task.provider !== "claude"
-                      ? tr("{provider} hit its usage limit. Switch the account or provider and the task goes on.", { provider: currentProviderName })
-                      : tr("The Claude account hit its usage limit. Switch the account and the task goes on.")}
+                      ? tr("{provider} hit its usage limit. Switch the account or provider and the chat goes on.", { provider: currentProviderName })
+                      : tr("The Claude account hit its usage limit. Switch the account and the chat goes on.")}
               </span>
               <div className="limit-banner-acts">
                 {fallbackOffers.map((p, i) => {
@@ -3085,7 +3085,7 @@ export function Chat(props: {
               value={draft}
               placeholder={
                 task.status === "archived"
-                  ? tr("Reply to reopen this task")
+                  ? tr("Reply to reopen this chat")
                   : focused
                     ? wantsText(focused)
                       ? focused.input?.placeholder || tr("Your answer…")
@@ -3227,7 +3227,7 @@ export function Chat(props: {
                 <I.clip />
               </IconButton>
               <Button variant="ghost" className="reply-stub-field" data-hint="reply" onClick={onOpenComposer} tip={tr("Write · ↵")} kbd="↵">
-                <span className="reply-stub-text">{draft.trim() ? draft.trim().split("\n")[0] : dock?.done ? tr("Reply to keep going") : task.status === "archived" ? tr("Reply to reopen this task") : tr("Reply")}</span>
+                <span className="reply-stub-text">{draft.trim() ? draft.trim().split("\n")[0] : dock?.done ? tr("Reply to keep going") : task.status === "archived" ? tr("Reply to reopen this chat") : tr("Reply")}</span>
               </Button>
               {/* One click on the mic opens the box and dictates (#24). */}
               {!dictation.working && <VoiceMic voice={voice} onStart={onOpenComposer} />}
@@ -3254,7 +3254,7 @@ function TaskHandoverDialog({ task, onClose }: { task: Task; onClose: () => void
     setBusy(true);
     try {
       await api.handoverTask(task.id, to);
-      flashNote(tr("Handover offered to {name}. They can accept it in this task.", { name: personName(to) }));
+      flashNote(tr("Handover offered to {name}. They can accept it in this chat.", { name: personName(to) }));
       onClose();
     } catch (e) {
       flashNote((e as Error).message);
@@ -3262,9 +3262,9 @@ function TaskHandoverDialog({ task, onClose }: { task: Task; onClose: () => void
     }
   };
   return (
-    <Dialog aria-label={tr("Hand over task")} onClose={() => !busy && onClose()}>
-      <h2>{tr("Hand over task")}</h2>
-      <p className="dialog-lede">{tr("Choose a person on this shared Taskdesk. Ownership changes only after they accept. If the task is running, it moves when the turn ends. Scheduled jobs pause until they review them.")}</p>
+    <Dialog aria-label={tr("Hand over chat")} onClose={() => !busy && onClose()}>
+      <h2>{tr("Hand over chat")}</h2>
+      <p className="dialog-lede">{tr("Choose a person on this shared Taskdesk. Ownership changes only after they accept. If the chat is running, it moves when the turn ends. Scheduled runs pause until they review them.")}</p>
       {people.length ? (
         <Select
           value={to}
@@ -3274,7 +3274,7 @@ function TaskHandoverDialog({ task, onClose }: { task: Task; onClose: () => void
           options={people.map((p) => ({ value: p.id, label: p.name, icon: <Avatar person={p.id} size={18} /> }))}
         />
       ) : (
-        <p className="muted">{tr("There is no one else on this Taskdesk to hand the task to.")}</p>
+        <p className="muted">{tr("There is no one else on this Taskdesk to hand the chat to.")}</p>
       )}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" disabled={busy} onClick={onClose}>{tr("Cancel")}</Button>

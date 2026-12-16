@@ -2,7 +2,7 @@ import XCTest
 @testable import Taskdesk
 
 final class ComputerPushTests: XCTestCase {
-    func testSecuritySwitchNeedsABannerAndTapStartsRelinking() {
+    func testSecuritySwitchIsARelinkRatherThanAnApprovalPopup() {
         let info = ["open": "mac", "grant": "relink-13"]
         XCTAssertFalse(ComputerPush.usesApprovalPopup(info))
         XCTAssertEqual(ComputerPush(info), .relink)

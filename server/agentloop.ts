@@ -126,7 +126,7 @@ export function repair(messages: Msg[]): Msg[] {
     let j = i + 1;
     for (; j < messages.length && messages[j].role === 'tool'; j++) answered.add((messages[j] as { tool_call_id: string }).tool_call_id);
     for (; i + 1 < j; i++) out.push(messages[i + 1]);
-    for (const c of m.tool_calls) if (!answered.has(c.id)) out.push({ role: 'tool', tool_call_id: c.id, content: 'No result: the turn was interrupted (Taskdesk restarted or the task was stopped). Run it again if it is still needed.' });
+    for (const c of m.tool_calls) if (!answered.has(c.id)) out.push({ role: 'tool', tool_call_id: c.id, content: 'No result: the turn was interrupted (Taskdesk restarted or the chat was stopped). Run it again if it is still needed.' });
   }
   return out;
 }
@@ -277,7 +277,7 @@ async function readStream(res: Response, model: string): Promise<Answer> {
 const BUILTINS: { name: string; description: string; parameters: Record<string, unknown> }[] = [
   {
     name: 'Bash',
-    description: 'Run a shell command (bash -c) in the task folder. Output (stdout and stderr) is returned, long output cut in the middle. Default timeout 120000 ms, at most 600000. Each call is a new shell: use absolute paths or cd in the same command.',
+    description: 'Run a shell command (bash -c) in the chat folder. Output (stdout and stderr) is returned, long output cut in the middle. Default timeout 120000 ms, at most 600000. Each call is a new shell: use absolute paths or cd in the same command.',
     parameters: { type: 'object', properties: { command: { type: 'string' }, timeout: { type: 'number', description: 'ms' }, description: { type: 'string', description: 'What it does, 5-10 words' } }, required: ['command'] },
   },
   {
@@ -297,7 +297,7 @@ const BUILTINS: { name: string; description: string; parameters: Record<string, 
   },
   {
     name: 'Glob',
-    description: 'Find files by a glob pattern (e.g. "src/**/*.ts"), relative to path (default the task folder). node_modules and .git are skipped.',
+    description: 'Find files by a glob pattern (e.g. "src/**/*.ts"), relative to path (default the chat folder). node_modules and .git are skipped.',
     parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' } }, required: ['pattern'] },
   },
   {
@@ -307,7 +307,7 @@ const BUILTINS: { name: string; description: string; parameters: Record<string, 
   },
   {
     name: 'TodoWrite',
-    description: 'Update the task step list shown next to the chat. Always send the full ordered list of steps.',
+    description: 'Update the step list shown next to the chat. Always send the full ordered list of steps.',
     parameters: {
       type: 'object',
       properties: {

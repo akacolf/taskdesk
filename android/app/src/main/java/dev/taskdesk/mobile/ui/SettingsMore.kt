@@ -64,7 +64,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 // ---- Environments › Where new tasks run ----
 
-/** The choices of "Use my computer for tasks" (the web's USE_MAC in web/Mac.tsx), English keys. */
+/** The choices of "Use my computer for chats" (the web's USE_MAC in web/Mac.tsx), English keys. */
 private val USE_MAC = listOf("off" to "Off", "busy" to "When the server is busy", "prefer" to "Prefer my computer") // i18n-ignore: translated where shown
 
 /** The person's own settings (GET /api/settings/personal), read once for a row; a change saves one key, as the web. */

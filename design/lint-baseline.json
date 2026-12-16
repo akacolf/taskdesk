@@ -148,6 +148,9 @@
   "web/css/agent-cites.css": {
     "radius-raw": 1
   },
+  "web/css/groups-panel.css": {
+    "z-index-raw": 1
+  },
   "web/css/modelpicker.css": {
     "font-size-raw": 1
   },
@@ -202,13 +205,13 @@
     "svg-inline": 2
   },
   "web/styles.css": {
-    "color-raw": 135,
+    "color-raw": 132,
     "css-unset": 6,
     "font-size-raw": 23,
     "radius-raw": 119,
     "selector-dup": 10,
     "selector-slow": 3,
-    "styles-rule": 2474,
-    "z-index-raw": 28
+    "styles-rule": 2468,
+    "z-index-raw": 27
   }
 }

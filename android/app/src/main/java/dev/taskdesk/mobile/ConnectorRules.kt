@@ -139,8 +139,8 @@ object ConnectorRules {
     /** The note after a level change. */
     fun levelNote(name: String, level: String, pending: Boolean): String = when {
         pending -> tr("Approve on your phone or computer: {name} goes back to “Fills at once” then.", "name" to name)
-        level == "never" -> tr("{name} is turned off for agents. Tasks get it again once you set another level.", "name" to name)
-        else -> tr("{name}: {level}. Tasks get it from their next turn.", "name" to name, "level" to tr(levelText(level)))
+        level == "never" -> tr("{name} is turned off for agents. Chats get it again once you set another level.", "name" to name)
+        else -> tr("{name}: {level}. Chats get it from their next turn.", "name" to name, "level" to tr(levelText(level)))
     }
 
     /** A connector row's actions: the button itself when there is one clear action, else a menu (⋯). */
@@ -225,7 +225,7 @@ object AccountRules {
 
     fun lede(login: Boolean): String =
         if (login) tr("The Claude login expired. Sign it in again or use another account, then reply to go on.")
-        else tr("The Claude account hit its usage limit. Use another account and the task goes on.")
+        else tr("The Claude account hit its usage limit. Use another account and the chat goes on.")
 
     /** The chat's row of a task that waits on a limit (pending "limit"), with its button. */
     fun limitRow(login: Boolean, noModel: Boolean = false, failed: String? = null, removed: String? = null): Pair<String, String> =
@@ -233,7 +233,7 @@ object AccountRules {
         else if (login) tr("The Claude login expired. Sign in again (or switch the account), then reply to go on.") to tr("Sign in again")
         else if (removed != null) tr("{provider} was removed. Pick another model to go on.", "provider" to removed) to tr("Switch account")
         else if (failed != null) tr("{provider} could not finish the turn. Taskdesk goes on when another subscription has room.", "provider" to failed) to tr("Switch account")
-        else tr("The Claude account hit its usage limit. Switch the account and the task goes on.") to tr("Switch account")
+        else tr("The Claude account hit its usage limit. Switch the account and the chat goes on.") to tr("Switch account")
 }
 
 /** The people on a shared server (GET /api/people): owner and author names, as the iPhone's Store does. */

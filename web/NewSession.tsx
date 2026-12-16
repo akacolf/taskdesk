@@ -46,7 +46,7 @@ export const NEW_TASK_FOCUS = "taskdesk:new-task-focus";
 /** Event: open the Repeat picker on the New task screen (⌘K, the Scheduled page's New scheduled task). */
 export const NEW_TASK_REPEAT = "taskdesk:new-task-repeat";
 let repeatNext = false;
-/** Open New task with the Repeat picker up ("New scheduled task"): the event when it is open, else on its first render. */
+/** Open New task with the Repeat picker up ("New scheduled chat"): the event when it is open, else on its first render. */
 export function openRepeat() {
   repeatNext = true;
   window.dispatchEvent(new Event(NEW_TASK_REPEAT));
@@ -55,7 +55,7 @@ export function openRepeat() {
 export const AUTO_FOLDER = 'auto';
 /** A task id like the service makes (8 hex digits): the app shows a new task before the service has it. */
 export const newTaskId = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
-const AUTO_HINT = 'Picks the folder from the task, or makes one';
+const AUTO_HINT = 'Picks the folder from the chat, or makes one';
 /** The prompt "Add instructions" puts in the box: the agent writes the folder's AGENTS.md, and a CLAUDE.md that imports it, so
  * every engine reads the same file (Claude Code reads CLAUDE.md, the others AGENTS.md). */
 const INSTRUCTIONS_PROMPT =
@@ -181,7 +181,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
       el?.setSelectionRange(r.caret, r.caret);
     });
   };
-  // The default for new tasks (⇧A, "New tasks use"; Automatic unless the person picked another). A model picked here is
+  // The default for new tasks (⇧A, "New chats use"; Automatic unless the person picked another). A model picked here is
   // for this task only: a pick of OpenRouter at a usage limit must not stay the default after the limit is over.
   const { models, providers, use: defaultModel, label: modelLabelOf } = useModels();
   // The set-up providers in the app's order (Claude first): where an incognito task goes when its pick cannot run there.
@@ -352,7 +352,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
     const text = plainRefs(prompt).trim();
     if ((!text && !said) || (!incognito && cwd !== AUTO_FOLDER && !info?.exists)) return;
     const cron = !incognito ? toCron(repeat) : null;
-    if (cron && said) return setLocalError(tr('A task that repeats needs written words: wait for the dictated text, or turn Repeat off.'));
+    if (cron && said) return setLocalError(tr('A chat that repeats needs written words: wait for the dictated text, or turn Repeat off.'));
     const take = takeWorking('new');
     // Incognito runs on a provider whose engine has a box (caps.incognito).
     const useModel = resolveSessionModel(picked, defaultModel, incognito, incognitoOk, readyOrder);
@@ -364,7 +364,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
     const firstLine = promptFirstLine(text);
     const task: Task = {
       id,
-      title: cutLine(firstLine, 80) || tr('New task'),
+      title: cutLine(firstLine, 80) || tr('New chat'),
       prompt: text,
       cwd: incognito || cwd === AUTO_FOLDER ? '~' : cwd,
       model: useModel?.model ?? '',
@@ -448,7 +448,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
                   align="center"
                   returnFocus={false}
                   trigger={
-                    <Chip on={repeat.kind !== 'off'} data-tip={repeat.kind === 'off' ? tr('Repeat: run this task again on a schedule · ⇧⌘E') : tr('Repeats: the first run is now · ⇧⌘E')}>
+                    <Chip on={repeat.kind !== 'off'} data-tip={repeat.kind === 'off' ? tr('Repeat: run this chat again on a schedule · ⇧⌘E') : tr('Repeats: the first run is now · ⇧⌘E')}>
                       <I.repeat />
                       <span>{repeatWords(repeat, tr)}</span>
                       <span className="caret" />
@@ -501,7 +501,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
     >
       {files.overlay}
       <div className="drag-strip" />
-      <div className="ns-head">{incognito ? tr('Incognito task') : project ? tr('New task in {project}', { project }) : tr('New task')}</div>
+      <div className="ns-head">{incognito ? tr('Incognito chat') : project ? tr('New chat in {project}', { project }) : tr('New chat')}</div>
       <div className="ns-center">
         <div className="ns-stack">
           <h2 className="ns-title">{incognito ? tr('What should the incognito agent do?') : tr('What should the agent do?')}</h2>
@@ -518,7 +518,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
                   label={tr('Project')}
                   returnFocus={false}
                   trigger={
-                    <Chip on={project !== null} data-tip={project ? tr('Put the task into {project} in the sidebar', { project }) : tr('No project: the task stays in the main list')}>
+                    <Chip on={project !== null} data-tip={project ? tr('Put the chat into {project} in the sidebar', { project }) : tr('No project: the chat stays in the main list')}>
                       {project ? <I.folder /> : <I.tray />}
                       <span>{project ?? tr('No project')}</span>
                       <span className="caret" />
@@ -616,7 +616,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
                 autoFocus
                 value={prompt}
                 rows={Math.min(14, Math.max(3, prompt.split('\n').length + 1))}
-                placeholder={tr('Describe the task')}
+                placeholder={tr('Describe what to do')}
                 onChange={(e) => {
                   setPrompt(e.target.value);
                   // "@" at the start of a word opens the folder picker (folderrefs.ts), as in the reply box.
@@ -769,9 +769,9 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
             {error && <Notice tone="danger" inline className="new-error">{error}</Notice>}
             {nextDraft && (
               <Notice tone="info" inline className="new-error">
-                {nextDraft.error && tr('An earlier task didn’t start.')} {prompt
-                  ? tr('Send or clear this draft, then reopen New task to recover the previous one.')
-                  : tr('Reopen New task to recover the saved draft.')}
+                {nextDraft.error && tr('An earlier chat didn’t start.')} {prompt
+                  ? tr('Send or clear this draft, then reopen New chat to recover the previous one.')
+                  : tr('Reopen New chat to recover the saved draft.')}
               </Notice>
             )}
             <div className="composer-hint">

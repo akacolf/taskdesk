@@ -201,7 +201,7 @@ enum Demo {
                 ["id": "ib1", "at": now - 60_000, "kind": "assistant", "text": "Morning round done: 14 mails answered, 2 leads added to the CRM, one bug filed as an issue."],
                 ["id": "ib2", "at": now - 25_000, "kind": "activity", "act": "schedule", "text": "Offered to Alice: it is theirs once they take it over", "who": "Bob"],
                 ["id": "ib3", "at": now - 25_000, "kind": "ask", "question": "Take over Inbound Manager?",
-                 "context": "Bob hands this Bot over to you. It then runs as you, with your accounts and logins; its cards, approvals and to-dos come to you, and Bob leaves it. The open tasks it started for Bob come along. Its routines pause: resume them after a look.",
+                 "context": "Bob hands this Bot over to you. It then runs as you, with your accounts and logins; its cards, approvals and to-dos come to you, and Bob leaves it. The open chats it started for Bob come along. Its routines pause: resume them after a look.",
                  "options": [["label": "Take it over", "reply": Takeover.yes], ["label": "No", "reply": Takeover.no]],
                  "links": [Any](), "commands": [Any](), "proposal": ["kind": "takeover", "to": "demo", "from": "bob"]],
             ]
@@ -353,7 +353,7 @@ enum Demo {
         case "/api/upload": return encode(["path": "/home/alice/.taskdesk/uploads/" + (q("name") ?? "file"), "name": q("name") ?? "file", "size": 0])
         case "/api/voice", "/api/dictate", "/api/dictate/cleanup": throw Failure(code: 400, message: tr("Voice is off in the demo."))
         case "/api/tasks":
-            let t = newTask(s, now, (b["prompt"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "New task", b["cwd"]) // i18n-ignore: demo data
+            let t = newTask(s, now, (b["prompt"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "New chat", b["cwd"]) // i18n-ignore: demo data
             // New task in a project: it goes into it.
             if let pid = b["projectId"] as? String, var info = s.projects, var member = info["taskProjects"] as? [String: String], let id = t["id"] as? String {
                 member[id] = pid
@@ -402,7 +402,7 @@ enum Demo {
             else if let i = s.todos.firstIndex(where: { $0["id"] as? String == id }) { s.todos[i].merge(b) { _, x in x } }
             return ok
         }
-        guard p.count >= 4, p[1] == "tasks", let ti = s.index(p[2]) else { throw Failure(code: 404, message: tr("No such task")) }
+        guard p.count >= 4, p[1] == "tasks", let ti = s.index(p[2]) else { throw Failure(code: 404, message: tr("No such chat")) }
         let id = p[2]
         var list = s.events[id] ?? []
         func work() {
@@ -493,7 +493,7 @@ enum Demo {
     private static func newTask(_ s: State, _ now: Double, _ prompt: String, _ cwd: Any?) -> Obj {
         s.n += 1
         let id = "t\(s.n)"
-        let t: Obj = ["id": id, "title": String((prompt.split(separator: "\n").first ?? "New task").prefix(48)), "cwd": cwd as? String ?? dir + "api", // i18n-ignore: demo data
+        let t: Obj = ["id": id, "title": String((prompt.split(separator: "\n").first ?? "New chat").prefix(48)), "cwd": cwd as? String ?? dir + "api", // i18n-ignore: demo data
                       "status": "working", "busy": true, "updatedAt": now, "now": ["text": newTaskNow]]
         s.tasks.insert(t, at: 0)
         s.events[id] = [["id": "u\(s.n)", "at": now, "kind": "user", "text": prompt, "by": "person", "mode": "continue"]]

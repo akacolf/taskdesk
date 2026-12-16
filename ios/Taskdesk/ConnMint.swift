@@ -119,6 +119,82 @@ enum ConnMint {
         return m
     }
 
+    private static let googleTokenUrl = "https://oauth2.googleapis.com/token"
+
+    private static func nonEmpty(_ v: Any?) -> String? {
+        guard let s = v as? String, !s.isEmpty else { return nil }
+        return s
+    }
+
+    /// The mint part of a sign-in sealed before it carried one (port of electron/connmint.cjs `mintOfBundle`, which
+    /// mirrors kit/lib/credseal.mjs `mintOf`): from its OAuth entry, a Google token file or a Microsoft token cache.
+    /// nil when it has nothing a device could refresh with.
+    static func mintOfBundle(_ bundle: [String: Any]) -> [String: Any]? {
+        if let l = bundle["logins"] as? [String: Any] {
+            if let rt = nonEmpty(l["refreshToken"]), let cid = nonEmpty(l["clientId"]), let ep = l["tokenEndpoint"] as? String {
+                var m: [String: Any] = ["kind": "oauth", "tokenUrl": ep, "clientId": cid, "refreshToken": rt]
+                if let cs = nonEmpty(l["clientSecret"]) { m["clientSecret"] = cs }
+                if let res = nonEmpty(l["resource"]) { m["resource"] = res }
+                return m
+            }
+            if let at = nonEmpty(l["accessToken"]), nonEmpty(l["refreshToken"]) == nil {
+                var m: [String: Any] = ["kind": "static", "accessToken": at]
+                if let e = (l["expiresAt"] as? NSNumber)?.doubleValue, e > 0 { m["expiresAt"] = e }
+                return m
+            }
+            return nil
+        }
+        for f in bundle["files"] as? [[String: Any]] ?? [] {
+            guard let env = f["env"] as? String, let content = f["content"] as? String,
+                  let j = (try? JSONSerialization.jsonObject(with: Data(content.utf8))) as? [String: Any]
+            else { continue }
+            if env == "WORKSPACE_MCP_CREDENTIALS_DIR", let rt = nonEmpty(j["refresh_token"]), let cid = nonEmpty(j["client_id"]) {
+                var m: [String: Any] = ["kind": "oauth", "tokenUrl": nonEmpty(j["token_uri"]) ?? googleTokenUrl, "clientId": cid, "refreshToken": rt]
+                if let cs = nonEmpty(j["client_secret"]) { m["clientSecret"] = cs }
+                if let arr = j["scopes"] as? [String], !arr.isEmpty { m["scope"] = arr.joined(separator: " ") }
+                else if let sc = nonEmpty(j["scopes"]) { m["scope"] = sc }
+                if let name = nonEmpty(f["name"]) { m["account"] = name.hasSuffix(".json") ? String(name.dropLast(5)) : name }
+                return m
+            }
+            if env == "MS365_MCP_TOKEN_CACHE_PATH", let rts = j["RefreshToken"] as? [String: Any] {
+                guard let rt = rts.values.compactMap({ $0 as? [String: Any] }).first(where: { e in nonEmpty(e["secret"]) != nil && nonEmpty(e["client_id"]) != nil })
+                else { continue }
+                let ats = (j["AccessToken"] as? [String: Any] ?? [:]).values.compactMap { $0 as? [String: Any] }
+                let realm = ats.compactMap { nonEmpty($0["realm"]) }.first ?? "common"
+                let tenant = String(realm.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "." || $0 == "-" })
+                var scopes: [String] = []
+                for t in ats.compactMap({ $0["target"] as? String }) {
+                    for x in t.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).map(String.init)
+                    where !["openid", "profile", "offline_access", "email"].contains(x.lowercased()) && !scopes.contains(x) {
+                        scopes.append(x)
+                    }
+                }
+                var m: [String: Any] = [
+                    "kind": "oauth",
+                    "tokenUrl": "https://login.microsoftonline.com/\(tenant.isEmpty ? "common" : tenant)/oauth2/v2.0/token",
+                    "clientId": rt["client_id"] as? String ?? "",
+                    "refreshToken": rt["secret"] as? String ?? "",
+                    "scope": (scopes + ["offline_access"]).joined(separator: " "),
+                ]
+                let accounts = (j["Account"] as? [String: Any] ?? [:]).values.compactMap { $0 as? [String: Any] }
+                if let acc = accounts.compactMap({ entry in nonEmpty(entry["username"]) }).first {
+                    m["account"] = acc
+                }
+                return m
+            }
+        }
+        return nil
+    }
+
+    /// A sign-in sealed before it carried its mint part gets one from what it holds and is sealed again with it
+    /// (`moved`), so the earlier seal migrates on its first approval instead of failing for good.
+    static func withMintPart(_ held: Held) {
+        if held.bundle["mint"] is [String: Any] { return }
+        guard let m = mintOfBundle(held.bundle) else { return }
+        held.bundle["mint"] = m
+        held.moved = true
+    }
+
     private static func formEncode(_ pairs: [(String, String)]) -> Data {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
@@ -275,6 +351,7 @@ enum ConnMint {
 
     /// A refresh with what this phone holds in memory (the first one, and each later one in the same approval).
     static func mintHeld(_ held: Held, fetch: Fetch = defaultFetch, now: Double = Date().timeIntervalSince1970 * 1000) async throws -> [String: Any] {
+        withMintPart(held)
         let m = try mintPart(of: held.bundle)
         let got = try await refresh(m, fetch: fetch, now: now)
         var resealed: [String: Any]?

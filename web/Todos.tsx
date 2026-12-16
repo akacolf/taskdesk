@@ -219,7 +219,7 @@ export function YourTodos({ tasks, all, onOpen, onTick, onError, mode, onPage, s
         </button>
         {!r.done &&
           (agent ? (
-            <IconButton size="sm" className="todo-row-act" label={tr("Open the agent's task")} onClick={() => onOpen(agent)}>
+            <IconButton size="sm" className="todo-row-act" label={tr("Open the agent's chat")} onClick={() => onOpen(agent)}>
               <I.forward />
             </IconButton>
           ) : null)}
@@ -483,7 +483,7 @@ function TodoEditor({ row, groups, defaultGroup, onGroups, onOpenTask, agentTask
   return (
     <Surface className="todo-dialog" onClose={onClose}>
       <h2>{row ? tr("To-do") : tr("New to-do")}</h2>
-      {fromCard && <p className="dialog-lede">{tr("From a task’s done card. Ticking it here ticks it there too.")}</p>}
+      {fromCard && <p className="dialog-lede">{tr("From a chat’s done card. Ticking it here ticks it there too.")}</p>}
       <div className="todo-field">
         <Label htmlFor="todo-text">{tr("To-do")}</Label>
         <Input id="todo-text" autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={tr("What needs doing")} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && void save()} />
@@ -558,13 +558,13 @@ function TodoEditor({ row, groups, defaultGroup, onGroups, onOpenTask, agentTask
           </Button>
         )}
         {agentTask ? (
-          <Button variant="ghost" onClick={() => onOpenTask(agentTask)} tip={tr("The task an agent does this to-do in")}>
-            {tr("Open the agent's task")}
+          <Button variant="ghost" onClick={() => onOpenTask(agentTask)} tip={tr("The chat an agent does this to-do in")}>
+            {tr("Open the agent's chat")}
           </Button>
         ) : null}
         {row?.own.taskId && (
           <Button variant="ghost" onClick={() => onOpenTask({ id: row.own.taskId } as Task)}>
-            {tr("Open the task")}
+            {tr("Open the chat")}
           </Button>
         )}
         <span className="spacer" />

@@ -408,7 +408,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     setCachedUse(p);
     api
       .use(p.provider, p.model)
-      .then((r) => (void refreshModels(), onSaved(`${tr('New tasks run on {model}.', { model: modelName(models, providers, p) })}${r.resumed ? ` ${r.resumed > 1 ? tr('{n} waiting tasks go on.', { n: r.resumed }) : tr('{n} waiting task goes on.', { n: r.resumed })}` : ''}`)))
+      .then((r) => (void refreshModels(), onSaved(`${tr('New chats run on {model}.', { model: modelName(models, providers, p) })}${r.resumed ? ` ${r.resumed > 1 ? tr('{n} waiting chats go on.', { n: r.resumed }) : tr('{n} waiting chat goes on.', { n: r.resumed })}` : ''}`)))
       .catch((e) => (void refreshModels(), fail(e)));
   };
   const saveKey = (p: ProviderStatus) => {
@@ -461,7 +461,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       .accountCap(a.id, cap)
       .then((r) => {
         load();
-        onSaved(r.cap ? tr('{name}: tasks stop using it at {cap}', { name: a.name, cap: capText(r.cap) }) : tr('{name}: no usage cap', { name: a.name }));
+        onSaved(r.cap ? tr('{name}: chats stop using it at {cap}', { name: a.name, cap: capText(r.cap) }) : tr('{name}: no usage cap', { name: a.name }));
       }, fail);
   };
 
@@ -474,7 +474,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     record(tr('Changed the usage cap of {name}', { name }), () => api.providerCap(a.id, before).then(() => providersChanged()));
     api.providerCap(a.id, cap).then((r) => {
       providersChanged();
-      onSaved(r.cap ? tr('{name}: tasks stop using it at {cap}', { name, cap: capText(r.cap) }) : tr('{name}: no usage cap', { name }));
+      onSaved(r.cap ? tr('{name}: chats stop using it at {cap}', { name, cap: capText(r.cap) }) : tr('{name}: no usage cap', { name }));
     }, fail);
   };
 
@@ -753,7 +753,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
 
       <div className="mtop">
         <div className="mtop-line">
-          <TopLabel label={tr('Preferred AI model')} info={tr('The model new tasks start on. Automatic picks one for each task by how hard it looks. A model you pick in a task wins there.')} />
+          <TopLabel label={tr('Preferred AI model')} info={tr('The model new chats start on. Automatic picks one for each chat by how hard it looks. A model you pick in a chat wins there.')} />
           <span className="mtop-ctl">
             {!metaLoaded && !current ? (
               <Skeleton shape="block" className="mtop-skel-ctl" />
@@ -778,7 +778,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         </div>
         {isAutoPick(current) && (
           <div className="mtop-line">
-            <TopLabel label={tr('Automatic choice prefers')} info={tr('How often Automatic takes the strong model. Economy saves usage, Quality runs every task on the strong model.')} />
+            <TopLabel label={tr('Automatic choice prefers')} info={tr('How often Automatic takes the strong model. Economy saves usage, Quality runs every chat on the strong model.')} />
             <span className="mtop-ctl">
               {!metaLoaded ? (
                 <Skeleton shape="block" className="mtop-skel-seg" />
@@ -834,7 +834,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
                   <Logo kind={logoKind} size={18} />
                   <span>
                     {sec.label}
-                    {(claude || sec.list.filter((p) => order.ready.includes(p.id)).length > 1 || sec.list.some((p) => showsAccounts(p) && (p.accounts?.length ?? 0) > 1)) && !shut ? <span className="muted"> · {tr('tasks use the first account with room')}</span> : null}
+                    {(claude || sec.list.filter((p) => order.ready.includes(p.id)).length > 1 || sec.list.some((p) => showsAccounts(p) && (p.accounts?.length ?? 0) > 1)) && !shut ? <span className="muted"> · {tr('chats use the first account with room')}</span> : null}
                     {shut && !sec.loading ? <span className="muted"> · {count}</span> : null}
                   </span>
                 </button>

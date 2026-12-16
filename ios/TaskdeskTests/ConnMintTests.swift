@@ -107,6 +107,50 @@ final class ConnMintTests: XCTestCase {
         XCTAssertEqual(counter.rts, ["RT-1", "RT-2"])
     }
 
+    func testSignInSealedWithoutMintBuildsItFromTheTokenFileAndResealsIt() async throws {
+        // As seals before the device minted left it: no `mint`, only the kit's Google token file with its client.
+        let v = makeVault(person: "alice", slug: "connector-sign-ins")
+        let item = "cccccccccccccccccccccccccc"
+        let file: [String: Any] = ["token": "OLD", "refresh_token": "RT-old", "token_uri": "https://login.provider.example/token", "client_id": "cid-g", "client_secret": "cs-g", "scopes": ["mail.read", "mail.send"]]
+        let content = String(decoding: try JSONSerialization.data(withJSONObject: file), as: UTF8.self)
+        let bundle: [String: Any] = ["v": 1, "def": "abcd1234", "files": [["env": "WORKSPACE_MCP_CREDENTIALS_DIR", "name": "alice@example.com.json", "content": content]]]
+        let box = try sealBundle(bundle, pub: v.pub, person: "alice", vault: "connector-sign-ins", item: item)
+        let mint = LoginMint(vault: "connector-sign-ins", item: item, box: box, keep: dummyKeep(), name: "Google (alice)")
+
+        final class Seen: @unchecked Sendable { var body = ""; var url = "" }
+        let seen = Seen()
+        let fetch: ConnMint.Fetch = { req in
+            seen.body = String(data: req.httpBody ?? Data(), encoding: .utf8) ?? ""
+            seen.url = req.url?.absoluteString ?? ""
+            return (try JSONSerialization.data(withJSONObject: ["access_token": "AT-1", "expires_in": 3600]), 200)
+        }
+        let res = try await ConnMint.mintFromAsk(person: "alice", mint: mint, vaultToken: v.token, fetch: fetch, now: 1_000_000)
+        XCTAssertEqual((res.answer["minted"] as? [String: Any])?["accessToken"] as? String, "AT-1")
+        XCTAssertEqual((res.answer["minted"] as? [String: Any])?["account"] as? String, "alice@example.com")
+        XCTAssertEqual(seen.url, "https://login.provider.example/token")
+        XCTAssertTrue(seen.body.contains("refresh_token=RT-old"))
+        XCTAssertTrue(seen.body.contains("client_id=cid-g"))
+        XCTAssertTrue(seen.body.contains("client_secret=cs-g"))
+
+        // Sealed again with its new mint part, so the next approval does not need the fallback.
+        let resealed = try XCTUnwrap(res.answer["resealed"] as? [String: Any])
+        let opened = try Sealing.openRaw(
+            v: resealed["v"] as? Int ?? 0,
+            epk: resealed["epk"] as? String ?? "",
+            box: resealed["box"] as? String ?? "",
+            recipient: v.priv.publicKey.x963Representation,
+            aad: try PwCrypto.fieldAad(person: "alice", vault: "connector-sign-ins", item: item, field: "value")
+        ) { try v.priv.sharedSecretFromKeyAgreement(with: $0) }
+        let again = try XCTUnwrap(JSONSerialization.jsonObject(with: opened) as? [String: Any])
+        let m = try XCTUnwrap(again["mint"] as? [String: Any])
+        XCTAssertEqual(m["kind"] as? String, "oauth")
+        XCTAssertEqual(m["refreshToken"] as? String, "RT-old")
+        XCTAssertEqual(m["scope"] as? String, "mail.read mail.send")
+
+        // A bundle with nothing to refresh with still says so.
+        XCTAssertNil(ConnMint.mintOfBundle(["v": 1, "files": [["env": "WORKSPACE_MCP_CREDENTIALS_DIR", "content": "{\"token\":\"x\"}"]]]))
+    }
+
     func testMoveToResealsIntoTargetVaultAndRevealReturnsBundle() async throws {
         let oldV = makeVault(person: "alice", slug: "keys-asks-you")
         let newV = makeVault(person: "alice", slug: "connector-sign-ins")

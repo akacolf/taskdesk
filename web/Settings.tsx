@@ -733,7 +733,7 @@ export function BrowserNotify({ onChange }: { onChange: (on: boolean) => void })
     return () => window.removeEventListener("focus", on);
   }, []);
   return (
-    <SetRow label={tr("This browser")} tip={tr("A system notification when a task needs you and this tab is in the background")}>
+    <SetRow label={tr("This browser")} tip={tr("A system notification when a chat needs you and this tab is in the background")}>
       {state === "on" ? (
         <Badge tone="ok">{tr("On")}</Badge>
       ) : state === "ask" ? (
@@ -910,7 +910,7 @@ export function ProfilePictureField({ onSaved }: { onSaved: (m: string) => void 
     }
   };
   return (
-    <SetRow label={tr("Profile picture")} tip={tr("Everyone on this server sees it next to your tasks and messages. Without a picture they see your initial.")}>
+    <SetRow label={tr("Profile picture")} tip={tr("Everyone on this server sees it next to your chats and messages. Without a picture they see your initial.")}>
       <span className="pp-now">
         <Avatar person={myId()} size={28} />
       </span>

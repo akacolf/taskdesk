@@ -574,7 +574,7 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
       const general = capsFor(platform).includes('spawn');
       // Windows: only Cua Driver's MCP server, and only while the driver is here.
       const tool = general ? null : toolSpawn(m, cua());
-      if (!general && !tool) return send({ t: 'exit', id, code: null, error: 'This computer runs commands only, not task sessions.' });
+      if (!general && !tool) return send({ t: 'exit', id, code: null, error: 'This computer runs commands only, not chat sessions.' });
       const argv = Array.isArray(m.argv) ? m.argv.filter((a) => typeof a === 'string') : [];
       const script = typeof m.script === 'string' ? m.script : null;
       if (!script && !argv.length) return send({ t: 'exit', id, code: null, error: 'nothing to run' });
@@ -850,10 +850,10 @@ function confirmText({ task, command, kind, purpose }) {
     ? (/^claude\b/.test(command) ? L('A Taskdesk agent wants to start an agent chat on this computer.') : command === 'cua-driver mcp' ? L('A Taskdesk agent wants to use the apps on this computer in the background (Cua Driver) on this computer.') : L('A Taskdesk agent wants to run a step on this computer.'))
     : kind === 'action' ? L('A Taskdesk agent wants to use a file on this computer.') : L('A Taskdesk agent wants to run a command on this computer.'));
   const p = commandPreview(command);
-  const who = own ? L('You started this in Taskdesk.') : L('Task: {title}', { title: task.title || task.id || L('unknown') });
+  const who = own ? L('You started this in Taskdesk.') : L('Chat: {title}', { title: task.title || task.id || L('unknown') });
   return {
     message,
-    detail: `${who}\n\n${p.text}\n\n${L('A yes counts for this task for {hours} hours.', { hours: GRANT_MS / 3_600_000 })}`,
+    detail: `${who}\n\n${p.text}\n\n${L('A yes counts for this chat for {hours} hours.', { hours: GRANT_MS / 3_600_000 })}`,
     full: p.cut ? (command.length > 20_000 ? `${command.slice(0, 20_000)}…` : command) : null,
   };
 }

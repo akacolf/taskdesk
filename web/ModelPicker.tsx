@@ -11,6 +11,7 @@ import { I } from './icons.tsx';
 import { useT } from './i18n.ts';
 import { Logo } from './Logo.tsx';
 import { barOptions, claudeOptions, columnOptions, currentValue, levelLabel, nextTraits, reasoningOf, triggerDetail, validTraits, type OptionDescriptor, type Traits } from './modeloptions.ts';
+import { providerRank } from './vendors.ts';
 import { FAV, favKey, foldAccounts, foldPicks, forPlace, initialTab, kindTags, readRecents, routeModeOption, rowsFor, ROUTE_MODE_ID, ROUTE_MODE_INFO, saveRecent, stickyTraits, saveSticky, type Fav, type PickRow } from './modelpicker.ts';
 import { AUTO_PICK, isAutoPick, useModels, type Pick } from './Models.tsx';
 import { Badge, Chip, Segmented, Kbd, SkeletonRows } from './ui.tsx';
@@ -147,7 +148,10 @@ export function ModelPicker({
   const [allRecents] = useState(readRecents);
   // Several accounts of one service (Codex, Antigravity, an ACP agent) show as one provider, like Claude's accounts.
   const visible = useMemo(() => providers.filter((p) => (!only || p.id === only) && (!incognito || (p.caps ? p.caps.incognito : p.id === 'claude')) && (p.ready || p.id === current.provider || models.some((m) => m.provider === p.id))), [providers, only, incognito, current.provider, models]);
-  const { shown: shownProviders, repOf, count } = useMemo(() => foldAccounts(visible, current.provider), [visible, current.provider]);
+  const folded = useMemo(() => foldAccounts(visible, current.provider), [visible, current.provider]);
+  const { repOf, count } = folded;
+  // The rail and Favorites go in the same order as Settings: Claude, OpenAI, Google, Grok, then the rest (vendors.ts; the sort is stable).
+  const shownProviders = useMemo(() => [...folded.shown].sort((a, b) => providerRank(a) - providerRank(b)), [folded.shown]);
   const favs = useMemo(() => foldPicks(allFavs, repOf), [allFavs, repOf]);
   const recents = useMemo(() => foldPicks(allRecents, repOf), [allRecents, repOf]);
   const [tab, setTab] = useState<string>(() => initialTab({ providers: shownProviders, favs, recents, current, only, auto }));

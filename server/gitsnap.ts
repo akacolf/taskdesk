@@ -104,7 +104,7 @@ export type Restore = { canRewind: boolean; error?: string; filesChanged?: strin
 export function parseRestore(out: string): Restore {
   const ls = lines(out);
   if (ls.includes('gone')) return { canRewind: false, error: 'The snapshot of the code for this message is gone (its git refs were removed).' };
-  if (ls.includes('nogit')) return { canRewind: false, error: 'The task folder is no longer a git checkout.' };
+  if (ls.includes('nogit')) return { canRewind: false, error: 'The chat\'s folder is no longer a git checkout.' };
   const failed = ls.find((l) => l.startsWith('failed'));
   if (failed || !ls.includes('done')) return { canRewind: false, error: `Taskdesk could not restore the code (${failed ? failed.slice(7) : 'no answer from git'}).` };
   const files = ls.filter((l) => l.startsWith('n ')).map((l) => l.slice(2));

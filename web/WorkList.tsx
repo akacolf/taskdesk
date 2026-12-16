@@ -89,14 +89,14 @@ function RoutineRow({ task, j }: { task: Task; j: WorkflowJob }) {
           onClick={() => setOpen(!open)}
           onDoubleClick={() => {
             if (!mine) return;
-            const name = window.prompt(tr('Name of this scheduled job'), title);
-            if (name !== null) (record(tr('Renamed the job “{title}”', { title }), () => api.nameJob(task.id, j.id, j.title ?? '')), void api.nameJob(task.id, j.id, name));
+            const name = window.prompt(tr('Name of this schedule'), title);
+            if (name !== null) (record(tr('Renamed the schedule “{title}”', { title }), () => api.nameJob(task.id, j.id, j.title ?? '')), void api.nameJob(task.id, j.id, name));
           }}
         >
           <I.chevron />
           <Dot tone={endTone(j.last?.end)} size="sm" className="work-last-dot" label={tr('Last run: {text}', { text: lastText(j) })} tip={tr('Last run: {text}', { text: lastText(j) })} />
           <span className="work-rtitle">{title}</span>
-          {j.paused ? <span className="work-rtag">{tr('paused')}</span> : j.failures ? <span className="work-rtag warn" data-tip={tr('Runs in a row that ended with Failed:; at 3 the job pauses')}>{tr('{n} failed', { n: j.failures })}</span> : null}
+          {j.paused ? <span className="work-rtag">{tr('paused')}</span> : j.failures ? <span className="work-rtag warn" data-tip={tr('Runs in a row that ended with Failed:; at 3 the schedule pauses')}>{tr('{n} failed', { n: j.failures })}</span> : null}
         </button>
         <span className="work-ricons">
           <IconButton size="sm" label={tr('Run now')} disabled={!mine || !!task.busy} tip={task.busy ? tr('The agent is working') : tr('Run now: a run at once, without the gate; the schedule stays · ⇧F')} onClick={() => runJobNow(task, j)}>

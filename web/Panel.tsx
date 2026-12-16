@@ -603,7 +603,7 @@ export function schedTitle(prompt: string) {
 }
 
 
-/** The scheduled runs of this task's workflow, each with its own delete button (the whole workflow: ⌘K "End this workflow"). */
+/** The scheduled runs of this task's workflow, each with its own delete button (the whole workflow: ⌘K "End this schedule"). */
 function Scheduled({ task }: { task: Task }) {
   const tr = useT();
   const jobs = task.workflow?.jobs ?? [];
@@ -622,8 +622,8 @@ function Scheduled({ task }: { task: Task }) {
               className="sched-prompt"
               onDoubleClick={() => {
                 if (!isMine(task)) return;
-                const t = window.prompt(tr('Name of this scheduled job'), j.title || schedTitle(j.prompt));
-                if (t !== null) (record(tr('Renamed the job “{name}”', { name: j.title || schedTitle(j.prompt) }), () => api.nameJob(task.id, j.id, j.title ?? '')), void api.nameJob(task.id, j.id, t));
+                const t = window.prompt(tr('Name of this schedule'), j.title || schedTitle(j.prompt));
+                if (t !== null) (record(tr('Renamed the schedule “{name}”', { name: j.title || schedTitle(j.prompt) }), () => api.nameJob(task.id, j.id, j.title ?? '')), void api.nameJob(task.id, j.id, t));
               }}
               title={[j.prompt, j.fresh ? tr('Each run is a short chat of its own') : '', j.model ? tr('Model: {model}', { model: j.model }) : '', j.gate ? (j.skips ? tr('Gate: {gate} ({n} skipped)', { gate: j.gate, n: j.skips }) : tr('Gate: {gate}', { gate: j.gate })) : '', j.connectors?.length ? tr('Connectors: {list}', { list: j.connectors.join(', ') }) : '', j.tally ? tr('Since {date}: {checks} checks, {runs} runs, {quiet} quiet', { date: new Date(j.tally.since).toLocaleDateString(uiLocale()), checks: j.tally.checks, runs: j.tally.runs, quiet: j.tally.quiet }) : '', tr('Double-click to rename')].filter(Boolean).join('\n')}
             >
@@ -638,7 +638,7 @@ function Scheduled({ task }: { task: Task }) {
                 {j.paused ? tr('Paused') : tr('Next {when}', { when: nextRunText(j.nextRunAt) })}
               </span>
               {!j.paused && j.failures ? (
-                <Badge tone="warn" tip={tr('Runs in a row that ended with Failed:; at 3 the job pauses')}>{tr('{n} failed', { n: j.failures })}</Badge>
+                <Badge tone="warn" tip={tr('Runs in a row that ended with Failed:; at 3 the schedule pauses')}>{tr('{n} failed', { n: j.failures })}</Badge>
               ) : null}
             </div>
             <JobButtons task={task} job={j} />

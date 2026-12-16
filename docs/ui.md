@@ -73,7 +73,8 @@ font sizes, radii, z-index values, fixed inline styles, inline `<svg>` outside `
 `var(--…)` names that no file defines, and one-off parts: a `<button>` with a class of its own (`button-raw`), a
 hand-written class of a part that has a component (`part-class`, `badge` → `<Badge>`, `notice` and `field-error` → `<Notice>`, `dot` → `<Dot>`, `progress` → `<Progress>`, `empty` → `<Empty>`, `seg` → `<Segmented>`, `chip-btn` → `<Chip>`, `menu` → `<Menu>`), a hand-made `role="menu"` popover (`menu-raw`), a native field, dropdown, `<details>` or hand-made scrim outside the
 parts (`control-raw`), a `Select` inside a `<label>` (`select-in-label`), a toggle hover that makes an off toggle look
-on (`toggle-hover`), `all: unset`
+on (`toggle-hover`), SwiftUI's `.borderedProminent` on the iPhone (`prominent-raw`: its label is always white, white on
+the near-white ink in dark mode; use `InkButtonStyle`), `all: unset`
 (`css-unset`), a selector given a rule a second time outside `@media` (`selector-dup`; `.a, .b { … }` lists are fine),
 and every rule in `web/styles.css` (`styles-rule`: that file only shrinks, new CSS goes into `web/css/`). Today's findings are in `design/lint-baseline.json`; the counts may only go
 down: after a fix run `node scripts/design-lint.mjs --update`. `--list` prints every finding. A value that must
@@ -81,11 +82,11 @@ stay gets `design-lint: allow <reason>` on its line. Rules and tests: `scripts/d
 
 ## Design audit
 
-`pnpm build && pnpm design:audit` opens every main page (the gallery `#/design`, the task list, To-dos, Later,
+`pnpm build && pnpm design:audit` opens every main page (the gallery `#/design`, Chats, To-dos, Later,
 Scheduled, Bots, Hire a Bot and the Settings sections) on a test instance with demo data in headless Chrome, at desktop
 width (light and dark), the desktop app's narrow window (760 px) and phone width (light and dark). It also opens
 states that only show after a key or a click (`STATES` in `scripts/design-audit.mjs`: ⌘K, ?, ⇧A, ⇧P, a settings
-search, an open setup item) and the open cards of three demo tasks (`DEMO_TASKS`, written into the test instance
+search, an open setup item) and the open cards of three demo chats (`DEMO_TASKS`, written into the test instance
 before it starts: a multi-pick question, a question with a reminder, a done card with next steps), and the gallery's "Notices in place" shows the floating parts (toast, update panel, setup
 checklist) with long texts in the page, so their wrapping is checked at every width. A new dialog or floating part
 goes into one of the two. It checks what the static lint cannot see:

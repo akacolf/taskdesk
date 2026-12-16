@@ -51,10 +51,30 @@ let keeps = false;
 export const canBindHere = () => bindable;
 export const canMintHere = () => keeps;
 export async function refreshBind(): Promise<boolean> {
+  seenHelper = helperStamp();
   if (!hasLoginsHelper()) return (bindable = keeps = false);
   const r = await helper(['pubkey'], null, () => {});
   keeps = r.keep === true;
   return (bindable = r.canBind === true);
+}
+/** Which helper file `refreshBind` last read (path, size, change time): install.sh replaces the signed helper after it
+ *  decided whether the service restarts, so a new helper (one that mints) can arrive while this connection stays. */
+let seenHelper = '';
+const helperStamp = () => {
+  const p = loginsHelperPath();
+  try {
+    const st = fs.statSync(p);
+    return `${p}:${st.size}:${st.ctimeMs}:${st.ino}`;
+  } catch {
+    return `${p}:none`;
+  }
+};
+/** Reads the helper again when its file changed since the last read; true when it did (the stats then carry the new
+ *  caps, `capsHere` in macagent.ts). */
+export async function refreshBindIfChanged(): Promise<boolean> {
+  if (helperStamp() === seenHelper) return false;
+  await refreshBind().catch(() => false);
+  return true;
 }
 
 /** Runs the helper: `input` on stdin, the first JSON line of stdout. `keep`: resolve on the first line and let it run
@@ -152,7 +172,7 @@ export function askText(a: LoginsAsk): { title: string; info: string } {
   const source = sourceOf([...Object.entries(a.vaultNames).map(([slug, name]) => ({ name, manager: a.managers?.[slug] })), ...(a.mint ? [{ name: a.mint.name }] : [])]);
   if (a.kind === 'card') return cardLine({ sites: a.sites, amount: a.amount, card: a.items.map((i) => i.title).join(', '), taskTitle: a.taskTitle, submit: a.submit, source });
   // A connector's sign-in or a key (connseal.ts, `taskdesk secret get`): no site, nothing typed into a page.
-  if (a.mint?.reveal) return { title: `Taskdesk: hand the ${a.mint.name} back to the server?`, info: `Every task can then use it without asking.\n${[a.reason, source].filter(Boolean).join(' · ')}` };
+  if (a.mint?.reveal) return { title: `Taskdesk: hand the ${a.mint.name} back to the server?`, info: `Every chat can then use it without asking.\n${[a.reason, source].filter(Boolean).join(' · ')}` };
   if (a.kind === 'secret') {
     const base = secretLine({ sites: a.sites, taskTitle: a.taskTitle, minutes: a.minutes, source });
     return a.mint ? { title: base.title, info: `${base.info}\nThis computer refreshes the sign-in itself; the server gets only an access token that ends within an hour.` } : base;

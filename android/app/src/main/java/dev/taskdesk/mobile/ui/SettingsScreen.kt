@@ -160,7 +160,7 @@ fun SettingsScreen(
     val demo = pairing?.isDemo ?: server.contains(dev.taskdesk.mobile.Demo.HOST)
     var serverState by remember { mutableStateOf<ServerState?>(null) }
     androidx.compose.runtime.LaunchedEffect(actions.loadServer != null) { serverState = actions.loadServer?.invoke() }
-    // Chat apps: the Personal assistant switch and the messengers the server offers while it is on (loadChatApps); an
+    // Messenger apps: the Personal assistant switch and the messengers the server offers while it is on (loadChatApps); an
     // older server that does not answer: no row.
     var chatApps by remember { mutableStateOf<ChatApps?>(null) }
     var chatAppsSeq by remember { mutableStateOf(0) }
@@ -237,7 +237,7 @@ fun SettingsScreen(
         "care" -> serverState.let { st -> if (demo || st == null) null else if (st.track?.mismatch == true) tr("Not on the server's channel") else ServerInfo.summary(offline, st.update, st.behind) } to { SettingsNav.page = "care" }
         // The sections that read and save through the phone listener (SettingsSections.kt): not in the demo (no `call`).
         "memory", "secrets", "webhooks", "connector-github" -> actions.call?.let { null to { SettingsNav.page = id } }
-        // Chat apps: also while the personal assistant is off, its switch sits on top of the page (the web's `chatApps`).
+        // Messenger apps: also while the personal assistant is off, its switch sits on top of the page (the web's `chatApps`).
         "chats" -> chatApps?.takeIf { actions.call != null }?.let { c ->
             (if (!c.assistant) tr("Off") else c.apps.count { it.state == tr("Linked") }.takeIf { it > 0 }?.let { tr("{n} linked", "n" to it) }) to { SettingsNav.page = "chats" }
         }
@@ -260,7 +260,7 @@ fun SettingsScreen(
                     shown.forEach { (s, r) -> item(key = "s-" + s.id) { SettingsRow(tr(s.key), value = r.first, onClick = r.second) } }
                 }
             }
-            if (demo) item { SetFoot(tr("The demo: sample tasks, nothing runs. Leave it in Environments.")) }
+            if (demo) item { SetFoot(tr("The demo: sample chats, nothing runs. Leave it in Environments.")) }
             item { Spacer8() }
         }
     }

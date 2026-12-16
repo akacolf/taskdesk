@@ -88,7 +88,7 @@ extension API {
 enum SecretWords {
     static let levels: [(id: String, label: String, tip: String)] = [
         ("free", "Fills at once", "Taskdesk and your agents use it without asking you"), // i18n-ignore: tr() where shown
-        ("approval", "Asks you", "A task asks you first, on your phone or computer (face or fingerprint)"), // i18n-ignore: tr() where shown
+        ("approval", "Asks you", "A chat asks you first, on your phone or computer (face or fingerprint)"), // i18n-ignore: tr() where shown
         ("never", "Never for agents", "Only you, on your own devices"), // i18n-ignore: tr() where shown
     ]
     static func level(_ id: String?) -> String { tr(levels.first { $0.id == id }?.label ?? "") }

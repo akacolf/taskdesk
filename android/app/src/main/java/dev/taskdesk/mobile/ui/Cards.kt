@@ -79,6 +79,8 @@ class CardActions(
     val stackAsk: (stack: ChatEvent, card: dev.taskdesk.mobile.api.StackCard, text: String, index: Int?, done: (Boolean) -> Unit) -> Unit = { _, _, _, _, _ -> },
     /** Close a decision stack without deciding the rest (optimistic, rolls back on refusal). */
     val stackClose: (stack: ChatEvent) -> Unit = {},
+    /** A card's tickbox (Report to Taskdesk on a blocked-site card): the person's tap. */
+    val tick: (ChatEvent, Boolean) -> Unit = { _, _ -> },
 )
 
 /** The open card folded to one line (Cards.cardFolded): the person sent something while it stays open, so their
@@ -130,9 +132,9 @@ fun OpenAskCard(card: ChatEvent, a: CardActions) {
     var asking by rememberSaveable(card.id) { mutableStateOf<Int?>(null) }
     val opts = card.options.orEmpty()
     val paged = MultiAsk.paged(card)
-    RaisedCard(if (card.proposal?.kind == "risky-login" || card.proposal?.kind == "hard-site") tr("Taskdesk warns") else if (proposal) tr("Taskdesk suggests") else tr("Needs you"), strong = true, icon = proposalIcon(card.proposal?.kind)) {
+    RaisedCard(if (card.proposal?.kind == "risky-login" || card.proposal?.kind == "hard-site" || card.proposal?.kind == "site-blocked") tr("Taskdesk warns") else if (proposal) tr("Taskdesk suggests") else tr("Needs you"), strong = true, icon = proposalIcon(card.proposal?.kind)) {
         if (!paged) Markdown(card.question.orEmpty(), card = true)
-        card.context?.takeIf { it.isNotBlank() }?.let { Markdown(it, muted = true, card = true) }
+        card.context?.takeIf { it.isNotBlank() }?.let { Markdown(if (card.proposal?.kind == "site-blocked") it.substringBefore("\n\n") else it, muted = true, card = true) }
         if (paged) PagedQuestions(card) { a.answer(card, it) }
         card.fields?.takeIf { it.isNotEmpty() }?.let { CardForm(card.id, it) { text -> a.answer(card, text) } }
         if (!paged && Cards.wantsText(card) && card.fields.isNullOrEmpty()) Text(card.input?.placeholder?.let { tr("Answer below: {hint}", "hint" to it) } ?: tr("Answer in the reply box below."), color = p.inkMuted, style = MaterialTheme.typography.bodySmall)
@@ -204,6 +206,14 @@ fun OpenAskCard(card: ChatEvent, a: CardActions) {
                 Button(onClick = { a.openUrl(ap.url) }) { Text(ap.label?.let { tr("Approve: {label}", "label" to it) } ?: tr("Open the approval page")) }
                 ap.expires?.let { Text(tr("Valid until {time}.", "time" to clock(it)), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
             }
+        }
+        card.tick?.let { t ->
+            var on by rememberSaveable(card.id + ":tick") { mutableStateOf(t.on) }
+            Row(Modifier.fillMaxWidth().clickable { on = !on; a.tick(card, on) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Checkbox(checked = on, onCheckedChange = { on = it; a.tick(card, it) })
+                Text(if (t.label == "Report to Taskdesk") tr("Report to Taskdesk") else t.label, style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+            }
+            t.hint?.let { Text(tr(it), style = MaterialTheme.typography.labelSmall, color = p.inkFaint) }
         }
         card.browser?.let { u -> LiveBrowserButton(u) { a.openBrowser(u) } }
         Links(card, a)
@@ -291,7 +301,7 @@ private fun PagedQuestions(card: ChatEvent, send: (String) -> Unit) {
 /** The icon in a "Taskdesk suggests" card's head: a Bot takeover shows the Bot; the other kinds none yet. */
 private fun proposalIcon(kind: String?): androidx.compose.ui.graphics.vector.ImageVector? = when (kind) {
     "takeover" -> Glyphs.SmartToy
-    "risky-login", "hard-site" -> Glyphs.ErrorCircle
+    "risky-login", "hard-site", "site-blocked" -> Glyphs.ErrorCircle
     else -> null
 }
 
@@ -367,7 +377,7 @@ fun OpenDoneCard(card: ChatEvent, a: CardActions) {
                                 if (first && steps.size > 1) RecommendedTag(onDark = true)
                             }
                             st.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (first) p.onInk.copy(alpha = 0.72f) else p.inkMuted) }
-                            if (st.kind == "new") Text(tr("New task"), style = MaterialTheme.typography.labelSmall, color = if (first) p.onInk.copy(alpha = 0.72f) else p.inkFaint)
+                            if (st.kind == "new") Text(tr("New chat"), style = MaterialTheme.typography.labelSmall, color = if (first) p.onInk.copy(alpha = 0.72f) else p.inkFaint)
                         }
                         IconButton(onClick = { asking = if (asking == i) null else i }) { Icon(Glyphs.Help, tr("Ask about this next step"), tint = if (first) p.onInk.copy(alpha = 0.75f) else p.inkFaint.copy(alpha = 0.7f), modifier = Modifier.size(18.dp)) }
                     }

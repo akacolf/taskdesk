@@ -708,7 +708,7 @@ export function InboxList(props: {
               <IconButton tip={t.state === "done" ? tr("Back to Inbox · E") : tr("Done: archive · E")} label={t.state === "done" ? tr("Back to Inbox") : tr("Done: archive")} onClick={(e) => (e.stopPropagation(), done(t))}>
                 {t.state === "done" ? <I.unarchive /> : <I.check />}
               </IconButton>
-              <IconButton tip={tr("Later: hide until a time · H")} label={tr("Later")} onClick={(e) => (e.stopPropagation(), setSnoozing(t.id))}>
+              <IconButton tip={tr("Remind me later… · H")} label={tr("Later")} onClick={(e) => (e.stopPropagation(), setSnoozing(t.id))}>
                 <I.clock />
               </IconButton>
               <IconButton tip={tr("Ask its agent · A")} label={tr("Ask its agent")} onClick={(e) => (e.stopPropagation(), askRow(t))}>
@@ -807,7 +807,7 @@ export function InboxList(props: {
       <header className="ib-head">
         <h1>{tr("Inbox")}</h1>
         <UiBadge tone="warn">{tr("Experimental beta")}</UiBadge>
-        <Segmented as="nav" tabs className="ib-views" label={tr("Views")} value={view} onChange={setView} options={[{ value: "inbox", label: tr("Inbox") }, { value: "done", label: tr("Archive") }, { value: "snoozed", label: tr("Later") }, { value: "scheduled", label: tr("Scheduled") }]} />
+        <Segmented as="nav" tabs className="ib-views" label={tr("Views")} value={view} onChange={setView} options={[{ value: "inbox", label: tr("Inbox") }, { value: "done", label: tr("Archived") }, { value: "snoozed", label: tr("Later") }, { value: "scheduled", label: tr("Scheduled") }]} />
         <span className="ib-sp" />
         {sources.some((x) => x.channel === "email" && x.connector) && (
           <IconButton label={tr("New mail")} tip={tr("New mail · C")} onClick={() => act("compose")}>
@@ -955,7 +955,7 @@ function Offers({ offers, reload, flash }: { offers: Offer[] | null; reload: () 
         {offers.length ? tr("Another account?") : tr("No Gmail or Slack connector to add.")} {tn("Connect Gmail or Slack under Connectors ({key}); it shows here then.", { key: <Kbd>⇧M</Kbd> })}
       </p>
       <p className="muted">
-        {tn("These are your own accounts. To write with your personal assistant itself (its own WhatsApp, Telegram, Slack, Discord or mailbox), see {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Chat apps")}</a> })}
+        {tn("These are your own accounts. To write with your personal assistant itself (its own WhatsApp, Telegram, Slack, Discord or mailbox), see {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Messenger apps")}</a> })}
       </p>
     </>
   );
@@ -1126,7 +1126,7 @@ function Channels({ sources, auto, rules, flash }: { sources: InboxSource[]; aut
         {tr("Each channel has its own writing style: people write differently in mail and in Slack. With automatic drafts on, adding a channel makes the agent read your own sent messages there and write a profile; every draft for that channel follows it. Read it, change it, or let the agent study again.")}
       </p>
       <Notice tone="info" as="p" className="pa-note">
-        <b>{tr("Your own accounts.")}</b> {tn("Here agents read your mail and Slack and write drafts for you. The personal assistant's own channels, where you write with it (WhatsApp, Telegram, Slack, Discord, Email), are in {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Chat apps")}</a> })}
+        <b>{tr("Your own accounts.")}</b> {tn("Here agents read your mail and Slack and write drafts for you. The personal assistant's own channels, where you write with it (WhatsApp, Telegram, Slack, Discord, Email), are in {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Messenger apps")}</a> })}
       </Notice>
       <DraftSettings auto={auto} flash={flash} />
       <SortRules rules={rules} flash={flash} />
@@ -1929,7 +1929,7 @@ export function InboxThreadPane(props: {
           <I.back /> <span className="ib-btn-label">{tr("Inbox")}</span></Button>
         <span className="ib-sp" />
         {props.onHide && (
-          <IconButton label={tr("Hide the Inbox message")} tip={tr("Hide the Inbox message and continue as a normal session")} onClick={props.onHide}>
+          <IconButton label={tr("Hide the Inbox message")} tip={tr("Hide the Inbox message and continue as a normal chat")} onClick={props.onHide}>
             <I.eyeOff />
           </IconButton>
         )}
@@ -1975,7 +1975,7 @@ export function InboxThreadPane(props: {
         </IconButton>
         {/* Like a session's Later and Archive (Chat.tsx): they act on the conversation and its session together
             (routes/inbox.ts pairSessions). */}
-        <Button variant="ghost" size="sm" onClick={() => setSnoozing((x) => !x)} tip={tr("Later: hide until a time · H")} kbd="H">
+        <Button variant="ghost" size="sm" onClick={() => setSnoozing((x) => !x)} tip={tr("Remind me later… · H")} kbd="H">
           <I.clock /> <span className="ib-btn-label">{tr("Later")}</span></Button>
         <Button variant="ghost" size="sm" onClick={done} tip={tr("Archive · E")} kbd="E">
           <I.archive /> <span className="ib-btn-label">{tr("Archive")}</span></Button>

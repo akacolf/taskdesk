@@ -62,7 +62,7 @@ export function AgentBrowserPage({ onOpenLive, onSites, onSignOut, onHomeIp }: {
 
   return (
     <>
-      <SetTitle title={tr("Agent browser")} sub={tr("The Chrome on this server that agents use for websites. Sign-ins made there stay for later tasks.")} />
+      <SetTitle title={tr("Agent browser")} sub={tr("The Chrome on this server that agents use for websites. Sign-ins made there stay for later chats.")} />
       <SetGroup>
         <SetRow label={tr("Live view")} sub={tr("Watch the agents, sign in to a site yourself, paste a key")}>
           <Button variant="primary" size="sm" onClick={onOpenLive} tip={tr("Open the live view · ⇧B")} kbd="⇧B">
@@ -88,11 +88,11 @@ export function AgentBrowserPage({ onOpenLive, onSites, onSignOut, onHomeIp }: {
           </Button>
         </SetRow>
         <SetRow
-          label={tr("Sign out after each task")}
+          label={tr("Sign out after each chat")}
           status={signOutSummary}
-          tip={tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a task's turn ends, so no agent stays signed in.")}
+          tip={tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a chat's turn ends, so no agent stays signed in.")}
         >
-          <Button variant="outline" size="sm" onClick={onSignOut} tip={tr("Sign out after each task")}>
+          <Button variant="outline" size="sm" onClick={onSignOut} tip={tr("Sign out after each chat")}>
             {tr("Open ›")}
           </Button>
         </SetRow>
@@ -145,7 +145,7 @@ export function SignOutSitesPage({ flash }: { flash: (text: string) => void }) {
 
   return (
     <>
-      <SetTitle title={tr("Sign out after each task")} sub={tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a task's turn ends, so no agent stays signed in.")} />
+      <SetTitle title={tr("Sign out after each chat")} sub={tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a chat's turn ends, so no agent stays signed in.")} />
 
       {error && (
         <Notice tone="danger" action={<Button variant="outline" size="sm" onClick={load}>{tr("Try again")}</Button>}>

@@ -59,9 +59,9 @@ struct SharePicker: View {
                 if query.isEmpty {
                     Section {
                         Button(action: newTask) {
-                            Label(tr("New task"), systemImage: "square.and.pencil").font(.body.weight(.semibold))
+                            Label(tr("New chat"), systemImage: "square.and.pencil").font(.body.weight(.semibold))
                         }
-                        .accessibilityHint(tr("Starts a new task with what you shared"))
+                        .accessibilityHint(tr("Starts a new chat with what you shared"))
                     }
                 }
                 ViewChips(section: $section)
@@ -93,7 +93,7 @@ struct SharePicker: View {
                     }
                 }
                 if rows.isEmpty && bots.isEmpty && store.loaded {
-                    Text(want.isEmpty ? TaskListView.emptyNote(section, store) : tr("No task matches “{query}”.", ["query": query]))
+                    Text(want.isEmpty ? TaskListView.emptyNote(section, store) : tr("No chat matches “{query}”.", ["query": query]))
                         .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 24)
                         .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
@@ -101,7 +101,7 @@ struct SharePicker: View {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(Palette.bg)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: tr("Search tasks"))
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: tr("Search chats"))
             .navigationTitle(tr("Share to…"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel"), action: cancel) } }

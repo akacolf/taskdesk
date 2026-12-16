@@ -315,6 +315,11 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   const toggleFold = (id: string) => setShutLanes((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]));
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [addingAt, setAddingAt] = useState<string | null>(null);
+  // The one way to add a to-do from the top: New to-do (C, ⇧T). In the list a slim row above it (Esc or leaving it empty
+  // closes it); on the board by who does it, the lane's own input in the lane a new to-do lands in (set below).
+  const [quickOpen, setQuickOpen] = useState(false);
+  const openQuickRef = useRef(() => {});
+  const openQuick = useCallback(() => openQuickRef.current(), []);
   // Undo (Z): every change here goes on the app's one history (undo.ts); App.tsx's Z takes them back, newest first.
   const [importing, setImporting] = useState(false);
   const addRef = useRef<HTMLInputElement>(null);
@@ -333,11 +338,11 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     return () => window.removeEventListener(TODOS_EVENT, on);
   }, [load]);
   useEffect(() => {
-    const on = () => setTimeout(() => addRef.current?.focus(), 0);
+    const on = () => openQuick();
     // ⇧T (App.tsx) while this page shows: the quick add, not the sidebar's editor (YourTodos does not listen then).
     window.addEventListener(NEW_TODO, on);
     return () => window.removeEventListener(NEW_TODO, on);
-  }, []);
+  }, [openQuick]);
   useEffect(() => store.set("issues:view", savedView), [savedView]);
   useEffect(() => store.set("issues:group", group), [group]);
   useEffect(() => store.set("issues:who", who), [who]);
@@ -590,6 +595,17 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     );
   };
 
+  openQuickRef.current = () => {
+    const lane: LaneId = quickAddHow(team ? who : "all", "backlog", simple) === "me" ? "people" : "backlog";
+    if (!simple && view === "board" && lanesBoard && shownLanes.some((l) => l.id === lane)) {
+      if (shutLanes.includes(lane)) toggleFold(lane);
+      setAddingAt(`lane:${lane}`);
+      return;
+    }
+    setQuickOpen(true);
+    setTimeout(() => addRef.current?.focus(), 0);
+  };
+
   const openInlineAdd = (key: string, unfoldSec?: string) => {
     if (unfoldSec) setFolded((f) => (f[unfoldSec] ? { ...f, [unfoldSec]: false } : f));
     setAddingAt((cur) => (cur === key ? null : key));
@@ -633,6 +649,11 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
             setAddingAt(null);
             return;
           }
+          if (document.activeElement?.closest(".is-add")) {
+            take();
+            setQuickOpen(false);
+            return;
+          }
           if (document.activeElement?.closest(".issues-pg")) {
             take();
             (document.activeElement as HTMLElement).blur();
@@ -658,7 +679,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       };
       if (k === "j" || k === "ArrowDown") return move(1);
       if (k === "k" || k === "ArrowUp") return move(-1);
-      if (k === "c") return take(), addRef.current?.focus();
+      if (k === "c") return take(), openQuick();
       if (k === "/") return take(), searchRef.current?.focus();
       if (k === "f" && s.team) return take(), setWho(nextWho);
       if (k === "v" && !s.simple) return take(), setView((v) => (v === "board" ? "list" : "board"));
@@ -791,7 +812,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
             ))}
             {shows("due") && <Due due={i.due} done={i.status === "done"} />}
             {shows("task") && i.card && taskOf(i.taskId) && (
-              <span className="is-from" title={tr("From this task's done card")}>
+              <span className="is-from" title={tr("From this chat's done card")}>
                 {taskOf(i.taskId)!.title}
               </span>
             )}
@@ -1020,7 +1041,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
           )}
           {shows("due") && <Due due={i.due} done={i.status === "done"} />}
           {shows("task") && i.card && taskOf(i.taskId) && (
-            <span className="is-from" title={tr("From this task's done card")}>
+            <span className="is-from" title={tr("From this chat's done card")}>
               {taskOf(i.taskId)!.title}
             </span>
           )}
@@ -1070,8 +1091,11 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       </section>
     );
   };
+  // New to-do's row: the first row of the list, under the column names.
+  const quick = quickOpen && <QuickAdd inputRef={addRef} onAdd={add} onClose={() => setQuickOpen(false)} groupName={groupOf(group)?.name} simple={simple} />;
   const list = (
     <div className="is-list">
+      {quick}
       {sections.map(section)}
       {!shown.length && data && <Empty page boxed>{q ? tr("Nothing matches “{q}”.", { q }) : tr("Nothing here yet. Add a to-do above.")}</Empty>}
     </div>
@@ -1144,7 +1168,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
                 size="sm"
                 disabled={handing === i.id}
                 label={tr("Let an agent do it")}
-                tip={tr("Let an agent do it: a new task does this to-do and ticks it · A")}
+                tip={tr("Let an agent do it: a new chat does this to-do and ticks it · A")}
                 onClick={(e) => {
                   e.stopPropagation();
                   handOff(i);
@@ -1171,6 +1195,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
           {others && <span className="is-av-gap" />}
         </div>
       )}
+      {quick}
       {simpleSecs.map((x) => (
         <section key={x.bucket} className="is-sec">
           <div className={`is-simple-head ${x.bucket === "Overdue" ? "late" : ""}`}>
@@ -1199,7 +1224,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   );
 
   return (
-    <section ref={rootRef} className={`page issues-pg ${current ? "with-detail" : ""} ${side ? "beside" : ""}`} aria-label={tr("To-dos")}>
+    <section ref={rootRef} className={`page issues-pg ${current ? "with-detail" : ""} ${side ? "beside" : ""} ${simple || view !== "board" ? "centered" : ""}`} aria-label={tr("To-dos")}>
       <header className="is-top">
         {!side && <h1>{tr("To-dos")}</h1>}
         {team && <Segmented tabs className="is-seg is-who" label={tr("Whose to-dos")} value={who} onChange={setWho} options={WHO.map((w) => ({ value: w.id, label: tr(w.name), tip: `${tr(w.tip)} · F` }))} />}
@@ -1232,11 +1257,11 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
         </div>}
         <span className="sp" />
         {onBeside && (
-          <Button size="sm" className="is-beside" onClick={onBeside} aria-label={tr("Beside the task")} tip={tr("Show the to-dos beside the task instead · ⇧J")}>
-            <I.panel /> <span className="is-beside-lbl">{tr("Beside the task")}</span>
+          <Button size="sm" className="is-beside" onClick={onBeside} aria-label={tr("Beside the chat")} tip={tr("Show the to-dos beside the chat instead · ⇧J")}>
+            <I.panel /> <span className="is-beside-lbl">{tr("Beside the chat")}</span>
           </Button>
         )}
-        <Button variant="primary" className="is-new" icon={<I.plus />} onClick={() => addRef.current?.focus()} tip={tr("New to-do · C")}>
+        <Button variant="primary" className="is-new" icon={<I.plus />} onClick={openQuick} tip={tr("New to-do · C")}>
           {tr("New to-do")}
         </Button>
         {/* A click anywhere on the box puts the focus into its field. */}
@@ -1290,7 +1315,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
         </div>
         <NewGroup groups={groups} onDone={(g) => g && setGroup(g.id)} onError={flash} multi={multi} />
       </div>}
-      <QuickAdd inputRef={addRef} onAdd={add} groupName={groupOf(group)?.name} simple={simple} />
+      {!simple && view === "board" && quick}
       <div className="is-body">
         <div className="is-main">{!data ? <SkeletonRows rows={6} className="is-loading" label={tr("Loading…")} /> : simple ? simpleList : view === "board" ? board : list}</div>
         {current && (
@@ -1474,7 +1499,7 @@ function NewGroup({ groups, onDone, onError, multi }: { groups: IssueGroup[]; on
   );
 }
 
-function QuickAdd({ inputRef, onAdd, groupName, simple }: { inputRef: React.RefObject<HTMLInputElement | null>; onAdd: (t: string, how: "backlog" | "me") => void; groupName?: string; simple: boolean }) {
+function QuickAdd({ inputRef, onAdd, onClose, groupName, simple }: { inputRef: React.RefObject<HTMLInputElement | null>; onAdd: (t: string, how: "backlog" | "me") => void; onClose: () => void; groupName?: string; simple: boolean }) {
   const tr = useT();
   const [v, setV] = useState("");
   const go = (how: "backlog" | "me") => {
@@ -1483,7 +1508,8 @@ function QuickAdd({ inputRef, onAdd, groupName, simple }: { inputRef: React.RefO
     setV("");
   };
   return (
-    <div className="is-add">
+    // Leaving the row empty closes it; with text it stays, so nothing typed is lost.
+    <div className="is-add" onBlur={(e) => !v.trim() && !e.currentTarget.contains(e.relatedTarget as Node | null) && onClose()}>
       <I.plus />
       <Input
         bare
@@ -1519,7 +1545,7 @@ function QuickAdd({ inputRef, onAdd, groupName, simple }: { inputRef: React.RefO
           </span>
         )
       ) : (
-        <Kbd hint className="is-add-key">C</Kbd>
+        <Kbd hint className="is-add-key">esc</Kbd>
       )}
     </div>
   );
@@ -1815,7 +1841,7 @@ function Detail({
               </Button>
             </>
           ) : i.status !== "done" && i.status !== "canceled" ? (
-            <Button size="sm" icon={<I.play />} disabled={handing} onClick={onHandOff} tip={tr("A new task does this to-do and ticks it · A")}>
+            <Button size="sm" icon={<I.play />} disabled={handing} onClick={onHandOff} tip={tr("A new chat does this to-do and ticks it · A")}>
               {tr("Let an agent do it")}
             </Button>
           ) : i.status === "done" || i.status === "canceled" ? (
@@ -1881,9 +1907,10 @@ function GroupsPanel({ data, multi, onClose, onReload, flash }: { data: IssueLis
   return (
     <div className="is-groups" role="region" aria-label={tr("Groups")}>
       <header>
-        <b>{tr("Groups")}</b>
-        <span className="hint">{multi ? tr("The projects of the team (Bots' companies too). A shared group shows to everyone of this server.") : tr("Your projects (Bots' companies too).")}</span>
-        <span className="sp" />
+        <div className="is-groups-title">
+          <b>{tr("Groups")}</b>
+          <p className="hint">{multi ? tr("The projects of the team (Bots' companies too). A shared group shows to everyone of this server.") : tr("Your projects (Bots' companies too).")}</p>
+        </div>
         <IconButton onClick={onClose} label={tr("Close")} tip={tr("Close · esc")}>
           <I.close />
         </IconButton>

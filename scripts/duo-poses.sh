@@ -23,7 +23,8 @@ open -g -a /Applications/Xcode.app/Contents/Applications/DeviceHub.app; sleep 6
 
 # The demo server and the app (ios-shots.sh in serve mode), until this script ends.
 if [ "${DUO_SERVE:-1}" != 0 ]; then
-  SHOTS_ONLY=serve SHOTS_DEVICE="$DEV" "$ROOT/scripts/ios-shots.sh" > "$OUT/serve.log" 2>&1 &
+  # The warm-up shot needs a display too: the Duo has two, and simctl refuses to pick one.
+  SHOTS_ONLY=serve SHOTS_DEVICE="$DEV" SHOTS_DISPLAY="${SHOTS_DISPLAY:-primary}" "$ROOT/scripts/ios-shots.sh" > "$OUT/serve.log" 2>&1 &
   SERVE=$!
   trap 'kill $SERVE 2>/dev/null; pkill -f "$ROOT/server/index.ts" 2>/dev/null || true' EXIT
   for _ in $(seq 1 180); do grep -q "^serving:" "$OUT/serve.log" 2>/dev/null && break; sleep 1; done

@@ -35,7 +35,7 @@ struct NetworkSections: View {
     var body: some View {
         if store.pairing?.isDemo == true {
             Section {
-                Text(tr("The demo: sample tasks, nothing runs."))
+                Text(tr("The demo: sample chats, nothing runs."))
                 Button(tr("Leave the demo"), role: .destructive) { store.unpair(); dismiss() }
             } header: { Text(tr("Demo")) } footer: {
                 Text(tr("To use your own Taskdesk, leave the demo and connect to it: open Settings › Environments › Taskdesk network › Add a phone in Taskdesk on your computer and scan the code."))

@@ -86,7 +86,7 @@ fun LoadScreen(api: Api, server: Boolean, onBack: () -> Unit) {
                 }
             }
         }
-        item { SetFoot(if (onComputer) tr("Is your computer big enough for the tasks that move there?") else if (server) tr("Is this server big enough for its agents?") else tr("Is this computer big enough for its agents?")) }
+        item { SetFoot(if (onComputer) tr("Is your computer big enough for the chats that move there?") else if (server) tr("Is this server big enough for its agents?") else tr("Is this computer big enough for its agents?")) }
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
         val r = h
         if (r == null) {
@@ -101,7 +101,7 @@ fun LoadScreen(api: Api, server: Boolean, onBack: () -> Unit) {
         item { InfoRow(tr("memory nearly full · {n} GB", "n" to num(s.memGb)), pct(s.memTightShare)) }
         if (onComputer) item { InfoRow(tr("CPU at busy times"), "${s.cpuP95.roundToInt()} %") } // i18n-ignore: a number
         else item { InfoRow(tr("load at busy times"), num(s.loadP95)) }
-        item { InfoRow(if (onComputer) tr("tasks working there at once (most)") else tr("tasks working at once (most)"), "${s.tasksMax.roundToInt()}") } // i18n-ignore: a number
+        item { InfoRow(if (onComputer) tr("chats working there at once (most)") else tr("chats working at once (most)"), "${s.tasksMax.roundToInt()}") } // i18n-ignore: a number
         item { InfoRow(tr("disk used"), "${s.disk.roundToInt()} %") } // i18n-ignore: a number
         item { Head(tr("CPU and memory")) }
         item { Panel { LoadChart(r) } }

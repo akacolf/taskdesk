@@ -318,10 +318,10 @@ internal fun LazyListScope.updatesBlock(up: ServerUpdates, offline: Boolean, fal
     u.checkedAt?.let { at -> item { InfoRow(tr("Last check"), DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at.toLong()))) } }
     if (u.installed && up.canAsk) item {
         SettingsRow(
-            if (u.state == "waiting") tr("Update now, tasks resume") else tr("Update now"),
+            if (u.state == "waiting") tr("Update now, chats resume") else tr("Update now"),
             value = if (up.busy) "…" else null, chevron = false,
             enabled = !up.busy && !offline && u.pending != true && u.state != "updating" && (up.progress?.let { CareRules.ended(it) } ?: true),
-        ) { if (up.canFollow) up.updateNow() else up.ask(mapOf("now" to true), tr("Update started. Working tasks resume after the restart.")) }
+        ) { if (up.canFollow) up.updateNow() else up.ask(mapOf("now" to true), tr("Update started. Working chats resume after the restart.")) }
     }
     if (!u.installed) item { SetFoot(tr("Automatic updates are not set up on this server yet. Once as root on the server: sudo /opt/taskdesk-deploy/scripts/update-server.sh. After that every update goes through Taskdesk.")) }
 }
@@ -376,7 +376,7 @@ internal fun LazyListScope.updateSettingsBlock(up: ServerUpdates, offline: Boole
     }
     if (u != null && u.installed) item {
         SetFoot(
-            if (u.admin == true) tr("Checks every 5 minutes and installs a new version by itself. While tasks work, a restart waits: at most one every 45 minutes") + ". " +
+            if (u.admin == true) tr("Checks every 5 minutes and installs a new version by itself. While chats work, a restart waits: at most one every 45 minutes") + ". " +
                 (ServerInfo.channels.firstOrNull { it.first == ServerInfo.channelId(u.channel) }?.third ?: "")
             else u.admins?.takeIf { it.isNotEmpty() }?.let { tr("{names} can change the channel and automatic updates.", "names" to it.joinToString(", ")) } ?: tr("An admin of the server can change the channel and automatic updates."),
         )
@@ -497,9 +497,9 @@ internal fun NetworkDialogs(b: NetworkBlocks, me: Me?, onDisconnect: () -> Unit,
             title = { Text(tr("Remove {name}?", "name" to e.label)) },
             text = {
                 Text(
-                    if (last) tr("Your tasks stay on the server. This phone forgets it and shows the connect screen; connect again any time.")
-                    else if (e.id == servers?.current) tr("Your tasks stay on the server. This phone forgets it and switches to the next server in the list.")
-                    else tr("Your tasks stay on the server. This phone forgets it; connect again any time."),
+                    if (last) tr("Your chats stay on the server. This phone forgets it and shows the connect screen; connect again any time.")
+                    else if (e.id == servers?.current) tr("Your chats stay on the server. This phone forgets it and switches to the next server in the list.")
+                    else tr("Your chats stay on the server. This phone forgets it; connect again any time."),
                 )
             },
             confirmButton = { TextButton(onClick = { b.removing = null; if (last) onDisconnect() else onRemove(e.id) }) { Text(tr("Remove"), color = p.danger) } },
@@ -510,7 +510,7 @@ internal fun NetworkDialogs(b: NetworkBlocks, me: Me?, onDisconnect: () -> Unit,
     if (b.disconnecting) AlertDialog(
         onDismissRequest = { b.disconnecting = false },
         title = { Text(if (isServer) tr("Disconnect from the server?") else tr("Disconnect from Taskdesk?")) },
-        text = { Text(if (isServer) tr("Your tasks stay on the server. Connect this phone again, or to another server, any time.") else tr("Your tasks stay in Taskdesk. Connect this phone again, or to another server, any time.")) },
+        text = { Text(if (isServer) tr("Your chats stay on the server. Connect this phone again, or to another server, any time.") else tr("Your chats stay in Taskdesk. Connect this phone again, or to another server, any time.")) },
         confirmButton = { TextButton(onClick = { b.disconnecting = false; onDisconnect() }) { Text(tr("Disconnect"), color = p.danger) } },
         dismissButton = { TextButton(onClick = { b.disconnecting = false }) { Text(tr("Cancel")) } },
     )
@@ -520,7 +520,7 @@ internal fun NetworkDialogs(b: NetworkBlocks, me: Me?, onDisconnect: () -> Unit,
 internal data class MeshJoinCode(val kind: String, val code: String, val expires: java.time.Instant?)
 
 private fun waitLine(u: ServerUpdate): String {
-    var s = u.working?.let { if (it == 1) tr("1 task works") else tr("{n} tasks work", "n" to it) } ?: tr("Waits for no task working")
+    var s = u.working?.let { if (it == 1) tr("1 chat works") else tr("{n} chats work", "n" to it) } ?: tr("Waits for no chat working")
     u.waitUntil?.let { s += ", " + tr("by {time} at the latest", "time" to DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it.toLong()))) }
     return s
 }

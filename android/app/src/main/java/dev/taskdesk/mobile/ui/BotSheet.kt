@@ -241,7 +241,7 @@ fun BotSheet(
                             Text(tr("End Bot…"), color = p.danger, modifier = Modifier.busy(busy == "end"))
                         }
                     }
-                    SheetFoot(tr("The task and its routines stay; it is a normal task again."))
+                    SheetFoot(tr("The chat and its routines stay; it is a normal chat again."))
                 }
             }
         }
@@ -249,7 +249,7 @@ fun BotSheet(
     if (confirmEnd) AlertDialog(
         onDismissRequest = { confirmEnd = false },
         title = { Text(tr("End the Bot?")) },
-        text = { Text(tr("The task and its routines stay.")) },
+        text = { Text(tr("The chat and its routines stay.")) },
         confirmButton = { TextButton(onClick = { confirmEnd = false; act("bot", mapOf("off" to true), "end", onDismiss) }) { Text(tr("End Bot"), color = p.danger) } },
         dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text(tr("Cancel")) } },
     )
@@ -261,7 +261,7 @@ private fun TakeOver(from: String, enabled: Boolean, busy: Boolean, onAnswer: (n
     val p = LocalPalette.current
     SheetGroup {
         Text(tr("{name} hands this Bot over to you", "name" to from), fontWeight = FontWeight.SemiBold, color = p.ink)
-        Text(tr("It then runs as you, with your accounts and logins; its cards, approvals and to-dos come to you, and {name} leaves it. The open tasks it started for {name} come along. Its routines pause: resume them after a look.", "name" to from),
+        Text(tr("It then runs as you, with your accounts and logins; its cards, approvals and to-dos come to you, and {name} leaves it. The open chats it started for {name} come along. Its routines pause: resume them after a look.", "name" to from),
             style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = { onAnswer(false) }, enabled = enabled) { Text(tr("Take it over")) }

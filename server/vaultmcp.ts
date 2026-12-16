@@ -235,10 +235,10 @@ export function callSummary(tool: string, args: unknown): string {
 export async function handleVaultMcp(taskId: string, connector: string, msg: Msg): Promise<unknown | null> {
   if (msg.id === undefined || msg.id === null) return null;
   const task = getTask(taskId);
-  if (!task) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'Unknown task' } };
+  if (!task) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'Unknown chat' } };
   const v = taskVaults(task).find((x) => x.name === connector);
   const account = v && accountOfConnector(v.person, v.connector);
-  if (!v || !account) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `${connector} is not a connector of this task that asks you` } };
+  if (!v || !account) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `${connector} is not a connector of this chat that asks you` } };
   const personId = v.person;
   connector = v.connector;
   const listKey = `${personId}/${connector}`;
@@ -289,9 +289,9 @@ export async function handleVaultMcp(taskId: string, connector: string, msg: Msg
 /** For the agent's own `protected_access`: an approval asked ahead, with a reason. */
 export function askAhead(taskId: string, connectorOrEmail: string, reason: string, opts: { write?: boolean; minutes?: number }) {
   const task = getTask(taskId);
-  if (!task) throw new Error('No such task.');
+  if (!task) throw new Error('No such chat.');
   const v = findTaskVault(task, connectorOrEmail);
-  if (!v) throw new Error(`"${connectorOrEmail}" is not a connector of this task that asks you. Those that ask you: ${taskVaults(task).map((c) => (c.account.kind === 'connector' ? c.name : `${c.name} (${c.account.email})`)).join(', ') || 'none'}.`);
+  if (!v) throw new Error(`"${connectorOrEmail}" is not a connector of this chat that asks you. Those that ask you: ${taskVaults(task).map((c) => (c.account.kind === 'connector' ? c.name : `${c.name} (${c.account.email})`)).join(', ') || 'none'}.`);
   const { account, person: personId } = v;
   const mode: Mode = opts.write ? 'write' : 'read';
   const have = activeGrant(taskId, account.id, mode);

@@ -278,7 +278,7 @@ class MainActivity : ComponentActivity() {
                         title = { Text(tr("Not started")) },
                         text = { Text(ns.why) },
                         // An open New task keeps the text being typed; the draft waits for the next one.
-                        confirmButton = { TextButton(onClick = { store.notStarted.value = null; if (!newTask) { store.loadNewTask(); newTaskProject = null; newTask = true } }) { Text(tr("Open New task")) } },
+                        confirmButton = { TextButton(onClick = { store.notStarted.value = null; if (!newTask) { store.loadNewTask(); newTaskProject = null; newTask = true } }) { Text(tr("Open New chat")) } },
                         dismissButton = { TextButton(onClick = { store.notStarted.value = null }) { Text(tr("Later")) } },
                     )
                 }
@@ -781,7 +781,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         if (pairing != null) dev.taskdesk.mobile.ui.RecordingPill(
-                            title = { box -> if (box == RecordOwner.NEW_TASK) tr("New task") else tasks.firstOrNull { it.id == box }?.title?.ifBlank { null } ?: tr("Reply") },
+                            title = { box -> if (box == RecordOwner.NEW_TASK) tr("New chat") else tasks.firstOrNull { it.id == box }?.title?.ifBlank { null } ?: tr("Reply") },
                             modifier = if (banner == null) Modifier.statusBarsPadding() else Modifier,
                             onOpen = { box ->
                                 subpage.value = null; usageReport = false; liveUrl = null
@@ -817,6 +817,7 @@ class MainActivity : ComponentActivity() {
         stackUndo = { st, c -> store.stackUndo(id, st, c) },
         stackAsk = { st, c, text, i, done -> store.stackAsk(id, st, c, text, i, done) },
         stackClose = { st -> store.stackClose(id, st) },
+        tick = { card, on -> store.cardTick(id, card, on) },
     )
 
     /** Ctrl shortcuts reach the screen before any text field (Ctrl+Enter is the reply box's own, Composer.kt). A plain
@@ -1024,6 +1025,6 @@ private fun ToastBar(t: Store.Toast, modifier: Modifier, onNext: (String) -> Uni
     ) {
         Text(t.text, color = p.onInk, modifier = Modifier.weight(1f))
         t.undo?.let { u -> val ctx = androidx.compose.ui.platform.LocalContext.current; TextButton(onClick = { KeyHints.tapped(ctx, "undo"); u(); onDone() }) { Text(tr("Undo"), color = p.onInk) } }
-        t.next?.let { n -> TextButton(onClick = { onNext(n) }) { Text(tr("Next task"), color = p.onInk) } }
+        t.next?.let { n -> TextButton(onClick = { onNext(n) }) { Text(tr("Next chat"), color = p.onInk) } }
     }
 }

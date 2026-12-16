@@ -5,6 +5,7 @@
 // themselves: only when the person picks them. A limited provider is skipped until its reset (or an hour).
 // Pure, tested in fallback.test.ts.
 import { agentSpec } from './acpagents.ts';
+import type { Engine } from './engines.ts';
 import type { Kind } from './providers.ts';
 
 /** How the next subscription is picked: the person's own order, or the one with the most room left. */
@@ -170,13 +171,31 @@ export function resetsIn(text: string): number | null {
   return Math.round(ms) || null;
 }
 
-/**
- * An agent engine (Antigravity, Codex) that says its quota is gone as the turn's last text instead of an error
- * ("⚠ Third-party quota reached. … Resets in 4h55m16s."). Only a short last text counts, not the agent's work.
- */
+/** A short text that says a quota or the credits are gone. The same words can be an agent's answer about something else
+ *  ("the bucket's quota exceeded its 5 GB"), so in a chat text only `limitNote` decides. */
 export function quotaText(text: string | undefined): boolean {
   const t = (text ?? '').trim();
   return t.length > 0 && t.length < 500 && /quota (reached|exceeded|exhausted)|out of (credits|quota)|upgrade your (subscription|plan) to increase|RESOURCE_EXHAUSTED/i.test(t);
+}
+
+/**
+ * How an agent's own limit shows in the chat when the turn ends without an error: never (`none`: it fails the turn),
+ * on a last line that starts with the agent's mark ("⚠ Third-party quota reached. …", "Error: 402 You have run out of
+ * credits."), or not known (`unmarked`: the whole last text counts).
+ */
+export type LimitMark = 'none' | 'unmarked' | '⚠ ' | 'Error: ';
+
+/** Antigravity and some ACP agents (acpagents.ts) say it in the chat; Codex and the own loop fail the turn. */
+export const limitMarkOf = (engine: Engine, agent?: string): LimitMark =>
+  engine === 'antigravity' ? '⚠ ' : engine === 'acp' ? (agentSpec(agent)?.limitMark ?? 'unmarked') : 'none';
+
+/** The agent's own words that its quota is gone, from the turn's last text. Null: the text is its answer. */
+export function limitNote(lastText: string | undefined, mark: LimitMark): string | null {
+  if (mark === 'none') return null;
+  const t = (lastText ?? '').trim();
+  if (mark === 'unmarked') return quotaText(t) ? t : null;
+  const line = t.slice(t.lastIndexOf('\n') + 1);
+  return line.startsWith(mark) && quotaText(line) ? line : null;
 }
 
 /**

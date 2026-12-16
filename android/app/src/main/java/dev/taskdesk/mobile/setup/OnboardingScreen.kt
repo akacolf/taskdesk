@@ -288,7 +288,7 @@ private fun ModelScreen(api: Api, onAdd: () -> Unit, onContinue: ((String?) -> U
     WizardTitle(
         if (ready) tr("Your AI account is connected") else tr(SetupFlow.screen("model").title),
         if (ready) tr("That is the one thing Taskdesk needs. Then an agent sets up the rest with you: your apps and the phone.")
-        else tr("Your agents think with an AI subscription you already have. Sign in once; Taskdesk uses it for every task."),
+        else tr("Your agents think with an AI subscription you already have. Sign in once; Taskdesk uses it for every chat."),
     )
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CHOICES.forEach { c -> Choice(pick == c.id, c.label, tr(c.note)) { pick = c.id } }

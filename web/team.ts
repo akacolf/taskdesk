@@ -51,18 +51,18 @@ export const canDo = (t: (Pick<Task, 'owner'> & PeopleTask) | null | undefined, 
 
 // One sentence per action (one key each, so German can order the words its own way).
 const ONLY: Record<OwnerAction, string> = {
-  archive: 'Only {name} can archive this task.',
-  unarchive: 'Only {name} can unarchive this task.',
-  delete: 'Only {name} can delete this task.',
-  rename: 'Only {name} can rename this task.',
-  remind: 'Only {name} can set a reminder on this task.',
-  schedule: 'Only {name} can change the schedule of this task.',
-  model: 'Only {name} can change the model of this task.',
-  place: 'Only {name} can move this task.',
-  command: 'Only {name} can run commands of this task.',
-  terminal: 'Only {name} can open a terminal of this task.',
-  'open-claude': 'Only {name} can open this task in the CLI.',
-  browser: 'Only {name} can use the browser of this task.',
+  archive: 'Only {name} can archive this chat.',
+  unarchive: 'Only {name} can unarchive this chat.',
+  delete: 'Only {name} can delete this chat.',
+  rename: 'Only {name} can rename this chat.',
+  remind: 'Only {name} can set a reminder on this chat.',
+  schedule: 'Only {name} can change the schedule of this chat.',
+  model: 'Only {name} can change the model of this chat.',
+  place: 'Only {name} can move this chat.',
+  command: 'Only {name} can run commands of this chat.',
+  terminal: 'Only {name} can open a terminal of this chat.',
+  'open-claude': 'Only {name} can open this chat in the CLI.',
+  browser: 'Only {name} can use the browser of this chat.',
 };
 
 /** "Only Alice can archive this task." */

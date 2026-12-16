@@ -364,6 +364,8 @@ const TASK_ACTIONS = new Set(['reply', 'react', 'send-now', 'cancel-queued', 'ex
   'pin',
   // Mark a task read or unread (bold title in the list).
   'seen',
+  // A card's tickbox (a blocked-site card's Report to Taskdesk, siteblock.ts): the person's own click.
+  'card-tick',
   // A voice bubble: Cancel while it transcribes, Transcribe again once it failed or heard nothing (#1254, as on the web).
   'voice-cancel', 'voice-retry']);
 
@@ -566,14 +568,14 @@ export function allowed(method: string, parts: string[]): boolean {
     if (parts.length === 4) return method === 'GET' || method === 'DELETE';
     return parts.length === 5 && parts[4] === 'restore' && method === 'POST';
   }
-  // Settings › Chat apps: which messengers this server offers and which are linked (read only; sending, reacting and a
+  // Settings › Messenger apps: which messengers this server offers and which are linked (read only; sending, reacting and a
   // new chat stay with the agent's routines).
   if (parts[1] === 'chat' && parts.length === 2) return method === 'GET';
-  // Settings › Chat apps › WhatsApp (routes/whatsapp.ts): the state, linking a number (QR code or pairing code),
+  // Settings › Messenger apps › WhatsApp (routes/whatsapp.ts): the state, linking a number (QR code or pairing code),
   // unlinking, who may write and a code for another person of the server. The route refuses agents for the allowlist
   // and the invite; the phone's bearer token is the person's own.
   if (parts[1] === 'whatsapp') return (method === 'GET' && (parts.length === 2 || (parts.length === 3 && parts[2] === 'status'))) || (method === 'POST' && parts.length === 3 && ['link', 'unlink', 'allow', 'invite'].includes(parts[2]));
-  // Settings › Chat apps › Telegram, Slack, Discord, Email (routes/channels.ts): the state, connecting the bot (its
+  // Settings › Messenger apps › Telegram, Slack, Discord, Email (routes/channels.ts): the state, connecting the bot (its
   // key goes to the server, never back), a link code, who may write, Disconnect. Person only in the route.
   if (parts[1] === 'channels') return (parts.length === 3 && method === 'GET') || (parts.length === 4 && method === 'POST' && ['setup', 'link', 'allow', 'unlink'].includes(parts[3]));
   // Settings › Passwords and keys › Keys (routes/secrets.ts): the keys with their state (names, levels, checks), a new
@@ -895,13 +897,13 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
         // One task (a push or a link to a task the list has not loaded, e.g. an archived one).
         if (parts[0] === 'api' && parts[1] === 'tasks' && parts.length === 3 && method === 'GET') {
           const task = getTask(parts[2]);
-          if (!task || !can(ctx, task, 'read')) return json(res, 404, { error: 'No such task' });
+          if (!task || !can(ctx, task, 'read')) return json(res, 404, { error: 'No such chat' });
           return json(res, 200, listed(task));
         }
         if (parts[0] === 'api' && parts[1] === 'tasks' && parts[3] === 'events' && parts.length === 4 && method === 'GET') {
           const task = getTask(parts[2]);
           // Same rule as the web's events route: the WhatsApp chat is its owner's alone (authz.ts `can`).
-          if (!task || !can(ctx, task, 'read')) return json(res, 404, { error: 'No such task' });
+          if (!task || !can(ctx, task, 'read')) return json(res, 404, { error: 'No such chat' });
           // gzipped with an ETag of the chat's version: the open chat polls every 2.5 s and mostly gets a 304, which
           // costs nothing (the body is built only when the chat changed).
           return void jsonVersioned(req, res, `mev.${eventsVersion(task.id)}.${task.owner ?? ''}`, () => slimEvents(getEvents(task.id)));

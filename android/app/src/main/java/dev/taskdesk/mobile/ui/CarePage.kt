@@ -147,7 +147,7 @@ fun CarePage(
             if (shown.summary.total > 0) item { Head(tr("{open} open, {fixed} fixed", "open" to shown.summary.open, "fixed" to shown.summary.fixed)) }
             if (shown.failures.isEmpty()) item { Plain(tr("None")) }
             shown.failures.forEach { f -> item(key = "f-" + f.id) { FailureRow(f, openTask, openUrl) } }
-            item { SetFoot(tr("Failed scheduled runs, gates that failed or were too slow, jobs Taskdesk paused, stuck Bots and errors. Tap one to open its task.")) }
+            item { SetFoot(tr("Failed scheduled runs, gates that failed or were too slow, schedules Taskdesk paused, stuck Bots and errors. Tap one to open its chat.")) }
         }
         return
     }
@@ -267,7 +267,7 @@ fun CarePage(
                     bugReports?.let { "GitHub: " + githubLineText(it.github) }, // i18n-ignore: a product name and a translated line
                     c?.let { careUpstreamText(it.repo, it.github, it.sending) },
                     c?.let { x -> CareRules.reports.firstOrNull { it.first == x.settings.reports }?.third },
-                    tr("Repairs at once: a failed scheduled job gets repaired in its task right away, once a day per job."),
+                    tr("Repairs at once: a failed scheduled run gets repaired in its chat right away, once a day per schedule."),
                 ).joinToString(" "))
             }
         }

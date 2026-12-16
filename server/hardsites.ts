@@ -1,6 +1,7 @@
 // Hard sites: sites that ban an account signed in from a server, or that simply do not work from one (hard bot checks).
 // It is one problem with one answer: a home IP (a residential or ISP proxy as the server browser's "careful" exit,
-// homeip.ts) plus careful pacing (careful.ts). The list is ours and fixed here, so every server gets the same advice.
+// homeip.ts) plus careful pacing (careful.ts). The list is ours (hardsites.json), so every server gets the same advice;
+// it grows through reports from people who hit a block (sitereport.ts) and a maintainer's approval (docs/hard-sites.md).
 //
 // Before a server has any home IP: login_fill (loginflow.ts) does not fill these sites in the server browser until the
 // person saw a warning card in the task and chose "Sign in anyway" (their own click, never an agent's: answerProposal
@@ -8,6 +9,8 @@
 // "Set up a home IP". Once a home IP exists (set up in the app or by the server's own settings, e.g. Taskdesk Cloud),
 // Taskdesk never warns again: the sites the admin keeps on the home IP go through it, and a site they took off it is
 // their choice (e.g. a server whose own IP is fine there). The person's own Chrome (browser_mac) is never asked.
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { browserExits } from './browsernet.ts';
 import { addEvent, getEvents } from './store.ts';
 
@@ -18,42 +21,23 @@ export type HardSite = {
   who: string;
   /** locks: bans or locks accounts signed in from a server; blocks: checks or refuses a server's address. */
   why: 'locks' | 'blocks';
+  /** What kind of site, for the settings list: social, shopping, money, work, travel, local, tools. */
+  area: string;
 };
 
-/** Bump when the list grows: servers with a home IP then get the new sites on it once (homeip.ts, `seeded`). */
-export const HARD_LIST_VERSION = 1;
+type HardList = { version: number; sites: HardSite[]; helpers: string[] };
 
-export const HARD_SITES: HardSite[] = [
-  { site: 'facebook.com', who: 'Meta', why: 'locks' }, // also business.facebook.com (Meta Business Suite)
-  { site: 'instagram.com', who: 'Meta', why: 'locks' },
-  { site: 'meta.com', who: 'Meta', why: 'locks' },
-  { site: 'threads.net', who: 'Meta', why: 'locks' },
-  { site: 'threads.com', who: 'Meta', why: 'locks' },
-  { site: 'messenger.com', who: 'Meta', why: 'locks' },
-  { site: 'linkedin.com', who: 'LinkedIn', why: 'locks' },
-  { site: 'tiktok.com', who: 'TikTok', why: 'locks' },
-  { site: 'x.com', who: 'X', why: 'locks' },
-  { site: 'twitter.com', who: 'X', why: 'locks' },
-  { site: 'amazon.com', who: 'Amazon', why: 'locks' },
-  { site: 'amazon.de', who: 'Amazon', why: 'locks' },
-  { site: 'paypal.com', who: 'PayPal', why: 'locks' },
-  { site: 'reddit.com', who: 'Reddit', why: 'blocks' },
-  { site: 'discord.com', who: 'Discord', why: 'blocks' },
-  { site: 'uber.com', who: 'Uber', why: 'blocks' },
-  { site: 'shopify.com', who: 'Shopify', why: 'blocks' },
-  { site: 'claude.ai', who: 'Claude', why: 'blocks' },
-  { site: 'lufthansa.com', who: 'Lufthansa', why: 'blocks' },
-  { site: 'miles-and-more.com', who: 'Miles & More', why: 'blocks' },
-  { site: 'bahn.de', who: 'Deutsche Bahn', why: 'blocks' },
-  { site: 'vodafone.de', who: 'Vodafone', why: 'blocks' },
-  { site: 'indeed.com', who: 'Indeed', why: 'blocks' },
-  { site: 'ziprecruiter.com', who: 'ZipRecruiter', why: 'blocks' },
-  { site: 'glassdoor.com', who: 'Glassdoor', why: 'blocks' },
-  { site: 'wellfound.com', who: 'Wellfound', why: 'blocks' },
-];
+// The list itself is data (hardsites.json), so a site is a one-line change in a PR: in-app reports and the GitHub
+// issue template lead to such PRs, and a maintainer approves each (docs/hard-sites.md).
+const LIST: HardList = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./hardsites.json', import.meta.url)), 'utf8'));
+
+/** Bump (in hardsites.json) when the list grows: servers with a home IP then get the new sites on it once (homeip.ts, `seeded`). */
+export const HARD_LIST_VERSION = LIST.version;
+
+export const HARD_SITES: HardSite[] = LIST.sites;
 
 /** Not warned about, but they go with the list onto the home IP: Cloudflare's check must come from the site's IP. */
-export const HARD_HELPERS = ['challenges.cloudflare.com'];
+export const HARD_HELPERS: string[] = LIST.helpers;
 
 /** Every site the home IP setup puts on the home IP by default. */
 export const recommendedSites = (): string[] => [...HARD_SITES.map((s) => s.site), ...HARD_HELPERS];
@@ -94,7 +78,7 @@ function cardText(s: HardSite, host: string) {
 
 /** Puts the warning card up (once while it is open) and returns what the agent reads. */
 export function proposeRiskyLogin(taskId: string, site: string, host: string, name: string): string {
-  const s = hardSiteOf(site) ?? { site, who: site, why: 'locks' as const };
+  const s = hardSiteOf(site) ?? { site, who: site, why: 'locks' as const, area: '' };
   const open = getEvents(taskId).some((e) => isRisky(e as Card, site) && isOpen(e as Card));
   if (!open) {
     addEvent(taskId, {

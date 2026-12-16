@@ -107,7 +107,7 @@ export const DE_VOICE: Record<string, string> = {
   'Check and use': 'Prüfen und verwenden',
   'Paste your {name} key': 'Deinen {name}-Schlüssel einfügen',
   "Send: the dictated text goes once it is written down · ↵": "Senden: der diktierte Text geht mit, sobald er aufgeschrieben ist · ↵",
-  "A task that repeats needs written words: wait for the dictated text, or turn Repeat off.": "Eine Aufgabe, die sich wiederholt, braucht geschriebene Worte: warte auf den diktierten Text oder schalte Wiederholen aus.",
+  "A chat that repeats needs written words: wait for the dictated text, or turn Repeat off.": "Ein Chat, der sich wiederholt, braucht geschriebene Worte: warte auf den diktierten Text oder schalte Wiederholen aus.",
   "Start: the dictated text follows once it is written down · ↵": "Starten: der diktierte Text folgt, sobald er aufgeschrieben ist · ↵",
   "Dictate: talk, the text comes into the box to edit": "Diktieren: sprich, der Text kommt zum Bearbeiten ins Feld",
   "Dictate": "Diktieren",

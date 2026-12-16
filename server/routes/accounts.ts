@@ -351,7 +351,7 @@ export function register(router: Router) {
       // account near a limit must not move new tasks off OpenRouter & co.). Only tasks on Claude go on.
       const resumed = resumeLimited({ provider: 'claude', model: 'opus' });
       const use = getSettings().use;
-      const message = use && use.provider !== 'claude' ? `${r.message} New tasks still run on ${getProvider(use.provider).name}; pick Claude in ⇧A to change that.` : r.message;
+      const message = use && use.provider !== 'claude' ? `${r.message} New chats still run on ${getProvider(use.provider).name}; pick Claude in ⇧A to change that.` : r.message;
       return json(res, 200, { ok: true, message, resumed });
     }
     if (parts[1] === 'models') return json(res, 200, await allModels(ctx.person));

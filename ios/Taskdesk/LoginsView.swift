@@ -91,7 +91,7 @@ struct LoginsView: View {
         .alert(tr("Remove {name}?", ["name": removing ?? ""]), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button(tr("Remove"), role: .destructive) { if let n = removing { Task { await removeConnector(n) } } }
             Button(tr("Cancel"), role: .cancel) {}
-        } message: { Text(tr("Your tasks lose it from their next turn. Its level goes with it.")) }
+        } message: { Text(tr("Your chats lose it from their next turn. Its level goes with it.")) }
     }
 
     /// Connected: every connector that works now, by name, each row saying how it gets in, and Keys and tokens.
@@ -119,7 +119,7 @@ struct LoginsView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr("Per folder")).foregroundStyle(Palette.ink)
-                        Text(tr("Which connectors the sessions in a folder get")).font(.caption).foregroundStyle(.secondary)
+                        Text(tr("Which connectors the chats in a folder get")).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
@@ -229,7 +229,7 @@ struct LoginsView: View {
                 .swipeActions { if !a.isServerConnector { Button(tr("Remove"), role: .destructive) { confirmRemove = a } } }
             }
         } header: { Text(tr(C.asksYou)) } footer: {
-            Text(tr("A lock: every task needs your approval first ({biometry}), on this page. Their sign-in stays on the server.", ["biometry": Biometry.name]))
+            Text(tr("A lock: every chat needs your approval first ({biometry}), on this page. Their sign-in stays on the server.", ["biometry": Biometry.name]))
         } }
     }
 
@@ -331,7 +331,7 @@ struct LoginsView: View {
                 }
             }
         } header: { Text(tr(C.connectService)) } footer: {
-            Text(tr("A browser login or a service without sign-in is added at once; one with a key or an account a Taskdesk task connects with you."))
+            Text(tr("A browser login or a service without sign-in is added at once; one with a key or an account a Taskdesk chat connects with you."))
         }
     }
 
@@ -397,7 +397,7 @@ struct LoginsView: View {
             _ = try await api.kitAdd(input)
             hits = nil
             query = ""
-            note = (true, tr("Added. Your sessions get it from their next turn; a key or sign-in it needs shows in its row."))
+            note = (true, tr("Added. Your chats get it from their next turn; a key or sign-in it needs shows in its row."))
         } catch { note = (false, "\(input): \(error.localizedDescription)") }
         await load()
     }
@@ -639,7 +639,7 @@ struct LoginsView: View {
                 busy = nil
                 await loginAgain(name)
             } else {
-                note = (true, tr("{name} is connected. Your sessions get it from their next turn.", ["name": e.title]))
+                note = (true, tr("{name} is connected. Your chats get it from their next turn.", ["name": e.title]))
             }
         } catch {
             let m = error.localizedDescription
@@ -758,9 +758,9 @@ struct LoginsView: View {
             if pending {
                 note = (true, tr("Approve on your phone or computer: {name} goes back to “Fills at once” then.", ["name": c.name]))
             } else if level == "never" {
-                note = (true, tr("{name} is turned off for agents. Tasks get it again once you set another level.", ["name": c.name]))
+                note = (true, tr("{name} is turned off for agents. Chats get it again once you set another level.", ["name": c.name]))
             } else {
-                note = (true, tr("{name}: {level}. Tasks get it from their next turn.", ["name": c.name, "level": tr(ConnectorLevels.text(level))]))
+                note = (true, tr("{name}: {level}. Chats get it from their next turn.", ["name": c.name, "level": tr(ConnectorLevels.text(level))]))
             }
         } catch {
             note = (false, "\(c.name): \(error.localizedDescription)")

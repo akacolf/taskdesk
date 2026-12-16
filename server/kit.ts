@@ -167,6 +167,8 @@ export type GatewayStatus = {
     locked?: boolean;
     /** Set by Taskdesk (logins.ts withSeal): its unseal to "Fills at once" waits for an approval on a device. */
     unsealing?: boolean;
+    /** Set by Taskdesk (logins.ts withSeal): its last "Sign in again" failed while its old seal still works. */
+    signinFailed?: { error: string; at: string };
   }[];
 };
 /** A stored key (never its value): its service (Keychain style; `taskdesk` for connector keys), when it was stored, its last check. */

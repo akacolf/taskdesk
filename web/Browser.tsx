@@ -950,7 +950,7 @@ export function ServerBrowser({
       {(
         <div className="bp-tabs">
           {tabs.map((t) => (
-            <span key={t.id} className={`bp-tab ${t.id === state?.active ? 'on' : ''} ${t.task && t.task !== taskId ? 'other' : ''}`} title={t.task && t.task !== taskId ? tr('A tab of another task') : undefined}>
+            <span key={t.id} className={`bp-tab ${t.id === state?.active ? 'on' : ''} ${t.task && t.task !== taskId ? 'other' : ''}`} title={t.task && t.task !== taskId ? tr('A tab of another chat') : undefined}>
               {t.signin && (
                 <IconButton
                   size="xs"
@@ -1025,7 +1025,7 @@ export function ServerBrowser({
               <span className="bp-activity-text">
                 {state.paused
                   ? tr('Agents are paused')
-                  : `${tr(state.agentAction && state.agentAction.task !== taskId ? 'Agent of another task' : 'Agent')}: ${toolLabel(state.agentAction?.tool)}`}
+                  : `${tr(state.agentAction && state.agentAction.task !== taskId ? 'Agent of another chat' : 'Agent')}: ${toolLabel(state.agentAction?.tool)}`}
               </span>
               <Button
                 variant="ghost"
@@ -1143,7 +1143,7 @@ export function ServerBrowser({
                     <Button size="sm" onClick={() => send({ t: 'getdownload', id: d.id })} tip={tr('Save the file on this device')}>
                       {tr('Save')}
                     </Button>
-                    <Button variant="primary" size="sm" disabled={!taskId || dlSent.has(d.id)} onClick={() => void sendDownload(d)} tip={tr(taskId ? 'Tell this task’s agent where the file is' : 'Open a task first')}>
+                    <Button variant="primary" size="sm" disabled={!taskId || dlSent.has(d.id)} onClick={() => void sendDownload(d)} tip={tr(taskId ? 'Tell this chat’s agent where the file is' : 'Open a chat first')}>
                       {tr(dlSent.has(d.id) ? 'Sent' : 'Send to agent')}
                     </Button>
                   </>
@@ -1209,7 +1209,7 @@ export function ServerBrowser({
                   }
                 }}
               />
-              <Button variant="primary" size="sm" onClick={handBack} tip={tr("The agents go on; your note goes to the agent's task")}>
+              <Button variant="primary" size="sm" onClick={handBack} tip={tr("The agents go on; your note goes to the agent's chat")}>
                 {tr('Hand back')}
               </Button>
             </div>
@@ -1244,7 +1244,7 @@ export function ServerBrowser({
               <Button size="sm" onClick={() => setNotes([])}>
                 {tr('Clear')}
               </Button>
-              <Button variant="primary" size="sm" onClick={() => void sendNotes(notes)} disabled={!taskId} tip={tr(taskId ? 'Send them to this task’s agent · ⌘↵' : 'Open a task first')}>
+              <Button variant="primary" size="sm" onClick={() => void sendNotes(notes)} disabled={!taskId} tip={tr(taskId ? 'Send them to this chat’s agent · ⌘↵' : 'Open a chat first')}>
                 {tr('Send to agent')}
               </Button>
             </div>
@@ -1405,7 +1405,7 @@ function PickBox({ picked, stage, canSend, onCancel, onAdd }: { picked: Picked; 
         <Button size="sm" onClick={() => onAdd(note, false)} tip={tr('Add it; pick more, then send them together · ↵')}>
           {tr('Add')}
         </Button>
-        <Button variant="primary" size="sm" disabled={!canSend} onClick={() => onAdd(note, true)} tip={tr(canSend ? 'Send to this task’s agent now · ⌘↵' : 'Open a task first')}>
+        <Button variant="primary" size="sm" disabled={!canSend} onClick={() => onAdd(note, true)} tip={tr(canSend ? 'Send to this chat’s agent now · ⌘↵' : 'Open a chat first')}>
           {tr('Send')}
         </Button>
       </div>

@@ -82,6 +82,9 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # A pull request needs the base commit to see what it changes (affected tests below).
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -91,7 +94,19 @@ jobs:
       - run: pnpm licenses:check
       - run: pnpm design:check
       - run: pnpm typecheck
-      - run: pnpm test
+      # A pull request runs the tests its change can affect (scripts/affected-tests.mjs follows the imports and the
+      # files a test names; package.json, the lockfile, the test setup and this file select every test). The merge
+      # queue and master run every test on the combined state, so nothing reaches master without the whole suite.
+      - name: Tests
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE" || true
+            node scripts/affected-tests.mjs --run "$BASE"
+          else
+            pnpm test
+          fi
       - run: pnpm build
 
   server:
@@ -112,8 +127,11 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm test
+      # The "Typecheck, test, build" job above runs everything once in the default mode (types and the web build do not
+      # read the mode). This job runs only the tests that can differ in server mode: those whose imports reach
+      # server/mode.ts, that name the mode, or that start another process (scripts/mode-tests.mjs follows the imports).
+      - run: pnpm test:server-mode
+      # The start test below serves the built web UI.
       - run: pnpm build
       - name: Shell scripts
         # Every tracked *.sh, plus the shell scripts without the extension (a sh/bash shebang: deploy/taskdesk-as,
@@ -224,3 +242,19 @@ jobs:
         run: |
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar xz gitleaks
           ./gitleaks git --redact --no-banner -v --log-opts=HEAD .
+
+  # The one required check of this file: it passes when every job above passed (or was skipped on purpose). A new job
+  # of ci.yml only needs to be listed in `needs`, never in the branch protection. The private data scan has its own
+  # workflow (private-scan.yml) and stays a required check of its own.
+  passed:
+    name: CI passed
+    if: always()
+    needs: [changes, check, server, secrets, native, mac-cua, win-import]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in *" failure "*|*" cancelled "*) echo "A job of CI failed or was cancelled." >&2; exit 1;; esac

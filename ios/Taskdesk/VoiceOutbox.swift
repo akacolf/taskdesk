@@ -237,7 +237,7 @@ final class VoiceOutbox: ObservableObject {
         if let it = items.first(where: { $0.id == id }), it.newTask != nil {
             // The task did not start: out of the list again; New task keeps the recording to send again.
             store.drop(it.taskId)
-            store.failure = tr("The task did not start: {message} Your recording is kept in New task.", ["message": message])
+            store.failure = tr("The chat did not start: {message} Your recording is kept in New chat.", ["message": message])
         }
         onFail?(message)
     }

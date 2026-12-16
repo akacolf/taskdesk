@@ -74,7 +74,7 @@ enum MemoryWords {
     static let modes: [(id: String, label: String, tip: String)] = [
         ("taskdesk", "Taskdesk memory", "One memory for every model: Claude Code, Codex, Antigravity and local models read and write the same notes, also after a switch"), // i18n-ignore: tr() where shown
         ("native", "Each model its own", "Each agent keeps its own memory, if it has one; Taskdesk adds none"), // i18n-ignore: tr() where shown
-        ("off", "Off", "No memory: agents start every session without notes"), // i18n-ignore: tr() where shown
+        ("off", "Off", "No memory: agents start every chat without notes"), // i18n-ignore: tr() where shown
     ]
     static let types = ["user", "feedback", "project", "reference"] // i18n-ignore: ids, tr() where shown
     static func typeTip(_ t: String?) -> String {

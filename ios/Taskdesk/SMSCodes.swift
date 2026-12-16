@@ -210,7 +210,7 @@ struct SMSSections: View {
                 } label: {
                     Label(tr("Send with {biometry}", ["biometry": Biometry.name]), systemImage: Biometry.name == "Touch ID" ? "touchid" : "faceid")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(InkButtonStyle())
                 .shimmer(busy == r.id)
                 .disabled(busy != nil || SMSCode.clean(codes[r.id] ?? "").count < 3)
                 Spacer()

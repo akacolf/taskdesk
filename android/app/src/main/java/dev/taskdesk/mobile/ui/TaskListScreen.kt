@@ -139,7 +139,7 @@ fun sectionsWithPins(rows: List<Pair<View, TaskItem>>, all: List<TaskItem>, segm
         val ids = offers.map { it.id }.toSet()
         val rest = sectionsWithPins(rows.filter { it.second.id !in ids }, all.filter { it.id !in ids }, segment, who)
             .filter { it.head != null || it.rows.isNotEmpty() }
-            .map { if (it.head == null) it.copy(head = "Tasks · ${it.rows.size}") else it }
+            .map { if (it.head == null) it.copy(head = "Chats · ${it.rows.size}") else it }
         // i18n-ignore: English heads (tested); sectionHead translates them where they show
         return listOf(ListSection("$OFFER_HEAD · ${offers.size}", offers.map { ViewRule.viewOf(it) to it })) + rest
     }
@@ -148,7 +148,7 @@ fun sectionsWithPins(rows: List<Pair<View, TaskItem>>, all: List<TaskItem>, segm
     val ids = pins.map { it.id }.toSet()
     val rest = sectionsOf(rows.filter { it.second.id !in ids }, segment)
         .filter { it.head != null || it.rows.isNotEmpty() }
-        .map { if (it.head == null) it.copy(head = "Tasks · ${it.rows.size}") else it }
+        .map { if (it.head == null) it.copy(head = "Chats · ${it.rows.size}") else it }
     // i18n-ignore: English heads (tested); sectionHead translates them where they show
     return listOf(ListSection("Pinned · ${pins.size}", pins.map { ViewRule.viewOf(it) to it })) + rest
 }
@@ -160,7 +160,7 @@ const val OFFER_HEAD = "Waiting for you to take over"
 data class RowActions(val trailing: Pair<String, String>?, val leading: Pair<String, String>?)
 
 fun rowActionsOf(t: TaskItem, now: Double = System.currentTimeMillis().toDouble()): RowActions = RowActions(
-    trailing = if (t.status == "archived") "unarchive" to "Unarchive" else "archive" to (if (t.hasWorkflow) "To Workflows" else "Archive"),
+    trailing = if (t.status == "archived") "unarchive" to "Unarchive" else "archive" to (if (t.hasWorkflow) "To Scheduled" else "Archive"),
     leading = when {
         (t.remindAt ?: 0.0) > now -> "unremind" to "Unremind"
         t.status != "archived" -> "remind" to "Remind 1h"
@@ -250,7 +250,7 @@ fun TaskListScreen(
         containerColor = p.bg,
         floatingActionButton = {
             if (pick == null && !sub) androidx.compose.material3.ExtendedFloatingActionButton(onClick = onNew, containerColor = p.ink, contentColor = p.onInk,
-                icon = { Icon(Icons.Filled.Add, null) }, text = { Text(tr("New task"), fontWeight = FontWeight.SemiBold) })
+                icon = { Icon(Icons.Filled.Add, null) }, text = { Text(tr("New chat"), fontWeight = FontWeight.SemiBold) })
         },
         topBar = {
             if (pick != null) TopAppBar(
@@ -284,13 +284,13 @@ fun TaskListScreen(
                     ) {
                         Icon(Icons.Filled.Add, null, tint = p.ink)
                         Spacer(Modifier.width(12.dp))
-                        Text(tr("New task"), fontWeight = FontWeight.SemiBold, color = p.ink)
+                        Text(tr("New chat"), fontWeight = FontWeight.SemiBold, color = p.ink)
                     }
                     HorizontalDivider(color = p.line)
                 }
                 androidx.compose.material3.OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
-                    placeholder = { Text(tr("Search tasks")) },
+                    placeholder = { Text(tr("Search chats")) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
                 )
             }
@@ -362,12 +362,12 @@ fun TaskListScreen(
                     if (loaded && !archiveWaits && sections.all { it.rows.isEmpty() } && botRows.isEmpty()) item(key = "empty") {
                         Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
                             Text(
-                                if (want.isNotEmpty()) tr("No task matches “{query}”.", "query" to query.trim()) else when (segment) {
+                                if (want.isNotEmpty()) tr("No chat matches “{query}”.", "query" to query.trim()) else when (segment) {
                                     Segment.ACTIVE -> if (everyone) tr("Nothing waits for anyone.") else tr("Nothing needs you.")
                                     Segment.WORKING -> tr("No agent at work.")
                                     Segment.LATER -> tr("No reminders.")
                                     Segment.ARCHIVE -> tr("Nothing archived.")
-                                    Segment.FLOWS -> tr("No workflows.")
+                                    Segment.FLOWS -> tr("No scheduled chats.")
                                 },
                                 color = p.inkFaint,
                             )
@@ -440,12 +440,12 @@ private fun ProjectHead(name: String, count: Int, folded: Boolean, onFold: () ->
                 modifier = Modifier.weight(1f, fill = false).padding(start = 4.dp))
             Text("$count", style = MaterialTheme.typography.labelMedium, color = p.inkFaint, modifier = Modifier.padding(start = 6.dp))
         }
-        if (onNew != null) IconButton(onClick = onNew) { Icon(Icons.Filled.Add, tr("New task in {project}", "project" to name), tint = p.inkMuted, modifier = Modifier.size(20.dp)) }
+        if (onNew != null) IconButton(onClick = onNew) { Icon(Icons.Filled.Add, tr("New chat in {project}", "project" to name), tint = p.inkMuted, modifier = Modifier.size(20.dp)) }
         if (onOpen != null || onNew != null) Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, tr("More"), tint = p.inkMuted, modifier = Modifier.size(20.dp)) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 if (onOpen != null) DropdownMenuItem(text = { Text(tr("Open project")) }, onClick = { menu = false; onOpen() })
-                if (onNew != null) DropdownMenuItem(text = { Text(tr("New task in {project}", "project" to name)) }, onClick = { menu = false; onNew() })
+                if (onNew != null) DropdownMenuItem(text = { Text(tr("New chat in {project}", "project" to name)) }, onClick = { menu = false; onNew() })
             }
         }
     }
@@ -581,7 +581,7 @@ private fun SwipeRow(
 @Composable
 private fun TaskRowSkeleton(index: Int) {
     val widths = listOf(0.72f, 0.55f, 0.84f, 0.62f, 0.78f, 0.5f)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).semantics { contentDescription = tr("Loading tasks") }) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).semantics { contentDescription = tr("Loading chats") }) {
         Skeleton(Modifier.padding(top = 4.dp), width = 8.dp, height = 8.dp, radius = 4.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -742,7 +742,7 @@ fun OwnerBadge(person: dev.taskdesk.mobile.api.PersonItem, showName: Boolean = t
     val p = LocalPalette.current
     val color = person.color?.takeIf { it.length == 7 && it.startsWith("#") }?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() } ?: p.inkMuted
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = tr("{name}'s task", "name" to person.name) }) {
+        modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = tr("{name}'s chat", "name" to person.name) }) {
         Box(Modifier.size(16.dp).clip(CircleShape).background(color, CircleShape), contentAlignment = Alignment.Center) {
             val media = dev.taskdesk.mobile.ui.LocalMedia.current
             // A picture that does not load leaves the initial (MediaLoader.avatar, kept per address).

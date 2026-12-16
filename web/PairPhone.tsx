@@ -91,7 +91,7 @@ export function PairPhone({ onClose, serverHost }: { onClose: () => void; server
         <span className="mrow-fill" />
         {serverHost ? (
           <UiButton asChild variant="default" size="sm" className={buttonClass("primary", "sm")}>
-            <a href={`${serverHost.startsWith('http') ? serverHost : `https://${serverHost}`}/${SERVER_PAIRING}`} target="_blank" rel="noreferrer" data-tip={tr("Your phone connects to the server, where your tasks run")}>
+            <a href={`${serverHost.startsWith('http') ? serverHost : `https://${serverHost}`}/${SERVER_PAIRING}`} target="_blank" rel="noreferrer" data-tip={tr("Your phone connects to the server, where your chats run")}>
               {tr("Open the server's code")}
             </a>
           </UiButton>
@@ -131,7 +131,7 @@ export function PairPhone({ onClose, serverHost }: { onClose: () => void; server
           )}
           {!error && mesh?.short && <TypeCodeRow short={mesh.short} />}
           {!error && mesh && !mesh.short && mesh.shortPort && <TypeCodeHint port={mesh.shortPort} />}
-          {!error && <p className="mgroup-note pair-warn">{tr("Keep this code private: whoever scans it controls your tasks.")}</p>}
+          {!error && <p className="mgroup-note pair-warn">{tr("Keep this code private: whoever scans it controls your chats.")}</p>}
           {!error && mesh && (
             <p className="mgroup-note">{tr("Valid once, until {time}.", { time: new Date(mesh.expires).toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" }) })}</p>
           )}

@@ -120,6 +120,16 @@ const providerFetch = (async (url: string, init: { body: string }) => {
   return new Response(JSON.stringify({ access_token: `AT-${provider.n}`, expires_in: 3600, scope: 'mail.read', ...(provider.rotate ? { refresh_token: `RT-rotated-${provider.n}` } : {}) }), { status: 200 });
 }) as unknown as typeof fetch;
 const cm = createRequire(import.meta.url)('../electron/connmint.cjs');
+const lom = await import('./loginsonmac.ts');
+const mc = await import('./macchannel.ts');
+const { _openRequests } = await import('./routes/sitelogins.ts');
+/** The computer's channel as the service sees it: connected, with its hello's caps. */
+function plugMac(person: string, node: string, caps: string[]) {
+  const sent: Record<string, unknown>[] = [];
+  const ws = { OPEN: 1, readyState: 1, send: (m: string) => void sent.push(JSON.parse(m)) };
+  mc._test.conns.set(person, new Map([[node, { ready: true, info: { caps }, ws, node: { id: node, name: node } } as never]]));
+  return sent;
+}
 const who = (device: 'phone' | 'computer') => (device === 'phone' ? 'phone' : `computer:${macPub}`);
 
 /**
@@ -179,7 +189,7 @@ test('without a device "Asks you" is not offered, with the reason; sealing does 
 
 test('sealing at rest: the sign-in is in "Connector sign-ins" at "Never", each device its own keep copy; no clear copy anywhere', async () => {
   sl.setPhoneKey('ann', phonePub, undefined);
-  sl.registerComputerKey('ann', { publicKey: macPub, host: 'Mac' });
+  sl.registerComputerKey('ann', { publicKey: macPub, host: 'Mac', node: 'ann-mac' });
   s.putSecret('ann', { name: 'GMAIL_EXTRA_KEY', value: 'gmail-extra-key-value' });
   kits.ann = { gmail: { bundle: fresh(), level: 'approval', keys: ['GMAIL_EXTRA_KEY'] } };
   v.setKitAsk('ann', 'gmail', true);
@@ -229,6 +239,19 @@ test('approve on the phone: it refreshes the sign-in itself, the server and the 
   assert.deepEqual(lg.sites, ['gmail (read only)']);
   assert.equal(lg.mint?.id, cs.credItem('ann', 'gmail')!.item.id);
   assert.equal(lg.mint?.moveTo, undefined);
+  // The card offers Touch ID only on a computer that mints (its hello names logins-mint); a helper from before would
+  // only answer the click with "use the phone" (routes/sitelogins.ts openRequests, loginsonmac.ts macCanAsk).
+  lom._setGuardOn(() => true);
+  const onMac = () => _openRequests('ann').find((r) => r.id === lg.id)?.onMac;
+  assert.equal(onMac(), false, 'computer offline');
+  plugMac('ann', 'ann-mac', ['logins-ask']);
+  assert.equal(onMac(), false, 'a helper that cannot mint');
+  assert.equal(lom.askOnMac(lg), false);
+  const shown = plugMac('ann', 'ann-mac', ['logins-ask', 'logins-mint']);
+  assert.equal(onMac(), true);
+  assert.equal(lom.askOnMac(lg), true);
+  assert.equal(shown.at(-1)?.t, 'logins-ask');
+  mc._test.conns.delete('ann');
   // Only the key's vault is released; never the sign-in's.
   assert.deepEqual(lg.vaults, [s.findSecret('ann', 'GMAIL_EXTRA_KEY')!.vault.slug]);
   // An app from before (it offers the vault's key, no mint): refused, the request stays open.
@@ -373,6 +396,33 @@ test('a sign-in sealed before (in the vault that asks): its next request moves i
   v.end('ann', g.id);
 });
 
+test('a sign-in sealed before it carried a mint part: the device builds it from the token file, mints and moves it', async () => {
+  // As the seals before the device minted left it: no `mint`, only the kit's Google token file (with its client).
+  const keys = s.secretsVault('ann', 'approval');
+  const t0 = `${TOKEN}-nomint`;
+  const bare = { v: 1, def: '5ea1ed00def00001', files: [{ env: 'WORKSPACE_MCP_CREDENTIALS_DIR', name: 'ann@example.com.json', content: JSON.stringify({ token: t0, refresh_token: `${t0}-refresh`, token_uri: TOKEN_URL, client_id: 'cid', client_secret: 'installed-app-secret', scopes: ['mail.read'] }) }] };
+  const old = pw.putItem('ann', keys.slug, { kind: 'secret', title: 'drive sign-in', value: JSON.stringify(bare), secret: { name: 'drive', service: s.CRED_SERVICE } }, undefined, Date.now(), true);
+  const was = cs.credItem('ann', 'drive')!;
+  pw.deleteItem('ann', was.vault.slug, was.item.id, false);
+  assert.equal(cs.credItem('ann', 'drive')!.item.id, old.id);
+  const t = store.createTask({ prompt: 'p', cwd: '/tmp', model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
+  const g = v.request({ person: 'ann', taskId: t.id, taskTitle: 'x', account: v.kitAccountsOf('ann').find((a) => a.connector === 'drive')!, reason: 'read files' });
+  const lg = sl.getLoginGrant(g.linked!)!;
+  assert.ok(lg.mint?.moveTo, 'it moves');
+  const before = provider.refreshed.length;
+  await approveOn('ann', lg, 'phone');
+  assert.equal(v.accessOf(g.id)!.cred!.minted!.accessToken.startsWith('AT-'), true, 'approved with a minted token, not "nothing to refresh with"');
+  assert.deepEqual(provider.refreshed.slice(before), [`${t0}-refresh`], 'refreshed with the token file\'s refresh token');
+  const now = cs.credItem('ann', 'drive')!;
+  assert.equal(now.vault.level, 'never');
+  assert.equal(pw.itemsOf('ann', keys.slug).some((i: { id: string }) => i.id === old.id), false, 'the old item went');
+  const sealedNow = signinValue('ann', 'drive');
+  assert.equal(sealedNow.mint.kind, 'oauth');
+  assert.equal(sealedNow.mint.refreshToken, `${t0}-refresh`);
+  assert.equal(sealedNow.mint.account, 'ann@example.com');
+  v.end('ann', g.id);
+});
+
 test('a device linked later opens it; a removed one does not; with none left it needs a new sign-in', async () => {
   // Bea starts with the computer only.
   sl.registerComputerKey('bea', { publicKey: macPub, host: 'Mac' });
@@ -393,6 +443,17 @@ test('a device linked later opens it; a removed one does not; with none left it 
   await approveOn('bea', sl.getLoginGrant(g.linked!)!, 'phone');
   assert.equal(v.getGrant(g.id)!.state, 'active');
   v.end('bea', g.id);
+  // A healthy seal reports signed in; a failed "Sign in again" (googlesignin.ts) shows on the row until one succeeds.
+  const healthy = { connectors: [{ name: 'notion', kind: 'login', state: 'ok' as const, signedIn: true, level: 'approval' as const, sealed: true }] } as unknown as Parameters<typeof L.withSeal>[0];
+  assert.equal(cs.sealOf('bea', 'notion'), 'sealed');
+  assert.equal(L.summarize(L.withSeal(healthy, 'bea'), []).connectors[0].state, 'ok');
+  L.noteSignin('bea', 'notion', 'Google did not finish the sign-in in time. Try again.');
+  const failedRow = L.summarize(L.withSeal(healthy, 'bea'), []).connectors[0];
+  assert.equal(failedRow.state, 'needs-login');
+  assert.equal(failedRow.error, `${L.SIGNIN_FAILED}Google did not finish the sign-in in time. Try again.`);
+  assert.equal(failedRow.sealed, true, 'its seal still works');
+  L.noteSignin('bea', 'notion', null);
+  assert.equal(L.summarize(L.withSeal(healthy, 'bea'), []).connectors[0].state, 'ok');
   // The computer is removed: its copies go, the phone still opens it.
   sl.removeMacKey('bea');
   assert.deepEqual(cs.keepsOn('bea', cs.credItem('bea', 'notion')!.vault), ['phone']);

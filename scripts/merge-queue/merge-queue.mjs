@@ -185,9 +185,9 @@ function nativeMode() {
 
 function loadState() {
   try {
-    return { reran: [], blocked: {}, errors: {}, pushed: {}, runsLooked: {}, policyUpdated: {}, enqueued: {}, ...JSON.parse(readFileSync(STATE_FILE, 'utf8')) };
+    return { reran: [], blocked: {}, errors: {}, pushed: {}, runsLooked: {}, policyUpdated: {}, enqueued: {}, handOver: {}, ...JSON.parse(readFileSync(STATE_FILE, 'utf8')) };
   } catch {
-    return { reran: [], blocked: {}, errors: {}, pushed: {}, runsLooked: {}, policyUpdated: {}, enqueued: {}, statusIssue: null, lastStatus: '' };
+    return { reran: [], blocked: {}, errors: {}, pushed: {}, runsLooked: {}, policyUpdated: {}, enqueued: {}, handOver: {}, statusIssue: null, lastStatus: '' };
   }
 }
 function saveState(s) {
@@ -598,7 +598,19 @@ function step(pr, entry, { state, status, paused, healthUnavailable, capacity, d
     }
     entry.step = pr.hotfix ? "handing over to GitHub's merge queue (ahead)" : "handing over to GitHub's merge queue";
     if (dryRun) return;
-    enqueue(pr);
+    try {
+      enqueue(pr);
+    } catch (err) {
+      // GitHub refuses a token without the `workflow` scope for a PR that changes .github/workflows. The bot's login
+      // may be such a token: a person (or agent) whose login has the scope hands the PR over: `merge-queue.mjs enqueue <pr>`.
+      if (!needsWorkflowScope(err.message)) throw err;
+      entry.step = 'changes workflow files: hand it to the queue with `merge-queue.mjs enqueue <pr>` (a login with the workflow scope)';
+      if (!state.handOver[pr.number] || state.handOver[pr.number] !== pr.sha) {
+        state.handOver[pr.number] = pr.sha;
+        comment(pr.number, `**Merge queue:** this PR changes workflow files, and the bot's GitHub login may not hand those to the merge queue. Someone with the \`workflow\` scope runs \`node scripts/merge-queue/merge-queue.mjs enqueue ${pr.number}\` (the label \`queue\` stays; the bot waits).`);
+      }
+      return;
+    }
     state.enqueued[pr.number] = { sha: pr.sha, at: Date.now() };
     log(`#${pr.number} handed over to GitHub's merge queue: ${pr.title}`);
     return;
@@ -654,6 +666,8 @@ function approveForkRuns(pr, state) {
   if (n) log(`#${pr.number}: approved ${n} waiting CI run(s) of the fork on ${pr.sha.slice(0, 8)}`);
   return n;
 }
+
+export const needsWorkflowScope = (message) => /without `?workflow`? scope/.test(message);
 
 function enqueue(pr) {
   const q = `mutation($id:ID!,$jump:Boolean!){ enqueuePullRequest(input:{pullRequestId:$id, jump:$jump}){ mergeQueueEntry { position } } }`;
@@ -839,6 +853,12 @@ async function main() {
     return console.log(JSON.stringify({ ...pr, trunk: pr.base === TRUNK ? overlapWithTrunk(pr) : null }, null, 2));
   }
   if (cmd === 'wait') return process.exit(await wait(rest[0]));
+  if (cmd === 'enqueue') {
+    // By hand, with the caller's own login (for PRs that change workflow files, see step()).
+    const pr = onePr(rest[0]);
+    enqueue({ ...pr, hotfix: pr.labels.includes(L.hotfix) });
+    return console.log(`#${pr.number} handed to GitHub's merge queue`);
+  }
   if (cmd === 'pause') return setControl(`pause ${rest.join(' ')}`.trim());
   if (cmd === 'resume') return setControl('');
   if (cmd === 'force') return setControl('force');
@@ -858,7 +878,7 @@ async function main() {
       await sleep(TICK_MS);
     }
   }
-  console.error('usage: merge-queue.mjs run|once|status|inspect <pr>|wait <pr>|pause [reason]|resume|force');
+  console.error('usage: merge-queue.mjs run|once|status|inspect <pr>|wait <pr>|enqueue <pr>|pause [reason]|resume|force');
   process.exit(2);
 }
 

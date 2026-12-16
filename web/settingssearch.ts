@@ -47,7 +47,7 @@ const SECTION_WORDS: Partial<Record<SettingsId, string>> = {
   "connector-github": "github git gh sign in sign out log out logout repositories repos app",
   mac: "computer mac laptop desktop pc pair run commands keep awake sleep computer use",
   phone: "iphone android mobile phone app pair qr",
-  chats: "personal assistant chats chat apps messengers whatsapp telegram slack discord email channel",
+  chats: "personal assistant chats chat apps messenger apps messengers whatsapp telegram slack discord email channel",
   whatsapp: "whatsapp chat messages number assistant",
   telegram: "telegram bot chat messages messenger assistant botfather",
   slack: "slack app workspace direct message chat messenger assistant",
@@ -73,8 +73,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "notifications", label: "Notifications", words: "browser notifications desktop alerts allow push" }, // i18n-ignore
   { section: "notifications", label: "This browser", words: "browser notifications desktop alerts allow", find: "This browser" }, // i18n-ignore
   { section: "notifications", label: "With no tab open", words: "web push notifications background closed tab phone android service worker test", find: "With no tab open" }, // i18n-ignore
-  { section: "notifications", label: "Bring Taskdesk to the front when a task needs you", words: "focus raise window popup foreground", only: ["electron"] }, // i18n-ignore
-  { section: "notifications", label: "Sound when a task needs you", words: "sound chime audio ding beep alert ping own custom mp3 upload" }, // i18n-ignore
+  { section: "notifications", label: "Bring Taskdesk to the front when a chat needs you", words: "focus raise window popup foreground", only: ["electron"] }, // i18n-ignore
+  { section: "notifications", label: "Sound when a chat needs you", words: "sound chime audio ding beep alert ping own custom mp3 upload" }, // i18n-ignore
   { section: "notifications", label: "What reaches this device", words: "kinds types which notifications push filter mute some only questions done errors this browser web push" }, // i18n-ignore
   { section: "notifications", label: "Questions", group: "What reaches this device", words: "notification push question ask reply waits" }, // i18n-ignore
   { section: "notifications", label: "Approvals", group: "What reaches this device", words: "notification push approve approval request passkey login card sms protected" }, // i18n-ignore
@@ -186,9 +186,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "places", label: "Computers", words: "computers my devices this device laptop desktop mac windows linux remove device network runs agents" }, // i18n-ignore
   { section: "places", label: "Phones", words: "phones iphone android phone app remove device network" }, // i18n-ignore
   { section: "places", label: "SSH environments", words: "ssh environments machines hosts remote places remove gpu" }, // i18n-ignore
-  { section: "places", label: "Where new tasks run", words: "placement where tasks run server computer", only: ["server"] }, // i18n-ignore
-  { section: "places", label: "Use my computer for tasks", group: "Where new tasks run", words: "placement server busy prefer my computer offload", find: "for tasks", only: ["server"] }, // i18n-ignore
-  { section: "places", label: "Tasks on my computer at once", group: "Where new tasks run", words: "limit max maximum unlimited no limit how many tasks parallel computer placement", find: "at once", only: ["server"] }, // i18n-ignore
+  { section: "places", label: "Where new chats run", words: "placement where tasks run server computer", only: ["server"] }, // i18n-ignore
+  { section: "places", label: "Use my computer for chats", group: "Where new chats run", words: "placement server busy prefer my computer offload", find: "for chats", only: ["server"] }, // i18n-ignore
+  { section: "places", label: "Chats on my computer at once", group: "Where new chats run", words: "limit max maximum unlimited no limit how many tasks parallel computer placement", find: "at once", only: ["server"] }, // i18n-ignore
   { section: "places", label: "Shared links", words: "share links port local browser preview network" }, // i18n-ignore
   { section: "places", label: "SSH over the Taskdesk network", words: "ssh port 22 lockdown mesh terminal" }, // i18n-ignore
   // Network
@@ -205,7 +205,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "usage", label: "By provider", words: "providers claude codex antigravity openrouter ollama local plan subscription pick plan max pro price" }, // i18n-ignore
   { section: "usage", label: "Per day", words: "daily month calendar chart history day by day" }, // i18n-ignore
   { section: "usage", label: "Per person", words: "people team cost", only: ["mp"] }, // i18n-ignore
-  { section: "usage", label: "Per task", words: "top tasks expensive biggest tasks most" }, // i18n-ignore
+  { section: "usage", label: "Per chat", words: "top tasks expensive biggest tasks most" }, // i18n-ignore
   { section: "load", label: "CPU and memory", words: "cpu memory ram chart busy limit history upgrade size" }, // i18n-ignore
   // Connectors (several people: one page)
   { section: "logins", label: "Needs you", words: "broken connector sign in again failed check needs you", only: ["mp"] }, // i18n-ignore
@@ -264,10 +264,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "mac", label: "Paired computers", group: "Your computer", words: "mac pc pair forget default connected offline", find: "Your computer", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Computer use", words: "cua driver apps mac computer click type accessibility screen recording permissions" }, // i18n-ignore
   { section: "mac", label: "Import from your computer", words: "import move bring setup connectors keys memory claude.md rules git export-to migrate copy", only: ["server"] }, // i18n-ignore
-  { section: "mac", label: "Closing your computer? Move its tasks here first", words: "closing lid move tasks to server leave", find: "Closing your", only: ["server"] }, // i18n-ignore
+  { section: "mac", label: "Closing your computer? Move its chats here first", words: "closing lid move tasks to server leave", find: "Closing your", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "This computer", words: "this computer power sleep awake private" }, // i18n-ignore
-  { section: "mac", label: "Keep the computer awake while tasks work", group: "This computer", words: "sleep awake caffeinate lid closed battery", only: ["mac"] }, // i18n-ignore
-  { section: "mac", label: "Also while the server runs tasks here", group: "This computer", words: "keep awake sleep server sessions commands lid", only: ["mac"] }, // i18n-ignore
+  { section: "mac", label: "Keep the computer awake while chats work", group: "This computer", words: "sleep awake caffeinate lid closed battery", only: ["mac"] }, // i18n-ignore
+  { section: "mac", label: "Also while the server runs chats here", group: "This computer", words: "keep awake sleep server sessions commands lid", only: ["mac"] }, // i18n-ignore
   { section: "mac", label: "Also while an agent uses this computer", group: "This computer", words: "keep awake sleep computer use cua lock lease chrome", only: ["mac"] }, // i18n-ignore
   { section: "mac", label: "Security", words: "security guard permissions approve without asking", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Run on my computer without asking", group: "Security", words: "auto approve commands run_on_mac without asking", find: "without asking", only: ["server"] }, // i18n-ignore
@@ -319,7 +319,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "email", label: "Add an address", group: "Advanced", words: "email address allow sender" }, // i18n-ignore
   { section: "email", label: "Privacy", group: "Email", words: "data privacy password log off", find: "Email" }, // i18n-ignore
   // Personal assistant
-  { section: "chats", label: "Chat apps", words: "personal assistant messengers whatsapp telegram slack discord email" }, // i18n-ignore
+  { section: "chats", label: "Messenger apps", words: "personal assistant chat apps messengers whatsapp telegram slack discord email" }, // i18n-ignore
   { section: "chats", label: "Personal assistant", words: "whatsapp telegram slack discord email messenger chat" }, // i18n-ignore
   { section: "chats", label: "WhatsApp", find: "WhatsApp" }, // i18n-ignore
   { section: "chats", label: "Telegram", find: "Telegram" }, // i18n-ignore
@@ -345,7 +345,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "browser", label: "Agent browser", words: "taskdesk chrome profile send login share", only: ["mac"] }, // i18n-ignore
   { section: "browser", label: "Live view", words: "server browser chrome watch sign in paste key", only: ["server"] }, // i18n-ignore
   { section: "browser", label: "Network exit per site", words: "proxy exit vpn country careful residential ip cloudflare bot check route", only: ["server"] }, // i18n-ignore
-  { section: "browser", label: "Sign out after each task", words: "sensitive sites wipe cookies sign out production dashboard", only: ["server"] }, // i18n-ignore
+  { section: "browser", label: "Sign out after each chat", words: "sensitive sites wipe cookies sign out production dashboard", only: ["server"] }, // i18n-ignore
   { section: "browser", label: "Home IP", words: "residential proxy isp iproyal careful ban locked account blocked meta linkedin", only: ["server"] }, // i18n-ignore
   { section: "home-ip", label: "Home IP", words: "residential proxy isp iproyal careful remove", only: ["server"] }, // i18n-ignore
   { section: "home-ip", label: "Set up", group: "Home IP", words: "residential proxy isp iproyal buy login", only: ["server"] }, // i18n-ignore
@@ -355,7 +355,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "browser-sites", label: "All other sites", words: "proxy exit vpn country careful residential ip cloudflare bot check captcha route", only: ["server"] }, // i18n-ignore
   { section: "browser-sites", label: "Find a site", words: "search filter site list careful", only: ["server"] }, // i18n-ignore
   { section: "browser-sites", label: "Add a site", words: "proxy exit careful route move site", only: ["server"] }, // i18n-ignore
-  { section: "browser-signout", label: "Add a site", group: "Sign out after each task", words: "sensitive sites wipe cookies sign out production dashboard", only: ["server"] }, // i18n-ignore
+  { section: "browser-signout", label: "Add a site", group: "Sign out after each chat", words: "sensitive sites wipe cookies sign out production dashboard", only: ["server"] }, // i18n-ignore
   { section: "browser", label: "Your Chrome", group: "Your Chrome", words: "chrome extension browser_mac tabs bridge connect install web store add to chrome connect code pair", only: ["server"] }, // i18n-ignore
   { section: "browser", label: "Retry failed browser steps on my computer", group: "Your Chrome", words: "captcha bot check cloudflare fallback server browser browser_mac retry failed blocked computer pc", find: "Retry failed browser", only: ["server"] }, // i18n-ignore
   // Webhooks
@@ -367,7 +367,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "webhooks", label: "Create webhook", words: "add new incoming webhook token form", find: "Active webhooks" }, // i18n-ignore
   { section: "webhooks", label: "Name", group: "Create webhook", words: "webhook label title", find: "Active webhooks" }, // i18n-ignore
   { section: "webhooks", label: "Default folder", group: "Create webhook", words: "cwd directory path repo", find: "Active webhooks" }, // i18n-ignore
-  { section: "webhooks", label: "May reply to existing tasks", group: "Create webhook", words: "reply taskId existing task allowReply link pull request deploy route same task", find: "Active webhooks" }, // i18n-ignore
+  { section: "webhooks", label: "May reply to existing chats", group: "Create webhook", words: "reply taskId existing task allowReply link pull request deploy route same task", find: "Active webhooks" }, // i18n-ignore
   { section: "webhooks", label: "Secret token", group: "Create webhook", words: "generate create token key", find: "Active webhooks" }, // i18n-ignore
 ];
 

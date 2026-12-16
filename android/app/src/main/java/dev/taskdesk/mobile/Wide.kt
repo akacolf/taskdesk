@@ -89,13 +89,13 @@ object Shortcuts {
 
     /** The helper's list (label in the app's language, key code, Ctrl/Shift as `KeyEvent` meta flags). */
     val listed: List<Triple<String, Int, Int>> get() = listOf(
-        Triple(tr("New task"), KeyEvent.KEYCODE_N, KeyEvent.META_CTRL_ON),
+        Triple(tr("New chat"), KeyEvent.KEYCODE_N, KeyEvent.META_CTRL_ON),
         Triple(tr("Refresh / reply"), KeyEvent.KEYCODE_R, KeyEvent.META_CTRL_ON),
         Triple(tr("Send"), KeyEvent.KEYCODE_ENTER, KeyEvent.META_CTRL_ON),
         Triple(tr("Back"), KeyEvent.KEYCODE_LEFT_BRACKET, KeyEvent.META_CTRL_ON),
         Triple(tr("Archive##verb"), KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON),
         Triple(tr("Chat full width / Show the list"), KeyEvent.KEYCODE_S, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON),
-        Triple(tr("Tasks"), KeyEvent.KEYCODE_1, KeyEvent.META_CTRL_ON),
+        Triple(tr("Chats"), KeyEvent.KEYCODE_1, KeyEvent.META_CTRL_ON),
         Triple(tr("To-dos"), KeyEvent.KEYCODE_2, KeyEvent.META_CTRL_ON),
         Triple(tr("Browser or Settings"), KeyEvent.KEYCODE_3, KeyEvent.META_CTRL_ON),
         Triple(tr("Settings"), KeyEvent.KEYCODE_4, KeyEvent.META_CTRL_ON),

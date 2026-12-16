@@ -13,8 +13,8 @@ class SettingsRulesTest {
 
     @Test fun behaviorSummary() {
         assertEquals("Default", SettingsRules.behaviorSummary(false, false, false, false))
-        assertEquals("Next task · Voice off · Links in app", SettingsRules.behaviorSummary(true, false, true, true))
-        assertEquals("Next task · Chat full width", SettingsRules.behaviorSummary(true, false, false, false, chatFullWidth = true))
+        assertEquals("Next chat · Voice off · Links in app", SettingsRules.behaviorSummary(true, false, true, true))
+        assertEquals("Next chat · Chat full width", SettingsRules.behaviorSummary(true, false, false, false, chatFullWidth = true))
     }
 
     @Test fun onlyWebLinksOpenInTheApp() {
@@ -52,9 +52,9 @@ class SettingsRulesTest {
         assertEquals("Claude rejected its token. Sign it in again on your computer.", SettingsRules.accountProblem(d, now))
         assertEquals(SettingsRules.RowBadge("Skipped", bad = true, strong = false), SettingsRules.accountBadge(a.copy(state = "problem", problem = "x"), now, at))
         assertEquals("x", SettingsRules.accountProblem(a.copy(state = "problem", problem = "x"), now))
-        assertEquals("No task running", SettingsRules.tasksRunning(0))
-        assertEquals("1 task running", SettingsRules.tasksRunning(1))
-        assertEquals("3 tasks running", SettingsRules.tasksRunning(3))
+        assertEquals("No chat running", SettingsRules.tasksRunning(0))
+        assertEquals("1 chat running", SettingsRules.tasksRunning(1))
+        assertEquals("3 chats running", SettingsRules.tasksRunning(3))
         assertEquals("not checked yet", SettingsRules.checkedAgo(null, now))
         assertEquals("checked 5 min ago", SettingsRules.checkedAgo(now - 5 * 60_000, now))
     }

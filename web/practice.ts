@@ -52,23 +52,23 @@ export function coachFor(tasks: TaskLike[], open: string | null, typing: boolean
     // i18n-ignore (English keys, translated where they show)
     if (typing)
       // i18n-ignore (English keys, translated where they show)
-      return { ...base, say: 'Open the next task.', why: 'esc leaves the reply box, then J or K moves through the list.', keys: ['esc'] };
+      return { ...base, say: 'Open the next chat.', why: 'esc leaves the reply box, then J or K moves through the list.', keys: ['esc'] };
     // i18n-ignore (English keys, translated where they show)
-    return { ...base, say: 'Open the next task.', why: 'J and K move through the list, like in Gmail or Superhuman. The arrow keys work too.', keys: ['J', 'K'] };
+    return { ...base, say: 'Open the next chat.', why: 'J and K move through the list, like in Gmail or Superhuman. The arrow keys work too.', keys: ['J', 'K'] };
   }
   switch (step.need) {
     case 'archive':
       // i18n-ignore (English keys, translated where they show)
-      return { ...base, say: 'This one is done. Archive it.', why: 'E archives. The agent stops; its chat stays in the Archive. Z brings it back.', keys: ['E'] };
+      return { ...base, say: 'This one is done. Archive it.', why: 'E archives. The agent stops; its chat stays in Archived. Z brings it back.', keys: ['E'] };
     case 'option':
       // i18n-ignore (English keys, translated where they show)
       return { ...base, say: 'The agent asks you something. Pick the first answer.', why: 'Number keys pick the options on a card. The agent goes on at once.', keys: ['1'] };
     case 'later':
       if (typing)
         // i18n-ignore (English keys, translated where they show)
-        return { ...base, say: 'Bring it back tomorrow morning.', why: 'Pick or type a time, then ↵. The task waits in Later and comes back by itself.', keys: ['↵'], type: 'tom' };
+        return { ...base, say: 'Bring it back tomorrow morning.', why: 'Pick or type a time, then ↵. The chat waits in Later and comes back by itself.', keys: ['↵'], type: 'tom' };
       // i18n-ignore (English keys, translated where they show)
-      return { ...base, say: 'Not now. Put it away for later.', why: 'H hides a task until a time you pick; then it is back in Needs you.', keys: ['H'] };
+      return { ...base, say: 'Not now. Put it away for later.', why: 'H sets a reminder: the chat waits in Later until the time you pick, then it is back in Needs you.', keys: ['H'] };
     case 'reply':
       if (typing)
         // i18n-ignore (English keys, translated where they show)

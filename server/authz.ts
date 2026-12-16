@@ -74,20 +74,20 @@ export const ctxPerson = (ctx: Ctx): Person | undefined => (ctx.person ? getPers
 export const isAdmin = (ctx: Ctx): boolean => ctx.person === null || ctxPerson(ctx)?.admin === true;
 
 const VERBS: Partial<Record<Action, string>> = {
-  'open-claude': 'open this task in Claude Code',
-  command: 'run commands of this task',
-  terminal: 'open a terminal of this task',
-  model: 'change the model of this task',
-  place: 'move this task',
-  schedule: 'change the schedule of this task',
-  remind: 'set a reminder on this task',
-  rewind: 'rewind or fork this task',
+  'open-claude': 'open this chat in Claude Code',
+  command: 'run commands of this chat',
+  terminal: 'open a terminal of this chat',
+  model: 'change the model of this chat',
+  place: 'move this chat',
+  schedule: 'change the schedule of this chat',
+  remind: 'set a reminder on this chat',
+  rewind: 'rewind or fork this chat',
 };
 
 /** The refusal for the person, e.g. "Only Alice can archive this task." */
 export function deniedMessage(task: { owner?: string }, action: Action): string {
   const who = task.owner ? (getPerson(task.owner)?.name ?? task.owner) : 'the admin';
-  return `Only ${who} can ${VERBS[action] ?? `${action} this task`}.`;
+  return `Only ${who} can ${VERBS[action] ?? `${action} this chat`}.`;
 }
 
 /** The home folder of a person's Linux user (their code, worktrees and media live there). */

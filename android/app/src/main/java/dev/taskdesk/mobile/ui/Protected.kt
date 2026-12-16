@@ -287,7 +287,7 @@ internal fun LazyListScope.asksYouSection(vm: VaultModel, pg: VaultPage, busy: S
             }
         }
     }
-    item { Foot(tr("Every task needs your approval here first (fingerprint or face). Set a connector to “Asks you” in Taskdesk on your computer; its sign-in stays on the server.")) }
+    item { Foot(tr("Every chat needs your approval here first (fingerprint or face). Set a connector to “Asks you” in Taskdesk on your computer; its sign-in stays on the server.")) }
     // Earlier accesses on a page of their own (EarlierAccessScreen; iPhone: VaultView's row): the list grew long here.
     val past = pastGrants(pg)
     if (past.isNotEmpty()) {
@@ -536,8 +536,8 @@ private fun LoginsSetup(vm: VaultModel, page: LoginsPage, busy: String?) {
             TextButton(onClick = { other = "keepassxc" }, enabled = busy == null) { Text("KeePassXC") } // i18n-ignore: a name
         }
         if (page.paired == true) Text(tr("Your computer connects 1Password vaults (its Settings › Passwords and keys). Bitwarden and KeePassXC connect here too: a vault that fills at once."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-        HelpText(if (page.paired == true) tr("Agents in the server browser get logins from your password manager (1Password, Bitwarden or KeePassXC) without seeing them. Protected vaults open only with your approval: here with your fingerprint or face, or on your computer; one approval covers that task and site for {n} hours. Your computer sets the vaults up and gives this phone its own access to them, so it works on its own while the computer is offline.", "n" to page.minutes / 60)
-            else tr("Agents in the server browser get logins from your password manager (1Password, Bitwarden or KeePassXC) without seeing them. Protected vaults open only with your approval: here with your fingerprint or face; one approval covers that task and site for {n} hours. Without a computer, add the vaults here with a 1Password service-account token.", "n" to page.minutes / 60))
+        HelpText(if (page.paired == true) tr("Agents in the server browser get logins from your password manager (1Password, Bitwarden or KeePassXC) without seeing them. Protected vaults open only with your approval: here with your fingerprint or face, or on your computer; one approval covers that chat and site for {n} hours. Your computer sets the vaults up and gives this phone its own access to them, so it works on its own while the computer is offline.", "n" to page.minutes / 60)
+            else tr("Agents in the server browser get logins from your password manager (1Password, Bitwarden or KeePassXC) without seeing them. Protected vaults open only with your approval: here with your fingerprint or face; one approval covers that chat and site for {n} hours. Without a computer, add the vaults here with a 1Password service-account token.", "n" to page.minutes / 60))
     }
     if (adding) AddVaultDialog(vm, onDone = { adding = false })
     other?.let { m -> OtherManagerDialog(vm, m, onDone = { other = null }) }
@@ -727,7 +727,7 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
             asking.forEach { c ->
                 item(key = "mp-" + c.id) {
                     Panel {
-                        Text(tr("{name} waits for your OK to run your tasks. Allow it if it is yours.", "name" to c.label))
+                        Text(tr("{name} waits for your OK to run your chats. Allow it if it is yours.", "name" to c.label))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { vm.pairing(c.id, true) }, modifier = Modifier.weight(1f)) { Text(tr("Allow")) }
                             OutlinedButton(onClick = { vm.pairing(c.id, false) }) { Text(tr("Refuse"), color = p.danger) }
@@ -775,8 +775,8 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tr(M.CLOSING))
-                    OutlinedButton(onClick = vm::closing, enabled = busy != "closing") { Text(if (busy == "closing") tr("Moving tasks…") else tr("I'm closing my computer")) }
-                    Text(tr("Every task on your computer finishes its current step, pushes its work to its branch and goes on on the server. No new tasks go there until it connects again."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                    OutlinedButton(onClick = vm::closing, enabled = busy != "closing") { Text(if (busy == "closing") tr("Moving chats…") else tr("I'm closing my computer")) }
+                    Text(tr("Every chat on your computer finishes its current step, pushes its work to its branch and goes on on the server. No new chats go there until it connects again."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                 }
             }
         }
@@ -787,7 +787,7 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(tr(M.RUN_WITHOUT_ASKING))
-                        HelpText(tr("On: your agents' commands and moving a task to your computer run at once, without a card. While the computer is offline they wait and run when it is back."))
+                        HelpText(tr("On: your agents' commands and moving a chat to your computer run at once, without a card. While the computer is offline they wait and run when it is back."))
                     }
                     Switch(m.auto?.on == true, vm::setMacAuto, colors = tdSwitchColors())
                 }
@@ -847,8 +847,8 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
                         Panel {
                             Row { Text(tr("Your computer"), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); Text(r.scopeText, color = p.danger, style = MaterialTheme.typography.labelSmall) }
                             Text(r.reason, fontFamily = FontFamily.Monospace)
-                            if (window > 0) Text(tr("Opens every kind of access (commands, sessions, tools) for all tasks, not only this one."), color = p.danger, style = MaterialTheme.typography.bodySmall)
-                            Text("${r.taskTitle} · ${if (window == 0) tr("this step only") else tr("all tasks for {time}", "time" to Signed.windowText(window))}", style = MaterialTheme.typography.bodySmall, color = p.inkFaint) // i18n-ignore: its parts go through tr()
+                            if (window > 0) Text(tr("Opens every kind of access (commands, chats, tools) for all chats, not only this one."), color = p.danger, style = MaterialTheme.typography.bodySmall)
+                            Text("${r.taskTitle} · ${if (window == 0) tr("this step only") else tr("all chats for {time}", "time" to Signed.windowText(window))}", style = MaterialTheme.typography.bodySmall, color = p.inkFaint) // i18n-ignore: its parts go through tr()
                             val item = Pending.Mac(r)
                             ApproveRow(busy == item.id, onApprove = { vm.approve(item) }, onDeny = { vm.deny(item) })
                         }
@@ -990,15 +990,15 @@ internal fun WebsiteLoginsRow(vm: VaultModel) {
 /** A Windows or Linux computer: no guard there, only the linking (its commands ask in the desktop app itself). */
 private fun linkFooter(g: VaultMac, here: Boolean, check: String): String {
     if (!g.connected && g.id != null && here) return tr("Your computer is offline right now; this is what it said last.")
-    if (here) return tr("Linked: your vaults are on this phone and on your computer, and either one approves website logins (on the computer with {check}). Commands there ask you in the desktop app once per task.", "check" to check)
-    return if (g.connected) tr("Link this phone to share your vaults with your computer; then it approves website logins too, with {check}. Commands there ask you in the desktop app once per task.", "check" to check) else tr("Your computer is not connected to Taskdesk right now.")
+    if (here) return tr("Linked: your vaults are on this phone and on your computer, and either one approves website logins (on the computer with {check}). Commands there ask you in the desktop app once per chat.", "check" to check)
+    return if (g.connected) tr("Link this phone to share your vaults with your computer; then it approves website logins too, with {check}. Commands there ask you in the desktop app once per chat.", "check" to check) else tr("Your computer is not connected to Taskdesk right now.")
 }
 
 private fun guardFooter(g: VaultMac, here: Boolean, on: Boolean, window: Int): String {
     val set = tr("You can also turn the guard on or off on your computer (⇧D or ⌘K in Taskdesk there), each time with its fingerprint or password.")
     if (!g.connected && g.id != null && here) return tr("Your computer is offline right now; this is what it said last. This phone approves its requests again as soon as it is back.") + " " + set
-    if (on && here) return if (window == 0) tr("Your computer runs nothing for the server (commands, sessions, Cua) without your approval: on the computer, or here with your fingerprint or face, one for every step. The computer checks it itself, so a hacked server cannot get past it.") + " " + set
-    else tr("Your computer runs nothing for the server (commands, sessions, Cua) without your approval: on the computer, or here with your fingerprint or face. One approval opens it for all tasks for {time}; then it asks again. The computer checks the signature and the time itself.", "time" to Signed.windowText(window)) + " " + set
+    if (on && here) return if (window == 0) tr("Your computer runs nothing for the server (commands, chats, Cua) without your approval: on the computer, or here with your fingerprint or face, one for every step. The computer checks it itself, so a hacked server cannot get past it.") + " " + set
+    else tr("Your computer runs nothing for the server (commands, chats, Cua) without your approval: on the computer, or here with your fingerprint or face. One approval opens it for all chats for {time}; then it asks again. The computer checks the signature and the time itself.", "time" to Signed.windowText(window)) + " " + set
     if (on) return tr("On: your computer runs nothing for the server without your approval there. With “Approve on this phone too” you approve here as well, and website logins on request on the computer.") + " " + set
     if (here) return tr("Off: the server may use your computer without asking. Linked: you share your vaults, and once the guard is on this phone approves the computer's requests too.") + " " + set
     return (if (g.connected) tr("Off: the server may use your computer without asking. The guard is a switch on your computer. Link this phone to share your vaults with the computer and, with the guard on, to approve its requests here.") else tr("Your computer is not connected to Taskdesk right now.")) + " " + set
@@ -1008,7 +1008,7 @@ private fun guardFooter(g: VaultMac, here: Boolean, on: Boolean, window: Int): S
 private fun MacActive(vm: VaultModel, r: MacGrant, now: Long) {
     val p = LocalPalette.current
     Panel {
-        Row { Text(if (r.allTasks == true) tr("Your computer: open for all tasks") else tr("Your computer: {scope}", "scope" to r.scopeText), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); left(r.until, now)?.let { Text(it, color = p.inkFaint) } }
+        Row { Text(if (r.allTasks == true) tr("Your computer: open for all chats") else tr("Your computer: {scope}", "scope" to r.scopeText), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); left(r.until, now)?.let { Text(it, color = p.inkFaint) } }
         Text(if (r.allTasks == true) tr("Approved for {task}: {reason}", "task" to r.taskTitle, "reason" to r.reason) else "${r.taskTitle}: ${r.reason}", style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
         OutlinedButton(onClick = { vm.endMac(r) }) { Text(tr("End now"), color = p.danger) }
     }
@@ -1063,8 +1063,8 @@ fun ApprovalPopup(vm: VaultModel) {
                     is Pending.Mac -> {
                         Text(item.g.scopeText, color = p.danger, style = MaterialTheme.typography.labelMedium)
                         Text(item.g.reason, fontFamily = FontFamily.Monospace)
-                        if (window > 0) Text(tr("Opens every kind of access (commands, sessions, tools) for all tasks, not only this one."), color = p.danger, style = MaterialTheme.typography.bodySmall)
-                        Text("${item.g.taskTitle} · ${if (window == 0) tr("this step only") else tr("all tasks for {time}", "time" to Signed.windowText(window))}", style = MaterialTheme.typography.bodySmall, color = p.inkFaint) // i18n-ignore: its parts go through tr()
+                        if (window > 0) Text(tr("Opens every kind of access (commands, chats, tools) for all chats, not only this one."), color = p.danger, style = MaterialTheme.typography.bodySmall)
+                        Text("${item.g.taskTitle} · ${if (window == 0) tr("this step only") else tr("all chats for {time}", "time" to Signed.windowText(window))}", style = MaterialTheme.typography.bodySmall, color = p.inkFaint) // i18n-ignore: its parts go through tr()
                     }
                     is Pending.Login -> {
                         val s = item.g.shown
@@ -1072,7 +1072,7 @@ fun ApprovalPopup(vm: VaultModel) {
                         if (m != null && m.reveal == true) {
                             Text(tr("Hand {name} back to the server?", "name" to m.name), style = MaterialTheme.typography.titleSmall)
                             Text(tr("Its sign-in goes back to the server, readable by it."), color = p.danger)
-                            Text(tr("Every task can then use it without asking."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                            Text(tr("Every chat can then use it without asking."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                         } else {
                             if (s != null && s.kind == "logins-change") Approve.changeLines(s).orEmpty().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                             else if (s != null) s.items.orEmpty().forEach { i ->

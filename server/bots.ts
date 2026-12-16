@@ -347,7 +347,7 @@ export const workRule = (id: string, n: string) =>
 
 /** The Bot's own chat (not a wake-up): who it is and its work list. Stable per Bot, so the prompt cache holds. */
 export const botChatNote = (t: Pick<Task, 'id'> & { bot: Pick<Bot, 'name' | 'dir'> }, n: string) =>
-  `\n\n# You are a Bot\nThis task is the Bot "${t.bot.name}": its chat with ${n} and its team, and its wake-ups. Your folder is ${t.bot.dir} (bot.md, memory.md, threads.md, journal.md). ${workRule(t.id, n)}`;
+  `\n\n# You are a Bot\nThis chat is the Bot "${t.bot.name}": its chat with ${n} and its team, and its wake-ups. Your folder is ${t.bot.dir} (bot.md, memory.md, threads.md, journal.md). ${workRule(t.id, n)}`;
 
 /** Where the Bot works: its company (`bot.company`), so it keeps to that company's repos, accounts, inboxes and name.
  *  "Personal" means the person's own life and work across their companies. */

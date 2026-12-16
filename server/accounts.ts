@@ -125,18 +125,24 @@ function decodeG(stderr: string): string | null {
 /** Claude Code on Linux keeps its login (and MCP logins) in this file instead of the Keychain. */
 const CRED_FILE = path.join(os.homedir(), '.claude/.credentials.json');
 
-function readItem(service: string, account: string): Record<string, unknown> | null {
+/** A Keychain that asks for a password waits for the person: long enough to type it, then the read gives up. */
+const KEYCHAIN_TIMEOUT = 30_000;
+
+/** Never sync: the service has one event loop, and a connector request or a page load must not stop it (#3391). */
+async function readItem(service: string, account: string): Promise<Record<string, unknown> | null> {
   if (!caps.keychain) return service === LIVE ? readJson<Record<string, unknown> | null>(CRED_FILE, null) : null;
+  const out = await new Promise<string | null>((resolve) => {
+    execFile('security', ['find-generic-password', '-s', service, '-a', account, '-g'], { encoding: 'utf8', timeout: KEYCHAIN_TIMEOUT }, (e, _stdout, stderr) => resolve(e ? null : stderr));
+  });
   try {
-    const out = execFileSync('/bin/sh', ['-c', 'security find-generic-password -s "$1" -a "$2" -g 2>&1 >/dev/null', '_', service, account], { encoding: 'utf8' });
-    const raw = decodeG(out);
+    const raw = out && decodeG(out);
     return raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
   } catch {
     return null;
   }
 }
 
-function writeItem(service: string, account: string, value: Record<string, unknown>) {
+async function writeItem(service: string, account: string, value: Record<string, unknown>) {
   const text = JSON.stringify(value);
   if (!caps.keychain) {
     if (service !== LIVE) throw new Error('No Keychain in server mode.');
@@ -146,7 +152,7 @@ function writeItem(service: string, account: string, value: Record<string, unkno
     return;
   }
   execFileSync('security', ['add-generic-password', '-U', '-s', service, '-a', account, '-X', Buffer.from(text, 'utf8').toString('hex')], { stdio: 'ignore' });
-  const back = readItem(service, account);
+  const back = await readItem(service, account);
   if (JSON.stringify(back) !== text) throw new Error('Keychain write could not be verified.');
 }
 
@@ -188,7 +194,7 @@ async function fetchUsage(token: string): Promise<Usage | null> {
  *  the slot or the live login would keep a dead one), and written only when nothing changed the slot meanwhile. While
  *  the lock is taken this round shows the last usage numbers. */
 async function refreshSlot(email: string): Promise<string | null> {
-  const creds = readItem(SAVED, email)?.claudeAiOauth as Creds | undefined;
+  const creds = (await readItem(SAVED, email))?.claudeAiOauth as Creds | undefined;
   if (!creds?.refreshToken) return null;
   if (creds.accessToken && (creds.expiresAt ?? 0) > Date.now() + 120_000) return creds.accessToken;
   try {
@@ -197,7 +203,7 @@ async function refreshSlot(email: string): Promise<string | null> {
   } catch {
     return null;
   }
-  const c = readItem(SAVED, email)?.claudeAiOauth as Creds | undefined;
+  const c = (await readItem(SAVED, email))?.claudeAiOauth as Creds | undefined;
   return c?.accessToken && (c.expiresAt ?? 0) > Date.now() + 60_000 ? c.accessToken : null;
 }
 
@@ -346,7 +352,7 @@ function switchServerAccount(key: string): { ok: boolean; message: string } {
   state.active = a.id;
   srvSave();
   const note = isLimited(state, a.id) ? ` It is limited until ${fmtTime(state.limited[a.id])}.` : state.rejected[a.id] ? ' Claude rejected its token: run claude setup-token again.' : '';
-  return { ok: true, message: `New tasks use ${a.email}.${note}` };
+  return { ok: true, message: `New chats use ${a.email}.${note}` };
 }
 
 /** Claude reported usage numbers, all below 100 %. */
@@ -379,10 +385,10 @@ async function load(): Promise<Account[]> {
     let usage: Usage | null = null;
     let expired = false;
     if (active) {
-      const c = readItem(LIVE, user())?.claudeAiOauth as Creds | undefined;
+      const c = (await readItem(LIVE, user()))?.claudeAiOauth as Creds | undefined;
       if (c?.accessToken && (c.expiresAt ?? 0) > Date.now() + 60_000) usage = await fetchUsage(c.accessToken);
     } else {
-      const c = readItem(SAVED, a.email)?.claudeAiOauth as Creds | undefined;
+      const c = (await readItem(SAVED, a.email))?.claudeAiOauth as Creds | undefined;
       expired = expiredLogin(c);
       const old = cache[a.email];
       if (!expired && (!old || Date.now() - old.at > REFRESH_EVERY)) {
@@ -410,7 +416,7 @@ async function load(): Promise<Account[]> {
 async function loadLiveOnly(): Promise<Account[]> {
   const me = cliLogin();
   if (!me) return [];
-  const c = readItem(LIVE, user())?.claudeAiOauth as Creds | undefined;
+  const c = (await readItem(LIVE, user()))?.claudeAiOauth as Creds | undefined;
   const usage = c?.accessToken && (c.expiresAt ?? 0) > Date.now() + 60_000 ? await fetchUsage(c.accessToken) : null;
   if (usage) saveUsage(me.email, usage);
   const shown = usage ?? loadCache()[me.email] ?? null;
@@ -581,12 +587,12 @@ export async function switchAccount(email: string, chrome: boolean): Promise<{ o
   if (local.accounts.some((a) => a.email === e)) {
     if (!readLocalToken(e)) return { ok: false, message: `${e} has no token; add it again.` };
     saveLocalIndex({ ...local, active: e });
-    return { ok: true, message: `New tasks use ${e}. The terminal keeps its own login.` };
+    return { ok: true, message: `New chats use ${e}. The terminal keeps its own login.` };
   }
   // Without saved logins of the kit: back to the computer's own Claude login.
   if (local.active && !loadIndex().accounts.length && cliLogin()?.email.toLowerCase() === e) {
     saveLocalIndex({ ...local, active: null });
-    return { ok: true, message: `New tasks use ${email}.` };
+    return { ok: true, message: `New chats use ${email}.` };
   }
   if (!loadIndex().accounts.some((a) => a.email === email)) return { ok: false, message: 'Unknown account.' };
   const r = await kit(['use', email, '--terminal']);
@@ -608,11 +614,17 @@ let liveRefresh: Promise<string | null> | null = null;
 
 /** The Keychain item of the live login, read and written whole (Claude Code keeps MCP logins in it too). */
 export const readLive = () => readItem(LIVE, user());
-export function updateLive(change: (item: Record<string, unknown>) => void) {
-  const item = readLive();
-  if (!item) throw new Error('No Claude Code login on this computer.');
-  change(item);
-  writeItem(LIVE, user(), item);
+let liveWrites: Promise<unknown> = Promise.resolve();
+/** Read, change and write it, one update after the other: two at once would each write back the other's old copy. */
+export function updateLive(change: (item: Record<string, unknown>) => void): Promise<void> {
+  const run = liveWrites.then(async () => {
+    const item = await readLive();
+    if (!item) throw new Error('No Claude Code login on this computer.');
+    change(item);
+    await writeItem(LIVE, user(), item);
+  });
+  liveWrites = run.catch(() => {});
+  return run;
 }
 
 /** A refreshed login that could not be written to the Keychain: kept here, so the new token is not lost. */
@@ -620,20 +632,20 @@ let unsaved: Creds | null = null;
 let unsavedFrom: string | null = null;
 
 /** An access token of this Mac's active Claude login with at least PLACE_MIN_LEFT to go (null: no usable login). */
-export function placeClaudeToken(): Promise<string | null> {
-  if (isServer()) return Promise.resolve(serverToken());
+export async function placeClaudeToken(): Promise<string | null> {
+  if (isServer()) return serverToken();
   const t = localActive();
-  if (t) return Promise.resolve(t.token);
+  if (t) return t.token;
   const fresh = (x?: Creds | null) => !!x?.accessToken && (x.expiresAt ?? 0) - Date.now() > PLACE_MIN_LEFT;
   const valid = (x?: Creds | null) => (x?.accessToken && (x.expiresAt ?? Infinity) > Date.now() + 60_000 ? x.accessToken : null);
-  const c = readLive()?.claudeAiOauth as Creds | undefined;
-  if (unsaved && c?.refreshToken === unsavedFrom && fresh(unsaved)) return Promise.resolve(unsaved.accessToken!);
-  if (!c?.accessToken) return Promise.resolve(null);
-  if (fresh(c) || !c.refreshToken) return Promise.resolve(valid(c));
+  const c = (await readLive())?.claudeAiOauth as Creds | undefined;
+  if (unsaved && c?.refreshToken === unsavedFrom && fresh(unsaved)) return unsaved.accessToken!;
+  if (!c?.accessToken) return null;
+  if (fresh(c) || !c.refreshToken) return valid(c);
   liveRefresh ??= (async () => {
     try {
       // Claude Code here may have refreshed it a moment ago: then use that and do not refresh again.
-      const again = readLive()?.claudeAiOauth as Creds | undefined;
+      const again = (await readLive())?.claudeAiOauth as Creds | undefined;
       if (again?.refreshToken !== c.refreshToken) return fresh(again) ? again!.accessToken! : valid(again);
       const r = await fetch(TOKEN_URL, {
         method: 'POST',
@@ -648,7 +660,7 @@ export function placeClaudeToken(): Promise<string | null> {
       // The old refresh token is used up now: the new one must reach the Keychain, else Claude Code here signs out.
       for (let i = 0; i < 3; i++) {
         try {
-          updateLive((item) => {
+          await updateLive((item) => {
             const now = (item.claudeAiOauth ?? {}) as Creds;
             if (now.refreshToken !== c.refreshToken) return; // another account or another refresh: keep that one
             item.claudeAiOauth = { ...now, ...next };
@@ -874,12 +886,12 @@ function tokenOf(a: RegAccount): string | null {
 
 /** A token that may read an account's plan (fees.ts `detectPlan`): on a shared server the registry account's own, else
  *  Claude Code's current login while it is valid. Stays in the service; never logged or returned. */
-export function planTokenOf(id: string): string | null {
+export async function planTokenOf(id: string): Promise<string | null> {
   if (isMultiplayer()) {
     const a = loadRegistry().accounts.find((x) => x.id === id);
     return a ? tokenOf(a) : null;
   }
-  const c = readItem(LIVE, user())?.claudeAiOauth as Creds | undefined;
+  const c = (await readItem(LIVE, user()))?.claudeAiOauth as Creds | undefined;
   return c?.accessToken && (c.expiresAt ?? 0) > Date.now() + 60_000 ? c.accessToken : null;
 }
 
@@ -1385,7 +1397,7 @@ export function useAccountFirst(ctx: Ctx, key: string): { ok: boolean; message: 
   writePersonOrder(p.id, [a.id, ...rest]);
   const note =
     (a.limited ?? 0) > Date.now() ? ` It is limited until ${fmtTime(a.limited!)}.` : a.rejected ? ' Claude rejected its token: sign it in again.' : a.problem ? ` It is skipped: ${a.problem.reason}` : '';
-  return { ok: true, message: `Your new tasks use ${a.email}.${note}` };
+  return { ok: true, message: `Your new chats use ${a.email}.${note}` };
 }
 
 /** Admin: the env line of an imported token is removed; the store alone holds it from now on. */

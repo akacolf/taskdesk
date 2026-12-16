@@ -475,5 +475,5 @@ test('a reminder’s follow-up ends with a handover; a follow-up names who set i
   store.updateTask(u.id, { remindAt: until, remindThen: { reply: 'Check again', by: 'bob' } });
   fireReminders(until, (async (...a: unknown[]) => void sent.push(a)) as never);
   assert.equal(sent.length, 1);
-  assert.match(String(sent[0][1]), /^\[The reminder Bob set on this task is due\.\]\nCheck again/);
+  assert.match(String(sent[0][1]), /^\[The reminder Bob set on this chat is due\.\]\nCheck again/);
 });

@@ -42,10 +42,10 @@ function recipientsTurn(ctx: Ctx, to: string): boolean {
 
 /** The owner offers the task to `to` (any server person; for a Bot, someone on its team), or takes the offer back. */
 export function handoverOffer(ctx: Ctx, task: Task, to: string): { offered: string | null } | Fail {
-  if (!isMultiplayer() || !task.owner) return fail(400, 'Only a task on a shared Taskdesk can be handed over.');
-  if (!byHand(ctx)) return fail(403, 'Only a person’s own click can hand a task over, never an agent.');
-  if (ctx.person !== task.owner && !(task.bot && isAdmin(ctx))) return fail(403, 'Only the task owner can hand it over.');
-  if (task.incognito || task.channel) return fail(400, 'This task cannot be handed over.');
+  if (!isMultiplayer() || !task.owner) return fail(400, 'Only a chat on a shared Taskdesk can be handed over.');
+  if (!byHand(ctx)) return fail(403, 'Only a person’s own click can hand a chat over, never an agent.');
+  if (ctx.person !== task.owner && !(task.bot && isAdmin(ctx))) return fail(403, 'Only the chat\'s owner can hand it over.');
+  if (task.incognito || task.channel) return fail(400, 'This chat cannot be handed over.');
   if (to === task.owner) {
     const was = task.ownerOffer;
     if (was?.taken && !task.bot) return fail(409, 'The recipient accepted this handover; it will move when the current turn ends.');
@@ -65,8 +65,8 @@ export function handoverOffer(ctx: Ctx, task: Task, to: string): { offered: stri
   const from = getPerson(task.owner)?.name ?? task.owner;
   activity(task.id, 'schedule', `Offered to ${p.name}: it is theirs once they take it over`, { by: byOf(ctx, task.id) });
   syncOfferCard(task.id);
-  const subject = task.bot ? botTitle(task.bot) : task.title || 'task';
-  const kind = task.bot ? 'Bot' : 'task';
+  const subject = task.bot ? botTitle(task.bot) : task.title || 'chat';
+  const kind = task.bot ? 'Bot' : 'chat';
   void notifyPersonTask(to, task.id, `Take over ${subject}?`, `${from} hands this ${kind} over to you. Open its chat to take it over or say no.`).catch(() => {});
   return { offered: to };
 }
@@ -74,7 +74,7 @@ export function handoverOffer(ctx: Ctx, task: Task, to: string): { offered: stri
 /** The person it was offered to (or the owner) says no: the offer ends. */
 export function declineHandover(ctx: Ctx, task: Task): { declined: true } | Fail {
   const o = task.ownerOffer;
-  if (!o) return fail(400, 'This task is not offered to anyone.');
+  if (!o) return fail(400, 'This chat is not offered to anyone.');
   if (!(byRecipient(ctx, o.to) || (byHand(ctx) && ctx.person === task.owner))) return fail(403, 'Only the recipient can decline the handover; the owner can take it back.');
   updateTask(task.id, { ownerOffer: null });
   syncOfferCard(task.id);
@@ -100,12 +100,12 @@ export function handoverCwd(cwd: string, from: string, to: string): string {
 /** The person it was offered to takes it: from now on it is theirs. */
 export function takeHandover(ctx: Ctx, task: Task): { owner: string; cwd: string; tasks: number; later: number; waits: boolean } | Fail {
   const o = task.ownerOffer;
-  if (!o || !task.owner) return fail(400, 'This task is not offered to anyone.');
+  if (!o || !task.owner) return fail(400, 'This chat is not offered to anyone.');
   if (!byRecipient(ctx, o.to)) return fail(403, 'Only the person it was offered to (or their own agent) takes it over.');
   if (o.from !== task.owner) {
     updateTask(task.id, { ownerOffer: null });
     syncOfferCard(task.id);
-    return fail(409, 'The offer is out of date: the task changed owners since.');
+    return fail(409, 'The offer is out of date: the chat changed owners since.');
   }
   if (task.bot && !task.bot.team?.includes(o.to)) {
     updateTask(task.id, { ownerOffer: null });

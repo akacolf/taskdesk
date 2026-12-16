@@ -1371,7 +1371,7 @@ test('removed provider: matched, never a bug report (#1369)', async () => {
   const { notABug } = await import('./bugreport.ts');
   const error = 'The provider "openrouter" of this task was removed. Pick another model: ⌘K → Change the model of this task.';
   assert.ok(REMOVED_PROVIDER.test(error));
-  assert.ok(!REMOVED_PROVIDER.test('The place "x" of this task was removed. Pick another one: ⌘K → Run this task on….'), 'a removed place is another case');
+  assert.ok(!REMOVED_PROVIDER.test('The place "x" of this task was removed. Pick another one: ⌘K → Run this chat on….'), 'a removed place is another case');
   assert.ok(notABug(error));
   assert.ok(!notABug('The provider "openrouter" of this task failed with code 1.'), 'a real provider crash still reports');
 });
@@ -1876,7 +1876,7 @@ test('freshRun: moving to another provider starts a new session instead of resum
     const args = fs.readFileSync(path.join(log, `${unitForTask(task.id)}.args`), 'utf8');
     const stdin = fs.readFileSync(path.join(log, `${unitForTask(task.id)}.stdin`), 'utf8');
     assert.ok(!args.includes('old-codex-a-session'), 'does not resume the previous provider session id');
-    assert.ok(stdin.includes('this task moved to Codex B'), 'hands over the fresh run to the new provider');
+    assert.ok(stdin.includes('this chat moved to Codex B'), 'hands over the fresh run to the new provider');
     assert.ok(stdin.includes('original fresh job prompt'), 'includes the fresh run transcript since startedAt');
   } finally {
     store.deleteTask(task.id);

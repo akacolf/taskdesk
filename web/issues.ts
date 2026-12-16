@@ -369,7 +369,7 @@ export const PROPS: { id: Prop; name: string }[] = [
   { id: 'due', name: 'Due date' }, // i18n-ignore: translated where shown
   { id: 'group', name: 'Group' }, // i18n-ignore: translated where shown
   { id: 'assignee', name: 'Who does it' }, // i18n-ignore: translated where shown
-  { id: 'task', name: 'Task' }, // i18n-ignore: translated where shown
+  { id: 'task', name: 'Chat' }, // i18n-ignore: translated where shown
 ];
 /** The hidden properties as saved (comma list, `issues:hide`); unknown names are dropped. */
 export const cleanHidden = (v: string | null | undefined): Prop[] => (v ?? '').split(',').filter((x): x is Prop => PROPS.some((p) => p.id === x));

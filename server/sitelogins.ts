@@ -207,7 +207,7 @@ function tooManyAsks(taskId: string, recent: number, what: string, now: number):
   const open = counted.some((g) => g.state === 'pending');
   const oldest = Math.min(...counted.map((g) => g.createdAt));
   const mins = Math.max(1, Math.ceil((oldest + 10 * 60_000 - now) / 60_000));
-  return new Error(`This task asked${what} ${recent} times in 10 minutes without an approval. ${open ? 'Wait for the answer on the phone or computer.' : `Ask again in ${mins} minute${mins === 1 ? '' : 's'}.`}`);
+  return new Error(`This chat asked${what} ${recent} times in 10 minutes without an approval. ${open ? 'Wait for the answer on the phone or computer.' : `Ask again in ${mins} minute${mins === 1 ? '' : 's'}.`}`);
 }
 /** At most this many requests of one task in 10 minutes (no push spam). */
 export const MAX_REQUESTS_10MIN = 4;

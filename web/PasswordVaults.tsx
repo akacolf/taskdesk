@@ -177,7 +177,7 @@ function computerSub(tr: Tr, c: PwComputer): string {
     const store = c.store === "dpapi" ? tr("Key kept by Windows' data protection") : c.store === "keyring" ? tr("Key kept in your keyring") : tr("Key in a file only you can read (no keyring found)");
     const how = c.presence === "hello" ? tr("approves with Windows Hello") : platform === "windows" ? tr("approves with a confirmation (Windows Hello is not set up)") : tr("approves with a confirmation (Linux has no Touch ID)");
     // The app there keeps the line itself: while it holds the key, every task's commands ask there first.
-    return [link, ...away, `${store}; ${how}`, tr("Commands there ask you once per task, also with “Run on my computer without asking” on")].join(" · ");
+    return [link, ...away, `${store}; ${how}`, tr("Commands there ask you once per chat, also with “Run on my computer without asking” on")].join(" · ");
   }
   return [
     link,

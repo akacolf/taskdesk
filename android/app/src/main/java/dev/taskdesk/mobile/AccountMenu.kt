@@ -116,7 +116,7 @@ object AccountMenu {
 
     /** The note after saving a cap. */
     fun capSaved(name: String, cap: AccountUsage.Cap?): String = capText(cap).let {
-        if (it.isEmpty()) tr("{name}: no usage cap", "name" to name) else tr("{name}: tasks stop using it at {cap}", "name" to name, "cap" to it)
+        if (it.isEmpty()) tr("{name}: no usage cap", "name" to name) else tr("{name}: chats stop using it at {cap}", "name" to name, "cap" to it)
     }
 
     /** The body that brings my claude.ai connectors to an account: my own account alone becomes the full login; a shared

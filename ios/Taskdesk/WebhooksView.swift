@@ -97,13 +97,13 @@ struct WebhooksView: View {
                     Button(tr(W.newWebhook)) { adding = true }
                 }
             } header: { Text(tr(W.active)) } footer: {
-                Text(tr("Start a task from CI, Sentry, or a form. A webhook runs with your full agent rights and is as powerful as you are: payloads from public sources (issue titles, alert text) can carry instructions. Off by default; reachable only where you expose Taskdesk (a reverse proxy with a public name)."))
+                Text(tr("Start a chat from CI, Sentry, or a form. A webhook runs with your full agent rights and is as powerful as you are: payloads from public sources (issue titles, alert text) can carry instructions. Off by default; reachable only where you expose Taskdesk (a reverse proxy with a public name)."))
             }
             if adding {
                 Section {
                     VStack(alignment: .leading, spacing: 2) {
                         TextField(tr("GitHub CI, Sentry alerts…"), text: $name).accessibilityLabel(tr(W.name))
-                        Text(tr(W.name) + " · " + tr("Shown on tasks started by this webhook")).font(.caption).foregroundStyle(.secondary)
+                        Text(tr(W.name) + " · " + tr("Shown on chats started by this webhook")).font(.caption).foregroundStyle(.secondary)
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         TextField(tr("~/code/app (optional)"), text: $cwd).textInputAutocapitalization(.never).autocorrectionDisabled().font(.body.monospaced())
@@ -112,7 +112,7 @@ struct WebhooksView: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Toggle(tr(W.allowReply), isOn: $allowReply).tint(Palette.live)
-                        Text(tr("Off by default so an external payload cannot inject messages into unrelated active tasks.")).font(.caption).foregroundStyle(.secondary)
+                        Text(tr("Off by default so an external payload cannot inject messages into unrelated active chats.")).font(.caption).foregroundStyle(.secondary)
                     }
                     HStack {
                         Text(tr(W.token))

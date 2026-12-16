@@ -25,7 +25,7 @@ object NewTaskRules {
             .firstOrNull { it.isNotEmpty() }
             .orEmpty()
         return when {
-            first.isEmpty() -> tr("New task")
+            first.isEmpty() -> tr("New chat")
             first.length > 80 -> first.take(77) + "…"
             else -> first
         }
@@ -36,7 +36,7 @@ object NewTaskRules {
     const val STARTING_GRACE_MS = 120_000L
 
     /**
-     * A 404 ("No such task") for a task this phone just started is not an error: the app opens the chat with its own
+     * A 404 ("No such chat") for a task this phone just started is not an error: the app opens the chat with its own
      * id at once, so a read or a call can reach the server before its create did (#1106). It counts as "not there yet";
      * the next poll reads it. `startedAt`: when this phone started each of its new tasks (ms).
      */

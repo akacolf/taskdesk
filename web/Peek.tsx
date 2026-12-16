@@ -99,7 +99,7 @@ export function Peek({ tasks, selected, now, onOpen, flash }: { tasks: Task[]; s
         </div>
         <div className="peek-body">{question}</div>
         <div className="peek-acts">
-          <Button variant="primary" size="sm" onClick={open} tip={tr("Open the task · ⌘J")} kbd="⌘J">
+          <Button variant="primary" size="sm" onClick={open} tip={tr("Open the chat · ⌘J")} kbd="⌘J">
             {tr("Open")}
           </Button>
           {card?.askId && (

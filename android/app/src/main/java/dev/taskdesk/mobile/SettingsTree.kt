@@ -3,7 +3,7 @@ package dev.taskdesk.mobile
 /**
  * Android's Settings as a plain list: the profile entry, the root's groups and sections in their order, and for every
  * page (Profile, Sessions, Notifications, Voice, App, Keybindings, AI providers, Memory, Connectors, GitHub, Passwords and keys (Keys inside it), Agent
- * browser, Chat apps, Webhooks, Your computer, Environments, Maintenance, AI cost, Team) their group
+ * browser, Messenger apps, Webhooks, Your computer, Environments, Maintenance, AI cost, Team) their group
  * titles and row labels in order. web/settings.cases.json
  * is the spec (the same Settings on web, iPhone and Android; web/settingstree.ts and ios/Taskdesk/SettingsTree.swift keep
  * their own list); SettingsTreeTest checks this one against the spec's "android" entries. The screens read their headers
@@ -45,7 +45,7 @@ object SettingsTree {
         Section("passwords", "Passwords and keys", "Connections"),
         Section("secrets", "Keys", "Connections", parent = "passwords"),
         Section("browser", "Agent browser", "Connections"),
-        Section("chats", "Chat apps", "Connections"),
+        Section("chats", "Messenger apps", "Connections"),
         Section("webhooks", "Webhooks", "Connections"),
         Section("mac", "Your computer", "Taskdesk"),
         Section("places", "Environments", "Taskdesk"),
@@ -101,7 +101,7 @@ object SettingsTree {
     /** Settings › Notifications (NotificationsPage): this phone's push, its sound when a task needs you, and the kinds that reach it. */
     object Notifications {
         const val NOTIFICATIONS = "Notifications"
-        const val SOUND = "Sound when a task needs you"
+        const val SOUND = "Sound when a chat needs you"
         const val REACHES = "What reaches this device"
         val groups = listOf(
             Group("", listOf(NOTIFICATIONS, SOUND)),
@@ -265,7 +265,7 @@ object SettingsTree {
         /** The module's switch on top (web/features.ts "computerUse"). */
         const val COMPUTER_USE = "Computer use"
         const val IMPORT = "Import from your computer"
-        const val CLOSING = "Closing your computer? Move its tasks here first"
+        const val CLOSING = "Closing your computer? Move its chats here first"
         const val SECURITY = "Security"
         const val RUN_WITHOUT_ASKING = "Run on my computer without asking"
         const val APPROVE_FIRST = "Approve commands first"
@@ -293,9 +293,9 @@ object SettingsTree {
         const val COMPUTERS = "Computers"
         const val PHONES = "Phones"
         const val SSH_ENVIRONMENTS = "SSH environments"
-        const val WHERE_NEW_TASKS = "Where new tasks run"
-        const val USE_MAC = "Use my computer for tasks"
-        const val TASKS_AT_ONCE = "Tasks on my computer at once"
+        const val WHERE_NEW_TASKS = "Where new chats run"
+        const val USE_MAC = "Use my computer for chats"
+        const val TASKS_AT_ONCE = "Chats on my computer at once"
         const val SHARED_LINKS = "Shared links"
         val groups = listOf(
             Group("", listOf(ADD_PHONE, ADD_COMPUTER, ADD_SERVER, ADD_SSH)),
@@ -314,7 +314,7 @@ object SettingsTree {
         const val BY_PROVIDER = "By provider"
         const val PER_DAY = "Per day"
         const val PER_PERSON = "Per person"
-        const val PER_TASK = "Per task"
+        const val PER_TASK = "Per chat"
         val groups = listOf(
             Group(WHAT_YOU_PAY, emptyList()),
             Group(BY_PROVIDER, emptyList()),
@@ -341,7 +341,7 @@ object SettingsTree {
         )
     }
 
-    /** Settings › Chat apps (ChatAppsPage): the Personal assistant switch, then one row per messenger, each opening its own
+    /** Settings › Messenger apps (ChatAppsPage): the Personal assistant switch, then one row per messenger, each opening its own
      *  page (a child, not in the spec). */
     object Chats {
         /** The module's switch on top (web/features.ts "assistant"). */
@@ -376,7 +376,7 @@ object SettingsTree {
         const val CREATE = "Create webhook"
         const val NAME = "Name"
         const val DEFAULT_FOLDER = "Default folder"
-        const val MAY_REPLY = "May reply to existing tasks"
+        const val MAY_REPLY = "May reply to existing chats"
         const val SECRET_TOKEN = "Secret token"
         val groups = listOf(
             Group(NEW_URL, emptyList()),
@@ -389,7 +389,7 @@ object SettingsTree {
     object Browser {
         const val LIVE_VIEW = "Live view"
         const val EXITS = "Network exit per site"
-        const val SIGN_OUT = "Sign out after each task"
+        const val SIGN_OUT = "Sign out after each chat"
         // On the child pages Network exit per site and Sign out after each task (not in the spec).
         const val ADD_SITE = "Add a site"
         const val YOUR_CHROME = "Your Chrome"

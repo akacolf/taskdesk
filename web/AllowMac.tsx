@@ -74,7 +74,7 @@ export function AllowMac({ only }: { only?: 'computer' } = {}) {
     {
       key: 'notify',
       label: tr('Notifications'),
-      why: tr('A note when a task needs you.'),
+      why: tr('A note when a chat needs you.'),
       on: notify === null ? null : notify === 'granted',
       act: () => void Notification.requestPermission().then((p) => setNotify(p)),
       note: notify === 'denied' ? tr('Blocked: allow Taskdesk in System Settings › Notifications.') : undefined,

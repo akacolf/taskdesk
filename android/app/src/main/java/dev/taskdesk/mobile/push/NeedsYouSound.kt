@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * "Sound when a task needs you" on this phone (Settings › Notifications), like the web's switch and Sound picker: a task's
+ * "Sound when a chat needs you" on this phone (Settings › Notifications), like the web's switch and Sound picker: a task's
  * notification plays one of Taskdesk's own sounds (res/raw, the web's built-ins made by scripts/phone-sounds.ts), the
  * system's sound, or none. The app builds every notification itself (TaskdeskMessaging), sealed or not, so the sound
  * comes from this phone's choice through the channel it posts to (NeedsYouSoundRules); in the foreground too. This

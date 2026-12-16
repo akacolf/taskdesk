@@ -2,7 +2,7 @@ import UserNotifications
 import XCTest
 @testable import Taskdesk
 
-/// "Sound when a task needs you" on the iPhone (PushSound.swift): the switch and pick give the sound a task's push plays.
+/// "Sound when a chat needs you" on the iPhone (PushSound.swift): the switch and pick give the sound a task's push plays.
 final class PushSoundTests: XCTestCase {
     func testChoiceGivesTheSound() {
         XCTAssertEqual(PushSound.play(on: false, pick: "marimba"), .silent)

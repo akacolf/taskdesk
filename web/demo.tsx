@@ -51,7 +51,7 @@ bar.className = 'demo-bar';
 bar.setAttribute('role', 'status');
 const label = document.createElement('span');
 label.textContent = t('Demo');
-label.dataset.tip = t('Sample tasks, answered right here: nothing leaves this computer.');
+label.dataset.tip = t('Sample chats, answered right here: nothing leaves this computer.');
 const button = document.createElement('button');
 button.type = 'button';
 button.textContent = t('Leave the demo');

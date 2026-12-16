@@ -43,6 +43,7 @@ struct TaskdeskApp: App {
             .id(l10n.lang)
             .environment(\.locale, l10n.locale)
             .tint(Palette.ink)
+            .toggleStyle(LiveSwitchStyle())
             // Every link (cards, messages): Safari, or Safari's in-app view when Settings › App › Links says so.
             .environment(\.openURL, RootLinks.open)
             .onOpenURL { url in

@@ -75,7 +75,7 @@ struct CareView: View {
 
     /// The Advanced footer: repairs, where problems go, and the picked report setting's tip.
     private func footer(_ c: CareStatus) -> String {
-        let intro: String = tr("A scheduled job that fails gets repaired in its task right away (once a day per job); it asks you only when only you can fix it.")
+        let intro: String = tr("A scheduled run that fails gets repaired in its chat right away (once a day per schedule); it asks you only when only you can fix it.")
         let tip: String = CareRules.reports.first { $0.id == c.settings.reports }?.tip ?? ""
         return [intro, upstream(c), tip].joined(separator: " ")
     }
@@ -178,7 +178,7 @@ struct CareFailuresList: View {
                     }
                     .foregroundStyle(Palette.ink)
                     .contextMenu {
-                        Button { open(f.task) } label: { Label(tr("Open the task"), systemImage: "arrow.up.right") }
+                        Button { open(f.task) } label: { Label(tr("Open the chat"), systemImage: "arrow.up.right") }
                         if let s = f.report?.url, let u = URL(string: s) {
                             Link(destination: u) { Label(tr("Open the report"), systemImage: "ladybug") }
                         }
@@ -187,7 +187,7 @@ struct CareFailuresList: View {
             } header: {
                 if care.summary.total > 0 { Text(tr("{open} open, {fixed} fixed", ["open": care.summary.open, "fixed": care.summary.fixed])) }
             } footer: {
-                Text(tr("Failed scheduled runs, gates that failed or were too slow, jobs Taskdesk paused, stuck Bots and errors. Tap one to open its task."))
+                Text(tr("Failed scheduled runs, gates that failed or were too slow, schedules Taskdesk paused, stuck Bots and errors. Tap one to open its chat."))
             }
         }
         .navigationTitle(tr(SettingsTree.Care.failures))

@@ -1,5 +1,5 @@
 // Telegram: the person talks to their Taskdesk agent through a Telegram bot of their own (channels.ts is the chat).
-// The person makes a bot with @BotFather and pastes its token in Settings › Chat apps › Telegram. Taskdesk reads the
+// The person makes a bot with @BotFather and pastes its token in Settings › Messenger apps › Telegram. Taskdesk reads the
 // bot's messages by long polling (getUpdates), so nothing needs a public address. Only Telegram users on the person's
 // allowlist reach the agent: a new user joins by opening the bot's link with a one-time code (t.me/<bot>?start=TD-…)
 // or by sending the code. Every other sender, group or channel is ignored without an answer.

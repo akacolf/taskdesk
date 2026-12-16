@@ -821,6 +821,6 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
 
 /** What "I'm closing my computer" started, in the words of the iPhone's Your computer page (MacView.swift `closing`). */
 fun closingText(moving: Int, working: Int): String =
-    if (moving == 0) tr("No task runs on your computer: close it whenever you like.")
-    else if (working > 0) (if (moving == 1) tr("Moving 1 task to the server: working ones finish their step, push and go on there (up to a minute).") else tr("Moving {n} tasks to the server: working ones finish their step, push and go on there (up to a minute).", "n" to moving))
-    else if (moving == 1) tr("Moving 1 task to the server.") else tr("Moving {n} tasks to the server.", "n" to moving)
+    if (moving == 0) tr("No chat runs on your computer: close it whenever you like.")
+    else if (working > 0) (if (moving == 1) tr("Moving 1 chat to the server: working ones finish their step, push and go on there (up to a minute).") else tr("Moving {n} chats to the server: working ones finish their step, push and go on there (up to a minute).", "n" to moving))
+    else if (moving == 1) tr("Moving 1 chat to the server.") else tr("Moving {n} chats to the server.", "n" to moving)

@@ -238,7 +238,7 @@ fun ConnectorsScreen(
                     is ConnectorRules.Next.Key -> replacing = ConnectorRules.missingSecret("taskdesk/" + next.name) to true
                     is ConnectorRules.Next.Waits -> note = Note(false, tr("{name} waits for: {what}.", "name" to e.title, "what" to next.what.joinToString(", ")))
                     ConnectorRules.Next.SignIn -> { busy = null; signIn(name) }
-                    ConnectorRules.Next.Connected -> note = Note(true, tr("{name} is connected. Your sessions get it from their next turn.", "name" to e.title))
+                    ConnectorRules.Next.Connected -> note = Note(true, tr("{name} is connected. Your chats get it from their next turn.", "name" to e.title))
                 }
             }
             .onFailure { note = Note(false, "${e.title}: ${it.message ?: tr("It did not connect.")}") }
@@ -249,7 +249,7 @@ fun ConnectorsScreen(
     fun add(input: String) = scope.launch {
         busy = "add:$input"
         runCatching { api.kitAdd(input) }
-            .onSuccess { hits = null; query = ""; load(); note = Note(true, tr("Added. Your sessions get it from their next turn; a key or sign-in it needs shows in its row.")) }
+            .onSuccess { hits = null; query = ""; load(); note = Note(true, tr("Added. Your chats get it from their next turn; a key or sign-in it needs shows in its row.")) }
             .onFailure { note = Note(false, "$input: ${it.message}") }
         busy = null
     }
@@ -413,7 +413,7 @@ fun ConnectorsScreen(
                         Row(Modifier.fillMaxWidth().clickable { foldersOpen = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(tr("Per folder"), color = p.ink, fontWeight = FontWeight.Medium)
-                                Text(tr("Which connectors the sessions in a folder get"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                                Text(tr("Which connectors the chats in a folder get"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                             }
                             Text("›", color = p.inkFaint) // i18n-ignore: a chevron
                         }
@@ -458,7 +458,7 @@ fun ConnectorsScreen(
                             }
                         }
                     }
-                    item { Foot(tr("A browser login or a service without sign-in is added at once; one with a key or an account a Taskdesk task connects with you.")) }
+                    item { Foot(tr("A browser login or a service without sign-in is added at once; one with a key or an account a Taskdesk chat connects with you.")) }
                 }
                 // Search all connectors (GET /api/connectors/search: every catalog), or paste a connector's URL.
                 item { Head(tr("Search all connectors")) }
@@ -512,7 +512,7 @@ fun ConnectorsScreen(
         AlertDialog(
             onDismissRequest = close,
             title = { Text(tr("Remove {name}?", "name" to name)) },
-            text = { Text(tr("Your tasks lose it from their next turn. Its level goes with it.")) },
+            text = { Text(tr("Your chats lose it from their next turn. Its level goes with it.")) },
             confirmButton = { TextButton(onClick = { close(); remove(name) }) { Text(tr("Remove"), color = p.danger, fontWeight = FontWeight.SemiBold) } },
             dismissButton = { TextButton(onClick = close) { Text(tr("Cancel")) } },
         )

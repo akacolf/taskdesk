@@ -326,7 +326,7 @@ struct TodoEditor: View {
                     Section {
                         if let openTask {
                             if let agent = store.agentTask(of: e) {
-                                Button(tr("Open the agent's task")) { dismiss(); openTask(agent.id) }
+                                Button(tr("Open the agent's chat")) { dismiss(); openTask(agent.id) }
                             } else {
                                 Button {
                                     Task { await handOff(e) }
@@ -335,7 +335,7 @@ struct TodoEditor: View {
                             }
                         }
                         if let t = e.task, let openTask {
-                            Button(tr("Open the task")) { dismiss(); openTask(t.id) }
+                            Button(tr("Open the chat")) { dismiss(); openTask(t.id) }
                         }
                         if let own = e.own {
                             Button(tr("Delete"), role: .destructive) {
@@ -345,7 +345,7 @@ struct TodoEditor: View {
                     } footer: {
                         VStack(alignment: .leading, spacing: 4) {
                             if store.agentTask(of: e) == nil && openTask != nil {
-                                Text(e.own == nil ? tr("A new task does this to-do and ticks it when done.") : tr("A new task does this to-do and ticks it when done; the notes go along."))
+                                Text(e.own == nil ? tr("A new chat does this to-do and ticks it when done.") : tr("A new chat does this to-do and ticks it when done; the notes go along."))
                             }
                             if e.own == nil, let t = e.task { Text(tr("From the done card of “{title}”.", ["title": t.title])) }
                         }

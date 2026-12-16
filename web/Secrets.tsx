@@ -21,7 +21,7 @@ import { useConfirm } from "./ConfirmDialog.tsx";
 // i18n-ignore: translated at render
 const LEVELS: { value: SecretLevel; label: string; tip: string }[] = [
   { value: "free", label: "Fills at once", tip: "Taskdesk and your agents use it without asking you" }, // i18n-ignore
-  { value: "approval", label: "Asks you", tip: "A task asks you first, on your phone or computer (face or fingerprint)" }, // i18n-ignore
+  { value: "approval", label: "Asks you", tip: "A chat asks you first, on your phone or computer (face or fingerprint)" }, // i18n-ignore
   { value: "never", label: "Never for agents", tip: "Only you, on your own devices" }, // i18n-ignore
 ];
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;

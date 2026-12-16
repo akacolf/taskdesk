@@ -521,7 +521,7 @@ struct TaskChat: View {
         }
         // The visible chat: this height less the reply box (the keyboard makes it smaller). Into ChatLayout, not state.
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { h in layout.viewHeight = h; updateCardInSight() }
-        .navigationTitle(task?.title ?? tr("Task"))
+        .navigationTitle(task?.title ?? tr("Chat"))
         .navigationBarTitleDisplayMode(.inline)
         // The topic bar's background covers the bar's area; no second material of the bar's own on top.
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -578,6 +578,8 @@ struct TaskChat: View {
         #if DEBUG
         // Simulator shots: `-demoBotSheet 1` opens the Bot's page.
         .task { if UserDefaults.standard.bool(forKey: "demoBotSheet") { try? await Task.sleep(for: .seconds(1)); showBot = true } }
+        // `-demoBugReport 1`: the bug report sheet about this task, for screenshots (SHOTS_ONLY=bugreport, light and dark).
+        .task { if UserDefaults.standard.bool(forKey: "demoBugReport") { try? await Task.sleep(for: .seconds(1)); openReport() } }
         // `-demoModels 1` opens the model picker (`-demoModelTab <provider>` on that provider's tab, `fav` on ♥).
         .task { if UserDefaults.standard.bool(forKey: "demoModels") { try? await Task.sleep(for: .seconds(3)); showModels = true } }
         #endif
@@ -600,7 +602,7 @@ struct TaskChat: View {
         // The chat's keys with a keyboard (PhoneKeys.swift): reply, a card's number, Archive, Later.
         .background { KeyCommands(ids: ["reply.open", "cards.pick", "task.archive", "task.remind"]) { id, n in key(id, n) } }
         // H: Later's times (the top bar's menu cannot be opened from a key).
-        .confirmationDialog(tr("Later"), isPresented: $laterByKey, titleVisibility: .visible) {
+        .confirmationDialog(tr("Remind me later…"), isPresented: $laterByKey, titleVisibility: .visible) {
             Button(tr("In 1 hour")) { setReminder(remindIn(hours: 1)) }
             Button(tr("In 3 hours")) { setReminder(remindIn(hours: 3)) }
             Button(tr("Tomorrow 9:00")) { setReminder(tomorrowMorning()) }
@@ -792,7 +794,7 @@ struct TaskChat: View {
                         .foregroundStyle(Palette.ink)
                 }
                 .buttonStyle(PressableStyle())
-                .accessibilityHint(tr("Starts the task on the server now"))
+                .accessibilityHint(tr("Starts the chat on the server now"))
             } else if task?.busy == true {
                 Button { Task { await store.run(taskId, "stop") } } label: {
                     Label(tr("Stop"), systemImage: "stop.fill").font(.caption.weight(.semibold))
@@ -830,7 +832,7 @@ struct TaskChat: View {
                   : login ? tr("The Claude login expired. Sign in again (or switch the account), then reply to go on.")
                   : removed.map { tr("{provider} was removed. Pick another model to go on.", ["provider": $0]) }
                         ?? failed.map { tr("{provider} could not finish the turn. Taskdesk goes on when another subscription has room.", ["provider": $0]) }
-                        ?? tr("The Claude account hit its usage limit. Switch the account and the task goes on."),
+                        ?? tr("The Claude account hit its usage limit. Switch the account and the chat goes on."),
                   systemImage: login ? "person.crop.circle.badge.exclamationmark" : failed != nil && removed == nil ? "exclamationmark.circle" : "gauge.with.dots.needle.100percent")
                 .font(.footnote).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
             Button { showAccounts = true } label: {
@@ -962,7 +964,7 @@ struct TaskChat: View {
                           close: { stackClose(st) })
                 .id(st.id)
         } else if let p = dockProposal {
-            SuggestBar(event: p) { i in pickProposal(p, i) }
+            SuggestBar(event: p, pick: { i in pickProposal(p, i) }, setTick: { on in setCardTick(p, on) })
         } else if let d = dockDone {
             DockDoneCard(event: d, canArchive: own && task?.status != "archived", archiveLabel: task?.archiveLabel ?? "Archive", note: hasNote, // i18n-ignore: the English key; DockDoneCard shows it through ArchiveWord.shown
                          archive: { HardwareKeyboard.shared.tapped("archive"); archive() }, next: { i in pickNext(i, d) }, nextMany: { idx in pickNextMany(idx, d) },
@@ -1079,6 +1081,15 @@ struct TaskChat: View {
     }
 
     /// A button of a "Taskdesk suggests" bar: only its buttons answer it.
+    /// A card's tickbox (Report to Taskdesk on a blocked-site card): the person's own tap, sent at once.
+    private func setCardTick(_ p: ChatEvent, _ on: Bool) {
+        let id = taskId
+        guard let api = store.api, !store.offline else { return }
+        Task {
+            do { try await api.action(id, "card-tick", body: ["askId": p.id, "on": on]) } catch { self.error = error.localizedDescription }
+        }
+    }
+
     private func pickProposal(_ p: ChatEvent, _ i: Int) {
         guard let o = p.options?[safe: i] else { return }
         if p.proposal?.kind == "bug" { pickBug(p, i, o); return }
@@ -1194,7 +1205,7 @@ struct TaskChat: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(task?.title ?? tr("Task"))
+        .accessibilityLabel(task?.title ?? tr("Chat"))
         .accessibilityAddTraits(.isHeader)
         // The pages the agent opened in the preview (on the web: the pane next to the chat), in sight at all times.
         if let p = task?.effectiveLocalBrowserPages, !p.isEmpty {
@@ -1365,7 +1376,7 @@ struct TaskChat: View {
                 // A session that got long: summarize it now and go on from the summary (every engine can, server/engines.ts).
                 // Developer detail, as on the web (its Compact button is `dev-only`).
                 if store.developer, t.incognito != true, !t.busy, t.status != "working" {
-                    Button(tr("Compact session"), systemImage: "arrow.down.right.and.arrow.up.left") { Task { await store.run(taskId, "compact") } }
+                    Button(tr("Compact chat"), systemImage: "arrow.down.right.and.arrow.up.left") { Task { await store.run(taskId, "compact") } }
                 }
                 // Two columns: the server browser here instead of a bar button (see the toolbar).
                 if store.hasBrowser, let browserBeside {
@@ -1381,7 +1392,7 @@ struct TaskChat: View {
                 Button(tr("Report a bug"), systemImage: "ladybug") { openReport() }
             }
             Section {
-                if let who = teammate { Text(tr("{name}'s task", ["name": who.name])) }
+                if let who = teammate { Text(tr("{name}'s chat", ["name": who.name])) }
                 // The folder is Developer detail (the web's Environment section is `dev-only`).
                 if store.developer { Text(t.cwd) }
             }
@@ -1400,7 +1411,7 @@ struct TaskChat: View {
                 Button(tr("Tomorrow 9:00"), systemImage: "sunrise") { HardwareKeyboard.shared.tapped("later"); setReminder(tomorrowMorning()) }
                 Button(tr("Monday 9:00"), systemImage: "calendar") { HardwareKeyboard.shared.tapped("later"); setReminder(RemindTime.nextMonday()) }
                 Button(tr("At…"), systemImage: "calendar.badge.clock") { showRemindPicker = true }
-            } label: { Label(tr("Later"), systemImage: "clock") }
+            } label: { Label(tr("Remind me later…"), systemImage: "clock") }
         }
     }
 
@@ -1586,7 +1597,7 @@ struct TaskChat: View {
             }
             await load()
         }
-        if next != nil { decided(s.kind == "new" ? tr("Started as a new task") : tr("Sent")) }
+        if next != nil { decided(s.kind == "new" ? tr("Started as a new chat") : tr("Sent")) }
     }
 
     /// Several next steps at once: the "here" ones go on in this task as one message; each "new" one starts its own task.
@@ -1613,7 +1624,7 @@ struct TaskChat: View {
             }
             await load()
         }
-        if next != nil { decided(allNew ? tr("Started as a new task") : tr("Sent")) }
+        if next != nil { decided(allNew ? tr("Started as a new chat") : tr("Sent")) }
     }
 
     /// Ticks or unticks a to-do of the done card. Archive shows only when none is open.
@@ -1657,7 +1668,7 @@ struct TaskChat: View {
     private func archive() {
         let id = taskId
         let s = store
-        let note = task?.isWorkflow == true ? tr("Back in Workflows") : tr("Archived")
+        let note = task?.isWorkflow == true ? tr("Back in Scheduled") : tr("Archived")
         Haptics.decide()
         Task { await s.run(id, "archive") }
         if next != nil {
@@ -2221,7 +2232,7 @@ struct DoneCard: View {
                         HStack(spacing: 8) {
                             Image(systemName: on ? "checkmark" : "circle.fill").font(.system(size: on ? 11 : 5, weight: .bold))
                                 .frame(width: 14).foregroundStyle(on ? Palette.ink : Palette.line)
-                            Text(c.label + (c.kind == "new" ? " · " + tr("new task") : c.kind == "remind" ? " · " + tr("reminder") : ""))
+                            Text(c.label + (c.kind == "new" ? " · " + tr("new chat") : c.kind == "remind" ? " · " + tr("reminder") : ""))
                                 .font(.subheadline.weight(on ? .semibold : .regular)).foregroundStyle(on ? Palette.ink : Palette.inkFaint)
                         }
                     }
@@ -2782,7 +2793,7 @@ struct RemindPicker: View {
                 DatePicker(tr("Remind me"), selection: $date, in: Date()..., displayedComponents: [.date, .hourAndMinute])
                     .datePickerStyle(.graphical)
                     .environment(\.locale, L10n.shared.locale)
-                Text(tr("The task leaves your list until then, then comes back.")).font(.footnote).foregroundStyle(Palette.inkMuted)
+                Text(tr("The chat leaves your list until then, then comes back.")).font(.footnote).foregroundStyle(Palette.inkMuted)
             }
             .navigationTitle(tr("Remind at"))
             .navigationBarTitleDisplayMode(.inline)

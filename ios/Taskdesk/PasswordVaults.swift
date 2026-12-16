@@ -449,7 +449,7 @@ struct PwVaultView: View {
                         .swipeActions {
                             if archive {
                                 Button(tr("Delete for good"), role: .destructive) { confirmForGood = it }
-                                Button(tr("Restore")) { Task { await s.restore(store.api, vault: v, item: it) } }.tint(.accentColor)
+                                Button(tr("Restore")) { Task { await s.restore(store.api, vault: v, item: it) } }.tint(Palette.swipeQuiet)
                             } else {
                                 Button(tr("Delete"), role: .destructive) { Task { await s.delete(store.api, vault: v, item: it) } }
                             }

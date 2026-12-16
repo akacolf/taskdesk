@@ -25,7 +25,7 @@ export const needsYou = (t: ViewTask) =>
   !!t.asking || (!t.busy && t.status !== 'working' && !!t.pending && t.pending !== 'reply');
 
 /**
- * 1. Archived without a schedule: Archived. (Archive does not stop a workflow; "End this workflow" does.)
+ * 1. Archived without a schedule: Archived. (Archive does not stop a workflow; "End this schedule" does.)
  * 2. A running task without an open card stays in Working, including when a reminder is set.
  * 3. Hidden until later: Reminders.
  * 4. Needs the person: Needs input (also a workflow, also while its agent works on with a card open).

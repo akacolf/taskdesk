@@ -34,6 +34,8 @@
 //                   marks their parents: a bare tag or `*` next to `+`/`~` (`span + span`, `> * + *`), or :nth-*/:*-of-type
 //                   on a compound without a class, id or attribute (`div:nth-child(2)`). Then every row added to a long
 //                   chat restyled all the other rows (~10-17 ms per live event); put a class on the element instead
+//   prominent-raw   SwiftUI's `.borderedProminent` on the iPhone: its label is always white, and the app's tint
+//                   (Palette.ink) is near white in dark mode, so the text vanished; use InkButtonStyle (Theme.swift)
 //   toggle-hover    a :hover rule on a toggle (.chip-btn, [aria-pressed]) that does not leave the pressed one out
 //                   (:not(.on) / :not([aria-pressed=true])): the hover face must never make an off toggle look on
 //
@@ -225,6 +227,7 @@ export function lintText(file, text, defined = null) {
       if (/rotate\(\s*(?:360deg|1turn)\s*\)/.test(l)) hit('spinner', i)
     } else if (kind === 'swift') {
       if (SWIFT_COLOR.test(l)) hit('color-raw', i)
+      if (/\.borderedProminent\b/.test(l)) hit('prominent-raw', i)
       // Waiting is a shimmer on the phones too (Loading.swift): no indeterminate ProgressView, no plain "Loading…".
       if (/\bProgressView\b(?!\s*\(\s*value\s*:)/.test(l) && !/\bstruct\s+ProgressView\b/.test(l)) hit('spinner', i)
       if (PHONE_WAIT_TEXT.test(l) && !/shimmer|ShimmerText|\.busy\(/.test(l)) hit('loading-static', i)

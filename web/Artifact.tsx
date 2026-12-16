@@ -853,7 +853,7 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
     <aside className={`preview${full ? " full" : ""}`} hidden={hidden}>
       <div className="preview-head">
         {onList ? (
-          <IconButton size="sm" onClick={onList} tip={tr("All pages and dev servers of this task")} label={tr("All pages and dev servers of this task")}>
+          <IconButton size="sm" onClick={onList} tip={tr("All pages and dev servers of this chat")} label={tr("All pages and dev servers of this chat")}>
             <I.listView />
           </IconButton>
         ) : (
@@ -1032,7 +1032,7 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
           >
             {!dev && (
               <>
-                {why === "stopped" && tr("Nothing answers at its address any more. The task that started it may have stopped it when it was done.")}
+                {why === "stopped" && tr("Nothing answers at its address any more. The chat that started it may have stopped it when it was done.")}
                 {why === "local" && tr("Is its server still running?")}
               </>
             )}

@@ -97,7 +97,7 @@ export function ProjectPage({ project, membership, liveTasks, onBack, onNew, onO
     const i = rows.indexOf(t);
     return (
       <div key={t.id} role="listitem" className={`tp-row${cur?.id === t.id ? " sel" : ""}`} onMouseDown={() => setSel(i)}>
-        <button /* design-lint: allow the list row of the shared task pages (tp-row, TaskPages.tsx) */ type="button" className="tp-main" onClick={() => onOpen(t)} data-tip={tr("Open its task · ↵")}>
+        <button /* design-lint: allow the list row of the shared task pages (tp-row, TaskPages.tsx) */ type="button" className="tp-main" onClick={() => onOpen(t)} data-tip={tr("Open its chat · ↵")}>
           <RowMark mark={mark} label={rowMarkLabel(t, mark)} />
           <span className="tp-text">
             <span className="tp-title">{t.bot?.name?.trim() || serverText(t.title)}</span>
@@ -116,9 +116,9 @@ export function ProjectPage({ project, membership, liveTasks, onBack, onNew, onO
       {project ? (
         <>
           <div className="project-page-actions">
-            <Button variant="primary" size="sm" onClick={onNew} tip={tr("New task in {project}", { project: project.name }) + " · C"}>
+            <Button variant="primary" size="sm" onClick={onNew} tip={tr("New chat in {project}", { project: project.name }) + " · C"}>
               <I.plus />
-              <span>{tr("New task")}</span>
+              <span>{tr("New chat")}</span>
             </Button>
             <Button size="sm" onClick={() => setEditing(true)} tip={tr("Folder, instructions, icon and color") + " · S"}>
               <I.gear />

@@ -200,9 +200,9 @@ struct DevicesView: View {
 
     /// USE_MAC of web/Mac.tsx: the choice, its label and what it does.
     private static let useMacChoices: [(id: String, label: String, hint: String)] = [
-        ("off", "Off", "New tasks always start on this server"), // i18n-ignore: translated where shown
-        ("busy", "When the server is busy", "A new task or a message to an idle task goes to your computer while the server is busy (CPU over 80 % for 5 min, under 20 % of its memory free) and your computer has room (its CPU and memory under 80 %, fewer tasks there than your limit)"), // i18n-ignore: translated where shown
-        ("prefer", "Prefer my computer", "New tasks and messages to idle tasks go to your computer whenever it has room"), // i18n-ignore: translated where shown
+        ("off", "Off", "New chats always start on this server"), // i18n-ignore: translated where shown
+        ("busy", "When the server is busy", "A new chat or a message to an idle chat goes to your computer while the server is busy (CPU over 80 % for 5 min, under 20 % of its memory free) and your computer has room (its CPU and memory under 80 %, fewer chats there than your limit)"), // i18n-ignore: translated where shown
+        ("prefer", "Prefer my computer", "New chats and messages to idle chats go to your computer whenever it has room"), // i18n-ignore: translated where shown
     ]
 
     /// Where new tasks run (web/Mac.tsx `ComputerPlacement`): not for a Windows PC (as the web), and only from a server
@@ -229,7 +229,7 @@ struct DevicesView: View {
                 }
             } header: { Text(tr(P.whereNewTasks)) } footer: {
                 if let c = Self.useMacChoices.first(where: { $0.id == mode }) {
-                    Text(tr(c.hint) + ". " + tr("Bots, workflows, browser work and folders with work that is not pushed stay on this server.")) // i18n-ignore
+                    Text(tr(c.hint) + ". " + tr("Bots, scheduled chats, browser work and folders with work that is not pushed stay on this server.")) // i18n-ignore
                 }
             }
         }

@@ -31,6 +31,7 @@ final class ApprovalCenter: ObservableObject {
     /// way during a server switch (also there and back) never shows.
     private var source: Pairing?
     private var round = 0
+    private var relink = RelinkPrompt()
 
     var shown: [PendingApproval] { items.filter { !later.contains($0.id) } }
 
@@ -55,6 +56,7 @@ final class ApprovalCenter: ObservableObject {
         }
         #endif
         guard poll == nil else { return }
+        relink.beginVisit()
         poll = Timer.publish(every: 6, on: .main, in: .common).autoconnect().sink { [weak self] _ in Task { @MainActor in await self?.refresh() } }
         Task { await refresh() }
     }
@@ -66,6 +68,7 @@ final class ApprovalCenter: ObservableObject {
     /// Another server became current (Store.connect), or the last one went: nothing of the old server's requests stays.
     func reset() {
         round += 1
+        relink = RelinkPrompt()
         source = nil
         vaultEtag = nil
         loadedAt = nil
@@ -93,7 +96,8 @@ final class ApprovalCenter: ObservableObject {
         guard Self.fits(asked: pairing, round: asked, current: Pairing.load(), now: round) else { return }
         loadedAt = Date()
         vaultEtag = r.etag
-        if r.notModified { return }
+        // A popup can have closed or been put off since the last read, even when the answer is unchanged.
+        if r.notModified { showRelinkIfNeeded(); return }
         let data = r.data
         if vault != data { vault = data }
         let page = try? JSONDecoder().decode(VaultPage.self, from: data)
@@ -118,7 +122,34 @@ final class ApprovalCenter: ObservableObject {
         // A request on screen keeps its object while the person looks at it (only its decided state ends it).
         items = list
         source = pairing
+        relink.computer = logins?.relink.map { $0.mac ?? $0.host }
         update()
+        showRelinkIfNeeded()
+    }
+
+    private func showRelinkIfNeeded() {
+        guard poll != nil, relink.computer != nil, shown.isEmpty, result == nil else { return }
+        // Never dismiss a draft or compete with another sheet. A later poll can try again.
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        guard let root = scene?.keyWindow?.rootViewController else { return }
+        if relink.shouldOpen(available: root.presentedViewController == nil) { Push.shared.openMac = true }
+    }
+
+    /// The person can also have opened the page by hand or from a notification before the next poll.
+    func displayedRelink(_ request: LoginRelink, on pairing: Pairing) {
+        guard pairing == Pairing.load() else { return }
+        relink.displayed(request.mac ?? request.host)
+    }
+
+    /// A push can bring the next poll forward. Only a pending request on this server can open the page.
+    /// A different server still needs its banner so the person can choose to switch.
+    func refreshRelink(sid: String?) async -> Bool {
+        guard poll != nil, let current = Pairing.load(), sid == nil || sid == current.id else { return false }
+        let asked = round
+        await refresh()
+        return poll != nil && Self.fits(asked: current, round: asked, current: Pairing.load(), now: round)
+            && relink.computer != nil
     }
 
     /// May an answer read from `asked` in `round` show? Only while that server is still current and no reset ran since.
@@ -320,16 +351,16 @@ struct ApprovalFace {
         case .connector(let g, let page):
             let write = g.mode == "write"
             return ApprovalFace(symbol: "lock.shield.fill", kind: tr("Protected account"), headline: page.name(g.account),
-                                rows: [(tr("Access"), write ? tr("Read and write") : tr("Read only")), (tr("Task"), g.taskTitle), (tr("Lasts"), "\(g.minutes) min")],
+                                rows: [(tr("Access"), write ? tr("Read and write") : tr("Read only")), (tr("Chat"), g.taskTitle), (tr("Lasts"), "\(g.minutes) min")],
                                 reason: g.reason, warning: write ? tr("The agent can also send, change and delete.") : nil, danger: write)
         case .mac(let g):
             let window = MacGuardKey.window
             return ApprovalFace(symbol: "laptopcomputer", kind: tr("Your computer"), headline: g.scopeText.prefix(1).uppercased() + g.scopeText.dropFirst(),
-                                rows: [(tr("Task"), g.taskTitle), (tr("Lasts"), window == 0 ? tr("This step only") : tr("All tasks, {time}", ["time": MacGuardKey.windowText(window)]))],
+                                rows: [(tr("Chat"), g.taskTitle), (tr("Lasts"), window == 0 ? tr("This step only") : tr("All chats, {time}", ["time": MacGuardKey.windowText(window)]))],
                                 reason: g.reason, danger: true)
         case .sms(let r):
             return ApprovalFace(symbol: "message.fill", kind: tr("SMS code"), headline: r.site,
-                                rows: [(tr("Task"), r.taskTitle)] + (r.from.map { [(tr("SMS from"), $0)] } ?? []),
+                                rows: [(tr("Chat"), r.taskTitle)] + (r.from.map { [(tr("SMS from"), $0)] } ?? []),
                                 reason: r.reason)
         case .login(let g, let page):
             var f: ApprovalFace
@@ -338,26 +369,26 @@ struct ApprovalFace {
                 if s.kind == "logins-change" {
                     let lines = ShownChange.lines(s) ?? []
                     f = ApprovalFace(symbol: "square.and.pencil", kind: tr("Change in 1Password"), headline: lines.first ?? tr("Change"), lines: Array(lines.dropFirst()),
-                                     rows: [(tr("Task"), s.task)], reason: s.reason)
+                                     rows: [(tr("Chat"), s.task)], reason: s.reason)
                 } else if let c = s.card {
                     f = ApprovalFace(symbol: "creditcard.fill", kind: tr("Payment"), headline: sites, big: c.amount.isEmpty ? nil : c.amount,
-                                     rows: [(tr("Card"), s.items?.first.map(itemLabel) ?? tr("Card")), (tr("Task"), s.task), (tr("Valid for"), paymentScope(c.submit))],
+                                     rows: [(tr("Card"), s.items?.first.map(itemLabel) ?? tr("Card")), (tr("Chat"), s.task), (tr("Valid for"), paymentScope(c.submit))],
                                      reason: s.reason, danger: true)
                 } else {
                     f = ApprovalFace(symbol: "key.fill", kind: tr("Website login"), headline: sites,
                                      lines: (s.items ?? []).map { ApprovalFace.itemLine(ApprovalFace.repeatsSite($0.title, hosts: (s.sites ?? []) + [$0.host]) ? nil : itemLabel($0), vault: s.vaultName($0.vault), manager: page.manager(of: $0.vault)) },
-                                     rows: [(tr("Task"), s.task), (tr("Lasts"), tr("{n} h, only these logins", ["n": (s.minutes ?? 120) / 60]))], reason: s.reason)
+                                     rows: [(tr("Chat"), s.task), (tr("Lasts"), tr("{n} h, only these logins", ["n": (s.minutes ?? 120) / 60]))], reason: s.reason)
                 }
             } else if let m = g.mint, m.reveal == true {
                 // Fixed device wording so the server cannot disguise a reveal ("Fills at once") as a normal approval.
                 f = ApprovalFace(symbol: "exclamationmark.triangle.fill", kind: tr("Connector sign-in"),
                                  headline: tr("Hand {name} back to the server?", ["name": m.name]),
-                                 rows: [(tr("Effect"), tr("Every task can then use it without asking."))],
+                                 rows: [(tr("Effect"), tr("Every chat can then use it without asking."))],
                                  reason: tr("Its sign-in goes back to the server, readable by it."), danger: true)
             } else if g.mint != nil {
                 f = ApprovalFace(symbol: "key.fill", kind: tr("Connector sign-in"),
                                  headline: g.sites.joined(separator: ", "),
-                                 rows: [(tr("Task"), g.taskTitle), (tr("Lasts"), "\(g.minutes / 60) h")],
+                                 rows: [(tr("Chat"), g.taskTitle), (tr("Lasts"), "\(g.minutes / 60) h")],
                                  reason: g.reason,
                                  warning: tr("This phone refreshes the sign-in itself; the server gets only an access token that ends within an hour."))
             } else {
@@ -366,7 +397,7 @@ struct ApprovalFace {
                                  kind: card ? tr("Payment") : g.kind == "change" ? tr("Change in 1Password") : tr("Website login"),
                                  headline: g.sites.joined(separator: ", "), big: card ? g.amount : nil,
                                  lines: g.items.map { ApprovalFace.itemLine($0.id == nil ? tr("Any login for {host}", ["host": $0.host]) : ApprovalFace.repeatsSite($0.title, hosts: g.sites + [$0.host]) ? nil : $0.title, vault: g.vaultNames?[$0.vault] ?? $0.vault, manager: page.manager(of: $0.vault)) },
-                                 rows: [(tr("Task"), g.taskTitle), (tr("Lasts"), card ? paymentScope(g.submit == true) : "\(g.minutes / 60) h")], reason: g.reason, danger: card)
+                                 rows: [(tr("Chat"), g.taskTitle), (tr("Lasts"), card ? paymentScope(g.submit == true) : "\(g.minutes / 60) h")], reason: g.reason, danger: card)
             }
             if ApproveActions.loginCannotShow(g) { f.cannot = tr("This change cannot be shown as it would be signed. Update Taskdesk on the server, then look again.") }
             return f

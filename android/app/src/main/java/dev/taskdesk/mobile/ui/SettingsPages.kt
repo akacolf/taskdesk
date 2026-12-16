@@ -182,7 +182,7 @@ internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions:
             item { NoteRow(personal.note) }
             item { Head(tr(b.TASK_LIST)) }
             if (me != null) item { SwitchRow(tr(b.WORKING_SEPARATELY), tr("On: the chips Needs you and Working. Off: one chip, Active. On all your devices."), me.workingChip, !offline, actions.workingChip) }
-            item { PersonalSwitch(personal, "bots", true, tr(b.SHOW_BOTS), tr("Bots: sessions with a scheduled job that wake up on their own; off hides them for you, your Bots keep waking up"), offline) }
+            item { PersonalSwitch(personal, "bots", true, tr(b.SHOW_BOTS), tr("Bots: chats with a schedule that wake up on their own; off hides them for you, your Bots keep waking up"), offline) }
             // A shared server only (the web's): hides the Mine / Everyone switch.
             if (me?.multiplayer == true) item { PersonalSwitch(personal, "onlyMine", false, tr(b.ONLY_MINE), tr("Hides the Mine / Everyone switch; your own setting"), offline) }
 
@@ -196,14 +196,14 @@ internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions:
             }
 
             item { Head(tr(b.NEEDS_YOU)) }
-            item { PersonalSwitch(personal, "smartOrder", false, tr(b.SORT_URGENCY), tr("Quietly puts the most important sessions in Needs you at the top"), offline, undo = b.SORT_URGENCY) }
+            item { PersonalSwitch(personal, "smartOrder", false, tr(b.SORT_URGENCY), tr("Quietly puts the most important chats in Needs you at the top"), offline, undo = b.SORT_URGENCY) }
             item { SwitchRow(tr(b.NEXT_TASK), tr("Off: the chat stays open and its note has a Next button. This device only."), autoNext, true, actions.autoNext) }
-            item { PersonalSwitch(personal, "quietFyi", true, tr(b.QUIET_FYI), tr("On (default): a workflow run or a Bot's wake-up with only a low-impact report (an FYI, routine work) goes back to Scheduled or Bots; the report stays in its chat"), offline) }
+            item { PersonalSwitch(personal, "quietFyi", true, tr(b.QUIET_FYI), tr("On (default): a scheduled run or a Bot's wake-up with only a low-impact report (an FYI, routine work) goes back to Scheduled or Bots; the report stays in its chat"), offline) }
 
             item { Head(tr(b.NEW_TASKS)) }
             item { DefaultFolderRow(personal, actions.folders, offline) }
             item { SetFoot(tr("New chats with the Automatic folder start here when your message names no project; a project you name still wins. None: your Source folder")) }
-            item { PersonalSwitch(personal, "sameTask", false, tr(b.SAME_TASK), tr("Agents keep follow-ups in the current session and skip split proposals"), offline) }
+            item { PersonalSwitch(personal, "sameTask", false, tr(b.SAME_TASK), tr("Agents keep follow-ups in the current chat and skip split proposals"), offline) }
             // An older server does not say it and has no phone route for it: no switch.
             me?.namesInAppLanguage?.let { on ->
                 item { SwitchRow(tr(b.NAMES_IN_APP_LANGUAGE), tr("On all your devices."), on, !offline, actions.namesInAppLanguage) }
@@ -233,7 +233,7 @@ internal fun VoicePage(me: Me?, isServer: Boolean, offline: Boolean, actions: Se
     SettingsPage(tr(SettingsTree.section("voice").key), onBack) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
             item { Spacer8() }
-            if (me != null) item { SwitchRow(tr(v.VOICE_INPUT), tr("The mic in the reply box and in New task. Off when you dictate with another tool. On all your devices."), me.voice != false, !offline, actions.voice) }
+            if (me != null) item { SwitchRow(tr(v.VOICE_INPUT), tr("The mic in the reply box and in New chat. Off when you dictate with another tool. On all your devices."), me.voice != false, !offline, actions.voice) }
             item {
                 Column {
                     SpeechServiceRow(speech, isServer, offline, open = { sub = "service" }) {
@@ -426,7 +426,7 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                 val again = open?.second == "again"
                 AddClaude(client, shared = true, again = a.takeIf { again }, upgrade = a.takeIf { !again }, me = viewer.me, onCancel = { open = null }) { email, _ ->
                     open = null; error = null
-                    note = if (again) tr("{name} is signed in again.", "name" to a.title) else tr("{email} added. Your tasks now get your claude.ai connectors.", "email" to email)
+                    note = if (again) tr("{name} is signed in again.", "name" to a.title) else tr("{email} added. Your chats now get your claude.ai connectors.", "email" to email)
                     actions.loadUsage()
                 }
             }
@@ -625,7 +625,7 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Column(Modifier.weight(1f)) {
                                                     Text(tr("Switch account"), fontWeight = FontWeight.SemiBold, color = p.ink)
-                                                    Text(tr("Put another account first for new tasks; tasks that wait on a usage limit go on with it"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                                                    Text(tr("Put another account first for new chats; chats that wait on a usage limit go on with it"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                                                 }
                                                 Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint)
                                             }
@@ -633,7 +633,7 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                                     }
                                 }
                                 item(key = "order-note") {
-                                    Text(tr("Your tasks use the first account in your order that has room. Pull down to check every account now."),
+                                    Text(tr("Your chats use the first account in your order that has room. Pull down to check every account now."),
                                         style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.padding(horizontal = 4.dp))
                                 }
                             }
@@ -935,7 +935,7 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
                     }
                 }
             }
-            Text(tr("The model new tasks start on. Automatic picks one for each task by how hard it looks. A model you pick in a task wins there."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+            Text(tr("The model new chats start on. Automatic picks one for each chat by how hard it looks. A model you pick in a chat wins there."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
         }
         if (auto) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(tr(A.AUTOMATIC_PREFERS), color = p.ink)
@@ -953,7 +953,7 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
                     } }, SegmentedButtonDefaults.itemShape(i, modes.size), enabled = !offline) { Text(tr(label), maxLines = 1) }
                 }
             }
-            Text(tr("How often Automatic takes the strong model. Economy saves usage, Quality runs every task on the strong model."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+            Text(tr("How often Automatic takes the strong model. Economy saves usage, Quality runs every chat on the strong model."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
         }
         if (ready.size > 1) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(tr(A.SUBSCRIPTION_ORDER), color = p.ink)

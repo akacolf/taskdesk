@@ -1726,7 +1726,7 @@ async function confirmOnComputer({ task, command, kind, purpose, timeoutMs }) {
       parent.flashFrame(true);
     }
     if (Notification.isSupported()) new Notification({ title: L('Taskdesk asks'), body: message }).show();
-    const buttons = [L('Allow for this task'), L('Don’t allow'), ...(full ? [L('Show the command')] : [])];
+    const buttons = [L('Allow for this chat'), L('Don’t allow'), ...(full ? [L('Show the command')] : [])];
     for (;;) {
       const r = await box({ type: 'question', title: L('Run on this computer?'), message, detail, buttons, defaultId: 1, cancelId: 1, noLink: true });
       if (ac.signal.aborted) return false;
@@ -1909,7 +1909,7 @@ function menu() {
     ...(MAC ? [] : [{
       label: L('File'),
       submenu: [
-        item('New Task', 'new', 'Cmd+N'),
+        item('New Chat', 'new', 'Cmd+N'),
         item('Command Palette…', 'palette', 'Cmd+K'),
         { type: 'separator' },
         ...appItems,
@@ -1918,7 +1918,7 @@ function menu() {
         { label: L('Set Up a New Server…'), click: () => openNewServer() },
         ...taskdeskCloudItems(),
         ...cloudItems(),
-        ...(computer ? [{ label: computerLabel(), enabled: false }, ...(computer.grants().size ? [{ label: L('Ask Again for Every Task'), click: () => (computer.forgetGrants(), menu()) }] : [])] : []),
+        ...(computer ? [{ label: computerLabel(), enabled: false }, ...(computer.grants().size ? [{ label: L('Ask Again for Every Chat'), click: () => (computer.forgetGrants(), menu()) }] : [])] : []),
         ...(upd && upd.state() !== 'off' ? [{ type: 'separator' }, { label: updateLabel(), click: () => updateNow() }] : []),
         { type: 'separator' },
         { role: 'quit', label: WIN ? L('Exit') : L('Quit') },
@@ -1941,7 +1941,7 @@ function menu() {
     {
       label: L('File'),
       submenu: [
-        item('New Task', 'new', 'Cmd+N'),
+        item('New Chat', 'new', 'Cmd+N'),
         item('Command Palette…', 'palette', 'Cmd+K'),
         { type: 'separator' },
         serverMenu(),
@@ -1967,7 +1967,7 @@ function menu() {
           ],
         },
     {
-      label: L('Task'),
+      label: L('Chat'),
       submenu: [
         // The same names and keys as ⌘K (commands in web/App.tsx).
         item('Write a Reply', 'reply', 'Enter', true),
@@ -1979,13 +1979,13 @@ function menu() {
         { type: 'separator' },
         item('Stop Agent', 'stop', 'X', true),
         item('Rewind…', 'rewind', 'Shift+R', true),
-        item('End Workflow', 'unschedule'),
+        item('End Schedule', 'unschedule'),
         { type: 'separator' },
         item('Model…', 'model'),
         item('Run On…', 'place', 'Shift+P', true),
         { type: 'separator' },
         item('Open a Link…', 'links', 'L', true),
-        item('Terminal in Task Folder', 'terminal', 'T', true),
+        item('Terminal in Chat Folder', 'terminal', 'T', true),
         item('Rename…', 'rename'),
       ],
     },
@@ -1995,13 +1995,13 @@ function menu() {
         // Same names and order as the tabs of the web app (TABS in web/App.tsx), so ⌘1 to ⌘5 open the same view.
         item('Needs You', 'tab-input', 'Cmd+1'),
         item('Working', 'tab-working', 'Cmd+2'),
-        item('Archive', 'tab-archived', 'Cmd+3'),
+        item('Archived', 'tab-archived', 'Cmd+3'),
         item('Later', 'tab-reminders', 'Cmd+4'),
         item('Scheduled', 'tab-workflows', 'Cmd+5'),
         { type: 'separator' },
-        item('Next Task', 'next', 'J', true),
-        item('Previous Task', 'prev', 'K', true),
-        item('Search Tasks', 'search', '/', true),
+        item('Next Chat', 'next', 'J', true),
+        item('Previous Chat', 'prev', 'K', true),
+        item('Search Chats', 'search', '/', true),
         { type: 'separator' },
         item('To-dos', 'todos', 'G T', true),
       ],
@@ -2963,7 +2963,7 @@ function cloudItems() {
           defaultId: 1,
           cancelId: 1,
           message: L('Delete this server at {provider}?', { provider: name }),
-          detail: L('Taskdesk does not delete it for you. This opens the server “{server}” in {provider}’s console, where you delete it. Everything on it (tasks, files, sign-ins) goes with it, and {provider} stops billing it.', { server: c.name || c.id, provider: name }),
+          detail: L('Taskdesk does not delete it for you. This opens the server “{server}” in {provider}’s console, where you delete it. Everything on it (chats, files, sign-ins) goes with it, and {provider} stops billing it.', { server: c.name || c.id, provider: name }),
         });
         if (r.response === 0) void shell.openExternal(cloudCreate.PROVIDERS[c.provider].consoleUrl(c.id));
       },

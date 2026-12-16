@@ -348,7 +348,7 @@ async function onboardingRoute(ctx: Ctx, body: Record<string, unknown>) {
     let note: string | undefined;
     if (then === 'agent') {
       const ready = DEMO || (await modelsReady(person, claudeBin())).ready;
-      if (!ready) note = 'No model is ready, so no setup task started; the checklist stays open.';
+      if (!ready) note = 'No model is ready, so no setup chat started; the checklist stays open.';
       else {
         const r = await startSetupAgent(ctx, null);
         if ('error' in r) note = r.error;

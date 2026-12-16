@@ -193,7 +193,7 @@ function askText(a) {
   }
   const time = a.minutes % 60 === 0 ? L('{n} h', { n: a.minutes / 60 }) : L('{n} min', { n: a.minutes });
   // A connector's sign-in or a key: no site, nothing typed into a page.
-  if (a.mint?.reveal) return { title: L('Taskdesk: hand the {name} back to the server?', { name: a.mint.name }), info: [L('Every task can then use it without asking.'), dot([a.reason, source])].filter(Boolean).join('\n') };
+  if (a.mint?.reveal) return { title: L('Taskdesk: hand the {name} back to the server?', { name: a.mint.name }), info: [L('Every chat can then use it without asking.'), dot([a.reason, source])].filter(Boolean).join('\n') };
   if (a.kind === 'secret') return { title: L('Taskdesk: let an agent use {sites}?', { sites }), info: [dot([a.taskTitle, time, source]), a.mint ? L('This computer refreshes the sign-in itself; the server gets only an access token that ends within an hour.') : ''].filter(Boolean).join('\n') };
   const extra = a.items.filter((i) => !repeatsSite(i.title, [...a.sites, i.host])).map((i) => i.title).join(', ');
   return { title: L('Taskdesk: sign you in to {sites}?', { sites }), info: [extra, dot([a.taskTitle, time, source])].filter(Boolean).join('\n') };

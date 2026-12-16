@@ -130,7 +130,7 @@ struct FolderConnectorsView: View {
             data = d
             rules = d.rules
             def = d.default
-            note = (true, tr("Connectors saved. Sessions use them from their next turn."))
+            note = (true, tr("Connectors saved. Chats use them from their next turn."))
         } catch {
             note = (false, tr("Could not save the connectors: {error}", ["error": error.localizedDescription]))
         }
