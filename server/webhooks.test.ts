@@ -141,7 +141,7 @@ describe('payload parsing & untrusted framing', () => {
     assert.equal(webhooks.parseWebhookPayload('{"text":"ok"}', 'application/xml').ok, false);
   });
 
-  test('takes GitHub, Sentry and Linear deliveries as they are sent', () => {
+  test('takes GitHub, Sentry, Linear and GitLab deliveries as they are sent', () => {
     const gh = webhooks.webhookEvent({ 'x-github-event': 'workflow_run', 'x-github-delivery': '72d3162e-cc78-11e3-81ab-4c9367dc0958' });
     assert.deepEqual(gh, { sender: 'GitHub', event: 'workflow_run', delivery: '72d3162e-cc78-11e3-81ab-4c9367dc0958' });
     assert.equal(webhooks.webhookEvent({ 'content-type': 'application/json' }), null);
@@ -182,6 +182,34 @@ describe('payload parsing & untrusted framing', () => {
     }
     const linear = webhooks.parseWebhookPayload(JSON.stringify({ action: 'update', data: { title: 'Fix login' } }), 'application/json', { sender: 'Linear', event: 'Issue' });
     assert.equal(linear.ok && linear.payload.title, 'Linear Issue update: Fix login');
+
+    // GitLab (X-Gitlab-Event "Merge Request Hook", …): the event without " Hook", the action or status of its own
+    // shape, and its web links (`url`, `web_url`) kept; the clone, avatar and account links left out.
+    const glEv = webhooks.webhookEvent({ 'x-gitlab-event': 'Merge Request Hook', 'idempotency-key': 'a0000000-0000-0000-0000-000000000009' });
+    assert.deepEqual(glEv, { sender: 'GitLab', event: 'Merge Request', delivery: 'a0000000-0000-0000-0000-000000000009' });
+    const glUser = { name: 'Rev', username: 'rev', avatar_url: 'https://gitlab.example.com/uploads/rev.png', web_url: 'https://gitlab.example.com/rev' };
+    const glProject = { path_with_namespace: 'acme/app', web_url: 'https://gitlab.example.com/acme/app', git_http_url: 'https://gitlab.example.com/acme/app.git', git_ssh_url: 'git@gitlab.example.com:acme/app.git' };
+    const mr = { object_kind: 'merge_request', user: glUser, project: glProject, object_attributes: { iid: 12, title: 'Fix login', action: 'open', state: 'opened', url: 'https://gitlab.example.com/acme/app/-/merge_requests/12' } };
+    const glMr = webhooks.parseWebhookPayload(JSON.stringify(mr), 'application/json', glEv);
+    assert.equal(glMr.ok, true);
+    if (glMr.ok) {
+      assert.equal(glMr.payload.title, 'GitLab Merge Request open: Fix login');
+      assert.equal(glMr.payload.source, 'GitLab');
+      assert.doesNotMatch(glMr.payload.text, /avatar|git_http_url|gitlab\.example\.com\/rev"/);
+      assert.match(glMr.payload.text, /"username": "rev"/);
+      assert.deepEqual(webhooks.deliveryLinks(glMr.payload.text), ['https://gitlab.example.com/acme/app/-/merge_requests/12'], 'the merge request, not its project or who opened it');
+    }
+    const glTitle = (event: string, body: unknown) => {
+      const r = webhooks.parseWebhookPayload(JSON.stringify(body), 'application/json', webhooks.webhookEvent({ 'x-gitlab-event': event }));
+      return r.ok ? r.payload.title : r.error;
+    };
+    assert.equal(glTitle('Pipeline Hook', { object_kind: 'pipeline', object_attributes: { id: 7, status: 'failed', name: null }, merge_request: { iid: 12, title: 'Fix login' } }), 'GitLab Pipeline failed: Fix login');
+    assert.equal(glTitle('Pipeline Hook', { object_kind: 'pipeline', object_attributes: { id: 8, status: 'success', name: 'Nightly' } }), 'GitLab Pipeline success: Nightly');
+    assert.equal(glTitle('Job Hook', { object_kind: 'build', build_name: 'test', build_status: 'failed' }), 'GitLab Job failed: test');
+    assert.equal(glTitle('Issue Hook', { object_kind: 'issue', object_attributes: { title: 'Crash on start', action: 'close' } }), 'GitLab Issue close: Crash on start');
+    assert.equal(glTitle('Note Hook', { object_kind: 'note', object_attributes: { note: 'LGTM' }, merge_request: { title: 'Fix login' } }), 'GitLab Note: Fix login');
+    assert.equal(glTitle('Deployment Hook', { object_kind: 'deployment', status: 'success', environment: 'production' }), 'GitLab Deployment success');
+    assert.equal(glTitle('Release Hook', { object_kind: 'release', action: 'create', name: 'v1.2.0' }), 'GitLab Release create: v1.2.0');
 
     // A huge payload is cut, not refused; a delivery that does send `text` is read as before.
     const big = webhooks.parseWebhookPayload(JSON.stringify({ commits: 'x'.repeat(40_000) }), 'application/json', gh);
@@ -386,6 +414,38 @@ describe('HTTP trigger & management routes', () => {
     );
   });
 
+  test('GitLab: a retry with the same Idempotency-Key gets the first answer instead of a second task', async () => {
+    const started: string[] = [];
+    const { token } = webhooks.createWebhook(null, { name: 'GitLab' });
+    await withServer(
+      (req, res) => {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+        void routes.handleIncomingWebhook(req, res, url, {
+          startTask: async (_ctx, opts) => {
+            started.push(opts.title ?? '');
+            return { status: 201, body: { ok: true, taskId: `task-${started.length}`, created: true } };
+          },
+        });
+      },
+      async (baseUrl) => {
+        const send = (key: string) =>
+          fetch(`${baseUrl}/webhook/${token}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-gitlab-event': 'Pipeline Hook', 'idempotency-key': key, 'x-gitlab-event-uuid': `uuid-${key}` },
+            body: JSON.stringify({ object_kind: 'pipeline', object_attributes: { id: 7, status: 'failed' }, merge_request: { title: 'Fix login' } }),
+          });
+        const first = await send('a0000000-0000-0000-0000-000000000001');
+        assert.equal(first.status, 201);
+        const again = await send('a0000000-0000-0000-0000-000000000001');
+        assert.equal(again.headers.get('idempotent-replay'), 'true');
+        assert.equal((await again.json()).taskId, 'task-1');
+        const other = await send('a0000000-0000-0000-0000-000000000002');
+        assert.equal((await other.json()).taskId, 'task-2');
+        assert.deepEqual(started, ['GitLab Pipeline failed: Fix login', 'GitLab Pipeline failed: Fix login']);
+      },
+    );
+  });
+
   test('management API blocks agents from creating or revoking webhooks and allows the person', async () => {
     const router = new Router();
     routes.register(router);
@@ -542,6 +602,27 @@ test('a delivery goes to the open task whose agent produced one of its links', a
     const ciLinks = webhooks.deliveryLinks(parsedCi.payload.text);
     assert.deepEqual(ciLinks, ['https://github.com/acme/app/actions/runs/99', pr]);
     assert.deepEqual(webhooks.taskForLinks(null, ciLinks), { taskId: main, link: pr });
+  }
+
+  // GitLab: a pipeline that ran for a merge request names it (`merge_request.url`), so its result goes to the task
+  // that opened that merge request.
+  const glMr = 'https://gitlab.example.com/acme/app/-/merge_requests/5';
+  const glTask = mk('opened the MR');
+  tool(glTask, `View it on GitLab:\n  ${glMr}\n`);
+  const pipeline = {
+    object_kind: 'pipeline',
+    object_attributes: { id: 99, status: 'failed', url: 'https://gitlab.example.com/acme/app/-/pipelines/99' },
+    merge_request: { iid: 5, title: 'Fix', url: glMr },
+    user: { username: 'bot', web_url: 'https://gitlab.example.com/bot', avatar_url: 'https://gitlab.example.com/bot.png' },
+    project: { web_url: 'https://gitlab.example.com/acme/app', git_http_url: 'https://gitlab.example.com/acme/app.git' },
+    commit: { id: 'abc', url: 'https://gitlab.example.com/acme/app/-/commit/abc' },
+  };
+  const parsedGl = webhooks.parseWebhookPayload(JSON.stringify(pipeline), 'application/json', { sender: 'GitLab', event: 'Pipeline' });
+  assert.equal(parsedGl.ok, true);
+  if (parsedGl.ok) {
+    const glLinks = webhooks.deliveryLinks(parsedGl.payload.text);
+    assert.ok(glLinks.includes(glMr) && !glLinks.some((u) => u.endsWith('/bot') || u.endsWith('/acme/app')), glLinks.join(' '));
+    assert.deepEqual(webhooks.taskForLinks(null, glLinks), { taskId: glTask, link: glMr });
   }
 
   // A pull_request object that already carries `html_url` keeps dropping its API `url` so the link is not repeated.

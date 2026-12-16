@@ -60,18 +60,19 @@ With **May reply to existing chats** on, a delivery without `taskId` that names 
 - The message goes in as Taskdesk, not as you, framed as untrusted input like any webhook text, with the link it matched. It answers no card you have open.
 - No chat produced any of the links: a new chat starts as before. A webhook without **May reply to existing chats** works as before.
 
-## From GitHub, Sentry or Linear
+## From GitHub, GitLab, Sentry or Linear
 
-These services post their own JSON, without a `text` field. Paste the webhook URL into their webhook settings as it is; Taskdesk tells them apart by their event header (`X-GitHub-Event`, `Sentry-Hook-Resource`, `Linear-Event`):
+These services post their own JSON, without a `text` field. Paste the webhook URL into their webhook settings as it is; Taskdesk tells them apart by their event header (`X-GitHub-Event`, `X-Gitlab-Event`, `Sentry-Hook-Resource`, `Linear-Event`):
 
-- The chat's title says what happened, for example `GitHub workflow_run completed: CI` or `Sentry issue created: TypeError …`. The text is the delivery's JSON (GitHub's API links and account pages left out — with PR references in CI payloads turned into their web links so replies route back to the PR's chat — cut to 32,000 characters), framed as untrusted input like any other webhook text.
+- The chat's title says what happened, for example `GitHub workflow_run completed: CI`, `GitLab Pipeline failed: Fix login` or `Sentry issue created: TypeError …`. The text is the delivery's JSON (GitHub's API links, GitLab's clone and avatar links and both services' account pages left out — with PR references in CI payloads turned into their web links so replies route back to the PR's chat — cut to 32,000 characters), framed as untrusted input like any other webhook text.
 - GitHub: either content type works (`application/json`, or the default `application/x-www-form-urlencoded`). GitHub's `ping`, sent when you add the hook, gets `200 OK` and starts no chat.
-- A redelivery (a timeout, a `5xx`, or **Redeliver** in GitHub) within 15 minutes gets the first answer again, with `Idempotent-Replay: true`, instead of starting a second chat. Taskdesk matches it by the delivery's id (`X-GitHub-Delivery`, Sentry's `Request-ID`, `Linear-Delivery`). Any other caller can do the same with an `Idempotency-Key` header.
+- GitLab: in the project's **Settings › Webhooks**, paste the URL and pick the events (for example **Pipeline events** and **Merge request events**). A pipeline that ran for a merge request names it, so with **May reply to existing chats** its result goes to the chat that opened that merge request. GitLab's own **Secret token** is not needed: the URL is the secret.
+- A redelivery (a timeout, a `5xx`, or **Redeliver** in GitHub) within 15 minutes gets the first answer again, with `Idempotent-Replay: true`, instead of starting a second chat. Taskdesk matches it by the delivery's id (`X-GitHub-Delivery`, Sentry's `Request-ID`, `Linear-Delivery`, GitLab's `Idempotency-Key`, sent by GitLab 17.4 and newer). Any other caller can do the same with an `Idempotency-Key` header.
 - Pick only the events you want a chat for: every delivery starts a chat, and the 10-per-minute limit below still holds. Deliveries over 1 MiB (a push with very many commits, for example) are refused with `413`.
 
 ## Limits and status codes (`404` vs `429`)
 
-- **Body size:** 64 KiB maximum, 1 MiB for a delivery from GitHub, Sentry or Linear (`413 Payload Too Large` when exceeded); `text` is limited to 32,000 characters.
+- **Body size:** 64 KiB maximum, 1 MiB for a delivery from GitHub, GitLab, Sentry or Linear (`413 Payload Too Large` when exceeded); `text` is limited to 32,000 characters.
 - **Rate limit:** 10 requests per minute per webhook token. The counter runs **only after** a valid token is matched:
   - Unknown, malformed, or revoked tokens always receive **`404 Not Found`** (so unauthenticated callers cannot probe whether webhooks are enabled or guess valid tokens).
   - A valid token that exceeds 10 requests per minute receives **`429 Too Many Requests`** with a `Retry-After` header.

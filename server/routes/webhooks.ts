@@ -155,7 +155,7 @@ export async function handleIncomingWebhook(
   }
 
   // A sender that delivers again (a timeout, a 5xx, Redeliver) gets the first answer instead of starting a second
-  // task: GitHub, Sentry and Linear by their delivery id, anything else by an Idempotency-Key. Called before anything
+  // task: GitHub, GitLab, Sentry and Linear by their delivery id, anything else by an Idempotency-Key. Called before anything
   // awaits, so the body is hashed as it comes in.
   await idempotent(`webhook:${rec.id}`, req, res, async () => {
     const rl = checkWebhookRateLimit(rec.id);

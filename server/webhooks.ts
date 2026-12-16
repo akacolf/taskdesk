@@ -6,7 +6,7 @@
 //   SHA-256 hashes in `<DATA_DIR>/webhooks.json` (mode 0600, written atomically).
 // - Token lookup compares every stored hash in constant time (timingSafeEqual).
 // - Per-token sliding-window rate limit (10 requests/minute) and strict body size limit (64 KiB; 1 MiB for the
-//   deliveries of GitHub, Sentry and Linear).
+//   deliveries of GitHub, GitLab, Sentry and Linear).
 // - Incoming text is framed as untrusted external input so the agent knows where it came from and does not treat it as
 //   direct user authorization for destructive or sensitive actions.
 import crypto from 'node:crypto';
@@ -18,7 +18,7 @@ import { setAside } from './setaside.ts';
 
 export const WEBHOOK_PREFIX = '/webhook/';
 export const WEBHOOK_BODY_LIMIT = 64 * 1024;
-// GitHub, Sentry and Linear send their whole event (form-encoded by GitHub's default), often over 64 KiB.
+// GitHub, GitLab, Sentry and Linear send their whole event (form-encoded by GitHub's default), often over 64 KiB.
 export const WEBHOOK_SENDER_BODY_LIMIT = 1024 * 1024;
 export const WEBHOOK_MAX_TEXT = 32_000;
 export const WEBHOOK_MAX_TITLE = 120;
@@ -254,28 +254,36 @@ export function extractWebhookToken(pathname: string, authHeader?: string): stri
 }
 
 /** Senders that post their own JSON (no `text` field), told apart by their event header; their delivery id lets a
- *  redelivery get the first answer instead of starting a second task. */
+ *  redelivery get the first answer instead of starting a second task. GitLab names the event "Pipeline Hook", "Merge
+ *  Request Hook", …; it keeps its `Idempotency-Key` across the retries of one delivery (GitLab 17.4 and newer). */
 const SENDERS = [
   { name: 'GitHub', event: 'x-github-event', delivery: 'x-github-delivery' },
   { name: 'Sentry', event: 'sentry-hook-resource', delivery: 'request-id' },
   { name: 'Linear', event: 'linear-event', delivery: 'linear-delivery' },
+  { name: 'GitLab', event: 'x-gitlab-event', delivery: 'idempotency-key' },
 ] as const;
 
 export type WebhookEvent = { sender: string; event: string; delivery?: string };
 
-/** The sender and event of a GitHub, Sentry or Linear delivery, from its headers (null: an ordinary call). */
+/** The sender and event of a GitHub, GitLab, Sentry or Linear delivery, from its headers (null: an ordinary call). */
 export function webhookEvent(headers: http.IncomingHttpHeaders): WebhookEvent | null {
   for (const s of SENDERS) {
     const event = headers[s.event];
     if (typeof event !== 'string' || !event.trim()) continue;
     const delivery = headers[s.delivery];
-    return { sender: s.name, event: event.trim().slice(0, 40), ...(typeof delivery === 'string' ? { delivery } : {}) };
+    const name = s.name === 'GitLab' ? event.trim().replace(/\s+Hook$/i, '') : event.trim();
+    return { sender: s.name, event: name.slice(0, 40), ...(typeof delivery === 'string' ? { delivery } : {}) };
   }
   return null;
 }
 
 // Where a sender's payload names what happened: a pull request, an issue, a failed run, a Sentry issue, a Linear issue.
 const SUBJECTS = ['pull_request.title', 'issue.title', 'workflow_run.name', 'check_run.name', 'release.name', 'data.issue.title', 'data.event.title', 'data.title'];
+const ACTIONS = ['action', 'data.action'];
+// GitLab's own shape: the merge request or issue in `object_attributes` (with its action), a pipeline's status and the
+// merge request it ran for, a job's name and status, a deployment's status, a release's name.
+const GITLAB_SUBJECTS = ['object_attributes.title', 'merge_request.title', 'issue.title', 'build_name', 'object_attributes.name', 'name'];
+const GITLAB_ACTIONS = ['object_attributes.action', 'object_attributes.status', 'build_status', 'status', 'action'];
 
 function pick(obj: Record<string, unknown>, dotted: string): unknown {
   return dotted.split('.').reduce<unknown>((v, k) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined), obj);
@@ -284,14 +292,17 @@ function pick(obj: Record<string, unknown>, dotted: string): unknown {
 /** A sender's own JSON as a task: what happened as the title, the payload itself (API links and account pages left
  *  out, cut to size) as the text. It stays untrusted input like any other webhook text. */
 function eventPayload(obj: Record<string, unknown>, ev: WebhookEvent): WebhookPayload {
-  const action = pick(obj, 'action') ?? pick(obj, 'data.action');
-  const subject = SUBJECTS.map((p) => pick(obj, p)).find((v) => typeof v === 'string' && v.trim());
+  const gitlab = ev.sender === 'GitLab';
+  const text1 = (v: unknown) => typeof v === 'string' && !!v.trim();
+  const action = (gitlab ? GITLAB_ACTIONS : ACTIONS).map((p) => pick(obj, p)).find(text1);
+  const subject = (gitlab ? GITLAB_SUBJECTS : SUBJECTS).map((p) => pick(obj, p)).find(text1);
   const title = `${ev.sender} ${ev.event}${typeof action === 'string' ? ` ${action}` : ''}${subject ? `: ${String(subject).trim()}` : ''}`;
   // GitHub repeats dozens of API links in every object (`*_url`, and `url` on api.github.com); the web link (GitHub's
   // `html_url`, Sentry's `web_url`) is the one worth reading. CI payloads (`workflow_run`, `check_run`, `check_suite`)
   // list `pull_requests[]` with only an API `url` and no `html_url`, so turn that PR link into its web link before
-  // dropping the rest of `api.github.com`. An account's page is left out too: every delivery names who sent it, so
-  // that link would send it into any task that once printed it (taskForLinks).
+  // dropping the rest of `api.github.com`. An account's page is left out too (GitHub's `html_url` next to `login`,
+  // GitLab's `web_url` next to `username`): every delivery names who sent it, so that link would send it into any
+  // task that once printed it (taskForLinks).
   let text = JSON.stringify(
     obj,
     function (this: Record<string, unknown>, k, v) {
@@ -301,7 +312,8 @@ function eventPayload(obj: Record<string, unknown>, ev: WebhookEvent): WebhookPa
         if (pr) return `https://github.com/${pr[1]}/pull/${pr[2]}`;
       }
       if (typeof v === 'string' && v.startsWith('https://api.github.com/')) return undefined;
-      return k === 'html_url' && typeof this.login === 'string' ? undefined : v;
+      if (k === 'html_url' && typeof this.login === 'string') return undefined;
+      return k === 'web_url' && typeof this.username === 'string' ? undefined : v;
     },
     1,
   );
