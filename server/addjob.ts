@@ -1,20 +1,18 @@
 // One scheduled job added to a task: the `schedule` tool of an agent (tools.ts) and the New task screen's Repeat
 // (POST /api/tasks with `repeat`, routes/tasks.ts) both go through `addJob`, so both keep the same rules.
 import { randomUUID } from 'node:crypto';
+import { isOneDateCron } from '../web/repeat.ts';
 import { type By, activity } from './activity.ts';
 import { nameJobs } from './runner.ts';
 import { nextCron, personZone, timeLabel, zoneOrNull } from './cronzone.ts';
 import { GATE_MIN_GAP, minGap } from './schedgate.ts';
 import { getTask, updateTask } from './store.ts';
+import { metrics } from './goaltypes.ts';
 
 /** A cron with single spaces between its fields: "0  9 * * *" and "0 9 * * *" are the same job. */
 export const normalizeCron = (raw: string) => raw.trim().replace(/\s+/g, ' ');
 
-/** A cron that fires on one date only (a fixed day of the month in a fixed month): a one-off timer, not a recurring run. */
-export const isOneDateCron = (cron: string) => {
-  const f = cron.trim().split(/\s+/);
-  return f.length === 5 && /^\d+$/.test(f[2]) && /^\d+$/.test(f[3]);
-};
+export { isOneDateCron };
 
 export type CronCheck = { ok: true; cron: string; next: number } | { ok: false; why: 'invalid' | 'one-date' | 'often'; gap?: number };
 
@@ -56,8 +54,10 @@ export function addJob(taskId: string, args: JobArgs) {
   const tz = zoneOrNull(args.tz) ?? personZone(t?.owner);
   const { cron } = args;
   const current = t?.workflow?.jobs ?? [];
-  const old = current.find((j) => normalizeCron(j.cron) === cron);
-  const jobs = current.filter((j) => normalizeCron(j.cron) !== cron);
+  // A Bot's goal check keeps its own job: a schedule with the same time never takes it over (or resumes it).
+  const goalIds = new Set(metrics(t?.bot).map((g) => g.id));
+  const old = current.find((j) => !goalIds.has(j.id) && normalizeCron(j.cron) === cron);
+  const jobs = current.filter((j) => goalIds.has(j.id) || normalizeCron(j.cron) !== cron);
   const next = nextCron(cron, Date.now(), tz)!;
   const gate = args.gate?.trim() || undefined;
   const model = args.model?.trim() || undefined;

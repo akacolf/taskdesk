@@ -15,14 +15,14 @@ const CTRL_RE = /[\u0000-\u001f\u007f]/;
 
 /**
  * Validates an agent-supplied URL before it is stored, rendered as `<a href>`, or passed to `window.open`.
- * Allows `https:`, `http:`, `mailto:`, `taskdesk:`, internal `#/...` app routes, and Taskdesk's own `/preview/...` and
+ * Allows `https:`, `http:`, `mailto:`, `taskdesk:`, internal `#/...` app routes, and Taskdesk's own `/local-browser/...` (and legacy `/preview/...`) and
  * `/s/...` paths; returns null for everything else (including `javascript:`, `vbscript:`, `data:`, control characters).
  */
 export function safeHref(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string') return null;
   const s = raw.trim();
   if (!s || CTRL_RE.test(s)) return null;
-  if (s.startsWith('#/') || s.startsWith('/preview/') || s.startsWith('/s/')) return s;
+  if (s.startsWith('#/') || s.startsWith('/local-browser/') || s.startsWith('/preview/') || s.startsWith('/s/')) return s;
   let u: URL;
   try {
     u = new URL(s);
@@ -81,13 +81,13 @@ export function localhostIsMac(server: boolean, task: Pick<Task, 'place'> | null
   return server ? task.place === MAC_PLACE : !task.place || task.place === 'mac';
 }
 
-/** A link a click opens in the preview next to the chat: a tailnet or claude.ai page, a share link of the Taskdesk
+/** A link a click opens in the local browser next to the chat: a tailnet or claude.ai page, a share link of the Taskdesk
  *  network, or localhost when it is the computer's. */
 export function previewable(url: string, macLocalhost: boolean): boolean {
   return PREVIEW_OK.test(url) && (macLocalhost || !LOCAL.test(url));
 }
 
-/** Asks App to open a link in the preview (Mac app, a previewable page); false when App did not take it. */
+/** Asks App to open a link in the local browser (Mac app, a previewable page); false when App did not take it. */
 export const PREVIEW_LINK = 'taskdesk:preview-link';
 export function previewLink(l: { label: string; url: string }): boolean {
   return !window.dispatchEvent(new CustomEvent(PREVIEW_LINK, { detail: l, cancelable: true }));
@@ -107,7 +107,7 @@ export type LinkRemember = 'once' | 'session' | 'forever';
 const CHOICE_KEY = 'taskdesk:link-choice';
 export const isHow = (v: string | null): v is LinkHow => v === 'server' || v === 'here' || v === 'app';
 
-/** Asks App to open a link in the preview of the open task (the "Preview" choice); false when App did not take it
+/** Asks App to open a link in the local browser of the open task (the "Local browser (integrated)" choice); false when App did not take it
  *  (no open task). */
 export const APP_LINK = 'taskdesk:app-link';
 function appLink(url: string): boolean {

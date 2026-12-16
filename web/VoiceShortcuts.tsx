@@ -1,12 +1,10 @@
 // Settings › Voice › Shortcuts: the keys of voice input in one box, each a row with its keys and a click to change
 // them. Hold to talk and Hands-free are this computer's dictation keys (the desktop app, electron/dictation.cjs; the
-// menu View › Dictation shows the same); Voice message is the app's own key (keymap `reply.voice`, the same as
-// Settings › Keybindings, so it follows the person to every device).
+// menu View › Dictation shows the same).
 import { useEffect, useState } from "react";
-import { api } from "./api.ts";
 import { useT } from "./i18n.ts";
 import { keyText } from "./keys.ts";
-import { actionById, clashes, customKeys, keysOf, onKeysChange, recordingKeys, seqText, setCustomKeys, stepOf, withKeys } from "./keymap.ts";
+import { recordingKeys } from "./keymap.ts";
 import { SetGroup, SetRow } from "./Settings.tsx";
 import { Button, IconButton, Kbd } from "./ui.tsx";
 import { I } from "./icons.tsx";
@@ -24,7 +22,6 @@ type DesktopKeys = {
 const app = () => (window as Window & { taskdeskApp?: DesktopKeys }).taskdeskApp;
 
 const TOGGLE_DEFAULT = "Control+Alt+D";
-const VOICE_ID = "reply.voice";
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD_NAME: Record<string, string> = { "⌃": "Ctrl", "⌥": "Alt", "⇧": "Shift", "⌘": "Ctrl" };
 
@@ -51,7 +48,7 @@ function KeyField({ keys, recording, onClick, label, mine, onReset, resetTip }: 
   return (
     <span className="kb-cell">
       {mine && onReset && (
-        <IconButton size="xs" label={resetTip ?? ""} tip={resetTip} onClick={onReset}>
+        <IconButton size="sm" label={resetTip ?? ""} tip={resetTip} onClick={onReset}>
           <I.rewind />
         </IconButton>
       )}
@@ -67,14 +64,10 @@ export function VoiceShortcuts({ flash }: { flash: (text: string) => void }) {
   const tr = useT();
   const desktop = app();
   const [dict, setDict] = useState<DictKeys | null>(null);
-  const [rec, setRec] = useState<"hold" | "toggle" | "voice" | null>(null);
-  const [map, setMap] = useState(customKeys);
-  useEffect(() => onKeysChange(() => setMap(customKeys())), []);
+  const [rec, setRec] = useState<"hold" | "toggle" | null>(null);
   const load = () => (desktop?.dictShortcuts ? desktop.dictShortcuts().then(setDict, () => setDict(null)) : Promise.resolve());
   useEffect(() => void load(), []);
 
-  const voice = actionById(VOICE_ID);
-  const voiceKeys = voice ? keysOf(voice, map) : [];
   const mac = isMac();
 
   const setDictKeys = async (patch: { fn?: boolean; key?: string; toggle?: string }, undo: { fn?: boolean; key?: string; toggle?: string }) => {
@@ -84,46 +77,18 @@ export function VoiceShortcuts({ flash }: { flash: (text: string) => void }) {
     else record(tr("Changed a voice shortcut"), () => desktop?.setDictShortcuts?.(undo).then(() => load()));
   };
 
-  // Hands-free and Voice message: every key goes here while one records (keymap.ts lets no shortcut run meanwhile).
+  // Hands-free: every key goes here while recording (keymap.ts lets no shortcut run meanwhile).
   useEffect(() => {
-    if (rec !== "toggle" && rec !== "voice") return;
+    if (rec !== "toggle") return;
     recordingKeys((e) => {
       if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return setRec(null);
-      if (rec === "toggle") {
-        const acc = accelOf(e, mac);
-        if (!acc) return;
-        setRec(null);
-        if (dict && acc !== dict.toggle) void setDictKeys({ toggle: acc }, { toggle: dict.toggle });
-        return;
-      }
-      const s = stepOf(e);
-      if (!s || !voice) return;
+      const acc = accelOf(e, mac);
+      if (!acc) return;
       setRec(null);
-      void saveVoice(seqText([s]));
+      if (dict && acc !== dict.toggle) void setDictKeys({ toggle: acc }, { toggle: dict.toggle });
     });
     return () => recordingKeys(null);
   }, [rec]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const saveVoice = async (keys: string | null) => {
-    if (!voice) return;
-    if (keys) {
-      const taken = clashes(voice, keys, customKeys());
-      if (taken.length) return flash(tr("{keys} is used by {names}.", { keys: keyText(keys), names: taken.map((a) => tr(a.label)).join(", ") }));
-    }
-    const was = customKeys();
-    const next = withKeys(voice, keys, was);
-    setCustomKeys(next);
-    try {
-      await api.setKeybinding(VOICE_ID, Object.prototype.hasOwnProperty.call(next, VOICE_ID) ? next[VOICE_ID] : null);
-      record(tr("Changed a voice shortcut"), async () => {
-        setCustomKeys(was);
-        await api.setKeybinding(VOICE_ID, Object.prototype.hasOwnProperty.call(was, VOICE_ID) ? was[VOICE_ID] : null);
-      });
-    } catch (e) {
-      setCustomKeys(was);
-      flash(tr("Could not save the key: {error}", { error: (e as Error).message }));
-    }
-  };
 
   const learnHold = async () => {
     if (!desktop?.learnDictKey || !dict?.hold || rec === "hold") return;
@@ -144,59 +109,48 @@ export function VoiceShortcuts({ flash }: { flash: (text: string) => void }) {
   const holdDefault = (h: Hold) => h.fn && !h.key;
 
   return (
-    <SetGroup title={tr("Shortcuts")}>
-      {(!dict || dict.hold) && (
-        <SetRow label={tr("Hold to talk")} tip={tr("Hold the key, speak, let go: the text goes where the cursor is, in any app.")}>
-          {dict?.hold ? (
-            <span className="kb-cell">
-              {!holdDefault(dict.hold) && (
-                <IconButton size="xs" label={tr("Back to {keys}", { keys: "fn" })} tip={tr("Back to {keys}", { keys: "fn" })} onClick={() => void setDictKeys({ fn: true, key: "fn" }, { fn: dict.hold!.fn, key: dict.hold!.key ?? "fn" })}>
-                  <I.rewind />
-                </IconButton>
-              )}
-              <Button size="sm" variant="outline" className={`kb-key${rec === "hold" ? " kb-rec" : ""}${holdDefault(dict.hold) ? "" : " kb-mine"}`} tip={rec === "hold" ? undefined : tr("Change the key")} onClick={() => void learnHold()} aria-busy={rec === "hold"}>
-                {rec === "hold" ? tr("Hold the new key…") : holdKeys(dict.hold).map((k, i) => (
-                  <span key={k} className="keys-part">
-                    {i > 0 && <span className="muted"> {tr("or")} </span>}
-                    <Kbd>{k}</Kbd>
-                  </span>
-                ))}
-                <span className="sr-only">{tr("Change the key for {name}", { name: tr("Hold to talk") })}</span>
-              </Button>
-            </span>
+    <div className="voice-shortcuts">
+      <SetGroup title={tr("Shortcuts")}>
+        {(!dict || dict.hold) && (
+          <SetRow label={tr("Hold to talk")} tip={tr("Hold the key, speak, let go: the text goes where the cursor is, in any app.")}>
+            {dict?.hold ? (
+              <span className="kb-cell">
+                {!holdDefault(dict.hold) && (
+                  <IconButton size="sm" label={tr("Back to {keys}", { keys: "fn" })} tip={tr("Back to {keys}", { keys: "fn" })} onClick={() => void setDictKeys({ fn: true, key: "fn" }, { fn: dict.hold!.fn, key: dict.hold!.key ?? "fn" })}>
+                    <I.rewind />
+                  </IconButton>
+                )}
+                <Button size="sm" variant="outline" className={`kb-key${rec === "hold" ? " kb-rec" : ""}${holdDefault(dict.hold) ? "" : " kb-mine"}`} tip={rec === "hold" ? undefined : tr("Change the key")} onClick={() => void learnHold()} aria-busy={rec === "hold"}>
+                  {rec === "hold" ? tr("Hold the new key…") : holdKeys(dict.hold).map((k, i) => (
+                    <span key={k} className="keys-part">
+                      {i > 0 && <span className="muted"> {tr("or")} </span>}
+                      <Kbd>{k}</Kbd>
+                    </span>
+                  ))}
+                  <span className="sr-only">{tr("Change the key for {name}", { name: tr("Hold to talk") })}</span>
+                </Button>
+              </span>
+            ) : (
+              onlyApp
+            )}
+          </SetRow>
+        )}
+        <SetRow label={tr("Hands-free")} tip={tr("Press once to start dictating, again to stop.")} {...(dict?.taken ? { status: tr("Another app has this key. Pick another one.") } : {})}>
+          {dict ? (
+            <KeyField
+              keys={accelText(dict.toggle)}
+              label={tr("Hands-free")}
+              recording={rec === "toggle" ? tr("Press keys…") : null}
+              onClick={() => setRec((r) => (r === "toggle" ? null : "toggle"))}
+              mine={dict.toggle !== TOGGLE_DEFAULT}
+              resetTip={tr("Back to {keys}", { keys: keyText(accelText(TOGGLE_DEFAULT)) })}
+              onReset={() => void setDictKeys({ toggle: TOGGLE_DEFAULT }, { toggle: dict.toggle })}
+            />
           ) : (
             onlyApp
           )}
         </SetRow>
-      )}
-      <SetRow label={tr("Hands-free")} tip={tr("Press once to start dictating, again to stop.")} {...(dict?.taken ? { status: tr("Another app has this key. Pick another one.") } : {})}>
-        {dict ? (
-          <KeyField
-            keys={accelText(dict.toggle)}
-            label={tr("Hands-free")}
-            recording={rec === "toggle" ? tr("Press keys…") : null}
-            onClick={() => setRec((r) => (r === "toggle" ? null : "toggle"))}
-            mine={dict.toggle !== TOGGLE_DEFAULT}
-            resetTip={tr("Back to {keys}", { keys: keyText(accelText(TOGGLE_DEFAULT)) })}
-            onReset={() => void setDictKeys({ toggle: TOGGLE_DEFAULT }, { toggle: dict.toggle })}
-          />
-        ) : (
-          onlyApp
-        )}
-      </SetRow>
-      {voice && (
-        <SetRow label={tr("Voice message in a task")} tip={tr("Records a voice message in the reply box: ↵ sends, esc deletes.")}>
-          <KeyField
-            keys={voiceKeys.join(" or ")}
-            label={tr("Voice message in a task")}
-            recording={rec === "voice" ? tr("Press keys…") : null}
-            onClick={() => setRec((r) => (r === "voice" ? null : "voice"))}
-            mine={Object.prototype.hasOwnProperty.call(map, VOICE_ID)}
-            resetTip={tr("Back to {keys}", { keys: keyText(voice.keys.join(", ")) })}
-            onReset={() => void saveVoice(null)}
-          />
-        </SetRow>
-      )}
-    </SetGroup>
+      </SetGroup>
+    </div>
   );
 }

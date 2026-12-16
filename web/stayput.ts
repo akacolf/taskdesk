@@ -71,7 +71,7 @@ export const AGENT_KEY_ACTIONS: ReadonlySet<string> = new Set([
   'todos.next', 'todos.previous', 'todos.open', 'todos.search', 'todos.view',
   'connectors.search', 'connectors.folders',
   'bots.all',
-  'task.find', 'task.newest', 'task.steps', 'task.changes', 'task.files', 'task.links', 'task.preview', 'task.preview-full',
+  'task.find', 'task.newest', 'task.steps', 'task.changes', 'task.files', 'task.links', 'task.local-browser', 'task.local-browser-full',
   'task.side-chat-previous', 'task.side-chat-next', 'task.tab-before', 'task.tab-after',
   'task.image-previous', 'task.image-next', 'task.image-zoom-in', 'task.image-zoom-out', 'task.image-fit',
   'task.details', 'task.side-panel', 'task.sidebar', 'task.back', 'task.forward',

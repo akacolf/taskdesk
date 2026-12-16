@@ -12,6 +12,7 @@ import { ago } from "./md.tsx";
 import { commentsText, embedAspect, fileName, readWidgetMsg, widgetDoc, type Picked, type WidgetComment, type WidgetTheme, type WidgetVersion } from "./widget.ts";
 import { isTyping } from "./typing.ts";
 import { useT } from "./i18n.ts";
+import { isDark, useIsDark } from "./theme.ts";
 import { Button, IconButton, Select } from "./ui.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { Dialog, DialogContent, DialogPortal, DialogTitle } from "./components/ui/dialog.tsx";
@@ -29,7 +30,7 @@ function theme(): WidgetTheme {
     add: v("--add", "#15803d"),
     del: v("--del", "#b42318"),
     font: getComputedStyle(document.body).fontFamily || "system-ui, sans-serif",
-    dark: matchMedia("(prefers-color-scheme: dark)").matches,
+    dark: isDark(),
   };
 }
 
@@ -44,7 +45,8 @@ function Frame({ html, id, taskId, fill, picking, onPick, frameRef }: FrameProps
   const own = useRef<HTMLIFrameElement>(null);
   const ref = frameRef ?? own;
   const [height, setHeight] = useState(120);
-  const doc = useMemo(() => widgetDoc(html, id, theme()), [html, id]);
+  const dark = useIsDark();
+  const doc = useMemo(() => widgetDoc(html, id, theme()), [html, id, dark]); // eslint-disable-line react-hooks/exhaustive-deps
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
   useEffect(() => {
@@ -218,10 +220,10 @@ export function FullView({ id: startId, taskId, title, versions, onClose }: { id
   );
 }
 
-/** Opens a widget page in the preview beside the chat (its own address, server/widgetpreview.ts). */
+/** Opens a widget page in the local browser beside the chat (its own address, server/widgetpreview.ts). */
 async function openInPreview(taskId: string, id: string, title: string, url: string | undefined) {
   // Asked each time: the server's address stays the same, but a stored one may be gone (an old token).
-  const u = (await api.widgetPreview(taskId, id).then((r) => r.url, () => null)) ?? url;
+  const u = (await api.widgetLocalBrowser(taskId, id).then((r) => r.url, () => null)) ?? url;
   if (u) previewLink({ label: title, url: u });
 }
 
@@ -241,8 +243,8 @@ export function WidgetCard({ id, taskId, title, html, folded, aspect, at, versio
             <span className="wdg-title">{title}</span>
             {all.length > 1 && <span className="wdg-vtag">{n === all.length - 1 ? tr("Latest") : `v${n + 1}`}</span>}
           </Button>
-          <Button size="sm" variant="primary" className="wdg-preview" onClick={() => void openInPreview(taskId, id, title, url)} tip={tr("Open in preview")}>
-            {tr("Open in preview")}
+          <Button size="sm" variant="primary" className="wdg-preview" onClick={() => void openInPreview(taskId, id, title, url)} tip={tr("Open in the local browser")}>
+            {tr("Open in the local browser")}
           </Button>
           <IconButton size="sm" onClick={() => download(title, html)} tip={tr("Download")} label={tr("Download")}>
             <I.download />
@@ -270,7 +272,8 @@ export function WidgetCard({ id, taskId, title, html, folded, aspect, at, versio
 export function WidgetThumb({ id, html }: { id: string; html: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.2);
-  const doc = useMemo(() => widgetDoc(html, `${id}-thumb`, theme()), [html, id]);
+  const dark = useIsDark();
+  const doc = useMemo(() => widgetDoc(html, `${id}-thumb`, theme()), [html, id, dark]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const el = box.current;
     if (!el) return;

@@ -107,6 +107,43 @@ suspend fun Api.githubLogin(): String =
 suspend fun Api.githubLoginState(id: String): GithubDevice =
     json.decodeFromString(GithubDevice.serializer(), call("/api/github/login/" + java.net.URLEncoder.encode(id, "UTF-8")))
 
+/** GET/POST /api/github/app (server/github.ts `GithubApp`): the GitHub App the person's GitHub sign-in goes through.
+ *  `signedOut` after a change: the sign-in belonged to the other app and is gone. */
+@Serializable data class GithubAppState(
+    val slug: String = "",
+    val clientId: String = "",
+    val own: Boolean = false,
+    val installUrl: String = "",
+    val signedIn: Boolean = false,
+    val signedOut: Boolean? = null,
+)
+
+/** The check of a GitHub App's slug and client ID before it goes out: the same rule and words as kit/lib/githubapp.mjs
+ *  `appProblem` (the web's Settings › GitHub and the server use that one; the server checks again). */
+object GithubAppRule {
+    private val SLUG = Regex("^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,33}$")
+    private val CLIENT_ID = Regex("^(?:Iv1\\.[0-9a-f]{16}|Iv23[A-Za-z0-9]{16})$")
+    private val CLIENT_START = Regex("^(?:Iv1\\.|Iv23)")
+
+    /** What is wrong with them, in the app's language, or null when both are fine. */
+    fun problem(slug: String, clientId: String): String? {
+        val s = slug.trim()
+        val id = clientId.trim()
+        if (s.isEmpty()) return tr("The app's slug is missing (the last part of github.com/apps/<slug>).")
+        if (!SLUG.matches(s)) return tr("The slug has only lowercase letters, digits and single dashes, like my-taskdesk-agents (the last part of github.com/apps/<slug>).")
+        if (id.isEmpty()) return tr("The client ID is missing (the app's settings page on GitHub shows it).")
+        if (!CLIENT_ID.matches(id)) {
+            if (CLIENT_START.containsMatchIn(id)) {
+                if (id.length < 20) return tr("That client ID is too short: a GitHub App's has 20 characters. Copy it again from the app's settings page on GitHub.")
+                if (id.length > 20) return tr("That client ID is too long: a GitHub App's has 20 characters. Copy it again from the app's settings page on GitHub.")
+                return tr("That client ID has a character a GitHub App's does not have. Copy it again from the app's settings page on GitHub.")
+            }
+            return tr("That is not a GitHub App client ID: it starts with Iv1. or Iv23 (the app's settings page on GitHub shows it; not the app ID number).")
+        }
+        return null
+    }
+}
+
 /** Whether GitHub is signed in on the server (GET /api/github/app). */
 suspend fun Api.githubSignedIn(): Boolean =
     (json.parseToJsonElement(call("/api/github/app")).jsonObject["signedIn"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"

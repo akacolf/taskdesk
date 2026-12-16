@@ -1,7 +1,7 @@
 import XCTest
 @testable import Taskdesk
 
-/// Elements picked in the preview, read back from a message: every case of web/picker.cases.json, the same cases
+/// Elements picked in the local browser (or, in older messages, the preview), read back from a message: every case of web/picker.cases.json, the same cases
 /// web/picker.test.ts runs against splitPicks (web/picker.ts).
 final class PicksTests: XCTestCase {
     struct Cases: Decodable { var cases: [Case] }
@@ -19,7 +19,7 @@ final class PicksTests: XCTestCase {
     }
 
     func testHeadMatchesTheWeb() {
-        XCTAssertEqual(PickedBlock.head, "Elements picked in the preview (each one's screenshot is the image named):")
+        XCTAssertEqual(PickedBlock.head, "Elements picked in the local browser (each one's screenshot is the image named):")
     }
 }
 
@@ -71,7 +71,7 @@ final class PreviewLinkTests: XCTestCase {
         XCTAssertEqual(PreviewLink.name(url: "https://x.example/a", label: " Pricing v2 "), "Pricing v2")
         XCTAssertEqual(PreviewLink.name(url: "https://box.tailXXXX.ts.net:8443/versions.html", label: ""), "box:8443/versions.html")
         XCTAssertEqual(PreviewLink.detail("/preview/abcdefghijklmnopqrstuv/docs/My%20Plan.md"), "docs/My Plan.md")
-        XCTAssertEqual(PreviewLink.detail("/preview/abcdefghijklmnopqrstuv/"), "Files of this task")
+        XCTAssertEqual(PreviewLink.detail("/preview/abcdefghijklmnopqrstuv/"), "Files of this chat")
         let now = 1_800_000_000_000.0
         XCTAssertEqual(PreviewLink.ago(now - 10_000, now: now), "now")
         XCTAssertEqual(PreviewLink.ago(now - 5 * 60_000, now: now), "5 min")
