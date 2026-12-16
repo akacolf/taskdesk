@@ -76,7 +76,7 @@ test("a message from another task's agent gets a row right before it", async () 
   const i = evs.findIndex((e) => e.kind === 'activity');
   assert.ok(i >= 0 && evs[i].kind === 'activity' && evs[i].text === 'Message from the agent of' && evs[i].ref?.id === a.id);
   const msg = evs.slice(i).find((e) => e.kind === 'user');
-  assert.ok(msg && msg.kind === 'user' && msg.text.endsWith('\nUse the brand tone.') && msg.text.startsWith('[A note from the agent of the task "Sender"'), 'the message follows');
+  assert.ok(msg && msg.kind === 'user' && msg.text.endsWith('\nUse the brand tone.') && msg.text.startsWith('[A note from the agent of the chat "Sender"'), 'the message follows');
   assert.equal(msg.kind === 'user' && msg.by, 'system', 'a note of another agent is not the person\'s message');
 });
 
@@ -157,7 +157,7 @@ test('ui open_artifact / open_browser leave one page row with the address and wh
   await t.ui({ action: 'open_browser', url: 'https://example.com/' });
   const pages = store.getEvents(a.id).flatMap((e) => (e.kind === 'activity' && e.act === 'page' ? [[e.text, e.url, e.where, e.label]] : []));
   assert.deepEqual(pages, [
-    ['Opened box.tailxxxx.ts.net:5300 in the preview', 'https://box.tailXXXX.ts.net:5300/', 'preview', 'Plan page'],
+    ['Opened box.tailxxxx.ts.net:5300 in the local browser', 'https://box.tailXXXX.ts.net:5300/', 'local-browser', 'Plan page'],
     ['Opened example.com in the browser', 'https://example.com/', 'browser', ''],
   ]);
 });

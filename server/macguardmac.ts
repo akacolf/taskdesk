@@ -354,7 +354,7 @@ export function askHere(req: { id: unknown; rev?: unknown; task: unknown; taskTi
     rev,
     run: async () => {
       if (p.gone) return;
-      const r = await shown(p, { title: 'Taskdesk: use this computer?', info: `${String(req.taskTitle ?? '').slice(0, 120)}\n\n${String(req.reason ?? '').slice(0, 1200)}`, window: macWindow() });
+      const r = await shown(p, { title: 'Taskdesk: use this computer?', info: `${String(req.reason ?? '').slice(0, 1200)}\n\n${String(req.taskTitle ?? '').slice(0, 120)}`, window: macWindow() });
       if (p.gone) return;
       if (!r.ok || typeof r.minutes !== 'number') return answer({ id, rev, ok: false });
       const now = Date.now();

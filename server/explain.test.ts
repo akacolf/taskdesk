@@ -67,7 +67,7 @@ test('the task prompt says how to handle an explain click', () => {
 
 test('the task prompt shows built pages in the preview next to the chat', async () => {
   const p = agentAppend('Ann');
-  assert.match(p, /`ui` open_artifact/);
+  assert.match(p, /`ui` open_local_browser/);
   assert.match(p, /put the link on the card too/);
   // The design-options guide lives in the widget tool (loaded when used); the prompt points there.
   assert.match(p, /The `widget` tool says how to build the page/);

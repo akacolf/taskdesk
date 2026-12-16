@@ -164,3 +164,13 @@ test("Move to a protected vault… from the phone app: the suggestions (not the 
   assert.equal((moved.body as { moved: number }).moved, 1);
   assert.deepEqual(((await callApi(LOCAL_CTX, 'GET', `/api/passwords/${from}/suggestions`)).body as { suggestions: unknown[] }).suggestions, []);
 });
+
+test('the one-time switch to the bound key: GET /api/passwords/switch says the phone, whether the device is known, and the computers', async () => {
+  const r = await callApi(LOCAL_CTX, 'GET', '/api/passwords/switch');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  // In process there is no device to tell (no socket); no computer is set up here.
+  assert.deepEqual(r.body, { phone: false, viewer: false, computers: [] });
+  const page = (await callApi(LOCAL_CTX, 'GET', '/api/passwords')).body as { viewer: boolean; computers: unknown[] };
+  assert.equal(page.viewer, false);
+  assert.deepEqual(page.computers, []);
+});

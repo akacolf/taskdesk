@@ -17,10 +17,10 @@ const FIRST = 6;
 const FOLD_KEY = 'panel:artifacts-folded';
 // Only what opens as a page here (the preview next to the chat, or a design page full screen); images, videos and
 // pull requests are in Outputs below.
-const VIEWABLE = new Set<ArtifactItem['kind']>(['page', 'preview']);
+const VIEWABLE = new Set<ArtifactItem['kind']>(['page', 'local-browser']);
 
 export function ArtifactsPanel({ task, events, onPreview }: { task: Task; events: ChatEvent[] | undefined; onPreview?: (p: { url: string; label: string }) => void }) {
-  const items = useMemo(() => collectArtifacts((events ?? []) as Parameters<typeof collectArtifacts>[0], task.previews ?? []).filter((it) => VIEWABLE.has(it.kind) && (it.kind !== 'preview' || onPreview)), [events, task.previews, onPreview]);
+  const items = useMemo(() => collectArtifacts((events ?? []) as Parameters<typeof collectArtifacts>[0], task.localBrowserPages ?? []).filter((it) => VIEWABLE.has(it.kind) && (it.kind !== 'local-browser' || onPreview)), [events, task.localBrowserPages, onPreview]);
   const tr = useT();
   const [all, setAll] = useState(false);
   // Folds with a click on its heading (or Enter), like the panel's other sections; kept on this device.
@@ -35,7 +35,7 @@ export function ArtifactsPanel({ task, events, onPreview }: { task: Task; events
   const shown = all ? items : items.slice(0, FIRST);
   const open = (it: ArtifactItem, el: HTMLElement) => {
     if (it.kind === 'page') setPage(it);
-    else if (it.kind === 'preview') onPreview?.({ url: it.url, label: it.title });
+    else if (it.kind === 'local-browser') onPreview?.({ url: it.url, label: it.title });
     else if (it.kind === 'media') setMedia({ path: it.path, from: el.getBoundingClientRect() });
     else openExternal(it.url);
   };
@@ -84,7 +84,7 @@ export function ArtifactsPanel({ task, events, onPreview }: { task: Task; events
 
 function tip(it: ArtifactItem) {
   if (it.kind === 'page') return t('Open full screen');
-  if (it.kind === 'preview') return t('{url} · opens next to the chat', { url: it.url });
+  if (it.kind === 'local-browser') return t('{url} · opens next to the chat', { url: it.url });
   if (it.kind === 'media') return it.path;
   return t('{pr} · opens on GitHub', { pr: `${it.repo}#${it.number}` });
 }

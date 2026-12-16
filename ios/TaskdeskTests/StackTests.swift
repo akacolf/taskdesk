@@ -55,4 +55,27 @@ final class StackTests: XCTestCase {
             XCTAssertEqual(got, c.want, c.name)
         }
     }
+
+    func testNavigate() {
+        let cards = ["a", "b", "c"].map { StackCard(id: $0, question: $0, options: [], rev: 1, state: "open") }
+        XCTAssertEqual(Stacks.navigate(cards, from: "a", direction: 1), "b")
+        XCTAssertEqual(Stacks.navigate(cards, from: "c", direction: 1), "a")
+        XCTAssertEqual(Stacks.navigate(cards, from: "a", direction: -1), "c")
+        XCTAssertEqual(Stacks.navigate(cards, from: "b", direction: -1), "a")
+    }
+
+    func testApplyingClosed() {
+        let card = StackCard(id: "a", question: "Merge?", options: [], rev: 1, state: "open")
+        let s1 = ChatEvent(id: "s1", at: 1, kind: "stack", cards: [card])
+        let s2 = ChatEvent(id: "s2", at: 2, kind: "stack", closed: "Closed by server", cards: [card])
+        let ask = ChatEvent(id: "a1", at: 3, kind: "ask", question: "Wait?")
+
+        let patched = Stacks.applyingClosed([s1, s2, ask], closed: ["s1": "Closed by you", "s2": "Override", "a1": "Ignored"])
+        XCTAssertEqual(patched[0].closed, "Closed by you")
+        XCTAssertEqual(patched[1].closed, "Closed by server")
+        XCTAssertNil(patched[2].closed)
+        XCTAssertNil(Stacks.openStack(patched))
+        // Rollback (removing from closed map) restores the open stack.
+        XCTAssertEqual(Stacks.openStack(Stacks.applyingClosed([s1, s2], closed: [:]))?.id, "s1")
+    }
 }

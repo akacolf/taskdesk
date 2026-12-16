@@ -128,6 +128,28 @@ test('labels: made when used, renamed and removed everywhere', () => {
   assert.deepEqual(issues.findIssue('ann', i.id)!.labels, []);
 });
 
+test('Manage tags: an unused tag survives reload for its creator alone', () => {
+  const name = 'Launch';
+  const tag = issues.setLabel('ann', { name, color: '#123456' });
+  assert.deepEqual(tag, { name, color: '#123456' });
+  const seesTag = (person: string, value: string) => issues.listIssues(person).labels.find((l) => l.name === value);
+  issues.resetIssuesCache();
+  assert.deepEqual(seesTag('ann', name), tag);
+  assert.equal(seesTag('bob', name), undefined);
+  assert.ok(!issues.listIssues('ann', { task: 'none' }).labels.length);
+  issues.setLabel('bob', { name });
+  issues.setLabel('ann', { was: name, name: 'Release', color: '#abcdef' });
+  assert.deepEqual(seesTag('ann', 'Release'), { name: 'Release', color: '#abcdef' });
+  assert.equal(seesTag('ann', name), undefined);
+  assert.deepEqual(seesTag('bob', name), tag);
+  assert.equal(seesTag('bob', 'Release'), undefined);
+  issues.removeLabel('bob', 'Release');
+  assert.ok(seesTag('ann', 'Release'));
+  issues.removeLabel('ann', 'Release');
+  assert.equal(seesTag('ann', 'Release'), undefined);
+  issues.removeLabel('bob', name);
+});
+
 test('labels: Bob cannot rename, recolour or remove a label on Ann\'s private issue', () => {
   const a = issues.addIssue(ann, { title: 'Ann alone', labels: ['secret'] });
   const b = issues.addIssue(bob, { title: 'Bob alone', labels: ['secret'] });
@@ -218,10 +240,12 @@ test('a task a person starts gets its issue; it follows the task: title, folder 
   const h = issues.addIssue(ann, { title: 'Handed over', assignee: null });
   const t4 = store.createTask({ prompt: 'x', cwd: dir, model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
   issues.startedByAgent('ann', h.id, t4.id);
-  assert.deepEqual([issues.findIssue('ann', h.id)!.status, issues.findIssue('ann', h.id)!.assignee], ['progress', 'agent']);
+  // It stays on the person's list (assigned to them) while the agent does it.
+  assert.deepEqual([issues.findIssue('ann', h.id)!.status, issues.findIssue('ann', h.id)!.assignee], ['progress', 'ann']);
+  assert.ok(issues.listIssues('ann', { open: 'mine' }).issues.some((i) => i.id === h.id), 'open=mine lists it');
   store.deleteTask(t4.id);
   const back = issues.findIssue('ann', h.id)!;
-  assert.deepEqual([back.status, back.assignee, back.agentTask], ['backlog', null, undefined]);
+  assert.deepEqual([back.status, back.assignee, back.agentTask], ['todo', 'ann', undefined]);
 
   // The WhatsApp chat, Bots and incognito tasks get none; a task that becomes a Bot loses its issue.
   const wa = store.createTask({ prompt: 'hi', cwd: dir, model: 'm', owner: 'ann', channel: 'whatsapp' } as Parameters<typeof store.createTask>[0]);
@@ -436,4 +460,33 @@ test('an issue\'s title cut at 500 and notes cut at 20,000 never end in half an 
   assert.equal(i.text, 't'.repeat(499));
   assert.equal(i.notes, 'n'.repeat(19_999));
   assert.match(rules.issueChangeText({ ...i, text: `${'q'.repeat(38)}😀 more` } as unknown as Parameters<typeof rules.issueChangeText>[0], { status: 'done' }), /“q{38}…”/);
+});
+
+test('agentTodos: server guard and prompt rules for auto, ask (default) and off', async () => {
+  const { agentAppend, todoRule } = await import('./prompts.ts');
+  const offFor = (p: string) => p === 'ann';
+  // New issue without assignee defaults to the person -> refused when off.
+  assert.ok(issues.agentTodoRefusal('ann', undefined, { title: 'Pay bill' }, offFor));
+  assert.ok(issues.agentTodoRefusal('ann', undefined, { title: 'Pay bill', assignee: 'me' }, offFor));
+  // Backlog (assignee: null) or agent's own issue: allowed even when off.
+  assert.equal(issues.agentTodoRefusal('ann', undefined, { title: 'Refactor', assignee: null }, offFor), null);
+  assert.equal(issues.agentTodoRefusal('ann', undefined, { title: 'Chat work', assignee: 'agent' }, offFor), null);
+  // Editing or deleting Ann's own to-do: refused; editing an agent issue: allowed.
+  assert.ok(issues.agentTodoRefusal('ann', { assignee: 'ann' }, { status: 'done' }, offFor));
+  assert.ok(issues.agentTodoRefusal('ann', { assignee: 'ann' }, undefined, offFor));
+  assert.equal(issues.agentTodoRefusal('ann', { assignee: 'agent' }, { status: 'review' }, offFor), null);
+  // Reassigning a backlog issue to Ann: refused; to Bob (not off): allowed.
+  assert.ok(issues.agentTodoRefusal('bob', { assignee: null }, { assignee: 'ann' }, offFor));
+  assert.equal(issues.agentTodoRefusal('bob', { assignee: null }, { assignee: 'bob' }, offFor), null);
+
+  // Prompt rules for all three modes.
+  assert.equal(todoRule('Ann', 'auto'), '');
+  assert.match(todoRule('Ann', 'ask'), /only when Ann tells you to/);
+  assert.match(todoRule('Ann', 'off'), /turned off agent edits of their to-dos/);
+  const offPrompt = agentAppend('Ann', { agentTodos: 'off' });
+  assert.doesNotMatch(offPrompt, /tick it yourself/);
+  assert.match(offPrompt, /only for the backlog/);
+  const askPrompt = agentAppend('Ann', { agentTodos: 'ask' });
+  assert.match(askPrompt, /tick it yourself/);
+  assert.match(askPrompt, /only when Ann tells you to/);
 });
