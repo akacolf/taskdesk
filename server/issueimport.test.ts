@@ -116,6 +116,10 @@ test('CSV: separators, quotes, the columns of Jira, Asana and Trello, dates and 
   const trello = fromCsv(parseCsv('Card ID,Card Name,Card Description,Labels,List Name,Closed,Due Date\nc1,Plan the trip,,travel,To Do,false,\n'), 'my-board.csv');
   assert.deepEqual([trello.items[0].status, trello.items[0].group.name], ['backlog', 'my board']);
   assert.equal(fromCsv(parseCsv('foo,bar\n1,2\n'), 'x.csv').items.length, 0, 'no title column: nothing');
+  // ClickUp: Due Date and Date Created are Unix milliseconds (noon UTC here, the same day in every time zone).
+  assert.deepEqual(['1797422400000', '1797422400', '12345678901'].map(csvDate), ['2026-12-16', '2026-12-16', null]);
+  const clickup = fromCsv(parseCsv('Task ID,Task Name,Status,Due Date,Due Date Text,Date Created,Date Created Text\n86abc,Write report,to do,1797422400000,12/16/2026,1795262400000,11/21/2026\n'), 'clickup.csv');
+  assert.deepEqual([clickup.items[0].due, new Date(clickup.items[0].at).toISOString().slice(0, 10)], ['2026-12-16', '2026-11-21']);
 });
 
 test('CSV import: closed rows are not added, the same file again adds nothing, a newer export closes the done ones', () => {

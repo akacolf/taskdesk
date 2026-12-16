@@ -396,9 +396,14 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (y: number, m: number, d: number) => (m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y < 100 ? 2000 + y : y}-${pad(m)}-${pad(d)}` : null);
 
-/** A date in the exports' forms as YYYY-MM-DD: ISO, Jira's 16/Dec/26, US 12/16/2026, German 16.12.2026, "Dec 16, 2026". */
+/** A date in the exports' forms as YYYY-MM-DD: ISO, Jira's 16/Dec/26, US 12/16/2026, German 16.12.2026, "Dec 16, 2026",
+ * and Unix time in milliseconds or seconds (ClickUp's Due Date and Date Created; the text is in its "… Text" columns). */
 export function csvDate(s: string): string | null {
   const v = s.trim();
+  if (/^\d{10}(?:\d{3})?$/.test(v)) {
+    const d = new Date(v.length === 10 ? +v * 1000 : +v);
+    return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
+  }
   let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
   if (m) return ymd(+m[1], +m[2], +m[3]);
   m = /^(\d{1,2})\/([A-Za-z]{3})[a-z]*\/(\d{2,4})/.exec(v);
