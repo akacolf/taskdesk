@@ -14,7 +14,7 @@ final class NetLinksTests: XCTestCase {
     private static func want(_ w: Cases.Want) -> NetLink? {
         switch w.kind {
         case "share": return w.id.flatMap { id in w.path.map { .share(id: id, path: $0) } }
-        case "preview": return w.path.map { .preview(path: $0) }
+        case "local-browser", "preview": return w.path.map { .localBrowser(path: $0) }
         case "port": return w.port.flatMap { p in w.path.map { .port(port: p, path: $0) } }
         case "server": return w.path.map { .server(path: $0) }
         case "web": return .web

@@ -1,15 +1,17 @@
 // Dictation in the reply box and the new-task box: the mic records, the text comes into the box to edit (voicetext.ts),
 // and Send while recording or transcribing sends the text once it is ready. Older voice messages show as a voice bubble
 // ("Transcribing…", then the text). See web/voice.ts, web/voicetext.ts and server/voice.ts.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { api, type VoiceMeta } from "./api.ts";
 import { watchDictationEdits } from "./dictlearn.ts";
 import { I } from "./icons.tsx";
 import { Button, IconButton } from "./ui/parts.tsx";
 import { askSpeechAgain, clock, micErrorHere, Recorder, voiceBubble, type Recording } from "./voice.ts";
-import { clearError, dropWorking, errorOf, insertAt, previewOf, showBox, watch as watchDictation, working } from "./voicetext.ts";
+import { clearError, dictate, dropWorking, errorOf, insertAt, previewOf, retryFailed, showBox, watch as watchDictation, working } from "./voicetext.ts";
+import * as recorder from "./recorder.ts";
 import { getLang, translate, useT } from "./i18n.ts";
+import { installLive, liveLocale, liveStatus, loadLiveLanguage, localRecognition, LivePreview } from "./livetext.ts";
 
 /** Speech to text for this person: works (`ready`), not set up anywhere yet (`setup`: the mic leads to Settings › Voice),
  *  or voice input turned off (`off`: no mic). Apple Speech in the desktop app on a Mac counts as ready even when the
@@ -91,155 +93,111 @@ function useVoiceAvailable(): SpeechState {
 }
 
 export type Voice = {
+  /** The box this view is for (recorder.ts). */
+  box: string;
   available: boolean;
   /** Speech to text is not set up yet: the mic leads to Settings › Voice. */
   setup: boolean;
   recording: boolean;
+  /** Another box records (one microphone): this box's mic waits. */
+  elsewhere: boolean;
   started: number;
   levels: number[];
-  /** Live on-device Apple Speech partial transcription while recording (grey preview in the box). */
+  /** Live text while recording (grey preview in the box): Apple Speech in the desktop app on a Mac, else the browser's
+   *  own recognition when it runs on this computer (web/livetext.ts). */
   live: string;
   error: string | null;
   start: () => Promise<void>;
-  /** Stops and gives the recording; null when nothing was said (nothing to send). */
+  /** Stops and gives the recording; null when nothing was said (nothing to send). The person's own action only. */
   stop: () => Promise<Recording | null>;
+  /** Deletes the recording: the person's own action only (×, esc). */
   cancel: () => void;
   toggle: () => void;
 };
 
-/** The recorder of one box. `onToggleStop`: what the key or the mic does when it stops a recording (send it). */
-export function useVoice(onToggleStop: (r: Recording | null) => void): Voice {
-  const speechNow = useVoiceAvailable();
-  const available = speechNow === "ready";
-  const rec = useRef<Recorder | null>(null);
-  const [recording, setRecording] = useState(false);
-  const [levels, setLevels] = useState<number[]>([]);
-  const [live, setLive] = useState("");
-  const liveRef = useRef("");
-  const liveIdRef = useRef<number | null>(null);
-  const liveGenRef = useRef(0);
-  const liveBufRef = useRef<ArrayBuffer[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [started, setStarted] = useState(0);
-  const stopRef = useRef(onToggleStop);
-  stopRef.current = onToggleStop;
-
-  useEffect(() => {
-    const d = desktopApple();
-    if (!d?.onAppleSpeechLive) return;
-    return d.onAppleSpeechLive(({ id, text }) => {
-      if (liveIdRef.current !== id) return;
-      liveRef.current = text;
-      setLive(text);
-    });
-  }, []);
-
-  const stopLive = useCallback(async () => {
-    liveGenRef.current += 1;
-    const id = liveIdRef.current;
-    liveIdRef.current = null;
-    liveBufRef.current = [];
-    if (id != null) await desktopApple()?.appleSpeechLiveStop?.(id).catch(() => {});
-  }, []);
-
-  const start = useCallback(async () => {
-    if (rec.current) return;
-    setError(null);
-    setLevels([]);
-    liveRef.current = "";
-    setLive("");
-    liveBufRef.current = [];
-    const d = desktopApple();
-    const canLive = !!(d?.appleSpeechLiveStart && d.appleSpeechLiveChunk && d.appleSpeechLiveStop);
-    const r = new Recorder(
-      (l) => setLevels((all) => [...all.slice(-119), l]),
-      canLive
-        ? (pcm) => {
-            if (liveIdRef.current != null) d.appleSpeechLiveChunk!(liveIdRef.current, pcm);
-            else if (liveBufRef.current.length < 30) liveBufRef.current.push(pcm);
-          }
-        : undefined,
-    );
-    rec.current = r;
-    try {
-      await r.start();
-      // Cancelled or stopped while the mic opened: the recorder closed it again.
-      if (rec.current !== r) return;
-      setStarted(r.started);
-      setRecording(true);
-      if (canLive) {
-        const gen = ++liveGenRef.current;
-        void d.appleSpeechLiveStart!()
-          .then((res) => {
-            if (!res) return;
-            if (liveGenRef.current !== gen || !rec.current) {
-              void d.appleSpeechLiveStop?.(res.id).catch(() => {});
-              return;
-            }
-            liveIdRef.current = res.id;
-            for (const buf of liveBufRef.current) d.appleSpeechLiveChunk!(res.id, buf);
-            liveBufRef.current = [];
-          })
-          .catch(() => {});
-      }
-    } catch (e) {
-      r.cancel();
-      if (rec.current !== r) return;
-      rec.current = null;
-      void stopLive();
-      setError(micErrorHere(e, (s) => translate(getLang(), s)));
-    }
-  }, [stopLive]);
-  const stop = useCallback(async () => {
-    const r = rec.current;
-    rec.current = null;
-    setRecording(false);
-    const heardLive = liveRef.current.trim();
-    liveRef.current = "";
-    setLive("");
-    // Stop the mic and queue this recording now, even if its live recognizer is slow to exit.
-    const liveStopped = stopLive();
-    if (!r) return null;
-    const out = await r.stop();
-    if (!out.heard && !heardLive) return null;
-    return out.seconds >= 0.5 ? { ...out, live: heardLive || undefined, liveStopped } : null;
-  }, [stopLive]);
-  const cancel = useCallback(() => {
-    rec.current?.cancel();
-    rec.current = null;
-    setRecording(false);
-    liveRef.current = "";
-    setLive("");
-    void stopLive();
-  }, [stopLive]);
-  const toggle = useCallback(() => {
-    if (rec.current) void stop().then((r) => stopRef.current(r));
-    else void start();
-  }, [start, stop]);
-  // A recording never outlives its box.
-  useEffect(
-    () => () => {
-      rec.current?.cancel();
-      void stopLive();
+// The app's one recorder (recorder.ts) records with the page's microphone, and with Apple Speech's live text in the
+// desktop app on a Mac.
+let wired = false;
+function wireRecorder() {
+  if (wired) return;
+  wired = true;
+  const d = desktopApple();
+  const live = d?.appleSpeechLiveStart && d.appleSpeechLiveChunk && d.appleSpeechLiveStop ? d : null;
+  recorder.setup(
+    (onLevel, onPcm) => new Recorder(onLevel, onPcm),
+    () =>
+      live && {
+        start: () => live.appleSpeechLiveStart!(),
+        chunk: (id, pcm) => live.appleSpeechLiveChunk!(id, pcm),
+        stop: (id) => live.appleSpeechLiveStop!(id),
+      },
+    (track, onText) => {
+      const C = localRecognition();
+      if (!C) return;
+      const lang = liveLocale(loadLiveLanguage(), navigator.language || "en");
+      const preview = new LivePreview(C, lang, onText);
+      let active = true;
+      void liveStatus(lang, C).then((status) => {
+        if (!active) return;
+        if (status === "downloadable") void installLive(lang, C);
+        if (status === "available") preview.start(track);
+      }).catch(() => {});
+      return () => {
+        active = false;
+        preview.stop();
+      };
     },
-    [stopLive],
   );
-  return { available, setup: speechNow === "setup", recording, started, levels, live, error, start, stop, cancel, toggle };
+  d?.onAppleSpeechLive?.(({ id, text }) => recorder.setLive(id, text));
 }
 
-/** ⌃⌥R in a box: start a voice message, again: send it. */
-export const isVoiceKey = (e: { ctrlKey: boolean; altKey: boolean; metaKey: boolean; code: string }) => e.ctrlKey && e.altKey && !e.metaKey && e.code === "KeyR";
+const NO_LEVELS: number[] = [];
 
-/** ⌃⌥T in a task: transcribe its newest failed voice message again (Chat.tsx). */
-export const isVoiceRetryKey = (e: { ctrlKey: boolean; altKey: boolean; metaKey: boolean; code: string }) => e.ctrlKey && e.altKey && !e.metaKey && e.code === "KeyT";
+/** A box's view on the app's recorder (recorder.ts). `box` names the box (a task's id, "new", …); `onToggleStop`: what
+ *  stopping a recording does while the box is shown (puts the text at the cursor, or sends it). The recording never ends
+ *  with the box: a card, a closed or remounted box, another task or page leave it running, and a recording stopped while
+ *  the box is gone goes to `fallback` (default: the text goes into the box's saved draft, voicetext.ts). */
+export function useVoice(box: string, onToggleStop: (r: Recording | null) => void, opts?: { label?: string; fallback?: (r: Recording | null) => void }): Voice {
+  wireRecorder();
+  const speechNow = useVoiceAvailable();
+  const available = speechNow === "ready";
+  const rec = useSyncExternalStore(recorder.subscribe, () => {
+    const r = recorder.getSnapshot().rec;
+    return r?.box === box ? r : null;
+  });
+  const elsewhere = useSyncExternalStore(recorder.subscribe, () => recorder.busyElsewhere(box));
+  const error = useSyncExternalStore(recorder.subscribe, () => recorder.errorOf(box));
+  const stopRef = useRef(onToggleStop);
+  stopRef.current = onToggleStop;
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+  useEffect(() => recorder.attach(box, (r) => stopRef.current(r)), [box]);
+  const start = useCallback(
+    () =>
+      recorder.start(box, {
+        label: optsRef.current?.label,
+        fallback: optsRef.current?.fallback ?? ((r) => r && dictate(box, r)),
+        micError: (e) => micErrorHere(e, (s) => translate(getLang(), s)),
+      }),
+    [box],
+  );
+  const stop = useCallback(() => recorder.stop(box), [box]);
+  const cancel = useCallback(() => recorder.cancel(box), [box]);
+  const toggle = useCallback(() => {
+    if (recorder.recordingIn(box)) void recorder.finish(box);
+    else void start();
+  }, [box, start]);
+  // No cleanup that stops it: a recording outlives its box (recorder.ts).
+  return { box, available, setup: speechNow === "setup", recording: !!rec, elsewhere, started: rec?.started ?? 0, levels: rec?.levels ?? NO_LEVELS, live: rec?.live ?? "", error, start, stop, cancel, toggle };
+}
+
+export { isVoiceRetryKey, isVoiceCancelKey } from "./voice.ts";
 /** ⌘K "Transcribe the voice message again". */
 export const VOICE_RETRY = "taskdesk:voice-retry";
-/** ⌃⌥X in a task: cancel the transcription of its newest voice message still transcribing (Chat.tsx, #1238). */
-export const isVoiceCancelKey = (e: { ctrlKey: boolean; altKey: boolean; metaKey: boolean; code: string }) => e.ctrlKey && e.altKey && !e.metaKey && e.code === "KeyX";
 /** ⌘K "Cancel the transcription". */
 export const VOICE_CANCEL = "taskdesk:voice-cancel";
 
-/** The mic in the box's bar: starts a voice message. `onStart`: what must happen first, e.g. the closed reply box
+/** The mic in the box's bar: starts dictation into the box. `onStart`: what must happen first, e.g. the closed reply box
  *  opens (and takes the focus) so one click on its mic dictates, no click into the field first (#24). */
 export function VoiceMic({ voice, onStart }: { voice: Voice; onStart?: () => void }) {
   const tr = useT();
@@ -256,18 +214,18 @@ export function VoiceMic({ voice, onStart }: { voice: Voice; onStart?: () => voi
         <I.mic />
       </IconButton>
     );
-  if (!voice.available || voice.recording) return null;
+  // One microphone: while another box records, it stops in that box (or in the recording pill).
+  if (!voice.available || voice.recording || voice.elsewhere) return null;
   return (
     <IconButton
       size="sm"
       className="voice-mic"
-      data-hint="voice"
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => {
         onStart?.();
         void voice.start();
       }}
-      tip={voice.error ?? tr("Dictate: talk, the text comes into the box to edit · ⌃⌥R")}
+      tip={voice.error ?? tr("Dictate: talk, the text comes into the box to edit")}
       label={tr("Dictate")}
     >
       <I.mic />
@@ -286,12 +244,9 @@ export function VoiceError({ voice }: { voice: Voice }) {
  *  the live waveform, and ✓ stops it: the speech is transcribed and cleaned up and comes into the box to edit. */
 export function VoiceBar({ voice }: { voice: Voice }) {
   const tr = useT();
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(t);
-  }, []);
-  const s = Math.max(0, (now - voice.started) / 1000);
+  const s = useSeconds(voice.started);
+  // While a bar shows the recording, the recording pill does not.
+  useEffect(() => recorder.show(voice.box), [voice.box]);
   return (
     <div className="voice-bar voice-pill" role="status" aria-label={tr("Dictating")}>
       <IconButton size="sm" className="voice-bin" onMouseDown={(e) => e.preventDefault()} onClick={voice.cancel} tip={tr("Delete the recording · esc")} label={tr("Delete the recording")}>
@@ -301,6 +256,43 @@ export function VoiceBar({ voice }: { voice: Voice }) {
       <span className="voice-clock">{clock(s)}</span>
       <Bars levels={voice.levels} />
       <button type="button" className="send voice-done" onMouseDown={(e) => e.preventDefault()} onClick={voice.toggle} data-tip={tr("Done: the text comes into the box to edit · ↵")} aria-label={tr("Stop and put the text in the box")}>{/* design-lint: allow the composer's round send knob, as in Chat.tsx */}
+        <I.check />
+      </button>
+    </div>
+  );
+}
+
+/** Seconds since `started`, four times a second. */
+function useSeconds(started: number): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, []);
+  return Math.max(0, (now - started) / 1000);
+}
+
+/** The recording in progress while no box shows it (its reply box closed, another task, a page, Settings): at the
+ *  top over everything, so it is never out of sight. The name opens its box again (`onOpen`), x deletes it, the check
+ *  stops it and its text goes into its box. App renders it once. */
+export function RecordingPill({ onOpen }: { onOpen: (box: string) => void }) {
+  const tr = useT();
+  const rec = useSyncExternalStore(recorder.subscribe, () => recorder.getSnapshot().rec);
+  const pill = useSyncExternalStore(recorder.subscribe, recorder.needsPill);
+  const s = useSeconds(rec?.started ?? 0);
+  if (!rec || !pill) return null;
+  return (
+    <div className="recording-pill voice-pill" role="status" aria-label={tr("Recording")}>
+      <IconButton size="sm" className="voice-bin" onMouseDown={(e) => e.preventDefault()} onClick={() => recorder.cancel(rec.box)} tip={tr("Delete the recording")} label={tr("Delete the recording")}>
+        <I.close />
+      </IconButton>
+      <span className="voice-dot" />
+      <span className="voice-clock">{clock(s)}</span>
+      <Bars levels={rec.levels.slice(-24)} />
+      <button type="button" className="recording-where" onClick={() => onOpen(rec.box)} data-tip={tr("Open where it records")}>{/* design-lint: allow a text link inside the pill */}
+        {rec.label || tr("Recording")}
+      </button>
+      <button type="button" className="send voice-done" onMouseDown={(e) => e.preventDefault()} onClick={() => void recorder.finish(rec.box)} data-tip={tr("Done: the text comes into its box to edit")} aria-label={tr("Stop and put the text in the box")}>{/* design-lint: allow the composer's round send knob, as in Chat.tsx */}
         <I.check />
       </button>
     </div>
@@ -451,7 +443,7 @@ export function VoiceHead({ voice, onRetry, onCancel, dictated = false }: { voic
           icon={<I.close />}
           disabled={cancelling}
           onClick={cancel}
-          tip={cancelError ?? tr("Stop transcribing; the agent gets the audio and the task goes on · ⌃⌥X")}
+          tip={cancelError ?? tr("Stop transcribing; the agent gets the audio and the chat goes on · ⌃⌥X")}
         >
           {tr("Cancel")}
         </Button>
@@ -515,6 +507,74 @@ export function useDictationBox(box: string, ref: React.RefObject<HTMLTextAreaEl
   return useDictation(box);
 }
 
+/** Hold to talk (fn, desktop app): `taskdesk:hold-mark` from App.tsx names the reply box that is listening. */
+export type HoldPhase = "dictating" | "polishing" | null;
+
+export function useHoldMark(ref: React.RefObject<HTMLTextAreaElement | null>): { phase: HoldPhase; levels: number[]; started: number } {
+  const [phase, setPhase] = useState<HoldPhase>(null);
+  const [levels, setLevels] = useState<number[]>([]);
+  const [started, setStarted] = useState(0);
+  const phaseRef = useRef<HoldPhase>(null);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const { el, cls } = (e as CustomEvent<{ el: EventTarget | null; cls: string | null }>).detail ?? {};
+      // A mark for another field clears this box. A clear for another field leaves this box as it is.
+      if (el !== ref.current) {
+        if (!cls) return;
+        phaseRef.current = null;
+        setPhase(null);
+        setStarted(0);
+        setLevels([]);
+        return;
+      }
+      const phaseNext: HoldPhase = cls === "dictating" || cls === "polishing" ? cls : null;
+      phaseRef.current = phaseNext;
+      setPhase(phaseNext);
+      if (phaseNext === "dictating") setStarted((t) => t || Date.now());
+      else if (!phaseNext) {
+        setStarted(0);
+        setLevels([]);
+      }
+    };
+    const onLevel = (e: Event) => {
+      if (phaseRef.current !== "dictating") return;
+      const n = (e as CustomEvent<number>).detail;
+      if (typeof n !== "number") return;
+      setLevels((all) => [...all.slice(-71), n]);
+    };
+    window.addEventListener("taskdesk:hold-mark", on);
+    window.addEventListener("taskdesk:hold-level", onLevel);
+    return () => {
+      window.removeEventListener("taskdesk:hold-mark", on);
+      window.removeEventListener("taskdesk:hold-level", onLevel);
+    };
+  }, [ref]);
+  return { phase, levels, started };
+}
+
+type DesktopHold = { dictateStop?: () => void; dictateCancel?: () => void };
+
+/** The same pill as the mic button, in the reply box only, while fn is held or hands-free is on: × deletes, the time,
+ *  the live waveform, ✓ puts the text in the box. */
+export function HoldBar({ started, levels }: { started: number; levels: number[] }) {
+  const tr = useT();
+  const s = useSeconds(started);
+  const app = (window as Window & { taskdeskApp?: DesktopHold }).taskdeskApp;
+  return (
+    <div className="voice-bar voice-pill" role="status" aria-label={tr("Dictating")}>
+      <IconButton size="sm" className="voice-bin" onMouseDown={(e) => e.preventDefault()} onClick={() => app?.dictateCancel?.()} tip={tr("Delete the recording · esc")} label={tr("Delete the recording")}>
+        <I.close />
+      </IconButton>
+      <span className="voice-dot" />
+      <span className="voice-clock">{clock(s)}</span>
+      <Bars levels={levels} />
+      <button type="button" className="send voice-done" onMouseDown={(e) => e.preventDefault()} onClick={() => app?.dictateStop?.()} data-tip={tr("Done: the text comes into the box to edit · ↵")} aria-label={tr("Stop and put the text in the box")}>{/* design-lint: allow the composer's round send knob, as in Chat.tsx */}
+        <I.check />
+      </button>
+    </div>
+  );
+}
+
 /** The pill in the box's bottom row while its dictated text is being written down: × drops it, "Transcribing…";
  *  the send button next to it sends the text once it is ready. Or why it failed. */
 export function DictationState({ box }: { box: string }) {
@@ -528,6 +588,9 @@ export function DictationState({ box }: { box: string }) {
           <I.close />
         </IconButton>
         <span className="voice-pill-text">{tr("Not transcribed: {error}", { error: d.error ?? "" })}</span>
+        <Button size="sm" variant="ghost" icon={<I.refresh />} onMouseDown={(e) => e.preventDefault()} onClick={() => retryFailed(box)} tip={tr("Try again")}>
+          {tr("Try again")}
+        </Button>
       </div>
     );
   return (

@@ -14,8 +14,8 @@ test('first mouse use shows the hint, a second one right after does not', () => 
   const s = mem();
   assert.equal(onMouse(s, 'archive', 1000), true);
   assert.equal(onMouse(s, 'archive', 2000), false);
-  assert.equal(onMouse(s, 'voice', 3000), false, 'one hint at most every few minutes');
-  assert.equal(onMouse(s, 'voice', 1000 + LIMITS.gap), true);
+  assert.equal(onMouse(s, 'later', 3000), false, 'one hint at most every few minutes');
+  assert.equal(onMouse(s, 'later', 1000 + LIMITS.gap), true);
 });
 
 test('the same hint at most once a day and five times in all', () => {
@@ -38,13 +38,11 @@ test('a learned key is never hinted again', () => {
   assert.equal(readState(s).per.archive?.used, LIMITS.learned);
 });
 
-test('keys with a modifier count only for their own hint', () => {
+test('keys with a modifier do not count for a plain-key hint', () => {
   const s = mem();
   onKey(s, key('e', { metaKey: true }));
-  onKey(s, key('®', { code: 'KeyR', ctrlKey: true, altKey: true }));
   const st = readState(s);
   assert.equal(st.per.archive, undefined);
-  assert.equal(st.per.voice?.used, 1);
 });
 
 test('off on this device: no hints', () => {
@@ -62,7 +60,7 @@ test('broken storage never throws', () => {
 });
 
 // The pill only shows for buttons that carry `data-hint`: every hint has at least one button, and the ones that are
-// easy to lose (the mic, both Stop buttons, Archive in the header, the card and the chat) keep theirs.
+// easy to lose (both Stop buttons, Archive in the header, the card and the chat) keep theirs.
 test('every hint has its buttons in the UI', async () => {
   const fs = await import('node:fs');
   const read = (f: string) => fs.readFileSync(new URL(f, import.meta.url), 'utf8');
@@ -71,8 +69,6 @@ test('every hint has its buttons in the UI', async () => {
   for (const id of Object.keys(HINTS)) assert.ok(used.includes(id), `no button with data-hint="${id}"`);
   for (const id of used) assert.ok(isHintId(id), `unknown data-hint "${id}"`);
   const count = (src: string, id: string) => src.split(`data-hint="${id}"`).length - 1;
-  const mic = read('Voice.tsx').match(/export function VoiceMic[\s\S]*?\n}\n/)?.[0] ?? '';
-  assert.match(mic, /data-hint="voice"/, 'the mic button');
   assert.ok(count(read('Chat.tsx'), 'stop') >= 2, 'both Stop buttons: the working line and the reply box');
   assert.match(read('Chat.tsx'), /data-hint=\{task\.status === "archived" \? undefined : "archive"\}/, 'Archive in the header');
   assert.ok(count(read('Chat.tsx'), 'archive') >= 1 && count(read('Dock.tsx'), 'archive') >= 1, 'Archive in the chat and the card');

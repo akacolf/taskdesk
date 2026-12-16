@@ -1,7 +1,7 @@
 // cleanEnv: what agent sessions, terminals and their commands inherit from the service.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanEnv } from './env.ts';
+import { cleanEnv, serviceNodeDir } from './env.ts';
 import { isServer } from './mode.ts';
 
 test('sessions and terminals never get the service sockets', () => {
@@ -40,4 +40,12 @@ test("a Mac without Apple's Command Line Tools: the git wrappers' folder stays b
   } finally {
     process.env.PATH = saved;
   }
+});
+
+test("the service's Node folder goes on a server's PATH only when it is not a system folder (#3429)", () => {
+  // install-server.sh: the service runs /usr/bin/node, so the PATH stays as it was.
+  for (const node of ['/usr/bin/node', '/usr/local/bin/node', '/bin/node']) assert.deepEqual(serviceNodeDir(node), []);
+  // Any other Node (a version manager, an official build in /opt): its folder, so `env node` finds it.
+  assert.deepEqual(serviceNodeDir('/opt/node-v22/bin/node'), ['/opt/node-v22/bin']);
+  assert.deepEqual(serviceNodeDir('/home/td/.nvm/versions/node/v22.18.0/bin/node'), ['/home/td/.nvm/versions/node/v22.18.0/bin']);
 });

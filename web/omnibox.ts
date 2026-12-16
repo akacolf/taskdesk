@@ -157,7 +157,7 @@ export function searchUrl(q: string): string {
   return `https://www.google.com/search?q=${encodeURIComponent(q.trim())}`;
 }
 
-/** What ↵ in the preview's address bar opens, like a browser's: an address as it is (http for localhost and IPs,
+/** What ↵ in the local browser's address bar opens, like a browser's: an address as it is (http for localhost and IPs,
  *  else https), anything else as a Google search. */
 export function addressOrSearch(q: string): string {
   const s = q.trim();
