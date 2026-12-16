@@ -253,9 +253,10 @@ const lines = <T>(out: string): T[] =>
     .filter(Boolean)
     .map((l) => JSON.parse(l) as T);
 
-/** The repositories the person's GitHub login can read, most recently pushed first (the repo picker). */
+/** The repositories the person's GitHub login can read, most recently pushed first (the repo picker): every page, as
+ *  a login in an organization often sees more than 100. */
 export async function githubRepos(person: Person | undefined): Promise<{ name: string; private: boolean; open: number }[]> {
-  const out = await ghApi(person, ['user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member', '--jq', '.[] | select(.has_issues) | {name: .full_name, private, open: .open_issues_count}']);
+  const out = await ghApi(person, ['--paginate', 'user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member', '--jq', '.[] | select(.has_issues) | {name: .full_name, private, open: .open_issues_count}']);
   return lines<{ name: string; private: boolean; open: number }>(out);
 }
 

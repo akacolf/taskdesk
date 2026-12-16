@@ -129,3 +129,20 @@ test('CSV import: closed rows are not added, the same file again adds nothing, a
   assert.equal(issues.listIssues(null).issues.find((i) => i.text === 'Test it')!.status, 'done');
   assert.throws(() => importCsv(null, 'a,b\n1,2\n', 'x.csv'), /title column/);
 });
+
+test('GitHub: the repository picker lists every page, not only the first 100', async () => {
+  // A stand-in for gh on the PATH the service gives it (cleanEnv: ~/.local/bin first): it says what it was asked.
+  const bin = path.join(dir, '.local', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  const asked = path.join(dir, 'gh-args');
+  fs.writeFileSync(
+    path.join(bin, 'gh'),
+    `#!/bin/sh\nprintf '%s\\n' "$@" > '${asked}'\ncase " $* " in *' --paginate '*) n=150 ;; *) n=100 ;; esac\ni=1\nwhile [ $i -le $n ]; do printf '{"name":"acme/r%s","private":false,"open":1}\\n' $i; i=$((i+1)); done\n`,
+    { mode: 0o755 },
+  );
+  const { githubRepos } = await import('./issueimport.ts');
+  const repos = await githubRepos(undefined);
+  assert.equal(repos.length, 150);
+  assert.equal(repos[149].name, 'acme/r150');
+  assert.ok(fs.readFileSync(asked, 'utf8').split('\n').includes('--paginate'));
+});
