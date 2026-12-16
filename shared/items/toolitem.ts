@@ -562,15 +562,17 @@ function browserDraft(tool: string, o: Record<string, unknown>, source: string, 
   const action = sfield(o, 'action').toLowerCase();
   if (t === 'computer' && action && action !== 'computer' && /^[a-z_]+$/.test(action)) return browserDraft(action === 'left_click_drag' ? 'drag' : action === 'mouse_move' ? 'hover' : action, o, source, act);
   if (/^(?:navigate(?:_page|_to)?|goto|go_to|open(?:_url|_page)?|new_page|new_tab|tabs_create|visit)$/.test(t)) {
-    const kind = sfield(o, 'type', 'direction', 'action').toLowerCase();
+    // Claude in Chrome goes back and forward through navigate's url: "back" / "forward".
+    const url = sfield(o, 'url', 'uri', 'href').trim().toLowerCase();
+    const kind = (sfield(o, 'type', 'direction', 'action') || (url === 'back' || url === 'forward' ? url : '')).toLowerCase();
     if (kind === 'back') return { ...base, key: 'Went back' };
     if (kind === 'forward') return { ...base, key: 'Went forward' };
     if (kind === 'reload' || kind === 'refresh') return { ...base, key: 'Reloaded the page' };
     const u = sfield(o, 'url', 'uri', 'href');
     return u ? { ...base, key: 'Opened {host}', vars: { host: hostOf(u) } } : { ...base, key: 'Opened a page' };
   }
-  if (/^(?:go_?back|back)$/.test(t)) return { ...base, key: 'Went back' };
-  if (/^(?:go_?forward|forward)$/.test(t)) return { ...base, key: 'Went forward' };
+  if (/^(?:(?:go|navigate)_?back|back)$/.test(t)) return { ...base, key: 'Went back' };
+  if (/^(?:(?:go|navigate)_?forward|forward)$/.test(t)) return { ...base, key: 'Went forward' };
   if (/^(?:reload|refresh)(?:_page)?$/.test(t)) return { ...base, key: 'Reloaded the page' };
   if (/(?:^|_)(?:click|double_click|right_click|left_click|middle_click|triple_click|tap|press_element)$/.test(t) || t === 'click') {
     const target = targetOf(o);
@@ -611,7 +613,7 @@ function browserDraft(tool: string, o: Record<string, unknown>, source: string, 
   if (/dialog/.test(t)) return { ...base, key: 'Answered a dialog' };
   if (/console/.test(t)) return { ...base, key: 'Read the console' };
   if (/network/.test(t)) return { ...base, key: 'Read network requests' };
-  const what = v(humanize(tool.replace(/_mcp$/i, '')) || tool, 50);
+  const what = v(humanize(tool.replace(/_mcp$/i, '').replace(/^browser_/i, '')) || tool, 50);
   if (!what) return where ? { ...base, key: 'Opened a page' } : { ...base, key: 'Used the computer' };
   return { ...base, key: where ? 'Used the browser: {what}' : 'Used the computer: {what}', vars: { what } };
 }

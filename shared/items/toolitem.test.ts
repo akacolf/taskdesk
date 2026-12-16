@@ -129,6 +129,16 @@ test('browser MCP tools: navigate, click with uid or text, fill without the valu
   assert.equal(item('mcp__playwright__browser_click', { element: 'Sign in', ref: 'e3' }).label, 'Clicked “Sign in”');
 });
 
+test('browser MCP tools: back and forward of Claude in Chrome and Playwright, no "browser browser"', () => {
+  assert.equal(item('mcp__claude-in-chrome__navigate', { url: 'back', tabId: 1 }).label, 'Went back');
+  assert.equal(item('mcp__claude-in-chrome__navigate', { url: 'forward', tabId: 1 }).label, 'Went forward');
+  assert.equal(item('mcp__claude-in-chrome__navigate', { url: 'https://back.example.com', tabId: 1 }).label, 'Opened back.example.com');
+  assert.equal(item('mcp__playwright__browser_navigate_back', {}).label, 'Went back');
+  assert.equal(item('mcp__playwright__browser_navigate_forward', {}).label, 'Went forward');
+  assert.equal(item('mcp__playwright__browser_tabs', { action: 'list' }).label, 'Used the browser: tabs');
+  assert.equal(item('mcp__chrome-devtools__lighthouse_audit', {}).label, 'Used the browser: lighthouse audit');
+});
+
 test('cua_mac: run_steps with element tokens, click, type_text, apps', () => {
   const c = (tool: string, input: unknown) => item(`mcp__cua_mac__${tool}`, input);
   const steps = { steps: [{ tool: 'click', args: { pid: 1, window_id: 2, element_token: 's4:12' } }, { tool: 'type_text', args: { text: 'secret', element_token: 's4:13' } }, { tool: 'press_key', args: { key: 'return' } }], observe: {} };
