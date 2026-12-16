@@ -8,23 +8,45 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DATA_DIR, addEvent, createTask, getTask, updateTask } from './store.ts';
+import { DATA_DIR, addEvent, createTask, getTask, rawEvents, updateTask, type Task } from './store.ts';
 import { getPerson, isMultiplayer, listPeople } from './people.ts';
 import { personHome } from './authz.ts';
 import { isServer } from './mode.ts';
-import { listProviders } from './providers.ts';
-import { looksReady } from './modelready.ts';
+import { accountOf, engineOf, listProviders, type Provider } from './providers.ts';
+import { can } from './engines.ts';
+import { looksReady, subscriptionsFor } from './modelready.ts';
 import { codexReloginIntro, codexReloginRunPrompt, reloginIntro, reloginRunPrompt } from './prompts.ts';
 
 const FILE = path.join(DATA_DIR, 'relogin.json');
-/** Who runs the Codex re-login task: Claude when the person has it, else another ready provider (a person on ChatGPT
- *  plus Gemini, OpenRouter or a local model), never the Codex that is signed out. Claude stays when none is ready. */
-function reloginRunner(codexId: string, person: string | null | undefined): { provider: string; model: string } {
+function repairsCodexAccount(targets: readonly string[], p: Pick<Provider, 'id' | 'kind'>): boolean {
+  return p.kind === 'codex' && targets.includes(accountOf(p) ?? 'codex');
+}
+
+export function codexReloginTargets(task: Task): readonly string[] {
+  const saved = getTask(task.id)?.codexReloginTargets ?? task.codexReloginTargets;
+  if (saved) return saved;
+  if (!task.prompt.startsWith('Codex re-login for ')) return [];
+  // Tasks already waiting when the service updates have the target in the system prompt in their chat.
+  return rawEvents(task.id).flatMap((e) => {
+    const id = e.kind === 'user' && e.by === 'system'
+      ? /^Sign .* \(Codex, provider `([^`]+)`\) in again with ChatGPT, by yourself\./.exec(e.text)?.[1]
+      : undefined;
+    return id ? [accountOf({ id, kind: 'codex' }) ?? 'codex'] : [];
+  });
+}
+
+export const blocksReloginProvider = (task: Task, p: Pick<Provider, 'id' | 'kind'>): boolean =>
+  p.kind === 'codex' && repairsCodexAccount(codexReloginTargets(task), p);
+
+/** Prefer Claude, then another configured provider. When none fits, Claude can still wait for a usable subscription. */
+export function reloginRunner(targets: readonly string[], person: string | null | undefined): { provider: string; model: string } {
   const who = person ?? null;
   const providers = listProviders();
-  const claude = providers.find((p) => p.kind === 'claude');
-  if (claude && looksReady(claude, who)) return { provider: claude.id, model: 'sonnet' };
-  const other = providers.find((p) => p.id !== codexId && p.kind !== 'codex' && looksReady(p, who));
+  const ready = (p: Provider) => (!isMultiplayer() || can(engineOf(p), 'sharedServer')) && looksReady(p, who);
+  const claude = providers.find((p) => p.kind === 'claude' && ready(p));
+  if (claude) return { provider: claude.id, model: 'sonnet' };
+  const other = providers.find((p) => p.kind !== 'claude' && p.kind !== 'codex' && ready(p))
+    ?? subscriptionsFor(who, providers).find((p) => p.kind === 'codex' && !repairsCodexAccount(targets, p) && ready(p));
   return other ? { provider: other.id, model: '' } : { provider: 'claude', model: 'sonnet' };
 }
 
@@ -109,26 +131,29 @@ export function requestCodexRelogin(provider: { id: string; name: string; accoun
   const key = `codex:${provider.id}:${person ?? ''}`;
   if (!opts.force && now - (state.last[key] ?? 0) < RETRY_MS) return null;
   const known = state.tasks[`codex:${person ?? ''}`];
-  let taskId = known && getTask(known) ? known : null;
-  if (!taskId) {
+  let task = known ? getTask(known) : undefined;
+  // Keep the earlier targets while their prompts may still be queued or waiting on a reply.
+  const finished = task?.pending === 'done' && !task.busy && !task.remindThen?.reply && !task.queue.length && !task.unread?.length;
+  const targets = [...new Set([...(task && !finished ? codexReloginTargets(task) : []), provider.account ?? 'codex'])];
+  if (!task) {
     const p = person ? getPerson(person) : null;
     const name = p?.name ?? 'you';
-    const task = createTask({
+    task = createTask({
       prompt: codexReloginIntro(name),
       cwd: p ? personHome(p) : os.homedir(),
-      ...reloginRunner(provider.id, person),
+      ...reloginRunner(targets, person),
       title: 'Codex re-login',
       ...(person ? { owner: person, createdBy: { kind: 'person' as const, person } } : {}),
     });
-    updateTask(task.id, { status: 'input', pending: 'done' });
     addEvent(task.id, { kind: 'done', summary: task.prompt, links: [] });
-    taskId = task.id;
-    state.tasks[`codex:${person ?? ''}`] = taskId;
+    state.tasks[`codex:${person ?? ''}`] = task.id;
   }
+  // Record the exclusion before dispatch, including on tasks created by an older service.
+  updateTask(task.id, { codexReloginTargets: targets, ...(finished ? { status: 'working', pending: null } : {}) });
   state.last[key] = now;
   save(state);
-  console.warn(`taskdesk: signing ${provider.id} in again by itself (task ${taskId})`);
-  const id = taskId;
+  const id = task.id;
+  console.warn(`taskdesk: signing ${provider.id} in again by itself (task ${id})`);
   void Promise.resolve(deliver(id, codexReloginRunPrompt(provider))).catch((e) => console.error('taskdesk: codex re-login run:', e));
   return id;
 }
