@@ -137,5 +137,11 @@ final class IssueRulesTests: XCTestCase {
             let i = issue("x", c["status"] as! String, nil, doneAt: now - (c["doneAgoDays"] as! NSNumber).doubleValue * 86_400_000)
             XCTAssertEqual(IssueRules.recentEnough(i, now: now), c["shown"] as? Bool, "\(c)")
         }
+        let lanes = try XCTUnwrap(root["lanes"] as? [String: Any])
+        for c in try XCTUnwrap(lanes["cases"] as? [[String: Any]]) {
+            let who = IssueRules.cleanWho(c["who"] as? String), team = c["team"] as! Bool
+            XCTAssertEqual(IssueRules.boardLanes(who: who, team: team).map(\.rawValue), c["lanes"] as? [String], "lanes \(c)")
+            XCTAssertEqual(IssueRules.peopleLaneName(who: who, team: team), c["people"] as? String, "people's lane \(c)")
+        }
     }
 }

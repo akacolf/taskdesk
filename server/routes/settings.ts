@@ -88,7 +88,7 @@ function personalView(person: string | null) {
     clipboard: s.clipboard };
 }
 
-/** The Inbox is in use (Settings › Sessions › Inbox shows it on by itself): a conversation or a connected channel. */
+/** The Inbox is in use (Settings › App › Advanced shows it on by itself): a conversation or a connected channel. */
 function inboxUsed(person: string | null): boolean {
   try {
     const ib = readInbox(person);

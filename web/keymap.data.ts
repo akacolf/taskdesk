@@ -33,7 +33,7 @@ export const KEY_GROUPS: KeyGroup[] = ['Tasks', 'Inbox', 'Scheduled page', 'Proj
 /** The help's conditions besides the caps features. `server`: Taskdesk in server mode (Help's `server`);
  *  `not-server`: on a computer's own install; `server-mode`: isServerMode() (mode.ts); `electron-server`: the desktop
  *  app showing a server; `demo`: the demo page (web/demo.html). */
-export type KeyWhen = 'server' | 'not-server' | 'multiplayer' | 'bots' | 'whatsapp' | 'electron-server' | 'server-mode' | 'incognito' | 'demo';
+export type KeyWhen = 'server' | 'not-server' | 'multiplayer' | 'bots' | 'whatsapp' | 'inbox' | 'electron-server' | 'server-mode' | 'incognito' | 'demo';
 
 /** A runtime value a label names: `{where}` = mode.ts linkTarget(), `{here}` = mode.ts here() (both tr'd). */
 export type KeyParam = 'linkTarget' | 'here';
@@ -92,7 +92,7 @@ export const KEYMAP: KeyAction[] = [
   { id: 'tasks.todos', group: 'Tasks', label: 'To-dos: board and list', keys: ['G T'] },
   { id: 'tasks.new-todo', group: 'Tasks', label: 'New to-do', keys: ['⇧T'] },
   { id: 'tasks.todos-beside', group: 'Tasks', label: 'To-dos beside the task (again: hide)', keys: ['⇧J'] },
-  { id: 'tasks.inbox', group: 'Tasks', label: 'Inbox: mail and chats', keys: ['G M'] },
+  { id: 'tasks.inbox', group: 'Tasks', label: 'Inbox: mail and chats', keys: ['G M'], when: 'inbox' },
   { id: 'tasks.palette', group: 'Tasks', label: 'All commands', keys: ['⌘K'] },
   { id: 'tasks.switch-server', group: 'Tasks', label: 'Switch server: your saved servers', keys: ['G S'] },
   { id: 'tasks.server-n', group: 'Tasks', label: 'Switch to your first to ninth saved server', keys: [], fixed: '⌥⌘1 – ⌥⌘9' },
@@ -108,36 +108,36 @@ export const KEYMAP: KeyAction[] = [
   { id: 'tasks.next', group: 'Tasks', label: 'Next task', keys: ['J', '↓'] },
   { id: 'tasks.previous', group: 'Tasks', label: 'Previous task', keys: ['K', '↑'] },
 
-  // ---------- Inbox ----------
-  { id: 'inbox.next', group: 'Inbox', label: 'Next conversation', keys: ['J', '↓'], where: INBOX },
-  { id: 'inbox.previous', group: 'Inbox', label: 'Previous conversation', keys: ['K', '↑'], where: INBOX },
-  { id: 'inbox.search', group: 'Inbox', label: 'Search every conversation and your mailbox (Esc closes)', keys: ['/'], where: INBOX },
-  { id: 'inbox.open', group: 'Inbox', label: 'Open the conversation', keys: ['↵'], where: INBOX },
-  { id: 'inbox.send', group: 'Inbox', label: 'Send the draft', keys: ['⌘↵'], where: THREAD, inText: true },
-  { id: 'inbox.reply', group: 'Inbox', label: 'Reply to the sender (in a mail)', keys: ['R'], where: THREAD },
-  { id: 'inbox.reply-all', group: 'Inbox', label: 'Reply all (in a mail)', keys: ['⇧R', '↵'], where: THREAD },
-  { id: 'inbox.forward', group: 'Inbox', label: 'Forward (in a mail)', keys: ['F'], where: THREAD },
-  { id: 'inbox.unread-back', group: 'Inbox', label: 'Mark unread and back to the list', keys: ['U'], where: THREAD },
-  { id: 'inbox.star', group: 'Inbox', label: 'Star or unstar (in a mail)', keys: ['S'], where: THREAD },
-  { id: 'inbox.labels', group: 'Inbox', label: 'Labels (in a mail)', keys: ['L'], where: THREAD },
-  { id: 'inbox.trash', group: 'Inbox', label: 'Move to trash (in a mail)', keys: ['#'], where: THREAD },
-  { id: 'inbox.ask', group: 'Inbox', label: 'Ask this conversation’s agent about it', keys: ['A'], where: INBOX },
-  { id: 'inbox.archive', group: 'Inbox', label: 'Archive (with its chat)', keys: ['E'], where: INBOX },
-  { id: 'inbox.later', group: 'Inbox', label: 'Later (with its chat)', keys: ['H'], where: INBOX },
-  { id: 'inbox.compose', group: 'Inbox', label: 'New mail: ⌘↵ sends, Esc closes and keeps the draft', keys: ['C'], where: INBOX },
-  { id: 'inbox.snippet', group: 'Inbox', label: 'Insert a snippet in a reply or new mail; Tab moves to its next field', keys: ['⌘;'], note: 'or type ;name', where: COMPOSE, inText: true },
-  { id: 'inbox.snippet-new', group: 'Inbox', label: 'New snippet', keys: ['N', 'C'], note: 'Snippets', where: SNIPPETS },
-  { id: 'inbox.snippet-edit', group: 'Inbox', label: 'Edit the snippet', keys: ['↵'], note: 'Snippets', where: SNIPPETS },
-  { id: 'inbox.snippet-delete', group: 'Inbox', label: 'Delete the snippet', keys: ['⌫', '⌦'], note: 'Snippets', where: SNIPPETS },
-  { id: 'inbox.send-later', group: 'Inbox', label: 'Send later: tomorrow 8:00, Monday 8:00, in 1 hour or a time you type', keys: ['⇧⌘↵'], where: COMPOSE, inText: true },
-  { id: 'inbox.remind', group: 'Inbox', label: 'Remind me if no reply: 1 day, 3 days, 1 week or a time', keys: ['⇧⌘H', '⇧H'], note: 'in a reply or New mail', where: COMPOSE, inText: true },
-  { id: 'inbox.undo-send', group: 'Inbox', label: 'Undo send: the text goes back into the compose', keys: ['Z'], note: 'after Send', where: INBOX },
-  { id: 'inbox.read', group: 'Inbox', label: 'Mark read or unread (in the list)', keys: ['U'], where: INBOX },
-  { id: 'inbox.open-source', group: 'Inbox', label: 'Open in Gmail or Slack', keys: ['⇧O'], where: INBOX },
-  { id: 'inbox.calendar', group: 'Inbox', label: 'Calendar: show or hide the day’s agenda (in the list)', keys: ['0'], where: INBOX },
-  { id: 'inbox.day-before', group: 'Inbox', label: 'Calendar: previous day', keys: ['←'], note: 'calendar open', where: INBOX },
-  { id: 'inbox.day-after', group: 'Inbox', label: 'Calendar: next day', keys: ['→'], note: 'calendar open', where: INBOX },
-  { id: 'inbox.today', group: 'Inbox', label: 'Calendar: today', keys: ['T'], note: 'calendar open', where: INBOX },
+  // ---------- Inbox (EXPERIMENTAL BETA — NOT READY TO USE; shown only when Inbox is enabled in Settings) ----------
+  { id: 'inbox.next', group: 'Inbox', label: 'Next conversation', keys: ['J', '↓'], where: INBOX, when: 'inbox' },
+  { id: 'inbox.previous', group: 'Inbox', label: 'Previous conversation', keys: ['K', '↑'], where: INBOX, when: 'inbox' },
+  { id: 'inbox.search', group: 'Inbox', label: 'Search every conversation and your mailbox (Esc closes)', keys: ['/'], where: INBOX, when: 'inbox' },
+  { id: 'inbox.open', group: 'Inbox', label: 'Open the conversation', keys: ['↵'], where: INBOX, when: 'inbox' },
+  { id: 'inbox.send', group: 'Inbox', label: 'Send the draft', keys: ['⌘↵'], where: THREAD, inText: true, when: 'inbox' },
+  { id: 'inbox.reply', group: 'Inbox', label: 'Reply to the sender (in a mail)', keys: ['R'], where: THREAD, when: 'inbox' },
+  { id: 'inbox.reply-all', group: 'Inbox', label: 'Reply all (in a mail)', keys: ['⇧R', '↵'], where: THREAD, when: 'inbox' },
+  { id: 'inbox.forward', group: 'Inbox', label: 'Forward (in a mail)', keys: ['F'], where: THREAD, when: 'inbox' },
+  { id: 'inbox.unread-back', group: 'Inbox', label: 'Mark unread and back to the list', keys: ['U'], where: THREAD, when: 'inbox' },
+  { id: 'inbox.star', group: 'Inbox', label: 'Star or unstar (in a mail)', keys: ['S'], where: THREAD, when: 'inbox' },
+  { id: 'inbox.labels', group: 'Inbox', label: 'Labels (in a mail)', keys: ['L'], where: THREAD, when: 'inbox' },
+  { id: 'inbox.trash', group: 'Inbox', label: 'Move to trash (in a mail)', keys: ['#'], where: THREAD, when: 'inbox' },
+  { id: 'inbox.ask', group: 'Inbox', label: 'Ask this conversation’s agent about it', keys: ['A'], where: INBOX, when: 'inbox' },
+  { id: 'inbox.archive', group: 'Inbox', label: 'Archive (with its chat)', keys: ['E'], where: INBOX, when: 'inbox' },
+  { id: 'inbox.later', group: 'Inbox', label: 'Later (with its chat)', keys: ['H'], where: INBOX, when: 'inbox' },
+  { id: 'inbox.compose', group: 'Inbox', label: 'New mail: ⌘↵ sends, Esc closes and keeps the draft', keys: ['C'], where: INBOX, when: 'inbox' },
+  { id: 'inbox.snippet', group: 'Inbox', label: 'Insert a snippet in a reply or new mail; Tab moves to its next field', keys: ['⌘;'], note: 'or type ;name', where: COMPOSE, inText: true, when: 'inbox' },
+  { id: 'inbox.snippet-new', group: 'Inbox', label: 'New snippet', keys: ['N', 'C'], note: 'Snippets', where: SNIPPETS, when: 'inbox' },
+  { id: 'inbox.snippet-edit', group: 'Inbox', label: 'Edit the snippet', keys: ['↵'], note: 'Snippets', where: SNIPPETS, when: 'inbox' },
+  { id: 'inbox.snippet-delete', group: 'Inbox', label: 'Delete the snippet', keys: ['⌫', '⌦'], note: 'Snippets', where: SNIPPETS, when: 'inbox' },
+  { id: 'inbox.send-later', group: 'Inbox', label: 'Send later: tomorrow 8:00, Monday 8:00, in 1 hour or a time you type', keys: ['⇧⌘↵'], where: COMPOSE, inText: true, when: 'inbox' },
+  { id: 'inbox.remind', group: 'Inbox', label: 'Remind me if no reply: 1 day, 3 days, 1 week or a time', keys: ['⇧⌘H', '⇧H'], note: 'in a reply or New mail', where: COMPOSE, inText: true, when: 'inbox' },
+  { id: 'inbox.undo-send', group: 'Inbox', label: 'Undo send: the text goes back into the compose', keys: ['Z'], note: 'after Send', where: INBOX, when: 'inbox' },
+  { id: 'inbox.read', group: 'Inbox', label: 'Mark read or unread (in the list)', keys: ['U'], where: INBOX, when: 'inbox' },
+  { id: 'inbox.open-source', group: 'Inbox', label: 'Open in Gmail or Slack', keys: ['⇧O'], where: INBOX, when: 'inbox' },
+  { id: 'inbox.calendar', group: 'Inbox', label: 'Calendar: show or hide the day’s agenda (in the list)', keys: ['0'], where: INBOX, when: 'inbox' },
+  { id: 'inbox.day-before', group: 'Inbox', label: 'Calendar: previous day', keys: ['←'], note: 'calendar open', where: INBOX, when: 'inbox' },
+  { id: 'inbox.day-after', group: 'Inbox', label: 'Calendar: next day', keys: ['→'], note: 'calendar open', where: INBOX, when: 'inbox' },
+  { id: 'inbox.today', group: 'Inbox', label: 'Calendar: today', keys: ['T'], note: 'calendar open', where: INBOX, when: 'inbox' },
 
   // ---------- Scheduled page ----------
   { id: 'scheduled.next', group: 'Scheduled page', label: 'Next schedule', keys: ['J', '↓'], where: SCHEDULED },
@@ -198,7 +198,6 @@ export const KEYMAP: KeyAction[] = [
   { id: 'new.place', group: 'New task', label: 'Place', keys: ['⇧⌘P'], where: CREATING },
   { id: 'new.repeat', group: 'New task', label: 'Repeat: every day, weekday, week or month (the first run is now)', keys: ['⇧⌘E'], where: CREATING },
   { id: 'new.focus', group: 'New task', label: 'Back into the text field', keys: ['R', '↵'], note: 'focus outside the text', where: CREATING },
-  { id: 'new.private', group: 'New task', label: 'Private: only on this computer', keys: ['⇧⌘I'], where: CREATING, when: 'electron-server' },
   { id: 'new.incognito', group: 'New task', label: 'Incognito: the agent knows nothing of you', keys: ['⇧⌘U'], where: CREATING, feature: 'incognito' },
 
   // ---------- Reply ----------
@@ -324,7 +323,6 @@ export const KEYMAP: KeyAction[] = [
   { id: 'taskdesk.setup', group: 'Taskdesk', label: 'Setup chat', keys: ['⇧S'] },
   { id: 'taskdesk.update', group: 'Taskdesk', label: 'Update Taskdesk', keys: ['⇧U'], feature: 'update' },
   { id: 'taskdesk.awake', group: 'Taskdesk', label: 'Keep awake', keys: ['⇧W'], feature: 'awake' },
-  { id: 'taskdesk.private', group: 'Taskdesk', label: 'Private chats', keys: ['⌥⌘P'], feature: 'private' },
   { id: 'taskdesk.escape', group: 'Taskdesk', label: 'Leave a field, close dialogs', keys: ['esc'], inText: true },
 
   // ---------- Settings pages ----------
@@ -338,7 +336,7 @@ export const KEYMAP: KeyAction[] = [
   { id: 'settings.usage-month-after', group: 'Settings pages', label: 'Month after', keys: ['→'], note: 'AI cost, month', where: USAGE },
   { id: 'settings.usage-this-month', group: 'Settings pages', label: 'Back to this month', keys: ['T'], note: 'AI cost, month', where: USAGE },
   { id: 'settings.provider-add', group: 'Settings pages', label: 'Add a provider or coding agent: step by step, then sign in', keys: ['A'], note: 'AI providers', where: ACCOUNTS },
-  { id: 'settings.provider-add-account', group: 'Settings pages', label: 'Add another account to Codex or Antigravity', keys: ['U'], note: 'AI providers', where: ACCOUNTS },
+  { id: 'settings.provider-add-account', group: 'Settings pages', label: 'Add an account (Claude, Codex, Antigravity): in ⇧A to the section under the keyboard', keys: ['N'], note: 'AI providers', where: ACCOUNTS },
   { id: 'settings.wizard-search', group: 'Settings pages', label: 'Search providers and agents', keys: ['/'], note: 'Add a provider', where: WIZARD },
   { id: 'settings.wizard-more', group: 'Settings pages', label: 'Show more: every coding agent (ACP)', keys: ['M'], note: 'Add a provider', where: WIZARD },
   { id: 'settings.wizard-pick', group: 'Settings pages', label: 'Pick a provider; on Sign in: a sign-in method', keys: [], fixed: '1 – 9', note: 'Add a provider' },

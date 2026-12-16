@@ -491,5 +491,9 @@
   "Remove filler words": "Füllwörter entfernen",
   "Clean up transcripts": "Transkripte aufräumen",
   "Clean-up model": "Modell für die Bereinigung",
-  "Agents may use the clipboard": "Agenten dürfen die Zwischenablage nutzen"
+  "Agents may use the clipboard": "Agenten dürfen die Zwischenablage nutzen",
+  "Taskdesk there is up to date": "Taskdesk dort ist aktuell",
+  "Taskdesk on {computer} is up to date": "Taskdesk auf {computer} ist aktuell",
+  "Taskdesk on {computer} is updated by its system's package manager (sudo apt upgrade or sudo dnf upgrade)": "Taskdesk auf {computer} wird von der Paketverwaltung des Systems aktualisiert (sudo apt upgrade oder sudo dnf upgrade)",
+  "Updating Taskdesk on {computer}…": "Taskdesk auf {computer} wird aktualisiert…"
 }

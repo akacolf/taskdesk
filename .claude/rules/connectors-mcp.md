@@ -21,3 +21,5 @@ When a turn ends or is replaced, its engine links release pending requests with 
 Shared server: the connector routes (`routes/connectors.ts`) change a person's connectors, keys, sign-ins and folder rules only for the person (`byAgent` gets 403, like the level route in `logins.ts`); an agent reads them and uses `taskdesk` in its own shell (test `server/connectoragent.test.ts`). `POST /api/oauth-callback` (`finishCallback`) is the person's only and opens only a localhost address with a `code` or `error` (test `server/oauthcallbackroute.test.ts`).
 
 See also (notes that name the same files; read them before you change shared rules): `taskdesk-network-mesh`.
+
+`connectors.call_tool` (`server/enginemcp.ts`, for Codex, Antigravity and the agent loop) sends a call on only with `tool` as text and `arguments` as an object (or none): the guards (`unwrapCallTool` in `kit/lib/pretool.mjs`) check the target in that form, so anything else is refused before it goes out (`server/enginemcp.test.ts`).

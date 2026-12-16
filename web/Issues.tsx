@@ -26,7 +26,7 @@ import { RadioGroup, RadioGroupItem } from "./components/ui/radio-group.tsx";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, menuItem } from "./components/ui/dropdown-menu.tsx";
 import { needsYou } from "./view.ts";
-import { LANES, STATUS_NAMES, whoShown, todoStyleOf, dueSections, othersShown, type TodoStyle, PRIORITY_NAMES, WHO, NO_LABEL, ORDER_FIELDS, PROPS, DEFAULT_GROUP, FIXED_KEYS, addFieldsFor, byDone, cleanGroupBy, cleanHidden, cleanOrderDir, cleanOrderField, cleanWho, displayChanged, doneLast, dropFields, existingGroup, groupingsFor, groupIssues, hasDirection, nextGroupBy, orderSorter, recentEnough, uniqueOrder, DONE_WINDOWS, DEFAULT_DONE_WINDOW, doneWindowMs, doneWindowOf, type DoneWindow, type GroupBy, type Layout, type OrderDir, type OrderField, type Prop, dropInto, issueBack, issueChangeText, laneOf, lanesFor, matches, nextWho, quickAddHow, shownFor, visibleGroupIds, type AddTarget, type LaneId, type Who } from "./issues.ts";
+import { LANES, STATUS_NAMES, whoShown, todoStyleOf, dueSections, othersShown, type TodoStyle, PRIORITY_NAMES, WHO, NO_LABEL, ORDER_FIELDS, PROPS, DEFAULT_GROUP, FIXED_KEYS, addFieldsFor, byDone, cleanGroupBy, cleanHidden, cleanOrderDir, cleanOrderField, cleanWho, displayChanged, doneLast, dropFields, existingGroup, groupingsFor, groupIssues, hasDirection, nextGroupBy, orderSorter, recentEnough, uniqueOrder, DONE_WINDOWS, DEFAULT_DONE_WINDOW, doneWindowMs, doneWindowOf, type DoneWindow, type GroupBy, type Layout, type OrderDir, type OrderField, type Prop, dropInto, issueBack, issueChangeText, laneOf, boardLaneIds, peopleLaneName, matches, nextWho, quickAddHow, shownFor, visibleGroupIds, type AddTarget, type LaneId, type Who } from "./issues.ts";
 import { GROUP_COLORS, REMIND_STEPS, dueLabel, hasTime, remindLabel } from "./todos.ts";
 import { NEW_TODO, TODOS_EVENT } from "./Todos.tsx";
 import { record, undoable } from "./undo.ts";
@@ -469,7 +469,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     if (data && group !== "all" && !(group === "none" ? noGroup : tabs.some((g) => g.id === group))) setGroup("all");
   }, [data, group, tabs, noGroup]);
   const shown = useMemo(() => group === "all" ? scoped : scoped.filter((i) => (i.group || "none") === group), [scoped, group]);
-  const shownLanes = useMemo(() => LANES.filter((l) => lanesFor(team ? who : "all").includes(l.id)), [who, team]);
+  const shownLanes = useMemo(() => LANES.filter((l) => boardLaneIds(who, team).includes(l.id)), [who, team]);
   // The board's lanes, in order.
   const lanes = useMemo(() => {
     const by: Record<LaneId, Issue[]> = { backlog: [], people: [], agents: [], done: [] };
@@ -807,7 +807,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     return l[k + 1]?.id ?? null;
   };
   // Under Mine the people's lane is only mine: "I do it"; with several people and All or Agents, "We do it".
-  const we = multi && who !== "mine";
+  const we = peopleLaneName(who, multi) === "We do it";
   const laneTitle: Record<LaneId, ReactNode> = {
     backlog: (
       <>

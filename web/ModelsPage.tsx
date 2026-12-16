@@ -20,10 +20,11 @@ import { roomOf } from './suborder.ts';
 import { LimitBars, claudeWins, resetText } from './dialogs.tsx';
 import { openSecret } from './secretlink.tsx';
 import { ProviderCard } from './ProviderCard.tsx';
-import { ProviderAccounts } from './ProviderAccounts.tsx';
+import { ProviderAccounts, addAccountLabel, showsAccounts } from './ProviderAccounts.tsx';
+import { CapForm, capText } from './CapForm.tsx';
 import { ProviderWizard } from './ProviderWizard.tsx';
 import { mergeProvider } from './providerwizard.ts';
-import { accountLabel, firstInOrder, statusLoader } from './provideraccount.ts';
+import { accountLabel, capHit, firstInOrder, statusLoader } from './provideraccount.ts';
 import { Logo } from './Logo.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
 import { AUTO_PICK, isAutoPick, modelName, modelsUseRev, refreshModels, seedModels, setCachedUse, useModels } from './Models.tsx';
@@ -61,50 +62,6 @@ export function extraText(x: NonNullable<TeamAccount['usage']>['extra'] | undefi
     }
   };
   return x.limitMinor !== null ? t('Extra usage: {used} of {limit} used', { used: money(x.usedMinor), limit: money(x.limitMinor) }) : t('Extra usage: {used} used', { used: money(x.usedMinor) });
-}
-
-/** The text of an account's usage cap, e.g. "5 h 80 % · week 90 %"; empty when it has none. */
-const capText = (cap: TeamAccount['cap']) =>
-  [cap?.fiveHour ? `5 h ${cap.fiveHour} %` : '', cap?.sevenDay ? t('week {pct} %', { pct: cap.sevenDay }) : ''].filter(Boolean).join(' · ');
-
-/** The usage cap of a Claude account: up to how much of each window its tasks use; then they go on with the next account. */
-function CapForm({ a, onSave, onCancel }: { a: TeamAccount; onSave: (cap: { fiveHour: number | null; sevenDay: number | null }) => void; onCancel: () => void }) {
-  const tr = useT();
-  const [five, setFive] = useState(a.cap?.fiveHour ? String(a.cap.fiveHour) : '');
-  const [week, setWeek] = useState(a.cap?.sevenDay ? String(a.cap.sevenDay) : '');
-  // Whole percents from 0 to 100; empty, 0 and 100 all mean no cap (the server's normalizeCap reads them the same way),
-  // so a cap can always be set back to the full window.
-  const num = (v: string) => {
-    const n = v.trim() ? Number(v) : 0;
-    return n > 0 && n < 100 ? n : null;
-  };
-  const bad = (v: string) => !!v.trim() && !(/^\d{1,3}$/.test(v.trim()) && Number(v) <= 100);
-  const invalid = bad(five) || bad(week);
-  const save = () => !invalid && onSave({ fiveHour: num(five), sevenDay: num(week) });
-  const keys = (e: KeyboardEvent) => {
-    if (e.key === 'Enter') (e.preventDefault(), save());
-    if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), onCancel());
-  };
-  return (
-    <div className="mrow-form cap-form">
-      <span className="muted small">{tr("Stop using this account at")}</span>
-      <Label>
-        <Input className="plain" inputMode="numeric" autoFocus value={five} onChange={(e) => setFive(e.target.value)} onKeyDown={keys} placeholder="–" aria-label={tr("5-hour cap in percent")} />
-        {tr("% of 5 h")}
-      </Label>
-      <Label>
-        <Input className="plain" inputMode="numeric" value={week} onChange={(e) => setWeek(e.target.value)} onKeyDown={keys} placeholder="–" aria-label={tr("Weekly cap in percent")} />
-        {tr("% of the week")}
-      </Label>
-      <span className="mrow-fill" />
-      <Button variant="ghost" size="sm" onClick={onCancel}>
-        {tr("Cancel")}
-      </Button>
-      <Button variant="primary" size="sm" disabled={invalid} onClick={save} tip={tr("Empty, 0 or 100: no cap, up to the limit")}>
-        {tr("Save")}
-      </Button>
-    </div>
-  );
 }
 
 function accountState(a: TeamAccount): { text: string; tone: '' | 'now' | 'bad' } | null {
@@ -479,8 +436,6 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       .finally(() => setBusy(false));
   };
 
-  const accountAgents = providers.filter((p) => accountKinds.includes(p.kind));
-  const addAccountKind: ProviderKind | 'any' | null = accountAgents.length === 1 ? accountAgents[0].kind : accountAgents.length > 1 ? 'any' : null;
   const googleLogin = useAntigravitySignIn((provider) => {
     onSaved(tr('{name} connected.', { name: provider.email ?? provider.name }));
     providersChanged();
@@ -491,10 +446,9 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     if (e.key === 'Escape' && rowMenuOpen()) return false;
     if (e.key === 'Escape') return (typing() ? (document.activeElement as HTMLElement).blur() : onClose(), true);
     if (typing()) return false;
-    // A (and N, its old key for a provider) opens the add-provider wizard (Claude among the others).
+    // A adds a provider; N adds an account (Claude, Codex, Antigravity alike, like "Add a Claude account" in ⇧A): both
+    // open the wizard, which asks which.
     if (e.key === 'a' || e.key === 'n') return (setAddKind('any'), true);
-    // U: another account of an agent that has one (Codex, Antigravity); with both, the wizard asks which.
-    if (e.key === 'u' && addAccountKind) return (setAddKind(addAccountKind), true);
     if (e.key === 'm') return (setPicker(true), true);
     if (e.key === 'o') return (order.toggle(), true);
     if (e.key === 'r') return (load(true), true);
@@ -509,6 +463,19 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         load();
         onSaved(r.cap ? tr('{name}: tasks stop using it at {cap}', { name: a.name, cap: capText(r.cap) }) : tr('{name}: no usage cap', { name: a.name }));
       }, fail);
+  };
+
+  // A Codex or Antigravity account's cap: an admin, or the person whose sign-in it is (one of its grants is theirs).
+  const managesAccount = (a: ProviderStatus) => admin || (!a.sharedFrom && !!a.accountGrants?.some((g) => g.owner === me));
+  const saveProviderCap = (a: ProviderStatus, cap: { fiveHour: number | null; sevenDay: number | null }) => {
+    setCapFor(null);
+    const name = accountLabel(a);
+    const before = { fiveHour: a.cap?.fiveHour ?? null, sevenDay: a.cap?.sevenDay ?? null };
+    record(tr('Changed the usage cap of {name}', { name }), () => api.providerCap(a.id, before).then(() => providersChanged()));
+    api.providerCap(a.id, cap).then((r) => {
+      providersChanged();
+      onSaved(r.cap ? tr('{name}: tasks stop using it at {cap}', { name, cap: capText(r.cap) }) : tr('{name}: no usage cap', { name }));
+    }, fail);
   };
 
   const mineWithConnectors = new Set((accounts ?? []).filter((x) => x.connectors && x.owner === me && x.email).map((x) => x.email.toLowerCase()));
@@ -601,11 +568,11 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
           </div>
         ))
       : null;
-  const addAccountItem = (p: ProviderStatus): Item[] => (accountKinds.includes(p.kind) ? [{ label: tr('Add account'), keys: 'U', run: () => setAddKind(p.kind) }] : []);
+  const addAccountItem = (p: ProviderStatus): Item[] => (accountKinds.includes(p.kind) ? [{ label: tr('Add account'), run: () => setAddKind(p.kind) }] : []);
 
   const providerRow = (p: ProviderStatus) => {
     // One provider per agent: its accounts are rows of their own under it (ProviderAccounts).
-    const folded = (p.accounts?.length ?? 0) > 1;
+    const folded = showsAccounts(p);
     const canSignIn = !folded && !!(onSignIn && p.loginCommand && signsIn(p));
     const vendorSubs = order.ready.filter((id) => id !== 'claude' && vendorOfSub(id) === vendorOf(p.kind, p.agent));
     const subPos = vendorSubs.indexOf(p.id);
@@ -638,31 +605,9 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       ...(p.key ? [{ label: p.ready ? tr('Replace key') : tr('Enter key'), run: () => (setKeyFor(p.id), setKeyValue('')) }] : []),
       ...(admin && !folded ? [{ label: tr('Remove'), danger: true, confirm: true, run: () => removeProvider(p) }] : []),
     ];
-    const checking = !folded && !p.ready && checkingIds.includes(p.id);
-    const card = (
-      <ProviderCard
-        key={p.id}
-        current={use?.provider === p.id}
-        logo={<Logo kind={logoKey(p)} />}
-        name={p.name}
-        sub={folded ? tr('{n} accounts · new tasks take the first one with room', { n: p.accounts!.length }) : undefined}
-        badges={
-          checking ? (
-            <Badge><Shimmer>{tr('Checking…')}</Shimmer></Badge>
-          ) : (
-            <>
-              {p.ready && <Badge tone={st.tone}>{st.text}</Badge>}
-              {groups.length > 1 && groups.filter((g) => g.limited).map((g) => <Badge key={g.group} tone="bad">{g.group} · {g.limitedUntil ? tr('Limited · {reset}', { reset: resetText(g.limitedUntil) }) : tr('Limited')}</Badge>)}
-            </>
-          )
-        }
-        note={folded ? undefined : checking ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? <NotReady status={p.status} onSignIn={canSignIn ? () => signIn(p) : undefined} /> : undefined}
-        noteBad={!folded && !p.ready && !checking}
-        bars={p.ready && !folded ? <LimitBars wins={providerWins(p.usage)} /> : undefined}
-        items={items}
-      >
-        {!folded && grantForms(p)}
-        {!folded && emailFor === p.id && <ProviderEmailForm provider={p} onClose={() => setEmailFor(null)} onSaved={providersChanged} />}
+    // The key and edit forms of the agent: under its card, or under its first account when it shows its accounts.
+    const agentForms = (
+      <>
         {keyFor === p.id && (
           <div className="mrow-form team-keyform">
             <Input
@@ -722,12 +667,46 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
             </div>
           </div>
         )}
+      </>
+    );
+    const checking = !folded && !p.ready && checkingIds.includes(p.id);
+    const card = (
+      <ProviderCard
+        key={p.id}
+        current={use?.provider === p.id}
+        logo={<Logo kind={logoKey(p)} />}
+        name={p.name}
+        badges={
+          checking ? (
+            <Badge><Shimmer>{tr('Checking…')}</Shimmer></Badge>
+          ) : (
+            <>
+              {p.ready && <Badge tone={st.tone}>{st.text}</Badge>}
+              {groups.length > 1 && groups.filter((g) => g.limited).map((g) => <Badge key={g.group} tone="bad">{g.group} · {g.limitedUntil ? tr('Limited · {reset}', { reset: resetText(g.limitedUntil) }) : tr('Limited')}</Badge>)}
+            </>
+          )
+        }
+        note={folded ? undefined : checking ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? <NotReady status={p.status} onSignIn={canSignIn ? () => signIn(p) : undefined} /> : undefined}
+        noteBad={!folded && !p.ready && !checking}
+        bars={p.ready && !folded ? <LimitBars wins={providerWins(p.usage)} /> : undefined}
+        items={items}
+      >
+        {!folded && grantForms(p)}
+        {!folded && emailFor === p.id && <ProviderEmailForm provider={p} onClose={() => setEmailFor(null)} onSaved={providersChanged} />}
+        {agentForms}
       </ProviderCard>
     );
     if (!folded) return card;
+    // Several accounts: one card per account, like the Claude accounts, and no card of the agent above them. What the
+    // agent's card offered (add an account, its key, edit) is in each account's menu.
+    const agentItems: Item[] = [
+      ...addAccountItem(p),
+      ...(p.key && p.kind !== 'claude' ? [{ label: tr('Key {name}', { name: p.key }), run: () => openSecret(`taskdesk/${p.key}`) }] : []),
+      ...(admin ? [{ label: tr('Edit'), run: () => setEdit({ id: p.id, baseUrl: p.baseUrl ?? '', key: p.key ?? '', keyless: !!p.keyless, models: p.models.join(' ') }) }] : []),
+      ...(p.key ? [{ label: p.ready ? tr('Replace key') : tr('Enter key'), run: () => (setKeyFor(p.id), setKeyValue('')) }] : []),
+    ];
     return (
       <Fragment key={p.id}>
-        {card}
         <ProviderAccounts
           provider={p}
           checking={checkingIds}
@@ -737,11 +716,17 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
           onRemove={(a) => removeAccountOf(p, a)}
           onEmail={(a) => setEmailFor(a.id)}
           items={(a) => [
+            ...agentItems,
             ...(admin && a.accountGrants?.length ? [{ label: tr('Sharing'), run: () => setSharing((id) => (id === a.id ? null : a.id)) }] : []),
             ...((a.accountGrants?.length ?? 0) > 1 ? (a.accountGrants ?? []).filter((g) => eligible(g) && p.accountOrder?.[0] !== g.id).map((g) => ({ label: tr('Use {name} first', { name: g.email || personName(g.source) }), run: () => preferGrant(p, g) })) : []),
+            // Like a Claude account: Check again while it is skipped (limited or at its cap), and its usage cap.
+            ...(managesAccount(a) && a.ready && (providerLimit(a) || capHit(a)) ? [{ label: tr('Check again'), run: () => api.providerCheck(a.id).then(() => providersChanged(), fail) }] : []),
+            ...(managesAccount(a) ? [{ label: a.cap && capText(a.cap) ? tr('Usage cap ({cap})', { cap: capText(a.cap) }) : tr('Usage cap'), run: () => setCapFor((s) => (s === a.id ? null : a.id)) }] : []),
           ]}
           more={(a) => (
             <>
+              {a === (p.accounts ?? [p])[0] && agentForms}
+              {capFor === a.id && <CapForm a={a} onCancel={() => setCapFor(null)} onSave={(cap) => saveProviderCap(a, cap)} />}
               {grantForms(a)}
               {emailFor === a.id && <ProviderEmailForm provider={a} onClose={() => setEmailFor(null)} onSaved={providersChanged} />}
             </>
@@ -849,7 +834,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
                   <Logo kind={logoKind} size={18} />
                   <span>
                     {sec.label}
-                    {(claude || sec.list.filter((p) => order.ready.includes(p.id)).length > 1) && !shut ? <span className="muted"> · {tr('tasks use the first account with room')}</span> : null}
+                    {(claude || sec.list.filter((p) => order.ready.includes(p.id)).length > 1 || sec.list.some((p) => showsAccounts(p) && (p.accounts?.length ?? 0) > 1)) && !shut ? <span className="muted"> · {tr('tasks use the first account with room')}</span> : null}
                     {shut && !sec.loading ? <span className="muted"> · {count}</span> : null}
                   </span>
                 </button>
@@ -925,7 +910,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       <div className="dialog-bar">
         <span className="composer-hint">
           <span className="hint-item"><Kbd>A</Kbd> {tr('add')}</span>
-          {addAccountKind && <span className="hint-item"><Kbd>U</Kbd> {tr('add account')}</span>}
+          <span className="hint-item"><Kbd>N</Kbd> {tr('add account')}</span>
           <span className="hint-item"><Kbd>M</Kbd> {tr('default')}</span>
           <span className="hint-item"><Kbd>O</Kbd> {tr('next subscription')}</span>
           <span className="hint-item"><Kbd>J</Kbd><Kbd>K</Kbd> {tr('provider')}</span>

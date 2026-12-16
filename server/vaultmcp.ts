@@ -15,7 +15,7 @@ import type { Task } from './store.ts';
 import { kitText } from './kit.ts';
 // Sealed connectors link their requests to a key request on the person's devices (its hooks register on import).
 import './connseal.ts';
-import { type Account, type Cred, type Grant, type Mode, accessOf, accountLabel, accountOfConnector, allAccountsOf, activeGrant, endForTask, logCall, onGrantChange, pendingGrant, request, revokeGrant, takeRestarted, waitFor } from './vault.ts';
+import { type Account, type Cred, type Grant, type Mode, accessOf, getGrant, accountLabel, accountOfConnector, allAccountsOf, activeGrant, endForTask, logCall, onGrantChange, pendingGrant, request, revokeGrant, takeRestarted, waitFor } from './vault.ts';
 
 type Msg = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 type Tool = { name: string; annotations?: { readOnlyHint?: boolean } };
@@ -104,6 +104,8 @@ async function gatewayKey(personId: string, connector: string): Promise<string> 
 const handed = new Set<string>();
 /** The gateway's answer to a call of a sealed connector whose credential it has not got (kit/lib/gateway.mjs). */
 const CRED_MISSING = -32050;
+/** Its answer when the access token the approving device minted ends within two minutes (gateway.mjs MINT_NEEDED). */
+const MINT_NEEDED = -32051;
 
 async function handCred(personId: string, port: number, connector: string, grant: { id: string; token: string; until: number; cred: Cred }) {
   const r = await fetch(`http://127.0.0.1:${port}/u/${encodeURIComponent(personId)}/grant`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: await gatewayKey(personId, connector) }, body: JSON.stringify({ id: grant.id, token: grant.token, name: connector, cred: grant.cred, until: grant.until }), signal: AbortSignal.timeout(15_000) });
@@ -147,10 +149,22 @@ async function toGateway(personId: string, connector: string, msg: Msg, grant?: 
   if (!person) throw new Error('No such person.');
   if (grant?.cred && !handed.has(`${person.gateway.port}/${grant.id}`)) await handCred(personId, person.gateway.port, connector, grant as typeof grant & { cred: Cred });
   const first = await gatewayCall(personId, person.gateway.port, connector, msg, grant);
+  const code = (first.error as { code?: number } | undefined)?.code;
   // The gateway restarted since the hand-over: once more with the credential.
-  if (grant?.cred && (first.error as { code?: number } | undefined)?.code === CRED_MISSING) {
+  if (grant?.cred && code === CRED_MISSING) {
     await handCred(personId, person.gateway.port, connector, grant as typeof grant & { cred: Cred });
     return gatewayCall(personId, person.gateway.port, connector, msg, grant);
+  }
+  // The access token the device minted ends: that device refreshes again (connseal.ts remintFor), then once more.
+  if (grant?.cred && code === MINT_NEEDED) {
+    const g = getGrant(grant.id);
+    const { remintFor } = await import('./connseal.ts');
+    if (!g || !(await remintFor(g))) return { jsonrpc: '2.0', id: msg.id ?? null, error: { code: -32000, message: `${connector}: the access ran out and the device that approved it did not refresh it. Call the tool again: Taskdesk asks for a new approval.` } } as Msg;
+    const now = accessOf(grant.id);
+    if (!now?.cred) return first;
+    const next = { ...grant, cred: now.cred };
+    await handCred(personId, person.gateway.port, connector, next as typeof next & { cred: Cred });
+    return gatewayCall(personId, person.gateway.port, connector, msg, next);
   }
   return first;
 }

@@ -2,7 +2,7 @@
 // judged, and the queue's order. Nothing here calls GitHub.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkState, runVerdict, trunkHealthOf, jobsReader, order, forkWait, reviewedHead, canUpdate, headSources, CORE_CHECKS, TRUNK_JOBS } from './merge-queue/merge-queue.mjs'
+import { checkState, runVerdict, trunkHealth, trunkHealthOf, trunkCapacity, order, forkWait, reviewedHead, canUpdate, headSources, hasMergeQueueRule, CORE_CHECKS, TRUNK_JOBS } from './merge-queue/merge-queue.mjs'
 
 const run = (name, status = 'COMPLETED', conclusion = 'SUCCESS', startedAt = '2026-12-10T10:00:00Z') =>
   ({ __typename: 'CheckRun', name, status, conclusion, startedAt })
@@ -59,6 +59,103 @@ test('trunk health: the newest run whose core jobs decided', () => {
   assert.equal(trunkHealthOf([], () => []).state, 'unknown')
 })
 
+const now = Date.parse('2026-12-15T23:32:00Z')
+
+function trunkBacklog(count, results, tip = `sha${count}`) {
+  const runs = Array.from({ length: count }, (_, i) => {
+    const id = count - i
+    return {
+      id, head_sha: `sha${id}`, check_suite_node_id: `suite${id}`, status: 'queued', run_attempt: 1,
+      created_at: new Date(now - 60_000).toISOString(), ...results[id]?.run,
+    }
+  })
+  const pages = []
+  const batches = []
+  const request = (url) => {
+    if (url.includes('/commits/')) return { sha: tip }
+    assert.match(url, /\/workflows\/ci\.yml\/runs\?/)
+    const params = new URLSearchParams(url.split('?')[1])
+    assert.equal(params.get('event'), 'push')
+    assert.equal(params.get('created'), '<=2026-12-15T23:32:00Z')
+    const page = Number(params.get('page'))
+    const size = Number(params.get('per_page'))
+    pages.push(page)
+    return { workflow_runs: runs.slice((page - 1) * size, page * size) }
+  }
+  const query = (_, ids) => {
+    batches.push(ids)
+    return { nodes: ids.map((id) => {
+      const run = runs.find((r) => r.check_suite_node_id === id)
+      const result = results[run.id]
+      return {
+        id, workflowRun: { databaseId: run.id, runAttempt: result?.suiteAttempt ?? run.run_attempt },
+        checkRuns: { pageInfo: { hasNextPage: false }, nodes: (result?.jobs ?? []).map((j) => ({
+          name: j.name, status: j.status.toUpperCase(), conclusion: j.conclusion?.toUpperCase(),
+        })) },
+      }
+    }) }
+  }
+  return { health: () => trunkHealth(request, query, now), pages, batches }
+}
+
+test('trunk health finds a green run behind 19 queued pushes', () => {
+  const backlog = trunkBacklog(20, { 1: { jobs: coreJobs() } })
+  const health = backlog.health()
+  assert.deepEqual([health.state, health.id, backlog.batches.length], ['green', 1, 1])
+})
+
+test('trunk health stops at a newer red run or its queued retry, even beyond the old window', () => {
+  const green = { jobs: coreJobs() }
+  const failed = { jobs: coreJobs({ 'Secret scan': job('Secret scan', 'completed', 'failure') }) }
+  const retry = { run: { run_attempt: 2 } } // GitHub has not listed the retry's jobs yet
+  for (const [result, expected] of [[failed, 'red'], [retry, 'rerunning']]) {
+    const health = trunkBacklog(20, { 1: green, 2: result }).health()
+    assert.deepEqual([health.state, health.id], [expected, 2])
+  }
+})
+
+test('trunk health follows pages through a burst of more than 100 queued pushes', () => {
+  const backlog = trunkBacklog(121, { 1: { jobs: coreJobs() } })
+  const health = backlog.health()
+  assert.deepEqual([health.state, health.id], ['green', 1])
+  assert.deepEqual(backlog.pages, [1, 2])
+  assert.deepEqual(backlog.batches.map((ids) => ids.length), [25, 25, 25, 25, 21])
+})
+
+test('a saturated workflow history stops querying and recovers when a newer check finishes', () => {
+  const results = { 1: { jobs: coreJobs() } }
+  const backlog = trunkBacklog(1101, results)
+  assert.deepEqual(backlog.health(), { state: 'unknown', checked: 1000, lookupLimit: true })
+  assert.equal(backlog.pages.length, 10)
+  results[1090] = { jobs: coreJobs() }
+  assert.equal(backlog.health().id, 1090)
+})
+
+test('normal merges consume capacity after the last green commit and recover when CI catches up', () => {
+  const compare = (ahead, behind = 0) => (url) => {
+    assert.match(url, /\/compare\/green\.\.\.[^?]+\?per_page=1$/)
+    return { ahead_by: ahead, behind_by: behind }
+  }
+  assert.deepEqual(trunkCapacity('green', compare(11)), { ahead: 11, available: 1 })
+  assert.deepEqual(trunkCapacity('green', compare(12)), { ahead: 12, available: 0 })
+  assert.deepEqual(trunkCapacity('green', compare(100)), { ahead: 100, available: 0 })
+  assert.deepEqual(trunkCapacity('green', compare(2)), { ahead: 2, available: 10 })
+  assert.throws(() => trunkCapacity('green', compare(12, 1)), /not verified as an ancestor/)
+  assert.throws(() => trunkCapacity('green', compare(undefined)), /not verified as an ancestor/)
+})
+
+test('an old green result only clears the queue if it still describes the branch tip', () => {
+  const old = { jobs: coreJobs(), run: { created_at: '2026-12-15T19:00:00Z', status: 'completed' } }
+  assert.deepEqual(trunkBacklog(2, { 1: old }).health(), { state: 'unknown', checked: 1 })
+  assert.deepEqual(trunkBacklog(1, { 1: old }, 'sha-newer').health(), { state: 'unknown', checked: 1 })
+  assert.equal(trunkBacklog(1, { 1: old }).health().state, 'green')
+})
+
+test('a check suite from another attempt cannot be skipped in favor of older green jobs', () => {
+  const backlog = trunkBacklog(2, { 1: { jobs: coreJobs() }, 2: { run: { run_attempt: 2 }, suiteAttempt: 1 } })
+  assert.throws(() => backlog.health(), /run 2, attempt 2/)
+})
+
 test('a queued re-run (not started yet) counts over an older cancelled one', () => {
   const cancelled = run('Private data scan', 'COMPLETED', 'CANCELLED', '2026-12-10T09:00:00Z')
   const queued = { ...run('Private data scan', 'QUEUED', null), startedAt: null }
@@ -77,17 +174,12 @@ test('order: hotfixes first, then by the time the label was added', () => {
   assert.deepEqual(order(prs).map((p) => p.number), [4, 2, 5, 3, 1])
 })
 
-test('jobs of a run are read again while a core job runs, kept once it decided (a queued run keeps its updated_at)', () => {
-  const running = coreJobs({ 'Typecheck, test, build': job('Typecheck, test, build', 'in_progress', null) })
-  const answers = [running, coreJobs(), running]
-  let calls = 0
-  const read = jobsReader(new Map(), () => answers[calls++])
-  const run = { id: 7, run_attempt: 1, status: 'queued', updated_at: 'same' }
-  assert.equal(runVerdict(read(run)).state, 'running')
-  assert.equal(runVerdict(read(run)).state, 'green')
-  assert.equal(runVerdict(read(run)).state, 'green') // kept: no third fetch
-  assert.equal(calls, 2)
-  assert.equal(trunkHealthOf([run], read).state, 'green')
+test('jobs are read again while the overall run still waits', () => {
+  const results = {}
+  const backlog = trunkBacklog(1, results)
+  assert.equal(backlog.health().state, 'unknown')
+  results[1] = { jobs: coreJobs() }
+  assert.equal(backlog.health().state, 'green')
 })
 
 const forkPr = (over = {}) => ({ fork: true, sha: 'h2', head: 'fix-x', review: 'APPROVED', approvedAt: ['h2'], canModify: true, ...over })
@@ -124,4 +216,11 @@ test('the PR head comes from the pull ref, else from its branch in the repositor
     { remote: 'https://github.com/someone/fork.git', ref: 'refs/heads/fix-x' },
   ])
   assert.equal(headSources({ number: 7, head: 'fix-x' }, 'org/repo')[1].remote, 'https://github.com/org/repo.git')
+})
+
+test("native mode is on exactly when the trunk's rules include GitHub's merge queue", () => {
+  assert.equal(hasMergeQueueRule([{ type: 'deletion' }, { type: 'merge_queue', parameters: {} }]), true)
+  assert.equal(hasMergeQueueRule([{ type: 'deletion' }, { type: 'pull_request' }]), false)
+  assert.equal(hasMergeQueueRule([]), false)
+  assert.equal(hasMergeQueueRule(null), false)
 })

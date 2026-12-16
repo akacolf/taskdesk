@@ -428,3 +428,22 @@ test('openFolder spawns the platform opener, unrefs it, and handles async and sy
   });
   assert.equal(realErr.code, 'ENOENT');
 });
+
+test('Update now from the phone or the web: the app’s own update answers as the action’s result; the hello says it can', () => {
+  assert.deepEqual(JSON.parse(a.updateResult('downloading').output), { state: 'started' });
+  assert.deepEqual(JSON.parse(a.updateResult('restarting').output), { state: 'started' });
+  assert.deepEqual(JSON.parse(a.updateResult('latest').output), { state: 'latest' });
+  assert.deepEqual(JSON.parse(a.updateResult('package').output), { state: 'package' }, 'a .deb or .rpm: the package manager');
+  assert.match(a.updateResult('off').error, /does not update itself/);
+  assert.match(a.updateResult('error').error, /GitHub/);
+  assert.equal(a.updateResult('error').exitCode, 1);
+  assert.ok(a.capsFor('windows', false, false, false, true).includes('update-now'));
+  assert.ok(!a.capsFor('windows').includes('update-now'));
+  assert.equal(a.jobText({ t: 'action', name: 'taskdesk.update' }), 'Update Taskdesk on this computer');
+  const feed = { where: 'windows', phase: 'downloading', received: 1, total: 2, at: Date.now() };
+  const hello = a.helloOf({ platform: 'windows', host: 'PC', version: '1.0.0', agent: 'x', home: 'C:\\Users\\ann', update: { now: async () => 'latest', feed: () => feed, available: () => true } });
+  assert.ok(hello.caps.includes('update-now'));
+  assert.deepEqual(hello.update, feed);
+  assert.equal(hello.available, true);
+  assert.deepEqual(a.updateFields({ feed: () => ({ ...feed, at: Date.now() - 3600_000 }), available: () => null }), {}, 'an old step and an unknown state stay out');
+});

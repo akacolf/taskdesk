@@ -22,7 +22,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { privateMode } from './private.ts';
 import { projectFileList, projectFiles } from './projectfiles.ts';
 import { chatProject, fenced, projectChatList, projectChatText, projectSiblings } from './projectcontext.ts';
 import { type Ctx, LOCAL_CTX } from './ctx.ts';
@@ -301,6 +300,9 @@ export function taskdeskTools(taskId: string, outcome: () => ToolOutcome): ToolD
 function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[] {
   const task0 = getTask(taskId);
   const reminderTime = (at: string) => remindAtOf(at, Date.now(), { timeZone: personZone(getTask(taskId)?.owner) });
+  // The time a remind button means when the card goes up, for the phone apps' label (they read only "+2h" and ISO
+  // times themselves, not "tomorrow 9:00" or "fri 14:00"). The click still reads `at` again.
+  const withAtMs = (at?: string): { atMs?: number } => { const ms = at ? reminderTime(at.trim()) : null; return ms === null ? {} : { atMs: ms }; };
   const n = ownerName(task0);
   // The owner's paired computer (server mode): without one, no run_on_mac, no `where: "mac"`, no "my-mac" place, no word of a Mac.
   const computer = isServer() && task0 ? computerPlatform(task0.owner ?? null) : null;
@@ -313,7 +315,7 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
   };
   const siblings = () => {
     const source = getTask(taskId);
-    if (!source || privateMode()) return [];
+    if (!source) return [];
     return projectSiblings(getSettings(source.owner ?? null).sidebar, source, listTasks())
       .filter((chat) => can(ctx(), chat, 'read'));
   };
@@ -322,7 +324,7 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
       fileId: z.string().max(64).optional().describe('File ID. Omit to list project files.'),
     }, async ({ fileId }) => {
       const source = getTask(taskId);
-      if (!source || privateMode()) return text('No project files are available.', true);
+      if (!source) return text('No project files are available.', true);
       const owner = source.owner ?? null;
       const project = chatProject(getSettings(owner).sidebar, source);
       if (!project) return text('No project files are available.', true);
@@ -490,7 +492,7 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
           ...(login ? { browser: login } : {}),
           ...(approval ? { approval } : {}),
           ...(cardWatch ? { watch: cardWatch } : {}),
-          options: [...approvalOption, ...loginOption, ...(args.offer && args.options?.length ? [args.options[0] as Option, NOT_NOW] : ((args.options ?? []) as Option[]))],
+          options: ([...approvalOption, ...loginOption, ...(args.offer && args.options?.length ? [args.options[0] as Option, NOT_NOW] : ((args.options ?? []) as Option[]))] as Option[]).map((o: Option): Option => (o.kind === 'remind' ? { ...o, ...withAtMs(o.at) } : o)),
           ...(args.multi ? { multi: true } : {}),
           ...(args.more?.length && args.options?.length ? { more: args.more.map((q) => ({ question: q.question, options: q.options as Option[], ...(q.multi ? { multi: true } : {}) })) } : {}),
           ...(args.offer && args.options?.length ? { offer: true } : {}),
@@ -607,7 +609,7 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
         const same = getSettings(getTask(taskId)?.owner ?? null).sameTask;
         const steps: NextStep[] = (args.next_steps ?? [])
           .map((s) => (same && s.kind === 'new' && s.prompt?.trim() ? { ...s, kind: 'here' as const, reply: s.prompt.trim(), prompt: undefined } : s))
-          .map((s) => ({ label: s.label, description: s.description, kind: s.kind, reply: s.reply, prompt: s.prompt?.trim(), ...(s.kind === 'remind' ? { at: s.at?.trim(), ...(s.title?.trim() ? { title: clip(s.title.trim(), 90) } : {}) } : {}) }))
+          .map((s) => ({ label: s.label, description: s.description, kind: s.kind, reply: s.reply, prompt: s.prompt?.trim(), ...(s.kind === 'remind' ? { at: s.at?.trim(), ...withAtMs(s.at), ...(s.title?.trim() ? { title: clip(s.title.trim(), 90) } : {}) } : {}) }))
           .filter((s) => s.kind === 'here' || (s.kind === 'new' && !!s.prompt) || (s.kind === 'remind' && !!s.at && reminderTime(s.at) !== null));
         // A to-do with a group or a due date gets the same fields as one edited in the to-do list (group by name).
         const todos: Todo[] = [];
@@ -1725,7 +1727,7 @@ function siteLoginTools(taskId: string, n: string): ToolDef[] {
   return [
     def(
       'login_fill',
-      `Sign in on the page of your tab with a login from ${n}'s password manager (Taskdesk's own vaults, 1Password, Bitwarden or KeePassXC): Taskdesk types the username and password (and a one-time code when the page asks for one) into the form and sends it; you never see them. Works in your server-browser tab${pc ? ` and in your browser_mac tab (${n}'s own Chrome on the computer, for sites that block the server browser; only a tab you opened there or one ${n}'s tab shared with this task)` : ''}. Only into a tab on the item's own site. Some vaults fill at once, others need ${n}'s approval on the phone or the Mac (Touch ID): then the call waits up to 90 s; still open, end your turn with one short line, Taskdesk messages you when ${n} decides. One approval covers this task and that site for a while. Use it before asking ${n} to sign in. A site with "Sign in with Google" (or Microsoft, Apple): click that button and call it on the provider's page.`,
+      `Sign in on the page of your tab with a login from ${n}'s password manager (Taskdesk's own vaults, 1Password, Bitwarden or KeePassXC): Taskdesk types the username and password (and a one-time code when the page asks for one) into the form and sends it; you never see them. Works in your server-browser tab${pc ? ` and in your browser_mac tab (${n}'s own Chrome on the computer, for sites that block the server browser; only a tab you opened there or one ${n}'s tab shared with this task)` : ''}. Only into a tab on the item's own site. Some vaults fill at once, others need ${n}'s approval on the phone or the Mac (Touch ID): then the call waits up to 90 s; still open, end your turn with one short line, Taskdesk messages you when ${n} decides. One approval covers this task and that site for a while. Use it before asking ${n} to sign in. A site with "Sign in with Google" (or Microsoft, Apple): click that button and call it on the provider's page. While the server has no home IP, sites that lock an account signed in from a server or block servers (Meta's sites, LinkedIn, TikTok, X, Amazon, PayPal, Reddit and others) are not filled in the server browser until ${n} chose Sign in anyway on the warning card Taskdesk puts up.`,
       {
         reason: z.string().describe(`One short sentence for ${n}'s lock screen: what you sign in for (needed when an approval is asked)`),
         url: z.string().optional().describe('Part of the address of the tab to fill, when this task has several tabs; default: the tab you used last'),

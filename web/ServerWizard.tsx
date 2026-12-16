@@ -950,7 +950,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
             <li>{tr('Agents use this computer’s memory and battery.')}</li>
             <li>{tr('No team, and no scheduled Bots while it is off.')}</li>
           </ul>
-          <p className="dialog-lede">{tr('Your tasks are not lost when you move later: once you connect to a server they stay on this computer as private chats (Window › Private Chats).')}</p>
+          <p className="dialog-lede">{tr('Your setup is not lost when you move later: once you connect to a server, Import from your computer brings its connectors, keys, memory and rules over.')}</p>
           <div className="dialog-bar">
             <Button
               data-anyway="1"

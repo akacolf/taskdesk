@@ -99,5 +99,5 @@ Like the lint it ratchets: `design/audit-baseline.json` holds the counts per pag
 down (`--update` after a fix, `--list` shows each finding, `--only design,todos` runs a few pages). `--shots <dir>`
 writes a screenshot per page and view, `--compare <old dir>` marks the screens that look different
 (`scripts/pngdiff.mjs`, `<dir>/diff/*.png`, `<dir>/summary.md`). The workflow `.github/workflows/design.yml` runs it
-after a merge to master that touches the web UI (for the newest such commit when several wait) and lists the findings
-in the job summary. Chrome comes from `$CHROME` or the usual places (`scripts/headless.mjs`).
+every 3 hours on master (and by hand), skips itself when the web UI and the audit did not change since its last run,
+and lists the findings in the job summary. Chrome comes from `$CHROME` or the usual places (`scripts/headless.mjs`).

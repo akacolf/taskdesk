@@ -83,7 +83,7 @@ Picking "each model its own" or "off" gives Claude Code its own folder back at o
 
 `TASKDESK_MEMORY=off|native` sets it for everyone of a service; `TASKDESK_MEMORY_DIR` moves the store (single user only); `TASKDESK_MEMORY_IMPORT=off` stops the import timer.
 
-Private sessions (the computer's private side) keep their own folder (`<data>/private-memory`) and never touch the store: Settings › Memory there shows that folder, and the private side neither imports nor points Claude Code anywhere. Incognito tasks have no memory.
+Incognito tasks have no memory.
 
 ## The nightly run keeps it right
 

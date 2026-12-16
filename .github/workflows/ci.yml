@@ -4,6 +4,8 @@ on:
   push:
     branches: [master, 'release/*']
   pull_request:
+  # GitHub's merge queue runs the core checks on the combined state (trunk + the PRs ahead + this PR) before it merges.
+  merge_group:
 
 permissions:
   contents: read
@@ -36,8 +38,8 @@ jobs:
       - id: files
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          AFTER: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
+          AFTER: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.sha }}
           # The Mac Cua Driver check and what its tests read.
           MAC_CUA: '^(electron/(cuadriver|localservice)|scripts/mac-cua-check\.mjs$|package\.json$|\.nvmrc$|\.github/workflows/ci\.yml$)'
           # The Mac's Swift helpers and what their self tests read.

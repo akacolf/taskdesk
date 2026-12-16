@@ -527,7 +527,10 @@ internal fun ImportComputerPage(vm: VaultModel, onBack: () -> Unit) {
     @Serializable data class ToSetUp(val mac: String = "", val name: String = "", val platform: String? = null)
     /** `mac`: its channel id (which computer Give phone {n} vaults goes to); `toShare`: vaults only it holds;
      *  `switchKey`: it still needs the one-time switch to the bound key (web/bindswitch.ts), done on that computer. */
-    @Serializable data class Computer(val publicKey: String = "", val host: String = "", val mac: String? = null, val online: Boolean = false, val linked: Boolean = false, val toShare: Int = 0, val switchKey: Boolean = false)
+    @Serializable data class Computer(val publicKey: String = "", val host: String = "", val label: String? = null, val mac: String? = null, val online: Boolean = false, val linked: Boolean = false, val toShare: Int = 0, val switchKey: Boolean = false) {
+        /** The name shown (ComputerName.kt). */
+        val shown: String get() = dev.taskdesk.mobile.ComputerName.label(label, host)
+    }
     @Serializable data class Connected(val slug: String = "", val name: String = "", val manager: String = "", val tier: String = "")
 }
 
@@ -676,7 +679,7 @@ internal fun LazyListScope.devicesBlock(web: PwWeb?, vm: VaultModel, reload: () 
                 if (web.computers.isEmpty() && web.toSetUp.isEmpty()) Text(tr("None yet"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                 web.computers.forEach { c ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(c.host, color = p.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(c.shown, color = p.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(if (c.online) tr("Online") else tr("Offline"), style = MaterialTheme.typography.bodySmall, color = if (c.online) p.live else p.inkFaint)
                     }
                     ComputerActions(vm, c, reload)
@@ -816,8 +819,8 @@ private fun ComputerActions(vm: VaultModel, c: PwWeb.Computer, reload: () -> Uni
                             val shared = r["shared"]?.jsonPrimitive?.intOrNull ?: 0
                             vm.note.value = when {
                                 error != null -> Note(false, error)
-                                shared > 0 -> Note(true, tr("Your phone has the vaults of {host} now.", "host" to c.host))
-                                else -> Note(false, tr("{host} did not give any vault. Approve it there, then try again.", "host" to c.host))
+                                shared > 0 -> Note(true, tr("Your phone has the vaults of {host} now.", "host" to c.shown))
+                                else -> Note(false, tr("{host} did not give any vault. Approve it there, then try again.", "host" to c.shown))
                             }
                         }
                         .onFailure { vm.note.value = Note(false, it.message ?: tr("Failed.")) }
@@ -826,29 +829,29 @@ private fun ComputerActions(vm: VaultModel, c: PwWeb.Computer, reload: () -> Uni
                 }
             }) {
                 if (busy == "share") {
-                    Text(tr("Waiting for {host}…", "host" to c.host), Modifier.busy(true))
+                    Text(tr("Waiting for {host}…", "host" to c.shown), Modifier.busy(true))
                 } else Text(tr("Give phone {n} vaults", "n" to c.toShare))
             }
         }
         TextButton(enabled = busy == null, onClick = { removing = true }) { Text(tr("Remove"), color = p.danger) }
     }
-    if (c.linked && c.toShare > 0 && !c.online) Text(tr("{host} is offline: open Taskdesk there to give your phone its vaults.", "host" to c.host), style = MaterialTheme.typography.bodySmall, color = p.warn)
+    if (c.linked && c.toShare > 0 && !c.online) Text(tr("{host} is offline: open Taskdesk there to give your phone its vaults.", "host" to c.shown), style = MaterialTheme.typography.bodySmall, color = p.warn)
     // The one-time switch to the bound key runs on that computer (Touch ID there); the phone only says so.
-    if (c.switchKey) Text(tr("{host} needs a one-time security switch; open Taskdesk on it", "host" to c.host), style = MaterialTheme.typography.bodySmall, color = p.warn)
+    if (c.switchKey) Text(tr("{host} needs a one-time security switch; open Taskdesk on it", "host" to c.shown), style = MaterialTheme.typography.bodySmall, color = p.warn)
     if (removing) AlertDialog(
         onDismissRequest = { removing = false },
-        title = { Text(tr("Remove {host}?", "host" to c.host)) },
+        title = { Text(tr("Remove {host}?", "host" to c.shown)) },
         text = { Text(tr("Remove this computer: its copies of your vaults go, your other devices keep theirs")) },
         confirmButton = {
             TextButton(onClick = {
                 removing = false
                 scope.launch {
                     // A destructive change of the vaults' keys: the phone's owner confirms it (fingerprint, face or screen lock).
-                    val ok = runCatching { dev.taskdesk.mobile.secure.Auth.confirm(tr("Remove {host} from your vaults", "host" to c.host), c.host) }
+                    val ok = runCatching { dev.taskdesk.mobile.secure.Auth.confirm(tr("Remove {host} from your vaults", "host" to c.shown), c.shown) }
                     if (ok.isFailure) { ok.exceptionOrNull()?.takeIf { it !is dev.taskdesk.mobile.secure.Cancelled }?.let { vm.note.value = Note(false, it.message ?: tr("Failed.")) }; return@launch }
                     busy = "remove"
                     runCatching { vm.raw("/api/site-logins/mac/remove", "POST", mapOf("publicKey" to c.publicKey)) }
-                        .onSuccess { vm.note.value = Note(true, tr("{host} removed: its copies are gone, your other devices keep approving.", "host" to c.host)) }
+                        .onSuccess { vm.note.value = Note(true, tr("{host} removed: its copies are gone, your other devices keep approving.", "host" to c.shown)) }
                         .onFailure { vm.note.value = Note(false, it.message ?: tr("Failed.")) }
                     busy = null
                     reload()

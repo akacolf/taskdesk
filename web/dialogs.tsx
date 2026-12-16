@@ -8,10 +8,10 @@ import { ProviderWizard } from './ProviderWizard.tsx';
 import { mergeProvider } from './providerwizard.ts';
 import { I } from './icons.tsx';
 import { Badge, Button, Empty, InfoTip, Notice, Progress, Shimmer, Skeleton, Kbd } from './ui.tsx';
-import { api, logoKey, signsIn, type Account, type Fallback, type Model, type ProviderKind, type ProviderStatus, type ProviderStub, type ServerAccount, type Task, type Use, type UsageWindow } from './api.ts';
+import { api, logoKey, signsIn, type Account, type Fallback, type Model, type ProviderKind, type ProviderStatus, type ProviderStub, type Task, type Use, type UsageWindow } from './api.ts';
 import { record, recordCant } from './undo.ts';
 import { ModelPicker } from './ModelPicker.tsx';
-import { AUTO_PICK, modelName, refreshModels, setCachedUse, useModels } from './Models.tsx';
+import { AUTO_PICK, isAutoPick, modelName, refreshModels, setCachedUse, useModels } from './Models.tsx';
 import { amAdmin, isMultiplayer } from './team.ts';
 import type { ReactNode } from 'react';
 import { at, DAY, nextWeekday, suggestWhen, tomorrowAt } from './when.ts';
@@ -28,8 +28,8 @@ import { SubscriptionOrder, type OrderHandle } from './SubscriptionOrder.tsx';
 import { serverText, uiLocale, t, useT, whenAt } from './i18n.ts';
 import { useConfirm } from './ConfirmDialog.tsx';
 import { inOverlay } from './typing.ts';
-import { accountLabel, statusLoader } from './provideraccount.ts';
-import { ProviderAccounts } from './ProviderAccounts.tsx';
+import { accountLabel, agentIdOf, firstInOrder, statusLoader } from './provideraccount.ts';
+import { ProviderAccounts, addAccountLabel, showsAccounts } from './ProviderAccounts.tsx';
 
 const inElectron = navigator.userAgent.includes('Electron');
 
@@ -179,7 +179,7 @@ export const KIND_INFO: { kind: ProviderKind; label: string; hint: string; baseU
   { kind: 'anthropic', label: 'Custom endpoint', hint: 'Any Anthropic-compatible API: a LiteLLM proxy, a gateway, the Anthropic API.', baseUrl: '', keyOptional: true }, // i18n-ignore: tr() at render
 ];
 
-type Row = { type: 'acct'; a: Account } | { type: 'prov'; p: ProviderStatus };
+type Row = { type: 'acct'; a: Account } | { type: 'prov'; p: ProviderStatus } | { type: 'pacct'; p: ProviderStatus; a: ProviderStatus };
 
 /** ⇧A: the Claude accounts with their usage, the other providers (OpenRouter, Codex, local models), and adding one. */
 export function AccountSwitch({
@@ -192,11 +192,8 @@ export function AccountSwitch({
   onStartTerminal,
   server = false,
   providersOnly = false,
-  privateSide = false,
 }: {
   server?: boolean;
-  /** The private window: the Taskdesk server's Claude accounts come first (shown, not picked); this computer's own after them. */
-  privateSide?: boolean;
   /** Shared server: the Claude accounts have their own page (Team.tsx); this one shows only the other providers. */
   providersOnly?: boolean;
   waiting: number;
@@ -212,7 +209,6 @@ export function AccountSwitch({
 }) {
   const tr = useT();
   const [accounts, setAccounts] = useState<Account[] | null>(null);
-  const [fromServer, setFromServer] = useState<{ on: boolean; reachable: boolean; accounts: ServerAccount[] } | null>(null);
   const [stubs, setStubs] = useState<ProviderStub[] | null>(null);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [loadedIds, setLoadedIds] = useState<Set<string>>(() => new Set());
@@ -261,7 +257,8 @@ export function AccountSwitch({
   const others = vendorSections.flatMap((s) => (s.loading ? [] : s.list));
   const shownAccounts = providersOnly ? [] : (accounts ?? []);
   const claudeRows: Row[] = shownAccounts.map((a) => ({ type: 'acct' as const, a }));
-  const provRows: Row[] = others.map((p) => ({ type: 'prov' as const, p }));
+  // An agent with several accounts shows its accounts only (ProviderAccounts), one row each.
+  const provRows: Row[] = others.flatMap((p): Row[] => (showsAccounts(p) ? (p.accounts?.length ? p.accounts : [p]).map((a) => ({ type: 'pacct' as const, p, a })) : [{ type: 'prov' as const, p }]));
   // The cards in the order they show; 1–9 and ↑ ↓ follow it. Adding is the head's button (A) and the Claude head's (N).
   // Claude first (vendors.ts `vendorOrder`), then the other vendors.
   const rows: Row[] = [...claudeRows, ...provRows];
@@ -342,7 +339,6 @@ export function AccountSwitch({
     setError(null);
     setAccountsLoading(true);
     loadProviders();
-    if (privateSide) api.serverAccounts().then(setFromServer).catch(() => setFromServer(null));
     api
       .accounts()
       .finally(() => setAccountsLoading(false))
@@ -507,7 +503,10 @@ export function AccountSwitch({
   const pick = (r: Row | undefined) => {
     if (!r) return;
     if (r.type === 'acct') pickAccount(r.a);
-    else pickProvider(r.p);
+    else if (r.type === 'pacct') {
+      const ids = (r.p.accounts ?? [r.p]).map((a) => a.id);
+      if (ids[0] !== r.a.id) saveAccountOrder(r.p, firstInOrder(ids, ids, r.a.id));
+    } else pickProvider(r.p);
   };
 
   useEffect(() => {
@@ -516,7 +515,7 @@ export function AccountSwitch({
       if (keyAway() || rowMenuOpen() || inOverlay(e)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const cur = rows[active];
-      const prov = cur?.type === 'prov' ? cur.p : null;
+      const prov = cur?.type === 'prov' || cur?.type === 'pacct' ? cur.p : null;
       const acct = cur?.type === 'acct' && !server ? cur.a : null;
       const tokenAcct = acct?.token ? acct : null;
       if (/^[1-9]$/.test(e.key)) pick(rows[Number(e.key) - 1]);
@@ -526,9 +525,13 @@ export function AccountSwitch({
       else if (e.key === 'c' && !server) setChrome((c) => !c);
       else if (e.key === 'o' && !providersOnly) orderRef.current?.toggle();
       else if (e.key === 'a') setAdding(true);
-      else if (e.key === 'u' && (prov ? accountKinds.includes(prov.kind) : accountAgents.length > 0)) setAdding(prov && accountKinds.includes(prov.kind) ? prov.kind : accountAgents.length === 1 ? accountAgents[0].kind : true);
+      // N adds an account in the section under the keyboard: another Codex or Antigravity sign-in on its rows, else a
+      // Claude account (one key for every agent with accounts).
+      else if (e.key === 'n' && prov && accountKinds.includes(prov.kind)) setAdding(prov.kind);
       else if (e.key === 'n' && canAddAccount) setNewEmail('');
+      else if (e.key === 'n' && accountAgents.length > 0) setAdding(accountAgents.length === 1 ? accountAgents[0].kind : true);
       else if (e.key === 'y' && prov?.key) terminal(prov, 'key');
+      else if (e.key === 's' && cur?.type === 'pacct' && cur.a.loginCommand) terminal(cur.a, 'login');
       else if (e.key === 's' && prov?.loginCommand && !prov.accounts) terminal(prov, 'login');
       else if (e.key === 's' && acct && !acct.token) signIn(acct.email, false);
       else if (e.key === 'Backspace' && tokenAcct) removeAccount(tokenAcct);
@@ -567,6 +570,8 @@ export function AccountSwitch({
   let n = 0;
   const num = () => ++n;
   const admin = amAdmin();
+  // New tasks are pinned to another agent's model (not Automatic): this agent's account in use reads "Signed in".
+  const pinnedElsewhere = (agent: string) => !!use && !isAutoPick(use) && agentIdOf(use.provider, providers) !== agent;
   /** A card's status badge (T3 Code's provider cards: every card says whether it works). */
   const accountBadge = (a: Account) =>
     a.expired ? (
@@ -576,7 +581,7 @@ export function AccountSwitch({
         {tr('Limited')} · {resetText(a.limitedUntil)}
       </Badge>
     ) : a.active ? (
-      <Badge tone={use ? undefined : 'now'}>{use ? tr('Signed in') : tr('In use')}</Badge>
+      <Badge tone={pinnedElsewhere('claude') ? undefined : 'now'}>{pinnedElsewhere('claude') ? tr('Signed in') : tr('In use')}</Badge>
     ) : (
       <Badge tone="ok">{tr('Ready')}</Badge>
     );
@@ -586,7 +591,7 @@ export function AccountSwitch({
     <>
       {(shownAccounts.length > 0 || newEmail !== null) && (
         <div className="acct-section pcards-vendor">
-          <span>{privateSide && fromServer?.on ? tr('On this computer') : 'Claude'}</span>
+          <span>Claude</span>
           {canAddAccount && newEmail === null && (
             <Button variant="ghost" size="sm" icon={<I.plus />} kbd="N" onClick={() => setNewEmail('')} tip={tr('Sign in in the browser · N')}>
               {tr('Add a Claude account')}
@@ -691,7 +696,15 @@ export function AccountSwitch({
     <>
       {vendorSections.map((sec) => (
         <Fragment key={sec.id}>
-          <div className="acct-section pcards-vendor">{tr(sec.label)}</div>
+          <div className="acct-section pcards-vendor">
+            <span>{tr(sec.label)}</span>
+            {/* Like "Add a Claude account": an agent that signs in with accounts (Codex, Antigravity) adds one here. */}
+            {!sec.loading && sec.list.filter((p) => accountKinds.includes(p.kind)).slice(0, 1).map((p) => (
+              <Button key={p.id} variant="ghost" size="sm" icon={<I.plus />} kbd="N" onClick={() => setAdding(p.kind)} tip={tr('Sign in to one more account · N')}>
+                {addAccountLabel(p.kind, tr)}
+              </Button>
+            ))}
+          </div>
           {sec.loading ? (
             <div role="status" aria-busy="true" aria-label={tr('Loading…')}>
               {sec.stubs.map((s, k) => (
@@ -710,6 +723,33 @@ export function AccountSwitch({
             </div>
           ) : (
             sec.list.map((p) => {
+              if (showsAccounts(p)) {
+                // Codex, Antigravity: one card per account, like the Claude accounts, and no card of the agent above them.
+                return (
+                  <Fragment key={p.id}>
+                    <ProviderAccounts
+                      provider={p}
+                      idle={pinnedElsewhere(p.id)}
+                      checking={checkingIds}
+                      canRemove={admin}
+                      items={() => [
+                        ...(p.ready ? [{ label: tr('Choose a model'), keys: '↵', run: () => pickProvider(p) }] : []),
+                        ...(accountKinds.includes(p.kind) ? [{ label: tr('Add account'), keys: 'N', run: () => setAdding(p.kind) }] : []),
+                        ...(p.key ? [{ label: p.ready && !/sign|ChatGPT/i.test(p.status) ? tr('Replace key') : tr('Enter key'), keys: 'Y', run: () => terminal(p, 'key') }] : []),
+                      ]}
+                      card={() => {
+                        const j = num() - 1;
+                        return { num: j, on: j === active, onHover: () => setActive(j), disabled: !!busy };
+                      }}
+                      onOrder={(order) => saveAccountOrder(p, order)}
+                      onSignIn={(a) => terminal(a, 'login')}
+                      onRemove={(a) => removeAccountOf(p, a)}
+                      onEmail={(a) => setEmailFor(a.id)}
+                      more={(a) => emailFor === a.id && <ProviderEmailForm provider={a} onClose={() => setEmailFor(null)} onSaved={loadProviders} />}
+                    />
+                  </Fragment>
+                );
+              }
               const i = num() - 1;
               const isUse = use?.provider === p.id;
               const wins = p.ready ? providerWins(p.usage) : [];
@@ -719,14 +759,13 @@ export function AccountSwitch({
               const keyLabel = p.ready && !/sign|ChatGPT/i.test(p.status) ? tr('new key') : tr('enter key');
               const loginLabel = p.signIn ? tr('sign in with {how}', { how: p.signIn }) : tr('sign in');
               // One provider per agent: its accounts are rows of their own under it (ProviderAccounts).
-              const folded = (p.accounts?.length ?? 0) > 1;
               const items: Item[] = [
-                ...(!folded && !p.emailReported ? [{ label: tr('Account email'), run: () => setEmailFor(p.id) }] : []),
+                ...(!p.emailReported ? [{ label: tr('Account email'), run: () => setEmailFor(p.id) }] : []),
                 ...(p.ready ? [{ label: tr('Choose a model'), keys: '↵', run: () => pickProvider(p) }] : []),
-                ...(!folded && p.loginCommand ? [{ label: p.signIn ? tr('Sign in with {with}', { with: p.signIn }) : tr('Sign in'), keys: 'S', run: () => terminal(p, 'login') }] : []),
+                ...(p.loginCommand ? [{ label: p.signIn ? tr('Sign in with {with}', { with: p.signIn }) : tr('Sign in'), keys: 'S', run: () => terminal(p, 'login') }] : []),
                 ...(accountKinds.includes(p.kind) ? [{ label: tr('Add account'), keys: 'U', run: () => setAdding(p.kind) }] : []),
                 ...(p.key ? [{ label: p.ready && !/sign|ChatGPT/i.test(p.status) ? tr('Replace key') : tr('Enter key'), keys: 'Y', run: () => terminal(p, 'key') }] : []),
-                ...(admin && !folded ? [{ label: tr('Remove'), keys: '⌫', danger: true, confirm: providerNote(p) ?? true, run: () => removeProviderNow(p) }] : []),
+                ...(admin ? [{ label: tr('Remove'), keys: '⌫', danger: true, confirm: providerNote(p) ?? true, run: () => removeProviderNow(p) }] : []),
               ];
               const card = (
                 <ProviderCard
@@ -747,16 +786,16 @@ export function AccountSwitch({
                       {busy === p.id && <Badge>{tr('Switching…')}</Badge>}
                     </>
                   }
-                  sub={folded ? tr('{n} accounts · new tasks take the first one with room', { n: p.accounts!.length }) : [p.email, sub].filter(Boolean).join(' · ')}
-                  note={folded ? undefined : !p.ready && checkingIds.includes(p.id) ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? serverText(p.status) : undefined}
-                  noteBad={!folded && !p.ready && !checkingIds.includes(p.id)}
-                  bars={folded ? undefined : <WinBars wins={wins} />}
+                  sub={[p.email, sub].filter(Boolean).join(' · ')}
+                  note={!p.ready && checkingIds.includes(p.id) ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? serverText(p.status) : undefined}
+                  noteBad={!p.ready && !checkingIds.includes(p.id)}
+                  bars={<WinBars wins={wins} />}
                   keys={[
                     ...(p.ready ? [['↵', tr('choose a model')] as KeyHint] : []),
-                    ...(!folded && p.loginCommand ? [['S', loginLabel] as KeyHint] : []),
-                    ...(accountKinds.includes(p.kind) ? [['U', tr('add account')] as KeyHint] : []),
+                    ...(p.loginCommand ? [['S', loginLabel] as KeyHint] : []),
+                    ...(accountKinds.includes(p.kind) ? [['N', tr('add account')] as KeyHint] : []),
                     ...(p.key ? [['Y', keyLabel] as KeyHint] : []),
-                    ...(admin && !folded ? [['⌫', tr('remove')] as KeyHint] : []),
+                    ...(admin ? [['⌫', tr('remove')] as KeyHint] : []),
                   ]}
                   items={items}
                 >
@@ -765,25 +804,10 @@ export function AccountSwitch({
                       <SecretLink name={p.key} />
                     </div>
                   )}
-                  {!folded && emailFor === p.id && <ProviderEmailForm provider={p} onClose={() => setEmailFor(null)} onSaved={loadProviders} />}
+                  {emailFor === p.id && <ProviderEmailForm provider={p} onClose={() => setEmailFor(null)} onSaved={loadProviders} />}
                 </ProviderCard>
               );
-              if (!folded) return card;
-              return (
-                <Fragment key={p.id}>
-                  {card}
-                  <ProviderAccounts
-                    provider={p}
-                    checking={checkingIds}
-                    canRemove={admin}
-                    onOrder={(order) => saveAccountOrder(p, order)}
-                    onSignIn={(a) => terminal(a, 'login')}
-                    onRemove={(a) => removeAccountOf(p, a)}
-                    onEmail={(a) => setEmailFor(a.id)}
-                    more={(a) => emailFor === a.id && <ProviderEmailForm provider={a} onClose={() => setEmailFor(null)} onSaved={loadProviders} />}
-                  />
-                </Fragment>
-              );
+              return card;
             })
           )}
         </Fragment>
@@ -843,34 +867,6 @@ export function AccountSwitch({
             ))}
           </div>
         )}
-        {privateSide && fromServer?.on && !providersOnly && (
-          <>
-            <div className="acct-section pcards-vendor">{tr('From your Taskdesk server')}</div>
-            {!fromServer.reachable ? (
-              <p className="acct-note acct-server-note">{tr("The server is not reachable right now. Private chats use this computer's accounts below until it is back.")}</p>
-            ) : !fromServer.accounts.length ? (
-              <p className="acct-note acct-server-note">{tr("The server has no Claude account for you. Private chats use this computer's accounts below.")}</p>
-            ) : (
-              fromServer.accounts.map((a) => (
-                <ProviderCard
-                  key={a.id}
-                  className="server-acct"
-                  logo={<Logo kind="claude" />}
-                  name={a.name}
-                  badges={
-                    <>
-                      {a.state === 'problem' && <Badge tone="bad" tip={a.problem ?? undefined}>{tr('Not usable')}</Badge>}
-                      {a.state === 'limited' && <Badge tone="bad">{tr('Limited')}{a.until ? ` · ${resetText(a.until)}` : ''}</Badge>}
-                    </>
-                  }
-                  sub={a.plan}
-                  note={a.usage ? undefined : tr('Usage shows after its first chat')}
-                  bars={a.usage ? <UsageBars usage={a.usage} /> : undefined}
-                />
-              ))
-            )}
-          </>
-        )}
         {claudeBlock()}
         {providerBlock()}
         {accounts && !providersLoading && !rows.length && !vendorSections.length && newEmail === null && (
@@ -916,7 +912,7 @@ export function AccountSwitch({
           </span>
         </div>
       )}
-      {!providersOnly && !privateSide && (
+      {!providersOnly && (
         <SubscriptionOrder section ref={orderRef} providers={providers} claudeReady={!!accounts?.some((a) => !a.expired)} rev={providers} initialSubs={fastSubs} initialFallback={fastFallback} onSaved={onSwitched} onError={(e) => setError((e as Error).message)} />
       )}
       <div className="dialog-bar">
@@ -926,7 +922,7 @@ export function AccountSwitch({
           <span className="hint-item"><Kbd>A</Kbd> {tr('add a provider')}</span>
           {!server && (<><span className="hint-item"><Kbd>S</Kbd> {tr('sign in again')}</span><span className="hint-item"><Kbd>N</Kbd> {tr('new account')}</span></>)}
           <span className="hint-item"><Kbd>R</Kbd> {tr('refresh')}</span>
-          {!providersOnly && !privateSide && <span className="hint-item"><Kbd>O</Kbd> {tr('next subscription')}</span>}
+          {!providersOnly && <span className="hint-item"><Kbd>O</Kbd> {tr('next subscription')}</span>}
         </span>
         <span style={{ flex: 1 }} />
         <CloseButton onClose={() => !busy && onClose()} />
@@ -955,7 +951,7 @@ export function TaskModel({ task, onClose, onDone }: { task: Task; onClose: () =
   return (
     <Surface className="acct-dialog" onClose={onClose}>
         <h2>{tr('Model of this task')}</h2>
-        <p className="dialog-lede">{tr('Now: {model}.', { model: task.route && !task.provider ? (task.route.pick === 'pending' ? tr('Automatic') : tr('Automatic ({model})', { model: modelName(models, providers, { provider: 'claude', model: task.model }) })) : modelName(models, providers, { provider: task.provider ?? 'claude', model: task.model }) })} {task.incognito ? tr('An incognito task stays in its box: only agents that have one are listed.') : tr('Another provider starts a new chat with a handover of the chat.')}</p>
+        <p className="dialog-lede">{tr('Now: {model}.', { model: task.route ? (task.route.pick === 'pending' ? tr('Automatic') : tr('Automatic ({model})', { model: modelName(models, providers, { provider: task.provider ?? 'claude', model: task.model }) })) : modelName(models, providers, { provider: task.provider ?? 'claude', model: task.model }) })} {task.incognito ? tr('An incognito task stays in its box: only agents that have one are listed.') : tr('Another provider starts a new chat with a handover of the chat.')}</p>
         <div className="acct-models static">
           <ModelPicker
             className="pick"
@@ -964,12 +960,12 @@ export function TaskModel({ task, onClose, onDone }: { task: Task; onClose: () =
             incognito={task.incognito}
             place={task.place}
             auto
-            current={task.route && !task.provider ? AUTO_PICK : { provider: task.provider ?? 'claude', model: task.model }}
+            current={task.route ? AUTO_PICK : { provider: task.provider ?? 'claude', model: task.model }}
             onClose={onClose}
             onPick={(m) => {
               // Instant: closes and says so at once; a failure is flashed.
               onDone(tr('Model: {model}.', { model: modelName(models, providers, m) }));
-              const was = task.route && !task.provider ? { provider: 'auto', model: 'auto' } : { provider: task.provider ?? 'claude', model: task.model };
+              const was = task.route ? { provider: 'auto', model: 'auto' } : { provider: task.provider ?? 'claude', model: task.model };
               record(tr('Model {model} for “{title}”', { model: modelName(models, providers, m), title: task.title.slice(0, 40) }), () => api.setModel(task.id, was.provider, was.model));
               api.setModel(task.id, m.provider, m.model).catch((e) => onDone(tr('Could not change the model: {error}', { error: (e as Error).message })));
             }}

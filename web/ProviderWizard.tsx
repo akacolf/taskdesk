@@ -20,7 +20,7 @@ import { keyAway } from './surface.tsx';
 import { isTyping, inOverlay } from './typing.ts';
 import { serverText, useT } from './i18n.ts';
 import { refreshModels } from './Models.tsx';
-import { Badge, Button, Card, Chip, Dialog, Kbd, Notice, Segmented, Shimmer, SkeletonRows } from './ui.tsx';
+import { Badge, Button, Card, Chip, Dialog, Icon, Kbd, Notice, Segmented, Shimmer, SkeletonRows } from './ui.tsx';
 import { buttonClass } from './ui/classes.ts';
 import { Button as UiButton } from './components/ui/button.tsx';
 import { Input } from './components/ui/input.tsx';
@@ -235,7 +235,7 @@ export function ProviderWizard({ initialKind, existing, onClose, onAdded }: { in
         <ol className="wiz-steps" aria-label={tr('Steps')}>
           {steps.map((s, i) => (
             <li key={s} className={s === step ? 'on' : steps.indexOf(step) > i ? 'done' : ''} aria-current={s === step ? 'step' : undefined}>
-              <span className="wiz-n">{i + 1}</span> {tr(STEP_LABEL[s])}
+              <span className="wiz-n">{steps.indexOf(step) > i ? <Icon name="check" /> : i + 1}</span> {tr(STEP_LABEL[s])}
             </li>
           ))}
         </ol>
@@ -567,23 +567,27 @@ function SignInStep({
   };
   return (
     <>
-      <div className="wiz-body">
-        <div className="wiz-entry">
-          <Logo kind={logoKey({ kind: entry.kind, agent: entry.agent })} size={20} />
-          <span className="wiz-entry-name">{status?.name ?? tr(entry.label)}</span>
-          {verifying ? (
-            <Badge><Shimmer>{tr('Checking…')}</Shimmer></Badge>
-          ) : status ? (
-            <Badge tone={ready ? 'ok' : 'warn'}>{ready ? tr('Ready') : tr('Not ready')}</Badge>
-          ) : null}
-          {verifying ? (
-            <Shimmer className="wiz-status">{tr('Sign-in complete. Checking your connection…')}</Shimmer>
-          ) : status ? (
-            <span className="wiz-status" role="status">{[status.email, serverText(status.status)].filter(Boolean).join(' · ')}</span>
-          ) : (
-            <Shimmer className="wiz-status">{tr('Checking…')}</Shimmer>
-          )}
+      <div className="wiz-body wiz-signin">
+        <div className="wiz-account">
+          <Logo kind={logoKey({ kind: entry.kind, agent: entry.agent })} size={32} />
+          <div>
+            <div className="wiz-entry-name">{status?.name ?? tr(entry.label)}</div>
+            {status?.email && <div className="wiz-email">{status.email}</div>}
+          </div>
+          {ready && !verifying && <Badge tone="ok">{tr('Ready')}</Badge>}
         </div>
+        <Notice className="wiz-status" tone={status && !ready && !verifying ? 'warn' : 'neutral'}
+          action={
+            <Button variant="ghost" kbd="R" busy={checking} onClick={() => check(true)} tip={tr('Check the status again · R')}><Icon name="refresh" />{tr('Check again')}</Button>
+          }>
+          {verifying ? (
+            <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer>
+          ) : status ? (
+            serverText(status.status) || (ready ? tr('Ready') : tr('Not ready'))
+          ) : (
+            <Shimmer>{tr('Checking…')}</Shimmer>
+          )}
+        </Notice>
 
         {/* Claude adds an account each time (several accounts take turns at their limits), also when one is ready. */}
         {claude && ready && catalog.admin !== false && <p className="tm-note">{tr('Claude is ready. Add another Claude account here: tasks move to the next account when one reaches its limit.')}</p>}
@@ -637,7 +641,7 @@ function SignInStep({
             ) : term ? (
               <div className="tm-term"><TerminalPane key={term.id} spec={term} onClose={() => (setTerm(null), check(true))} /></div>
             ) : (
-              <div className="tm-actions">
+              <div className="tm-actions wiz-start">
                 <Button variant="primary" kbd="↵" busy={busy} onClick={() => void start()}>
                   {lp || m.kind === 'browser' ? tr('Sign in') : tr('Open the terminal')}
                 </Button>
@@ -658,7 +662,6 @@ function SignInStep({
         {docs && (
           <UiButton asChild variant="ghost" className={buttonClass('ghost')}><a href={docs} target="_blank" rel="noreferrer" data-tip={tr('Open the docs · D')} aria-keyshortcuts={ariaKeys("D")}>{tr('Open docs')} <Kbd hint>D</Kbd></a></UiButton>
         )}
-        <Button variant="ghost" kbd="R" busy={checking} onClick={() => check(true)} tip={tr('Check the status again · R')}>{tr('Check again')}</Button>
         <span className="mrow-fill" />
         <Button variant={ready ? 'primary' : 'ghost'} kbd={ready && !claude ? '↵' : undefined} onClick={onClose}>{ready ? tr('Done') : tr('Finish later')}</Button>
       </div>

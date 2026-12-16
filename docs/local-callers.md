@@ -114,7 +114,7 @@ This makes the API's rules hold for agents. It is not a sandbox: agents run as t
   deliberate escape is not. Linux closes the detach case with the environment (readable for every process of the
   user) and the cgroup; `systemd-run --user` or `ssh localhost` still leave it.
 - An agent that drives the person's own browser or the desktop app (computer use, `chrome-devtools` on the person's
-  Chrome in a private session) clicks as the person. That is the same as a person's click, and is guarded where it
+  Chrome) clicks as the person. That is the same as a person's click, and is guarded where it
   matters by the approvals above.
 - A Claude Code session the person runs by hand in their own terminal (outside Taskdesk) is the person's tool and
   counts as the person.

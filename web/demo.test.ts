@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import data from './demo.json' with { type: 'json' };
-import { dayIn, finishWork, handle, nextFinish, practiceSamples, seed } from './demo.ts';
+import { dayIn, finishWork, handle, nextFinish, seed } from './demo.ts';
 import { DEMO_LEAVE_URL, DEMO_OPEN_URL, demoHere, leaveKey, tryKey } from './demolink.ts';
 
 const NOW = Date.UTC(2026, 11, 15, 12, 0, 0);
@@ -86,22 +86,6 @@ test('new tasks, archive, later, to-dos and issues change the demo; unknown call
   assert.ok(s.issues.every((i) => i.assignee !== 'agent' && !i.agentTask));
   assert.equal(handle(s, 'GET', '/api/terminals', null, NOW).status, 404);
   assert.equal(post(s, '/api/tasks/nope/reply', { text: 'x' }).status, 404);
-});
-
-test('the welcome tour’s demo uses four of the same sample tasks, one key each', () => {
-  const p = practiceSamples();
-  assert.deepEqual(
-    p.map((x) => x.need),
-    ['archive', 'option', 'later', 'reply'],
-  );
-  for (const x of p) {
-    const t = data.tasks.find((y) => y.id === x.id)!;
-    assert.equal(x.title, t.title);
-    assert.ok(x.ask && x.text, x.id);
-    assert.ok(!x.text.includes('**'), 'no markdown in the practice card');
-  }
-  assert.equal(p[1].options?.[0], 'US · Virginia (Recommended)');
-  assert.ok(!p[1].options?.includes('Ask me tomorrow'), 'a remind option is not one of the number keys');
 });
 
 test('the demo’s ways in and out: D, ⇧⌘L (Ctrl on Windows and Linux), and only the app’s own pages', () => {

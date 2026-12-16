@@ -59,6 +59,7 @@ cat > "$DATA/tasks.json" <<JSON
  {"id":"demo-multi","title":"Pick the launch channels","cwd":"$HOME/Source/taskdesk","model":"opus","status":"input","busy":false,"pending":"ask","sessionId":null,"autoTurns":0,"costUsd":0,"createdAt":$NOW,"updatedAt":$((NOW - 1000)),"queue":[],"lastMode":"wait"},
  {"id":"demo-text","title":"Name the new workspace","cwd":"$HOME/Source/taskdesk","model":"opus","status":"input","busy":false,"pending":"ask","sessionId":null,"autoTurns":0,"costUsd":0,"createdAt":$NOW,"updatedAt":$((NOW - 500)),"queue":[],"lastMode":"wait"},
  {"id":"demo-remind-done","title":"Telnyx number port","cwd":"$HOME/Source/taskdesk","model":"opus","status":"input","busy":false,"pending":"done","sessionId":null,"autoTurns":0,"costUsd":0,"createdAt":$NOW,"updatedAt":$((NOW - 3000)),"queue":[],"lastMode":"wait"},
+ {"id":"demo-remind-only","title":"Programm fürs Sommerfest ablegen","cwd":"$HOME/Source/taskdesk","model":"opus","status":"input","busy":false,"pending":"done","sessionId":null,"autoTurns":0,"costUsd":0,"createdAt":$NOW,"updatedAt":$((NOW - 3500)),"queue":[],"lastMode":"wait"},
  {"id":"demo-remind-ask","title":"Stripe payout question","cwd":"$HOME/Source/taskdesk","model":"opus","status":"input","busy":false,"pending":"ask","sessionId":null,"autoTurns":0,"costUsd":0,"createdAt":$NOW,"updatedAt":$((NOW - 4000)),"queue":[],"lastMode":"wait"},
  {"id":"demo-done-behind","title":"Ship the release notes","pins":{"":$((NOW - 50000))},"cwd":"$HOME/Source/taskdesk","model":"opus","status":"input","busy":false,"pending":"done","sessionId":null,"autoTurns":0,"costUsd":0,"createdAt":$NOW,"updatedAt":$((NOW - 5000)),"queue":[],"lastMode":"wait"},
  {"id":"demo-done-todo","title":"Renew the TLS certificate","cwd":"$HOME/Source/taskdesk","model":"opus","status":"input","busy":false,"pending":"done","sessionId":null,"autoTurns":0,"costUsd":0,"createdAt":$NOW,"updatedAt":$((NOW - 6000)),"queue":[],"lastMode":"wait"},
@@ -135,6 +136,13 @@ JSON
 cat > "$DATA/events/demo-remind-done.jsonl" <<JSON
 {"id":"r1","at":$((NOW - 60000)),"kind":"user","by":"person","text":"Telnyx answered the ticket. Check what they need."}
 {"id":"r2","at":$NOW,"kind":"done","summary":"Re-sent the signed LOA to Telnyx support. Their review window ends **Monday**.","links":[],"nextSteps":[{"label":"Check Telnyx again Monday","kind":"remind","at":"mon 9:00","reply":"Check the Telnyx ticket again.","description":"When their review ends, I look at the ticket and go on."},{"label":"Write to their sales contact","kind":"here","reply":"Write to the Telnyx sales contact."}]}
+JSON
+# A done card with only a remind step, a long label and a time in words ("tomorrow 9:00", the time the server read in
+# atMs): the main button says "Remind me tomorrow 9:00" and lets Archive wrap below it on a narrow card.
+TOMORROW9=$(python3 -c 'import datetime as d; t=d.datetime.now()+d.timedelta(days=1); print(int(t.replace(hour=9,minute=0,second=0,microsecond=0).timestamp()*1000))')
+cat > "$DATA/events/demo-remind-only.jsonl" <<JSON
+{"id":"ro1","at":$((NOW - 60000)),"kind":"user","by":"person","text":"Leg das Programm im Projektordner ab."}
+{"id":"ro2","at":$NOW,"kind":"done","summary":"Das Programm liegt unter **Sommerfest/Entwürfe**, zusammen mit dem Lageplan. Die beiden Bühnenzeiten warten noch auf die Bestätigung.","links":[{"label":"Programm (PDF in Drive)","url":"https://example.com/report"},{"label":"Lageplan für das Sommerfest im Park","url":"https://example.com/map"}],"todos":[{"text":"Programm mit der Veranstaltungsleitung abstimmen","done":false}],"nextSteps":[{"label":"Bühnenzeiten morgen prüfen und aktualisieren","kind":"remind","at":"tomorrow 9:00","atMs":$TOMORROW9,"reply":"Prüf die Bühnenzeiten."}]}
 JSON
 cat > "$DATA/events/demo-remind-ask.jsonl" <<JSON
 {"id":"s1","at":$((NOW - 60000)),"kind":"user","by":"person","text":"Why is the payout on hold?"}
@@ -546,6 +554,9 @@ quote_shots() { shot 41-reply-quote 10 -demoOpen demo-quote -demoQuote q4; }
 if [ "${SHOTS_ONLY:-}" = quote ]; then quote_shots; kill %1 2>/dev/null || true; exit 0; fi
 if [ "${SHOTS_ONLY:-}" = cards ]; then cards_shots; kill %1 2>/dev/null || true; exit 0; fi
 model_shots() { # the model picker (ModelPicker.swift): ♥, then the Claude tab
+  for kind in codex antigravity acp; do
+    shot "84-accounts-$kind" 10 -demoSettings 1 -demoAccounts "$kind"
+  done
   shot 85-model-picker 16 -demoOpen demo-ask -demoModels 1 -demoModelTab fav
   shot 86-model-picker-claude 16 -demoOpen demo-ask -demoModels 1 -demoModelTab claude
   # New task (NewTaskView.swift): the Model row with a model and its options, then its picker.
@@ -560,8 +571,43 @@ if [ "${SHOTS_ONLY:-}" = connect ]; then
   exit 0
 fi
 if [ "${SHOTS_ONLY:-}" = remind ]; then
-  shot 13-remind-done 10 -demoOpen demo-remind-done
-  shot 14-remind-ask 10 -demoOpen demo-remind-ask
+  # A busy simulator sometimes shows only the status bar at capture time. Check for ink
+  # below it and retry the capture without restarting the app.
+  rendered() {
+    (cd "$ROOT" && node --input-type=module - "$1" <<'JS'
+import { readFileSync } from 'node:fs';
+import { decodePng } from './scripts/pngdiff.mjs';
+const { width, height, data } = decodePng(readFileSync(process.argv[2]));
+let ink = 0;
+for (let i = width * Math.floor(height * 0.15); i < width * Math.floor(height * 0.9); i++) {
+  if (data[i * 4] < 128) ink++;
+}
+process.exitCode = ink < width * height * 0.001 ? 1 : 0;
+JS
+    )
+  }
+  reminder_shot() {
+    local file="$OUT/$1.png"
+    shot "$@"
+    for _ in 1 2 3 4; do
+      rendered "$file" && return 0
+      sleep 5
+      xcrun simctl io "$DEV" screenshot "$file"
+    done
+    rendered "$file" || { echo "Blank reminder screenshot: $file" >&2; return 1; }
+  }
+  reminder_shot 13-remind-done 10 -demoOpen demo-remind-done
+  reminder_shot 14-remind-ask 10 -demoOpen demo-remind-ask
+  reminder_shot 15-remind-only 10 -demoOpen demo-remind-only
+  # The iPad's split view can give a card less space than a phone. Check both using the same server.
+  if [ -z "${SHOTS_DEVICE:-}" ]; then
+    DEV="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(x["udid"] for k,v in json.load(sys.stdin)["devices"].items() if "iOS" in k for x in v if x["name"].startswith("iPad")))')"
+    xcrun simctl bootstatus "$DEV" -b
+    xcrun simctl install "$DEV" "$APP"
+    shot _ipad_warmup 15; rm -f "$OUT/_ipad_warmup.png"
+    reminder_shot 16-remind-ipad 15 -demoOpen demo-remind-only
+    xcrun simctl shutdown "$DEV"
+  fi
   kill %1 2>/dev/null || true
   exit 0
 fi

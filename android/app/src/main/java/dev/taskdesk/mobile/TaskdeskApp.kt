@@ -35,7 +35,7 @@ class TaskdeskApp : Application() {
         MeshNode.init(this)
         // A server setup the phone started (Create my server) goes on: its watch runs again (docs/phone-setup.md).
         dev.taskdesk.mobile.setup.PhoneSetup.init(this)
-        // This phone's own settings: notifications, links and the Quick link, Live text.
+        // This phone's own settings: notifications, links, Live text.
         dev.taskdesk.mobile.push.Push.load(this)
         LinkOpening.load(this)
         LiveText.load(this)

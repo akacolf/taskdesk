@@ -69,9 +69,6 @@ struct TaskListView: View {
     @State private var showVault = false
     @State private var showMac = false
     @State private var showBrowser = false
-    /// The quick link (Settings › App › This device › Quick link, e.g. the team intranet): opens in an in-app Safari view, not the server browser.
-    @AppStorage(QuickLink.key) private var quickLink = QuickLink.fallback
-    @State private var showQuickLink = false
     /// "Add server…" in the server switcher: the pairing screen as a sheet (Servers.swift).
     @State private var addServer = false
     /// The page the server browser opens on (nil: what is open there).
@@ -126,18 +123,21 @@ struct TaskListView: View {
     private var onTilePage: Bool { section != .input }
     /// What the open page lists: Chats is Pinned, Needs you, then Working.
     private var list: [TaskItem] {
-        section == .input ? pins + unpinned(store.needsInput) + unpinned(store.working) : store.list(section)
+        section == .input ? offers + pins + unpinned(store.needsInput) + unpinned(store.working) : offers + unpinned(store.list(section))
     }
     /// My Pinned group (web/pins.ts): on top of Chats; its tasks are left out below it. The tile pages list their view's
     /// tasks as they are.
-    private var pins: [TaskItem] { section == .input ? store.pinnedTasks : [] }
+    private var pins: [TaskItem] { section == .input ? store.pinnedTasks.filter { !store.isOffered($0) } : [] }
+    /// Handovers offered to me (web/takeover.ts withOffers): on top of every page but Archive, above the pins, in a
+    /// group of their own; left out below it.
+    private var offers: [TaskItem] { section == .archived ? [] : store.offeredTasks }
     /// Bots are on for the person (`caps.bots`): the Bots tab shows unless hidden in Settings › App › Sidebar.
     private var botsOn: Bool { store.me?.caps?.bots == true }
     private var hiddenSections: Set<SideRow> { SideHide.read(hiddenSectionsRaw) }
     private func sideShown(_ row: SideRow) -> Bool { SideHide.isShown(hiddenSections, row) }
     private var showBotsTab: Bool { botsOn && sideShown(.bots) }
     private var showTodosTab: Bool { sideShown(.todos) }
-    private func unpinned(_ l: [TaskItem]) -> [TaskItem] { pins.isEmpty ? l : l.filter { !store.isPinned($0) } }
+    private func unpinned(_ l: [TaskItem]) -> [TaskItem] { l.filter { !store.isOffered($0) && (pins.isEmpty || !store.isPinned($0)) } }
     private var taskOpen: Bool { selected != nil }
 
     /// The To-dos tab: the board (Issues.swift) while the server has it, else the plain list.
@@ -273,7 +273,6 @@ struct TaskListView: View {
             if selected != nil { selected = nil }
             if beside != nil { beside = nil }
         })
-        .fullScreenCover(isPresented: $showQuickLink) { if let u = QuickLink.url(quickLink) { SafariView(url: u).ignoresSafeArea() } }
         .fullScreenCover(isPresented: $showBrowser) { if let api = store.api { LiveBrowserView(api: api, url: browserURL) } }
         .sheet(isPresented: $showLogins) { NavigationStack { LoginsView().toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Done")) { showLogins = false } } } } }
         .sheet(isPresented: $showVault) { NavigationStack { VaultView().toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Done")) { showVault = false } } } } }
@@ -837,6 +836,12 @@ struct TaskListView: View {
             }
             .transition(.opacity)
         }
+        if !offers.isEmpty {
+            Section { ForEach(offers) { t in row(t) } } header: {
+                Label("\(tr("Waiting for you to take over")) · \(offers.count)", systemImage: "arrow.right.circle.fill")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Palette.info).accessibilityAddTraits(.isHeader)
+            }
+        }
         if !pins.isEmpty { Section { ForEach(pins) { t in row(t) } } header: { listHead(tr("Pinned"), pins.count) } }
         if Projects.shows(store.projects) {
             // Sorted by projects (the person's choice on the computer): one section per project, then the chats in none.
@@ -853,7 +858,7 @@ struct TaskListView: View {
             let rest = unpinned(store.list(section))
             if !rest.isEmpty {
                 // One section, with a head only under Pinned: it is never made anew when the pins come or go.
-                Section { ForEach(rest) { t in row(t) }; ArchiveMore(section: section) } header: { if !pins.isEmpty { listHead(tr("Tasks"), rest.count) } }
+                Section { ForEach(rest) { t in row(t) }; ArchiveMore(section: section) } header: { if !pins.isEmpty || !offers.isEmpty { listHead(tr("Tasks"), rest.count) } }
             }
             if section == .archived {
                 // The archive comes in pages (Store.loadArchive): the first when it opens, the next at its end.
@@ -1194,11 +1199,6 @@ struct TaskListView: View {
                         Button { openBrowser() } label: { Label(tr("Server browser"), systemImage: "globe") }
                     }
                 }
-                if let u = QuickLink.url(quickLink) {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { showQuickLink = true } label: { Label(u.host ?? tr("Quick link"), systemImage: "building.2") }
-                    }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { HardwareKeyboard.shared.tapped("new"); showNew = true } label: { Label(tr("New task"), systemImage: "square.and.pencil") }
                         .keyboardShortcut("n")
@@ -1356,9 +1356,12 @@ struct TaskListView: View {
         // The list's selection opens it: in the detail column, or pushed over the list on one page.
         return Group {
             // A link with the task's id as its value: the split view's list selection (a chevron only on one page).
-            NavigationLink(value: t.id) { TaskRow(task: t, owner: store.rowOwner(t), unread: store.isUnread(t)).equatable() }
+            NavigationLink(value: t.id) {
+                TaskRow(task: t, owner: store.isOffered(t) ? nil : store.rowOwner(t), unread: store.isUnread(t),
+                        offerFrom: store.isOffered(t) ? store.personName(t.ownerOffer?.from) ?? "" : nil).equatable()
+            }
         }
-            .listRowBackground(rowCard(t.id))
+            .listRowBackground(store.isOffered(t) ? AnyView(OfferCard()) : AnyView(rowCard(t.id)))
             .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 14))
             .listRowSeparator(.hidden)
             .swipeActions(edge: .trailing) {
@@ -1459,14 +1462,29 @@ struct TaskRow: View, Equatable {
     var owner: PersonItem?
     /// News the person has not seen (web/unread.ts): the title is heavier.
     var unread = false
+    /// A handover offered to me: who hands it over (web/takeover.ts offeredToMe). The row gets the handover mark and
+    /// a second line "From Alice · take it over?".
+    var offerFrom: String?
     /// The priority as of when the row was made (it ends with the clock), part of `==`.
     private let priority: Bool
 
-    init(task: TaskItem, owner: PersonItem? = nil, unread: Bool = false) {
+    init(task: TaskItem, owner: PersonItem? = nil, unread: Bool = false, offerFrom: String? = nil) {
         self.task = task
         self.owner = owner
         self.unread = unread
+        self.offerFrom = offerFrom
         priority = task.isPriority
+    }
+
+    /// The row's VoiceOver label, built in steps (one long expression was too much for the type checker).
+    private var rowLabel: String {
+        var parts: [String] = []
+        if offerFrom != nil { parts.append(tr("Waiting for you to take over")) }
+        if priority { parts.append(tr("Priority")) }
+        parts.append(task.rowTitle)
+        parts.append(task.rowText)
+        if task.bot != nil { parts.append("Bot") }
+        return parts.joined(separator: ", ")
     }
 
     var body: some View {
@@ -1476,13 +1494,26 @@ struct TaskRow: View, Equatable {
         let since = task.busy && task.placeWait == nil ? task.turnStartedAt : nil
         // One line, like the desktop sidebar: the icon, the title, a robot glyph for a Bot, then the run time while it works.
         HStack(alignment: .center, spacing: 12) {
-            RowMark(mark: RowStatus.mark(task.rowInput))
+            if offerFrom != nil {
+                Image(systemName: "arrow.right.circle.fill").font(.body.weight(.semibold)).foregroundStyle(Palette.info)
+                    .accessibilityHidden(true)
+            } else {
+                RowMark(mark: RowStatus.mark(task.rowInput))
+            }
             if let owner { OwnerBadge(person: owner, showName: false) }
             if priority {
                 Image(systemName: "bolt.fill").font(.footnote.weight(.bold)).foregroundStyle(Palette.priority)
                     .padding(.trailing, -6).accessibilityHidden(true)
             }
-            Text(title).font(.body.weight(unread ? .heavy : .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+            if let offerFrom {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(unread ? .heavy : .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                    Text(tr("From {name} · take it over?", ["name": offerFrom]))
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Palette.info).lineLimit(1)
+                }
+            } else {
+                Text(title).font(.body.weight(unread ? .heavy : .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+            }
             Spacer(minLength: 4)
             if task.priority?.until != nil { PriorityLeft(task: task) }
             if let since {
@@ -1491,7 +1522,7 @@ struct TaskRow: View, Equatable {
             if task.bot != nil { RobotMark().frame(width: 20, alignment: .trailing) }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel((priority ? tr("Priority") + ", " : "") + "\(title), \(text)" + (task.bot != nil ? ", Bot" : ""))
+        .accessibilityLabel(rowLabel)
         .accessibilityValue(kind == .work ? tr("working") : "")
     }
 }
@@ -1819,18 +1850,6 @@ struct FlashBar: View {
     }
 }
 
-/// One web page a tap away in the list's toolbar (Settings › App › This device › Quick link). It opens in Safari's in-app view, which keeps
-/// its sign-ins (Cloudflare Access, Google) between openings, unlike a login in the server browser.
-enum QuickLink {
-    static let key = "quickLink"
-    static let fallback = "" // none: no button until the person sets one
-    static func url(_ s: String) -> URL? {
-        let t = s.trimmingCharacters(in: .whitespaces)
-        guard !t.isEmpty, let u = URL(string: t.contains("://") ? t : "https://" + t), u.scheme == "https" || u.scheme == "http", u.host != nil else { return nil }
-        return u
-    }
-}
-
 struct SafariView: UIViewControllerRepresentable {
     let url: URL
     func makeUIViewController(context: Context) -> SFSafariViewController {
@@ -2030,6 +2049,15 @@ private struct ServerSwitchEffects: ViewModifier {
         content
             .sheet(isPresented: $addServer) { NavigationStack { PairView(onClose: { addServer = false }) }.environmentObject(store) }
             .onChange(of: current) { _, _ in onSwitch() }
+    }
+}
+
+/// The card behind a handover offered to me: the info tint with a bar on the left (the web's `.srow.offer`).
+struct OfferCard: View {
+    var body: some View {
+        Palette.infoSoft.overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2).fill(Palette.info).frame(width: 3).padding(.vertical, 8)
+        }
     }
 }
 

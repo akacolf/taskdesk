@@ -48,10 +48,6 @@
         { "label": "Follow-ups in the same chat" },
         { "label": "Chat names in the app's language", "on": ["web", "ios", "android"] }
       ] },
-      { "title": "Inbox", "on": ["web"], "why": "the Inbox is on the computer only", "rows": [
-        { "label": "Inbox" },
-        { "label": "Undo send" }
-      ] },
       { "title": "Bring in chats", "on": ["web"], "why": "sessions on the computer", "rows": [] }
     ],
     "notifications": [
@@ -62,7 +58,7 @@
         { "label": "Notifications", "on": ["ios", "android"], "why": "push to this phone" },
         { "label": "Sound when a task needs you" }
       ] },
-      { "title": "What reaches this device", "on": ["ios", "android"], "why": "the kinds of push for this phone", "rows": [] }
+      { "title": "What reaches this device", "rows": [] }
     ],
     "voice": [
       { "title": "", "rows": [
@@ -70,7 +66,7 @@
         { "label": "Speech service", "on": ["web", "ios", "android"] },
         { "label": "Test dictation" },
         { "label": "Languages" },
-        { "label": "Live text", "on": ["ios", "android"], "why": "the phone's own quick preview while you speak" }
+        { "label": "Live text" }
       ] },
       { "title": "Shortcuts", "on": ["web"], "why": "keys on a keyboard: the desktop app and the browser", "rows": [{ "label": "Hold to talk" }, { "label": "Hands-free" }] },
       { "title": "Microphone", "on": ["web"], "why": "the phone picks the connected headset or its own microphone by itself", "rows": [] },
@@ -101,12 +97,15 @@
       ] },
       { "title": "This device", "on": ["ios", "android"], "why": "phone screens and touch", "rows": [
         { "label": "Chat full width on a wide screen", "on": ["ios", "android"] },
-        { "label": "Haptics", "on": ["ios", "android"] },
-        { "label": "Quick link", "on": ["ios", "android"] }
+        { "label": "Haptics", "on": ["ios", "android"] }
       ] },
       { "title": "Help", "rows": [
         { "label": "Welcome tour" },
         { "label": "Privacy policy", "on": ["web", "ios", "android"] }
+      ] },
+      { "title": "Advanced", "on": ["web"], "why": "the Inbox is on the computer only", "rows": [
+        { "label": "Inbox" },
+        { "label": "Undo send" }
       ] }
     ],
     "keybindings": [
@@ -226,8 +225,7 @@
         { "label": "Closing your computer? Move its tasks here first", "on": ["web", "ios", "android"] }
       ] },
       { "title": "This computer", "on": ["web"], "why": "power and windows of the computer itself", "rows": [
-        { "label": "Keep the computer awake while tasks work" },
-        { "label": "Private chats, only on this computer" }
+        { "label": "Keep the computer awake while tasks work" }
       ] },
       { "title": "Security", "on": ["web", "ios", "android"], "rows": [
         { "label": "Run on my computer without asking", "on": ["web", "ios", "android"] },

@@ -262,10 +262,14 @@ enum ProviderMenu {
         case edit
         case key(replace: Bool)
         case remove
-        /// An account under its agent: put it first in the person's order (POST /api/providers/<agent>/account-order).
+        /// An account row: put it first in the person's order (POST /api/providers/<agent>/account-order).
         case useFirst
-        /// The agent's card: sign in one more account of it (the add-provider flow with the same kind: codex-N).
+        /// An account row: sign in one more account of its agent (the add-provider flow with the same kind: codex-N).
         case addAccount
+        /// An account row while it is limited or at its cap: check it again now (POST /api/providers/<id>/check).
+        case checkAgain
+        /// An account row: its usage cap, like a Claude account's (POST /api/providers/<id>/cap); `cap` its text now.
+        case cap(String)
 
         var disabled: Bool {
             switch self {
@@ -309,33 +313,48 @@ enum ProviderMenu {
         return out
     }
 
-    /// The ⋯ menu of an agent that lists its accounts under it: its place among the subscriptions, Add account, Edit.
-    /// Everything about one account (email, sign-in, key, sharing, remove) is on that account's own card.
-    static func agentItems(_ p: ProviderUsage, vendorSubs: [String], viewer v: AccountMenu.Viewer, adds: Bool) -> [Item] {
+    /// The ⋯ menu of one account row (web ProviderAccounts.tsx; `pos` its place in the person's order among the
+    /// agent's `accountRows`): Move up, Move down and Use first (with more than one account), Account email, Sign in /
+    /// Sign in again, then what the agent's card had (Add account, Edit, Replace / Enter key), Sharing, Use … first (a
+    /// shared server's grants), Remove. There is no card of the agent: every account carries the agent's items.
+    static func accountItems(_ a: ProviderUsage, pos: Int, agent: ProviderUsage, viewer v: AccountMenu.Viewer, personName: (String) -> String, adds: Bool = false) -> [Item] {
+        let count = agent.accountRows.count
+        let base = items(a, vendorSubs: [], viewer: v, personName: personName, order: agent.accountOrder, adds: adds)
+        func pick(_ f: (Item) -> Bool) -> [Item] { base.filter(f) }
         var out: [Item] = []
-        if let pos = vendorSubs.firstIndex(of: p.id), vendorSubs.count > 1 {
+        if count > 1 {
             out.append(.moveUp(disabled: pos == 0))
-            out.append(.moveDown(disabled: pos == vendorSubs.count - 1))
+            out.append(.moveDown(disabled: pos == count - 1))
+            if pos > 0 { out.append(.useFirst) }
         }
-        if adds && ProviderUsage.takesAccounts(p.kind) { out.append(.addAccount) }
-        if canEdit(v) { out.append(.edit) }
+        out += pick { if case .email = $0 { return true }; return false }
+        out += pick { if case .signIn = $0 { return true }; return false }
+        out += pick { $0 == .addAccount || $0 == .edit }
+        out += pick { if case .key = $0 { return true }; return false }
+        out += pick { $0 == .sharing }
+        out += pick { if case .preferGrant = $0 { return true }; return false }
+        // Like a Claude account: Check again while it is skipped (limited or at its cap), and its usage cap.
+        if managesAccount(a, v) {
+            if a.ready && (a.limit() != nil || a.capHit() != nil) { out.append(.checkAgain) }
+            out.append(.cap(AccountMenu.capText(a.cap)))
+        }
+        out += pick { $0 == .remove }
         return out
     }
 
-    /// The ⋯ menu of one account under its agent (`pos` its place in the person's order): Sharing, Use first, Account
-    /// email, Use … first (a shared server's grants), Sign in / Sign in again, Replace / Enter key, Remove.
-    static func accountItems(_ a: ProviderUsage, pos: Int, agent: ProviderUsage, viewer v: AccountMenu.Viewer, personName: (String) -> String) -> [Item] {
-        var out: [Item] = []
-        let grants = a.accountGrants ?? []
-        if v.admin && !grants.isEmpty { out.append(.sharing) }
-        if pos > 0 { out.append(.useFirst) }
-        out += items(a, vendorSubs: [], viewer: v, personName: personName, order: agent.accountOrder).filter { item in
-            switch item {
-            case .sharing, .edit, .moveUp, .moveDown, .addAccount, .useFirst: return false
-            default: return true
-            }
-        }
-        return out
+    /// Who may change an account's usage cap and check it again (web ModelsPage.tsx `managesAccount`): on a single
+    /// computer always, on a shared server an admin or the person whose sign-in it is (one of its grants is theirs).
+    static func managesAccount(_ a: ProviderUsage, _ v: AccountMenu.Viewer) -> Bool {
+        !v.multiplayer || v.admin || (a.sharedFrom == nil && (a.accountGrants ?? []).contains { v.me != nil && $0.owner == v.me })
+    }
+
+    /// An account row's second line, like a Claude account's: the plan and the usage cap.
+    static func accountSub(_ a: ProviderUsage) -> String {
+        var parts: [String] = []
+        if let p = a.plan, !p.isEmpty { parts.append(p) }
+        let c = AccountMenu.capText(a.cap)
+        if !c.isEmpty { parts.append(tr("Usage cap ({cap})", ["cap": c])) }
+        return parts.joined(separator: " · ")
     }
 
     static func items(
@@ -394,6 +413,8 @@ enum ProviderMenu {
         case .remove: return tr("Remove")
         case .useFirst: return tr("Use first")
         case .addAccount: return tr("Add account")
+        case .checkAgain: return tr("Check again")
+        case .cap(let c): return c.isEmpty ? tr("Usage cap") : tr("Usage cap ({cap})", ["cap": c])
         }
     }
 

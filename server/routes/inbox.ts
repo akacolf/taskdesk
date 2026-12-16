@@ -1,3 +1,7 @@
+// EXPERIMENTAL BETA — NOT READY TO USE:
+// The Inbox is an experimental beta feature and is NOT ready for general use. It is hidden by default for new users
+// and gated behind an explicit opt-in setting in Settings › App › Advanced (web/features.ts).
+//
 // The Inbox (server/inbox.ts, docs/inbox.md). The person's page and the conversations' sessions use the same calls; the
 // channels are read in code (server/inboxsync.ts).
 //   GET    /api/inbox                          { sources, threads, auto } (each thread without its older messages)

@@ -1,5 +1,12 @@
 // German for Settings › Voice (web/VoiceSettings.tsx): speech to text, its engines and your dictionary.
 export const DE_VOICE: Record<string, string> = {
+  "Live text": "Live-Text",
+  "This browser's language": "Sprache dieses Browsers",
+  "Ready. Runs in this browser on this computer, no audio leaves it.": "Bereit. Läuft in diesem Browser auf diesem Computer, kein Ton verlässt ihn.",
+  "Downloading the language for this browser…": "Die Sprache für diesen Browser wird heruntergeladen…",
+  "The browser downloads this language at your next recording, then the preview shows.": "Der Browser lädt diese Sprache bei deiner nächsten Aufnahme herunter, danach erscheint die Vorschau.",
+  "This browser cannot recognize this language on this computer.": "Dieser Browser kann diese Sprache auf diesem Computer nicht erkennen.",
+  "While you speak, this browser shows a quick preview; the final text from Taskdesk replaces it. Only where the browser recognizes speech on this computer. This device only.": "Während du sprichst, zeigt dieser Browser eine schnelle Vorschau; der fertige Text von Taskdesk ersetzt sie. Nur wo der Browser Sprache auf diesem Computer erkennt. Nur dieses Gerät.",
   'Add a word or name': 'Wort oder Namen hinzufügen',
   'An OpenAI-compatible speech-to-text server, e.g. http://localhost:8000/v1': 'Ein OpenAI-kompatibler Sprache-zu-Text-Server, z. B. http://localhost:8000/v1',
   'Changed the speech model': 'Sprachmodell gewechselt',

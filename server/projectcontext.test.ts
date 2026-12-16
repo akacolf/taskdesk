@@ -59,7 +59,6 @@ test('the agent tools and project page endpoint enforce membership', async () =>
   const { join } = await import('node:path');
   const dir = mkdtempSync(join(tmpdir(), 'td-project-context-'));
   process.env.TASKDESK_DATA = dir;
-  process.env.TASKDESK_PRIVATE = '0';
   mkdirSync(join(dir, 'events'));
   const { createTask, updateTask } = await import('./store.ts');
   const { saveSettings } = await import('./settings.ts');

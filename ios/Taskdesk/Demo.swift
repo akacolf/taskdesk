@@ -160,8 +160,8 @@ enum Demo {
                     let parts = areas.map { "**\($0.prefix(1).uppercased() + $0.dropFirst()):** the notes for \($0) are written and checked against the merged pull requests. Nothing in them needs a decision from you." }
                     long.append(["id": "ltall", "at": 3, "kind": "ask", "question": "Publish the v2.5 release notes now?",
                                  "context": parts.joined(separator: "\n\n"),
-                                 "options": [option("Publish now", ["description": "The notes go live on the changelog page"]),
-                                             option("Wait for the migration notes", ["description": "They come tomorrow"])]])
+                                 "options": [["label": "Publish now", "description": "The notes go live on the changelog page"],
+                                             ["label": "Wait for the migration notes", "description": "They come tomorrow"]]])
                 }
                 events["t9"] = long
                 let wait = UserDefaults.standard.double(forKey: "demoIncoming")
@@ -295,7 +295,7 @@ enum Demo {
             case "/api/me": return encode(s.me)
             case "/api/models": return encode([["provider": "claude", "id": "claude-opus-5-5", "label": "Opus 5.5", "isDefault": true, "options": Self.opusOptions], ["provider": "claude", "id": "claude-sonnet-5-5", "label": "Sonnet 5.5"]])
             case "/api/todos": return encode(["todos": s.todos, "groups": s.groups])
-            case "/api/issues": return encode(["issues": s.issues, "groups": s.issueGroups, "labels": s.issueLabels, "people": [["id": "demo", "name": "Alice"]], "me": "demo"])
+            case "/api/issues": return encode(["issues": s.issues, "groups": s.issueGroups, "labels": s.issueLabels, "people": s.people, "me": "demo"])
             case "/api/bots": return encode(s.me["multiplayer"] as? Bool == true ? s.bots : [Any]())
             case "/api/people": return encode(s.people)
             // The demo's server browser: sample pages in the live view (DemoLive.swift), as on Android.
@@ -305,6 +305,9 @@ enum Demo {
                                                   "usage": ["fiveHour": ["pct": 42, "resetsAt": now + 2 * 3_600_000], "sevenDay": ["pct": 71, "resetsAt": now + 3 * 86_400_000]]]])
             case "/api/providers": return encode(["providers": [["id": "claude", "kind": "claude", "name": "Claude", "ready": true, "status": "ok"]]])
             case "/api/settings/favorites": return encode(["favorites": s.me["favorites"] ?? [Any]()])
+            // `-todoStyle advanced` (simulator shots, SHOTS_ONLY=issues): the To-dos tab's Linear-like view; else simple.
+            case "/api/settings/personal": return encode(["smartOrder": false, "bots": true, "onlyMine": false, "sameTask": false, "quietFyi": false,
+                                                          "fullContext": false, "todoStyle": UserDefaults.standard.string(forKey: "todoStyle") ?? "simple"])
             case "/api/usage": return usage(now)
             case "/api/folders": return encode(["api", "web-app", "admin", "infra", "docs"].enumerated().map { ["path": dir + $1, "recent": $0 < 2] })
             case "/api/places": return encode([["id": "auto", "name": "Auto", "default": true], ["id": "mac", "name": "This server", "default": false, "tasks": 3, "status": ["ok": true, "memAvailableMb": 41_000, "memTotalMb": 64_000]], ["id": "laptop", "name": "Your computer", "mac": true, "default": false, "tasks": 1, "status": ["ok": true, "memAvailableMb": 9_000, "memTotalMb": 16_000]], ["id": "build", "name": "Build server", "ssh": "ci@build.example.com", "default": false, "tasks": 0, "status": ["ok": true, "memAvailableMb": 30_000, "memTotalMb": 32_000]], ["id": "old", "name": "Old box", "ssh": "me@old.example.com", "default": false, "tasks": 0, "status": ["ok": false, "error": "Not reachable"]]])

@@ -20,6 +20,7 @@ import { MacLogins, SITE_LOGINS_EVENT } from "./Mac.tsx";
 import { PW_APPS, PwAppLogo, type PwApp } from "./pwapps.tsx";
 import { isTyping, inOverlay } from "./typing.ts";
 import { cardProblem } from "./pwcard.ts";
+import { computerLabel } from "./device.ts";
 import { needsSwitch } from "./bindswitch.ts";
 import { BIND_SWITCH_CLOSED, openBindSwitch } from "./BindSwitch.tsx";
 import { t, uiLocale, useT, useTN } from "./i18n.ts";
@@ -217,7 +218,7 @@ export function Devices({ page, flash, reload }: { page: Extract<PwPage, { avail
       .finally(() => setBusy(false));
   };
   const setUp = (t: PwToSetUp) => run(api.computerSetUp(false, t.mac), tr("{host} is set up for your vaults.", { host: t.name }));
-  const share = (c: PwComputer) => run(api.computerShare(c.mac), tr("Your phone has the vaults of {host} now.", { host: c.host }));
+  const share = (c: PwComputer) => run(api.computerShare(c.mac), tr("Your phone has the vaults of {host} now.", { host: computerLabel(c) }));
   // A key of before (in the key file) swapped for one bound to the signed helper: only when no vault lives only there
   // (the new key cannot open the old key's copies; the phone gives its own again after a new pairing).
   const canBind = (c: PwComputer) => needsSwitch(c);
@@ -230,8 +231,8 @@ export function Devices({ page, flash, reload }: { page: Extract<PwPage, { avail
   }, [reload]);
   // Removing asks first: its copies go, the other devices keep theirs.
   const remove = async (c: PwComputer) => {
-    if (!(await ask({ title: tr("Remove {host}?", { host: c.host }), body: tr("Its copies of your vaults are deleted. Your other devices keep theirs."), action: tr("Remove") }))) return;
-    run(api.siteLoginsRemoveMac(c.publicKey), tr("{host} removed: its copies are gone, your other devices keep approving.", { host: c.host }));
+    if (!(await ask({ title: tr("Remove {host}?", { host: computerLabel(c) }), body: tr("Its copies of your vaults are deleted. Your other devices keep theirs."), action: tr("Remove") }))) return;
+    run(api.siteLoginsRemoveMac(c.publicKey), tr("{host} removed: its copies are gone, your other devices keep approving.", { host: computerLabel(c) }));
   };
   // C: set up a computer, give the linked phone a computer's vaults, or bind a key (also ⌘K "Set up this computer for passwords").
   const act = useRef<() => void>(() => {});
@@ -265,7 +266,7 @@ export function Devices({ page, flash, reload }: { page: Extract<PwPage, { avail
       </SetRow>
       {confirmUi}
       {computers.map((c) => (
-        <SetRow key={c.publicKey} label={c.host} status={computerSub(tr, c)}>
+        <SetRow key={c.publicKey} label={computerLabel(c)} status={computerSub(tr, c)}>
           {c.linked && c.toShare > 0 && (
             <Button size="sm" disabled={busy || !c.online} onClick={() => share(c)} tip={tr("Give your phone the vaults only this computer holds (you approve there) · C")}>
               {tr("Give phone {n} vaults", { n: c.toShare })}
@@ -869,7 +870,7 @@ export function ImportFile({ page, onClose, flash, reload }: { page: Extract<PwP
     try {
       localStorage.setItem(LAST_APP, a.id);
     } catch {
-      /* private window */
+      /* private browsing */
     }
   };
   const back = () => (setApp(null), setFile(null), setPreview(null), setError(""));

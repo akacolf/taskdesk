@@ -21,3 +21,6 @@ export const demoHere = (protocol: string) => protocol === 'taskdesk-app:';
 export const inDemo = () => typeof document !== 'undefined' && document.documentElement.classList.contains('demo');
 /** The demo page asks to be left (⌘K "Leave the demo"); web/demo.tsx listens. */
 export const LEAVE_DEMO_EVENT = 'taskdesk:leave-demo';
+
+/** The app tells the page which task is open (detail: its id or null), for the welcome tour's coach in the demo. */
+export const OPEN_TASK_EVENT = 'taskdesk:open-task';

@@ -462,8 +462,6 @@
   "CPU busy (average)": "CPU ausgelastet (Durchschnitt)",
   "Memory used (peak)": "Arbeitsspeicher belegt (Spitze)",
   "CPU at its limit": "CPU am Limit",
-  "Tailscale is not running on this server, so the phone cannot reach it.": "Tailscale läuft auf diesem Server nicht, daher erreicht ihn das Telefon nicht.",
-  "The other phone needs Tailscale on, signed in to the same tailnet. Keep it private: whoever scans it acts as you.": "Auf dem anderen Telefon muss Tailscale an sein, angemeldet im selben Tailnet. Halte ihn privat: Wer ihn scannt, handelt als du.",
   "Your computer connects 1Password vaults (its Settings › Passwords and keys). Bitwarden and KeePassXC connect here too: a vault that fills at once.": "Dein Computer verbindet 1Password-Tresore (dort unter Einstellungen › Passwörter und Schlüssel). Bitwarden und KeePassXC verbindest du auch hier: ein Tresor, der sofort ausfüllt.",
   "Bitwarden or a self-hosted Vaultwarden: Account settings › Security › Keys › View API key ({how}). Best a separate account for agents, with only the folder or collection they may use. Only items in the folder, collection or organization you name are ever read.": "Bitwarden oder ein selbst gehostetes Vaultwarden: Account settings › Security › Keys › View API key ({how}). Am besten ein eigenes Konto für Agenten, nur mit dem Ordner oder der Sammlung, die sie nutzen dürfen. Gelesen werden nur Einträge in dem Ordner, der Sammlung oder der Organisation, die du nennst.",
   "how": "so geht’s",
@@ -665,6 +663,10 @@
   "Paste the code from the sign-in page:": "Füge den Code von der Anmeldeseite ein:",
   "Waiting for sign-in to finish…": "Warte auf den Abschluss der Anmeldung…",
   "Agents may use the clipboard": "Agenten dürfen die Zwischenablage nutzen",
+  "Taskdesk there is up to date": "Taskdesk dort ist aktuell",
+  "Taskdesk on {computer} is up to date": "Taskdesk auf {computer} ist aktuell",
+  "Taskdesk on {computer} is updated by its system's package manager (sudo apt upgrade or sudo dnf upgrade)": "Taskdesk auf {computer} wird von der Paketverwaltung des Systems aktualisiert (sudo apt upgrade oder sudo dnf upgrade)",
+  "Updating Taskdesk on {computer}…": "Taskdesk auf {computer} wird aktualisiert…",
   "The app's slug is missing (the last part of github.com/apps/<slug>).": "Der Slug der App fehlt (der letzte Teil von github.com/apps/<slug>).",
   "The slug has only lowercase letters, digits and single dashes, like my-taskdesk-agents (the last part of github.com/apps/<slug>).": "Der Slug hat nur Kleinbuchstaben, Ziffern und einzelne Bindestriche, etwa my-taskdesk-agents (der letzte Teil von github.com/apps/<slug>).",
   "The client ID is missing (the app's settings page on GitHub shows it).": "Die Client-ID fehlt (die Einstellungsseite der App bei GitHub zeigt sie).",
@@ -699,5 +701,10 @@
   "Client ID": "Client-ID",
   "Back to Taskdesk Agents": "Zurück zu Taskdesk Agents",
   "{host} needs a one-time security switch; open Taskdesk on it": "{host} braucht eine einmalige Sicherheitsumstellung; öffne Taskdesk dort",
-  "Use first": "Zuerst verwenden"
+  "Use first": "Zuerst verwenden",
+  "Add a Codex account": "Codex-Konto hinzufügen",
+  "Add an Antigravity account": "Antigravity-Konto hinzufügen",
+  "Limited · {reset}": "Limitiert · {reset}",
+  "At its cap · {reset}": "An der Grenze · {reset}",
+  "At its cap": "An der Grenze"
 }

@@ -109,6 +109,8 @@ struct TodoEntry: Identifiable, Equatable {
     var own: OwnTodo?
     var task: TaskItem?
     var index: Int?
+    /// The task an agent does it in ("Let an agent do it").
+    var agentTask: String? = nil
     /// 0 none, 1 urgent … 4 low (own to-dos; a done card's have none).
     var priority: Int = 0
 }
@@ -117,10 +119,10 @@ extension Store {
     /// My open to-dos, own and from done cards, earliest due first; the ones without a date after them, newest first.
     /// Read through `Store.todoEntries`, which keeps the result until the list or the to-dos change.
     func makeTodoEntries() -> [TodoEntry] {
-        var out = ownTodos.filter { $0.done != true }.map { TodoEntry(id: "own:\($0.id)", text: $0.text, notes: $0.notes, due: $0.due, remind: $0.remind ?? [], group: $0.group, at: $0.at, own: $0, task: $0.taskId.flatMap { task($0) }, priority: $0.priority ?? 0) }
+        var out = ownTodos.filter { $0.done != true }.map { TodoEntry(id: "own:\($0.id)", text: $0.text, notes: $0.notes, due: $0.due, remind: $0.remind ?? [], group: $0.group, at: $0.at, own: $0, task: $0.taskId.flatMap { task($0) }, agentTask: $0.agentTask, priority: $0.priority ?? 0) }
         for t in tasks where !isTeammates(t) {
             for td in t.openTodos ?? [] {
-                out.append(TodoEntry(id: "\(t.id)#\(td.i)", text: td.text, due: td.due, remind: td.remind ?? [], group: td.group, at: t.updatedAt, task: t, index: td.i))
+                out.append(TodoEntry(id: "\(t.id)#\(td.i)", text: td.text, due: td.due, remind: td.remind ?? [], group: td.group, at: t.updatedAt, task: t, index: td.i, agentTask: td.agentTask))
             }
         }
         // Each due date parsed once, not on every comparison.
@@ -155,6 +157,26 @@ extension Store {
         } catch {
             notice = error.localizedDescription
             return false
+        }
+    }
+
+    /// The live task an agent does this to-do in: in the list and not archived.
+    func agentTask(of e: TodoEntry) -> TaskItem? { e.agentTask.flatMap { task($0) }.flatMap { $0.status == "archived" ? nil : $0 } }
+
+    /// "Let an agent do it" (web/Todos.tsx): a new task does the to-do and ticks it when done. Returns its id to open.
+    func handTodoToAgent(_ e: TodoEntry, note: String? = nil) async -> String? {
+        guard let api else { return nil }
+        let todo: [String: Any]
+        if let own = e.own { todo = ["id": own.id] }
+        else if let t = e.task, let i = e.index { todo = ["task": t.id, "index": i] }
+        else { return nil }
+        do {
+            let t = try await api.todoTask(todo, note: note)
+            await refresh()
+            return t.id
+        } catch {
+            notice = error.localizedDescription
+            return nil
         }
     }
 
@@ -302,6 +324,16 @@ struct TodoEditor: View {
                 }
                 if let e = entry {
                     Section {
+                        if let openTask {
+                            if let agent = store.agentTask(of: e) {
+                                Button(tr("Open the agent's task")) { dismiss(); openTask(agent.id) }
+                            } else {
+                                Button {
+                                    Task { await handOff(e) }
+                                } label: { Label(tr("Let an agent do it"), systemImage: "play") }
+                                .disabled(busy)
+                            }
+                        }
                         if let t = e.task, let openTask {
                             Button(tr("Open the task")) { dismiss(); openTask(t.id) }
                         }
@@ -311,7 +343,12 @@ struct TodoEditor: View {
                             }
                         }
                     } footer: {
-                        if e.own == nil, let t = e.task { Text(tr("From the done card of “{title}”.", ["title": t.title])) }
+                        VStack(alignment: .leading, spacing: 4) {
+                            if store.agentTask(of: e) == nil && openTask != nil {
+                                Text(e.own == nil ? tr("A new task does this to-do and ticks it when done.") : tr("A new task does this to-do and ticks it when done; the notes go along."))
+                            }
+                            if e.own == nil, let t = e.task { Text(tr("From the done card of “{title}”.", ["title": t.title])) }
+                        }
                     }
                 }
             }
@@ -348,6 +385,16 @@ struct TodoEditor: View {
             withTime = TodoRules.hasTime(due)
             date = d
         }
+    }
+
+    /// Hands it to a new task and opens that task. Changed notes of an own to-do go along (the web does the same).
+    private func handOff(_ e: TodoEntry) async {
+        busy = true
+        defer { busy = false }
+        let changed = notes.trimmingCharacters(in: .whitespacesAndNewlines) != (e.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let id = await store.handTodoToAgent(e, note: e.own != nil && changed ? notes : nil) else { return }
+        dismiss()
+        openTask?(id)
     }
 
     private func save() async {

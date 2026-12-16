@@ -27,9 +27,9 @@ export type SettingsHit = { key: string; section: SettingsId; sectionLabel: stri
 /** Words for a whole section, so "claude" finds Models and "phone" finds Phone app before its rows. */
 const SECTION_WORDS: Partial<Record<SettingsId, string>> = {
   profile: "me my name account picture avatar personal",
-  behavior: "sessions tasks task list needs you new tasks inbox behavior behaviour replies preferences import sessions",
+  behavior: "sessions tasks task list needs you new tasks behavior behaviour replies preferences import sessions",
   notifications: "notifications alerts push bell attention notify",
-  app: "app language general help tour privacy developer links features modules optional",
+  app: "app language general help tour privacy developer links features modules optional inbox experimental beta advanced",
   keybindings: "keys keyboard shortcuts hotkeys keybindings rebind change key cheat sheet",
   people: "team people members users add person invite colleague teammate join admin login",
   care: "care health bugs repair failures nightly updates update version channel server updates self heal maintenance bug report issue feedback idea github problem system",
@@ -45,7 +45,7 @@ const SECTION_WORDS: Partial<Record<SettingsId, string>> = {
   passwords: "passwords keys website logins vaults 1password bitwarden keepass logins credentials cards",
   secrets: "secrets keys api key tokens token oauth client env environment variables credentials bot token app password",
   "connector-github": "github git gh sign in sign out log out logout repositories repos app",
-  mac: "computer mac laptop desktop pc pair run commands keep awake sleep computer use private chats",
+  mac: "computer mac laptop desktop pc pair run commands keep awake sleep computer use",
   phone: "iphone android mobile phone app pair qr",
   chats: "personal assistant chats chat apps messengers whatsapp telegram slack discord email channel",
   whatsapp: "whatsapp chat messages number assistant",
@@ -55,6 +55,7 @@ const SECTION_WORDS: Partial<Record<SettingsId, string>> = {
   email: "email mail mailbox imap smtp gmail icloud app password assistant",
   "browser-sites": "proxy exit vpn country careful residential ip cloudflare bot check route sites",
   "browser-signout": "sensitive sites wipe cookies sign out production dashboard",
+  "home-ip": "home ip residential proxy isp iproyal careful ban locked account blocked facebook instagram linkedin tiktok amazon paypal",
   browser: "browser chrome live view server browser taskdesk chrome agent browser proxy exit careful sensitive sites sign out",
   webhooks: "webhooks incoming webhook trigger url token ci sentry form funnel api post",
   memory: "memory remember notes forget facts what agents know",
@@ -74,6 +75,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "notifications", label: "With no tab open", words: "web push notifications background closed tab phone android service worker test", find: "With no tab open" }, // i18n-ignore
   { section: "notifications", label: "Bring Taskdesk to the front when a task needs you", words: "focus raise window popup foreground", only: ["electron"] }, // i18n-ignore
   { section: "notifications", label: "Sound when a task needs you", words: "sound chime audio ding beep alert ping own custom mp3 upload" }, // i18n-ignore
+  { section: "notifications", label: "What reaches this device", words: "kinds types which notifications push filter mute some only questions done errors this browser web push" }, // i18n-ignore
+  { section: "notifications", label: "Questions", group: "What reaches this device", words: "notification push question ask reply waits" }, // i18n-ignore
+  { section: "notifications", label: "Approvals", group: "What reaches this device", words: "notification push approve approval request passkey login card sms protected" }, // i18n-ignore
+  { section: "notifications", label: "Done", group: "What reaches this device", words: "notification push done finished result report" }, // i18n-ignore
+  { section: "notifications", label: "Errors and limits", group: "What reaches this device", words: "notification push error errors limit usage failed problem" }, // i18n-ignore
+  { section: "notifications", label: "Back from Later", group: "What reaches this device", words: "notification push later reminder snooze back" }, // i18n-ignore
+  { section: "notifications", label: "To-do reminders", group: "What reaches this device", words: "notification push todo to-do reminder due" }, // i18n-ignore
+  { section: "notifications", label: "Logins and handovers", group: "What reaches this device", words: "notification push login connector broken handover bot" }, // i18n-ignore
   // Sessions
   { section: "behavior", label: "Chat list", words: "list order tabs bots" }, // i18n-ignore
   { section: "behavior", label: "Working chats in their own tab", group: "Chat list", words: "show working separately working as its own tab active needs you working tabs split list own tab chip" }, // i18n-ignore
@@ -89,8 +98,6 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "behavior", label: "Default folder", group: "New chats", words: "folder project start automatic source repository working directory cwd standard" }, // i18n-ignore
   { section: "behavior", label: "Follow-ups in the same chat", group: "New chats", words: "split new task same thread" }, // i18n-ignore
   { section: "behavior", label: "Chat names in the app's language", group: "New chats", words: "task title name language english german deutsch rename" }, // i18n-ignore
-  { section: "behavior", label: "Inbox", group: "Inbox", words: "mail triage chats drafts" }, // i18n-ignore
-  { section: "behavior", label: "Undo send", group: "Inbox", words: "inbox mail send delay cancel take back seconds undo window gmail" }, // i18n-ignore
   { section: "behavior", label: "Bring in chats", group: "Bring in chats", words: "import sessions claude code codex antigravity take over move history conversations migrate" }, // i18n-ignore
   // Voice
   { section: "voice", label: "Voice", words: "dictation voice speech to text transcription dictation whisper parakeet model mic" }, // i18n-ignore
@@ -101,6 +108,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "voice", label: "Apple Speech", words: "apple speech mac on device local siri dictation", find: "Speech service" }, // i18n-ignore
   { section: "voice", label: "Test dictation", words: "test it test try record transcription check speech microphone" }, // i18n-ignore
   { section: "voice", label: "Languages", words: "language languages english german deutsch spoken dictation detect multilingual" }, // i18n-ignore
+  { section: "voice", label: "Live text", words: "live text preview while you speak words realtime real-time on device on-device local browser speech recognition interim" }, // i18n-ignore
   { section: "voice", label: "Shortcuts", words: "shortcuts hotkeys keys dictation key fn hands free", find: "Hold to talk" }, // i18n-ignore
   { section: "voice", label: "Hold to talk", group: "Shortcuts", words: "shortcut hotkey key fn globe right option command control hold push to talk dictation key change", find: "Hold to talk" }, // i18n-ignore
   { section: "voice", label: "Hands-free", group: "Shortcuts", words: "shortcut hotkey key toggle start stop dictation ctrl alt d hands free", find: "Hands-free" }, // i18n-ignore
@@ -123,6 +131,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "app", label: "Help" }, // i18n-ignore
   { section: "app", label: "Welcome tour", group: "Help", words: "onboarding intro tutorial start" }, // i18n-ignore
   { section: "app", label: "Privacy policy", group: "Help", words: "privacy data protection gdpr dsgvo policy legal" }, // i18n-ignore
+  { section: "app", label: "Inbox", group: "Advanced", words: "mail triage chats drafts experimental beta not ready" }, // i18n-ignore
+  { section: "app", label: "Undo send", group: "Advanced", words: "inbox mail send delay cancel take back seconds undo window gmail" }, // i18n-ignore
   // Keybindings (web/keymap.ts)
   { section: "keybindings", label: "Keybindings", words: "keys keyboard shortcuts hotkeys keybindings rebind change key cheat sheet" }, // i18n-ignore
   { section: "keybindings", label: "Shortcut hints", words: "key hints tips keyboard" }, // i18n-ignore
@@ -259,7 +269,6 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "mac", label: "Keep the computer awake while tasks work", group: "This computer", words: "sleep awake caffeinate lid closed battery", only: ["mac"] }, // i18n-ignore
   { section: "mac", label: "Also while the server runs tasks here", group: "This computer", words: "keep awake sleep server sessions commands lid", only: ["mac"] }, // i18n-ignore
   { section: "mac", label: "Also while an agent uses this computer", group: "This computer", words: "keep awake sleep computer use cua lock lease chrome", only: ["mac"] }, // i18n-ignore
-  { section: "mac", label: "Private chats, only on this computer", group: "This computer", words: "private local incognito", only: ["electron", "server"] }, // i18n-ignore
   { section: "mac", label: "Security", words: "security guard permissions approve without asking", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Run on my computer without asking", group: "Security", words: "auto approve commands run_on_mac without asking", find: "without asking", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Approve commands first", group: "Security", words: "computer guard guard touch id approval face id security mac guard", only: ["server"] }, // i18n-ignore
@@ -337,6 +346,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "browser", label: "Live view", words: "server browser chrome watch sign in paste key", only: ["server"] }, // i18n-ignore
   { section: "browser", label: "Network exit per site", words: "proxy exit vpn country careful residential ip cloudflare bot check route", only: ["server"] }, // i18n-ignore
   { section: "browser", label: "Sign out after each task", words: "sensitive sites wipe cookies sign out production dashboard", only: ["server"] }, // i18n-ignore
+  { section: "browser", label: "Home IP", words: "residential proxy isp iproyal careful ban locked account blocked meta linkedin", only: ["server"] }, // i18n-ignore
+  { section: "home-ip", label: "Home IP", words: "residential proxy isp iproyal careful remove", only: ["server"] }, // i18n-ignore
+  { section: "home-ip", label: "Set up", group: "Home IP", words: "residential proxy isp iproyal buy login", only: ["server"] }, // i18n-ignore
+  { section: "home-ip", label: "Recommended provider", words: "iproyal residential isp proxy buy", only: ["server"] }, // i18n-ignore
+  { section: "home-ip", label: "Proxy address", words: "proxy login user password host port paste", only: ["server"] }, // i18n-ignore
+  { section: "home-ip", label: "Every site through the home IP", words: "always all sites residential proxy default exit", only: ["server"] }, // i18n-ignore
   { section: "browser-sites", label: "All other sites", words: "proxy exit vpn country careful residential ip cloudflare bot check captcha route", only: ["server"] }, // i18n-ignore
   { section: "browser-sites", label: "Find a site", words: "search filter site list careful", only: ["server"] }, // i18n-ignore
   { section: "browser-sites", label: "Add a site", words: "proxy exit careful route move site", only: ["server"] }, // i18n-ignore

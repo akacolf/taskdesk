@@ -12,8 +12,8 @@
   "A tap opens the task or the request.": "Ein Tipp öffnet die Aufgabe oder die Anfrage.",
   "A task asks you something or waits for your reply": "Eine Aufgabe fragt dich etwas oder wartet auf deine Antwort",
   "A task finished and shows its result": "Eine Aufgabe ist fertig und zeigt ihr Ergebnis",
-  "A task stopped with an error or hit a usage limit": "Eine Aufgabe hat mit einem Fehler gestoppt oder ein Nutzungslimit erreicht",
-  "A task you put away comes back": "Eine Aufgabe, die du zurückgestellt hast, kommt zurück",
+  "A task stopped with an error or hit a usage limit": "Eine Aufgabe hat mit einem Fehler angehalten oder ein Nutzungslimit erreicht",
+  "A task you put away comes back": "Eine zurückgelegte Aufgabe kommt zurück",
   "AI": "KI",
   "Access": "Zugriff",
   "Actions": "Aktionen",
@@ -195,6 +195,7 @@
   "Per day": "Pro Tag",
   "Per task": "Pro Aufgabe",
   "Taskdesk at {address}. Connect only to your own Taskdesk or your team's server.": "Taskdesk unter {address}. Verbinde dich nur mit deinem eigenen Taskdesk oder dem Server deines Teams.",
+  "We do it": "Machen wir",
   "What you pay": "Was du zahlst",
   "By provider": "Nach Anbieter",
   "Per kind": "Pro Art",
@@ -220,7 +221,6 @@
   "Protected: your private accounts, website logins and SMS codes. Nothing reaches them without your fingerprint or face.": "Geschützt: deine privaten Konten, Website-Logins und SMS-Codes. Nichts erreicht sie ohne deinen Fingerabdruck oder dein Gesicht.",
   "Put another account first for new tasks; tasks that wait on a usage limit go on with it": "Ein anderes Konto für neue Aufgaben an die erste Stelle setzen; Aufgaben, die an einem Nutzungslimit warten, machen damit weiter",
   "Questions": "Fragen",
-  "Quick link": "Schnelllink",
   "Ready": "Bereit",
   "Refused": "Abgelehnt",
   "Remind 1h": "In 1 h erinnern",
@@ -440,5 +440,8 @@
   "Mark as done": "Als erledigt markieren",
   "Simple": "Einfach",
   "To-do style": "To-do-Stil",
-  "Simple: a plain checklist by due date. Advanced: like Linear, with a board, status, priority and tags. Your own setting, on all your devices": "Einfach: eine schlichte Checkliste nach Fälligkeit. Erweitert: wie Linear, mit Board, Status, Priorität und Tags. Deine eigene Einstellung, auf allen deinen Geräten"
+  "Simple: a plain checklist by due date. Advanced: like Linear, with a board, status, priority and tags. Your own setting, on all your devices": "Einfach: eine schlichte Checkliste nach Fälligkeit. Erweitert: wie Linear, mit Board, Status, Priorität und Tags. Deine eigene Einstellung, auf allen deinen Geräten",
+  "From {name} · take it over?": "Von {name} · übernehmen?",
+  "Waiting for you to take over": "Wartet darauf, dass du übernimmst",
+  "A new task does this to-do and ticks it when done.": "Eine neue Aufgabe erledigt dieses To-do und hakt es ab, wenn sie fertig ist."
 }

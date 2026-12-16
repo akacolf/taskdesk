@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -111,6 +112,8 @@ class IssueActions(
     val refresh: () -> Unit,
     /** Simple checklist or advanced (`todoStyle`, the person's own setting, the same as Settings › Chats › To-dos). */
     val setStyle: (String) -> Unit = {},
+    /** "Let an agent do it": a new task does the to-do (`note`: changed notes along with it) and opens. */
+    val handOff: (Issue, String?) -> Unit = { _, _ -> },
 )
 
 /**
@@ -129,6 +132,8 @@ fun IssuesScreen(
     offline: Boolean,
     simple: Boolean,
     actions: IssueActions,
+    /** The to-do being handed to an agent right now (its id). */
+    handing: String? = null,
 ) {
     val p = LocalPalette.current
     // Several people on this server: Mine · Everyone shows (web/issues.ts whoShown).
@@ -150,6 +155,10 @@ fun IssuesScreen(
     val ctx = IssueRules.GroupCtx(list.me, list.people.map { it.id }, list.groups.map { it.id }, list.labels.map { it.name })
     val cmp = IssueRules.sorter(view.order, view.desc)
     val lanes = !simple && !view.list && view.groupBy == IssueRules.GroupBy.WHO
+    // The board's lanes under the filter (web/issues.ts boardLaneIds): with several people Mine has no Todo lane; a saved
+    // lane the filter does not show opens I do it.
+    val shownLanes = IssueRules.boardLanes(view.who, team)
+    val lane = if (view.lane in shownLanes) view.lane else IssueRules.Lane.PEOPLE
     val byTaskId = remember(tasks) { tasks.associateBy { it.id } }
     val shown = IssueRules.filter(list.issues, view.who, group?.takeIf { g -> list.groups.any { it.id == g } }, query, list.me, team, simple)
     // The board's columns by another grouping: one at a time, picked in a row of chips.
@@ -228,18 +237,19 @@ fun IssuesScreen(
                 }
             }
             if (lanes) {
-                val counts = IssueRules.Lane.entries.associateWith { l ->
+                val counts = shownLanes.associateWith { l ->
                     val items = IssueRules.lane(shown, l, view.order, view.desc)
                     if (l == IssueRules.Lane.DONE && !showOlder) items.count { IssueRules.recentDone(it) } else items.size
                 }
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    IssueRules.Lane.entries.forEachIndexed { n, l ->
+                    shownLanes.forEachIndexed { n, l ->
                         SegmentedButton(
-                            selected = view.lane == l, onClick = { actions.view(view.copy(lane = l)) },
-                            shape = SegmentedButtonDefaults.itemShape(n, IssueRules.Lane.entries.size), icon = {},
+                            selected = lane == l, onClick = { actions.view(view.copy(lane = l)) },
+                            shape = SegmentedButtonDefaults.itemShape(n, shownLanes.size), icon = {},
                         ) {
                             val c = counts[l] ?: 0
-                            Text(if (c > 0) "${l.label} $c" else l.label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
+                            val name = IssueRules.laneName(l, view.who, team)
+                            Text(if (c > 0) "$name $c" else name, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -300,15 +310,15 @@ fun IssuesScreen(
                     item("end") { Spacer(Modifier.height(88.dp)) }
                 }
             } else if (lanes) {
-                val all = IssueRules.lane(shown, view.lane, view.order, view.desc)
-                val items = if (view.lane == IssueRules.Lane.DONE && !showOlder) all.filter { IssueRules.recentDone(it) } else all
+                val all = IssueRules.lane(shown, lane, view.order, view.desc)
+                val items = if (lane == IssueRules.Lane.DONE && !showOlder) all.filter { IssueRules.recentDone(it) } else all
                 LazyColumn(Modifier.fillMaxSize()) {
-                    if (items.isEmpty()) item("empty") { Empty(emptyText(view, query, all.isNotEmpty())) }
+                    if (items.isEmpty()) item("empty") { Empty(emptyText(view.copy(lane = lane), query, all.isNotEmpty())) }
                     items(items, key = { it.id }) { row(it) }
-                    if (view.lane == IssueRules.Lane.DONE && all.size > items.size) item("older") {
+                    if (lane == IssueRules.Lane.DONE && all.size > items.size) item("older") {
                         TextButton(onClick = { showOlder = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text(tr("Show {n} older", "n" to all.size - items.size), color = p.inkMuted) }
                     }
-                    if (view.lane == IssueRules.Lane.DONE && showOlder && all.any { !IssueRules.recentDone(it) }) item("recent") {
+                    if (lane == IssueRules.Lane.DONE && showOlder && all.any { !IssueRules.recentDone(it) }) item("recent") {
                         TextButton(onClick = { showOlder = false }, modifier = Modifier.padding(horizontal = 8.dp)) { Text(tr("Only the last 14 days"), color = p.inkMuted) }
                     }
                     item("end") { Spacer(Modifier.height(88.dp)) }
@@ -361,6 +371,7 @@ fun IssuesScreen(
     editing?.let { id -> list.issues.firstOrNull { it.id == id } }?.let { i ->
         IssueEditor(i, list, byTaskId, simple = simple, offline = offline, onDismiss = { editing = null },
             onOpenTask = { t -> editing = null; actions.openTask(t) },
+            onHandOff = if (handing == null) ({ note -> editing = null; actions.handOff(i, note) }) else null,
         ) { fields ->
             editing = null
             actions.edit(i, fields)
@@ -368,7 +379,7 @@ fun IssuesScreen(
     }
     if (adding) {
         // Simple, the I do it lane or Mine: for me (web/issues.ts quickAddHow); else the backlog.
-        val forMe = simple || (lanes && view.lane == IssueRules.Lane.PEOPLE) || (team && view.who == IssueRules.Who.MINE)
+        val forMe = simple || (lanes && lane == IssueRules.Lane.PEOPLE) || (team && view.who == IssueRules.Who.MINE)
         // From a board column: the column's status, priority, group or label.
         val colKey = col?.first?.takeIf { !simple && !view.list && !lanes }
         val colStatus = colKey?.takeIf { view.groupBy == IssueRules.GroupBy.STATUS }
@@ -647,6 +658,8 @@ private fun IssueEditor(
     offline: Boolean,
     onDismiss: () -> Unit,
     onOpenTask: (String) -> Unit,
+    /** "Let an agent do it" (changed notes go along); null: not now (one is being handed over). */
+    onHandOff: ((note: String?) -> Unit)? = null,
     defaults: IssueDefaults? = null,
     onSave: (Map<String, Any?>) -> Unit,
 ) {
@@ -661,6 +674,8 @@ private fun IssueEditor(
     var due by remember { mutableStateOf(issue?.due) }
     var remind by remember { mutableStateOf(issue?.remind.orEmpty().toSet()) }
     val from = issue?.taskId?.let(byTaskId::get)
+    // The agent's task while it is live (in the list, not archived).
+    val agent = issue?.agentTask?.let(byTaskId::get)?.takeIf { it.status != "archived" }
 
     fun save() {
         if (issue == null) {
@@ -736,7 +751,18 @@ private fun IssueEditor(
                     }
                 }
 
-                if (issue != null && from != null) {
+                if (issue != null && agent != null) {
+                    HorizontalDivider(color = p.line)
+                    TextButton(onClick = { onOpenTask(agent.id) }) { Text(tr("Open the agent's task")) }
+                } else if (issue != null && !IssueRules.closed(issue)) {
+                    HorizontalDivider(color = p.line)
+                    TextButton(enabled = onHandOff != null && !offline, onClick = { onHandOff?.invoke(notes.takeIf { it.trim() != issue.notes.orEmpty().trim() && it.isNotBlank() }) }) {
+                        Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp).padding(end = 4.dp))
+                        Text(tr("Let an agent do it"))
+                    }
+                    Text(tr("A new task does this to-do and ticks it when done."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                }
+                if (issue != null && from != null && from.id != agent?.id) {
                     HorizontalDivider(color = p.line)
                     TextButton(onClick = { onOpenTask(from.id) }) { Text(tr("Open the task it came from")) }
                 }

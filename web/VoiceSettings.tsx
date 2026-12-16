@@ -20,6 +20,7 @@ import { record } from "./undo.ts";
 import { Bars, VOICE_SETTING } from "./Voice.tsx";
 import { downloadPercent, formatSize, shownRole, speechLanguageChoices } from "./speech.ts";
 import { langCursor, langList, suggestLangs, type LangRow } from "./langsearch.ts";
+import { installLive, liveLocale, liveStatus, loadLiveLanguage, localRecognition, readLiveLanguage, saveLiveLanguage, type LiveLanguage, type LiveStatus } from "./livetext.ts";
 import { DEFAULT_MIC, dropEntry, firstMic, loadOrder, mergeOrder, moveEntry, realInputs, saveOrder, type Mic } from "./mics.ts";
 
 const GrokMark = () => (
@@ -319,6 +320,7 @@ export function VoicePage({ flash, server, top }: { flash: (text: string) => voi
   const everywhere = (
     <>
       <Languages s={s} save={save} />
+      {localRecognition() && <LiveTextRow />}
     </>
   );
   // Rarely changed: what happens to a transcript after the speech is turned into text.
@@ -351,6 +353,57 @@ export function VoicePage({ flash, server, top }: { flash: (text: string) => voi
       <Snippets p={p} save={save} />
       <SetAdvanced>{advanced}</SetAdvanced>
     </div>
+  );
+}
+
+/** Settings › Voice › Live text: the language of the quick preview while you speak, this browser only (the phones
+ *  have the same row). Shown only where the browser recognizes speech on this computer (web/livetext.ts); a language
+ *  not downloaded yet is fetched when it is picked here or at the next recording. */
+function LiveTextRow() {
+  const tr = useT();
+  const [lang, setLang] = useState<LiveLanguage>(loadLiveLanguage);
+  const [status, setStatus] = useState<LiveStatus | null>(null);
+  const locale = liveLocale(lang, navigator.language || "en");
+  useEffect(() => {
+    let live = true;
+    void liveStatus(locale).then((st) => live && setStatus(st));
+    return () => void (live = false);
+  }, [locale]);
+  const pick = (v: string) => {
+    const id = readLiveLanguage(v);
+    saveLiveLanguage(id);
+    setLang(id);
+    const next = liveLocale(id, navigator.language || "en");
+    // Picked by the person: fetch the language now if it is not on this computer yet.
+    void liveStatus(next).then((st) => {
+      if (st !== "downloadable" && st !== "downloading") return;
+      setStatus("downloading");
+      void installLive(next).then(() => liveStatus(next).then(setStatus));
+    });
+  };
+  const options: SelectOption[] = [
+    { value: "auto", label: tr("This browser's language") },
+    { value: "de-DE", label: tr("German") },
+    { value: "en-US", label: tr("English") },
+  ];
+  const state =
+    status === "available"
+      ? tr("Ready. Runs in this browser on this computer, no audio leaves it.")
+      : status === "downloading"
+        ? tr("Downloading the language for this browser…")
+        : status === "downloadable"
+          ? tr("The browser downloads this language at your next recording, then the preview shows.")
+          : status === "unavailable"
+            ? tr("This browser cannot recognize this language on this computer.")
+            : undefined;
+  return (
+    <SetRow
+      label={tr("Live text")}
+      tip={tr("While you speak, this browser shows a quick preview; the final text from Taskdesk replaces it. Only where the browser recognizes speech on this computer. This device only.")}
+      status={state}
+    >
+      <Select ariaLabel={tr("Live text")} className="live-text-lang" value={lang} options={options} onChange={pick} />
+    </SetRow>
   );
 }
 

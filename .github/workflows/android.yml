@@ -46,31 +46,61 @@ permissions:
   contents: read
 
 concurrency:
-  # Runs only on master and by hand: at most one running and one waiting (the newest commit) per branch, like iOS. A
-  # started run always finishes; a waiting run of an older commit drops out, since the newer run checks its code too
-  # (scripts/merge-queue/README.md). The runners are shared by the whole organization.
+  # Keep a running build and the newest pending request. Recheck manual branch requests when their runner starts.
   group: android-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
     name: Android app
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      superseded: ${{ steps.latest.outputs.superseded }}
     runs-on: ${{ vars.RUNNERS != 'github' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'depot-ubuntu-24.04' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     defaults:
       run:
         working-directory: android
     steps:
+      - id: latest
+        name: Check for a newer manual build
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name != 'master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_TITLE: 'Android'
+        working-directory: ${{ github.workspace }}
+        run: |
+          # Run before checkout and setup. Missing API data leaves the build eligible to run.
+          if ! runs="$(gh run list -R "$GITHUB_REPOSITORY" -w android.yml -b "$GITHUB_REF_NAME" -e workflow_dispatch -L 100 --json number,displayTitle,status,conclusion,url)"; then
+            echo "::warning::Could not check for a newer manual build. Continuing."
+            exit 0
+          fi
+          newer="$(jq -r --arg title "$RUN_TITLE" --argjson number "$GITHUB_RUN_NUMBER" '
+            map(select(.number > $number and .displayTitle == $title))
+            | map(select(.status != "completed" or .conclusion == "success"))
+            | max_by(.number) | .url // empty
+          ' <<< "$runs")"
+          if [ -n "$newer" ]; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "Build skipped. A newer manual request covers this branch and build scope ($newer)." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.latest.outputs.superseded != 'true'
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.latest.outputs.superseded != 'true'
         with:
           distribution: temurin
           java-version: '17'
       # Checks gradle-wrapper.jar against Gradle's published checksums, and caches Gradle's downloads.
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: steps.latest.outputs.superseded != 'true'
       - name: 1Password SDK (website logins)
+        if: steps.latest.outputs.superseded != 'true'
         run: ../scripts/onepassword-sdk-android.sh
       - name: Taskdesk network from the cache
+        if: steps.latest.outputs.superseded != 'true'
         # scripts/mesh-android.sh builds again only when its stamp (mesh/ and the scripts) does not match, so a stale
         # or missing cache only means a fresh build.
         id: meshcache
@@ -79,20 +109,22 @@ jobs:
           path: android/app/build/mesh
           key: mesh-android-${{ runner.os }}-${{ hashFiles('mesh/**/*.go', 'mesh/go.mod', 'mesh/go.sum', 'scripts/mesh-go.sh', 'scripts/mesh-android.sh') }}
       - name: Taskdesk network (gomobile .aar)
+        if: steps.latest.outputs.superseded != 'true'
         # mesh/mobile for the app (MeshNode.kt): the Go of mesh/go.mod (SHA-256 checked) and its gomobile, the NDK pinned in the script.
         run: ../scripts/mesh-android.sh
       - name: Taskdesk network into the cache
         # Saved right after the build, so a parallel run on master that starts later finds it.
-        if: steps.meshcache.outputs.cache-hit != 'true'
+        if: steps.latest.outputs.superseded != 'true' && steps.meshcache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: android/app/build/mesh
           key: ${{ steps.meshcache.outputs.cache-primary-key }}
       - name: Build and unit tests
+        if: steps.latest.outputs.superseded != 'true'
         # The runner image has the Android SDK (ANDROID_HOME); AGP fetches the platform it needs.
         run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: steps.latest.outputs.superseded != 'true' && always()
         with:
           name: taskdesk-android-debug
           path: |
@@ -104,6 +136,7 @@ jobs:
     name: Screenshots
     # The debug app on an emulator, in its in-app demo (scripts/android-shots.sh): the Settings › Environments list.
     needs: build
+    if: needs.build.outputs.superseded != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

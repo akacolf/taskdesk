@@ -32,6 +32,7 @@ import { agentEnvOf, agentKeyNames, agentStoreKey, loginMethodsOf, type LoginMet
 import { exhaustedUntil, tierModels, type TierModel } from './fallback.ts';
 import { openModel } from './openmodels.ts';
 import { claudeOptions, codexOptions, type OptionDescriptor } from '../web/modeloptions.ts';
+import { kitDir } from './github.ts';
 import { AGENTS, agentSpec, learnedOptions, sessionModels, sessionOptions, type AcpSession, type AcpAgentSpec } from './acpagents.ts';
 import { acpBin, acpLoginCommand, authMethodsOf, learnedAll, mayProbe, notInstalled, probe } from './acpprobe.ts';
 
@@ -60,7 +61,15 @@ export type Model = { provider: string; id: string; label: string; isDefault?: b
 /** `usage`: the plan's limits where the provider reports them (Antigravity, Codex, OpenRouter resetting key cap).
  * `limitedUntil`: when the provider itself hit a runtime limit and is skipped until (ms; fallback.ts `LimitBook`). */
 export type ProviderStatus = Provider & {
+  cap?: import('./fallback.ts').WindowCap;
+  checkedAt?: number;
+  runningTasks?: number;
   email?: string;
+  /** The subscription the sign-in reports, in words ("ChatGPT Plus"; Codex `planType`, planName): the subtitle of an
+   *  account row, like a Claude account's plan. */
+  plan?: string;
+  /** An ACP agent signed in with a plan instead of an API key (Grok Build): it shows as an account row. */
+  subscription?: boolean;
   emailReported?: boolean;
   accountGrants?: ProviderAccountGrant[];
   accountOrder?: string[];
@@ -346,6 +355,10 @@ export function addProvider(input: { kind: string; name?: string; baseUrl?: stri
 const demoFresh = new Set<string>();
 export const demoPending = (id: string) => DEMO && demoFresh.has(id);
 export const demoSignIn = (id: string) => void demoFresh.delete(id);
+
+/** A sign-in that takes a usage cap and Check again like a Claude account: Codex, Antigravity, and an ACP agent with a
+ *  plan (Grok Build). */
+export const takesCap = (p: Pick<Provider, 'kind' | 'agent'>) => p.kind === 'codex' || p.kind === 'antigravity' || (p.kind === 'acp' && !!agentSpec(p.agent)?.plan);
 
 export function updateProvider(id: string, patch: Partial<Pick<Provider, 'name' | 'baseUrl' | 'key' | 'models' | 'loop' | 'keyless'>>, person?: string | null): Provider {
   const list = loadSaved();
@@ -749,6 +762,13 @@ export function codexPlanOf(raw: unknown): string | null {
   return typeof p === 'string' && /^[a-z0-9_]+$/.test(p) && p !== 'unknown' ? p : null;
 }
 
+/** A ChatGPT plan id in words: `plus` → "ChatGPT Plus", `prolite` → "ChatGPT Pro Lite". */
+export function chatgptPlanName(plan: string | null | undefined): string | undefined {
+  if (!plan) return undefined;
+  const known: Record<string, string> = { free: 'Free', go: 'Go', plus: 'Plus', pro: 'Pro', prolite: 'Pro Lite', team: 'Team', business: 'Business', enterprise: 'Enterprise', edu: 'Edu' };
+  return `ChatGPT ${known[plan] ?? plan.split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')}`;
+}
+
 /** The ChatGPT plan each person's Codex last reported (`codexPlan`; the Usage page's subscriptions). */
 const codexPlans = new Map<string, { plan: string | null; at: number }>();
 
@@ -893,9 +913,9 @@ export async function tierModelsFor(p: Provider, person: string | null | undefin
     return { strong: openModel('best'), fast: openModel('cheap') };
   } else {
     list = p.models.filter(Boolean).map((id) => ({ id }));
-    // An endpoint without a saved list (Ollama, LM Studio, a custom one): the models it serves, so Automatic and the
-    // orchestrator get a fast tier there too.
-    if (!list.length) list = await providerModels(p, person).then((ms) => ms.map((m) => ({ id: m.id })), () => []);
+    // An endpoint without a saved list (Ollama, LM Studio, a custom one, an ACP agent): the models it serves, so
+    // Automatic and the orchestrator get a fast tier there too.
+    if (!list.length) list = await providerModels(p, person).then((ms) => ms.filter((m) => m.id).map(({ id, label, isDefault }) => ({ id, ...(label ? { label } : {}), ...(isDefault ? { isDefault } : {}) })), () => []);
   }
   const tiers = tierModels(p.kind, list);
   if (list.length) tierCache.set(key, { at: Date.now(), tiers });
@@ -1039,6 +1059,49 @@ export function agyRun(args: string[], person: string | null | undefined, timeou
 /** Only the display address leaves the CLI account's home. Shared servers read it as its owner. */
 export function providerEmail(value: unknown): string | undefined {
   return typeof value === 'string' && value.length <= 254 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value) ? value : undefined;
+}
+
+/** The email of a Codex, Antigravity or Grok sign-in as its status last reported it (or the person typed it): the
+ *  Usage page names a subscription by it, like a Claude account (routes/usage.ts). Memory only. */
+const seenEmails = new Map<string, string>();
+export const noteAccountEmail = (person: string | null | undefined, id: string, email: string) => void seenEmails.set(`${person ?? ''}\0${id}`, email);
+export const accountEmailOf = (person: string | null | undefined, id: string): string | undefined =>
+  seenEmails.get(`${person ?? ''}\0${id}`) ?? providerEmail(getSettings(person).providerEmails?.[id]);
+
+/** The Google AI plan of one Antigravity sign-in ("Google AI Pro"), per person and account, like a Codex account's
+ *  ChatGPT plan: the kit's `googlePlan` (kit/lib/plans.mjs, Google's own loadCodeAssist `paidTier`) run in that
+ *  account's home (the run-as wrapper's `--account` on a shared server). Cached 6 h, a failed read keeps the last one.
+ *  `googlePlanCached` is what a status shows without waiting; it starts a read when the cache is old. */
+const googlePlans = new Map<string, { plan: { id: string; name: string } | null; at: number; pending?: Promise<{ id: string; name: string } | null> }>();
+export async function googleAccountPlan(person: string | null | undefined, account?: string): Promise<{ id: string; name: string } | null> {
+  const key = `${person ?? ''}\0${account ?? ''}`;
+  const c = googlePlans.get(key);
+  if (c && Date.now() - c.at < 6 * 3_600_000) return c.plan;
+  if (c?.pending) return c.pending;
+  const read = async (): Promise<{ id: string; name: string } | null> => {
+    if (!perPerson()) {
+      if (account) return null; // another Antigravity account runs on a shared server only (accountProblem)
+      const { googlePlan } = await import('../kit/lib/plans.mjs');
+      return (await googlePlan()) as { id: string; name: string } | null;
+    }
+    const lib = JSON.stringify(path.join(kitDir(), 'lib', 'plans.mjs'));
+    const script = `import(${lib}).then((m) => m.googlePlan()).then((p) => process.stdout.write(JSON.stringify(p ?? null))).catch(() => { process.exitCode = 1; });`;
+    const r = await cliRun('pty', null, ['-c', 'exec node -e ' + shq(script)], person, 45_000, undefined, account);
+    if (!r.ok) throw new Error('no plan');
+    const line = r.out.trim().split('\n').pop() ?? 'null';
+    const j = JSON.parse(line) as { id?: unknown; name?: unknown } | null;
+    return j && typeof j.id === 'string' && j.id ? { id: j.id, name: typeof j.name === 'string' && j.name ? j.name : j.id } : null;
+  };
+  const pending = read()
+    .then((plan) => (googlePlans.set(key, { plan, at: Date.now() }), plan))
+    .catch(() => (googlePlans.set(key, { plan: c?.plan ?? null, at: Date.now() - 5 * 3_600_000 }), c?.plan ?? null));
+  googlePlans.set(key, { plan: c?.plan ?? null, at: c?.at ?? 0, pending });
+  return pending;
+}
+export function googlePlanCached(person: string | null | undefined, account?: string): string | undefined {
+  const c = googlePlans.get(`${person ?? ''}\0${account ?? ''}`);
+  if (!c || (!c.pending && Date.now() - c.at >= 6 * 3_600_000)) void googleAccountPlan(person, account);
+  return c?.plan?.name ?? undefined;
 }
 
 export async function googleAccountEmail(person: string | null | undefined, account?: string): Promise<string | undefined> {
@@ -1356,7 +1419,10 @@ export function refreshSignInModels(p: Provider, person?: string | null) {
 /** An ACP provider's status: installed, signed in (its own check, else one short session), its models.
  *  The check runs as the credential's source. A shared grant is enough to start that check: the member does not
  *  need their own login, and a missing login must not leave the page at "Not checked yet". */
-async function acpStatus(p: Provider, spec: AcpAgentSpec, base: Omit<ProviderStatus, 'ready' | 'status'>, person: string | null | undefined): Promise<ProviderStatus> {
+async function acpStatus(p: Provider, spec: AcpAgentSpec, base0: Omit<ProviderStatus, 'ready' | 'status'>, person: string | null | undefined): Promise<ProviderStatus> {
+  // A plan sign-in (Grok Build with SuperGrok or X Premium), signed in or not, shows as an account row like a Claude,
+  // Codex or Antigravity account: its plan, usage and cap (fallback.ts isSubscription). An API key keeps its card.
+  const base = { ...base0, ...(spec.plan && !agentKeyEnv(p, person) ? { subscription: true } : {}) };
   if (!acpBin(spec)) return { ...base, ready: false, status: notInstalled(spec) };
   const loginCommand = acpLoginCommand(spec);
   // The probe may have learned the agent's own sign-in methods (`initialize.authMethods`).
@@ -1375,7 +1441,7 @@ async function acpStatus(p: Provider, spec: AcpAgentSpec, base: Omit<ProviderSta
   if (checked.result.ok) {
     const models = checked.result.models.length ? ` · ${checked.result.models.length} model${checked.result.models.length === 1 ? '' : 's'}` : '';
     const usage = checked.result.usage ?? [];
-    return { ...base, ...from, ...mark, loginMethods, ready: true, status: `Signed in${checked.result.tier ? ` · ${checked.result.tier}` : ''}${models}`, ...(loginCommand ? { loginCommand } : {}), ...(usage.length ? { usage } : {}) };
+    return { ...base, ...from, ...mark, loginMethods, ready: true, status: `Signed in${checked.result.tier ? ` · ${checked.result.tier}` : ''}${models}`, ...(loginCommand ? { loginCommand } : {}), ...(usage.length ? { usage } : {}), ...(checked.result.tier ? { plan: checked.result.tier } : {}) };
   }
   const r = checked.result;
   return { ...base, ...mark, loginMethods, ready: false, status: r.signedOut ? `Not signed in: ${spec.hint}` : `${spec.label} does not start: ${r.error ?? 'no answer'}`, ...(loginCommand ? { loginCommand } : {}) };
@@ -1463,7 +1529,11 @@ export function providerStatus(p: Provider, person?: string | null): Promise<Pro
   const key = `${p.id}\0${p.kind}\0${person ?? ''}`;
   const pending = statusInFlight.get(key);
   if (pending) return pending;
-  const run = computeProviderStatus(p, person).finally(() => {
+  const run = computeProviderStatus(p, person).then((status) => {
+    if (!takesCap(p)) return status;
+    const cap = getSettings(status.sharedFrom ?? person).providerCaps?.[p.id];
+    return { ...status, cap, checkedAt: Date.now() };
+  }).finally(() => {
     if (statusInFlight.get(key) === run) statusInFlight.delete(key);
   });
   statusInFlight.set(key, run);
@@ -1555,12 +1625,14 @@ async function computeProviderStatus(p: Provider, person?: string | null): Promi
       const usage = await readCodexUsage(bin, source, 6_000, account);
       return { ok: true as const, usage: usage ?? [], out: r.out, verified: usage != null };
     });
-    if (checked.result.ok && checked.source) {
+    if (checked.result.ok && (checked.source || !perPerson())) {
       const identity = await codexRpc(bin, checked.source, 'account/read', 6_000, account);
       const email = providerEmail((identity as { account?: { email?: unknown } } | null)?.account?.email);
-      const from = checked.shared ? { sharedFrom: checked.source } : {};
+      const plan = chatgptPlanName(codexPlans.get(planKey(checked.source, account))?.plan);
+      const from = checked.shared && checked.source ? { sharedFrom: checked.source } : {};
+      const mark = checked.source ? { limitOn: checked.source, ...(checked.hits.length ? { limitHits: checked.hits } : {}) } : {};
       const usage = checked.result.usage;
-      return { ...base, ...from, limitOn: checked.source, email, ready: true, status: checked.result.out.split('\n')[0], loginCommand: login, ...(checked.result.verified ? { codexSessionVerified: true } : {}), ...(usage.length ? { usage } : {}), ...(checked.hits.length ? { limitHits: checked.hits } : {}) };
+      return { ...base, ...from, ...mark, email, ...(plan ? { plan } : {}), ready: true, status: checked.result.out.split('\n')[0], loginCommand: login, ...(checked.result.verified ? { codexSessionVerified: true } : {}), ...(usage.length ? { usage } : {}) };
     }
     return { ...base, ready: false, status: 'Not signed in: sign in with ChatGPT, or enter an API key', loginCommand: login };
   }
@@ -1584,10 +1656,12 @@ async function computeProviderStatus(p: Provider, person?: string | null): Promi
       const probed = await probeAntigravity((args) => agyRun(args, source, 30_000, agentKeyEnv(p, source), account));
       return probed.ok ? { ok: true as const, usage: probed.usage } : { ok: false as const, usage: [] as UsageWindow[], out: probed.out };
     });
-    if (checked.result.ok && checked.source) {
-      const from = checked.shared ? { sharedFrom: checked.source } : {};
+    if (checked.result.ok && (checked.source || !perPerson())) {
+      const from = checked.shared && checked.source ? { sharedFrom: checked.source } : {};
+      const mark = checked.source ? { limitOn: checked.source, ...(checked.hits.length ? { limitHits: checked.hits } : {}) } : {};
       const email = key ? undefined : await googleAccountEmail(checked.source, account);
-      return { ...base, ...from, limitOn: checked.source, email, ready: true, status: 'Signed in with Google', loginCommand: login, ...(checked.result.usage.length ? { usage: checked.result.usage } : {}), ...(checked.hits.length ? { limitHits: checked.hits } : {}) };
+      const plan = agentKeyEnv(p, checked.source) ? undefined : googlePlanCached(checked.source, account);
+      return { ...base, ...from, ...mark, email, ...(plan ? { plan } : {}), ready: true, status: 'Signed in with Google', loginCommand: login, ...(checked.result.usage.length ? { usage: checked.result.usage } : {}) };
     }
     refreshSignInModels(p, person);
     const out = checked.result.ok ? '' : checked.result.out;

@@ -75,8 +75,8 @@ enum SettingsTree {
         ]
     }
 
-    /// Settings › Chats (`BehaviorView`): how the task list, Needs you and new tasks act. The Inbox and Bring in
-    /// sessions blocks are the computer's (web only).
+    /// Settings › Chats (`BehaviorView`): how the task list, Needs you and new tasks act. Bring in
+    /// sessions is the computer's (web only). The Inbox switch is Settings › App › Advanced (web only).
     enum Behavior {
         static let taskList = "Chat list" // i18n-ignore
         static let workingSeparately = "Working chats in their own tab" // i18n-ignore
@@ -149,7 +149,6 @@ enum SettingsTree {
         static let thisDevice = "This device" // i18n-ignore
         static let fullWidth = "Chat full width on a wide screen" // i18n-ignore
         static let haptics = "Haptics" // i18n-ignore
-        static let quickLink = "Quick link" // i18n-ignore
         static let help = "Help" // i18n-ignore
         static let welcomeTour = "Welcome tour" // i18n-ignore
         static let privacy = "Privacy policy" // i18n-ignore
@@ -157,7 +156,7 @@ enum SettingsTree {
             Group(title: "", rows: [language, developer, clipboard]),
             Group(title: sidebar, rows: [later, scheduled, todos, bots]),
             Group(title: links, rows: [openLinks]),
-            Group(title: thisDevice, rows: [fullWidth, haptics, quickLink]),
+            Group(title: thisDevice, rows: [fullWidth, haptics]),
             Group(title: help, rows: [welcomeTour, privacy]),
         ]
     }
@@ -293,7 +292,7 @@ enum SettingsTree {
 
     /// Settings › Your computer (`MacView`): the computer (Computer use, Import, Closing), Security, then the phone's own
     /// blocks (the computer's requests this phone approves with Approve commands first, and its access now) and the
-    /// Command history. This computer (keep awake, private chats) is the computer's own (web only).
+    /// Command history. This computer (keep awake) is the computer's own (web only).
     enum Mac {
         /// The Computer use module's own switch (agents use apps on the computer, Cua Driver).
         static let computerUse = "Computer use" // i18n-ignore

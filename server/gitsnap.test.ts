@@ -118,3 +118,23 @@ test('restore: only the task\'s own folder; another task\'s files and the person
   assert.equal(fs.readFileSync(path.join(dir, 'pkg-b', 'new-feature.txt'), 'utf8'), 'b feature\n', 'task B\'s new file stays');
   assert.equal(fs.readFileSync(path.join(dir, 'notes.txt'), 'utf8'), 'mine\n', 'a file of the person stays');
 });
+
+test('restore detects a same-size edit made within the index timestamp', () => {
+  const dir = repo();
+  const file = path.join(dir, 'a.txt');
+  const timestamp = new Date('2026-01-01T12:00:00Z');
+  // Model a working tree whose mtime cannot distinguish two writes and whose ctime is not trusted.
+  git(dir, 'config', 'core.trustctime', 'false');
+  fs.utimesSync(file, timestamp, timestamp);
+  git(dir, 'add', 'a.txt');
+  fs.utimesSync(path.join(dir, '.git', 'index'), timestamp, timestamp);
+
+  const snap = parseSnapshot(sh(snapshotScript(dir, 'same-size', 1)))!;
+  fs.writeFileSync(file, 'one\nTWO\n');
+  fs.utimesSync(file, timestamp, timestamp);
+
+  const restore = parseRestore(sh(restoreScript(snap.top, snap.commit, false)));
+  assert.equal(restore.canRewind, true);
+  assert.deepEqual(restore.filesChanged, ['a.txt']);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'one\ntwo\n');
+});

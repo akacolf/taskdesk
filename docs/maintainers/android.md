@@ -116,15 +116,13 @@ then the app installs as an APK from the GitHub Actions run and works without pu
   five segments (Needs you, Working, Later, Archive, Flows).
 - Settings follows the iPhone's SettingsView row for row (`ui/SettingsScreen.kt`; the pages AI providers, AI cost, Sessions
   and Reported bugs in `ui/SettingsPages.kt`, Notifications in `ui/NotificationsScreen.kt`; each with a summary on its row; the pure rules in
-  `SettingsRules.kt`, tested). Sessions is its own page: the switches above, Offer bug reports on errors, Links and the
-  Quick link.
+  `SettingsRules.kt`, tested). Sessions is its own page: the switches above, Offer bug reports on errors and Links.
 - Notifications: the main switch (registers with `muted`), the status, the system's notification settings, Send a
   test notification (`/api/push/test`) and one switch per kind of `NOTIFY_KINDS`, sent as `off` (`Push.kt`, `NotifyKinds.kt`; the
   switches are this phone's, in its own preferences). The row reads All, 5 of 7, Off or Off in Android settings.
 - Links: in your browser (default) or in the app, as a Custom Tab (an `ACTION_VIEW` intent with the Custom Tabs session
   extra, no androidx.browser dependency; `LinkOpening.kt`). Markdown links go through it too (a root
-  `LocalUriHandler`), and a long press on a card's link opens it the other way once. Quick link: a page one tap away,
-  the building button in the task list's bar.
+  `LocalUriHandler`), and a long press on a card's link opens it the other way once.
 - Dictation: the text from `/api/dictate` goes through `/api/dictate/cleanup` (the raw text wins when that fails).
   Live text (Android 13 and later): while recording, the phone's own speech recognizer gets the same audio through a
   pipe (`EXTRA_AUDIO_SOURCE`, on-device when the phone has it) and shows what it hears above the recording bar; only a
@@ -263,8 +261,8 @@ scopes. (The sealed box's AAD names its purpose since 06.12.2026, docs/logins.md
   `TASKDESK_UPLOAD_KEY_ALIAS` and `TASKDESK_UPLOAD_KEY_PASSWORD` are set; forks and debug builds build unsigned.
   `-Ptaskdesk.versionCode=` / `-Ptaskdesk.versionName=` set the version.
 - `.github/workflows/android-release.yml` releases to internal testing (the `edge` channel, docs/RELEASING.md
-  "Channels and promotion") on every merge to `master` that changes `android/` or `mesh/`, every night (02:17 UTC) as
-  a fallback when something in `android/` or `mesh/` changed since the last release tag, by hand (track, default `internal`; status `completed`, or `draft` while the
+  "Channels and promotion") every hour (at :27 UTC) when something in `android/` or `mesh/` changed on `master` since the last release tag
+  (not at every merge: one upload per merge piled up), on `release/*` pushes, by hand (track, default `internal`; status `completed`, or `draft` while the
   app itself is still a draft in Play). versionCode = 100 + the run number (1 was the first bundle, uploaded by hand),
   the counter; versionName = `package.json`'s version, the same on every platform (docs/RELEASING.md, "Version
   names"; `android/VERSION` is its copy, so a version change starts a build; up to versionCode 182 it was

@@ -9,6 +9,19 @@ const sockets = new Set<DemoSocket>();
 /** What each task and chat looked like when the sockets last heard of it: only what changed goes out. */
 const sent = new Map<string, string>();
 let timer: ReturnType<typeof setTimeout> | null = null;
+/** Who listens to the demo's changes (the welcome tour's coach, web/PracticeCoach.tsx). */
+const listeners = new Set<() => void>();
+
+/** The demo's tasks as they are now. */
+export const demoTasks = () => state?.tasks ?? [];
+/** Calls `fn` after every change of the demo; returns the way to stop. */
+export function onDemoChange(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
+const changed = () => {
+  for (const fn of listeners) fn();
+};
 
 function snapshot(s: DemoState, emit: boolean) {
   const msgs: unknown[] = [];
@@ -45,6 +58,7 @@ function schedule() {
     if (!state) return;
     finishWork(state, Date.now());
     snapshot(state, true);
+    changed();
     schedule();
   }, Math.max(50, at - Date.now()));
 }
@@ -110,8 +124,9 @@ class DemoSocket extends EventTarget {
 
 /** Puts the demo between the app and the network. Calls to anything but the service still go out (fonts, the app's
  *  own files); the service's calls (/api/…) and its live connection (/ws) never do. */
-export function installDemo(now = Date.now()) {
+export function installDemo(now = Date.now(), opts: { still?: boolean } = {}) {
   state = seed(now);
+  if (opts.still) state.still = true;
   // The app's own memory (the open task, drafts, the tab) stays in the page too: the demo never touches what the
   // real app keeps on this device. Only the language comes along.
   const real = window.localStorage;
@@ -137,10 +152,12 @@ export function installDemo(now = Date.now()) {
     const url = new URL(raw, location.href);
     if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) return realFetch(input, init);
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
-    const answer = handle(state!, method, url.pathname + url.search, await bodyOf(init), Date.now());
+    const body = await bodyOf(init);
+    const answer = handle(state!, method, url.pathname + url.search, body, Date.now());
     if (answer.status === 404) console.debug('[demo] not in the demo:', method, url.pathname);
     snapshot(state!, true);
     schedule();
+    changed();
     return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'content-type': 'application/json' } });
   };
   const RealSocket = window.WebSocket;

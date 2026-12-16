@@ -4,11 +4,10 @@ import { openModel, openState, refreshOpenModels } from '../openmodels.ts';
 import { AUTO_MODEL, AUTO_PROVIDER, isAuto } from '../modelroute.ts';
 import os from 'node:os';
 import type { Router } from './router.ts';
-import { serverAccountsHere } from '../privatelogin.ts';
 import { DEMO, DEMO_CONNECTIONS, DEMO_LOGIN, allowedOrigin, json, readBody, route } from './router.ts';
-import { noteProviderStatus, providerLimitedUntil, resumeAfterSignIn, resumeLimited, resumeOnServerAccount } from '../runner.ts';
+import { checkProviderAgain, googleVerificationAt, noteProviderStatus, providerLimitedUntil, resumeAfterSignIn, resumeLimited, resumeOnServerAccount } from '../runner.ts';
 import { agentSpec } from '../acpagents.ts';
-import { type Provider, type ProviderStatus, KINDS, accountsOf, orderedAccountsOf, shownProviders, baseIdOf, accountOf as providerAccount, addProvider, allModels, catalogExisting, demoPending, demoSignIn, getProvider, providerCatalog, providerModels, keyCommand, listProviders, providerEmail, providerStatus, refreshSignInModels, removeProvider, updateProvider } from '../providers.ts';
+import { type Provider, type ProviderStatus, KINDS, accountsOf, orderedAccountsOf, shownProviders, baseIdOf, accountOf as providerAccount, addProvider, allModels, catalogExisting, demoPending, demoSignIn, getProvider, providerCatalog, providerModels, keyCommand, listProviders, providerEmail, providerStatus, refreshSignInModels, removeProvider, updateProvider, takesCap, noteAccountEmail } from '../providers.ts';
 import { forgetProbe, openAgent } from '../acpprobe.ts';
 import {
   reloginNow,
@@ -39,12 +38,14 @@ import {
   connections,
   hasKit,
 } from '../accounts.ts';
+import { listTasks } from '../store.ts';
 import { byAgent, type Ctx } from '../ctx.ts';
 import type http from 'node:http';
 /** Anthropic's installer for Claude Code (into ~/.local/bin), the command scripts/install.sh names. */
 export const CLAUDE_INSTALL = 'curl -fsSL https://claude.ai/install.sh | bash';
 import { providerLimit } from '../../web/vendors.ts';
-import { mayUse } from '../serveraccounts.ts';
+import { mayUse, normalizeCap } from '../serveraccounts.ts';
+import { overWindowCap } from '../fallback.ts';
 import { providerShares } from '../providersharing.ts';
 import { getPerson, isMultiplayer, listPeople } from '../people.ts';
 import { dropModels, setLocalKey, storeKeyFor } from '../providers.ts';
@@ -93,6 +94,7 @@ function completedLogin(p: Provider, person?: string | null) {
 }
 
 const withLimit = (st: ProviderStatus, person: string | null | undefined): ProviderStatus => {
+  if (st.ready && googleVerificationAt(st, person ?? null)) st = { ...st, ready: false, status: 'Verify your Google account to continue.' };
   // A shared credential's limit is stored on its source, so every member who uses it is blocked together.
   const who = st.limitOn ?? person ?? null;
   noteProviderStatus(who, st);
@@ -103,11 +105,13 @@ const withLimit = (st: ProviderStatus, person: string | null | undefined): Provi
   const email = st.email ?? providerEmail(getSettings(person).providerEmails?.[st.id]);
   const viewer = person && mp() && st.kind !== 'claude' ? getPerson(person) : undefined;
   if (viewer && st.ready && !st.sharedFrom) providerShares.observe(st.id, viewer.id, email);
+  if (email && st.email) noteAccountEmail(person, st.id, email);
   // The person's own computer as a place: why this provider's agent cannot run there now (not installed or signed in
   // there, agentready.ts). The pickers show it for a task on that computer (web/modelpicker.ts forPlace).
   const notThere = isServer() ? macAgentProblem(st, person ?? null) : null;
+  const runningTasks = takesCap(st) ? listTasks().filter((t) => t.status === 'working' && t.provider === st.id && (!mp() || t.owner === person)).length : undefined;
   const { limitOn: _limitOn, limitHits: _limitHits, ...pub } = st;
-  return { ...pub, ...(notThere ? { places: { [MAC_PLACE]: notThere } } : {}), ...(viewer ? { accountGrants: providerShares.list(st.id, viewer, listPeople()), accountOrder: getSettings(viewer.id).providerAccountOrder?.[st.id] ?? [] } : {}), ...(email ? { email, emailReported: !!st.email } : {}), ...(limitedUntil ? { limitedUntil } : {}) };
+  return { ...pub, runningTasks, ...(notThere ? { places: { [MAC_PLACE]: notThere } } : {}), ...(viewer ? { accountGrants: providerShares.list(st.id, viewer, listPeople()), accountOrder: getSettings(viewer.id).providerAccountOrder?.[st.id] ?? [] } : {}), ...(email ? { email, emailReported: !!st.email } : {}), ...(limitedUntil ? { limitedUntil } : {}) };
 };
 
 /**
@@ -122,7 +126,7 @@ export function foldAccounts(all: ProviderStatus[], person: string | null | unde
     if (!st) return [];
     const accounts = orderedAccountsOf(p.id, person).map((a) => byId.get(a.id)).filter((a): a is ProviderStatus => !!a);
     if (accounts.length < 2) return [st];
-    const usable = accounts.filter((a) => a.ready && !a.limitedUntil);
+    const usable = accounts.filter((a) => a.ready && !a.limitedUntil && !overWindowCap(a.usage, a.cap));
     const next = usable[0] ?? accounts.find((a) => a.ready) ?? st;
     const limits = accounts.map((a) => a.limitedUntil ?? null);
     const limitedUntil = limits.every((l) => !!l) ? Math.min(...(limits as number[])) : null;
@@ -302,8 +306,6 @@ export function register(router: Router) {
       ]);
     }
     if (parts[1] === 'accounts' && parts.length === 2 && method === 'GET') return json(res, 200, await listAccounts(url.searchParams.get('refresh') === '1'));
-    // Private window (privatelogin.ts): the Claude accounts of the Taskdesk server its sessions use first.
-    if (parts[1] === 'accounts' && parts[2] === 'server' && parts.length === 3 && method === 'GET') return json(res, 200, await serverAccountsHere());
     // Single computer: add a Claude account with setup-token through the API (the phone, the app), as on a shared server.
     if (parts[1] === 'accounts' && method === 'POST' && !isServer() && (parts[2] === 'add' || parts[3] === 'delete')) {
       if (DEMO) return json(res, 400, { error: 'Adding accounts is not available in demo mode.' });
@@ -520,6 +522,31 @@ export function register(router: Router) {
         } catch (e) {
           return json(res, 400, { error: (e as Error).message });
         }
+        return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
+      }
+      // A subscription account's usage cap and Check again (Codex, Antigravity, Grok Build), like a Claude account's (fallback.ts overWindowCap).
+      // The cap: an admin (any person on a computer) or the person who owns a share of the account.
+      if (parts[3] === 'cap' && parts.length === 4 && takesCap(p)) {
+        if (ctx.actor.kind === 'agent' || ctx.via || (mp() && ctx.actor.kind !== 'person')) return json(res, 403, { error: 'Only a person can set an account cap.' });
+        try {
+          const cap = normalizeCap(await readBody(req));
+          const status = await providerStatus(p, ctx.person);
+          if (status.sharedFrom && !isAdmin(ctx)) return json(res, 403, { error: 'Only an admin or the account owner can set its usage cap.' });
+          const owner = status.sharedFrom ?? ctx.person;
+          const providerCaps = { ...getSettings(owner).providerCaps };
+          if (cap) providerCaps[p.id] = cap;
+          else delete providerCaps[p.id];
+          saveSettings({ providerCaps }, owner);
+          checkProviderAgain(ctx.person, p.id);
+          return json(res, 200, { ok: true, cap });
+        } catch (e) {
+          return json(res, 400, { error: (e as Error).message });
+        }
+      }
+      if (parts[3] === 'check' && parts.length === 4 && takesCap(p)) {
+        if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only a person can check an account again.' });
+        if (p.kind === 'acp' && p.agent) forgetProbe(p.agent, ctx.person);
+        checkProviderAgain(ctx.person, p.id);
         return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
       }
       // The demo (providers.ts demoPending): a sign-in or a key only marks the provider signed in; nothing runs or is kept.

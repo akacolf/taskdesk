@@ -335,12 +335,6 @@ ${n} talks to you from ${m}, like to a personal assistant. Their messages (also 
 `;
 };
 
-/** Appended for private sessions (private.ts): the Mac's own Taskdesk while a server is set up. */
-export const privateNote = (n: string) => `
-## Private session
-This is a private session: it runs only on ${n}'s Mac, and nothing of it may reach ${n}'s Taskdesk server. You have full access to this Mac: its shell and files, its apps (Cua Driver when you have it), ${n}'s Chrome with their sign-ins (\`chrome-devtools\`, else Claude in Chrome), the Keychain, launchd and localhost. You have no connectors that go through the server, your memory is in its own folder on this Mac, and other places are off. Do not copy this task's content to the server yourself: no ssh, scp or rsync to it, no Taskdesk server API, no notes or files for it. Git pushes, PRs and other services ${n} asks for are fine. When a step needs something only the server has, say so and ask ${n}.
-`;
-
 /** The start of a fresh scheduled run's message (WorkflowJob.fresh): a new short session without the task's chat. */
 // This text is the same in every run of a job (no time, no gate output): the prompt cache then holds the whole start
 // of the run. What changes per run comes from the run_input tool (FreshRun.input).

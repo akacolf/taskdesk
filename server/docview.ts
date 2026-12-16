@@ -363,6 +363,40 @@ function roundShown(n: number, dec: number): number {
   return Math.abs(shifted) < 2 ** 53 ? Number(`${Math.round(shifted)}e${-dec}`) : n;
 }
 
+/** The text a number format section shows before and after its number: quoted text (`"K"`, `" items"`), escaped
+ *  characters and plain ones such as a space. Not what formatNumber writes itself (a currency sign standing alone, the
+ *  minus and brackets of a negative section, %, the commas that scale), nor padding (`_x`), fill (`*x`), colours or
+ *  locales. Nothing for a section without digits. */
+function textAround(section: string, cur: string | undefined): [string, string] {
+  const parts: { text: string; digit?: boolean }[] = [];
+  for (let i = 0; i < section.length; i++) {
+    const ch = section[i]!;
+    if (ch === '"') {
+      const end = section.indexOf('"', i + 1);
+      if (end < 0) return ['', ''];
+      parts.push({ text: section.slice(i + 1, end) });
+      i = end;
+    } else if (ch === '[') {
+      const end = section.indexOf(']', i);
+      if (end < 0) return ['', ''];
+      i = end;
+    } else if (ch === '_' || ch === '*') i++;
+    else if (ch === '0' || ch === '#' || ch === '?') parts.push({ text: '', digit: true });
+    else {
+      const c = ch === '\\' ? (section[++i] ?? '') : ch;
+      if (!/[-+()%,.Ee]/.test(c)) parts.push({ text: c });
+    }
+  }
+  const first = parts.findIndex((x) => x.digit);
+  if (first < 0) return ['', ''];
+  const last = parts.findLastIndex((x) => x.digit);
+  const join = (xs: typeof parts) => {
+    const t = xs.filter((x) => x.text !== cur).map((x) => x.text).join('');
+    return t.trim() ? t : '';
+  };
+  return [join(parts.slice(0, first)), join(parts.slice(last + 1))];
+}
+
 /** A cell's number as Excel would show it with that format (the common cases: dates, times, decimals, thousands,
  *  percent, a currency sign; anything else falls back to the plain number). Pure. */
 export function formatNumber(v: number, code: string | undefined, date1904 = false): string {
@@ -444,8 +478,11 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
     }
   }
   const cur = /\[\$([^\]-]+)/.exec(pick)?.[1] ?? /["]?([€$£¥₹])["]?/.exec(pick.replace(BRACKETS, ''))?.[1];
-  if (cur) s = pick.indexOf(cur) < pick.search(/[#0]/) ? `${cur}${s}` : `${s} ${cur}`;
+  // Text around the number stays: `0.0,"K"` is 1.2K, `0 "items"` 3 items, `"USD "#,##0` USD 1,234.
   if (pct) s += '%';
+  const [before, after] = textAround(pick, cur);
+  s = before + s + after;
+  if (cur && !(before + after).includes(cur)) s = pick.indexOf(cur) < pick.search(/[#0]/) ? `${cur}${s}` : `${s} ${cur}`;
   const neg = v < 0 && !sec[1];
   const paren = v < 0 && sec[1] && /\(/.test(sec[1]);
   return paren ? `(${s})` : neg || (v < 0 && sec[1] && !paren && /-/.test(sec[1])) ? `-${s}` : s;

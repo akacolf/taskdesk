@@ -1,15 +1,17 @@
 // The server browser (server mode), the Chrome extension bridge, and the Taskdesk Chrome profile on the Mac.
 import type { Router } from './router.ts';
 import { json, meshName, readBody, requestHost, route } from './router.ts';
-import { linkedServer, meshHeaders } from '../private.ts';
+import { linkedServer, meshHeaders } from '../linkedserver.ts';
 import { caps, isServer, publicHosts } from '../mode.ts';
-import { browserRoutes, browserStatus, hasProfile, importInto, issueTicket, ownedProfile, sensitiveStatus, setBrowserRoute, setSensitive } from '../browser.ts';
+import { applyBrowserNetwork, browserRoutes, browserStatus, hasProfile, importInto, issueTicket, ownedProfile, sensitiveStatus, setBrowserRoute, setSensitive } from '../browser.ts';
 import { getConf as macBrowserConf, listSites, macBrowserStatus, openChrome, preview as previewLogin, saveConf as saveMacBrowser, sendTarget, sendToServer, startShare, stopShare } from '../macbrowser.ts';
 import { NO_RELAY_TEXT, PHONE_NO_RELAY_TEXT, RELAY_HEADER, bridgeUrlFor, phoneBridgeUrl, chromeBridgeOnline, chromeStoreId, chromeStoreUrl, isRelayUrl, pairOffer, pairedStoreId, chromeBridgeStatus, extensionExtra, extensionFiles, extensionZip, getOrCreateBridgeToken, listChromeTabs, reloadBridgeExtension, rotateBridgeToken, shareChromeTab, unshareChromeTab } from '../chromebridge.ts';
 import { extFeatureOn, notInStoreText, refreshStoreVersion, storeChannel, storeVersion } from '../chromestore.ts';
 import { getTask } from '../store.ts';
 import { serverUpdate } from '../serverupdate.ts';
-import { can } from '../authz.ts';
+import { can, isAdmin } from '../authz.ts';
+import { homeIpStatus, markHomeIpReady, parseUpstream, removeUpstream, saveUpstream, setAlways, testUpstream } from '../homeip.ts';
+import { userName } from '../settings.ts';
 import { type MacBrowserOp, computerChromePort, installChromeOnMac, macBrowserOnMac, macStatus, openChromeStoreOnMac, pairedComputers } from '../macchannel.ts';
 import { viaPhoneListener } from './webhooks.ts';
 import { framable } from '../framecheck.ts';
@@ -34,6 +36,50 @@ export function register(router: Router) {
         const exit = typeof body.exit === 'string' && body.exit && body.exit !== 'default' ? body.exit.toLowerCase() : null;
         try {
           return json(res, 200, await setBrowserRoute(ctx, String(body.site ?? ''), exit));
+        } catch (e) {
+          return json(res, 400, { error: (e as Error).message });
+        }
+      }
+      // The home IP (homeip.ts): a residential proxy as the careful exit, the recommended sites of hardsites.ts on it.
+      // An admin changes it; its login only by the person's own hand (an agent may switch sites and "Every site").
+      if (parts[2] === 'home-ip' && parts.length === 3) {
+        const person = ctx.actor.kind !== 'agent' && !ctx.via;
+        if (method === 'GET') return json(res, 200, homeIpStatus(isAdmin(ctx) && person));
+        if (method !== 'POST') return json(res, 405, { error: 'GET or POST' });
+        if (!isAdmin(ctx)) return json(res, 403, { error: 'Only an admin of this server sets up the home IP.' });
+        const body = await readBody(req);
+        try {
+          if (typeof body.upstream === 'string' || body.remove === true) {
+            if (!person) return json(res, 403, { error: `Only ${userName()} sets the home IP's login, by their own hand in Settings › Agent browser › Home IP.` });
+            if (body.remove === true) {
+              removeUpstream();
+              await applyBrowserNetwork();
+              return json(res, 200, homeIpStatus(true));
+            }
+            const upstream = parseUpstream(String(body.upstream));
+            if (!upstream) return json(res, 400, { error: 'Paste the proxy as http://user:password@host:port (or host:port:user:password).' });
+            const ip = await testUpstream(upstream);
+            const added = saveUpstream(upstream, ctx.person);
+            await applyBrowserNetwork();
+            // Cards that waited for a home IP: their agents go on now.
+            const { send } = await import('../runner.ts');
+            for (const w of markHomeIpReady()) {
+              void send(w.task, w.kind === 'risky-login'
+                ? `[Taskdesk: a home IP is set up now, so ${w.host} goes through a home internet address and agents act at a person's pace there. Call login_fill again now.]`
+                : `[Taskdesk: a home IP is set up now: ${w.host} and similar sites go through a home internet address. Reload the tab if a page there did not work.]`, 'continue', 'system');
+            }
+            return json(res, 200, { ...homeIpStatus(true), ip, added: added.length });
+          }
+          if (typeof body.always === 'boolean') {
+            setAlways(body.always);
+            await applyBrowserNetwork();
+            return json(res, 200, homeIpStatus(person));
+          }
+          if (typeof body.site === 'string' && typeof body.on === 'boolean') {
+            await setBrowserRoute(ctx, body.site, body.on ? 'careful' : null);
+            return json(res, 200, homeIpStatus(person));
+          }
+          return json(res, 400, { error: 'Send upstream, remove, always, or site with on.' });
         } catch (e) {
           return json(res, 400, { error: (e as Error).message });
         }

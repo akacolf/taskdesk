@@ -584,6 +584,12 @@ export const I = {
       <path d="M5 12h14M13 6l6 6-6 6" />
     </Svg>
   ),
+  handover: () => (
+    <Svg size={15}>
+      <path d="M3 12h11M10 7l5 5-5 5" />
+      <circle cx="19" cy="12" r="2.5" />
+    </Svg>
+  ),
   swap: () => (
     <Svg>
       <path d="M4 8h14l-3-3M20 16H6l3 3" />

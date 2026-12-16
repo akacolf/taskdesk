@@ -223,9 +223,9 @@ export function saveSticky(p: Fav, t: Traits) {
 
 /** Automatic's modes (server/modelroute.ts, RouteMode): the Models page's setting and the picker's column for one task. */
 export const ROUTE_MODE_INFO: Record<'economy' | 'balanced' | 'quality', { label: string; tip: string }> = {
-  economy: { label: 'Economy', tip: 'More tasks on the fast model (Sonnet, the Codex default, Gemini Flash): only clearly hard work gets the strong one' }, // i18n-ignore: translated where shown
-  balanced: { label: 'Balanced', tip: 'The fast model only when the router is sure the task is small; in doubt the strong one (Opus, the most capable GPT, Gemini Pro)' }, // i18n-ignore: translated where shown
-  quality: { label: 'Quality', tip: 'Every task on the strong model (Opus, the most capable GPT, Gemini Pro)' }, // i18n-ignore: translated where shown
+  economy: { label: 'Economy', tip: 'More tasks on the fast model, Low or Medium effort (never High)' }, // i18n-ignore: translated where shown
+  balanced: { label: 'Balanced', tip: 'The fast model only when sure; Low, Medium (preferred for standard tasks) or High effort' }, // i18n-ignore: translated where shown
+  quality: { label: 'Quality', tip: 'Every task on the strong model, Medium or High effort (never Low)' }, // i18n-ignore: translated where shown
 };
 /** The id of Automatic's mode as a picker option (it lives in Task.route.mode, not in Task.traits). */
 export const ROUTE_MODE_ID = 'routeMode';

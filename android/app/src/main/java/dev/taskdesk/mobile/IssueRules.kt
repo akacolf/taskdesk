@@ -22,7 +22,7 @@ object IssueRules {
     fun priorityName(p: Int) = tr(PRIORITIES.getOrElse(p) { PRIORITIES[0] })
     fun closed(i: Issue) = i.status == "done" || i.status == "canceled"
 
-    /** The board's lanes; the phone shows one at a time (segments Todo · I do it · Done). No agents' lane. */
+    /** The board's lanes; the phone shows one at a time (segments Todo · I do it · Done; `boardLanes`). No agents' lane. */
     enum class Lane(private val en: String) {
         BACKLOG("Todo"), PEOPLE("I do it"), DONE("Done"); // i18n-ignore (English keys; `label` translates)
 
@@ -228,6 +228,17 @@ object IssueRules {
 
     /** Mine · Everyone shows only when more than one person is on this server (web/issues.ts whoShown). */
     fun whoShown(people: Int) = people > 1
+
+    /** The lanes the board shows (web/issues.ts boardLaneIds, web/issues.cases.json "lanes"): with several people Mine
+     *  has no Todo lane, since what nobody does yet is never mine; alone, every lane. */
+    fun boardLanes(who: Who, team: Boolean): List<Lane> = if (team && who == Who.MINE) listOf(Lane.PEOPLE, Lane.DONE) else Lane.entries
+
+    /** The people's lane's name (web/issues.ts peopleLaneName): "We do it" with several people under Everyone (it holds
+     *  the whole team's), else "I do it". English; translated where shown. */
+    fun peopleLaneName(who: Who, team: Boolean): String = if (team && who != Who.MINE) "We do it" else "I do it" // i18n-ignore
+
+    /** A lane's name as shown under the filter. */
+    fun laneName(l: Lane, who: Who, team: Boolean): String = if (l == Lane.PEOPLE) tr(peopleLaneName(who, team)) else l.label
 
     /** Whether a to-do shows under the filter (web/issues.ts shownFor): never what agents do; alone (`team` false)
      *  everything; Everyone everything; Mine what I do, and in the simple list also what nobody does yet. */

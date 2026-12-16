@@ -270,9 +270,12 @@ object Demo {
         if (method == "GET") {
             return when {
                 url == "/api/tasks" && "project=" in path -> path.substringAfter("project=").substringBefore('&').let { want -> encode(s.tasks.filter { s.taskProjects[it["id"]] == want }) }
+                url == "/api/tasks" && "archived=none" in path -> encode(s.tasks.filter { it["status"] != "archived" })
                 url == "/api/tasks" -> encode(s.tasks)
                 url == "/api/projects" -> encode(mapOf("sort" to "folders", "projects" to s.projects, "taskProjects" to s.taskProjects))
                 url == "/api/tasks/archive" -> encode(mapOf("tasks" to s.tasks.filter { it["status"] == "archived" }, "next" to null))
+                p.size == 3 && p[1] == "tasks" -> encode(s.tasks.firstOrNull { it["id"] == p[2] }
+                    ?: throw dev.taskdesk.mobile.api.ApiException(404, tr("No such task")))
                 url == "/api/me" -> encode(s.me)
                 url == "/api/models" -> encode(listOf(model("claude", "claude-opus-5-5", "Opus 5.5") + ("isDefault" to true) + ("options" to OPUS_OPTIONS), model("claude", "claude-sonnet-5-5", "Sonnet 5.5")))
                 url == "/api/todos" -> encode(mapOf("todos" to s.todos, "groups" to s.groups))

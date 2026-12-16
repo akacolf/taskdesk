@@ -101,7 +101,7 @@ export function AllowMac({ only }: { only?: 'computer' } = {}) {
   }
 
   if (only === 'computer' && cua === 'none')
-    rows.push({ key: 'cua', label: tr('Computer use (Cua Driver)'), why: tr('Agents click and type in apps in the background with Cua Driver.'), on: false, note: tr('Cua Driver is not on this computer yet. The setup checklist installs it and asks for its two permissions there.') });
+    rows.push({ key: 'cua', label: tr('Computer use (Cua Driver)'), why: tr('Agents click and type in apps in the background with Cua Driver.'), on: false, note: tr('Taskdesk could not check Cua Driver permissions. It will try again automatically.') });
 
   return (
     <ul className="tour-checks">

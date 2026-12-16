@@ -25,7 +25,7 @@ Then set `.lastRun` in `ledger.json` to the time you started step 1.
 Check open remedy PRs (`gh pr list --author @me --search "retro:" --state all`): a merged one sets its patterns to `"status":"fixed","fixedOn":"<day>"`.
 
 ## 3b. Router calibration (Automatic)
-Call the taskdesk `api` tool: `GET /api/retro/routes?since=<SINCE>`. It returns `{ summary, outcomes, rows }` for your own tasks: every start pick of Automatic (`model`: `opus` = the strong model, `sonnet` = the fast one, on any subscription; `provider` says which; with the mode and the router's reason), every move up to the strong model, and per task a `verdict`:
+Call the taskdesk `api` tool: `GET /api/retro/routes?since=<SINCE>`. It returns `{ summary, outcomes, rows }` for your own tasks: every start pick of Automatic (`model`: `opus` = the strong model, `sonnet` = the fast one, on any subscription; `effort`: `low` | `medium` | `high`, bounded by mode; `provider` says which; with the mode and the router's reason), every move up to the strong model, and per task a `verdict`:
 - `under-pick`: it started on the fast model and had to move up (errors, stuck, early check). The start pick was too low.
 - `check`: it started on the strong model and ended in 2 turns or fewer. Read its title and first message: was the fast one enough?
 - `ok`: nothing to see.

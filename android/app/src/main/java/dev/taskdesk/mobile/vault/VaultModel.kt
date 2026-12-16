@@ -70,6 +70,12 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
     val result = MutableStateFlow<Pair<String, Note>?>(null)
     /** A request a task's card or a push asked to bring to the front. */
     val front = MutableStateFlow<String?>(null)
+    /** "Link <computer> again" from its notification (the security switch, routes/passwords.ts switch-phone): Your
+     *  computer starts linking at once once it has loaded. */
+    val relinkNow = MutableStateFlow(false)
+    /** A computer waits to be linked again: MainActivity opens Your computer by itself (at most every 10 minutes). */
+    val askRelink = MutableStateFlow(false)
+    private var relinkAskedAt = 0L
     /** Settings shows the Protected or Your computer page (they read /api/mac too, and more often). */
     var onPage = false
     private var poller: Job? = null
@@ -113,6 +119,9 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
             val p = json.decodeFromString(VaultPage.serializer(), text)
             p.logins?.let { l ->
                 ItemVaults.add(app, l.person, l.vaults.filter { it.tier == "item" }.map { it.slug } + l.listTokens.orEmpty().keys + l.grants.flatMap { it.itemTokens.orEmpty().keys })
+                // Sealed connector approvals held on this phone: answer any remint ask and drop ended ones.
+                MintHolder.prune(l.grants.filter { it.state == "active" || it.state == "approving" }.map { it.id }.toSet())
+                l.grants.filter { it.remint == true }.forEach { g -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { MintHolder.remint(g.id, a) } }
             }
             page.value = p
             if (onPage) mac.value = runCatching { json.decodeFromString(MacPage.serializer(), a.call("/api/mac")) }.getOrNull() ?: mac.value
@@ -123,6 +132,19 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
             // Paired, but the computer's logins key is not added yet: ask once per visit.
             val g = p.mac
             val k = pairedLoginsKey
+            // The security switch's last step: opened from its notification, linking starts at once; else the phone
+            // opens Your computer by itself, so nobody has to find the page.
+            if (p.logins?.relink != null) {
+                if (onPage && relinkNow.value && busy.value == null && g != null && g.connected) {
+                    relinkNow.value = false
+                    pair()
+                    return
+                }
+                if (!onPage && System.currentTimeMillis() - relinkAskedAt > 600_000) {
+                    relinkAskedAt = System.currentTimeMillis()
+                    askRelink.value = true
+                }
+            }
             if (onPage && !triedAdd && busy.value == null && confirmLogins.value == null && g != null && pairedHere(g) && k != null && g.loginsMac != k && p.logins?.macToAdd != null) {
                 triedAdd = true
                 scope.launch { addMacLogins(k) }
@@ -156,6 +178,8 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
     fun showGrant(grant: String) {
         // A computer asking to be paired (push.ts `grant: pair-<id>`) is no approval request: its page shows it.
         if (grant.startsWith("pair-")) return
+        // "Link <computer> again": no request either; Your computer links at once.
+        if (grant.startsWith("relink-")) { relinkNow.value = true; return }
         later.value = later.value.filterNot { it.substringAfter(':') == grant }.toSet(); front.value = grant
     }
 

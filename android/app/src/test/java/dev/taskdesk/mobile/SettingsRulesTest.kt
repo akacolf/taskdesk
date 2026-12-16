@@ -17,16 +17,6 @@ class SettingsRulesTest {
         assertEquals("Next task · Chat full width", SettingsRules.behaviorSummary(true, false, false, false, chatFullWidth = true))
     }
 
-    @Test fun quickLink() {
-        assertNull(SettingsRules.quickLink(""))
-        assertNull(SettingsRules.quickLink("   "))
-        assertEquals("https://intranet.example.com", SettingsRules.quickLink(" intranet.example.com "))
-        assertEquals("http://192.0.2.1:8080/x", SettingsRules.quickLink("http://192.0.2.1:8080/x"))
-        assertNull(SettingsRules.quickLink("ftp://example.com"))
-        assertNull(SettingsRules.quickLink("https://"))
-        assertEquals("intranet.example.com", SettingsRules.hostOf("https://intranet.example.com/a?b"))
-    }
-
     @Test fun onlyWebLinksOpenInTheApp() {
         assertTrue(SettingsRules.isWeb("https://example.com"))
         assertTrue(SettingsRules.isWeb("HTTP://example.com"))
@@ -49,11 +39,18 @@ class SettingsRulesTest {
         val c = AccountUsage(id = "c", email = "c@example.com", mayUse = false)
         val d = AccountUsage(id = "d", email = "d@example.com", expired = true)
         assertEquals(listOf("b", "a", "d"), SettingsRules.shownAccounts(listOf(a, b, c, d)).map { it.id })
-        assertEquals("In use" to false, SettingsRules.accountBadge(a, now))
-        assertEquals("Limited" to true, SettingsRules.accountBadge(b, now))
-        assertEquals("Token rejected" to true, SettingsRules.accountBadge(d, now))
+        val at = { _: Double -> "03:00" }
+        assertEquals(SettingsRules.RowBadge("In use", bad = false, strong = true), SettingsRules.accountBadge(a, now, at))
+        assertEquals(SettingsRules.RowBadge("Limited · 03:00", bad = true, strong = false), SettingsRules.accountBadge(b, now, at))
+        assertEquals("Sign-in expired", SettingsRules.accountBadge(d, now, at)?.text)
+        assertEquals("Token rejected", SettingsRules.accountBadge(d.copy(expired = null, state = "rejected"), now, at)?.text)
+        assertEquals("At its cap", SettingsRules.accountBadge(a.copy(state = "capped", capped = AccountUsage.Capped("fiveHour", null)), now, at)?.text)
+        assertEquals("At its cap · 03:00", SettingsRules.accountBadge(a.copy(state = "capped", capped = AccountUsage.Capped("fiveHour", now + 5)), now, at)?.text)
+        assertEquals(now + 5, SettingsRules.rowState(a.copy(state = "capped", capped = AccountUsage.Capped("fiveHour", now + 5)), now).usableAgain)
+        assertEquals("Ready", SettingsRules.accountBadge(AccountUsage(id = "e", email = "e@example.com", state = "ok"), now, at)?.text)
+        assertNull(SettingsRules.accountBadge(c.copy(state = "ok"), now, at))
         assertEquals("Claude rejected its token. Sign it in again on your computer.", SettingsRules.accountProblem(d, now))
-        assertEquals("Skipped" to true, SettingsRules.accountBadge(a.copy(state = "problem", problem = "x"), now))
+        assertEquals(SettingsRules.RowBadge("Skipped", bad = true, strong = false), SettingsRules.accountBadge(a.copy(state = "problem", problem = "x"), now, at))
         assertEquals("x", SettingsRules.accountProblem(a.copy(state = "problem", problem = "x"), now))
         assertEquals("No task running", SettingsRules.tasksRunning(0))
         assertEquals("1 task running", SettingsRules.tasksRunning(1))

@@ -113,8 +113,6 @@
  "Memory used (peak)": "Arbeitsspeicher belegt (Spitze)",
  "CPU and memory over time": "CPU und Arbeitsspeicher im Zeitverlauf",
  "CPU at its limit": "CPU am Limit",
- "The other phone needs Tailscale on, signed in to the same tailnet. Keep it private: whoever scans it acts as you.": "Auf dem anderen Telefon muss Tailscale an sein, angemeldet im selben Tailnet. Halte ihn privat: Wer ihn scannt, handelt als du.",
- "Tailscale is not running on this server, so the phone cannot reach it.": "Tailscale läuft auf diesem Server nicht, daher erreicht ihn das Telefon nicht.",
  "Taskdesk Chrome": "Taskdesk-Chrome",
  "A Chrome profile of its own, never your personal one. Sign in there to sites the server browser cannot sign in to (passkeys, fingerprint), then send that one site’s login to the server.": "Ein eigenes Chrome-Profil, nie dein persönliches. Melde dich dort bei Seiten an, bei denen sich der Server-Browser nicht anmelden kann (Passkeys, Fingerabdruck), und sende dann den Login dieser einen Seite an den Server.",
  "The server the desktop app shows": "Der Server, den die Desktop-App zeigt",

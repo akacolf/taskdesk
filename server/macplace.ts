@@ -33,7 +33,7 @@ export function macPlace(person: string | null): Place | null {
   if (!st.paired) return null;
   // A computer that runs commands only (Windows) is no place for task sessions.
   if (st.online && !macCanSpawn(person)) return null;
-  return { id: MAC_PLACE, name: st.host ?? st.paired.name, mac: true };
+  return { id: MAC_PLACE, name: st.label, mac: true };
 }
 
 /** Why `p`'s agent cannot run on the person's computer now (not installed or signed in there, as the computer said in
@@ -41,7 +41,7 @@ export function macPlace(person: string | null): Place | null {
 export function macAgentProblem(p: Provider, person: string | null): string | null {
   const st = macStatus(person);
   if (!st.online) return null;
-  return notReadyOn(engineOf(p), p.agent, p.name, st.host ?? st.paired?.name ?? 'your computer', st.info);
+  return notReadyOn(engineOf(p), p.agent, p.name, st.paired ? st.label : 'your computer', st.info);
 }
 
 /** The place a device of the Taskdesk network is, when it is the person's own computer that runs tasks (the same machine

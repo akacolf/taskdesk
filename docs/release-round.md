@@ -56,8 +56,15 @@ has room for one VM at a time next to one emulator.
    that needs the new extension is in `EXT_NEEDS` (`server/chromestore.ts`) and stays off until the store has the
    version live, so the stable never waits for the review. A run that warns that the store sign-in is missing sent
    nothing to the store: fix the sign-in first, or the gated features stay off.
-7. **Mobile first when it helps.** Store reviews take a day or more. When the phone builds are tested and only the
-   server or desktop still waits, submit the phones already (below).
+7. **Mobile first when it helps (mandatory for coupled server/app cutovers).** Store reviews take a day or more.
+   When the phone builds are tested and only the server or desktop still waits, submit the phones already (below).
+   **When a release contains a coupled security/protocol cutover** where the new server requires an updated app
+   (such as device-minted connector tokens, `#3485`/`#3682`/`#3707`):
+   - the iPhone build must be live on **TestFlight at least 24 hours before** the stable server tag,
+   - the iPhone **App Store** release must be approved and live **before** publishing the stable server tag, and
+   - once a public **Google Play** production version exists, Play production must also be live before the stable server
+     tag (while no public Play production version is out yet, Play does not block).
+   See [Coupled server and app changes](RELEASING.md#coupled-server-and-app-changes).
 8. **Stable dry run, notes review, then the stable promotion** on the next train day (Monday or Thursday, 09:30),
    once the gates hold: the round is through, no open `regression`, the beta at least 24 hours out without a new error
    group. A stable needs a commit that was a beta; name the tested one with `commit=<sha>`. The release agent reports

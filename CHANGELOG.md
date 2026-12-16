@@ -4,6 +4,8 @@ What changed for the person who uses Taskdesk. Versions follow [semantic version
 
 ## Unreleased
 
+- The provider sign-in dialog groups the account and email, puts Check again beside the status and keeps Sign in easy to find on narrow screens. After Google asks for verification, waiting chats resume only once Antigravity accepts a prompt on that account.
+
 - Send now skips a ten-second shutdown delay on shared servers and includes a correction in the first prompt when a chat is still starting, even while an upload is being copied. Later replies stay queued.
 
 - Add Codex and Antigravity subscriptions by email. Hiding the sign-in terminal keeps the login open, and completing verification resumes chats waiting for that account.

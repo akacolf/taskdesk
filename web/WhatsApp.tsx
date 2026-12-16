@@ -32,7 +32,7 @@ export function waStateText(s: { linked?: boolean; state: WhatsAppStatus["state"
   return { text: t("Not linked"), tone: "" };
 }
 
-export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flash: (m: string) => void }) {
+export function WhatsAppPage({ onChanged, flash, inboxOn }: { onChanged: () => void; flash: (m: string) => void; inboxOn?: boolean }) {
   const tr = useT();
   const [confirmUi, ask] = useConfirm();
   const tn = useTN();
@@ -157,7 +157,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
           <Badge tone={state.tone || "neutral"}>{state.text.endsWith("…") ? <Shimmer>{state.text}</Shimmer> : state.text}</Badge>
         </span>
       </SetTitle>
-      <AssistantNote />
+      <AssistantNote inboxOn={inboxOn} />
 
       {st.line ? (
         <SetGroup title={tr("Your chat")}>

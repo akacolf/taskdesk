@@ -3,6 +3,7 @@ package dev.taskdesk.mobile.ui
 import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.AccountMenu
 import dev.taskdesk.mobile.ProviderMenu
+import dev.taskdesk.mobile.ModelRows
 import dev.taskdesk.mobile.api.PersonRef
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -258,14 +259,13 @@ internal fun VoicePage(me: Me?, isServer: Boolean, offline: Boolean, actions: Se
     }
 }
 
-/** Settings › App: the app's language and Developer tools, where links open, this device (wide screen, haptics, the
- *  quick link) and help (the welcome tour, the privacy policy). */
+/** Settings › App: the app's language and Developer tools, where links open, this device (wide screen, haptics) and
+ *  help (the welcome tour, the privacy policy). */
 @Composable
 internal fun AppPage(offline: Boolean, demo: Boolean, actions: SettingsActions, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val linksWhere by LinkOpening.where.collectAsState()
     val serverBrowser by LinkOpening.serverBrowser.collectAsState()
-    val quick by LinkOpening.quickLink.collectAsState()
     val haptics by dev.taskdesk.mobile.Haptics.on.collectAsState()
     val full by dev.taskdesk.mobile.Wide.fullWidth(ctx).collectAsState()
     val hiddenSections by dev.taskdesk.mobile.SideHide.hidden.collectAsState()
@@ -306,17 +306,7 @@ internal fun AppPage(offline: Boolean, demo: Boolean, actions: SettingsActions, 
             // Wide screen (WideFrame.kt): kept by Wide.kt like the iPhone's chatFullscreen.
             item { SwitchRow(tr(a.FULL_WIDTH), tr("A tablet, an opened foldable or the phone turned: the chat over the full width, the list hidden."), full, true) { dev.taskdesk.mobile.Wide.setFullWidth(ctx, it) } }
             item { SwitchRow(tr(a.HAPTICS), tr("A light tick when you send, and on a long press."), haptics, true) { dev.taskdesk.mobile.Haptics.set(ctx, it) } }
-            item { Text(tr(a.QUICK_LINK), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp)) }
-            item {
-                var text by remember { mutableStateOf(quick) }
-                OutlinedTextField(
-                    value = text, onValueChange = { text = it; LinkOpening.setQuickLink(ctx, it) },
-                    placeholder = { Text("https://…") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                )
-            }
-            item { SetFoot(tr("Quick link: a page one tap away in the task list (the building icon), e.g. your intranet. Empty: no button.") + " " + tr("This device only.")) }
+            item { SetFoot(tr("This device only.")) }
 
             item { Head(tr(a.HELP)) }
             // The server's welcome tour again (its name, use, model and GitHub steps, then the setup); not in the demo.
@@ -420,7 +410,7 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
     fun accountForm(a: AccountUsage) {
         val id = AccountMenu.idOf(a)
         when (open?.takeIf { it.first == id }?.second) {
-            "cap" -> CapForm(a, onCancel = { open = null }) { five, week ->
+            "cap" -> CapForm(a.cap, onCancel = { open = null }) { five, week ->
                 open = null
                 act { c ->
                     val r = c.send<CapReply>("/api/accounts/${encPath(id)}/cap", mapOf("fiveHour" to five, "sevenDay" to week))
@@ -482,20 +472,30 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
             sid != "claude" && visibleProviders.firstOrNull { it.id == sid }?.let { SettingsRules.vendorOf(it.kind) == vendorKey } == true
         }
     }
-    /** A provider's menu, an agent's that lists its accounts ([asAgent]), or one account's under its [agent] at [pos]. */
-    fun providerMenu(pr: ProviderUsage, agent: ProviderUsage? = null, pos: Int = 0, asAgent: Boolean = false): List<MenuEntry> {
+    // Move up / Move down of an account row: it swaps places with its neighbour in its agent's order (web `movedOrder`).
+    fun moveAccount(agent: ProviderUsage, id: String, delta: Int) {
+        val before = agent.accountRows.map { it.id }
+        val order = AccountMenu.moveInOrder(before, id, delta)
+        if (order == before) return
+        act { c -> c("/api/providers/${encPath(agent.id)}/account-order", "POST", mapOf("order" to order)); null }
+    }
+    /** A provider's menu, or one account row's of its [agent] at [pos] (no card of the agent: its items are there). */
+    fun providerMenu(pr: ProviderUsage, agent: ProviderUsage? = null, pos: Int = 0): List<MenuEntry> {
         val vendorSubs = if (agent == null) vendorSubsOf(pr) else emptyList()
         val adds = actions.addAccount != null && api != null
         val list = when {
-            asAgent -> ProviderMenu.agentItems(pr, vendorSubs, viewer, adds)
-            agent != null -> ProviderMenu.accountItems(pr, pos, agent, viewer) { id -> AccountMenu.nameOf(id, people) }
+            agent != null -> ProviderMenu.accountItems(pr, pos, agent, viewer, adds) { id -> AccountMenu.nameOf(id, people) }
             else -> ProviderMenu.items(pr, vendorSubs, viewer, adds = adds) { id -> AccountMenu.nameOf(id, people) }
         }
         return list.mapNotNull { item ->
             when (item) {
                 ProviderMenu.Item.Sharing -> MenuEntry(ProviderMenu.label(item)) { toggleForm(pr.id, "sharing") }
-                is ProviderMenu.Item.MoveUp -> MenuEntry(ProviderMenu.label(item), enabled = !item.disabled) { moveSubInVendor(vendorSubs, pr.id, -1) }
-                is ProviderMenu.Item.MoveDown -> MenuEntry(ProviderMenu.label(item), enabled = !item.disabled) { moveSubInVendor(vendorSubs, pr.id, 1) }
+                is ProviderMenu.Item.MoveUp -> MenuEntry(ProviderMenu.label(item), enabled = !item.disabled) {
+                    if (agent != null) moveAccount(agent, pr.id, -1) else moveSubInVendor(vendorSubs, pr.id, -1)
+                }
+                is ProviderMenu.Item.MoveDown -> MenuEntry(ProviderMenu.label(item), enabled = !item.disabled) {
+                    if (agent != null) moveAccount(agent, pr.id, 1) else moveSubInVendor(vendorSubs, pr.id, 1)
+                }
                 is ProviderMenu.Item.Email -> MenuEntry(ProviderMenu.label(item)) {
                     if (item.editable) toggleForm(pr.id, "email")
                     else item.current?.let { clip.setText(AnnotatedString(it)); note = tr("Copied") }
@@ -508,19 +508,43 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                     }
                 }
                 ProviderMenu.Item.UseFirst -> agent?.let { a -> MenuEntry(ProviderMenu.label(item)) { useFirst(a, pr.id) } }
-                ProviderMenu.Item.AddAccount -> MenuEntry(ProviderMenu.label(item)) { addAccount(pr) }
+                ProviderMenu.Item.AddAccount -> MenuEntry(ProviderMenu.label(item)) { addAccount(agent ?: pr) }
                 is ProviderMenu.Item.SignIn -> api?.let { MenuEntry(ProviderMenu.label(item)) { toggleForm(pr.id, "signin") } }
-                ProviderMenu.Item.Edit -> MenuEntry(ProviderMenu.label(item)) { toggleForm(pr.id, "edit") }
+                // The agent's own settings: its form opens under its first account row.
+                ProviderMenu.Item.Edit -> MenuEntry(ProviderMenu.label(item)) { toggleForm((agent ?: pr).id, "edit") }
                 is ProviderMenu.Item.Key -> api?.let { MenuEntry(ProviderMenu.label(item)) { toggleForm(pr.id, "key") } }
                 ProviderMenu.Item.Remove -> MenuEntry(ProviderMenu.label(item), danger = true) { confirmRemoveProvider = pr }
+                ProviderMenu.Item.CheckAgain -> MenuEntry(ProviderMenu.label(item)) { act { c -> c("/api/providers/${encPath(pr.id)}/check", "POST", emptyMap()); null } }
+                is ProviderMenu.Item.Cap -> MenuEntry(ProviderMenu.label(item)) { toggleForm(pr.id, "cap") }
             }
         }
     }
-    // The first account has the agent's own id: Edit belongs to the agent's card only, the rest to the account's.
+    // Edit is the agent's ([agent]'s id): under its card, or under its first account row ([pos] 0); the rest is the
+    // account's own.
     @Composable
-    fun providerForm(pr: ProviderUsage, isAccount: Boolean = false, asAgent: Boolean = false) {
-        val form = open?.takeIf { it.first == pr.id }?.second
-        when (if ((isAccount && form == "edit") || (asAgent && form != "edit")) null else form) {
+    fun providerForm(pr: ProviderUsage, agent: ProviderUsage? = null, pos: Int = 0) {
+        val edited = agent ?: pr
+        if (open == edited.id to "edit" && (agent == null || pos == 0)) {
+            api?.let { client ->
+                ProviderEditForm(edited, onCancel = { open = null }) { body ->
+                    open = null
+                    scope.launch {
+                        runCatching { client.updateProvider(edited.id, body) }.onSuccess { error = null }.onFailure { error = it.message ?: tr("Failed.") }
+                        actions.loadUsage()
+                    }
+                }
+            }
+            return
+        }
+        when (open?.takeIf { it.first == pr.id }?.second) {
+            // A Codex, Antigravity or plan account's usage cap, the same form as a Claude account's.
+            "cap" -> CapForm(pr.cap, onCancel = { open = null }) { five, week ->
+                open = null
+                act { c ->
+                    val r = c.send<CapReply>("/api/providers/${encPath(pr.id)}/cap", mapOf("fiveHour" to five, "sevenDay" to week))
+                    AccountMenu.capSaved(pr.email?.takeIf { it.isNotEmpty() } ?: pr.name, r.cap)
+                }
+            }
             "sharing" -> {
                 val grants = pr.accountGrants.orEmpty()
                 grants.forEach { g ->
@@ -545,15 +569,6 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                         runCatching { client.setProviderKey(pr.id, value) }.onSuccess { st ->
                             if (st.ready) { note = tr("{name}: key saved.", "name" to st.name); error = null } else error = "${st.name}: ${st.status}"
                         }.onFailure { error = it.message ?: tr("Failed.") }
-                        actions.loadUsage()
-                    }
-                }
-            }
-            "edit" -> api?.let { client ->
-                ProviderEditForm(pr, onCancel = { open = null }) { body ->
-                    open = null
-                    scope.launch {
-                        runCatching { client.updateProvider(pr.id, body) }.onSuccess { error = null }.onFailure { error = it.message ?: tr("Failed.") }
                         actions.loadUsage()
                     }
                 }
@@ -594,7 +609,10 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                     // Claude is a section like the others: shown only with accounts, in the same order (ready first, then by name).
                     sections.forEach { section ->
                         val shut = section.key in folded
-                        item(key = "s-" + section.key) { FoldHeading(section.label, shut) { fold(section.key) } }
+                        // No add button here: the Claude heading has none either (each account's ⋯ menu adds one).
+                        item(key = "s-" + section.key) {
+                            FoldHeading(section.label, shut) { fold(section.key) }
+                        }
                         if (!shut) when (section) {
                             is SettingsRules.UsageSection.Claude -> {
                                 itemsIndexed(section.accounts, key = { _, it -> "a-" + AccountMenu.idOf(it) }) { pos, a ->
@@ -621,17 +639,20 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                             }
                             is SettingsRules.UsageSection.Vendor ->
                                 section.vendor.providers.forEach { pr ->
-                                    val list = pr.accountList
-                                    item(key = "p-" + pr.id) {
-                                        val menu = if (!offline && call != null) providerMenu(pr, asAgent = list.isNotEmpty()) else emptyList()
-                                        ProviderCard(pr, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } }, showUsage = list.isEmpty(),
-                                            below = { providerForm(pr, asAgent = list.isNotEmpty()) })
-                                    }
-                                    // One provider per agent: its accounts under it in my order, like the Claude accounts.
-                                    itemsIndexed(list, key = { _, a -> "pa-" + pr.id + "-" + a.id }) { pos, a ->
-                                        val menu = if (!offline && call != null) providerMenu(a, agent = pr, pos = pos) else emptyList()
-                                        ProviderCard(a, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } }, isAccount = true,
-                                            below = { providerForm(a, isAccount = true) })
+                                    if (!pr.showsAccounts) item(key = "p-" + pr.id) {
+                                        val menu = if (!offline && call != null) providerMenu(pr) else emptyList()
+                                        ProviderCard(pr, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } }, below = { providerForm(pr) })
+                                    } else {
+                                        // Codex, Antigravity: no card of the agent, one row per account in my order, drawn
+                                        // like a Claude account's. A tap on one that is not first puts it first.
+                                        val inUse = SettingsRules.inUseId(pr)
+                                        itemsIndexed(pr.accountRows, key = { _, a -> "pa-" + pr.id + "-" + a.id }) { pos, a ->
+                                            val menu = if (!offline && call != null) providerMenu(a, agent = pr, pos = pos) else emptyList()
+                                            ProviderCard(a, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } },
+                                                account = AccountRow(ModelRows.logoKey(ModelRows.Provider(pr.id, pr.name, pr.kind, pr.ready, pr.agent)), a.id == inUse,
+                                                    onPick = if (pos > 0 && !offline && call != null) ({ useFirst(pr, a.id) }) else null),
+                                                below = { providerForm(a, agent = pr, pos = pos) })
+                                        }
                                     }
                                 }
                         }
@@ -738,7 +759,7 @@ private fun ProviderEditForm(pr: ProviderUsage, onCancel: () -> Unit, onSave: (M
     }
 }
 
-/** The answer of POST /api/accounts/<id>/cap. */
+/** The answer of POST /api/accounts/<id>/cap and /api/providers/<id>/cap. */
 @kotlinx.serialization.Serializable
 private data class CapReply(val cap: AccountUsage.Cap? = null, val resumed: Int = 0)
 
@@ -779,13 +800,13 @@ private fun FoldHeading(title: String, shut: Boolean, onToggle: () -> Unit) {
     }
 }
 
-/** The usage cap of a Claude account (the web's CapForm): up to how much of each window its tasks use; then they go on
- *  with the next account. Empty: no cap. */
+/** The usage cap of an account, a Claude account's or an agent's (the web's CapForm): up to how much of each window its
+ *  tasks use; then they go on with the next account. Empty: no cap. */
 @Composable
-private fun CapForm(a: AccountUsage, onCancel: () -> Unit, onSave: (Int?, Int?) -> Unit) {
+private fun CapForm(cap: AccountUsage.Cap?, onCancel: () -> Unit, onSave: (Int?, Int?) -> Unit) {
     val p = LocalPalette.current
-    var five by remember { mutableStateOf(a.cap?.fiveHour?.takeIf { it > 0 }?.toString() ?: "") }
-    var week by remember { mutableStateOf(a.cap?.sevenDay?.takeIf { it > 0 }?.toString() ?: "") }
+    var five by remember { mutableStateOf(cap?.fiveHour?.takeIf { it > 0 }?.toString() ?: "") }
+    var week by remember { mutableStateOf(cap?.sevenDay?.takeIf { it > 0 }?.toString() ?: "") }
     val valid = AccountMenu.capValid(five) && AccountMenu.capValid(week)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(tr("Stop using this account at"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
@@ -996,20 +1017,21 @@ private fun Badge(text: String, bad: Boolean, strong: Boolean = false) {
 @Composable
 internal fun AccountCard(a: AccountUsage, onUse: (() -> Unit)? = null, onRelogin: (() -> Unit)? = null, menu: (@Composable () -> Unit)? = null, below: @Composable () -> Unit = {}) {
     val p = LocalPalette.current
-    val state = SettingsRules.accountState(a)
+    val state = SettingsRules.rowState(a)
     UsageCardBox {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(a.title, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProviderLogo("claude", 16) // i18n-ignore: a logo key
+                    Text(a.title, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 // The web's second line: email (when not the name), org, plan, claude.ai connectors, usage cap.
                 AccountMenu.sub(a).takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.inkFaint) }
             }
-            val (text, bad) = SettingsRules.accountBadge(a)
-            Badge(text, bad, strong = !bad && a.active == true)
+            SettingsRules.rowBadge(state)?.let { b -> Badge(b.text, b.bad, strong = b.strong) }
             menu?.invoke()
         }
         SettingsRules.accountProblem(a)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.danger) }
-        if (state == "limited") a.limitedUntil?.let { Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (a.usage?.noFiveHour == true) {
                 UsageBar(tr("Week"), a.usage.sevenDay?.pct, a.usage.sevenDay?.resetsAt)
@@ -1019,40 +1041,71 @@ internal fun AccountCard(a: AccountUsage, onUse: (() -> Unit)? = null, onRelogin
                 UsageBar(tr("Week"), a.usage?.sevenDay?.pct, a.usage?.sevenDay?.resetsAt)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val n = a.tasks?.size ?: 0
-            if (n > 0) Dot(DotTone.ok, PartSize.sm, modifier = Modifier.padding(end = 6.dp))
-            Text(SettingsRules.tasksRunning(n), style = MaterialTheme.typography.bodySmall, color = if (n > 0) p.inkMuted else p.inkFaint, modifier = Modifier.weight(1f))
-            Text(SettingsRules.checkedAgo(a.checkedAt ?: a.usage?.at), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-        }
+        AccountFooter(tasks = a.tasks?.size ?: 0, usableAgain = state.usableAgain, checked = SettingsRules.checkedAgo(a.checkedAt ?: a.usage?.at))
         below()
     }
 }
 
+/** The footer line of every account row, a Claude account's and an agent's alike: the tasks running on it (null: not
+ *  known for this kind), when it is usable again, and when it was checked (null: not known for this kind). */
 @Composable
-private fun ProviderCard(
+internal fun AccountFooter(tasks: Int?, usableAgain: Double?, checked: String?) {
+    val p = LocalPalette.current
+    if (tasks == null && usableAgain == null && checked == null) return
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            if (tasks != null) {
+                if (tasks > 0) Dot(DotTone.ok, PartSize.sm, modifier = Modifier.padding(end = 6.dp))
+                Text(SettingsRules.tasksRunning(tasks), style = MaterialTheme.typography.bodySmall, color = if (tasks > 0) p.inkMuted else p.inkFaint)
+            }
+            usableAgain?.let {
+                if (tasks != null) Text(" · ", style = MaterialTheme.typography.bodySmall, color = p.inkFaint) // i18n-ignore: a separator
+                Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+            }
+        }
+        checked?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.inkFaint) }
+    }
+}
+
+/** One account row of an agent (Codex, Antigravity, an ACP agent on its plan), drawn like a Claude account: the agent's
+ *  [logo], the same badges and footer, In use on the account new tasks take ([inUse]), [onPick] puts it first. */
+internal data class AccountRow(val logo: String, val inUse: Boolean, val onPick: (() -> Unit)? = null)
+
+@Composable
+internal fun ProviderCard(
     pr: ProviderUsage,
     menu: (@Composable () -> Unit)? = null,
-    /** An account under its agent: titled by its email (else its name), set in a little from the agent's card. */
-    isAccount: Boolean = false,
-    /** The agent of several accounts shows no bars of its own: each account's card has them. */
-    showUsage: Boolean = true,
+    /** An account row: titled by its email (else its name), its plan below, the agent's logo, In use. */
+    account: AccountRow? = null,
     below: @Composable () -> Unit = {},
 ) {
     val p = LocalPalette.current
-    val groups = if (pr.ready && showUsage) SettingsRules.groups(pr) else emptyList()
+    val groups = if (pr.ready) SettingsRules.groups(pr) else emptyList()
     val limit = if (pr.ready) SettingsRules.limit(pr) else null
-    val title = pr.email?.takeIf { isAccount && it.isNotEmpty() } ?: pr.name.ifBlank { pr.id }
-    Box(Modifier.padding(start = if (isAccount) 16.dp else 0.dp)) { UsageCardBox {
+    val title = pr.email?.takeIf { account != null && it.isNotEmpty() } ?: pr.name.ifBlank { pr.id }
+    UsageCardBox(account?.onPick?.let { Modifier.clickable(onClick = it) } ?: Modifier) {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(title, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (pr.status.isNotBlank()) Text(pr.status, style = MaterialTheme.typography.bodySmall, color = if (pr.ready) p.inkFaint else p.danger)
+                if (account != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ProviderLogo(account.logo, 16)
+                        Text(title, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    // Like a Claude account's second line: the plan and the usage cap.
+                    ProviderMenu.accountSub(pr).takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.inkFaint) }
+                    if (!pr.ready && pr.status.isNotBlank()) Text(pr.status, style = MaterialTheme.typography.bodySmall, color = p.danger)
+                } else {
+                    Text(title, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (pr.status.isNotBlank()) Text(pr.status, style = MaterialTheme.typography.bodySmall, color = if (pr.ready) p.inkFaint else p.danger)
+                }
             }
-            Badge(if (!pr.ready) tr("Not ready") else if (limit != null) tr("Limited") else tr("Ready"), bad = !pr.ready || limit != null)
+            if (account != null) {
+                val b = SettingsRules.accountRowBadge(pr, account.inUse)
+                Badge(b.text, b.bad, strong = b.strong)
+            } else Badge(if (!pr.ready) tr("Not ready") else if (limit != null) tr("Limited") else tr("Ready"), bad = !pr.ready || limit != null)
             menu?.invoke()
         }
-        limit?.resetsAt?.let { Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
+        if (account == null) limit?.resetsAt?.let { Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
         if (groups.size == 1) groups[0].windows.forEach { w -> UsageBar(w.label, w.pct, w.resetsAt) }
         else groups.forEachIndexed { i, g ->
             if (i > 0) androidx.compose.material3.HorizontalDivider(color = p.line)
@@ -1063,8 +1116,10 @@ private fun ProviderCard(
             if (g.limited) g.limitedUntil?.let { Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
             g.windows.forEach { w -> UsageBar(w.label, w.pct, w.resetsAt) }
         }
+        // An account row: the same footer as a Claude account's (what it has: when it is usable again).
+        if (account != null) AccountFooter(tasks = pr.runningTasks, usableAgain = SettingsRules.rowState(pr, account.inUse).usableAgain, checked = SettingsRules.checkedAgo(pr.checkedAt))
         below()
-    } }
+    }
 }
 
 @Composable
@@ -1113,16 +1168,6 @@ private fun ReportRow(r: BugReportRow, onOpen: (() -> Unit)?) {
     }
     Divider()
 }
-
-/** Settings › App › This device › Quick link: its button in the task list's bar, the page in a Custom Tab (it keeps its sign-ins). */
-@Composable
-internal fun QuickLinkButton() {
-    val ctx = LocalContext.current
-    val quick by LinkOpening.quickLink.collectAsState()
-    val url = SettingsRules.quickLink(quick) ?: return
-    IconButton(onClick = { LinkOpening.open(ctx, url, inApp = true) }) { Icon(Glyphs.Building, SettingsRules.hostOf(url)) }
-}
-
 
 /** Settings › App › Language: Store.setLanguage of this activity (the same Store MainActivity holds). */
 private fun setLanguage(ctx: android.content.Context, code: String) {

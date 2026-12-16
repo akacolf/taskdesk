@@ -23,6 +23,9 @@ struct PwOverview: Decodable {
         var platform: String?
         /// It still needs the one-time switch to the bound key (web/bindswitch.ts); done on that computer, not here.
         var switchKey: Bool?
+        /// Its display name (the only name shown; ComputerName.swift).
+        var label: String?
+        var shown: String { ComputerName.label(label, host) }
         var id: String { publicKey }
     }
     struct ToSetUp: Decodable, Identifiable { var mac: String; var name: String; var platform: String?; var id: String { mac } }
@@ -363,7 +366,7 @@ struct PwDevicesSection: View {
             if let mac { ComputerLoginsRows(mac: mac, logins: logins, reload: reload) }
         } header: {
             Text(tr(P.devices))
-                .confirmationDialog(tr("Remove {host}?", ["host": removing?.host ?? ""]), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+                .confirmationDialog(tr("Remove {host}?", ["host": removing?.shown ?? ""]), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
                     Button(tr("Remove"), role: .destructive) { if let c = removing { Task { await remove(c) } } }
                 } message: { Text(tr("Remove this computer: its copies of your vaults go, your other devices keep theirs")) }
         } footer: {
@@ -373,13 +376,13 @@ struct PwDevicesSection: View {
 
     private func computerRow(_ c: PwOverview.Computer) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(c.host).font(.subheadline.weight(.medium))
+            Text(c.shown).font(.subheadline.weight(.medium))
             Text([c.online ? tr("Online") : tr("Offline"), c.linked ? tr("Linked with your phone") : tr("Not linked with your phone"), c.toShare > 0 ? tr("{n} vaults only there", ["n": c.toShare]) : ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) // i18n-ignore
             HStack(spacing: 16) {
                 if c.linked && c.toShare > 0 {
                     Button { Task { await share(c) } } label: {
                         if busy == "share-" + c.publicKey {
-                            Text(tr("Waiting for {host}…", ["host": c.host])).shimmer()
+                            Text(tr("Waiting for {host}…", ["host": c.shown])).shimmer()
                         } else { Text(tr("Give phone {n} vaults", ["n": c.toShare])) }
                     }
                     .disabled(busy != nil || !c.online)
@@ -389,11 +392,11 @@ struct PwDevicesSection: View {
             .font(.caption.weight(.semibold))
             .buttonStyle(.borderless)
             if c.linked && c.toShare > 0 && !c.online {
-                Text(tr("{host} is offline: open Taskdesk there to give your phone its vaults.", ["host": c.host])).font(.caption).foregroundStyle(.orange)
+                Text(tr("{host} is offline: open Taskdesk there to give your phone its vaults.", ["host": c.shown])).font(.caption).foregroundStyle(.orange)
             }
             // The one-time switch to the bound key runs on that computer (Touch ID there); the phone only says so.
             if c.switchKey == true {
-                Label(tr("{host} needs a one-time security switch; open Taskdesk on it", ["host": c.host]), systemImage: "lock.shield").font(.caption).foregroundStyle(.orange)
+                Label(tr("{host} needs a one-time security switch; open Taskdesk on it", ["host": c.shown]), systemImage: "lock.shield").font(.caption).foregroundStyle(.orange)
             }
         }
     }
@@ -443,7 +446,7 @@ struct PwDevicesSection: View {
         defer { busy = nil }
         do {
             let r = try await api.computerShare(mac: c.mac)
-            if let e = r.error { note = (false, e) } else if r.shared > 0 { note = (true, tr("Your phone has the vaults of {host} now.", ["host": c.host])) } else { note = (false, tr("{host} did not give any vault. Approve it there, then try again.", ["host": c.host])) }
+            if let e = r.error { note = (false, e) } else if r.shared > 0 { note = (true, tr("Your phone has the vaults of {host} now.", ["host": c.shown])) } else { note = (false, tr("{host} did not give any vault. Approve it there, then try again.", ["host": c.shown])) }
             await reload()
         } catch { note = (false, error.localizedDescription) }
     }
@@ -452,12 +455,12 @@ struct PwDevicesSection: View {
         removing = nil
         guard let api = store.api else { return }
         // A destructive change of the vaults' keys: the phone's owner confirms it ({biometry} or the passcode).
-        do { try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: tr("Remove {host} from your vaults", ["host": c.host])) } catch { return }
+        do { try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: tr("Remove {host} from your vaults", ["host": c.shown])) } catch { return }
         busy = "remove-" + c.publicKey
         defer { busy = nil }
         do {
             try await api.siteLoginsRemoveMac(publicKey: c.publicKey)
-            note = (true, tr("{host} removed: its copies are gone, your other devices keep approving.", ["host": c.host]))
+            note = (true, tr("{host} removed: its copies are gone, your other devices keep approving.", ["host": c.shown]))
             await reload()
         } catch { note = (false, error.localizedDescription) }
     }
