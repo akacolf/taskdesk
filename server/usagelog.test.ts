@@ -234,6 +234,14 @@ test('what you pay, split: per provider; the work per day, person and task (plan
     assert.deepEqual(s.perTask.map((x) => [x.id, x.label, x.cost]), [['bbbbbbbb', 'bbbbbbbb', 60], ['aaaaaaaa', 'Build it', 23]]);
     assert.deepEqual(s.perPerson.map((x) => [x.id, x.cost]), [['alice', 60], ['bob', 23]]);
     assert.equal(s.perPerson.reduce((a, x) => a + x.cost, 0), s.perDay.reduce((a, d) => a + d.cost, 0));
+    // Who worked on which day: the same work per person, and every token (local models and Antigravity too).
+    assert.deepEqual(s.perDay[1].byPerson, { alice: 60, bob: 23 });
+    assert.deepEqual(s.perDay[0].byPerson, {});
+    assert.deepEqual(s.perDay[1].tokensByPerson, { alice: 3e6 + 100, bob: 1e6 + 2e6 + 1e6 + 300 });
+    assert.deepEqual(s.perPerson.map((x) => [x.id, x.tokens]), [['alice', 3e6 + 100], ['bob', 4e6 + 300]]);
+    // What was paid splits per person and day the same way, and its tokens are the same.
+    for (const d of s.actual.perDay) assert.ok(Math.abs(Object.values(d.byPerson).reduce((x, y) => x + y, 0) - d.cost) < 1e-9);
+    assert.deepEqual(s.actual.perDay[1].tokensByPerson, s.perDay[1].tokensByPerson);
     assert.ok(Math.abs(s.perTask.reduce((a, x) => a + x.share, 0) - 1) < 1e-9);
     // A plan of a provider without a recorded call still counts, at nothing per call.
     const unused = u.costSplit([], [{ vendor: 'openai', inPeriod: 0 }], { from: t - 3 * 86_400_000, to: t });

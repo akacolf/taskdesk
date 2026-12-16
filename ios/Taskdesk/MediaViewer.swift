@@ -84,18 +84,30 @@ enum MediaCache {
     }
 }
 
-/// The iPhone app stays in portrait; only the media viewer turns with the phone, so a wide screenshot fills the screen.
-/// Closing the viewer turns the app back to portrait.
+/// Which ways the app turns. A wide window (the open iPhone Duo, an iPad: regular width) turns with the device; a narrow one
+/// (an iPhone, the closed Duo) stays upright, and only the media viewer turns there, so a wide screenshot fills the screen.
+/// Decided by the window's width, not the device type: the Duo is a phone, and it stayed upright when turned open.
 @MainActor
 enum Orientation {
     static var landscapeAllowed = false
 
+    static func mask(for window: UIWindow?) -> UIInterfaceOrientationMask {
+        if UIDevice.current.userInterfaceIdiom == .pad || window?.traitCollection.horizontalSizeClass == .regular { return .all }
+        return landscapeAllowed ? .allButUpsideDown : .portrait
+    }
+
     static func allowLandscape(_ on: Bool) {
-        guard UIDevice.current.userInterfaceIdiom == .phone, landscapeAllowed != on else { return }
+        guard landscapeAllowed != on else { return }
         landscapeAllowed = on
+        refresh()
+    }
+
+    /// Asks the system again (the viewer opened or closed, the Duo folded or unfolded); a narrow window that may not
+    /// turn goes back upright.
+    static func refresh() {
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             for w in scene.windows { w.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
-            if !on { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
+            if mask(for: scene.windows.first) == .portrait { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
         }
     }
 }
@@ -172,7 +184,7 @@ struct MediaViewer: View {
                     }
                     Spacer()
                     Button { Task { await prepareShare() } } label: {
-                        if preparing { ProgressView().tint(.white).frame(width: 40, height: 40).background(.black.opacity(0.45), in: Circle()) }
+                        if preparing { ShimmerMark(size: 16).frame(width: 40, height: 40).background(.black.opacity(0.45), in: Circle()) }
                         else { chrome("square.and.arrow.up") }
                     }
                     .disabled(preparing)
@@ -225,7 +237,7 @@ private struct ImagePage: View {
             } else if failed {
                 Image(systemName: "photo").font(.largeTitle).foregroundStyle(.white.opacity(0.5))
             } else {
-                ProgressView().tint(.white)
+                ShimmerMark(size: 28)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -246,7 +258,7 @@ private struct VideoPage: View {
 
     var body: some View {
         Group {
-            if let player { PlayerController(player: player) } else { ProgressView().tint(.white) }
+            if let player { PlayerController(player: player) } else { ShimmerMark(size: 28) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: path) {

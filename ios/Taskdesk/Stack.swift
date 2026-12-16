@@ -2,10 +2,10 @@ import SwiftUI
 
 // The decision stack on the phone (docs/cards.md "Decision stack"): many prepared decisions, one card at a time. The
 // rules are web/stack.ts ported one to one; StackTests runs every case of web/stack.cases.json (change them together).
-// The card: tap an option to pick (the next card shows at once), swipe left or Skip to decide later, Back for the card
-// before (also a decided one, to change it), the header's Overview for every card with its state. Its media (before and
-// after) and the person's questions with the agent's answers (CardQA.swift): "?" next to an option or Custom Instructions in the foot
-// sends one, and the next card shows while this one waits for the answer at the end of the queue.
+// The card: tap an option to pick (the next card shows at once), Skip marks the card done without an option, swipe or
+// the arrows only move back and forth between cards, Undo reopens the last skipped or decided card, and the header's
+// Overview lists every card with its state. Custom Instructions on a waiting card count as its answer (done, does not
+// come back); "?" next to an option sends a question that waits at the end of the queue.
 
 struct StackItem: Codable, Equatable { var label: String; var url: String? }
 struct StackDecision: Codable, Equatable {
@@ -38,6 +38,9 @@ struct StackCard: Codable, Equatable, Identifiable {
 }
 
 enum Stacks {
+    /// The option of a pick without an option (server/stack.ts SKIP): Skip, or the person's instructions alone.
+    static let skip = -1
+
     struct Counts: Equatable { var total = 0, waiting = 0, decided = 0, running = 0, done = 0, failed = 0, withdrawn = 0 }
 
     /// A card that waits for the person: open, or brought back by the agent.
@@ -47,6 +50,17 @@ enum Stacks {
     /// The stack that waits: the newest one not closed, with a card that waits (rewound ones never reach the phone).
     static func openStack(_ events: [ChatEvent]) -> ChatEvent? {
         events.last { $0.kind == "stack" && ($0.closed ?? "").isEmpty && ($0.cards ?? []).contains(where: waiting) }
+    }
+
+    /// Applies optimistic local closes so a closed stack leaves the dock at once, before the server confirms.
+    static func applyingClosed(_ events: [ChatEvent], closed: [String: String]) -> [ChatEvent] {
+        guard !closed.isEmpty else { return events }
+        return events.map { e in
+            guard e.kind == "stack", (e.closed ?? "").isEmpty, let reason = closed[e.id] else { return e }
+            var copy = e
+            copy.closed = reason
+            return copy
+        }
     }
 
     /// A card with a question the agent has not answered yet (server/cardqa.ts): it waits at the end of the queue and
@@ -82,6 +96,14 @@ enum Stacks {
         let order = shown(cards).map(\.id)
         let i = from.flatMap { order.firstIndex(of: $0) } ?? order.count
         return i > 0 ? order[i - 1] : nil
+    }
+
+    /// Move back or forth along the shown cards (wrapping), without deciding or deferring anything.
+    static func navigate(_ cards: [StackCard], from: String?, direction: Int) -> String? {
+        let order = shown(cards).map(\.id)
+        guard order.count >= 2 else { return from ?? order.first }
+        let i = from.flatMap { order.firstIndex(of: $0) } ?? 0
+        return order[(i + direction + order.count) % order.count]
     }
 
     static func waitsFor(_ cards: [StackCard], _ c: StackCard) -> [String] {
@@ -158,12 +180,15 @@ struct StackDockCard: View {
     let undo: (StackCard) async throws -> Void
     /// A question on a card (the text; the option's index, nil for the whole card): the agent answers into the card.
     let ask: (StackCard, String, Int?) async throws -> Void
+    /// Close the stack without deciding the rest (optimistic: leaves the dock at once, rolls back on refusal).
+    let close: () -> Void
 
     /// Where the question field is open: the whole card or one option.
     enum AskOn: Equatable { case card, option(Int) }
 
-    @State private var skipped: [String] = []
     @State private var at: String?
+    /// Cards decided or skipped in this stack (newest last), so Undo reopens the most recent one.
+    @State private var undoIds: [String] = []
     /// The card on screen stays there while the stack changes under it (an answer brings another card back to its
     /// place in the queue): the waiting card shown last, until the person moves on.
     @State private var pin: String?
@@ -183,7 +208,8 @@ struct StackDockCard: View {
 
     private var cards: [StackCard] { event.cards ?? [] }
     private var pinned: String? { pin.flatMap { p in (cards.contains { $0.id == p && Stacks.waiting($0) }) ? p : nil } }
-    private var card: StackCard? { Stacks.current(cards, skipped: skipped, at: at ?? pinned) }
+    private var card: StackCard? { Stacks.current(cards, skipped: [], at: at ?? pinned) }
+    private var canUndo: Bool { cards.contains { Stacks.undoKind($0) != nil } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -193,9 +219,10 @@ struct StackDockCard: View {
                 StackOverview(cards: cards) { id in go(id); overview = false }
             } else if let f = finishing {
                 HStack(spacing: 8) {
-                    if f == .sending { ProgressView().controlSize(.small) } else { Image(systemName: "checkmark").foregroundStyle(Palette.live) }
+                    if f != .sending { Image(systemName: "checkmark").foregroundStyle(Palette.live) }
                     Text(f == .sending ? tr("All decided. Sending your answers to the agent…") : tr("All decided. Your answers go to the agent."))
                         .font(.callout)
+                        .shimmer(f == .sending)
                 }
                 .padding(.vertical, 6)
             } else if let c = card {
@@ -209,7 +236,7 @@ struct StackDockCard: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
         .gesture(DragGesture(minimumDistance: 30).onEnded { v in
             guard !overview, abs(v.translation.width) > abs(v.translation.height) else { return }
-            if v.translation.width < -60 { skip() } else if v.translation.width > 60 { back() }
+            if v.translation.width < -60 { navigate(1) } else if v.translation.width > 60 { navigate(-1) }
         })
         .onChange(of: card?.id) { _, _ in note = ""; noteOpen = false; leftOut = []; plain = false; askOn = nil; pinShown() }
         // A card that waits again after the answers went out (the agent brought one back, a pick was undone) shows.
@@ -228,6 +255,17 @@ struct StackDockCard: View {
             Spacer(minLength: 4)
             Button(overview ? tr("Back to the card") : tr("Overview")) { withAnimation(Motion.tap) { overview.toggle() } }
                 .font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
+            if finishing == nil {
+                Button { close() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.inkFaint)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tr("Close decision stack"))
+            }
         }
     }
 
@@ -264,12 +302,20 @@ struct StackDockCard: View {
         if let items = c.items, !items.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { i, it in
-                    Button {
-                        if leftOut.contains(i) { leftOut.removeAll { $0 == i } } else { leftOut.append(i) }
-                    } label: {
-                        Label(it.label, systemImage: leftOut.contains(i) ? "square" : "checkmark.square.fill").font(.callout)
+                    HStack {
+                        Button {
+                            if leftOut.contains(i) { leftOut.removeAll { $0 == i } } else { leftOut.append(i) }
+                        } label: {
+                            Label { Text(it.label) } icon: { Checkbox(on: !leftOut.contains(i), style: .callout) }.font(.callout)
+                        }
+                        .disabled(!waits).foregroundStyle(Palette.ink)
+                        if let raw = it.url, let url = URL(string: raw), ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
+                            Spacer()
+                            Link(destination: url) {
+                                Image(systemName: "arrow.up.right.square").frame(width: 44, height: 44)
+                            }.accessibilityLabel(tr("Open") + " " + it.label)
+                        }
                     }
-                    .disabled(!waits).foregroundStyle(Palette.ink)
                 }
             }
         }
@@ -308,20 +354,38 @@ struct StackDockCard: View {
             }
         }
         if noteOpen { instructions(c, waits: waits) }
-        HStack(spacing: 16) {
-            Button(plain ? tr("Hide plain words") : tr("Plain words")) { withAnimation(Motion.tap) { plain.toggle() } }
-            // Custom Instructions (web Stack.tsx, ⌘I there): closing empties the field, so no hidden text goes with a pick.
-            Button(tr("Custom Instructions")) { withAnimation(Motion.tap) { if noteOpen { note = "" }; noteOpen.toggle() } }
-            Button(tr("Skip")) { skip() }
-            Button(tr("Back")) { back() }
+        HStack(alignment: .center, spacing: 8) {
+            // Small chips, each its own shape (ChipButtonStyle; on while open): four plain words in a row read as one line.
+            FlowLayout(spacing: 6) {
+                Button(plain ? tr("Hide plain words") : tr("Plain words")) { withAnimation(Motion.tap) { plain.toggle() } }
+                    .buttonStyle(ChipButtonStyle(on: plain, size: .sm))
+                // Custom Instructions (web Stack.tsx): closing empties the field, so no hidden text goes with a pick.
+                Button(tr("Custom Instructions")) { withAnimation(Motion.tap) { if noteOpen { note = "" }; noteOpen.toggle() } }
+                    .buttonStyle(ChipButtonStyle(on: noteOpen, size: .sm))
+                if waits {
+                    Button(tr("Skip")) { skip() }.buttonStyle(ChipButtonStyle(size: .sm))
+                }
+                if canUndo {
+                    Button(tr("Undo")) { undoLast() }.buttonStyle(ChipButtonStyle(size: .sm))
+                }
+            }
+            Spacer(minLength: 0)
+            if Stacks.shown(cards).count > 1 {
+                HStack(spacing: 12) {
+                    Button { navigate(-1) } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel(tr("Previous card"))
+                    Button { navigate(1) } label: { Image(systemName: "chevron.right") }
+                        .accessibilityLabel(tr("Next card"))
+                }
+            }
         }
         .font(.caption.weight(.semibold)).foregroundStyle(Palette.inkMuted)
     }
 
     private var noteText: String { note.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// The Custom Instructions field: Send gives them to the agent now (like a question on the card), a pick takes
-    /// them along (the options say "+ instructions"). Closing the field empties it.
+    /// The Custom Instructions field: on a waiting card, Send counts as the card's answer (done, does not come back);
+    /// on a decided card it asks the agent; a pick takes the text along. Closing the field empties it.
     @ViewBuilder private func instructions(_ c: StackCard, waits: Bool) -> some View {
         VStack(alignment: .trailing, spacing: 6) {
             TextField(waits ? tr("Send instructions or pick an option to attach them") : tr("Write instructions"), text: $note, axis: .vertical)
@@ -331,7 +395,8 @@ struct StackDockCard: View {
                 let text = noteText
                 guard !text.isEmpty else { return }
                 note = ""; noteOpen = false
-                askNow(c, text, nil)
+                if waits { choose(c, Stacks.skip, instructions: text) }
+                else { askNow(c, text, nil) }
             }
             .font(.callout.weight(.semibold)).buttonStyle(.bordered).disabled(noteText.isEmpty)
         }
@@ -341,6 +406,10 @@ struct StackDockCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(c.explain == nil ? tr("The agent wrote no plain words for this card.") : tr("In plain words")).font(.caption.weight(.semibold)).foregroundStyle(Palette.inkMuted)
             if let e = c.explain { Markdown(text: e).font(.callout) }
+            if c.qa?.contains(where: { $0.option == nil && $0.q == "Explain this card before I decide." }) != true {
+                Button(tr("Ask the agent to explain more")) { askNow(c, "", nil) }
+                    .disabled(Stacks.asking(c))
+            }
             if let r = c.risks, !r.isEmpty {
                 Text(tr("Risks")).font(.caption.weight(.semibold)).foregroundStyle(Palette.inkMuted).padding(.top, 4)
                 ForEach(r, id: \.self) { Text("• " + $0).font(.callout) }
@@ -370,7 +439,7 @@ struct StackDockCard: View {
     /// this one comes back with the answer (Stacks.queue).
     private func askNow(_ c: StackCard, _ text: String, _ index: Int?) {
         error = nil
-        let next = Stacks.waiting(c) ? Stacks.next(cards, skipped: skipped, from: c.id) : nil
+        let next = Stacks.waiting(c) ? Stacks.next(cards, skipped: [], from: c.id) : nil
         Task {
             do {
                 try await ask(c, text, index)
@@ -387,20 +456,20 @@ struct StackDockCard: View {
         }
     }
     private func skip() {
-        guard let c = card else { return }
-        let next = Stacks.next(cards, skipped: skipped.filter { $0 != c.id } + [c.id], from: c.id)
-        if Stacks.waiting(c) { skipped = skipped.filter { $0 != c.id } + [c.id] }
+        guard let c = card, Stacks.waiting(c) else { return }
+        choose(c, Stacks.skip)
+    }
+    private func navigate(_ direction: Int) {
+        guard let next = Stacks.navigate(cards, from: card?.id, direction: direction) else { return }
         withAnimation(Motion.tap) { go(next) }
     }
-    private func back() { withAnimation(Motion.tap) { go(Stacks.previous(cards, from: card?.id) ?? card?.id) } }
 
-    private func choose(_ c: StackCard, _ k: Int) {
+    private func choose(_ c: StackCard, _ k: Int, instructions: String? = nil) {
         guard finishing == nil else { return }
-        let n = noteText
+        let n = instructions ?? noteText
         let out = leftOut
-        let next = Stacks.next(cards, skipped: skipped, from: c.id)
+        let next = Stacks.next(cards, skipped: [], from: c.id)
         let last = next == nil || next == c.id
-        skipped.removeAll { $0 == c.id }
         Haptics.decide()
         withAnimation(Motion.tap) {
             if last { finishing = .sending }
@@ -409,12 +478,30 @@ struct StackDockCard: View {
         Task {
             do {
                 try await pick(c, k, n.isEmpty ? nil : n, out)
+                undoIds.removeAll { $0 == c.id }
+                undoIds.append(c.id)
                 if last { withAnimation(Motion.tap) { finishing = .sent } }
             } catch {
                 Haptics.error()
                 if last { finishing = nil }
                 at = c.id
                 self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func undoLast() {
+        let target = undoIds.reversed().compactMap { id in cards.first { $0.id == id && Stacks.undoKind($0) != nil } }.first
+            ?? card.flatMap { Stacks.undoKind($0) != nil ? $0 : nil }
+            ?? cards.last { Stacks.undoKind($0) != nil }
+        guard let target else { return }
+        undoIds.removeAll { $0 == target.id }
+        Task {
+            await takeBack(target)
+            withAnimation(Motion.tap) {
+                finishing = nil
+                overview = false
+                go(target.id)
             }
         }
     }

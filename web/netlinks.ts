@@ -17,7 +17,7 @@ const SHARE_ID = /^[a-f0-9]{12,32}$/;
  *  - `web`: any other link; it opens as before. */
 export type NetLink =
   | { kind: 'share'; id: string; path: string }
-  | { kind: 'preview'; path: string }
+  | { kind: 'local-browser'; path: string }
   | { kind: 'port'; port: number; path: string }
   | { kind: 'server'; path: string }
   | { kind: 'web' };
@@ -53,7 +53,7 @@ export function routeLink(raw: string, ctx: NetCtx): NetLink {
     const path = m?.[1] ?? s;
     const share = sharePathOf(path, m?.[2] ?? '', m?.[3] ?? '');
     if (share) return share;
-    if (path.startsWith('/preview/')) return { kind: 'preview', path: pageOf(path, m?.[2] ?? '', m?.[3] ?? '') };
+    if (path.startsWith('/local-browser/') || path.startsWith('/preview/')) return { kind: 'local-browser', path: pageOf(path, m?.[2] ?? '', m?.[3] ?? '') };
     return WEB;
   }
   let u: URL;
@@ -72,7 +72,7 @@ export function routeLink(raw: string, ctx: NetCtx): NetLink {
   if (!isServer) return WEB;
   const share = sharePathOf(u.pathname, u.search, u.hash);
   if (share) return share;
-  if (u.pathname.startsWith('/preview/')) return { kind: 'preview', path: pageOf(u.pathname, u.search, u.hash) };
+  if (u.pathname.startsWith('/local-browser/') || u.pathname.startsWith('/preview/')) return { kind: 'local-browser', path: pageOf(u.pathname, u.search, u.hash) };
   if (!ctx.mesh) return WEB;
   const port = u.port ? Number(u.port) : 0;
   if (port && port !== 443 && port !== 80) return { kind: 'port', port, path: pageOf(u.pathname, u.search, u.hash) };
@@ -99,7 +99,7 @@ export function shareUrlHere(id: string, path: string, origin: string): string {
   return `${u.origin}/s/${id}${p}`;
 }
 
-/** A link as this web page opens it in the preview: a share link (any form) becomes its address here; anything else
+/** A link as this web page opens it in the local browser: a share link (any form) becomes its address here; anything else
  *  stays as it is. */
 export function previewUrlHere(url: string, origin: string): string {
   const r = routeLink(url, { mesh: false, hosts: [safeHost(origin)] });

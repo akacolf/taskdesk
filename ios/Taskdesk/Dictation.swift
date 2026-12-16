@@ -747,7 +747,7 @@ struct DictateButton: View {
                     Circle().fill(Color.red.opacity(0.18)).frame(width: 30 + CGFloat(dictation.level) * 14, height: 30 + CGFloat(dictation.level) * 14)
                     Image(systemName: "stop.circle.fill").font(.system(size: 30)).foregroundStyle(.red)
                 } else if dictation.busy {
-                    ProgressView().frame(width: 30, height: 30)
+                    ShimmerMark(size: 24).frame(width: 30, height: 30)
                 } else {
                     Image(systemName: "mic.circle").font(.system(size: 30))
                 }
@@ -776,14 +776,14 @@ struct DictationStatus: View {
                 .font(.caption).foregroundStyle(.red).lineLimit(2)
         case .transcribing where dictation.engine == .apple:
             Label(dictation.downloadingModel ? tr("Downloading Apple's speech model…") : tr("Transcribing on this {device}…", ["device": Device.name]), systemImage: dictation.downloadingModel ? "arrow.down.circle" : "waveform")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2).shimmer()
         case .transcribing:
             Label(Host.isServer ? tr("Transcribing on the server…") : tr("Transcribing in Taskdesk…"), systemImage: "waveform")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2).shimmer()
         case .polishing:
             Label(dictation.engine == .live ? (SpeechToText.onDevice ? tr("Apple's speech to text failed · cleaning up the live text…") : tr("Taskdesk not reached · cleaning up…")) : tr("Cleaning up…"), systemImage: "sparkles")
-                .font(.caption).foregroundStyle(.secondary)
-        case let .failed(msg): Label(msg, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red).onTapGesture { dictation.state = .idle }
+                .font(.caption).foregroundStyle(.secondary).shimmer()
+        case let .failed(msg): Label(msg, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.red).onTapGesture { dictation.state = .idle }
         case .idle: EmptyView()
         }
     }

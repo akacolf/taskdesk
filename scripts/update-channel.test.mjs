@@ -16,7 +16,7 @@ const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { env: {
 
 /** Runs a bash snippet with the helper sourced. */
 function sh(script, env = {}) {
-  const r = spawnSync('bash', ['-c', `set -euo pipefail; . "${HELPER}"; ${script}`], { env: { ...process.env, ...GIT_ENV, TASKDESK_UPDATE_CHANNEL: '', ...env }, encoding: 'utf8' })
+  const r = spawnSync('bash', ['--norc', '-c', `set -euo pipefail; . "${HELPER}"; ${script}`], { env: { ...process.env, ...GIT_ENV, TASKDESK_UPDATE_CHANNEL: '', ...env }, encoding: 'utf8' })
   return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() }
 }
 

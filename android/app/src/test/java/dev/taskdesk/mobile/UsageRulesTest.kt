@@ -104,4 +104,51 @@ class UsageRulesTest {
         val other = s.copy(plans = s.plans + ("google" to UsageSummary.PlanList(source = "one.google.com", fetched = 1.0, stale = true)))
         assertFalse(UsageRules.planNotes(other).joinToString().contains("one.google.com"))
     }
+
+    /** Who worked when: a server that sends tokens per person and day gets the strip; one without keeps the share rows. */
+    @Test fun whoWhenOnlyWithTokensPerPerson() {
+        assertFalse(UsageRules.whoWhen(s))
+        val days = listOf(
+            UsageSummary.Day("2026-12-01", 25.0, mapOf("claude" to 25.0), mapOf("alice" to 20.0, "bob" to 5.0), mapOf("alice" to 400_000.0, "bob" to 1_600.0)),
+            UsageSummary.Day("2026-12-02", 0.0, emptyMap(), emptyMap(), mapOf("bob" to 100_000.0)),
+        )
+        assertTrue(UsageRules.whoWhen(s.copy(perDay = days)))
+        assertFalse(UsageRules.whoWhen(s.copy(perDay = days, scope = "mine")))
+        // The new fields decode from the server's JSON.
+        val sent = json.decodeFromString(UsageSummary.serializer(), """{"scope":"all","perDay":[{"day":"2026-12-01","cost":1,"byProvider":{},"byPerson":{"a":1},"tokensByPerson":{"a":42}}],"perPerson":[{"id":"a","label":"A","cost":1,"share":1,"tokens":42}]}""")
+        assertEquals(42.0, sent.perDay[0].tokensByPerson!!["a"]!!, 0.0)
+        assertEquals(42.0, sent.perPerson[0].tokens, 0.0)
+    }
+
+    @Test fun stripNumbersLikeTheWeb() {
+        assertEquals("950", UsageRules.tokens(950.0))
+        assertEquals("1.2K", UsageRules.tokens(1_234.0))
+        assertEquals("12K", UsageRules.tokens(12_345.0))
+        assertEquals("3.4M", UsageRules.tokens(3_400_000.0))
+        assertEquals("1M", UsageRules.tokens(999_960.0))
+        assertEquals("2M", UsageRules.tokens(2_000_000.0))
+        // One scale for everyone: the biggest day is full, a tiny day still shows (18 %), an empty day nothing.
+        assertEquals(1.0, UsageRules.level(400.0, 400.0), 1e-9)
+        assertEquals(0.59, UsageRules.level(100.0, 400.0), 1e-9)
+        assertEquals(0.0, UsageRules.level(0.0, 400.0), 0.0)
+        assertTrue(UsageRules.level(1.0, 1e9) > 0.18)
+        // The web's colour for a person without one of their own (web/team.ts), theirs when people.json has one.
+        assertEquals("#6366f1", UsageRules.personHex("alice", null))
+        assertEquals("#ef4444", UsageRules.personHex("jakob", null))
+        assertEquals("#123456", UsageRules.personHex("alice", "#123456"))
+    }
+
+    @Test fun cellAndRowReadOut() {
+        val days = listOf(
+            UsageSummary.Day("2026-12-01", 25.0, mapOf("claude" to 25.0), mapOf("alice" to 20.0), mapOf("alice" to 12_345.0)),
+            UsageSummary.Day("2026-12-02", 0.0, emptyMap(), emptyMap(), emptyMap()),
+        )
+        val t = s.copy(perDay = days)
+        val alice = UsageSummary.Share("alice", "Alice", cost = 20.0, share = 0.4, tokens = 12_345.0)
+        assertTrue(UsageRules.cellText(days[0], alice).endsWith("· Alice: 12K tokens · $20 at API prices"))
+        assertTrue(UsageRules.cellText(days[1], alice).endsWith("· Alice: nothing"))
+        assertEquals(1, UsageRules.activeDays(t, "alice"))
+        assertEquals(12_345.0, UsageRules.tokenMax(t), 0.0)
+        assertTrue(UsageRules.personText(t, alice).contains("on 1 of 2 days · $20 at API prices, 40 % of the work"))
+    }
 }

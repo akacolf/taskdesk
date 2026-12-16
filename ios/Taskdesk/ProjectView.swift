@@ -46,7 +46,7 @@ struct ProjectView: View {
                     ForEach(s.active) { t in row(t) }
                     if s.active.isEmpty {
                         if loaded == nil && !failed {
-                            HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
+                            SkeletonRows(count: 3)
                         } else if loaded != nil {
                             Text(tr("No chats in this project yet.")).font(.subheadline).foregroundStyle(Palette.inkFaint)
                                 .frame(maxWidth: .infinity).padding(.vertical, 8)
@@ -68,7 +68,7 @@ struct ProjectView: View {
                     Button(tr("Done")) { dismiss() }.keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button { newTask() } label: { Label(tr("New task in {project}", ["project": project.name]), systemImage: "square.and.pencil") }
+                    Button { newTask() } label: { Label(tr("New chat in {project}", ["project": project.name]), systemImage: "square.and.pencil") }
                         .keyboardShortcut("n")
                 }
             }

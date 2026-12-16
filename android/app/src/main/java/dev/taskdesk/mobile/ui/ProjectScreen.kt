@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -77,7 +76,7 @@ fun ProjectScreen(
         containerColor = p.bg,
         floatingActionButton = {
             if (!offline) ExtendedFloatingActionButton(onClick = onNew, containerColor = p.ink, contentColor = p.onInk,
-                icon = { Icon(Icons.Filled.Add, null) }, text = { Text(tr("New task"), fontWeight = FontWeight.SemiBold) })
+                icon = { Icon(Icons.Filled.Add, null) }, text = { Text(tr("New chat"), fontWeight = FontWeight.SemiBold) })
         },
         topBar = {
             TopAppBar(
@@ -101,9 +100,7 @@ fun ProjectScreen(
                     Text(error.orEmpty(), color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
                 }
                 list == null -> item(key = "loading") {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    }
+                    SkeletonRows(3)
                 }
                 else -> {
                     head("chats", tr("Chats"), active.size)

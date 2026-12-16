@@ -24,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -53,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
 import dev.taskdesk.mobile.autofill.TaskdeskCredentials
+import dev.taskdesk.mobile.SearchMatch
 import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.vault.Passwords
 import dev.taskdesk.mobile.vault.PwEdit
@@ -169,8 +169,7 @@ fun PasswordVaultScreen(vm: VaultModel, slug: String, onBack: () -> Unit) {
     val unlocked = slug in open && Passwords.key(slug) != null
     val inArchive = archives[slug].orEmpty()
     val items = if (archive) inArchive else all[slug]?.items.orEmpty()
-    val q = query.trim().lowercase()
-    val hits = if (q.isEmpty()) items else items.filter { i -> i.title.lowercase().contains(q) || i.hosts.any { it.contains(q) } || (i.user ?: "").lowercase().contains(q) || (i.folder ?: "").lowercase().contains(q) }
+    val hits = SearchMatch.filter(items, query) { i -> listOf(i.title, i.user, i.folder) + i.hosts }
     Page(v.name, onBack) {
         item { NoteRow(note) }
         item {
@@ -181,22 +180,22 @@ fun PasswordVaultScreen(vm: VaultModel, slug: String, onBack: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (v.keep == null) Text(Passwords.notHere(v.name), color = p.danger, style = MaterialTheme.typography.bodySmall)
                     else if (!unlocked) Button(onClick = { vm.openPasswords(v) }, enabled = busy == null) {
-                        if (busy == "pw:" + slug) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Open"))
+                        Text(tr("Open"), modifier = Modifier.busy(busy == "pw:" + slug))
                     } else {
                         Button(onClick = { editing = NEW }, enabled = busy == null) { Text(tr("Add item")) }
                         OutlinedButton(onClick = { Passwords.lock() }) { Text(tr("Close")) }
                     }
                     OutlinedButton(onClick = { level = v.level }, enabled = busy == null) {
-                        if (busy == "pwlevel:" + slug) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Level"))
+                        Text(tr("Level"), modifier = Modifier.busy(busy == "pwlevel:" + slug))
                     }
                 }
                 // The vault itself, as on the web's vault page: Rename and Delete vault.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = { renaming = v.name }, enabled = busy == null) {
-                        if (busy == "pwrename:" + slug) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Rename"))
+                        Text(tr("Rename"), modifier = Modifier.busy(busy == "pwrename:" + slug))
                     }
                     OutlinedButton(onClick = { dropVault = true }, enabled = busy == null) {
-                        if (busy == "pwdropvault:" + slug) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Delete vault"), color = p.danger)
+                        Text(tr("Delete vault"), color = p.danger, modifier = Modifier.busy(busy == "pwdropvault:" + slug))
                     }
                 }
                 if (v.level == "free" && suggestions.isNotEmpty()) {
@@ -209,14 +208,17 @@ fun PasswordVaultScreen(vm: VaultModel, slug: String, onBack: () -> Unit) {
             }
         }
         item {
-            OutlinedTextField(query, { query = it }, singleLine = true, label = { Text(tr("Search")) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+            SearchField(query, { query = it }, tr("Search passwords"), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
-        if (hits.isEmpty()) item { Foot(if (items.isNotEmpty()) tr("No match.") else if (archive) tr("The archive is empty.") else tr("Nothing in this vault yet.")) }
+        if (hits.isEmpty()) item {
+            if (query.isNotBlank()) SearchEmpty(query, tr("passwords"), { query = "" })
+            else Foot(if (archive) tr("The archive is empty.") else tr("Nothing in this vault yet."))
+        }
         hits.forEach { i ->
             item(key = "pwi-" + i.id) {
                 Row(Modifier.fillMaxWidth().clickable { if (archive) archived = i else shown = i }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(i.title, maxLines = 1)
+                        Text(highlighted(i.title, query, searchHitColor()), maxLines = 1)
                         i.user?.takeIf { it.isNotEmpty() && i.kind == "login" }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 1) }
                         Text(subtitle(i), style = MaterialTheme.typography.bodySmall, color = p.inkFaint, maxLines = 1)
                     }
@@ -403,7 +405,7 @@ private fun ItemEditor(vm: VaultModel, v: PwVault, item: PwItem?, busy: Boolean,
                 }
                 val card = if (kind == "card" && secrets) listOf(number, cardName, exp, cvc, zip) else null
                 vm.savePassword(v, item, kind, title, if (kind == "login") url else item?.urls?.firstOrNull().orEmpty(), folder, values, card) { ok -> if (ok) onDone() }
-            }) { if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Save")) }
+            }) { Text(tr("Save"), modifier = Modifier.busy(busy)) }
         },
         dismissButton = { TextButton(onClick = onDone) { Text(tr("Cancel")) } },
     )
@@ -490,7 +492,7 @@ internal fun SplitDialog(vm: VaultModel, from: String, fromName: String, suggest
         confirmButton = {
             TextButton(enabled = busy == null && picked.isNotEmpty() && (dest != null || newName.isNotBlank()), onClick = {
                 vm.moveMany(from, suggestions.map { it.id }.filter { it in picked }, dest, newName, newLevel) { ok -> if (ok) onDone(true) }
-            }) { if (busy == "pwmovemany:" + from) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Move {n} items", "n" to picked.size)) }
+            }) { Text(tr("Move {n} items", "n" to picked.size), modifier = Modifier.busy(busy == "pwmovemany:" + from)) }
         },
         dismissButton = { TextButton(onClick = { onDone(false) }) { Text(tr("Not now")) } },
     )

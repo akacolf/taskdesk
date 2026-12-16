@@ -8,7 +8,7 @@ import { CloseButton } from "./surface.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { useT } from "./i18n.ts";
 import { useConfirm } from "./ConfirmDialog.tsx";
-import { STORE_KEY, browserView, forget, mergeStores, normalizeAddress, readStore, switchHref, takeHandover, handoverTrust, withHere, type ServerItem, type ServerList, type StoredServer } from "./serverswitch.ts";
+import { STORE_KEY, browserView, forget, mergeStores, normalizeAddress, readStore, serverSwitchIndex, switchHref, takeHandover, handoverTrust, withHere, type ServerItem, type ServerList, type StoredServer } from "./serverswitch.ts";
 import { serverKey } from "./servers.ts";
 
 type DesktopServers = {
@@ -194,8 +194,9 @@ export function useServers(name: string): Servers {
   useEffect(() => {
     if (app) return;
     const on = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || !e.altKey || e.shiftKey || !/^Digit[1-9]$/.test(e.code)) return;
-      const s = listRef.current[Number(e.code.slice(5)) - 1];
+      const n = serverSwitchIndex(e);
+      if (!n) return;
+      const s = listRef.current[n - 1];
       if (!s) return;
       e.preventDefault();
       if (!s.current) switchTo(s.id);

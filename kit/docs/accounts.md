@@ -141,7 +141,7 @@ What happens to each setting when you switch accounts. `~/Library/Application Su
 | Remote Control default for new sessions, this Mac's device name | `claude_desktop_config.json` |
 | Browser: Claude in Chrome on/off, preferred browser, browser-pane tools on/off, allowed sites, sign-ins in the pane | `claude_desktop_config.json`, the pane's own storage |
 | Scheduled tasks on/off (Code and Cowork), Cowork web search, Cowork files folder | `claude_desktop_config.json` |
-| Dev-server configs for the preview | `.claude/launch.json` in each project |
+| Dev-server configs for the local browser | `.claude/launch.json` in each project |
 
 **Kept per account on your Mac, carried over by `taskdesk sync`** (runs in the background; by hand: `taskdesk sync --apply`):
 

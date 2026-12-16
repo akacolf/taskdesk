@@ -16,7 +16,7 @@ final class ChatHoldTests: XCTestCase {
     }
 
     /// The chat's texts on screen with their place, by label (only labels that show once), from one snapshot: inside
-    /// the chat's scroll view (the tallest one), between the top bar and the reply box.
+    /// the chat's scroll view (the tallest one), between the top bar and the area covered by the new-message pill and reply box.
     private func visibleTexts(_ app: XCUIApplication) -> [String: CGFloat] {
         guard let root = try? app.snapshot() else { return [:] }
         let screen = root.frame
@@ -30,7 +30,7 @@ final class ChatHoldTests: XCTestCase {
         var seen: [String: CGFloat] = [:]
         var twice = Set<String>()
         func walk(_ e: XCUIElementSnapshot) {
-            if e.elementType == .staticText, !e.label.isEmpty, e.frame.minY > screen.minY + 120, e.frame.maxY < screen.maxY - 160 {
+            if e.elementType == .staticText, !e.label.isEmpty, e.frame.minY > screen.minY + 120, e.frame.maxY < screen.maxY - 220 {
                 if seen[e.label] != nil { twice.insert(e.label) }
                 seen[e.label] = e.frame.minY
             }
@@ -57,6 +57,35 @@ final class ChatHoldTests: XCTestCase {
     /// and the card's text in view stays (it was pushed away before).
     func testReadingInTheMiddleOfTheCardHoldsStill() {
         holdsStill(args: ["-demoTallCard", "1"], drag: 0.15)
+    }
+
+    /// Opened and left alone at the newest message: the chat follows what comes in (no pill), the newest row shows
+    /// above the reply box. Right after opening the chat used to settle a little above its exact end and count as
+    /// scrolled up, so every new message showed the pill instead (TAS-527).
+    func testOpenedChatFollowsNewMessages() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demoApp", "1", "-demoLong", "1", "-demoIncoming", "40"]
+        app.launch()
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
+        XCTAssertTrue(until(row, "hittable == true", timeout: 30), "the long demo task is in the list")
+        row.tap()
+        let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", chatLine)).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 20), "the chat opened")
+        let state = app.staticTexts["chatScrollState"]
+        let stateBefore = state.exists ? state.label : "?"
+        attach(app, "opened")
+        // The newest of the three rows that come in 40, 44 and 48 s after the start.
+        let newest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Added it to the notes'")).firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 80), "the new rows came in")
+        sleep(3)
+        attach(app, "after")
+        let why = "state when opened: \(stateBefore), now: \(state.exists ? state.label : "?")"
+        let pill = app.buttons.matching(NSPredicate(format: "label CONTAINS 'new message'")).firstMatch
+        XCTAssertFalse(pill.exists, "\(why); the pill shows instead of following")
+        let reply = app.textViews.firstMatch
+        let replyTop = reply.exists ? reply.frame.minY : app.windows.firstMatch.frame.maxY
+        XCTAssertTrue(newest.frame.minY > 100 && newest.frame.maxY <= replyTop + 2, "\(why); the newest row is not in view (at \(Int(newest.frame.minY))–\(Int(newest.frame.maxY)), reply box at \(Int(replyTop)))")
+        XCTAssertTrue(state.label.contains("atEnd=true"), why)
     }
 
     private func holdsStill(args: [String], drag: CGFloat) {

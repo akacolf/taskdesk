@@ -156,7 +156,7 @@ test('harden.sh and secure.sh: the Taskdesk network node is the way in when Tail
       'if mesh_way_in; then echo harden=mesh; else echo harden=tailscale; fi; echo secure=$(network)',
     ].join('\n').replaceAll('/etc/taskdesk', etc);
     try {
-      return execFileSync('bash', ['-c', body], { env: { PATH: `${path.join(dir, 'bin')}:/usr/bin:/bin` }, encoding: 'utf8' }).trim().split('\n');
+      return execFileSync('bash', ['--norc', '-c', body], { env: { PATH: `${path.join(dir, 'bin')}:/usr/bin:/bin` }, encoding: 'utf8' }).trim().split('\n');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

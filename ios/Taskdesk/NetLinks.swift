@@ -9,8 +9,8 @@ enum NetLink: Equatable {
     /// A share link (`taskdesk://netshare/<id>`, the older `taskdesk://share/<id>`, `/s/<id>/…` on the server,
     /// `http://<id>.share.<host>/…`); `path` is the page in it (starts with `/`).
     case share(id: String, path: String)
-    /// A task's files on the server (`/preview/<token>/…`); `path` as on the server.
-    case preview(path: String)
+    /// A task's files on the server (`/local-browser/<token>/…` or legacy `/preview/<token>/…`); `path` as on the server.
+    case localBrowser(path: String)
     /// Taskdesk network only: a page of the server on another port; the app shares that port first
     /// (`POST /api/mesh/shares`), then opens the share.
     case port(port: Int, path: String)
@@ -78,7 +78,7 @@ enum NetLinks {
             if let i = rest.firstIndex(of: "?") { search = String(rest[i...]); rest = rest[..<i] }
             let path = String(rest)
             if let share = sharePath(path, search, hash) { return share }
-            if path.hasPrefix("/preview/") { return .preview(path: pageOf(path, search, hash)) }
+            if path.hasPrefix("/local-browser/") || path.hasPrefix("/preview/") { return .localBrowser(path: pageOf(path, search, hash)) }
             return .web
         }
         guard let u = URLComponents(string: s), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https",
@@ -101,7 +101,7 @@ enum NetLinks {
         let isServer = known.contains(host) || (ctx.mesh && host.hasSuffix(".ts.net"))
         guard isServer else { return .web }
         if let share = sharePath(path, search, hash) { return share }
-        if path.hasPrefix("/preview/") { return .preview(path: pageOf(path, search, hash)) }
+        if path.hasPrefix("/local-browser/") || path.hasPrefix("/preview/") { return .localBrowser(path: pageOf(path, search, hash)) }
         guard ctx.mesh else { return .web }
         // A browser leaves out the scheme's own port.
         let port = u.port.flatMap { p -> Int? in (scheme == "https" && p == 443) || (scheme == "http" && p == 80) ? nil : p } ?? 0

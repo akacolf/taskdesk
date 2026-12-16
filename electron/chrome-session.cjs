@@ -173,7 +173,7 @@ async function importInto(ses, dir) {
   }
   await ses.cookies.flushStore();
   const ok = await ses.cookies.get({ name: 'sessionKey' });
-  if (!ok.some((c) => /(^|\.)claude\.ai$/.test(c.domain || ''))) throw new Error('The claude.ai sign-in could not be set in the preview.');
+  if (!ok.some((c) => /(^|\.)claude\.ai$/.test(c.domain || ''))) throw new Error('The claude.ai sign-in could not be set in the local browser.');
   return n;
 }
 

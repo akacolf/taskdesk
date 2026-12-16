@@ -1,3 +1,7 @@
+// EXPERIMENTAL BETA — NOT READY TO USE:
+// The Inbox is an experimental beta feature and is NOT ready for general use. It is hidden by default for new users
+// and gated behind an explicit opt-in setting in Settings › App › Advanced (web/features.ts).
+//
 // The Inbox manager (docs/inbox.md, "The Inbox manager"): one fixed Bot per person, like the Personal Assistant, that
 // does the Inbox's work on its own while "Inbox manager" is on (Inbox › Channels and style; off by default). After every
 // sync (every 2 minutes) it gets a round: the open conversations with a message from someone else it has not looked at
@@ -21,7 +25,7 @@ import { createTask, getTask, updateTask, type Task } from './store.ts';
 import { send, stop } from './runner.ts';
 import { getPerson } from './people.ts';
 import { personHome } from './authz.ts';
-import { getProvider, listProviders, providerModels } from './providers.ts';
+import { getProvider, listProviders, providerModels, tierModelsFor } from './providers.ts';
 import { defaultProvider } from './modelready.ts';
 import { openModel } from './openmodels.ts';
 import type { BotStats } from './bots.ts';
@@ -30,14 +34,19 @@ export const MANAGER_NAME = 'Inbox manager';
 export const MANAGER_FACE = 'g:inbox:blue';
 
 /** The provider and the cheaper model the Inbox's agents run on: the person's choice, else their default provider's
- *  cheaper model (Sonnet on Claude). */
+ *  cheaper model (Sonnet on Claude, the fast model of a Codex or Antigravity subscription, a mini/flash-class model
+ *  elsewhere); none known: the provider's own default model (''), never a Claude name on another provider. */
 export async function draftModel(person: string | null, auto: AutoDraft = autoOf(person)): Promise<{ provider: string; model: string }> {
   const providers = listProviders();
   const id = auto.provider && providers.some((p) => p.id === auto.provider) ? auto.provider : defaultProvider(person, providers).provider;
   const p = getProvider(id);
   if (auto.model && (!auto.provider || auto.provider === id)) return { provider: p.id, model: auto.model };
+  if (p.kind === 'codex' || p.kind === 'antigravity') {
+    const fast = (await tierModelsFor(p, person).catch(() => ({ fast: '' }))).fast;
+    if (fast) return { provider: p.id, model: fast };
+  }
   const listed = p.models.length ? p.models : await providerModels(p, person).then((m) => m.map((x) => x.id), () => [] as string[]);
-  return { provider: p.id, model: cheapModelOf(p.kind, listed, p.kind === 'openrouter' ? openModel('cheap') : undefined) ?? 'sonnet' };
+  return { provider: p.id, model: cheapModelOf(p.kind, listed, p.kind === 'openrouter' ? openModel('cheap') : undefined) ?? (p.kind === 'claude' ? 'sonnet' : '') };
 }
 
 /** Where the Inbox's sessions run: the person's ~/Source when there, else their home. */
@@ -112,7 +121,7 @@ export async function managerRound(person: string | null, now = Date.now()): Pro
     const ids = queue.map((t) => t.id);
     startBatch(person, ids, now);
     const src = new Map(readInbox(person).sources.map((s) => [s.id, s.channel]));
-    await send(task.id, roundText(queue, (s) => src.get(s)), 'continue', 'system');
+    await send(task.id, roundText(queue, (s) => src.get(s)), 'continue', 'system', undefined, { origin: { kind: 'automation', jobId: 'inbox' } });
     return ids;
   } finally {
     running.delete(k);
@@ -123,14 +132,14 @@ export async function managerRound(person: string | null, now = Date.now()): Pro
 export async function toManager(person: string | null, t: Pick<InboxThread, 'id'>, text: string, research = true): Promise<string> {
   const task = await ensureManager(person);
   if (research) startBatch(person, [t.id]);
-  await send(task.id, text, 'continue', 'system');
+  await send(task.id, text, 'continue', 'system', undefined, { origin: { kind: 'automation', jobId: 'inbox' } });
   return task.id;
 }
 
 /** Something else for the manager (a style study). */
 export async function askManager(person: string | null, text: string): Promise<string> {
   const task = await ensureManager(person);
-  await send(task.id, text, 'continue', 'system');
+  await send(task.id, text, 'continue', 'system', undefined, { origin: { kind: 'automation', jobId: 'inbox' } });
   return task.id;
 }
 

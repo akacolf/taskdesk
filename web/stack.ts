@@ -5,6 +5,9 @@ import type { ChatEvent, StackCard, StackData } from './api.ts';
 
 export type StackEv = Extract<ChatEvent, { kind: 'stack' }>;
 
+/** The option of a pick without an option (server/stack.ts SKIP): Skip, or the person's instructions alone. */
+export const SKIP = -1;
+
 /** A card that waits for the person: open, or brought back by the agent. */
 export const waitingCard = (c: Pick<StackCard, 'state'>) => c.state === 'open' || c.state === 'back';
 /** Every card the person sees in the order (not the withdrawn ones). */

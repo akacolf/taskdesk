@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { serviceNodeDir } from './env.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -70,7 +71,8 @@ test('server mode: one token from the environment, no Keychain, no secrets in th
   assert.deepEqual(r.hosts, ['td.example.ts.net', 'other.example']);
   assert.deepEqual(r.caps, { keychain: false, electron: false, awake: false, dictation: true, chromeLocal: false });
   assert.deepEqual(r.leaked, []);
-  assert.equal(r.path[1], '/usr/local/bin');
+  // The Node that runs the service comes right after ~/.local/bin unless it is a system one (#3429).
+  assert.equal(r.path[1], serviceNodeDir()[0] ?? '/usr/local/bin');
   assert.deepEqual(r.login, { CLAUDE_CODE_OAUTH_TOKEN: 'sk-test-token' });
   assert.equal(r.accounts.length, 1);
   assert.equal(r.accounts[0].email, 'server token');
@@ -82,6 +84,23 @@ test('server mode: one token from the environment, no Keychain, no secrets in th
   assert.equal(r.key, 'or-test-key');
   // A key is stored in the vaults now (Settings › Passwords and keys › Keys or the kit); the env file's copy is read until the move.
   assert.match(r.keyCmd, /secret set OPENROUTER_API_KEY/);
+});
+
+test("server mode: Taskdesk's `#!/usr/bin/env node` launchers run on the service's own Node (#3429)", { skip: serviceNodeDir().length === 0 && 'the service runs a system Node: the PATH is unchanged' }, () => {
+  // codexas.ts and codexlocal.ts start through `env node`. With /usr/bin ahead of the service's Node, a /usr/bin/node
+  // that is older or has no TypeScript support ran them, and every Codex turn failed with ERR_UNKNOWN_FILE_EXTENSION.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-mode-home-'));
+  try {
+    const probeNode = `
+const { spawnSync } = await import('node:child_process');
+const e = await import('./env.ts');
+const r = spawnSync('/usr/bin/env', ['node', '-p', 'process.execPath'], { env: e.cleanEnv(), encoding: 'utf8' });
+console.log(JSON.stringify(r.stdout.trim()));
+`;
+    assert.equal(inMode({ TASKDESK_MODE: 'server', HOME: home }, probeNode), process.execPath);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('server mode without a token shows the account as expired', () => {
@@ -489,4 +508,19 @@ fs.writeFileSync(path.join(process.env.TASKDESK_DATA, 'people.json'), process.en
 const a = await import('./accounts.ts');
 console.log(JSON.stringify({ l: await a.loginFor('alice'), g: a.claudeLogin() }));`;
   assert.deepEqual(inMode({ PEOPLE_JSON }, code), { l: { accountId: '', secrets: {} }, g: { env: {}, account: null } });
+});
+
+test('multiplayer: adoptMovedAccount refuses a duplicate Claude token already stored under another email', () => {
+  const code = `
+const fs = await import('node:fs'); const path = await import('node:path');
+process.env.TASKDESK_SECRETS_DIR = path.join(process.env.TASKDESK_DATA, 'secrets');
+fs.writeFileSync(path.join(process.env.TASKDESK_DATA, 'people.json'), process.env.PEOPLE_JSON);
+const a = await import('./accounts.ts');
+const tok = 'sk-ant-oat01-' + 'a'.repeat(80);
+globalThis.fetch = async () => new Response('{}', { status: 404 });
+const first = await a.adoptMovedAccount('alice', { email: 'one@example.com', token: tok });
+const second = await a.adoptMovedAccount('alice', { email: 'two@example.com', token: tok });
+const list = (await a.listAccountsFor({ person: 'alice', actor: { kind: 'person', person: 'alice', admin: true } })).map((x) => x.email);
+console.log(JSON.stringify({ first, second, list }));`;
+  assert.deepEqual(inMode({ TASKDESK_MODE: 'server', PEOPLE_JSON }, code), { first: 'added', second: 'known', list: ['one@example.com'] });
 });

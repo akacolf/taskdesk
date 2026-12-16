@@ -17,8 +17,8 @@ import { wallOf } from '../web/wallclock.ts';
 export type UsageKind = 'task' | 'workflow' | 'subagent' | 'orchestrator' | 'taskdesk' | 'outside';
 export const KINDS: UsageKind[] = ['task', 'workflow', 'subagent', 'orchestrator', 'taskdesk', 'outside'];
 export const KIND_LABEL: Record<UsageKind, string> = {
-  task: 'Task turns',
-  workflow: 'Workflow runs',
+  task: 'Chat turns',
+  workflow: 'Scheduled runs',
   subagent: 'Subagents',
   orchestrator: 'Orchestrator',
   taskdesk: 'Router, summaries',
@@ -507,7 +507,7 @@ export function whyExpensive(a: Agg & { opus: number; kinds?: Partial<Record<Usa
   const parts: string[] = [];
   if (avg >= 300e3) parts.push('big context');
   if (a.calls >= 500) parts.push('many calls');
-  if (share('workflow') > 0.5) parts.push('mostly workflow runs');
+  if (share('workflow') > 0.5) parts.push('mostly scheduled runs');
   if (share('subagent') > 0.4) parts.push('many subagents');
   if (a.cost && (a.cw * 5e-6) / a.cost > 0.3) parts.push('many cache writes');
   if (a.cost && a.opus / a.cost > 0.9) parts.push('Opus/Fable');
@@ -600,7 +600,7 @@ export function summarize(rows: UsageRow[], o: { from: number; to: number; names
       .slice(0, 12)
       .map(([id, a]) => ({
         id,
-        title: o.title?.(id) ?? (id.startsWith('k:') ? `Without a task (${KIND_LABEL[id.slice(2) as UsageKind] ?? id.slice(2)})` : id),
+        title: o.title?.(id) ?? (id.startsWith('k:') ? `Without a chat (${KIND_LABEL[id.slice(2) as UsageKind] ?? id.slice(2)})` : id),
         person: a.person,
         category: catOf(id),
         cost: a.cost,
@@ -674,6 +674,8 @@ export type PaidAs = 'subscription' | 'perUse' | 'mixed' | 'local';
  *  API prices); `share`: of what you pay in total. */
 export type ProviderCost = { kind: string; label: string; paidAs: PaidAs; cost: number; perUse: number; subscriptions: number; share: number; calls: number; value: number };
 export type PaidShare = { id: string; label: string; cost: number; share: number };
+/** The tokens of a row: everything the model read (new, cache read, cache write) and wrote. */
+const tokensOf = (r: Pick<UsageRow, 'i' | 'o' | 'cr' | 'cw'>) => (r.i ?? 0) + (r.o ?? 0) + (r.cr ?? 0) + (r.cw ?? 0);
 export type CostSplit = UsageBreakdown & {
   /** One row per provider used or paid for in the period, most expensive first (local ones last). */
   providers: ProviderCost[];
@@ -684,9 +686,10 @@ type UsageBreakdown = {
   /** Every day of the period: the work done that day per provider kind, in one measure: calls on a plan at their API
    *  price (what they would cost per token), calls paid per use as charged; local models count nothing. A plan's fee
    *  is the same every day, so it would say nothing about the day: the API price shows how much was done. */
-  perDay: { day: string; cost: number; byProvider: Record<string, number> }[];
-  /** The same measure per person and per task (the 30 biggest), so the parts agree with Per day; `share` of `work`. */
-  perPerson: PaidShare[];
+  perDay: { day: string; cost: number; byProvider: Record<string, number>; /** the same work per person */ byPerson: Record<string, number>; /** the tokens per person that day (local models and Antigravity turns too) */ tokensByPerson: Record<string, number> }[];
+  /** The same measure per person and per task (the 30 biggest), so the parts agree with Per day; `share` of `work`.
+   *  A person's `tokens`: all their tokens in the period (local models and Antigravity turns too). */
+  perPerson: (PaidShare & { tokens: number })[];
   perTask: (PaidShare & { person?: string })[];
   /** The total of that measure in the period (plans at API prices + pay per use). */
   work: number;
@@ -705,9 +708,26 @@ type CostSplitOptions = {
 
 type UsageLocation = { t: number; p?: string; task?: string; s?: string; k?: UsageKind };
 
+/** Each person's tokens, per day and in the period: the same in both breakdowns (tokens are not dollars). */
+type TokenTally = { perDay: Map<string, Record<string, number>>; perPerson: Map<string, number> };
+function tokenTally(days: string[]) {
+  const t: TokenTally = { perDay: new Map(days.map((day) => [day, {} as Record<string, number>])), perPerson: new Map() };
+  return {
+    t,
+    add(at: number, who: string, n: number) {
+      if (!n) return;
+      const day = t.perDay.get(dayOf(at));
+      if (!day) return;
+      day[who] = (day[who] ?? 0) + n;
+      t.perPerson.set(who, (t.perPerson.get(who) ?? 0) + n);
+    },
+  };
+}
+
 /** Collect the same dollars in each breakdown. The task table shows the top 30 plus any unassigned subscription cost. */
-function breakdown(days: string[], o: CostSplitOptions) {
+function breakdown(days: string[], o: CostSplitOptions, tokens: TokenTally) {
   const daily = new Map(days.map((day) => [day, {} as Record<string, number>]));
+  const dailyPeople = new Map(days.map((day) => [day, {} as Record<string, number>]));
   const people = new Map<string, number>();
   const tasks = new Map<string, { cost: number; person?: string }>();
   let work = 0;
@@ -720,6 +740,8 @@ function breakdown(days: string[], o: CostSplitOptions) {
       day[provider] = (day[provider] ?? 0) + cost;
       work += cost;
       const who = row.p ?? 'unknown';
+      const dayPeople = dailyPeople.get(dayOf(row.t))!;
+      dayPeople[who] = (dayPeople[who] ?? 0) + cost;
       people.set(who, (people.get(who) ?? 0) + cost);
       const id = unassignedFee ? unassigned : row.task ?? (row.s ? `s:${row.s}` : `k:${row.k ?? 'task'}`);
       const task = tasks.get(id) ?? { cost: 0, person: unassignedFee ? undefined : row.p };
@@ -734,12 +756,15 @@ function breakdown(days: string[], o: CostSplitOptions) {
       return {
         perDay: days.map((day) => {
           const byProvider = daily.get(day)!;
-          return { day, cost: Object.values(byProvider).reduce((a, b) => a + b, 0), byProvider };
+          return { day, cost: Object.values(byProvider).reduce((a, b) => a + b, 0), byProvider, byPerson: dailyPeople.get(day)!, tokensByPerson: tokens.perDay.get(day)! };
         }),
-        perPerson: [...people.entries()].map(([id, cost]) => ({ id, label: o.names?.(id) ?? id, cost, share: share(cost) })).sort((a, b) => b.cost - a.cost),
+        // Everyone with cost or tokens in the period.
+        perPerson: [...new Set([...people.keys(), ...tokens.perPerson.keys()])]
+          .map((id) => ({ id, label: o.names?.(id) ?? id, cost: people.get(id) ?? 0, share: share(people.get(id) ?? 0), tokens: tokens.perPerson.get(id) ?? 0 }))
+          .sort((a, b) => b.cost - a.cost || b.tokens - a.tokens),
         perTask: taskRows.map(([id, t]) => ({
           id,
-          label: id === unassigned ? 'Unassigned subscriptions' : o.title?.(id) ?? (id.startsWith('k:') ? `Without a task (${KIND_LABEL[id.slice(2) as UsageKind] ?? id.slice(2)})` : id),
+          label: id === unassigned ? 'Unassigned subscriptions' : o.title?.(id) ?? (id.startsWith('k:') ? `Without a chat (${KIND_LABEL[id.slice(2) as UsageKind] ?? id.slice(2)})` : id),
           ...(t.person ? { person: t.person } : {}),
           cost: t.cost,
           share: share(t.cost),
@@ -764,8 +789,9 @@ export function costSplit(rows: UsageRow[], fees: FeeLike[], o: CostSplitOptions
   const days: string[] = [];
   for (let d = Date.parse(dayOf(o.from)); d <= o.to; d += 86_400_000) days.push(dayOf(d));
   if (!days.length) days.push(dayOf(o.to));
-  const list = breakdown(days, o);
-  const actual = breakdown(days, o);
+  const tally = tokenTally(days);
+  const list = breakdown(days, o, tally.t);
+  const actual = breakdown(days, o, tally.t);
   type PlanUsage = { row: UsageLocation; value: number; tokens: number };
   const usage = new Map<string, PlanUsage[]>();
   const addUsage = (key: string, row: PlanUsage) => {
@@ -783,6 +809,7 @@ export function costSplit(rows: UsageRow[], fees: FeeLike[], o: CostSplitOptions
     p.calls++;
     p.value += cost;
     list.add(row, kind, cost);
+    tally.add(row.t, row.p ?? 'unknown', tokensOf(row));
     if (local) continue;
     if (paidPerUse(row)) {
       p.perUse += cost;
@@ -796,6 +823,7 @@ export function costSplit(rows: UsageRow[], fees: FeeLike[], o: CostSplitOptions
   }
   for (const row of o.antigravity ?? []) {
     getP('antigravity').planRows++;
+    tally.add(row.t, row.p ?? 'unknown', row.antigravityTokens);
     addUsage(groupOf('antigravity', row.p), { row, value: 0, tokens: row.antigravityTokens });
   }
   for (const fee of fees) {
