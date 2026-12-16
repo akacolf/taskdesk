@@ -107,6 +107,81 @@ object ConnMint {
         return m
     }
 
+    private const val GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+
+    private fun nonEmpty(o: JsonObject, key: String): String? = str(o, key)?.takeIf { it.isNotEmpty() }
+
+    /**
+     * The mint part of a sign-in sealed before it carried one (port of electron/connmint.cjs `mintOfBundle`, which
+     * mirrors kit/lib/credseal.mjs `mintOf`): from its OAuth entry, a Google token file or a Microsoft token cache.
+     * null when it has nothing a device could refresh with.
+     */
+    fun mintOfBundle(bundle: JsonObject): JsonObject? {
+        (bundle["logins"] as? JsonObject)?.let { l ->
+            val rt = nonEmpty(l, "refreshToken")
+            val cid = nonEmpty(l, "clientId")
+            val ep = str(l, "tokenEndpoint")
+            if (rt != null && cid != null && ep != null) {
+                val m = linkedMapOf<String, JsonElement>("kind" to JsonPrimitive("oauth"), "tokenUrl" to JsonPrimitive(ep), "clientId" to JsonPrimitive(cid), "refreshToken" to JsonPrimitive(rt))
+                nonEmpty(l, "clientSecret")?.let { m["clientSecret"] = JsonPrimitive(it) }
+                nonEmpty(l, "resource")?.let { m["resource"] = JsonPrimitive(it) }
+                return JsonObject(m)
+            }
+            val at = nonEmpty(l, "accessToken")
+            if (at != null && rt == null) {
+                val m = linkedMapOf<String, JsonElement>("kind" to JsonPrimitive("static"), "accessToken" to JsonPrimitive(at))
+                (l["expiresAt"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it > 0 }?.let { m["expiresAt"] = JsonPrimitive(it) }
+                return JsonObject(m)
+            }
+            return null
+        }
+        for (f in (bundle["files"] as? JsonArray).orEmpty()) {
+            val fo = f as? JsonObject ?: continue
+            val env = str(fo, "env") ?: continue
+            val j = runCatching { json.parseToJsonElement(str(fo, "content").orEmpty()).jsonObject }.getOrNull() ?: continue
+            if (env == "WORKSPACE_MCP_CREDENTIALS_DIR") {
+                val rt = nonEmpty(j, "refresh_token") ?: continue
+                val cid = nonEmpty(j, "client_id") ?: continue
+                val m = linkedMapOf<String, JsonElement>("kind" to JsonPrimitive("oauth"), "tokenUrl" to JsonPrimitive(nonEmpty(j, "token_uri") ?: GOOGLE_TOKEN_URL), "clientId" to JsonPrimitive(cid), "refreshToken" to JsonPrimitive(rt))
+                nonEmpty(j, "client_secret")?.let { m["clientSecret"] = JsonPrimitive(it) }
+                val scopes = (j["scopes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.joinToString(" ") ?: nonEmpty(j, "scopes")
+                scopes?.takeIf { it.isNotEmpty() }?.let { m["scope"] = JsonPrimitive(it) }
+                nonEmpty(fo, "name")?.let { m["account"] = JsonPrimitive(it.removeSuffix(".json")) }
+                return JsonObject(m)
+            }
+            if (env == "MS365_MCP_TOKEN_CACHE_PATH") {
+                val rts = j["RefreshToken"] as? JsonObject ?: continue
+                val rt = rts.values.mapNotNull { it as? JsonObject }.firstOrNull { nonEmpty(it, "secret") != null && nonEmpty(it, "client_id") != null } ?: continue
+                val ats = (j["AccessToken"] as? JsonObject)?.values?.mapNotNull { it as? JsonObject }.orEmpty()
+                val realm = ats.firstNotNullOfOrNull { nonEmpty(it, "realm") } ?: "common"
+                val tenant = realm.filter { it.isLetterOrDigit() || it == '.' || it == '-' }.ifEmpty { "common" }
+                val scopes = ats.mapNotNull { str(it, "target") }.flatMap { it.split(Regex("\\s+")) }
+                    .filter { it.isNotEmpty() && it.lowercase() !in setOf("openid", "profile", "offline_access", "email") }.distinct()
+                val m = linkedMapOf<String, JsonElement>(
+                    "kind" to JsonPrimitive("oauth"),
+                    "tokenUrl" to JsonPrimitive("https://login.microsoftonline.com/$tenant/oauth2/v2.0/token"),
+                    "clientId" to JsonPrimitive(str(rt, "client_id").orEmpty()),
+                    "refreshToken" to JsonPrimitive(str(rt, "secret").orEmpty()),
+                    "scope" to JsonPrimitive((scopes + "offline_access").joinToString(" ")),
+                )
+                (j["Account"] as? JsonObject)?.values?.mapNotNull { it as? JsonObject }?.firstNotNullOfOrNull { nonEmpty(it, "username") }?.let { m["account"] = JsonPrimitive(it) }
+                return JsonObject(m)
+            }
+        }
+        return null
+    }
+
+    /**
+     * A sign-in sealed before it carried its mint part gets one from what it holds and is sealed again with it
+     * (`moved`), so the earlier seal migrates on its first approval instead of failing for good.
+     */
+    fun withMintPart(held: Held) {
+        if (held.bundle["mint"] is JsonObject) return
+        val m = mintOfBundle(held.bundle) ?: return
+        held.bundle = JsonObject(held.bundle + ("mint" to m))
+        held.moved = true
+    }
+
     /** Refreshes at the provider; a static sign-in hands over its token as it is. */
     suspend fun refresh(mint: JsonObject, fetch: MintFetch = defaultFetch, now: Long = System.currentTimeMillis()): RefreshResult {
         if (str(mint, "kind") == "static") {
@@ -227,6 +302,7 @@ object ConnMint {
 
     /** A refresh with what this phone holds in memory (the first one, and each later one in the same approval). */
     suspend fun mintHeld(held: Held, fetch: MintFetch = defaultFetch, now: Long = System.currentTimeMillis()): Map<String, Any?> {
+        withMintPart(held)
         val m = mintPart(held.bundle)
         val got = refresh(m, fetch, now)
         var resealed: Map<String, Any?>? = null

@@ -39,6 +39,7 @@ import { SiteProxy } from './browserproxy.ts';
 import { Pacer, pacedMethod } from './careful.ts';
 import { noteRouteChoice, seedHomeIp } from './homeip.ts';
 import { hardSiteHint } from './hardsites.ts';
+import { blockOfTitle, endTrials, siteBlocked } from './siteblock.ts';
 import { type Download, SEND_MAX, watchDownloads } from './browserdownloads.ts';
 import { freezeIdleMs, TabFreezer } from './tabfreeze.ts';
 import { PasskeyRelay } from './passkeyrelay.ts';
@@ -2532,6 +2533,42 @@ function hardSiteSeen(profile: string, target: string, url: string) {
   }
 }
 
+/** How long a block page must stay before its card goes up: Cloudflare's check often passes by itself or by cfsolve. */
+const BLOCK_SETTLE_MS = 20_000;
+
+/**
+ * Block pages in a task's tab (siteblock.ts): a page whose title is a bot check's or an access-denied page, still there
+ * after BLOCK_SETTLE_MS, puts the blocked-site card up in the tab's task. Only titles (Target events): nothing runs in
+ * the page, so bot checks see nothing of it.
+ */
+async function watchBlocks(profile: string, mux: CdpMux) {
+  const { client, cdp } = await mux.caller('internal');
+  const waiting = new Set<string>();
+  const titleOf = async (id: string) => {
+    const { targetInfos } = await cdp.call<{ targetInfos: { targetId: string; title: string; url: string }[] }>('Target.getTargets');
+    return targetInfos.find((x) => x.targetId === id);
+  };
+  cdp.on('event', (method: string, params: any) => {
+    if (method !== 'Target.targetCreated' && method !== 'Target.targetInfoChanged') return;
+    const t = params?.targetInfo;
+    if (t?.type !== 'page' || !/^https?:\/\//.test(t.url ?? '') || waiting.has(t.targetId) || !blockOfTitle(t.title ?? '')) return;
+    if (!tabTask(profile, t.targetId).task) return;
+    waiting.add(t.targetId);
+    setTimeout(() => {
+      void titleOf(t.targetId)
+        .then((now) => {
+          const how = now && blockOfTitle(now.title);
+          const task = tabTask(profile, t.targetId).task;
+          if (how && task) siteBlocked(task, now.url, how);
+        })
+        .catch(() => {})
+        .finally(() => waiting.delete(t.targetId));
+    }, BLOCK_SETTLE_MS).unref();
+  });
+  mux.once('dead', () => client.close());
+  await cdp.call('Target.setDiscoverTargets', { discover: true });
+}
+
 /** A tab opened again after a restart (browsertabs.ts) gets the task and time it had before. */
 function restoreTabTask(profile: string, targetId: string, task: string | undefined, at: number | undefined) {
   if (!task) return;
@@ -2728,7 +2765,9 @@ export async function startBrowsers() {
     const persona = passkeys ? null : new UaPersona(personaOf);
     const checks = new ChallengeWatcher({ profile: name, bin, userAgent: browser.version ? desktopUA(browser.version) : null, sandbox, env: browserEnv(), extraArgs: () => browserNetworkArgs(),
       persona: personaOf,
-      toCareful: async (site) => {
+      toCareful: async (site, target) => {
+        // A task's tab gets the blocked-site card instead (siteblock.ts): the person tries the home IP or keeps it.
+        if (target && tabTask(name, target).task) return false;
         if (!browserExits().careful || careful.sites().includes(site)) return false;
         saveSiteRoute(site, 'careful');
         // The check itself runs on challenges.cloudflare.com: it must use the same IP as the site.
@@ -2839,6 +2878,7 @@ export async function startBrowsers() {
         if (browser.mux === m) void wipeSensitive(name, 'start');
       }, START_WIPE_DELAY_MS).unref();
       void checks.watch(m).catch((e) => console.error(`[browser ${name}] Cloudflare watch: ${(e as Error).message}`));
+      void watchBlocks(name, m).catch((e) => console.error(`[browser ${name}] block watch: ${(e as Error).message}`));
       if (persona) void persona.watch(m).catch((e) => console.error(`[browser ${name}] persona: ${(e as Error).message}`));
       if (passkeys) void passkeys.watch(m).catch((e) => console.error(`[browser ${name}] passkeys: ${(e as Error).message}`));
     });
@@ -2856,6 +2896,14 @@ export async function startBrowsers() {
   setInterval(() => {
     for (const name of profiles.keys()) void wipeSensitive(name, 'timer');
   }, SENSITIVE_TICK_MS).unref();
+  // "Try it through the home IP" (siteblock.ts) ends after 2 hours: the site goes back to its old exit.
+  setInterval(() => {
+    try {
+      if (endTrials().length) void applyBrowserNetwork();
+    } catch (e) {
+      console.error(`[browser] home IP trials: ${(e as Error).message}`);
+    }
+  }, 60_000).unref();
 }
 
 /** Where uploads wait for Chrome: in the browser directory (a Chrome in the browser host has its own /tmp). */
@@ -3462,7 +3510,7 @@ export async function loginTab(person: PersonId | null, taskId: string, hint?: s
 /** Fills a login into the tab `loginTab` gave: the server browser's, or the person's own Chrome (chromebridge.ts). */
 export async function loginFillIn(profile: string, targetId: string, req: FillRequest, tab?: TaskTab): Promise<FillResult> {
   if (tab?.where !== 'computer') return fillIn(profile, targetId, req);
-  if (!tab.taskId) throw new Error('No task for this tab.');
+  if (!tab.taskId) throw new Error('No chat for this tab.');
   return bridgeFill(isMultiplayer() ? profile || null : null, tab.taskId, targetId, req);
 }
 

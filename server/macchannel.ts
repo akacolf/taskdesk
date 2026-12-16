@@ -548,10 +548,16 @@ let grantProvider: GrantProvider = async () => null;
 export const setGrantProvider = (fn: GrantProvider) => void (grantProvider = fn);
 /** A guard message to the Mac without an answer (guard-ask, guard-dismiss): only to a Mac that knows it. */
 export function guardNotify(person: string | null, msg: Record<string, unknown>, cap = 'guard-ask', macId?: string | null): boolean {
-  const conn = (macId && connByGuard(person, macId)) || connFor(person, macId);
-  if (!conn?.ready || !conn.info.caps.includes(cap) || conn.ws.readyState !== conn.ws.OPEN) return false;
+  const conn = reachable(person, cap, macId);
+  if (!conn) return false;
   conn.ws.send(JSON.stringify(msg));
   return true;
+}
+/** Whether `guardNotify` with this cap would reach the computer now (connected, its hello names the cap). */
+export const macReachable = (person: string | null, cap: string, macId?: string | null): boolean => !!reachable(person, cap, macId);
+function reachable(person: string | null, cap: string, macId?: string | null) {
+  const conn = (macId && connByGuard(person, macId)) || connFor(person, macId);
+  return conn?.ready && conn.info.caps.includes(cap) && conn.ws.readyState === conn.ws.OPEN ? conn : null;
 }
 /** What the Mac says by itself about the guard: an answer given there (Touch ID). */
 type GuardEvent = (person: string | null, m: Record<string, unknown>, macId?: string) => void;
@@ -651,7 +657,7 @@ export const setOwnJoinForTest = (fn: typeof ownJoin | null) => void (ownJoin = 
 const pushPairing = (person: string | null, node: MacNode) => {
   const name = computerLabel(node);
   void import('./push.ts')
-    .then((p) => p.notifyVault(person, `${name} wants to connect`, 'Allow it to run your tasks, or refuse it.', `pair-${node.id}`, 'mac'))
+    .then((p) => p.notifyVault(person, `${name} wants to connect`, 'Allow it to run your chats, or refuse it.', `pair-${node.id}`, 'mac'))
     .catch(() => {});
 };
 let pairingAsked = pushPairing;
@@ -741,8 +747,20 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
     }
     if (!m) return; // the JSON `null`: reading a field of it here would end the service
     if (m.t === 'hello' || m.t === 'stats') {
+      const before = conn.info.caps?.join(',');
       conn.info = { ...conn.info, ...macInfo(m) };
       if (m.t === 'stats') rememberGuard(key, conn);
+      // New caps on a live channel (a helper replaced without a service restart, macagent.ts capsHere): the apps read
+      // the computer again, and what waits for a cap it now has is asked again (`onMacCaps`; not the ready hooks, which
+      // also end "I'm closing my computer" and resume tasks).
+      if (m.t === 'stats' && conn.ready && before !== undefined && conn.info.caps?.join(',') !== before) {
+        changed(conn.person);
+        for (const fn of capsHooks) {
+          try {
+            fn(conn.person, node.id);
+          } catch {}
+        }
+      }
     }
     if (m.t === 'stats' || m.t === 'pong') return;
     // A step of an update of the computer's own install (computerupdate.ts): the apps follow it in GET /api/mac.
@@ -836,7 +854,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
       const channelMcp = mcpDispatch();
       // Only while the task runs on this computer with this turn's token: an old token found there later is no key.
       if (!task || (task.owner ?? null) !== conn.person || task.place !== 'my-mac' || !task.busy || !channelMcp || !turnMcpTokenOk(task.id, r.token)) {
-        send({ t: 'answer', id: r.id, error: 'Forbidden: not a running task of this person on this computer, or a wrong token.', forbidden: true });
+        send({ t: 'answer', id: r.id, error: 'Forbidden: not a running chat of this person on this computer, or a wrong token.', forbidden: true });
         return;
       }
       const id = r.body && typeof r.body === 'object' && !Array.isArray(r.body) ? (r.body as { id?: unknown }).id : undefined;
@@ -1018,6 +1036,12 @@ function changed(person: string | null) {
 
 /** Called whenever a person's Mac is connected and ready (again): tasks that waited for it go on (runner.ts). */
 const readyHooks = new Set<(person: string | null, macId?: string) => void>();
+const capsHooks = new Set<(person: string | null, macId: string) => void>();
+/** A connected computer's caps changed without a new hello (its stats say so). */
+export function onMacCaps(fn: (person: string | null, macId: string) => void) {
+  capsHooks.add(fn);
+  return () => void capsHooks.delete(fn);
+}
 export function onMacReady(fn: (person: string | null, macId?: string) => void) {
   readyHooks.add(fn);
   return () => void readyHooks.delete(fn);
@@ -1829,7 +1853,7 @@ export function resultText(cmd: { command: string; secret?: boolean; mac?: strin
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
 function macInfo(m: Partial<Record<keyof MacInfo, unknown>>): Partial<MacInfo> {
   const out: Partial<MacInfo> = {};
-  if (Array.isArray(m.caps)) out.caps = m.caps.filter((c): c is string => typeof c === 'string').slice(0, 20);
+  if (Array.isArray(m.caps)) out.caps = m.caps.filter((c): c is string => typeof c === 'string' && c.length <= 40).slice(0, 64);
   // A Mac or Linux home (/…), or a Windows one (C:\\Users\\…).
   if (typeof m.home === 'string' && /^(\/|[A-Za-z]:\\)/.test(m.home) && m.home.length < 300) out.home = m.home;
   const g = m.guard as { on?: unknown; paired?: unknown; phone?: unknown; mac?: unknown; grants?: unknown; window?: unknown } | undefined;
@@ -1991,7 +2015,7 @@ export function spawnOnMac(person: string | null, o: MacSpawn): MacProc {
   // A Windows PC starts only Cua Driver's MCP server (cap `cua`); a Mac or a Linux desktop anything (`spawn`).
   if (!conn || !conn.ready || !spawnAllowed(conn.info.caps, o)) {
     const p = new MacProc(id, null);
-    const why = conn?.ready ? 'This computer runs commands only (run_on_mac), not task sessions or tools.' : 'The computer is not connected.';
+    const why = conn?.ready ? 'This computer runs commands only (run_on_mac), not chat sessions or tools.' : 'The computer is not connected.';
     // After the caller's listeners are on (like a child process that fails to start).
     setImmediate(() => p.finish(null, null, why));
     return p;

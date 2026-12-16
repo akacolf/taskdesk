@@ -68,6 +68,9 @@ function save(person: string | null, data: InboxData) {
 }
 
 const str = (v: unknown, max = 400): string | undefined => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+/** A subject or a name: one line. An encoded mail header can carry a line break, and agents read these inside
+ *  Taskdesk's own messages (roundLine, inboxThreadNote), where a second line would read as Taskdesk's. */
+const line = (v: unknown, max: number) => str(typeof v === 'string' ? v.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ') : v, max);
 const num = (v: unknown): number | undefined => {
   if (typeof v === 'number' && Number.isFinite(v)) return v < 1e12 ? v * 1000 : v; // seconds (Slack, Telegram) or ms
   if (typeof v === 'string' && v.trim()) {
@@ -301,7 +304,7 @@ function cleanMessage(m: Record<string, unknown>, i: number): InboxMessage | nul
   if (!text.trim() && !Array.isArray(m.files)) return null;
   return {
     id: str(m.id, 200) ?? `m${at}-${i}`,
-    from: str(m.from, 200) ?? 'Unknown',
+    from: line(m.from, 200) ?? 'Unknown',
     fromMe: m.fromMe === true,
     at,
     text,
@@ -338,11 +341,11 @@ export function upsertThread(person: string | null, body: Record<string, unknown
     t = { id: randomUUID().slice(0, 10), source: source.id, ext, people: [], messages: [], state: 'needs', updatedAt: now, unread: true };
     data.threads.push(t);
   }
-  if (body.subject !== undefined) t.subject = str(body.subject, 300);
-  if (body.title !== undefined) t.subject = str(body.title, 300);
+  if (body.subject !== undefined) t.subject = line(body.subject, 300);
+  if (body.title !== undefined) t.subject = line(body.title, 300);
   if (body.url !== undefined) t.url = str(body.url, 1000);
   if (body.summary !== undefined) t.summary = str(body.summary, 300);
-  if (Array.isArray(body.people)) t.people = body.people.filter((p): p is string => typeof p === 'string').map((p) => p.slice(0, 200)).slice(0, 30);
+  if (Array.isArray(body.people)) t.people = body.people.map((p) => line(p, 200)).filter((p): p is string => !!p).slice(0, 30);
   const known = new Set(t.messages.map((m) => m.id));
   if (Array.isArray(body.messages)) {
     const byId = new Map(t.messages.map((m) => [m.id, m]));

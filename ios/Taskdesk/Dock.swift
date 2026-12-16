@@ -23,7 +23,7 @@ struct DockOption: View {
     let label: String
     var description: String? = nil
     let primary: Bool
-    /// A small tag on the right ("Recommended", "New task").
+    /// A small tag on the right ("Recommended", "New chat").
     var tag: String? = nil
     var tagIcon: String? = nil
     /// The reply box has text: the option sends it along.
@@ -100,6 +100,7 @@ struct BellChips: View {
 /// a card with several questions (`more`) shows them as pages with Other and its text field (DockPages).
 struct DockAskCard: View {
     let event: ChatEvent
+    var taskId: String? = nil
     /// Shared server: the owner of a teammate's task ("Needs Alice").
     var owner: String? = nil
     /// The reply box has text: options read "X + note".
@@ -128,7 +129,14 @@ struct DockAskCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            CardHead(icon: event.approval != nil ? "lock.fill" : "questionmark", title: event.approval != nil ? (owner.map { tr("Needs {name}'s passkey", ["name": $0]) } ?? tr("Needs your passkey")) : (owner.map { tr("Needs {what}", ["what": $0]) } ?? tr("Needs you")), strong: true)
+            HStack {
+                CardHead(icon: event.approval != nil ? "lock.fill" : "questionmark", title: event.approval != nil ? (owner.map { tr("Needs {name}'s passkey", ["name": $0]) } ?? tr("Needs your passkey")) : (owner.map { tr("Needs {what}", ["what": $0]) } ?? tr("Needs you")), strong: true)
+                if event.canDismissOffer {
+                    Button { pick(1) } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel(tr("Not now"))
+                }
+            }
             if !paged {
                 Text(Markdown.inline(event.question ?? "")).font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -138,7 +146,7 @@ struct DockAskCard: View {
             }
             if let fields = event.fields, !fields.isEmpty, let answer { CardForm(cardId: event.id, fields: fields, send: answer) }
             MediaList(paths: event.mediaPaths)
-            if let page = event.browser, !page.isEmpty { LiveBrowserButton(url: page) }
+            if let page = event.browser, !page.isEmpty { LiveBrowserButton(url: page, taskId: taskId) }
             if let a = event.approval { ApprovalButton(approval: a, open: event.answered != true && event.closed == nil) }
             if paged, let answer {
                 DockPages(event: event, send: answer)
@@ -165,10 +173,8 @@ struct DockAskCard: View {
                                 }
                                 if multi {
                                     Button { withAnimation(.snappy) { Picks.toggle(i, in: &picked) } } label: {
-                                        Image(systemName: picked.contains(i) ? "checkmark.square.fill" : "square")
-                                            .font(.system(size: 20))
-                                            .foregroundStyle(first ? Palette.onInk : (picked.contains(i) ? Palette.ink : Palette.inkFaint))
-                                            .frame(minWidth: 40, minHeight: 40).contentShape(Rectangle())
+                                        Checkbox(on: picked.contains(i), style: .title3, onInk: first)
+                                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                                     }
                                     .buttonStyle(PressableStyle())
                                     .accessibilityLabel(picked.contains(i) ? tr("Picked") : tr("Pick"))
@@ -222,6 +228,9 @@ struct DockAskCard: View {
                 if let r = ran[i] { Text(r).font(.caption).foregroundStyle(Palette.inkFaint) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            Button { UIPasteboard.general.string = c.command } label: {
+                Image(systemName: "doc.on.doc").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel(tr("Copy the command"))
             if c.secret == true {
                 Text(tr("Run it on the web")).font(.caption).foregroundStyle(Palette.inkFaint).multilineTextAlignment(.trailing).frame(width: 70)
             } else if let run {
@@ -282,8 +291,7 @@ struct DockDoneCard: View {
                         let done = t.done == true
                         Button { tick(i, !done) } label: {
                             HStack(alignment: .top, spacing: 10) {
-                                Image(systemName: done ? "checkmark.square.fill" : "square")
-                                    .foregroundStyle(done ? Palette.ink : Palette.inkMuted)
+                                Checkbox(on: done, style: .callout)
                                 Text(t.text).font(.callout).multilineTextAlignment(.leading)
                                     .strikethrough(done).foregroundStyle(done ? Palette.inkMuted : Palette.ink)
                                 Spacer(minLength: 0)
@@ -309,14 +317,12 @@ struct DockDoneCard: View {
                             }
                             HStack(spacing: 4) {
                                 DockOption(label: s.label, description: s.description, primary: first,
-                                           tag: s.kind == "new" ? tr("New task") : nil, tagIcon: s.kind == "new" ? "plus" : nil, note: note) { next(i) }
+                                           tag: s.kind == "new" ? tr("New chat") : nil, tagIcon: s.kind == "new" ? "plus" : nil, note: note) { next(i) }
                                     .contextMenu { if let explain { Button(tr("Explain"), systemImage: "questionmark.bubble") { explain(i, nil) } } }
                                 if steps.count > 1 {
                                     Button { withAnimation(.snappy) { Picks.toggle(i, in: &picked) } } label: {
-                                        Image(systemName: picked.contains(i) ? "checkmark.square.fill" : "square")
-                                            .font(.system(size: 20))
-                                            .foregroundStyle(first ? Palette.onInk : (picked.contains(i) ? Palette.ink : Palette.inkFaint))
-                                            .frame(minWidth: 40, minHeight: 40).contentShape(Rectangle())
+                                        Checkbox(on: picked.contains(i), style: .title3, onInk: first)
+                                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                                     }
                                     .buttonStyle(PressableStyle())
                                     .accessibilityLabel(picked.contains(i) ? tr("Picked") : tr("Pick"))
@@ -424,6 +430,11 @@ enum Takeover {
 struct SuggestBar: View {
     let event: ChatEvent
     let pick: (Int) -> Void
+    /// The card's tickbox (Report to Taskdesk): the person's tap, sent at once.
+    var setTick: ((Bool) -> Void)? = nil
+    @State private var ticked: Bool? = nil
+
+    private var warns: Bool { ["risky-login", "hard-site", "site-blocked"].contains(event.proposal?.kind ?? "") }
 
     private var icon: String {
         switch event.proposal?.kind {
@@ -432,7 +443,7 @@ struct SuggestBar: View {
         case "move": return "arrow.right.square"
         case "bug": return "ladybug"
         case "takeover": return "person.crop.circle.badge.checkmark"
-        case "risky-login", "hard-site": return "exclamationmark.triangle"
+        case "risky-login", "hard-site", "site-blocked": return "exclamationmark.triangle"
         default: return "desktopcomputer"
         }
     }
@@ -443,15 +454,27 @@ struct SuggestBar: View {
                 Image(systemName: icon).font(.system(size: 11, weight: .semibold))
                     .frame(width: 22, height: 22).background(Palette.surfaceStrong, in: Circle()).foregroundStyle(Palette.inkMuted)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(tr(event.proposal?.kind == "risky-login" || event.proposal?.kind == "hard-site" ? "Taskdesk warns" : "Taskdesk suggests")).font(.caption.weight(.semibold)).foregroundStyle(Palette.inkFaint)
+                    Text(tr(warns ? "Taskdesk warns" : "Taskdesk suggests")).font(.caption.weight(.semibold)).foregroundStyle(Palette.inkFaint)
                     Text(event.question ?? "").font(.footnote.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 DockFoldButton()
             }
+            if let brief = event.proposal?.splitText {
+                DisclosureGroup(tr("Show the whole brief and why")) {
+                    ScrollView {
+                        Markdown(text: brief).font(.callout)
+                        if let context = event.context {
+                            let why = context.components(separatedBy: "\n\nThe new chat's brief:").first ?? ""
+                            Text(why.components(separatedBy: "\n\nThe new task's brief:").first ?? "").font(.caption)
+                        }
+                    }.frame(maxHeight: 160)
+                    Button(tr("Copy the brief")) { UIPasteboard.general.string = brief }
+                }.font(.callout)
+            }
             // A Bot takeover changes whose Bot it is: what that means stays on the card.
-            if event.proposal?.kind == "takeover" || event.proposal?.kind == "risky-login" || event.proposal?.kind == "hard-site", let c = event.context, !c.isEmpty {
-                Text(c).font(.caption).foregroundStyle(Palette.inkMuted).fixedSize(horizontal: false, vertical: true)
+            if event.proposal?.kind == "takeover" || warns, let c = event.context, !c.isEmpty {
+                Text(event.proposal?.kind == "site-blocked" ? (c.components(separatedBy: "\n\n").first ?? c) : c).font(.caption).foregroundStyle(Palette.inkMuted).fixedSize(horizontal: false, vertical: true)
             }
             // Wraps onto a second row when the buttons do not fit (a bug report offer has four).
             FlowLayout(spacing: 6) {
@@ -465,6 +488,13 @@ struct SuggestBar: View {
                     }
                     .buttonStyle(PressableStyle())
                 }
+            }
+            if let t = event.tick {
+                Toggle(isOn: Binding(get: { ticked ?? t.on }, set: { on in ticked = on; setTick?(on) })) {
+                    Text(t.label == "Report to Taskdesk" ? tr("Report to Taskdesk") : t.label).font(.caption).foregroundStyle(Palette.inkMuted)
+                }
+                .toggleStyle(.switch).controlSize(.mini).tint(Palette.ink)
+                if let h = t.hint { Text(tr(h)).font(.caption2).foregroundStyle(Palette.inkFaint) }
             }
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -486,7 +516,7 @@ struct SuggestBar: View {
         }
         guard i == 0 else { return tr("Sent: {label}", ["label": event.options?[safe: i]?.label ?? ""]) }
         switch event.proposal?.kind {
-        case "split": return tr("Split into its own task")
+        case "split": return tr("Split into its own chat")
         case "merge": return tr("Merged")
         case "move": return tr("Moved")
         default: return tr("Sent")
@@ -495,12 +525,13 @@ struct SuggestBar: View {
 }
 
 /// The Archive button's word in the app's language: `TaskItem.archiveLabel` and the cards keep the English
-/// ("Archive", "Back to Workflows"); only the button shows it translated.
+/// ("Archive", "Back to Scheduled"); only the button shows it translated.
 enum ArchiveWord {
     static func shown(_ label: String) -> String {
         switch label {
         case "Archive": return tr("Archive##verb")
-        case "Back to Workflows": return tr("Back to Workflows")
+        // "Back to Workflows": the label before the page was named Scheduled (older servers' cards).
+        case "Back to Scheduled", "Back to Workflows": return tr("Back to Scheduled")
         default: return label
         }
     }
@@ -554,7 +585,7 @@ struct FoldedCard: View {
         } else {
             let steps = (event.chosenMany ?? event.chosen.map { [$0] } ?? []).compactMap { i -> String? in
                 guard let s = event.nextSteps?[safe: i] else { return nil }
-                return s.kind == "new" ? tr("{label} (new task)", ["label": s.label]) : s.label
+                return s.kind == "new" ? tr("{label} (new chat)", ["label": s.label]) : s.label
             }
             let note = answer?.note ?? ""
             Button(action: { withAnimation(.snappy) { toggle() } }) {

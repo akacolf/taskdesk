@@ -22,7 +22,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { getConf as macBrowserConf, listSites, macBrowserStatus, openChrome, preview as previewLogin, relayPasskey, sendTarget, sendToServer, startShare, stopShare } from './macbrowser.ts';
-import { hasLoginsHelper, loginsAskHere, loginsDismissHere, loginsKeyFile, loginsKeyForPairing, loginsMintHere, registerHere, shareHere, canBindHere, canMintHere, refreshBind } from './loginsmac.ts';
+import { hasLoginsHelper, loginsAskHere, loginsDismissHere, loginsKeyFile, loginsKeyForPairing, loginsMintHere, registerHere, shareHere, canBindHere, canMintHere, refreshBind, refreshBindIfChanged } from './loginsmac.ts';
 import { dismissAsk, onAsk, onChange, onRead, doneFile, onRun, setConfig, startItems, syncNow, tokensFile, shareWithPhone, configDue, trustedLoginsKey, forgetVault, changeable } from './macitemlogins.ts';
 import { channelServer, meshChromePort, meshHeaders, refuseLocalData } from './linkedserver.ts';
 import { ACTIONS, OUTPUT_MAX, actionArgv, checkAction, outputMaxOf } from './macactions.ts';
@@ -140,6 +140,9 @@ export async function updateHere(o: { env?: NodeJS.ProcessEnv; repo?: string; ho
   return { exitCode: 0, output: JSON.stringify({ state: 'started' }), ms: Date.now() - started };
 }
 
+/** What this computer can do, in its hello and its stats ("spawn": it runs whole task sessions for the server; "logins-bind":
+ *  the logins helper here is the signed bundle; "logins-mint": it opens a sealed connector's sign-in for its own use). */
+const capsHere = (): string[] => ['spawn', 'resume', 'mcp-relay', 'passkey', 'guard', 'guard-ask', 'guard-end', 'guard-pair2', 'guard-window', 'logins-ask', 'items', 'update-channel', 'macbrowser', 'chrome-store', ...(updateKind() ? ['update-now'] : []), ...(hasHelper() ? ['guard-set'] : []), ...(hasLoginsHelper() ? ['logins-key', 'logins-share'] : []), ...(canBindHere() ? ['logins-bind'] : []), ...(canMintHere() ? ['logins-mint'] : [])];
 /** The update fields of the hello and the stats: the step of an update that runs, and whether a newer version is out. */
 const availableNow = () => {
   const a = availableHere();
@@ -323,6 +326,9 @@ export function startMacAgent() {
 }
 
 /** Tests: the channel drops like on a network change (no close frame); the agent reconnects by itself. */
+/** The stats of the live channel (every 60 s); tests send them at once. */
+let sendStats: () => Promise<void> = async () => {};
+export const _sendStats = () => sendStats();
 export function _dropChannel() {
   ws?.terminate();
 }
@@ -410,8 +416,11 @@ function connect(server: string) {
     status.error = null;
     // caps "spawn": this Mac runs whole task sessions for the server (procs below). "logins-bind": the logins helper
     // here is the signed bundle (asked first, at most 3 s).
-    void Promise.race([refreshBind().catch(() => false), new Promise((r) => setTimeout(r, 3_000))]).then(() => send({ t: 'hello', host: process.env.TASKDESK_MAC_NAME || os.hostname().replace(/\.local$/, ''), label: displayNameHere(), version: process.env.npm_package_version || pkgVersion() || '', commit: running()?.commit.slice(0, 7), channel: computerChannel() ?? 'edge', agent: AGENT, platform: process.platform, caps: ['spawn', 'resume', 'mcp-relay', 'passkey', 'guard', 'guard-ask', 'guard-end', 'guard-pair2', 'guard-window', 'logins-ask', 'items', 'update-channel', 'macbrowser', 'chrome-store', ...(updateKind() ? ['update-now'] : []), ...(hasHelper() ? ['guard-set'] : []), ...(hasLoginsHelper() ? ['logins-key', 'logins-share'] : []), ...(canBindHere() ? ['logins-bind'] : []), ...(canMintHere() ? ['logins-mint'] : [])], guard: guardInfo(), home: os.homedir(), port: Number(process.env.TASKDESK_PORT ?? 5270), node: process.execPath, ...machine(), claude: claudeHere(), ...agentsNow(), ...chromePortHere(server), ...updateNow() }));
-    stats = setInterval(() => send({ t: 'stats', ...machine(), channel: computerChannel() ?? 'edge', claude: claudeHere(), ...agentsNow(), ...chromePortHere(server), ...updateNow() }), 60_000);
+    void Promise.race([refreshBind().catch(() => false), new Promise((r) => setTimeout(r, 3_000))]).then(() => send({ t: 'hello', host: process.env.TASKDESK_MAC_NAME || os.hostname().replace(/\.local$/, ''), label: displayNameHere(), version: process.env.npm_package_version || pkgVersion() || '', commit: running()?.commit.slice(0, 7), channel: computerChannel() ?? 'edge', agent: AGENT, platform: process.platform, caps: capsHere(), guard: guardInfo(), home: os.homedir(), port: Number(process.env.TASKDESK_PORT ?? 5270), node: process.execPath, ...machine(), claude: claudeHere(), ...agentsNow(), ...chromePortHere(server), ...updateNow() }));
+    // The stats carry the caps too: a helper replaced while the channel stays (install.sh swaps the signed logins helper
+    // without a service restart) changes them, and the server must know (logins-mint: Touch ID for sealed sign-ins).
+    sendStats = () => refreshBindIfChanged().then(() => void send({ t: 'stats', ...machine(), caps: capsHere(), channel: computerChannel() ?? 'edge', claude: claudeHere(), ...agentsNow(), ...chromePortHere(server), ...updateNow() }));
+    stats = setInterval(() => void sendStats(), 60_000);
     // An update's steps (started here, from the phone, or by the Mac's own Update Now) go to the server as they come.
     lastFeed = JSON.stringify(progressHere());
     progress = setInterval(() => {

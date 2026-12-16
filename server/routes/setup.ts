@@ -211,7 +211,7 @@ async function startSetupNow(ctx: Ctx, want: string[] | null): Promise<{ task: T
   });
   saveStored(ctx.person, { ...loadStored(ctx.person), task: task.id });
   // A Taskdesk line, not the person's message: the chat shows only its first line, not the whole brief.
-  void send(task.id, task.prompt, 'continue', 'system', undefined, { person: ctx.person ?? null });
+  void send(task.id, task.prompt, 'continue', 'system', undefined, { person: ctx.person ?? null, origin: { kind: 'automation', jobId: 'setup' } });
   broadcast({ type: 'setup-items', ...(ctx.person ? { person: ctx.person } : {}) });
   return { task };
 }
@@ -236,7 +236,7 @@ export async function startMovedSetup(ctx: Ctx, o: { title: string; lead: string
   });
   o.copy(task.id);
   saveStored(ctx.person, { ...loadStored(ctx.person), task: task.id });
-  void send(task.id, `${o.lead}\n\n${task.prompt}`, 'continue', 'system', undefined, { person: ctx.person ?? null });
+  void send(task.id, `${o.lead}\n\n${task.prompt}`, 'continue', 'system', undefined, { person: ctx.person ?? null, origin: { kind: 'automation', jobId: 'setup' } });
   broadcast({ type: 'setup-items', ...(ctx.person ? { person: ctx.person } : {}) });
   return task;
 }
@@ -348,7 +348,7 @@ async function onboardingRoute(ctx: Ctx, body: Record<string, unknown>) {
     let note: string | undefined;
     if (then === 'agent') {
       const ready = DEMO || (await modelsReady(person, claudeBin())).ready;
-      if (!ready) note = 'No model is ready, so no setup task started; the checklist stays open.';
+      if (!ready) note = 'No model is ready, so no setup chat started; the checklist stays open.';
       else {
         const r = await startSetupAgent(ctx, null);
         if ('error' in r) note = r.error;

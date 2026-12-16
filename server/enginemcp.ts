@@ -97,7 +97,7 @@ export const CALLER = 'connectors';
 const CALLER_TOOLS = [
   {
     name: 'call_tool',
-    description: 'Call any tool of a task connector. Without tool: list its tools.',
+    description: 'Call any tool of a connector of this chat. Without tool: list its tools.',
     inputSchema: { type: 'object', properties: { server: { type: 'string' }, tool: { type: 'string' }, arguments: { type: 'object' } }, required: ['server'] },
   },
 ];
@@ -122,7 +122,7 @@ async function callerAnswer(taskId: string, msg: Rpc): Promise<Answer> {
   // The taskdesk tools too: agy may not show ask_user or report_done (it shows only a few tools per server).
   const own = a.server === 'taskdesk' && taskdeskHandler ? { request: (m: Rpc) => taskdeskHandler!(taskId, m) as Promise<Answer> } : null;
   const link = own ?? (a.server ? links?.get(a.server) : undefined);
-  if (!link) return text(`No connector "${a.server ?? ''}" here. This task's connectors: ${['taskdesk', ...(links?.keys() ?? [])].join(', ')}.`, true);
+  if (!link) return text(`No connector "${a.server ?? ''}" here. This chat's connectors: ${['taskdesk', ...(links?.keys() ?? [])].join(', ')}.`, true);
   if (p.name === 'list_tools' || (p.name === 'call_tool' && !a.tool)) {
     const r = await link.request({ id: 0, method: 'tools/list' });
     if (r.error) return text(r.error.message, true);
@@ -148,7 +148,7 @@ export async function handleEngineMcp(taskId: string, server: string, msg: Rpc):
   if (msg.id === undefined || msg.id === null) return null;
   if (server === CALLER && !sets.get(taskId)?.has(CALLER)) return callerAnswer(taskId, msg);
   const link = sets.get(taskId)?.get(server);
-  if (!link) return { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `Taskdesk: no connector "${server}" in this task's turn.` } };
+  if (!link) return { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `Taskdesk: no connector "${server}" in this chat's turn.` } };
   return link.request(msg);
 }
 

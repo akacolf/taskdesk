@@ -55,7 +55,7 @@ function notifyText(server, fresh, L = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) 
   const why =
     t.pending === 'ask' || t.asking ? L('Has a question') : t.pending === 'done' ? L('Is done') : t.pending === 'limit' ? L('Hit a usage limit') : t.pending === 'error' ? L('Stopped with an error') : t.pending === 'stopped' ? L('Stopped') : L('Needs you');
   const more = fresh.length > 1 ? ` ${L('(+{n} more)', { n: fresh.length - 1 })}` : '';
-  return { title: `${server}: ${String(t.title || L('A task')).slice(0, 120)}`, body: `${why}${more}` };
+  return { title: `${server}: ${String(t.title || L('A chat')).slice(0, 120)}`, body: `${why}${more}` };
 }
 
 /**

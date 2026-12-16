@@ -229,6 +229,18 @@ test('the Mac keeps its grants across a restart of its service, and its hello en
   assert.equal(guard.getMacGrant(live[0])?.state, 'ended');
 });
 
+test('a live grant with 200 newer requests after it still ends with End now, on the Mac too', async () => {
+  const p = guard.requestMacGrant('ann', t1.id, 'shell', 'x');
+  const text = phoneSigns(p, 120);
+  await guard.approveMacGrant('ann', p.id, text, signText(text));
+  for (let i = 0; i < 210; i++) guard.denyMacGrant('ann', guard.requestMacGrant('ann', `newer-${i}`, 'shell', 'x').id);
+  assert.equal(guard.getMacGrant(p.id)?.state, 'active');
+  assert.ok(guard.macGrantsOf('ann').some((g) => g.id === p.id), 'the phone lists it');
+  const r = JSON.stringify({ v: 1, kind: 'revoke', id: p.id, mac: p.mac });
+  await guard.endMacGrant('ann', p.id, r, signText(r));
+  assert.equal(mac.guardInfo().grants.includes(p.id), false);
+});
+
 test('a grant the server holds but the Mac lost (a new pairing): the job asks again at once and runs after the approval', async () => {
   const p = guard.requestMacGrant('ann', t1.id, 'shell', 'x');
   const text = phoneSigns(p, 120);

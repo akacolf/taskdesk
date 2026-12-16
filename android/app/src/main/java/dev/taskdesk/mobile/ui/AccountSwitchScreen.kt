@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -94,7 +95,7 @@ fun AccountSwitchScreen(api: Api, login: Boolean?, offline: Boolean, onSwitched:
         busy = id
         scope.launch {
             runCatching { api.reloginAccount(id) }
-                .onSuccess { note = Note(true, tr("Taskdesk signs {name} in again by itself; its own task shows how it goes.", "name" to a.title)); error = null }
+                .onSuccess { note = Note(true, tr("Taskdesk signs {name} in again by itself; its own chat shows how it goes.", "name" to a.title)); error = null }
                 .onFailure { error = it.message }
             busy = null
         }
@@ -104,14 +105,27 @@ fun AccountSwitchScreen(api: Api, login: Boolean?, offline: Boolean, onSwitched:
     Page(if (login == true) tr("Sign in again") else tr("Switch account"), onBack) {
         item {
             Text(
-                if (login != null) AccountRules.lede(login) else tr("Put an account first for new tasks. Tasks that wait on a usage limit go on with it."),
+                if (login != null) AccountRules.lede(login) else tr("Put an account first for new chats. Chats that wait on a usage limit go on with it."),
                 style = MaterialTheme.typography.bodyMedium, color = p.inkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).widthIn(max = 640.dp),
             )
         }
         note?.let { n -> item { NoteRow(n) } }
         error?.let { e -> item { Text(e, color = p.danger, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) } }
         when {
-            accounts == null && error == null -> item { SkeletonRows(3) }
+            accounts == null && error == null -> items(2, key = { "acct-skel-$it" }) { i ->
+                Panel {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Skeleton(width = 20.dp, height = 20.dp, radius = 10.dp)
+                            Skeleton(width = if (i == 0) 136.dp else 112.dp, height = 14.dp)
+                            Spacer(Modifier.weight(1f))
+                            Skeleton(width = 64.dp, height = 18.dp, radius = 9.dp)
+                        }
+                        Skeleton(width = if (i == 0) 156.dp else 124.dp, height = 11.dp)
+                        Skeleton(height = 6.dp, radius = 3.dp)
+                    }
+                }
+            }
             accounts != null && shown.isEmpty() -> item { Foot(tr("No Claude account yet.")) }
         }
         shown.forEach { a ->

@@ -43,7 +43,7 @@ enum Demo {
         var issueGroups: [Obj] = []
         var issueLabels: [Obj] = []
         var groups: [Obj] = []
-        var me: Obj = ["person": "demo", "name": "Alice", "multiplayer": false, "workingChip": false, "voice": false,
+        var me: Obj = ["person": "demo", "name": "Alice", "multiplayer": false, "workingChip": false, "voice": false, "chatSteps": "fold",
                        "caps": ["vault": true, "logins": false, "bots": false]]
         /// `-demoTeam 1` (simulator shots, SHOTS_ONLY=bots): a shared server with two more people and two Bots, one of
         /// them offered to Alice (the takeover card, Bot settings' Owner and People). Never in the demo people try.
@@ -53,6 +53,9 @@ enum Demo {
         /// one batch each time: when each comes in (first a tool step, then the agent's message, then a short one).
         var incoming: [Double] = []
         var bugOffers = true
+        /// Settings › Profile › Profile picture (the team flavour only: a shared server): an upload, with a GitHub picture
+        /// to go back to (ProfilePictureRow).
+        var profilePicture: Obj = ["mode": "upload", "sso": true, "from": "GitHub"]
         var reports: [Obj] = []
         // Approvals (Settings › Passwords and keys and the popup): the card payment of "Renew the domain" asks once its chat
         // is opened (askToPay), the same demo moment as Android's Demo.kt.
@@ -201,7 +204,7 @@ enum Demo {
                 ["id": "ib1", "at": now - 60_000, "kind": "assistant", "text": "Morning round done: 14 mails answered, 2 leads added to the CRM, one bug filed as an issue."],
                 ["id": "ib2", "at": now - 25_000, "kind": "activity", "act": "schedule", "text": "Offered to Alice: it is theirs once they take it over", "who": "Bob"],
                 ["id": "ib3", "at": now - 25_000, "kind": "ask", "question": "Take over Inbound Manager?",
-                 "context": "Bob hands this Bot over to you. It then runs as you, with your accounts and logins; its cards, approvals and to-dos come to you, and Bob leaves it. The open tasks it started for Bob come along. Its routines pause: resume them after a look.",
+                 "context": "Bob hands this Bot over to you. It then runs as you, with your accounts and logins; its cards, approvals and to-dos come to you, and Bob leaves it. The open chats it started for Bob come along. Its routines pause: resume them after a look.",
                  "options": [["label": "Take it over", "reply": Takeover.yes], ["label": "No", "reply": Takeover.no]],
                  "links": [Any](), "commands": [Any](), "proposal": ["kind": "takeover", "to": "demo", "from": "bob"]],
             ]
@@ -298,6 +301,9 @@ enum Demo {
             case "/api/issues": return encode(["issues": s.issues, "groups": s.issueGroups, "labels": s.issueLabels, "people": s.people, "me": "demo"])
             case "/api/bots": return encode(s.me["multiplayer"] as? Bool == true ? s.bots : [Any]())
             case "/api/people": return encode(s.people)
+            case "/api/profile-picture":
+                if s.me["multiplayer"] as? Bool == true { return encode(s.profilePicture) }
+                throw Failure(code: 404, message: tr("Not in the demo"))
             // The demo's server browser: sample pages in the live view (DemoLive.swift), as on Android.
             case "/api/browser": return encode(["enabled": true, "profiles": [["name": "demo", "state": "running"]]])
             case "/api/bug-reports": return encode(["sending": false, "offers": s.bugOffers, "reports": s.reports, "repo": "taskdeskdev/taskdesk"])
@@ -307,7 +313,7 @@ enum Demo {
             case "/api/settings/favorites": return encode(["favorites": s.me["favorites"] ?? [Any]()])
             // `-todoStyle advanced` (simulator shots, SHOTS_ONLY=issues): the To-dos tab's Linear-like view; else simple.
             case "/api/settings/personal": return encode(["smartOrder": false, "bots": true, "onlyMine": false, "sameTask": false, "quietFyi": false,
-                                                          "fullContext": false, "todoStyle": UserDefaults.standard.string(forKey: "todoStyle") ?? "simple"])
+                                                          "fullContext": false, "todoStyle": UserDefaults.standard.string(forKey: "todoStyle") ?? "simple", "doneWindow": "14d", "agentTodos": "ask"])
             case "/api/usage": return usage(now)
             case "/api/folders": return encode(["api", "web-app", "admin", "infra", "docs"].enumerated().map { ["path": dir + $1, "recent": $0 < 2] })
             case "/api/places": return encode([["id": "auto", "name": "Auto", "default": true], ["id": "mac", "name": "This server", "default": false, "tasks": 3, "status": ["ok": true, "memAvailableMb": 41_000, "memTotalMb": 64_000]], ["id": "laptop", "name": "Your computer", "mac": true, "default": false, "tasks": 1, "status": ["ok": true, "memAvailableMb": 9_000, "memTotalMb": 16_000]], ["id": "build", "name": "Build server", "ssh": "ci@build.example.com", "default": false, "tasks": 0, "status": ["ok": true, "memAvailableMb": 30_000, "memTotalMb": 32_000]], ["id": "old", "name": "Old box", "ssh": "me@old.example.com", "default": false, "tasks": 0, "status": ["ok": false, "error": "Not reachable"]]])
@@ -327,8 +333,16 @@ enum Demo {
         let b = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? Obj) ?? [:]
         switch url {
         case "/api/push", "/api/push/remove": return ok
+        case "/api/profile-picture":
+            s.profilePicture["mode"] = b["mode"] as? String == "sso" ? "sso" : "upload"
+            return encode(s.profilePicture)
         case "/api/settings/working-chip": s.me["workingChip"] = b["on"] as? Bool == true; return encode(["on": s.me["workingChip"]!])
         case "/api/settings/voice": return encode(["on": false])
+        case "/api/settings/chat-steps":
+            let m = b["mode"] as? String
+            s.me["chatSteps"] = m ?? "fold"
+            if let m { s.me["chatStepsSet"] = m } else { s.me.removeValue(forKey: "chatStepsSet") }
+            return encode(["mode": m.map { $0 as Any } ?? NSNull(), "effective": s.me["chatSteps"]!])
         case "/api/settings/favorites": s.me["favorites"] = b["favorites"] ?? [Any](); return encode(["favorites": s.me["favorites"]!])
         case "/api/settings/language": s.me["language"] = b["language"] as? String ?? "en"; return encode(["language": s.me["language"]!])
         // Bug reports: nothing leaves the demo; a sent one shows in the list as kept.
@@ -353,7 +367,7 @@ enum Demo {
         case "/api/upload": return encode(["path": "/home/alice/.taskdesk/uploads/" + (q("name") ?? "file"), "name": q("name") ?? "file", "size": 0])
         case "/api/voice", "/api/dictate", "/api/dictate/cleanup": throw Failure(code: 400, message: tr("Voice is off in the demo."))
         case "/api/tasks":
-            let t = newTask(s, now, (b["prompt"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "New task", b["cwd"]) // i18n-ignore: demo data
+            let t = newTask(s, now, (b["prompt"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "New chat", b["cwd"]) // i18n-ignore: demo data
             // New task in a project: it goes into it.
             if let pid = b["projectId"] as? String, var info = s.projects, var member = info["taskProjects"] as? [String: String], let id = t["id"] as? String {
                 member[id] = pid
@@ -402,7 +416,7 @@ enum Demo {
             else if let i = s.todos.firstIndex(where: { $0["id"] as? String == id }) { s.todos[i].merge(b) { _, x in x } }
             return ok
         }
-        guard p.count >= 4, p[1] == "tasks", let ti = s.index(p[2]) else { throw Failure(code: 404, message: tr("No such task")) }
+        guard p.count >= 4, p[1] == "tasks", let ti = s.index(p[2]) else { throw Failure(code: 404, message: tr("No such chat")) }
         let id = p[2]
         var list = s.events[id] ?? []
         func work() {
@@ -493,7 +507,7 @@ enum Demo {
     private static func newTask(_ s: State, _ now: Double, _ prompt: String, _ cwd: Any?) -> Obj {
         s.n += 1
         let id = "t\(s.n)"
-        let t: Obj = ["id": id, "title": String((prompt.split(separator: "\n").first ?? "New task").prefix(48)), "cwd": cwd as? String ?? dir + "api", // i18n-ignore: demo data
+        let t: Obj = ["id": id, "title": String((prompt.split(separator: "\n").first ?? "New chat").prefix(48)), "cwd": cwd as? String ?? dir + "api", // i18n-ignore: demo data
                       "status": "working", "busy": true, "updatedAt": now, "now": ["text": newTaskNow]]
         s.tasks.insert(t, at: 0)
         s.events[id] = [["id": "u\(s.n)", "at": now, "kind": "user", "text": prompt, "by": "person", "mode": "continue"]]

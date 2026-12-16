@@ -443,7 +443,7 @@ export function VoiceHead({ voice, onRetry, onCancel, dictated = false }: { voic
           icon={<I.close />}
           disabled={cancelling}
           onClick={cancel}
-          tip={cancelError ?? tr("Stop transcribing; the agent gets the audio and the task goes on · ⌃⌥X")}
+          tip={cancelError ?? tr("Stop transcribing; the agent gets the audio and the chat goes on · ⌃⌥X")}
         >
           {tr("Cancel")}
         </Button>

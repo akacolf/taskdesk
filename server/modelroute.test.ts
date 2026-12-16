@@ -141,7 +141,7 @@ test('route modes: effort windows, clamping, equal splits and fail-safes per mod
   // Balanced parsing: low / medium / high
   assert.deepEqual(parsePickIn('balanced', '{"model":"fast","effort":"low","reason":"Lookup."}'), { model: 'sonnet', effort: 'low', reason: 'Lookup.' });
   assert.deepEqual(parsePickIn('balanced', '{"model":"strong","effort":"high","reason":"Race."}'), { model: 'opus', effort: 'high', reason: 'Race.' });
-  assert.deepEqual(parsePickIn('balanced', 'no idea'), { model: 'opus', effort: 'medium', reason: 'The router gave no clear answer, so the task runs on the strong model.' });
+  assert.deepEqual(parsePickIn('balanced', 'no idea'), { model: 'opus', effort: 'medium', reason: 'The router gave no clear answer, so the chat runs on the strong model.' });
 
   // Quality parsing: always Opus, only medium / high
   assert.deepEqual(parsePickIn('quality', '{"effort":"medium","reason":"Routine UI."}'), { model: 'opus', effort: 'medium', reason: 'Routine UI.' });

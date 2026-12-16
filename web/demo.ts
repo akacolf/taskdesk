@@ -6,6 +6,7 @@
 // (tested in demo.test.ts); web/demomode.ts puts them between the app and the network.
 import data from './demo.json' with { type: 'json' };
 import { t as tr } from './i18n.ts';
+import { matches } from './search.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Obj = Record<string, any>;
@@ -127,7 +128,7 @@ const missing = (what = 'Not in the demo'): DemoAnswer => ({ status: 404, body: 
 function newTask(s: DemoState, now: number, prompt: string, cwd: unknown, d: DemoData): Obj {
   s.n += 1;
   const id = `t${s.n}`;
-  const title = (prompt.split('\n')[0] || 'New task').slice(0, 48);
+  const title = (prompt.split('\n')[0] || 'New chat').slice(0, 48);
   const t: Obj = { id, title, cwd: typeof cwd === 'string' && cwd ? cwd : `${d.dir}api`, status: 'working', busy: true, updatedAt: now, now: { text: d.newTaskNow } };
   s.tasks.unshift(t);
   s.events[id] = [{ id: `u${s.n}`, at: now, kind: 'user', text: prompt, by: 'person', mode: 'continue' }];
@@ -153,8 +154,8 @@ export function handle(s: DemoState, method: string, path: string, body: unknown
       case '/api/tasks':
         return ok(q.get('archived') === 'none' ? activeList(s, now) : s.tasks);
       case '/api/tasks/archive': {
-        const words = (q.get('q') ?? '').toLowerCase();
-        return ok({ tasks: s.tasks.filter((t) => t.status === 'archived' && String(t.title).toLowerCase().includes(words)), next: null });
+        const query = q.get('q') ?? '';
+        return ok({ tasks: s.tasks.filter((t) => t.status === 'archived' && matches([t.title, t.prompt, t.brief, t.cwd, t.id], query)), next: null });
       }
       case '/api/me':
         return ok({ person: d.person.id, name: d.person.name, multiplayer: false, admin: true, demo: true });
@@ -231,7 +232,7 @@ export function handle(s: DemoState, method: string, path: string, body: unknown
   if (url === '/api/tasks' && method === 'POST') {
     const todo = b.todo as Obj | undefined;
     const own = todo?.id ? s.todos.find((x) => x.id === todo.id) : undefined;
-    return ok(newTask(s, now, String(own?.text ?? (typeof b.prompt === 'string' && b.prompt.trim() ? b.prompt : 'New task')), b.cwd, d));
+    return ok(newTask(s, now, String(own?.text ?? (typeof b.prompt === 'string' && b.prompt.trim() ? b.prompt : 'New chat')), b.cwd, d));
   }
   if (p[1] === 'settings' && p.length === 3) {
     // Settings the person changes in the demo stay for the demo only.

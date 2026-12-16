@@ -247,10 +247,10 @@ enum ApproveActions {
         do {
             let window = MacGuardKey.window
             let text = MacGuardKey.grantText(g, window: window)
-            let reason = (window == 0 ? tr("Let the server use your computer ({scope}) for this step", ["scope": g.scopeText]) : tr("Open your computer to the server for all tasks for {time}", ["time": MacGuardKey.windowText(window)])) + ": \(g.reason)"
+            let reason = (window == 0 ? tr("Let the server use your computer ({scope}) for this step", ["scope": g.scopeText]) : tr("Open your computer to the server for all chats for {time}", ["time": MacGuardKey.windowText(window)])) + ": \(g.reason)"
             let signature = try await MacGuardKey.sign(text, reason: reason)
             _ = try await api.send("/api/vault/mac/\(g.id)/approve", method: "POST", body: ["text": text, "signature": signature], timeout: 40)
-            return (true, window == 0 ? tr("Approved for this step.") : tr("Your computer is open for all tasks until {time}.", ["time": Date().addingTimeInterval(Double(window * 60)).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))]))
+            return (true, window == 0 ? tr("Approved for this step.") : tr("Your computer is open for all chats until {time}.", ["time": Date().addingTimeInterval(Double(window * 60)).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))]))
         } catch MacGuardKey.Failure.cancelled {
             return nil
         } catch { return (false, error.localizedDescription) }

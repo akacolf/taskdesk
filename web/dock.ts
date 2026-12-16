@@ -136,7 +136,7 @@ export function cardFolded(cardId: string, sent: number, f: CardFold): boolean {
 /** What the folded line of the open card says. `t`: the app's translator (Dock.tsx passes useT's). */
 export function foldLineText(card: AskEv | DoneEv, t: (k: string, v?: Record<string, string>) => string = (k, v) => k.replace(/\{(\w+)\}/g, (_, n) => v?.[n] ?? '')): string {
   if (card.kind === 'done') return t('Done · {text}', { text: firstLine(card.summary) });
-  if (card.proposal?.kind === 'risky-login' || card.proposal?.kind === 'hard-site') return t('Taskdesk warns · {text}', { text: firstLine(card.question) });
+  if (card.proposal?.kind === 'risky-login' || card.proposal?.kind === 'hard-site' || card.proposal?.kind === 'site-blocked') return t('Taskdesk warns · {text}', { text: firstLine(card.question) });
   return card.proposal ? t('Taskdesk suggests · {text}', { text: firstLine(card.question) }) : firstLine(card.question);
 }
 const firstLine = (t: string): string => t.replace(/[*`_#>]/g, '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
@@ -275,8 +275,8 @@ export function doneAnswers(events: ChatEvent[]): Record<string, DoneAnswer> {
         if (t === r || t.startsWith(`${r}\n\n`)) note = t.slice(r.length);
       }
       if (note !== null) {
-        // "(Started as their own tasks: …)" is Taskdesk's, not the person's.
-        note = note.split('\n\n').filter((b) => !b.trim().startsWith('(Started as their own tasks')).join('\n\n').trim();
+        // "(Started as their own chats: …)" is Taskdesk's, not the person's (older events say "tasks").
+        note = note.split('\n\n').filter((b) => !/^\(Started as their own (chats|tasks)/.test(b.trim())).join('\n\n').trim();
         out[waiting.id] = { evId: e.id, note };
       }
       waiting = null;

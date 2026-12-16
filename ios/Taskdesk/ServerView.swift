@@ -34,14 +34,14 @@ struct ServerUpdatesSections: View {
     var body: some View {
         Group {
             if let note {
-                Section { Label(note.text, systemImage: note.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(note.ok ? Color.green : Color.red).font(.subheadline) }
+                Section { ResultLabel(text: note.text, ok: note.ok) }
             }
             if let t = track, t.mismatch { trackSection(t) }
             if let p = progress { progressSection(p) }
             if Host.isServer, let u = update {
                 updates(u)
             } else if Host.isServer, !loaded, store.pairing?.isDemo != true {
-                Section { SkeletonRows(count: 2) }
+                Section { SkeletonRows(count: 2, trailing: .value) }
             } else if let c = care {
                 let up = CareRules.updateLine(c.update)
                 Section {
@@ -350,7 +350,7 @@ struct ServerUpdatesSections: View {
         var parts: [String] = []
         if let u, u.installed {
             if u.admin == true {
-                parts.append(tr("Checks every 5 minutes and installs a new version by itself. While tasks work, a restart waits: at most one every 45 minutes") + ". " + (ServerInfo.channels.first { $0.id == ServerInfo.channelId(u.channel) }?.tip ?? ""))
+                parts.append(tr("Checks every 5 minutes and installs a new version by itself. While chats work, a restart waits: at most one every 45 minutes") + ". " + (ServerInfo.channels.first { $0.id == ServerInfo.channelId(u.channel) }?.tip ?? ""))
             } else {
                 parts.append(u.admins?.isEmpty == false ? tr("{admins} can change the channel and automatic updates.", ["admins": u.admins!.joined(separator: ", ")]) : tr("An admin of the server can change the channel and automatic updates."))
             }
@@ -388,7 +388,7 @@ struct ServerUpdatesSections: View {
                     startUpdate()
                 } label: {
                     HStack {
-                        Text(u.state == "waiting" ? tr("Update now, tasks resume") : tr("Update now"))
+                        Text(u.state == "waiting" ? tr("Update now, chats resume") : tr("Update now"))
                         Spacer()
                     }
                 }
@@ -408,7 +408,7 @@ struct ServerUpdatesSections: View {
     /// to this app's channel (an admin; the desktop app follows the server); or move this app: store, beta or the team's test.
     @ViewBuilder private func trackSection(_ t: TrackReport) -> some View {
         Section {
-            Label(t.warning ?? tr("This app is not on the server's channel."), systemImage: "exclamationmark.triangle.fill")
+            Label(t.warning ?? tr("This app is not on the server's channel."), systemImage: "exclamationmark.triangle")
                 .foregroundStyle(Color.orange).font(.subheadline)
             ForEach(Array(t.actions.enumerated()), id: \.offset) { _, a in
                 if a.kind == "switch", let c = a.channel {
@@ -424,7 +424,7 @@ struct ServerUpdatesSections: View {
     }
 
     private func waitLine(_ u: ServerUpdate) -> String {
-        var s = u.working.map { $0 == 1 ? tr("1 task works") : tr("{n} tasks work", ["n": $0]) } ?? tr("Waits for no task working")
+        var s = u.working.map { $0 == 1 ? tr("1 chat works") : tr("{n} chats work", ["n": $0]) } ?? tr("Waits for no chat working")
         if let w = u.waitUntil { s += tr(", by {time} at the latest", ["time": Date(timeIntervalSince1970: w / 1000).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))]) }
         return s
     }

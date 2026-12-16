@@ -178,7 +178,9 @@ function setPref(key, value) {
 // The menus, dialogs and start pages follow the language the page uses (web/i18n.ts tells it through preload's
 // setLanguage); kept in prefs.json so the start page before the server answers speaks it too.
 i18n.setLang(readPrefs().lang);
+const { installFrontGuard } = require('./frontguard.cjs');
 let win = null;
+let guardAutoRaise;
 let dict = null;
 
 function halves() {
@@ -300,10 +302,6 @@ ipcMain.on('window:clicked', (e) => {
   w.focus();
 });
 
-// A task newly needs the person (web/App.tsx, Settings › Chats › "Bring Taskdesk to the front", on by default):
-// the window that asked comes to the front. Only the main window's top frame may ask, and
-// nothing happens while Taskdesk is already the active app (no jumping while the person works in it). Answers true
-// when it brought the window forward: the page then opens the task that needs the person, and only then.
 // A picture of the window for a bug report (web/BugReport.tsx): JPEG, longest side at most 2000 px. Only the app's own
 // windows ask (the page itself, not a frame in it).
 ipcMain.handle('window:capture', async (e) => {
@@ -334,10 +332,12 @@ ipcMain.handle('clipboard:write', (e, text) => {
   return true;
 });
 
+// Only a new Needs you task with automatic raising enabled can arm the keyboard guard.
 ipcMain.handle('window:front', (e) => {
   const w = BrowserWindow.fromWebContents(e.sender);
   if (!w || w.isDestroyed() || w !== win || !e.senderFrame || e.senderFrame.parent) return false;
   if (appActive()) return false;
+  guardAutoRaise();
   if (w.isMinimized()) w.restore();
   // app.focus({ steal: true }) does nothing on current macOS (apps may no longer take the focus themselves), so the
   // app asks Launch Services, like a click on its Dock icon: `open -a` on its own bundle activates this running app.
@@ -876,7 +876,7 @@ app.on('web-contents-created', (_e, contents) => {
   if (contents.getType() !== 'webview') return;
   // Keys inside the preview's page never reach Taskdesk's page: ⌘[ / ⌘] go back and forward here, like Chrome.
   contents.on('before-input-event', (ev, input) => {
-    if (input.type !== 'keyDown' || !(input.meta || input.control) || input.alt || input.shift) return;
+    if (ev.defaultPrevented || input.type !== 'keyDown' || !(input.meta || input.control) || input.alt || input.shift) return;
     const h = contents.navigationHistory;
     if (input.key === '[' && h.canGoBack()) h.goBack();
     else if (input.key === ']' && h.canGoForward()) h.goForward();
@@ -1005,6 +1005,7 @@ let meshNode = null;
 let meshStarting = null;
 let meshHooked = false;
 // One network check at a time, and its answer for 4 s: the window's bar and the offline page share it.
+const meshStuck = mesh.createStuckTracker();
 let netLast = null;
 let netRun = null;
 function netReport(force = false) {
@@ -1015,7 +1016,11 @@ function netReport(force = false) {
       server: () => netcheck.probeServer({ url: URL, headers: meshHeaders(), mesh: !!MESH, control: MESH?.control, ensureMesh }),
       mesh: !!MESH,
     })
-    .then((r) => (netLast = r))
+    .then((r) => {
+      netLast = r;
+      if (MESH && meshNode && meshStuck.noteReport(r)) void restartMesh('stuck');
+      return r;
+    })
     .finally(() => (netRun = null));
   return netRun;
 }
@@ -1134,6 +1139,57 @@ async function ensureChromeRelay() {
     relay = null;
     relayPort = 0;
   }
+}
+
+/**
+ * Restart a stuck Taskdesk network helper: its stale connections end with it, so the window, the computer channel and
+ * the Mac's local service connect again at once instead of waiting on heartbeats or tsnet's 120 s watchdog.
+ */
+let meshRestarting = null;
+function restartMesh(why, expectNode = meshNode) {
+  if (!MESH || !expectNode || meshNode !== expectNode || meshRestarting || quitting() || joining) return meshRestarting;
+  meshRestarting = (async () => {
+    try {
+      if (meshNode !== expectNode || quitting() || joining) return;
+      meshStuck.noteRestart();
+      console.log(`[mesh] no way to the server (${why}): starting the helper again`);
+      await stopMeshAndWait();
+      await ensureMesh();
+    } catch (err) {
+      console.log(`[mesh] restart (${why})`, err?.message || err);
+    } finally {
+      meshRestarting = null;
+    }
+  })();
+  return meshRestarting;
+}
+
+/**
+ * Back from sleep or a network change with a server on the Taskdesk network: when the helper no longer reaches the
+ * server, start it again (`afterWake` in mesh.cjs has the why).
+ */
+let wakeCheck = null;
+function recoverMesh(why = 'wake') {
+  if (!MESH || !meshNode || wakeCheck || meshRestarting) return wakeCheck || meshRestarting;
+  const node = meshNode;
+  wakeCheck = (async () => {
+    try {
+      const verdict = await mesh.afterWake({
+        online: () => net.isOnline(),
+        probe: async () => {
+          const r = await fetch(`${URL}/`, { headers: { 'x-taskdesk': '1', ...meshHeaders() }, cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(4000) });
+          return mesh.probeAnswered(r);
+        },
+      });
+      if (verdict !== 'restart' || meshNode !== node || quitting() || joining) return;
+      await restartMesh(why, node);
+    } catch (err) {
+      console.log(`[mesh] recover (${why})`, err?.message || err);
+    } finally {
+      wakeCheck = null;
+    }
+  })();
+  return wakeCheck;
 }
 
 function stopMesh() {
@@ -1346,14 +1402,24 @@ function retryNow({ keepAttempts = false } = {}) {
   void load();
 }
 
-// Network back: the offline page's own `online` event covers the page; this covers a changed network (Wi-Fi switch,
-// Tailscale up) where the page saw no event.
+// Network back or changed: the offline page's own `online` event covers the page; this covers a changed network (Wi-Fi
+// switch, hotspot, VPN toggle, slow Wi-Fi after wake) where the page or netmon saw no event.
 function watchNetwork() {
   let wasOnline = net.isOnline();
+  let lastNet = mesh.networkKey();
   setInterval(() => {
     const online = net.isOnline();
-    if (online && !wasOnline) (retryNow(), computer?.retryNow());
+    const netKey = mesh.networkKey();
+    const changed = online && (!wasOnline || (netKey && netKey !== lastNet));
     wasOnline = online;
+    if (netKey) lastNet = netKey;
+    if (changed) {
+      retryNow();
+      computer?.retryNow();
+      for (const slot of watchers.values()) slot.watcher?.poke();
+      void recoverMesh('network');
+      void recoverWatchers('network');
+    }
   }, 2000);
 }
 
@@ -1394,6 +1460,7 @@ let mainOpened = false; // the main window was opened in this run (lifecycle.aft
 function createWindow() {
   mainOpened = true;
   win = new BrowserWindow(mainWindowOptions(startBounds(), path.join(__dirname, 'preload.cjs'), undefined, undefined, nativeTheme.shouldUseDarkColors));
+  guardAutoRaise = installFrontGuard(win);
   taskbarDetails(win);
   win.once('ready-to-show', () => {
     showMainWindow(win, startBounds());
@@ -1726,7 +1793,7 @@ async function confirmOnComputer({ task, command, kind, purpose, timeoutMs }) {
       parent.flashFrame(true);
     }
     if (Notification.isSupported()) new Notification({ title: L('Taskdesk asks'), body: message }).show();
-    const buttons = [L('Allow for this task'), L('Don’t allow'), ...(full ? [L('Show the command')] : [])];
+    const buttons = [L('Allow for this chat'), L('Don’t allow'), ...(full ? [L('Show the command')] : [])];
     for (;;) {
       const r = await box({ type: 'question', title: L('Run on this computer?'), message, detail, buttons, defaultId: 1, cancelId: 1, noLink: true });
       if (ac.signal.aborted) return false;
@@ -1909,7 +1976,7 @@ function menu() {
     ...(MAC ? [] : [{
       label: L('File'),
       submenu: [
-        item('New Task', 'new', 'Cmd+N'),
+        item('New Chat', 'new', 'Cmd+N'),
         item('Command Palette…', 'palette', 'Cmd+K'),
         { type: 'separator' },
         ...appItems,
@@ -1918,7 +1985,7 @@ function menu() {
         { label: L('Set Up a New Server…'), click: () => openNewServer() },
         ...taskdeskCloudItems(),
         ...cloudItems(),
-        ...(computer ? [{ label: computerLabel(), enabled: false }, ...(computer.grants().size ? [{ label: L('Ask Again for Every Task'), click: () => (computer.forgetGrants(), menu()) }] : [])] : []),
+        ...(computer ? [{ label: computerLabel(), enabled: false }, ...(computer.grants().size ? [{ label: L('Ask Again for Every Chat'), click: () => (computer.forgetGrants(), menu()) }] : [])] : []),
         ...(upd && upd.state() !== 'off' ? [{ type: 'separator' }, { label: updateLabel(), click: () => updateNow() }] : []),
         { type: 'separator' },
         { role: 'quit', label: WIN ? L('Exit') : L('Quit') },
@@ -1941,7 +2008,7 @@ function menu() {
     {
       label: L('File'),
       submenu: [
-        item('New Task', 'new', 'Cmd+N'),
+        item('New Chat', 'new', 'Cmd+N'),
         item('Command Palette…', 'palette', 'Cmd+K'),
         { type: 'separator' },
         serverMenu(),
@@ -1967,7 +2034,7 @@ function menu() {
           ],
         },
     {
-      label: L('Task'),
+      label: L('Chat'),
       submenu: [
         // The same names and keys as ⌘K (commands in web/App.tsx).
         item('Write a Reply', 'reply', 'Enter', true),
@@ -1979,13 +2046,13 @@ function menu() {
         { type: 'separator' },
         item('Stop Agent', 'stop', 'X', true),
         item('Rewind…', 'rewind', 'Shift+R', true),
-        item('End Workflow', 'unschedule'),
+        item('End Schedule', 'unschedule'),
         { type: 'separator' },
         item('Model…', 'model'),
         item('Run On…', 'place', 'Shift+P', true),
         { type: 'separator' },
         item('Open a Link…', 'links', 'L', true),
-        item('Terminal in Task Folder', 'terminal', 'T', true),
+        item('Terminal in Chat Folder', 'terminal', 'T', true),
         item('Rename…', 'rename'),
       ],
     },
@@ -1995,13 +2062,13 @@ function menu() {
         // Same names and order as the tabs of the web app (TABS in web/App.tsx), so ⌘1 to ⌘5 open the same view.
         item('Needs You', 'tab-input', 'Cmd+1'),
         item('Working', 'tab-working', 'Cmd+2'),
-        item('Archive', 'tab-archived', 'Cmd+3'),
+        item('Archived', 'tab-archived', 'Cmd+3'),
         item('Later', 'tab-reminders', 'Cmd+4'),
         item('Scheduled', 'tab-workflows', 'Cmd+5'),
         { type: 'separator' },
-        item('Next Task', 'next', 'J', true),
-        item('Previous Task', 'prev', 'K', true),
-        item('Search Tasks', 'search', '/', true),
+        item('Next Chat', 'next', 'J', true),
+        item('Previous Chat', 'prev', 'K', true),
+        item('Search Chats', 'search', '/', true),
         { type: 'separator' },
         item('To-dos', 'todos', 'G T', true),
       ],
@@ -2402,6 +2469,8 @@ async function startWatcher(e) {
       if (watchersOff()) return void stopWatcher(e.id);
       base = `http://127.0.0.1:${port}`;
       headers = { [mesh.HEADER]: node.secret };
+      slot.base = base;
+      slot.headers = headers;
       node.child.on('exit', () => {
         if (slot.stopped) return;
         // The background node ended by itself: try again at the next sync.
@@ -2455,6 +2524,32 @@ async function stopWatcher(id) {
 /** Every watcher stopped and its background node gone (before a switch restarts the app). */
 async function stopAllWatchers() {
   await Promise.all([...watchers.keys()].map((id) => stopWatcher(id).catch(() => {})));
+}
+/** Back from sleep or a network change: restart any background mesh helper that no longer reaches its server. */
+function recoverWatchers(why = 'wake') {
+  for (const slot of watchers.values()) {
+    if (!slot.node || !slot.base || slot.stopped || slot.wakeCheck) continue;
+    const node = slot.node;
+    slot.wakeCheck = (async () => {
+      try {
+        const verdict = await mesh.afterWake({
+          online: () => net.isOnline(),
+          probe: async () => {
+            const r = await fetch(`${slot.base}/`, { headers: { 'x-taskdesk': '1', ...(slot.headers || {}) }, cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(4000) });
+            return mesh.probeAnswered(r);
+          },
+        });
+        if (verdict !== 'restart' || slot.stopped || slot.node !== node || watchers.get(slot.id) !== slot || quitting() || joining) return;
+        console.log(`[watch ${slot.id}] no way to the server (${why}): starting its helper again`);
+        await stopWatcher(slot.id);
+        void syncWatchers();
+      } catch (err) {
+        console.log(`[watch ${slot.id}] recover (${why})`, err?.message || err);
+      } finally {
+        slot.wakeCheck = null;
+      }
+    })();
+  }
 }
 function killWatchers() {
   for (const slot of watchers.values()) {
@@ -2963,7 +3058,7 @@ function cloudItems() {
           defaultId: 1,
           cancelId: 1,
           message: L('Delete this server at {provider}?', { provider: name }),
-          detail: L('Taskdesk does not delete it for you. This opens the server “{server}” in {provider}’s console, where you delete it. Everything on it (tasks, files, sign-ins) goes with it, and {provider} stops billing it.', { server: c.name || c.id, provider: name }),
+          detail: L('Taskdesk does not delete it for you. This opens the server “{server}” in {provider}’s console, where you delete it. Everything on it (chats, files, sign-ins) goes with it, and {provider} stops billing it.', { server: c.name || c.id, provider: name }),
         });
         if (r.response === 0) void shell.openExternal(cloudCreate.PROVIDERS[c.provider].consoleUrl(c.id));
       },
@@ -3327,6 +3422,8 @@ app.whenReady().then(() =>
       retryNow(); // back from sleep while waiting: try at once, not after the backoff
       computer?.retryNow();
       for (const slot of watchers.values()) slot.watcher?.poke();
+      void recoverMesh('wake');
+      void recoverWatchers('wake');
     }, 1000),
   ),
 );

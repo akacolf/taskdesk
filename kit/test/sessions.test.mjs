@@ -76,6 +76,7 @@ test('agy offsets and bodies stored as bytes (BLOB) split the same; more own cal
   assert.equal(ownAgy('You summarize task requests in one plain sentence.'), true)
   assert.equal(ownAgy('Reply with exactly: Signed in to Antigravity.'), true)
   assert.equal(ownAgy('You pick the working folder for a new task of a coding agent.'), true)
+  assert.equal(ownAgy('You pick the working folder for a new chat of a coding agent.'), true)
   assert.equal(ownAgy('You summarized my notes wrong'), false)
 })
 

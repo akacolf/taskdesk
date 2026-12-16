@@ -13,9 +13,9 @@ object SettingsRules {
     /** The Behavior row's hint: what differs from the defaults, else "Default". */
     fun behaviorSummary(autoNext: Boolean, workingChip: Boolean, voiceOff: Boolean, linksInApp: Boolean, chatFullWidth: Boolean = false): String {
         val on = buildList {
-            if (autoNext) add(tr("Next task"))
+            if (autoNext) add(tr("Next chat"))
             if (chatFullWidth) add(tr("Chat full width"))
-            if (workingChip) add(tr("Working chip"))
+            if (workingChip) add(tr("Working separately"))
             if (voiceOff) add(tr("Voice off"))
             if (linksInApp) add(tr("Links in app"))
         }
@@ -88,8 +88,9 @@ object SettingsRules {
         RowState.None -> null
     }
 
-    /** A Claude account's row state (GET /api/accounts). */
-    fun rowState(a: AccountUsage, now: Double = System.currentTimeMillis().toDouble()): RowState {
+    /** A Claude account's row state (GET /api/accounts). [inUse]: "In use" from the server (InUseState.claude); null
+     *  (an older server): the account's own `active`. */
+    fun rowState(a: AccountUsage, now: Double = System.currentTimeMillis().toDouble(), inUse: Boolean? = null): RowState {
         if (a.expired == true) return RowState.SignedOut(tr("Sign-in expired"))
         when (accountState(a, now)) {
             "rejected" -> return RowState.SignedOut(tr("Token rejected"))
@@ -99,11 +100,11 @@ object SettingsRules {
             "capped" -> return RowState.Capped(a.capped?.until)
         }
         if (a.hasToken == false) return RowState.SignedOut(tr("No token"))
-        if (a.active == true) return RowState.InUse
+        if (inUse ?: (a.active == true)) return RowState.InUse
         return if (a.mayUse == false) RowState.None else RowState.Ready
     }
 
-    /** An agent's account row state ([inUse]: the account new tasks take, [inUseId]). */
+    /** An agent's account row state ([inUse]: the account new tasks take, InUseState from the server). */
     fun rowState(a: ProviderUsage, inUse: Boolean, now: Double = System.currentTimeMillis().toDouble()): RowState = when {
         !a.ready -> RowState.SignedOut(if (Regex("^not signed in", RegexOption.IGNORE_CASE).containsMatchIn(a.status)) tr("Not signed in") else tr("Not ready"))
         limit(a, now) != null -> RowState.Limited(limit(a, now)?.resetsAt)
@@ -125,9 +126,9 @@ object SettingsRules {
     }
 
     fun tasksRunning(n: Int): String = when {
-        n <= 0 -> tr("No task running")
-        n == 1 -> tr("1 task running")
-        else -> tr("{n} tasks running", "n" to n)
+        n <= 0 -> tr("No chat running")
+        n == 1 -> tr("1 chat running")
+        else -> tr("{n} chats running", "n" to n)
     }
 
     /** "checked 5 min ago"; null when the numbers were never read. */
@@ -151,7 +152,10 @@ object SettingsRules {
      *  with something ready to use, then the rest, each part by name. Empty sections are left out by the caller. */
     fun <S> vendorOrder(sections: List<S>, label: (S) -> String, ready: (S) -> Boolean): List<S> =
         // The same name key as web/vendors.ts `nameKey`: lower case, no spaces ("OpenAI" before "Open source").
-        sections.sortedWith(compareBy<S> { if (label(it) == "Claude") 0 else if (ready(it)) 1 else 2 }.thenBy { label(it).lowercase().filterNot { c -> c.isWhitespace() } })
+        sections.sortedWith(compareBy<S> { if (label(it) == "Claude") 0 else if (ready(it)) 1 else 2 }.thenBy { vendorFirst(label(it)) }.thenBy { label(it).lowercase().filterNot { c -> c.isWhitespace() } })
+
+    /** Position among the big vendors (web/vendors.ts `VENDOR_FIRST`): Claude, OpenAI, Google, xAI; 4 for the rest. */
+    private fun vendorFirst(label: String): Int = listOf("claude", "openai", "google", "xai").indexOf(label.lowercase().filterNot { c -> c.isWhitespace() }).let { if (it < 0) 4 else it }
 
     /** The text a list shows while no AI provider is set up (web/vendors.ts `NO_PROVIDER`): every provider named, none first. */
     const val NO_PROVIDER = "No AI provider yet. Add one: Claude, Google Antigravity, OpenAI Codex, OpenRouter, Ollama, LM Studio or any endpoint."

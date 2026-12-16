@@ -94,7 +94,7 @@ test('the agent runs only in the desktop app outside macOS, with a server', () =
 test('the local question names the task and the exact command', () => {
   const t = a.confirmText({ task: { id: 't1', title: 'Fix the printer' }, command: 'Get-Printer', kind: 'run' });
   assert.match(t.message, /run a command on this computer/);
-  assert.match(t.detail, /Task: Fix the printer/);
+  assert.match(t.detail, /Chat: Fix the printer/);
   assert.match(t.detail, /Get-Printer/);
   assert.match(a.confirmText({ task: { id: 't1' }, command: 'claude -p', kind: 'spawn' }).message, /agent chat/);
   assert.match(a.confirmText({ task: { id: 'mcp' }, command: 'cua-driver mcp', kind: 'spawn' }).message, /use the apps on this computer in the background \(Cua Driver\)/);});

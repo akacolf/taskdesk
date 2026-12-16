@@ -111,7 +111,7 @@ export function parsePick(text: string): RoutePick {
   } catch {
     // below
   }
-  return { model: 'opus', effort: 'medium', reason: 'The router gave no clear answer, so the task runs on the strong model.' };
+  return { model: 'opus', effort: 'medium', reason: 'The router gave no clear answer, so the chat runs on the strong model.' };
 }
 
 /** Two answers of the Balanced start call:

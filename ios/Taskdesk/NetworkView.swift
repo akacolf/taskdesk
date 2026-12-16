@@ -35,7 +35,7 @@ struct NetworkSections: View {
     var body: some View {
         if store.pairing?.isDemo == true {
             Section {
-                Text(tr("The demo: sample tasks, nothing runs."))
+                Text(tr("The demo: sample chats, nothing runs."))
                 Button(tr("Leave the demo"), role: .destructive) { store.unpair(); dismiss() }
             } header: { Text(tr("Demo")) } footer: {
                 Text(tr("To use your own Taskdesk, leave the demo and connect to it: open Settings › Environments › Taskdesk network › Add a phone in Taskdesk on your computer and scan the code."))
@@ -72,12 +72,13 @@ struct NetworkSections: View {
                     Text(s.label)
                     Text(s.people.isEmpty ? tr("Port {port} · Only you", ["port": s.port]) : tr("Port {port} · {people}", ["port": s.port, "people": s.people.joined(separator: ", ")]))
                         .font(.caption).foregroundStyle(.secondary)
-                    HStack(spacing: 16) {
-                        Button(tr("Open")) { if let url = URL(string: s.link) { openURL(url) } }
-                        Button(tr("Copy link")) { UIPasteboard.general.string = s.link }
-                        Button(tr("Stop"), role: .destructive) { Task { await stopShare(s) } }
+                    // Each its own capsule (CapsuleButton): three plain words side by side read as one line of text.
+                    HStack(spacing: 8) {
+                        CapsuleButton(tr("Open")) { if let url = URL(string: s.link) { openURL(url) } }
+                        CapsuleButton(tr("Copy link")) { UIPasteboard.general.string = s.link }
+                        CapsuleButton(tr("Stop"), danger: true) { Task { await stopShare(s) } }
                     }
-                    .buttonStyle(.borderless).font(.subheadline)
+                    .buttonStyle(.borderless)
                 }
             }
         } else if error == nil {

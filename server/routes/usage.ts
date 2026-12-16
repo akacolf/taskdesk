@@ -95,7 +95,7 @@ function subscriptionSnapshot(ctx: Ctx, all: boolean, accounts: ReturnType<typeo
   const entry = snapshot;
   entry.pending = setImmediate().then(async () => {
     const [claude, engines] = await Promise.all([
-      Promise.allSettled(accounts.map(async (a) => [a.id, await detectPlan(a.id, planTokenOf(a.id))] as const)),
+      Promise.allSettled(accounts.map(async (a) => [a.id, await detectPlan(a.id, await planTokenOf(a.id))] as const)),
       engineSubs(ctx, all),
     ]);
     entry.value = { detected: Object.fromEntries(claude.flatMap((r) => r.status === 'fulfilled' ? [r.value] : [])), engines };

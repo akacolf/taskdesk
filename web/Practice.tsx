@@ -35,7 +35,7 @@ export function Practice({ onDone, onEnd }: { onDone: () => void; onEnd: () => v
       ref={frame}
       className="pr-frame"
       src={PRACTICE_URL}
-      title={tr('Practice with demo tasks')}
+      title={tr('Practice with demo chats')}
       // The keys belong to the practice at once.
       onLoad={() => frame.current?.contentWindow?.focus()}
     />

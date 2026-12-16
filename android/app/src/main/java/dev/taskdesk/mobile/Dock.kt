@@ -195,7 +195,8 @@ object Cards {
                     if (t == r || t.startsWith("$r\n\n")) note = t.substring(r.length)
                 }
                 if (note != null) {
-                    note = note.split("\n\n").filter { !it.trim().startsWith("(Started as their own tasks") }.joinToString("\n\n").trim()
+                    // Taskdesk's own line (server routes/tasks.ts), in its older wording ("tasks") too.
+                    note = note.split("\n\n").filter { b -> b.trim().let { !it.startsWith("(Started as their own chats") && !it.startsWith("(Started as their own tasks") } }.joinToString("\n\n").trim()
                     out[w.id] = DoneAnswer(e.id, note)
                 }
                 waiting = null
@@ -237,7 +238,7 @@ object Cards {
         fun first(t: String?) = t.orEmpty().replace(Regex("[*`_#>]"), "").lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
         return when {
             card.kind == "done" -> "Done · " + first(card.summary)
-            card.proposal?.kind == "risky-login" || card.proposal?.kind == "hard-site" -> "Taskdesk warns · " + first(card.question)
+            card.proposal?.kind == "risky-login" || card.proposal?.kind == "hard-site" || card.proposal?.kind == "site-blocked" -> "Taskdesk warns · " + first(card.question)
             card.proposal != null -> "Taskdesk suggests · " + first(card.question)
             else -> first(card.question)
         }

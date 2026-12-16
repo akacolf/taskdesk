@@ -12,7 +12,7 @@
 // key with its Mac guard key and seals each on-request token to it on the phone itself (phone listener, `setMacKey`).
 // So a key the server swapped in would show another code, and a Mac is never added without the iPhone.
 import { type LoginGrant, type MacKey, answerRemint, approveLogin, boxFor, claimLogin, computerByNode, computersOf, denyLogin, failLogin, getLoginGrant, keyAfterSwitch, loginGrantsOf, macAskOf, onLoginGrantChange, onMintEvent, openLoginGrants, vaultsOf } from './sitelogins.ts';
-import { guardNotify, macGuardOf, onMacReady, setLoginsEvent } from './macchannel.ts';
+import { guardNotify, macGuardOf, macReachable, onMacCaps, onMacReady, setLoginsEvent } from './macchannel.ts';
 import { runOp, type OpRunner } from './onepass.ts';
 
 /** The Mac channel names the single user null, the logins the single user "". */
@@ -40,6 +40,16 @@ export const _setRun = (fn: OpRunner) => void (run = fn);
  *  with the boxes sealed to its own key; any one of them (or the phone) decides. */
 export function askOnMac(g: LoginGrant): boolean {
   let any = false;
+  for (const { m, a, cap } of askTargets(g)) if (guardNotify(macPerson(g.person), { t: 'logins-ask', ...a }, cap, m.node ?? null)) any = true;
+  return any;
+}
+/** Whether a computer of the person can show this request now (connected, with what it needs): the app's card offers
+ *  "Approve with Touch ID" only then, so the button never answers a click with "use the phone" (`openRequests` in
+ *  routes/sitelogins.ts). The same rules as `askOnMac`. */
+export const macCanAsk = (g: LoginGrant): boolean => askTargets(g).some(({ m, cap }) => macReachable(macPerson(g.person), cap, m.node ?? null));
+/** The computers `askOnMac` sends a request to, each with its dialog and the cap its hello must name. */
+function askTargets(g: LoginGrant) {
+  const out: { m: MacKey; a: NonNullable<ReturnType<typeof macAskOf>>; cap: string }[] = [];
   for (const m of computersOf(g.person)) {
     // A Mac only while the Computer guard is on, or with a bound key: else any agent could run commands on the computer
     // and swap the helper there.
@@ -51,9 +61,9 @@ export function askOnMac(g: LoginGrant): boolean {
     const a = macAskOf(g, m.publicKey);
     // A sealed connector's sign-in only to a computer that mints (its hello says `logins-mint`): an app from before
     // would show a dialog whose yes the server refuses.
-    if (a && guardNotify(macPerson(g.person), { t: 'logins-ask', ...a }, g.mint ? MINT_CAP : 'logins-ask', m.node ?? null)) any = true;
+    if (a) out.push({ m, a, cap: g.mint ? MINT_CAP : 'logins-ask' });
   }
-  return any;
+  return out;
 }
 /** Closes a request's dialog on every computer. */
 function dismissEverywhere(person: string, id: string) {
@@ -161,6 +171,8 @@ export function reaskAllOnMac(person: string): number {
   return n;
 }
 onMacReady((person) => void reaskAllOnMac(person ?? ''));
+// A helper that now mints (its stats name logins-mint): a sealed connector's open sign-in goes to the computer too.
+onMacCaps((person) => void reaskAllOnMac(person ?? ''));
 
 /** A computer was removed or unpaired (`node`, its channel id; `null` with no `publicKey`: every computer): its open
  *  dialogs close; the other computers keep theirs. */

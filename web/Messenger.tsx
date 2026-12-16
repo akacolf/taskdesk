@@ -1,4 +1,4 @@
-// Settings › Chat apps › Telegram (and the other messengers besides WhatsApp): talk to your Taskdesk agent from a messenger
+// Settings › Messenger apps › Telegram (and the other messengers besides WhatsApp): talk to your Taskdesk agent from a messenger
 // (server/channels.ts, one adapter per messenger). Three steps on one page: connect the bot (its key), link your own
 // account (a one-time code you send to the bot once), and who may write. docs/channels.md.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -45,7 +45,7 @@ export const MESSENGERS: Partial<Record<ChannelId, Spec>> = {
   // The English words stay here; MessengerPage translates them as it shows them (tr), so a language change shows at once.
   telegram: {
     label: "Telegram",
-    intro: "Talk to your personal assistant from Telegram. You make a Telegram bot of your own (free, one minute with @BotFather), connect it here, and link your Telegram account to it. The assistant answers there, with the same access as your tasks.",
+    intro: "Talk to your personal assistant from Telegram. You make a Telegram bot of your own (free, one minute with @BotFather), connect it here, and link your Telegram account to it. The assistant answers there, with the same access as your chats.",
     keys: [{ name: "token", label: "Bot token", placeholder: "123456789:AA…" }], // i18n-ignore: tr() at render
     linkTaps: true,
     commands: () => tNodes("{new} starts a fresh chat, {stop} stops the agent, {help} lists them", { new: <b>/new</b>, stop: <b>/stop</b>, help: <b>/help</b> }),
@@ -69,7 +69,7 @@ export const MESSENGERS: Partial<Record<ChannelId, Spec>> = {
   },
   slack: {
     label: "Slack",
-    intro: "Talk to your personal assistant in a direct message in Slack. You add a small Slack app of your own to your workspace (two minutes, from the link below), connect it here, and link your Slack account to it. The assistant answers there, with the same access as your tasks.",
+    intro: "Talk to your personal assistant in a direct message in Slack. You add a small Slack app of your own to your workspace (two minutes, from the link below), connect it here, and link your Slack account to it. The assistant answers there, with the same access as your chats.",
     keys: [
       { name: "app", label: "App-level token", placeholder: "xapp-1-…" }, // i18n-ignore: tr() at render
       { name: "bot", label: "Bot token", placeholder: "xoxb-…" }, // i18n-ignore: tr() at render
@@ -103,7 +103,7 @@ export const MESSENGERS: Partial<Record<ChannelId, Spec>> = {
   },
   discord: {
     label: "Discord",
-    intro: "Talk to your personal assistant in a direct message in Discord. You make a Discord bot of your own (free, two minutes in Discord's developer portal), connect it here, add it to one of your servers and link your Discord account to it. The assistant answers there, with the same access as your tasks.",
+    intro: "Talk to your personal assistant in a direct message in Discord. You make a Discord bot of your own (free, two minutes in Discord's developer portal), connect it here, add it to one of your servers and link your Discord account to it. The assistant answers there, with the same access as your chats.",
     keys: [{ name: "token", label: "Bot token", placeholder: "MTA…" }], // i18n-ignore: tr() at render
     linkTaps: false,
     commands: () => tNodes("{new} starts a fresh chat, {stop} stops the agent, {help} lists them", { new: <b>/new</b>, stop: <b>/stop</b>, help: <b>/help</b> }),
@@ -136,7 +136,7 @@ export const MESSENGERS: Partial<Record<ChannelId, Spec>> = {
   },
   email: {
     label: "Email",
-    intro: "Talk to your personal assistant by email. You give it a new mailbox of its own (at Gmail, iCloud, Fastmail, GMX, …), connect it here with an app password, and link your own address. The assistant answers your mails in the same thread, with the same access as your tasks.",
+    intro: "Talk to your personal assistant by email. You give it a new mailbox of its own (at Gmail, iCloud, Fastmail, GMX, …), connect it here with an app password, and link your own address. The assistant answers your mails in the same thread, with the same access as your chats.",
     keys: [
       { name: "address", label: "Mailbox address", placeholder: "agent@example.com", text: true }, // i18n-ignore: tr() at render
       { name: "password", label: "App password", placeholder: "abcd efgh ijkl mnop", tip: "It stays on this server, readable only by Taskdesk" }, // i18n-ignore: tr() at render
@@ -305,7 +305,7 @@ export function MessengerPage({ id, onChanged, flash, inboxOn }: { id: ChannelId
           <Notice tone="danger" inline as="p" className="mrow">{error}</Notice>
         ) : (
           <SetGroup>
-            <SkeletonRows rows={3} label={tr("Loading…")} className="set-skel" />
+            <SkeletonRows variant="settings" rows={3} label={tr("Loading…")} trailing="switch" />
           </SetGroup>
         )}
       </>

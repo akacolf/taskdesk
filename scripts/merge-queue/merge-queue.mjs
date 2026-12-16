@@ -41,10 +41,10 @@ let CLONE_DIR = join(STATE_DIR, 'clone-readonly'); // `run`/`once` use their own
 const OVERLAP_IGNORE = new Set(['CHANGELOG.md']);
 // The checks that decide a merge: the repository's required checks, the CI core (ci.yml and private-scan.yml). All must
 // be there and green. Everything else (iOS, Android, the design audit, the desktop builds, mesh, native) never blocks.
-export const CORE_CHECKS = ['Typecheck, test, build', 'Server mode (Linux)', 'Secret scan', 'Private data scan'];
+export const CORE_CHECKS = ['CI passed', 'Private data scan'];
 // Trunk health: the core jobs of ci.yml's push runs on the trunk (the private data scan is its own workflow).
 export const TRUNK_CI = 'ci.yml';
-export const TRUNK_JOBS = ['Typecheck, test, build', 'Server mode (Linux)', 'Secret scan'];
+export const TRUNK_JOBS = ['CI passed'];
 const PROTECTED = new Set([TRUNK]); // never a PR head (of this repository) the queue updates or merges
 const QUEUE_MERGE = (head) => `Merge ${TRUNK} into ${head} (merge queue`; // the queue's own merge commits
 
@@ -164,28 +164,30 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---------------------------------------------------------------------------------------------------------------------
 // state (runs already re-run, blocked PRs, the status issue)
 
-/** Native mode: the trunk's rules include GitHub's merge queue. The bot then only hands PRs over (enqueue, with the
- * hotfix ahead): GitHub builds the combined state (trunk + the PRs ahead + the PR), runs the core checks on it and
- * merges, so no branch updates, no overlap rule and no unchecked-commit limit are needed. Read from the public rules
- * endpoint every pass, so switching the rule on or off in the repository settings switches the bot too. */
-export function hasMergeQueueRule(rules) {
-  return Array.isArray(rules) && rules.some((r) => r.type === 'merge_queue');
+/** Native mode: the trunk has GitHub's merge queue (classic branch protection "Require merge queue" or a ruleset's
+ * merge_queue rule; GraphQL `mergeQueue(branch)` is not null for both). The bot then only hands PRs over (enqueue, with
+ * the hotfix ahead): GitHub builds the combined state (trunk + the PRs ahead + the PR), runs the core checks on it and
+ * merges, so no branch updates, no overlap rule and no unchecked-commit limit are needed. Read every pass, so switching
+ * the setting on or off in the repository settings switches the bot too. */
+export function hasMergeQueue(data) {
+  return !!data?.repository?.mergeQueue?.id;
 }
+let lastNative = false; // a failed read keeps the last answer: a hiccup must not switch the mode
 function nativeMode() {
   if (process.env.MERGE_QUEUE_NATIVE === 'off') return false;
   if (process.env.MERGE_QUEUE_NATIVE === 'on') return true;
   try {
-    return hasMergeQueueRule(api(`repos/${REPO}/rules/branches/${TRUNK}`));
-  } catch {
-    return false;
-  }
+    const q = `query($owner:String!,$name:String!,$b:String!){ repository(owner:$owner,name:$name){ mergeQueue(branch:$b){ id } } }`;
+    lastNative = hasMergeQueue(graphql(q, { owner: OWNER, name: NAME, b: TRUNK }));
+  } catch {}
+  return lastNative;
 }
 
 function loadState() {
   try {
-    return { reran: [], blocked: {}, errors: {}, pushed: {}, runsLooked: {}, policyUpdated: {}, enqueued: {}, ...JSON.parse(readFileSync(STATE_FILE, 'utf8')) };
+    return { reran: [], blocked: {}, errors: {}, pushed: {}, runsLooked: {}, policyUpdated: {}, enqueued: {}, handOver: {}, ...JSON.parse(readFileSync(STATE_FILE, 'utf8')) };
   } catch {
-    return { reran: [], blocked: {}, errors: {}, pushed: {}, runsLooked: {}, policyUpdated: {}, enqueued: {}, statusIssue: null, lastStatus: '' };
+    return { reran: [], blocked: {}, errors: {}, pushed: {}, runsLooked: {}, policyUpdated: {}, enqueued: {}, handOver: {}, statusIssue: null, lastStatus: '' };
   }
 }
 function saveState(s) {
@@ -460,38 +462,41 @@ async function pass(state, { dryRun = false } = {}) {
     pr.labels = pr.labels.filter((l) => l !== L.blocked);
   }
 
-  // Trunk health: the newest push run of CI on the trunk whose core jobs decided. Red holds normal merges (hotfixes
-  // still go, so the fix can land). A red run is re-run once, when it has finished (a flaky runner should not stop
-  // everyone; GitHub re-runs only finished runs).
+  // Trunk health (non-native mode only; in native mode GitHub's merge queue runs the core checks on the combined state
+  // before advancing the trunk, so push runs on the trunk never hold enqueuing): the newest push run of CI on the trunk
+  // whose core jobs decided. Red holds normal merges (hotfixes still go, so the fix can land). A red run is re-run once,
+  // when it has finished (a flaky runner should not stop everyone; GitHub re-runs only finished runs).
   const native = nativeMode();
   if (native) status.notes.push("GitHub's merge queue builds and merges: the bot hands PRs over once their own checks are green");
   let ci;
   let capacity;
   let healthUnavailable = false;
-  try {
-    ci = trunkHealth();
-    if (ci.state === 'green' && !native) {
-      capacity = trunkCapacity(ci.sha);
-      status.notes.push(`${capacity.ahead}/${MAX_UNCHECKED_TRUNK_COMMITS} commits after the last green core check: ${ci.url}`);
-    }
-  } catch (err) {
-    healthUnavailable = true;
-    status.hold = `could not verify ${TRUNK} CI: ${err.message.split('\n')[0].slice(0, 220)}`;
-  }
-  if (ci?.state === 'red' && ci.attempt === 1 && !state.reran.includes(ci.id) && !dryRun) {
-    if (ci.done) {
-      if (gh(['run', 'rerun', String(ci.id), '--failed', '-R', REPO], { allowFail: true }) !== null) {
-        state.reran = [...state.reran.slice(-50), ci.id];
-        status.notes.push(`${TRUNK} CI failed (${ci.failed.join(', ')}), re-running it once: ${ci.url}`);
+  if (!native) {
+    try {
+      ci = trunkHealth();
+      if (ci.state === 'green') {
+        capacity = trunkCapacity(ci.sha);
+        status.notes.push(`${capacity.ahead}/${MAX_UNCHECKED_TRUNK_COMMITS} commits after the last green core check: ${ci.url}`);
       }
-    } else status.notes.push(`${TRUNK} CI failed (${ci.failed.join(', ')}); re-run once when the run has finished: ${ci.url}`);
+    } catch (err) {
+      healthUnavailable = true;
+      status.hold = `could not verify ${TRUNK} CI: ${err.message.split('\n')[0].slice(0, 220)}`;
+    }
+    if (ci?.state === 'red' && ci.attempt === 1 && !state.reran.includes(ci.id) && !dryRun) {
+      if (ci.done) {
+        if (gh(['run', 'rerun', String(ci.id), '--failed', '-R', REPO], { allowFail: true }) !== null) {
+          state.reran = [...state.reran.slice(-50), ci.id];
+          status.notes.push(`${TRUNK} CI failed (${ci.failed.join(', ')}), re-running it once: ${ci.url}`);
+        }
+      } else status.notes.push(`${TRUNK} CI failed (${ci.failed.join(', ')}); re-run once when the run has finished: ${ci.url}`);
+    }
+    if (ci?.state === 'red') status.hold = `${TRUNK} CI is red (${ci.failed.join(', ')}): ${ci.url}`;
+    if (ci?.state === 'rerunning') status.hold = `${TRUNK} CI is being re-run: ${ci.url}`;
+    if (ci?.state === 'unknown') {
+      status.hold = `no current ${TRUNK} CI result in ${ci.checked} checked runs${ci.lookupLimit ? ' (lookup limit reached)' : ''}`;
+    }
+    if (capacity?.available === 0) status.hold = `waiting for ${TRUNK} core checks (unchecked commit limit reached)`;
   }
-  if (ci?.state === 'red') status.hold = `${TRUNK} CI is red (${ci.failed.join(', ')}): ${ci.url}`;
-  if (ci?.state === 'rerunning') status.hold = `${TRUNK} CI is being re-run: ${ci.url}`;
-  if (ci?.state === 'unknown') {
-    status.hold = `no current ${TRUNK} CI result in ${ci.checked} checked runs${ci.lookupLimit ? ' (lookup limit reached)' : ''}`;
-  }
-  if (capacity?.available === 0) status.hold = `waiting for ${TRUNK} core checks (unchecked commit limit reached)`;
   const paused = ctl.startsWith('pause');
   if (paused) status.hold = `paused by hand (repo variable MERGE_QUEUE: "${ctl}")`;
   else if (ctl === 'force' && status.hold && !healthUnavailable && !capacity) {
@@ -596,7 +601,19 @@ function step(pr, entry, { state, status, paused, healthUnavailable, capacity, d
     }
     entry.step = pr.hotfix ? "handing over to GitHub's merge queue (ahead)" : "handing over to GitHub's merge queue";
     if (dryRun) return;
-    enqueue(pr);
+    try {
+      enqueue(pr);
+    } catch (err) {
+      // GitHub refuses a token without the `workflow` scope for a PR that changes .github/workflows. The bot's login
+      // may be such a token: a person (or agent) whose login has the scope hands the PR over: `merge-queue.mjs enqueue <pr>`.
+      if (!needsWorkflowScope(err.message)) throw err;
+      entry.step = 'changes workflow files: hand it to the queue with `merge-queue.mjs enqueue <pr>` (a login with the workflow scope)';
+      if (!state.handOver[pr.number] || state.handOver[pr.number] !== pr.sha) {
+        state.handOver[pr.number] = pr.sha;
+        comment(pr.number, `**Merge queue:** this PR changes workflow files, and the bot's GitHub login may not hand those to the merge queue. Someone with the \`workflow\` scope runs \`node scripts/merge-queue/merge-queue.mjs enqueue ${pr.number}\` (the label \`queue\` stays; the bot waits).`);
+      }
+      return;
+    }
     state.enqueued[pr.number] = { sha: pr.sha, at: Date.now() };
     log(`#${pr.number} handed over to GitHub's merge queue: ${pr.title}`);
     return;
@@ -652,6 +669,8 @@ function approveForkRuns(pr, state) {
   if (n) log(`#${pr.number}: approved ${n} waiting CI run(s) of the fork on ${pr.sha.slice(0, 8)}`);
   return n;
 }
+
+export const needsWorkflowScope = (message) => /without `?workflow`? scope/.test(message);
 
 function enqueue(pr) {
   const q = `mutation($id:ID!,$jump:Boolean!){ enqueuePullRequest(input:{pullRequestId:$id, jump:$jump}){ mergeQueueEntry { position } } }`;
@@ -837,6 +856,12 @@ async function main() {
     return console.log(JSON.stringify({ ...pr, trunk: pr.base === TRUNK ? overlapWithTrunk(pr) : null }, null, 2));
   }
   if (cmd === 'wait') return process.exit(await wait(rest[0]));
+  if (cmd === 'enqueue') {
+    // By hand, with the caller's own login (for PRs that change workflow files, see step()).
+    const pr = onePr(rest[0]);
+    enqueue({ ...pr, hotfix: pr.labels.includes(L.hotfix) });
+    return console.log(`#${pr.number} handed to GitHub's merge queue`);
+  }
   if (cmd === 'pause') return setControl(`pause ${rest.join(' ')}`.trim());
   if (cmd === 'resume') return setControl('');
   if (cmd === 'force') return setControl('force');
@@ -856,7 +881,7 @@ async function main() {
       await sleep(TICK_MS);
     }
   }
-  console.error('usage: merge-queue.mjs run|once|status|inspect <pr>|wait <pr>|pause [reason]|resume|force');
+  console.error('usage: merge-queue.mjs run|once|status|inspect <pr>|wait <pr>|enqueue <pr>|pause [reason]|resume|force');
   process.exit(2);
 }
 

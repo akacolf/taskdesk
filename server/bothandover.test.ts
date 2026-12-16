@@ -400,7 +400,11 @@ test('the recipient’s own agent may take an offer for them; the moved task run
   assert.equal((await take(agentOf('bob', bobs.id), t.id)).status, 403, 'a turn a teammate’s message started');
   store.addEvent(bobs.id, { kind: 'user', text: 'reminder', by: 'system', mode: 'continue' });
   assert.equal((await take(agentOf('bob', bobs.id), t.id)).status, 403, 'a turn Taskdesk started');
+  store.addEvent(bobs.id, { kind: 'user', text: 'Continue where you stopped.', by: 'system', mode: 'continue', resume: true });
+  assert.equal((await take(agentOf('bob', bobs.id), t.id)).status, 403, 'a resume note does not hide the reminder that started the turn');
   store.addEvent(bobs.id, { kind: 'user', text: 'take Ann’s task', by: 'person', person: 'bob', mode: 'continue' });
+  // A provider switch after a usage limit only resumes bob's turn: his message still started it.
+  store.addEvent(bobs.id, { kind: 'user', text: 'Claude ran out of quota. Taskdesk moved this chat to Codex. Continue where you stopped.', by: 'system', mode: 'continue', resume: true });
   const r = await take(agentOf('bob', bobs.id), t.id);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const now = store.getTask(t.id)!;
@@ -475,5 +479,5 @@ test('a reminder’s follow-up ends with a handover; a follow-up names who set i
   store.updateTask(u.id, { remindAt: until, remindThen: { reply: 'Check again', by: 'bob' } });
   fireReminders(until, (async (...a: unknown[]) => void sent.push(a)) as never);
   assert.equal(sent.length, 1);
-  assert.match(String(sent[0][1]), /^\[The reminder Bob set on this task is due\.\]\nCheck again/);
+  assert.match(String(sent[0][1]), /^\[The reminder Bob set on this chat is due\.\]\nCheck again/);
 });

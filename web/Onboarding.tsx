@@ -11,7 +11,7 @@
 // launch screen.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from './ui/parts.tsx';
-import { Kbd, Shimmer } from './ui.tsx';
+import { Kbd, Shimmer, StatusMark } from './ui.tsx';
 import { Input } from './components/ui/input.tsx';
 import { Label } from './components/ui/label.tsx';
 import { api, type OnboardingState, type SetupInfo } from './api.ts';
@@ -529,7 +529,7 @@ export function Onboarding({
           id={at}
           mascot={say}
           title={ready ? tr('Your AI account is connected') : tr('Connect your AI account')}
-          lede={ready ? tr('That is the one thing Taskdesk needs. Then an agent sets up the rest with you: your apps and the phone.') : tr('Your agents think with an AI subscription you already have. Sign in once; Taskdesk uses it for every task.')}
+          lede={ready ? tr('That is the one thing Taskdesk needs. Then an agent sets up the rest with you: your apps and the phone.') : tr('Your agents think with an AI subscription you already have. Sign in once; Taskdesk uses it for every chat.')}
           wide={!ready}
           foot={foot}
         >
@@ -558,7 +558,7 @@ export function Onboarding({
           id={at}
           mascot={say}
           title={tr('Bring your work from this computer')}
-          lede={bringBoth ? tr('Your Claude Code, Codex or Antigravity sessions become tasks here, and your connectors, keys, memory and rules come along, so agents work as they do on your computer. Logins are not copied.') : tr('Already working with Claude Code, Codex or Antigravity? Bring those sessions here: each becomes a task with its conversation. Nothing changes in the original apps.')}
+          lede={bringBoth ? tr('Your Claude Code, Codex or Antigravity sessions become chats here, and your connectors, keys, memory and rules come along, so agents work as they do on your computer. Logins are not copied.') : tr('Already working with Claude Code, Codex or Antigravity? Bring those sessions here: each becomes a chat with its conversation. Nothing changes in the original apps.')}
           foot={foot}
         >
           <ImportSessions tour bindKeys={bindSessionKeys} onFoot={onSessionFoot} onDone={bringBoth ? () => setSessionsDone(true) : next} onSkip={bringBoth ? () => setSessionsDone(true) : next} onBack={backFn} />
@@ -592,6 +592,11 @@ export function Onboarding({
       )}
 
       {at === 'intro' && <Ready first={first} ready={!firstRun || ready} launching={launching} onStart={launch} onLater={() => finish('none')} />}
+      {at === END && (
+        <div className="tour-body">
+          <Shimmer>{tr('Finishing setup…')}</Shimmer>
+        </div>
+      )}
     </SetupFrame>
   );
 }
@@ -624,7 +629,7 @@ function Check({ label, detail }: { label: string; detail: string }) {
   return (
     <li className="tour-check ok">
       <span className="tour-check-mark">
-        <I.check />
+        <StatusMark state="ok" size={20} />
       </span>
       <span className="tour-check-text">
         <b>{label}</b>

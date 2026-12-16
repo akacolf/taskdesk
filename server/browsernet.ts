@@ -159,7 +159,7 @@ export function browserExits(env: NodeJS.ProcessEnv = process.env): Record<strin
  * (`off`) and which version of the recommended list was put on it (`seeded`). Read only for the service's own
  * environment or one that names its data folder (tests), never a home folder's by accident.
  */
-export type HomeIpFile = { upstream?: string; always?: boolean; off?: string[]; seeded?: number; setAt?: string; setBy?: string };
+export type HomeIpFile = { upstream?: string; always?: boolean; off?: string[]; seeded?: number; setAt?: string; setBy?: string; /** sites tried through the home IP from a blocked-site card, until when (siteblock.ts) */ trials?: Record<string, number> };
 
 export function homeIpFile(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk'), 'browser', 'home-ip.json');
@@ -181,6 +181,7 @@ export function loadHomeIp(env: NodeJS.ProcessEnv = process.env): HomeIpFile {
       seeded: Number(raw.seeded) || 0,
       setAt: typeof raw.setAt === 'string' ? raw.setAt : undefined,
       setBy: typeof raw.setBy === 'string' ? raw.setBy : undefined,
+      trials: raw.trials && typeof raw.trials === 'object' ? Object.fromEntries(Object.entries(raw.trials as Record<string, unknown>).filter(([k, v]) => normalSite(k) === k && typeof v === 'number')) as Record<string, number> : {},
     };
     homeIpCache = { file, mtime, value };
     return value;
@@ -324,10 +325,13 @@ function proxyOf(env: NodeJS.ProcessEnv): string | null {
 }
 
 /**
- * With a proxy, WebRTC must not use UDP outside it: else a STUN request shows the server's real IP next to the
- * proxy's (also with TASKDESK_BROWSER_PROXY_SITES: tested, no candidates on listed or direct sites). Chrome 158 ignores the old --force-webrtc-ip-handling-policy flag, so this sets the profile preference
- * webrtc.ip_handling_policy before Chrome starts (tested 2026-11-21: no ICE candidates with it, the real IPv4 and
- * IPv6 without). Without a proxy it removes the value again. Returns true when the file changed.
+ * With a proxy, a route or a named exit (a site can move to one at any time, without a Chrome restart), WebRTC must
+ * not use UDP outside it: else a STUN request shows the server's real IP next to the proxy's (also with
+ * TASKDESK_BROWSER_PROXY_SITES: tested, no candidates on listed or direct sites). The live view's video needs such
+ * UDP too: it then stays on pictures. Chrome 158 ignores the old --force-webrtc-ip-handling-policy flag, so this sets
+ * the profile preference webrtc.ip_handling_policy before Chrome starts (tested 2026-11-21: no ICE candidates with it,
+ * the real IPv4 and IPv6 without). When the browser takes no exit at all it removes the value again. Returns true
+ * when the file changed.
  */
 export function applyWebRtcPolicy(profileDir: string, env: NodeJS.ProcessEnv = process.env): boolean {
   // Any exit at all (also only the careful one for some sites): a STUN request must not show the server's own IP.

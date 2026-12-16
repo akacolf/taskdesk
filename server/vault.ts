@@ -279,9 +279,9 @@ function load(): Saved {
 
 function save() {
   const s = load();
-  // The last 200, and every open request (they wait for the person, however old).
+  // The last 200, every open request (they wait for the person, however old) and every live access (it must end).
   if (s.grants.length > 200) {
-    const old = s.grants.slice(0, -200).filter((g) => g.state === 'pending');
+    const old = s.grants.slice(0, -200).filter((g) => g.state === 'pending' || g.state === 'active');
     s.grants = [...old, ...s.grants.slice(-200)];
   }
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -432,13 +432,12 @@ export function setAccountLevel(person: string, connector: string, level: 'appro
   return a;
 }
 
-/** The person's grants for the phone: the last 20, newest first; never a token. */
+/** The person's grants for the phone: every open and live one and the last 20 others, newest first; never a token. */
 export function grantsOf(person: string): Grant[] {
   sweep();
-  return load()
-    .grants.filter((g) => g.person === person)
-    .slice(-20)
-    .reverse();
+  const mine = load().grants.filter((g) => g.person === person);
+  const over = new Set(mine.filter((g) => g.state !== 'pending' && g.state !== 'active').slice(-20));
+  return mine.filter((g) => g.state === 'pending' || g.state === 'active' || over.has(g)).reverse();
 }
 
 /** Snapshot after the synchronous key handoff. A consumed key alone says nothing about connector access. */

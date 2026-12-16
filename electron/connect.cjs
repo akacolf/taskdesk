@@ -83,13 +83,13 @@ const TEXT = {
   // A server on the Taskdesk network (docs/mesh.md): no Tailscale, the app's own helper connects.
   meshdown: {
     title: 'Can’t reach the Taskdesk server',
-    body: 'Your network is on, but the server does not answer over the Taskdesk network. Your tasks keep running on the server.',
+    body: 'Your network is on, but the server does not answer over the Taskdesk network. Your chats keep running on the server.',
   },
   joining: { title: 'Connecting to the Taskdesk network…', body: 'This computer is connecting to your server’s network. This takes a few seconds.' },
-  offline: { title: 'You are offline', body: 'Taskdesk connects again by itself when your network is back. Your tasks keep running on the server.' },
+  offline: { title: 'You are offline', body: 'Taskdesk connects again by itself when your network is back. Your chats keep running on the server.' },
   unreachable: {
     title: 'Can’t reach the Taskdesk server',
-    body: 'Your network is on, but the server does not answer. Check that Tailscale (or your VPN) is connected. Your tasks keep running on the server.',
+    body: 'Your network is on, but the server does not answer. Check that Tailscale (or your VPN) is connected. Your chats keep running on the server.',
   },
   error: { title: 'The Taskdesk server has a problem', body: 'It answered with an error. It is probably restarting after an update.' },
 };
@@ -121,7 +121,7 @@ function pageState({ url, reason, nextAt = null, attempt = 0, mac = true, changi
   // The check names the exact cause (no internet, DNS, Tailscale off, refused, …): it wins over the general text.
   if (net && net.verdict !== 'ok' && reason.kind !== 'error') {
     title = net.title;
-    body = `${net.hint} ${L('Taskdesk connects again by itself. Your tasks keep running on the server.')}`;
+    body = `${net.hint} ${L('Taskdesk connects again by itself. Your chats keep running on the server.')}`;
   }
   let host = url;
   try {
@@ -227,7 +227,7 @@ function offlinePage(state) {
   <form id="f" hidden><input id="u" type="text" placeholder="taskdesk://join?…" spellcheck="false" autocomplete="off" aria-label="${h('Invite link of your Taskdesk server')}" title="${h('The invite link from your server’s setup.')}"><button type="submit">${h('Connect')}</button></form>
   <div id="su" hidden><p class="alt">${h('No server yet? One with any cloud provider sets itself up, no SSH needed.')}</p><button id="sub" type="button" class="alt-btn">${h('Set up a new server')}<kbd>N</kbd></button></div>
   <div id="cl" hidden><p class="alt">${h('Or let Taskdesk run the server for you, with a Taskdesk Cloud plan.')}</p><button id="clb" type="button" class="alt-btn" title="${h('Sign in to Taskdesk Cloud, the hosted version, and connect to the server it runs for you (C)')}">${h('Taskdesk Cloud (hosted)')}<kbd>C</kbd></button></div>
-  <div id="dm" hidden><p class="alt">${h('Just looking? Try Taskdesk with sample tasks first, no server needed.')}</p><button id="dmb" type="button" class="alt-btn" title="${h('Try Taskdesk with sample tasks. Nothing leaves this computer (D)')}">${h('Try the demo')}<kbd>D</kbd></button></div>
+  <div id="dm" hidden><p class="alt">${h('Just looking? Try Taskdesk with sample chats first, no server needed.')}</p><button id="dmb" type="button" class="alt-btn" title="${h('Try Taskdesk with sample chats. Nothing leaves this computer (D)')}">${h('Try the demo')}<kbd>D</kbd></button></div>
   <button id="c" type="button" class="alt-btn" hidden>${h('Cancel')}<kbd>Esc</kbd></button>
   <div id="cs" hidden><button id="csb" type="button" class="alt-btn" title="${h('Connect to another server with its invite link or address')}">${h('Change server')}<kbd>S</kbd></button></div>
   <div id="s2" hidden><p class="alt">${h('Taskdesk runs on a server already? Connect to it with its address or an invite link.')}</p><button id="s2b" type="button" class="alt-btn">${h('Connect to a server instead')}<kbd>S</kbd></button></div>

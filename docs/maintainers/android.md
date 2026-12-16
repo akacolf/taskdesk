@@ -11,12 +11,12 @@ everyone: [../android.md](../android.md).
 | Keychain token (`Pairing.writeToken`) | Android Keystore AES key + an encrypted file | Token never in plain preferences or backups. |
 | `taskdesk://pair?host&port&token` (QR from ⇧I) | Same link: the pairing screen scans it (CameraX + ZXing, `ui/QrScanner.kt`), intent filter on `taskdesk://pair`, "Enter the details instead" (fields or pasted link) | Scanned in the app first; the camera app can open it too. Only tailnet hosts (`isTailnet`). |
 | `Store.swift` (poll every 4 s, optimistic) | `Store` (ViewModel + StateFlow, poll every 4 s while in front) | Same rules; the optimistic changes live in `Store.kt` (no file of their own), sends in order (`Store.inOrder`, like web/sendorder.ts). |
-| `TaskListView.swift` (TabView Chats · Bots · To-dos · Settings, tiles Later · Scheduled · Archived) | `NavigationBar` Chats · Bots · To-dos · Settings, the same three tiles under the chats | Material 3. A wide window (600 dp and up: a tablet, an opened foldable, a phone turned) gets the split view: a `NavigationRail`, the list (320–400 dp) and the chat or New task beside it, the open row shaded, "No task open" when none is; the chat's top-left button (Ctrl+Shift+S) is "Chat full width" / "Show the list" (Settings › Sessions "Chat full width by default", this device). The chat keeps a readable width (820 dp). `Wide.kt` (rules, tested in `WideTest`) and `ui/WideFrame.kt`. |
+| `TaskListView.swift` (TabView Chats · Bots · To-dos · Settings, tiles Later · Scheduled · Archived) | `NavigationBar` Chats · Bots · To-dos · Settings, the same three tiles under the chats | Material 3. A wide window (600 dp and up: a tablet, an opened foldable, a phone turned) gets the split view: a `NavigationRail`, the list (320–400 dp) and the chat or New chat beside it, the open row shaded, "No chat open" when none is; the chat's top-left button (Ctrl+Shift+S) is "Chat full width" / "Show the list" (Settings › Chats "Chat full width by default", this device). The chat keeps a readable width (820 dp). `Wide.kt` (rules, tested in `WideTest`) and `ui/WideFrame.kt`. |
 | `TaskDetailView.swift` (chat), `Markdown.swift` | `ChatScreen`, a small Markdown renderer | Same events as `slimEvents`. |
 | iPad keyboard shortcuts (`keyboardShortcut`, ⌘ and ⌃⌘) | `Shortcuts` in `Wide.kt`, handled in `MainActivity.dispatchKeyEvent`: Ctrl+1…4 tabs, Ctrl+N new task, Ctrl+R refresh (in a chat also the reply box), Ctrl+[ back, Ctrl+Shift+S list, Ctrl+Shift+A archive; Ctrl+Enter sends in the reply box | Listed in Android's shortcut helper (Meta+/). |
 | `Dock.swift` (question card, done card, "?", remind chips, commands) | `Dock.kt` | docs/cards.md is the spec for both. |
 | `Todos.swift` | `TodosScreen` | `/api/todos`. |
-| `VoiceNote.swift`, `VoiceOutbox.swift`, `Dictation.swift` | `AudioRecord` 16 kHz mono WAV (`Voice.kt`) → `/api/voice`; a voice reply or voice task goes through `VoiceOutbox.kt` (kept on the phone until Taskdesk has it: Retry and Delete in the chat, Send and Delete in New task; a voice task's id is picked on the phone, so a retry never starts it twice); later sends wait for it (`SendOrder`, `Store.inOrder`), the chat's offline cache is `ChatCache.kt` | Same server side (voice.ts). |
+| `VoiceNote.swift`, `VoiceOutbox.swift`, `Dictation.swift` | `AudioRecord` 16 kHz mono WAV (`Voice.kt`) → `/api/voice`; a voice reply or voice task goes through `VoiceOutbox.kt` (kept on the phone until Taskdesk has it: Retry and Delete in the chat, Send and Delete in New chat; a voice task's id is picked on the phone, so a retry never starts it twice); later sends wait for it (`SendOrder`, `Store.inOrder`), the chat's offline cache is `ChatCache.kt` | Same server side (voice.ts). |
 | `Drafts`, `QuoteDrafts` | `Drafts.kt`: the reply box's text and quote per task, kept across leaving the task and app restarts; a reply that did not go out (also from a notification) comes back into it | Unpairing forgets them. |
 | `Push.swift` (APNs, categories, actions, retract) | `FirebaseMessagingService`, notification channels per kind, actions | Data-only messages: the app builds the notification itself. |
 | `MediaViewer.swift`, `AttachmentDraft.swift`, `FilePaste.swift` | `MediaLoader` (no image library) + a zoomable pager; Photo Picker; share target; images and files pasted into the reply box (keyboard image insert, clipboard; `ui/Paste.kt`, copied into `cache/paste`) and the attach menu's Paste | `/media`, `/api/upload`. |
@@ -36,8 +36,8 @@ Effort in agent days (one focused task), plus what only the maintainers can do.
 | Phase | What | Effort |
 | --- | --- | --- |
 | 1. Foundation (done) | Server: FCM in `push.ts` with tests. App: Gradle project, theme from `Theme.swift`, pairing (link + paste, Keystore), API client, task list with the four segments and the view rule (tests against `view.cases.json`), chat (messages, tool rows, markdown) with a plain reply, push registration and notifications that open the task. CI: build and unit tests on every PR, debug APK as an artifact. | 3–4 |
-| 2. Cards and actions (done) | Dock: question card (single / multi, option + note, "?" Explain, remind chips, commands via `card-command`, approval link), done card (next steps, to-dos, Archive), folded past cards (`cardAnswers` rules); Later, Archive, Stop, Resume, rename; New task (folder, place; the model picker moved to phase 3); the toast with Undo / Next; notification actions (answer the recommended option, Archive a done card). | 3–4 |
-| 3. Daily use (done) | Model picker for New task and a task, to-dos page and editor, voice messages and dictation, attachments (Photo Picker, camera, share target), media viewer, usage, Bots section, Settings › Sessions, offline view-only, chat cache. | 3–4 |
+| 2. Cards and actions (done) | Dock: question card (single / multi, option + note, "?" Explain, remind chips, commands via `card-command`, approval link), done card (next steps, to-dos, Archive), folded past cards (`cardAnswers` rules); Later, Archive, Stop, Resume, rename; New chat (folder, place; the model picker moved to phase 3); the toast with Undo / Next; notification actions (answer the recommended option, Archive a done card). | 3–4 |
+| 3. Daily use (done) | Model picker for New chat and a task, to-dos page and editor, voice messages and dictation, attachments (Photo Picker, camera, share target), media viewer, usage, Bots section, Settings › Chats, offline view-only, chat cache. | 3–4 |
 | 4. Protected (done) | Keystore + BiometricPrompt keys; protected connectors (vault grants, Google/Microsoft sign-in), Mac guard pairing and grants, website logins (sealed tokens, 1Password SDK in a WebView), SMS codes (SMS User Consent API instead of the Shortcuts automation), card approvals. Needs a security review like the iOS ones. | 6–8 |
 | 5. Live browser and release (done) | Server browser live view ("Decisions taken in phase 5"); signed release builds and Play Console internal testing from GitHub Actions ("Release (Google Play)" below); the install guide in SETUP.md. | 2–3 |
 
@@ -72,8 +72,8 @@ then the app installs as an APK from the GitHub Actions run and works without pu
   (`td-ask-option`, the push's `answer` and `askId`), every task's push gets Reply (typed in the notification,
   `RemoteInput`, answers the open card) and Remind in 1 hour, a done card's push gets Archive (`td-done`);
   `NotificationActions` sends them without opening the app. A reply that fails waits in the task's reply box.
-- Task list: Active splits into "Needs you · n" and "Working · n" while something works; swipe left archives (To
-  Workflows for a workflow, Unarchive in Archive), swipe right reminds in 1 hour (Unremind in Later), both with Undo
+- Task list: Chats splits into "Needs you · n" and "Working · n" while something works; swipe left archives (To
+  Scheduled for a scheduled chat, Unarchive in Archived), swipe right reminds in 1 hour (Unremind in Later), both with Undo
   in the toast, and a long press shows the same as a menu (owner's tasks only); pull to refresh; shadow rows on the
   first load and an "Updating…" line while the list is read after coming to the front.
 - Chat menu: Later › At… (date, then time), Unremind, Compact session (a Claude session while idle), Runs on (the
@@ -85,7 +85,7 @@ then the app installs as an APK from the GitHub Actions run and works without pu
 ## Decisions taken in phase 3
 
 - Four tabs at the bottom: Chats, Bots, To-dos, Settings (the Browser tab of phase 5 is gone: the live view opens full screen from a card or a link). Usage lives in Settings, next to Behavior; Settings › Environments › Connection has the connection and Disconnect (formerly Unpair); Settings › Maintenance has the version and updates.
-- Model: New task has a Model picker (Default, Automatic, every model of `GET /api/models` as "Provider · Model"); a
+- Model: New chat has a Model picker (Default, Automatic, every model of `GET /api/models` as "Provider · Model"); a
   task's ⋮ menu has Model…, which posts the `model` action (`provider: "auto"` for Automatic). The phone listener allows
   both (`server/mobile.ts`, tested in `mobileallow.test.ts`).
 - To-dos: own to-dos and the open to-dos of done cards in one list by due day (Overdue, Today, Next 7 days, Later, No
@@ -93,9 +93,9 @@ then the app installs as an APK from the GitHub Actions run and works without pu
   heads that fold (kept on this phone), a folded "Done n" section where a tap makes a to-do open again, an editor for
   text, notes, group and due day (`TodoRules.kt`, the rules of `web/todos.ts` and `ios/Taskdesk/Todos.swift`,
   tested). A done card's to-do opens its task.
-- New task: the Automatic folder by default, Incognito when the server has it (`/api/me` `incognito`), and the task
+- New chat: the Automatic folder by default, Incognito when the server has it (`/api/me` `incognito`), and the task
   opens at once: the app picks its id (`NewTaskRules.kt`) and shows it while it uploads and starts; a failure takes it
-  out again and says "Not started" with "Open New task" (the text and files wait there). A voice task goes through
+  out again and says "Not started" with "Open New chat" (the text and files wait there). A voice task goes through
   the voice outbox.
 - Voice: the mic records 16 kHz mono WAV (`Recorder`, `Wav` in `Voice.kt`); the recording bar sends it as a voice
   message (`/api/voice`, then the reply or new task with `voice`) or turns it into text in the box (`/api/dictate`).
@@ -104,16 +104,16 @@ then the app installs as an APK from the GitHub Actions run and works without pu
   or any file; each is uploaded (`/api/upload`, 50 MB, the listener's limit) and named in the message with the same
   "Attached files" text as the web (`Attachments` in `Media.kt`, tested). The share sheet (text, links, files) opens
   "Share to…" (`ui/SharePickerScreen.kt`: the task list, `TaskListScreen` with a `pick`, so its views, the Bots and Mine
-  or Everyone; the search rule `ShareTargets.kt` with web/sharetargets.cases.json): New task on top with them, or any
+  or Everyone; the search rule `ShareTargets.kt` with web/sharetargets.cases.json): New chat on top with them, or any
   session, whose chat opens with them in the reply box.
 - Media: a card's `media` and file links to images and videos show in the chat, read through `/media` with the phone's
   token (`MediaLoader`, no image library); a tap opens them full screen (swipe, pinch and double-tap zoom, videos in a
   VideoView). Voice messages play from `/media?voice=`.
-- Bots: the Bots section under Active from `GET /api/bots`, grouped by company like the iPhone (`Bots.kt`, tested). A
-  Bot idle between wake-ups is not listed in Flows.
-- Settings › Sessions: "Open the next task after a decision" (this phone), "Working tasks in their own tab" and Voice input
+- Bots: the Bots section under Chats from `GET /api/bots`, grouped by company like the iPhone (`Bots.kt`, tested). A
+  Bot idle between wake-ups is not listed in Scheduled.
+- Settings › Chats: "Open the next chat after a decision" (this phone), "Show working chats separately" and Voice input
   (the person's settings on the server, `POST /api/settings/working-chip` and `/voice`). With the chip on, the list has
-  five segments (Needs you, Working, Later, Archive, Flows).
+  five segments (Needs you, Working, Later, Archived, Scheduled).
 - Settings follows the iPhone's SettingsView row for row (`ui/SettingsScreen.kt`; the pages AI providers, AI cost, Sessions
   and Reported bugs in `ui/SettingsPages.kt`, Notifications in `ui/NotificationsScreen.kt`; each with a summary on its row; the pure rules in
   `SettingsRules.kt`, tested). Sessions is its own page: the switches above, Offer bug reports on errors and Links.
@@ -128,7 +128,7 @@ then the app installs as an APK from the GitHub Actions run and works without pu
   pipe (`EXTRA_AUDIO_SOURCE`, on-device when the phone has it) and shows what it hears above the recording bar; only a
   preview, the text that goes in still comes from the server. Language: German + English (the phone's language, German
   or English), German or English. Older phones show no preview.
-- Usage: Claude accounts in their order with badges (In use, Limited, Skipped, Token rejected), "N tasks running",
+- Usage: Claude accounts in their order with badges (In use, Limited, Skipped, Token rejected), "N chats running",
   when checked, pull to check now, "+" to add one; the other providers grouped by vendor with their model groups.
 - Offline: when the Taskdesk does not answer, the app shows what it has and sends nothing ("Offline · view only").
   The task list and the last 30 chats (400 events each) are kept in the app's own files (`ChatCache.kt`, never backed

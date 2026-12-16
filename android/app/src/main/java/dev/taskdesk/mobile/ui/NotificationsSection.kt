@@ -99,7 +99,7 @@ fun NotificationsSection(demo: Boolean) {
             testResult?.let { tr(it) } ?: when {
                 !built -> tr("This build of the app has no push notifications (it was built without a Firebase project). Everything else works: open the app to see what needs you.")
                 enabled && configured == false -> tr("Taskdesk has no Firebase key for this app and its push relay is off or not reachable. Its admin adds the key or leaves TASKDESK_PUSH_RELAY on (docs/android.md). Open the app to see what needs you.")
-                on -> tr("A tap opens the task or the request. This device only.")
+                on -> tr("A tap opens the chat or the request. This device only.")
                 else -> tr("Off: Taskdesk sends this phone no notifications. Requests for your computer and protected accounts still wait in the app.")
             },
             Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -108,7 +108,7 @@ fun NotificationsSection(demo: Boolean) {
             // Sound when a task needs you, like the web's switch and Sound picker (NeedsYouSound): picking plays it.
             Toggle(tr(SettingsTree.Notifications.SOUND), null, soundOn, true) { v -> NeedsYouSound.set(ctx, v, soundPick) }
             if (soundOn) SoundRow(soundPick) { id -> NeedsYouSound.set(ctx, true, id); NeedsYouSound.preview(ctx, id) }
-            HelpText(tr("Plays on a task's notification, also while the app is open. System sound: this device's own. This device only."), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            HelpText(tr("Plays on a chat's notification, also while the app is open. System sound: this device's own. This device only."), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             Head(tr(SettingsTree.Notifications.REACHES))
             NotifyKinds.all.forEach { k ->
                 Toggle(tr(k.title), tr(k.detail), k.id !in off, true) { v -> Push.setKind(ctx, k.id, v) }

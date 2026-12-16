@@ -69,7 +69,7 @@ export function LocalBrowserList({ task, current, onOpen, onBack }: { task: Task
   };
   const detail = (url: string) => {
     const d = localBrowserDetail(url);
-    return d === "Shared page" ? tr("Shared page") : d === "Files of this task" ? tr("Files of this task") : d === "Page" ? tr("Page") : d;
+    return d === "Shared page" ? tr("Shared page") : d === "Files of this chat" ? tr("Files of this chat") : d === "Page" ? tr("Page") : d;
   };
   return (
     <div className="pl">
@@ -179,12 +179,12 @@ export function LocalBrowserList({ task, current, onOpen, onBack }: { task: Task
           )}
           {!dev && !pages.length && (
             <div className="pl-sec">
-              <SkeletonRows rows={2} label={tr("Loading…")} className="set-skel" />
+              <SkeletonRows variant="settings" rows={2} label={tr("Loading…")} leading="icon" trailing="button" />
             </div>
           )}
           {empty && (
             <Empty page icon={<I.artifact />} title={tr("Local browser")} className="pl-empty">
-              {tr("Pages and dev servers opened in this task show here. Type an address or search above to open one.")}
+              {tr("Pages and dev servers opened in this chat show here. Type an address or search above to open one.")}
             </Empty>
           )}
         </div>

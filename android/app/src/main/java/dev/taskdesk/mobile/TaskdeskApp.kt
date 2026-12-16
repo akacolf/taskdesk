@@ -40,6 +40,7 @@ class TaskdeskApp : Application() {
         LinkOpening.load(this)
         LiveText.load(this)
         Haptics.load(this)
+        AppTheme.load(this)
         SideHide.load(this)
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
             override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
@@ -61,13 +62,13 @@ class TaskdeskApp : Application() {
          *  and after a change of the Needs you sound (a task's channel id names its sound, NeedsYouSoundRules). */
         fun createChannels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
-            // A task's channels carry this phone's "Sound when a task needs you" (NeedsYouSound): one id per sound.
-            NeedsYouSound.makeChannel(ctx, nm, CHANNEL_TASKS) { NotificationChannel(it, tr("Tasks that need you"), NotificationManager.IMPORTANCE_HIGH) }
+            // A task's channels carry this phone's "Sound when a chat needs you" (NeedsYouSound): one id per sound.
+            NeedsYouSound.makeChannel(ctx, nm, CHANNEL_TASKS) { NotificationChannel(it, tr("Chats that need you"), NotificationManager.IMPORTANCE_HIGH) }
             nm.createNotificationChannel(NotificationChannel(CHANNEL_OTHER, tr("Reminders and sign-ins"), NotificationManager.IMPORTANCE_DEFAULT))
             // Priority tasks (Priority.kt): their cards show as heads-up, so they get through while the phone is in use.
             NeedsYouSound.makeChannel(ctx, nm, CHANNEL_PRIORITY) {
-                NotificationChannel(it, tr("Priority tasks"), NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = tr("Cards of the tasks you marked as priority")
+                NotificationChannel(it, tr("Priority chats"), NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = tr("Cards of the chats you marked as priority")
                     enableVibration(true)
                 }
             }

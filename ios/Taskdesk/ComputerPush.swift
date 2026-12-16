@@ -1,5 +1,4 @@
-/// The two computer notifications that open Your computer. Neither is a pending approval in ApprovalCenter,
-/// so both need a banner even while the app is open. Keep the foreground and tap routes in sync.
+/// A tap on either notification opens Your computer. The approval poll also sees pending relinks.
 enum ComputerPush {
     case pair, relink
 

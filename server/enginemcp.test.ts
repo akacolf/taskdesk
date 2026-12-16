@@ -90,7 +90,7 @@ test('connectors: lists and calls every tool of a task connector, also ones the 
   const listed = await handleEngineMcp('t3', CALLER, { id: 5, method: 'tools/call', params: { name: 'call_tool', arguments: { server: 'cua_mac' } } });
   assert.deepEqual(JSON.parse((listed!.result as { content: { text: string }[] }).content[0].text), [{ name: 'click' }]);
   const none = await handleEngineMcp('t3', CALLER, { id: 4, method: 'tools/call', params: { name: 'call_tool', arguments: { server: 'nope', tool: 'x' } } });
-  assert.match((none!.result as { content: { text: string }[] }).content[0].text, /This task's connectors: taskdesk, cua_mac/);
+  assert.match((none!.result as { content: { text: string }[] }).content[0].text, /This chat's connectors: taskdesk, cua_mac/);
   dropEngineServers('t3');
 });
 

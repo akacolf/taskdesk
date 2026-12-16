@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** "Sound when a task needs you" on Android (NeedsYouSoundRules): one notification channel per sound. */
+/** "Sound when a chat needs you" on Android (NeedsYouSoundRules): one notification channel per sound. */
 class NeedsYouSoundRulesTest {
     @Test
     fun channelPerSound() {

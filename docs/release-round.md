@@ -25,9 +25,9 @@ of 14.12.2026. The release agent (the Taskdesk OSS Manager) owns this process.
 
 | Who | Does | Never does |
 | --- | --- | --- |
-| **Release agent** (one task) | Freeze, triage, fixes (itself or by sub-agents in worktrees), merges, betas, the stable promotion, the store submissions, telling the team | Tests by hand what a test run can test |
-| **Test coordinator** (one task) | Test plan, starts one task per test run, merges results, files issues, sends each new issue number to the release agent at once | Merges, tags, promotes, fixes |
-| **Test runs** (one task each) | One device each (Linux VM, Windows VM, Mac VM, Android emulator, server install), the plan's cases, a results file | Fixes, merges; deletes nothing without listing it first |
+| **Release agent** (one chat) | Freeze, triage, fixes (itself or by sub-agents in worktrees), merges, betas, the stable promotion, the store submissions, telling the team | Tests by hand what a test run can test |
+| **Test coordinator** (one chat) | Test plan, starts one chat per test run, merges results, files issues, sends each new issue number to the release agent at once | Merges, tags, promotes, fixes |
+| **Test runs** (one chat each) | One device each (Linux VM, Windows VM, Mac VM, Android emulator, server install), the plan's cases, a results file | Fixes, merges; deletes nothing without listing it first |
 | **People** | Only what needs a real device or a sign-in: a real iPhone, a real Mac in a LAN, App Store Connect's sign-in | |
 
 Test runs are cut by device, not by topic: every run needs its own client (desktop or phone app), and the server only
@@ -97,10 +97,10 @@ has room for one VM at a time next to one emulator.
   `appStoreReviewAttachments`), reply in the submission's thread, then "Resubmit to App Review". The API refuses the
   resubmission of a submission with unresolved issues ("not ready to be submitted"); the web page does it, and its
   sign-in needs the owner (2FA).
-- **A guided check for a person** works well: a task that waits until the build is installed, then one card per step
+- **A guided check for a person** works well: a chat that waits until the build is installed, then one card per step
   with "works / does not work / skip", and sends the result back.
 - **Agents can stop in the middle** (usage limits, context). Keep the state in files (plan, results, re-test steps,
-  the stable steps with commit, builds and IDs), so any session can pick it up.
+  the stable steps with commit, builds and IDs), so any chat can pick it up.
 - **Status without time estimates**: say what is still open and in which order.
 
 ## To automate next

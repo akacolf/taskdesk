@@ -246,6 +246,11 @@ struct ProviderUsage: Codable, Identifiable {
         }
     }
 
+    /// Position among the big vendors (web/vendors.ts `VENDOR_FIRST`): Claude, OpenAI, Google, xAI; 4 for the rest.
+    static func vendorFirst(_ label: String) -> Int {
+        ["claude", "openai", "google", "xai"].firstIndex(of: label.lowercased().filter { !$0.isWhitespace }) ?? 4
+    }
+
     /// The order of the sections (web/vendors.ts `vendorOrder`): Claude always first (ready or not), then sections
     /// with something ready to use, then the rest, each part by name. Empty sections are left out by the caller.
     static func vendorOrder<S>(_ sections: [S], label: (S) -> String, ready: (S) -> Bool) -> [S] {
@@ -253,6 +258,9 @@ struct ProviderUsage: Codable, Identifiable {
         return sections.enumerated().sorted { a, b in
             let ra = rank(a.element), rb = rank(b.element)
             if ra != rb { return ra < rb }
+            // Claude, OpenAI, Google and Grok (xAI) before the rest (web/vendors.ts `VENDOR_FIRST`).
+            let fa = vendorFirst(label(a.element)), fb = vendorFirst(label(b.element))
+            if fa != fb { return fa < fb }
             // The same name key as web/vendors.ts `nameKey`: lower case, no spaces ("OpenAI" before "Open source").
             let ka = label(a.element).lowercased().filter { !$0.isWhitespace }, kb = label(b.element).lowercased().filter { !$0.isWhitespace }
             if ka != kb { return ka < kb }
@@ -309,8 +317,13 @@ struct AIModelsView: View {
     @State private var adding = false
     /// GET /api/providers' other parts: the default model (`use`), the subscriptions and their order.
     @State private var use: ModelRows.Pick?
+    /// The one account new tasks take (ProvidersPage.inUse); `hasInUse` false on an older server.
+    @State private var inUse: ProvidersPage.InUse?
+    @State private var hasInUse = false
     @State private var subs: [String] = []
     @State private var fallback: PersonalSettings.Fallback?
+    /// Every provider's effective switch mode ("auto": Taskdesk moves a task there by itself, "ask": only after you approve it).
+    @State private var switchModes: [String: String] = [:]
     @State private var routeMode: String?
     /// Compact long chats at 1M (true) or 400k (false); nil: not read yet.
     @State private var fullContext: Bool?
@@ -396,7 +409,7 @@ struct AIModelsView: View {
         ScrollView {
             LazyVStack(spacing: 12) {
                 if let error {
-                    Label(error, systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(Palette.danger)
+                    Label(error, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(Palette.danger)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let note {
@@ -405,9 +418,9 @@ struct AIModelsView: View {
                 }
                 if accounts == nil && error == nil {
                     VStack(alignment: .leading, spacing: 12) {
-                        Skeleton(height: 96, radius: 14)
-                        Skeleton(height: 96, radius: 14)
-                        Skeleton(height: 96, radius: 14)
+                        ProviderCardSkeleton(index: 0)
+                        ProviderCardSkeleton(index: 1)
+                        ProviderCardSkeleton(index: 2)
                     }
                     .padding(.top, 8)
                 } else {
@@ -430,7 +443,7 @@ struct AIModelsView: View {
                                         HStack(spacing: 10) {
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(tr("Switch account")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-                                                Text(tr("Put another account first for new tasks; tasks that wait on a usage limit go on with it"))
+                                                Text(tr("Put another account first for new chats; chats that wait on a usage limit go on with it"))
                                                     .font(.caption).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true)
                                             }
                                             Spacer(minLength: 4)
@@ -440,7 +453,7 @@ struct AIModelsView: View {
                                     }
                                     .buttonStyle(PressableStyle())
                                 }
-                                Text(tr("Your tasks use the first account in your order that has room. Pull down to check every account now."))
+                                Text(tr("Your chats use the first account in your order that has room. Pull down to check every account now."))
                                     .font(.caption).foregroundStyle(Palette.inkFaint)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 4)
                             }
@@ -534,7 +547,7 @@ struct AIModelsView: View {
         }
     }
 
-    // MARK: - The top block: Add provider, Preferred AI model, Automatic choice prefers, Priority of usage of subscriptions
+    // MARK: - The top block: Add provider, Preferred AI model, Automatic choice prefers, Priority of usage
 
     @ViewBuilder private var topBlock: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -559,7 +572,7 @@ struct AIModelsView: View {
             }
             .buttonStyle(.plain)
             .disabled(store.api == nil)
-            Text(tr("The model new tasks start on. Automatic picks one for each task by how hard it looks. A model you pick in a task wins there."))
+            Text(tr("The model new chats start on. Automatic picks one for each chat by how hard it looks. A model you pick in a chat wins there."))
                 .font(.caption).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true)
             if isAuto {
                 Divider().overlay(Palette.line)
@@ -569,7 +582,7 @@ struct AIModelsView: View {
                         ForEach(Self.routeModes, id: \.id) { m in Text(tr(m.label)).tag(m.id) }
                     }
                     .pickerStyle(.segmented)
-                    Text(tr("How often Automatic takes the strong model. Economy saves usage, Quality runs every task on the strong model."))
+                    Text(tr("How often Automatic takes the strong model. Economy saves usage, Quality runs every chat on the strong model."))
                         .font(.caption).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -611,14 +624,15 @@ struct AIModelsView: View {
     /// One Claude account with its ⋯ menu (the web's `accountRow`), the cap form and the Sharing editor below it.
     @ViewBuilder private func accountCard(_ a: AccountUsage, pos: Int) -> some View {
         let v = viewer
-        let items = AccountMenu.items(a, pos: pos, usable: shown.count, all: accounts ?? [], viewer: v)
+        let rowInUse = ProvidersPage.claudeInUse(inUse, has: hasInUse, active: a.active == true)
+        let items = AccountMenu.items(a, pos: pos, usable: shown.count, all: accounts ?? [], viewer: v, inUse: rowInUse)
         let below: AnyView? = capFor == a.id
             ? AnyView(CapForm(cap: a.cap, onCancel: { capFor = nil }, onSave: { five, week in saveCap(a, five, week) }))
             : (v.admin && sharingFor == a.id)
                 ? AnyView(SharingEditor(shares: AccountMenu.Shares(owner: a.owner ?? "company", sharedWith: a.sharedWith ?? []), people: people, name: personName,
                                         onChange: { c in share(a, c) }, onClose: { sharingFor = nil }))
                 : nil
-        UsageCard(account: a, menu: items, onMenu: { act($0, a) }, below: below)
+        UsageCard(account: a, inUse: rowInUse, menu: items, onMenu: { act($0, a) }, below: below)
     }
 
     /// A provider's card and its ⋯ menu (ProviderMenu.items): Sharing, Move up / down within its vendor, Account email,
@@ -627,8 +641,8 @@ struct AIModelsView: View {
     @ViewBuilder private func providerCard(_ p: ProviderUsage) -> some View {
         if p.showsAccounts {
             let rows = p.accountRows
-            let inUse = p.inUseId()
-            ForEach(Array(rows.enumerated()), id: \.element.id) { i, a in providerAccountCard(a, agent: p, pos: i, inUse: a.id == inUse) }
+            let old = p.inUseId()
+            ForEach(Array(rows.enumerated()), id: \.element.id) { i, a in providerAccountCard(a, agent: p, pos: i, inUse: ProvidersPage.rowInUse(inUse, has: hasInUse, id: a.id) ?? (a.id == old)) }
         } else {
             providerAccountCard(p, agent: nil, pos: 0)
         }
@@ -645,13 +659,14 @@ struct AIModelsView: View {
 
     /// One provider's card, or one account's row of its agent (`agent` set, `pos` its place in the person's order,
     /// `inUse`: the account new tasks take).
-    @ViewBuilder private func providerAccountCard(_ p: ProviderUsage, agent: ProviderUsage?, pos: Int, inUse: Bool = false) -> some View {
+    @ViewBuilder private func providerAccountCard(_ p: ProviderUsage, agent: ProviderUsage?, pos: Int, inUse rowInUse: Bool = false) -> some View {
         let grants = p.accountGrants ?? []
         let canShare = viewer.admin && !grants.isEmpty
         let key = "provider:\(p.id)" // i18n-ignore: an id
         let vSubs = agent == nil ? self.vendorSubs(of: p) : []
-        let items = agent.map { ProviderMenu.accountItems(p, pos: pos, agent: $0, viewer: viewer, personName: personName, adds: store.addsAccounts) }
-            ?? ProviderMenu.items(p, vendorSubs: vSubs, viewer: viewer, personName: personName, adds: store.addsAccounts)
+        let cardInUse = agent == nil ? (ProvidersPage.rowInUse(inUse, has: hasInUse, id: p.id) ?? (use?.provider == p.id)) : rowInUse
+        let items = agent.map { ProviderMenu.accountItems(p, pos: pos, agent: $0, viewer: viewer, personName: personName, adds: store.addsAccounts, inUse: hasInUse ? cardInUse : nil) }
+            ?? ProviderMenu.items(p, vendorSubs: vSubs, viewer: viewer, personName: personName, adds: store.addsAccounts, inUse: hasInUse ? cardInUse : nil)
         let below: AnyView? = {
             if agent != nil && capFor == key {
                 return AnyView(CapForm(cap: p.cap, onCancel: { capFor = nil }, onSave: { five, week in saveProviderCap(p, five, week) }))
@@ -683,20 +698,25 @@ struct AIModelsView: View {
             // Edit is the agent's (`editFor` holds its id): under its card, or under its first account row.
             let edited = agent ?? p
             if editFor == edited.id && (agent == nil || pos == 0) {
-                return AnyView(ProviderEditFormView(provider: edited, onCancel: { editFor = nil }) { body in
+                return AnyView(ProviderEditFormView(
+                    provider: edited,
+                    catalog: models.filter { $0.provider == edited.id },
+                    modelsLoading: loadingProviders,
+                    onCancel: { editFor = nil }
+                ) { body in
                     saveProviderEdit(edited, body: body)
                 })
             }
             return nil
         }()
-        // An account row: a tap on one that is not first puts it first, like a tap on a Claude account.
+        // An account row: a tap on one that is not in use makes it the one new tasks take, like a tap on a Claude account.
+        let pick: (() -> Void)? = items.contains(.useFirst) && hasInUse ? { useForNew(agent ?? p, p.id) } : nil
         if let agent {
-            let pick: (() -> Void)? = pos > 0 ? { useFirst(agent, p.id) } : nil
             let logo = ModelRows.logoKey(ModelRows.Provider(id: agent.id, name: agent.name, kind: agent.kind, ready: agent.ready, agent: agent.agent))
             ProviderUsageCard(provider: p, menu: items, onMenu: { actProvider($0, p, vendorSubs: vSubs, agent: agent) }, below: below,
-                              account: ProviderUsageCard.AccountRow(logo: logo, inUse: inUse, onPick: pick))
+                              account: ProviderUsageCard.AccountRow(logo: logo, inUse: rowInUse, onPick: pick))
         } else {
-            ProviderUsageCard(provider: p, menu: items, onMenu: { actProvider($0, p, vendorSubs: vSubs) }, below: below)
+            ProviderUsageCard(provider: p, menu: items, onMenu: { actProvider($0, p, vendorSubs: vSubs) }, below: below, inUse: cardInUse, onPick: pick)
         }
     }
 
@@ -725,7 +745,7 @@ struct AIModelsView: View {
         case .preferGrant(let grantId, _):
             if let agent { useFirst(agent, grantId) } else { preferGrant(p, grantId: grantId) }
         case .useFirst:
-            if let agent { useFirst(agent, p.id) }
+            if hasInUse { useForNew(agent ?? p, p.id) } else if let agent { useFirst(agent, p.id) }
         case .addAccount:
             addAccount(agent ?? p)
         case .signIn:
@@ -767,7 +787,7 @@ struct AIModelsView: View {
             do {
                 let cap = try await api.providerCap(p.id, fiveHour: five, sevenDay: week)
                 let text = AccountMenu.capText(cap)
-                note = text.isEmpty ? tr("{name}: no usage cap", ["name": name]) : tr("{name}: tasks stop using it at {cap}", ["name": name, "cap": text])
+                note = text.isEmpty ? tr("{name}: no usage cap", ["name": name]) : tr("{name}: chats stop using it at {cap}", ["name": name, "cap": text])
                 error = nil
             } catch {
                 self.error = error.localizedDescription
@@ -798,6 +818,34 @@ struct AIModelsView: View {
         Task {
             do {
                 try await api.providerAccountOrder(agent.id, order: order)
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+            await load(refresh: false)
+        }
+    }
+
+    /// Prioritize this account until its limit without rewriting the account order.
+    private func useForNew(_ agent: ProviderUsage, _ account: String) {
+        guard let api = store.api else { return }
+        Task {
+            do {
+                try await api.useForNew(agent: agent.id, account: account)
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+            await load(refresh: false)
+        }
+    }
+
+    private func useClaudeForNew(_ a: AccountUsage) {
+        guard let api = store.api else { return }
+        Task {
+            do {
+                if !viewer.multiplayer && a.active != true { try await api.switchAccount(a) }
+                try await api.useForNew(agent: "claude", account: a.id)
                 error = nil
             } catch {
                 self.error = error.localizedDescription
@@ -912,6 +960,7 @@ struct AIModelsView: View {
         switch item {
         case .moveUp: reorder(a, -1)
         case .moveDown: reorder(a, 1)
+        case .useForNew: useClaudeForNew(a)
         case .check:
             guard let api = store.api else { return }
             Task {
@@ -924,7 +973,7 @@ struct AIModelsView: View {
         case .bringConnectors:
             let alone = a.owner != nil && a.owner == store.me?.person && (a.sharedWith ?? []).isEmpty
             signIn = SignInSheet(id: "upgrade:\(a.id)", mode: .upgrade(id: a.id, email: a.email, name: a.displayName, alone: alone)) { done in // i18n-ignore: an id
-                tr("{email} added. Your tasks now get your claude.ai connectors.", ["email": done.email])
+                tr("{email} added. Your chats now get your claude.ai connectors.", ["email": done.email])
             }
         case .cap: withAnimation(.snappy) { capFor = capFor == a.id ? nil : a.id; sharingFor = nil }
         case .sharing: withAnimation(.snappy) { sharingFor = sharingFor == a.id ? nil : a.id; capFor = nil }
@@ -959,7 +1008,7 @@ struct AIModelsView: View {
             do {
                 let cap = try await api.accountCap(a.id, fiveHour: five, sevenDay: week)
                 let text = AccountMenu.capText(cap)
-                note = text.isEmpty ? tr("{name}: no usage cap", ["name": a.displayName]) : tr("{name}: tasks stop using it at {cap}", ["name": a.displayName, "cap": text])
+                note = text.isEmpty ? tr("{name}: no usage cap", ["name": a.displayName]) : tr("{name}: chats stop using it at {cap}", ["name": a.displayName, "cap": text])
                 error = nil
             } catch {
                 self.error = error.localizedDescription
@@ -1047,7 +1096,7 @@ struct AIModelsView: View {
         let ready = readySubs
         VStack(alignment: .leading, spacing: 8) {
             Text(tr(A.subscriptionOrder)).font(.subheadline).foregroundStyle(Palette.ink)
-            Picker(tr("Which subscription goes next"), selection: Binding(get: { by }, set: { b in Task { await saveFallback(["by": b]) } })) {
+            Picker(tr("Which provider goes next"), selection: Binding(get: { by }, set: { b in Task { await saveFallback(["by": b]) } })) {
                 Text(tr("Your order")).tag("order")
                 Text(tr("Most room left")).tag("room")
             }
@@ -1057,6 +1106,10 @@ struct AIModelsView: View {
                     Text("\(i + 1)").font(.caption.monospacedDigit()).foregroundStyle(Palette.inkFaint) // i18n-ignore
                     Text(subName(id)).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(1)
                     Spacer(minLength: 4)
+                    let ask = (switchModes[id] ?? "auto") == "ask"
+                    Button { Task { await setMode(id, ask ? "auto" : "ask") } } label: { Text(ask ? tr("Ask first") : tr("Auto")).font(.caption) }
+                        .buttonStyle(.bordered).controlSize(.mini)
+                        .accessibilityLabel(ask ? tr("Asks first before it is used. Click to let Taskdesk switch to it automatically.") : tr("Taskdesk switches to it automatically. Click to ask first instead."))
                     Button { Task { await move(id, -1) } } label: { Image(systemName: "arrow.up") }
                         .buttonStyle(.borderless).disabled(i == 0).accessibilityLabel(tr("Move up"))
                     Button { Task { await move(id, 1) } } label: { Image(systemName: "arrow.down") }
@@ -1064,10 +1117,20 @@ struct AIModelsView: View {
                 }
             }
             Text(by == "room"
-                 ? tr("Automatic picks among these, and when one runs out the next takes over: the one with the most usage left (your order breaks ties). Pay-per-use providers and local models only run when you pick them.")
-                 : tr("Automatic picks among these, and when one runs out the next takes over: the first one in this order with room. Pay-per-use providers and local models only run when you pick them."))
+                 ? tr("Subscriptions and API keys are equals. Automatic walks down this list, and when one runs out the next one that switches automatically takes over: the one with the most usage left (your order breaks ties). It stops at one that asks first; after you approve it, it goes on in this order.")
+                 : tr("Subscriptions and API keys are equals. Automatic walks down this list, and when one runs out the next one that switches automatically takes over. It stops at one that asks first; after you approve it, it goes on in this order. Subscriptions switch automatically by default, API keys ask first."))
                 .font(.caption).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// One provider's switch mode (web/SubscriptionOrder.tsx `setMode`): only the person's own setting changes, the order stays.
+    private func setMode(_ id: String, _ mode: String) async {
+        let was = switchModes
+        switchModes[id] = mode
+        var modes = fallback?.modes ?? [:]
+        modes[id] = mode
+        let ok = await saveFallback(["modes": modes])
+        if !ok { switchModes = was }
     }
 
     private func subName(_ id: String) -> String {
@@ -1121,7 +1184,7 @@ struct AIModelsView: View {
     @discardableResult private func saveFallback(_ change: [String: Any]) async -> Bool {
         guard let api = store.api else { return false }
         let was = fallback
-        if let by = change["by"] as? String { fallback = .init(by: by, order: fallback?.order ?? []) }
+        if let by = change["by"] as? String { fallback = .init(by: by, order: fallback?.order ?? [], modes: fallback?.modes) }
         do {
             let r = try await api.setPersonal("fallback", change)
             if let f = r.fallback { fallback = f }
@@ -1173,8 +1236,11 @@ struct AIModelsView: View {
                             providers = page.providers
                             loadingProviders = false
                             use = page.use
+                            inUse = page.inUse
+                            hasInUse = page.hasInUse
                             if let s = page.subscriptions { subs = s }
                             if let f = page.fallback { fallback = f }
+                            if let m = page.switchModes { switchModes = m }
                         }
                     }
                 } catch {
@@ -1209,11 +1275,42 @@ struct ProvidersPage: Decodable {
     var use: ModelRows.Pick?
     var subscriptions: [String]?
     var fallback: PersonalSettings.Fallback?
+    var switchModes: [String: String]?
+    /// "In use": the one account across every agent that new tasks take (web/inuse.ts, worked out by the server; the
+    /// phone only shows it). `hasInUse` false: a server from before it, the rows keep their own old rule.
+    var inUse: InUse?
+    var hasInUse = false
+
+    struct InUse: Decodable, Equatable { var agent: String; var account: String }
+
+    enum CodingKeys: String, CodingKey { case providers, use, subscriptions, fallback, switchModes, inUse }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        providers = try c.decode([ProviderUsage].self, forKey: .providers)
+        use = try c.decodeIfPresent(ModelRows.Pick.self, forKey: .use)
+        subscriptions = try c.decodeIfPresent([String].self, forKey: .subscriptions)
+        fallback = try c.decodeIfPresent(PersonalSettings.Fallback.self, forKey: .fallback)
+        switchModes = try c.decodeIfPresent([String: String].self, forKey: .switchModes)
+        hasInUse = c.contains(.inUse)
+        inUse = try c.decodeIfPresent(InUse.self, forKey: .inUse)
+    }
+    init(providers: [ProviderUsage], use: ModelRows.Pick? = nil, subscriptions: [String]? = nil, fallback: PersonalSettings.Fallback? = nil, switchModes: [String: String]? = nil, inUse: InUse? = nil, hasInUse: Bool = false) {
+        self.providers = providers; self.use = use; self.subscriptions = subscriptions; self.fallback = fallback; self.switchModes = switchModes; self.inUse = inUse; self.hasInUse = hasInUse
+    }
+
+    /// Whether a Claude account row carries "In use" (`active`: the active Claude account), else nil (older server).
+    static func claudeInUse(_ inUse: InUse?, has: Bool, active: Bool) -> Bool? { has ? (inUse?.agent == "claude" && active) : nil }
+    /// Whether an agent's account row (or a provider card) carries it, else nil (older server).
+    static func rowInUse(_ inUse: InUse?, has: Bool, id: String) -> Bool? { has ? inUse?.account == id : nil }
 }
 
 extension API {
     func providersPage() async throws -> ProvidersPage {
         try JSONDecoder().decode(ProvidersPage.self, from: await send("/api/providers", timeout: 35))
+    }
+    /// Prioritize the selected account until it runs out.
+    func useForNew(agent: String, account: String) async throws {
+        _ = try await send("/api/providers/in-use", method: "POST", body: ["agent": agent, "account": account], timeout: 20)
     }
     /// Settings › AI providers › Preferred AI model: the model new tasks start on (POST /api/use, routes/accounts.ts);
     /// provider "auto" is Automatic. Tasks that wait on a usage limit go on with it.
@@ -1343,6 +1440,9 @@ private struct ProviderUsageCard: View {
     var menu: [ProviderMenu.Item] = []
     var onMenu: ((ProviderMenu.Item) -> Void)? = nil
     var below: AnyView? = nil
+    /// A provider card without account rows (an API key, a local model): it is the one new tasks take.
+    var inUse = false
+    var onPick: (() -> Void)? = nil
     /// One account row of an agent (Codex, Antigravity, an ACP agent on its plan), drawn like a Claude account: the
     /// agent's logo, the account's email (else its name), the plan and the usage cap as the subtitle, the same badges
     /// and footer as a Claude account, a tap puts it first.
@@ -1377,8 +1477,8 @@ private struct ProviderUsageCard: View {
             }
             .contentShape(Rectangle())
             // Only an account row that is not first takes a tap (the menu and the forms below keep their own).
-            .gesture(TapGesture().onEnded { account?.onPick?() }, including: account?.onPick != nil ? .all : .subviews)
-            .accessibilityAddTraits(account?.onPick != nil ? .isButton : [])
+            .gesture(TapGesture().onEnded { (account?.onPick ?? onPick)?() }, including: (account?.onPick ?? onPick) != nil ? .all : .subviews)
+            .accessibilityAddTraits((account?.onPick ?? onPick) != nil ? .isButton : [])
             if let below { below }
         }
         .padding(14)
@@ -1410,9 +1510,12 @@ private struct ProviderUsageCard: View {
             }
             Spacer(minLength: 4)
             if let account {
-                RowBadgeView(state: AccountRowState.of(provider, inUse: account.inUse))
+                let state = AccountRowState.of(provider, inUse: account.inUse)
+                RowBadgeView(state: state)
+                // In use but out of room right now: new tasks still start here and wait (web/inuse.ts).
+                if account.inUse && state != .inUse { RowBadgeView(state: .inUse) }
             } else {
-                ProviderStateBadge(ready: provider.ready, limited: limit != nil)
+                ProviderStateBadge(ready: provider.ready, limited: limit != nil, inUse: inUse)
             }
             if !menu.isEmpty {
                 Menu {
@@ -1520,15 +1623,20 @@ private struct ProviderKeyFormView: View {
 
 private struct ProviderEditFormView: View {
     let provider: ProviderUsage
+    let catalog: [ModelItem]
+    let modelsLoading: Bool
     let onCancel: () -> Void
     let onSave: ([String: Any]) -> Void
     @State private var baseUrl = ""
     @State private var key = ""
     @State private var keyless = false
-    @State private var models = ""
+    @State private var selectedModels: [String] = []
+    @State private var query = ""
     @State private var started = false
 
     var body: some View {
+        let filtered = ProviderModels.filter(catalog: catalog, selected: selectedModels, query: query)
+        let customId = ProviderModels.customCandidate(query, catalog: catalog, selected: selectedModels)
         VStack(alignment: .leading, spacing: 10) {
             Divider().overlay(Palette.line)
             if provider.editableUrl == true {
@@ -1540,7 +1648,7 @@ private struct ProviderEditFormView: View {
                 }
             }
             if provider.kind == "anthropic" {
-                Toggle(tr("No key (keyless server)"), isOn: $keyless).font(.subheadline).tint(Palette.ink)
+                Toggle(tr("No key (keyless server)"), isOn: $keyless).font(.subheadline)
                 if !keyless {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(tr("Key name")).font(.caption).foregroundStyle(Palette.inkMuted)
@@ -1550,18 +1658,146 @@ private struct ProviderEditFormView: View {
                     }
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(tr("Models shown first in the model picker (space-separated)")).font(.caption).foregroundStyle(Palette.inkMuted)
-                TextField("model-id", text: $models, axis: .vertical) // i18n-ignore: model placeholder
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .lineLimit(2...4)
-                    .padding(10).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
+            VStack(alignment: .leading, spacing: 8) {
+                Text(tr("Models shown first in the model picker")).font(.caption).foregroundStyle(Palette.inkMuted)
+
+                if selectedModels.isEmpty {
+                    Text(tr("No pinned models yet. Pick models below to show them first."))
+                        .font(.caption).foregroundStyle(Palette.inkMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(selectedModels.enumerated()), id: \.element) { idx, modelId in
+                            let label = ProviderModels.label(for: modelId, in: catalog)
+                            let showId = label != modelId
+                            HStack(spacing: 8) {
+                                Text("\(idx + 1)")
+                                    .font(.caption2.monospacedDigit()).foregroundStyle(Palette.inkMuted)
+                                    .frame(width: 18, alignment: .trailing)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1)
+                                    if showId {
+                                        Text(modelId).font(.caption2.monospaced()).foregroundStyle(Palette.inkMuted).lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                Button {
+                                    selectedModels = ProviderModels.move(selectedModels, index: idx, delta: -1)
+                                } label: {
+                                    Image(systemName: "arrow.up").font(.caption)
+                                        .frame(width: 26, height: 26)
+                                }
+                                .disabled(idx == 0)
+                                .foregroundStyle(idx == 0 ? Palette.inkFaint : Palette.inkMuted)
+                                .accessibilityLabel(tr("Move up"))
+
+                                Button {
+                                    selectedModels = ProviderModels.move(selectedModels, index: idx, delta: 1)
+                                } label: {
+                                    Image(systemName: "arrow.down").font(.caption)
+                                        .frame(width: 26, height: 26)
+                                }
+                                .disabled(idx == selectedModels.count - 1)
+                                .foregroundStyle(idx == selectedModels.count - 1 ? Palette.inkFaint : Palette.inkMuted)
+                                .accessibilityLabel(tr("Move down"))
+
+                                Button {
+                                    selectedModels = ProviderModels.toggle(selectedModels, id: modelId)
+                                } label: {
+                                    Image(systemName: "xmark").font(.caption)
+                                        .frame(width: 26, height: 26)
+                                }
+                                .foregroundStyle(Palette.inkMuted)
+                                .accessibilityLabel(tr("Remove"))
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 6)
+                            if idx < selectedModels.count - 1 {
+                                Divider().overlay(Palette.line)
+                            }
+                        }
+                    }
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
+                }
+
+                SearchField(text: $query, prompt: tr("Search models, or type an ID")) {
+                    if let cid = customId {
+                        selectedModels = ProviderModels.addCustom(selectedModels, raw: cid)
+                        query = ""
+                    }
+                }
+
+                if modelsLoading && catalog.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        SkeletonRows(count: 4)
+                    }
+                    .padding(10)
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(filtered) { opt in
+                                let showId = opt.label != opt.id
+                                Button {
+                                    selectedModels = ProviderModels.toggle(selectedModels, id: opt.id)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(Palette.ink)
+                                            .opacity(opt.selected ? 1 : 0)
+                                            .frame(width: 16)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(opt.label, highlighting: query).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1)
+                                            if showId {
+                                                Text(opt.id, highlighting: query).font(.caption2.monospaced()).foregroundStyle(Palette.inkMuted).lineLimit(1)
+                                            }
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.horizontal, 10).padding(.vertical, 7)
+                                    .background(opt.selected ? Palette.surfaceHover : Color.clear)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            if let cid = customId {
+                                Button {
+                                    selectedModels = ProviderModels.addCustom(selectedModels, raw: cid)
+                                    query = ""
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "plus").font(.caption.weight(.semibold)).foregroundStyle(Palette.ink).frame(width: 16)
+                                        Text(tr("Add “{id}”", ["id": cid])).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.horizontal, 10).padding(.vertical, 8)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            if filtered.isEmpty && customId == nil {
+                                if SearchMatch.terms(query).isEmpty {
+                                    Text(tr("Type a model ID above to add one."))
+                                        .font(.caption).foregroundStyle(Palette.inkMuted)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(10)
+                                } else {
+                                    SearchEmptyView(query: query, things: tr("models")) { query = "" }
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 200)
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
+                }
             }
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
                 Button(action: onCancel) { CardButtonLabel(text: tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
                 Button {
-                    onSave(ProviderMenu.editBody(baseUrl: baseUrl, key: key, keyless: keyless, models: models, provider: provider))
+                    onSave(ProviderMenu.editBody(baseUrl: baseUrl, key: key, keyless: keyless, models: selectedModels, provider: provider))
                 } label: { CardButtonLabel(text: tr("Save"), primary: true) }
                     .buttonStyle(PressableStyle())
             }
@@ -1572,7 +1808,7 @@ private struct ProviderEditFormView: View {
             baseUrl = provider.baseUrl ?? ""
             key = provider.key ?? ""
             keyless = provider.keyless == true
-            models = (provider.models ?? []).joined(separator: " ")
+            selectedModels = provider.models ?? []
         }
     }
 }
@@ -1588,10 +1824,22 @@ private struct MoreIcon: View {
 private struct ProviderStateBadge: View {
     let ready: Bool
     let limited: Bool
+    var inUse = false
 
     var body: some View {
+        if ready && !limited && inUse {
+            RowBadgeView(state: .inUse)
+        } else if inUse {
+            // In use but out of room right now: new tasks still start here and wait (web/inuse.ts).
+            HStack(spacing: 6) { plain; RowBadgeView(state: .inUse) }
+        } else {
+            plain
+        }
+    }
+
+    private var plain: some View {
         let (text, bad): (String, Bool) = !ready ? (tr("Not ready"), true) : limited ? (tr("Limited"), true) : (tr("Ready"), false)
-        Text(text).font(.caption.weight(.semibold))
+        return Text(text).font(.caption.weight(.semibold))
             .padding(.horizontal, 8).frame(minHeight: 20)
             .background(bad ? Palette.dangerSoft : Palette.surfaceStrong, in: Capsule())
             .foregroundStyle(bad ? Palette.danger : Palette.inkMuted)
@@ -1601,6 +1849,8 @@ private struct ProviderStateBadge: View {
 
 private struct UsageCard: View {
     let account: AccountUsage
+    /// "In use" from the server (ProvidersPage.claudeInUse); nil: an older server, the account's own `active`.
+    var inUse: Bool? = nil
     /// The account switch (a task's limit row): "Use this account" and, for a rejected login, "Sign in again".
     var onUse: (() -> Void)? = nil
     var onRelogin: (() -> Void)? = nil
@@ -1612,7 +1862,7 @@ private struct UsageCard: View {
     var below: AnyView? = nil
 
     var body: some View {
-        let state = AccountRowState.of(account)
+        let state = AccountRowState.of(account, inUse: inUse)
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -1633,6 +1883,8 @@ private struct UsageCard: View {
                 }
                 Spacer(minLength: 4)
                 RowBadgeView(state: state)
+                // In use but out of room right now: new tasks still start here and wait (web/inuse.ts).
+                if inUse == true && state != .inUse { RowBadgeView(state: .inUse) }
                 if let menu, !menu.isEmpty {
                     Menu {
                         ForEach(menu, id: \.self) { item in
@@ -1678,6 +1930,7 @@ private struct UsageCard: View {
         }
         .padding(14)
         .raisedCard()
+        .gesture(TapGesture().onEnded { onMenu?(.useForNew) }, including: menu?.contains(.useForNew) == true ? .all : .subviews)
         .accessibilityElement(children: onUse == nil && onRelogin == nil && menu == nil ? .combine : .contain)
     }
 }
@@ -1844,7 +2097,7 @@ struct AccountSwitchView: View {
                 LazyVStack(spacing: 12) {
                     Text(login
                          ? tr("The Claude login expired. Sign it in again or use another account, then reply to go on.")
-                         : tr("The Claude account hit its usage limit. Use another account and the task goes on."))
+                         : tr("The Claude account hit its usage limit. Use another account and the chat goes on."))
                         .font(.footnote).foregroundStyle(Palette.inkMuted)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                     if let note {
@@ -1852,13 +2105,13 @@ struct AccountSwitchView: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                     }
                     if let error {
-                        Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.danger)
+                        Label(error, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(Palette.danger)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                     }
                     if accounts == nil && error == nil {
                         VStack(alignment: .leading, spacing: 12) {
-                            Skeleton(height: 96, radius: 14)
-                            Skeleton(height: 96, radius: 14)
+                            ProviderCardSkeleton(index: 0)
+                            ProviderCardSkeleton(index: 1)
                         }
                         .padding(.top, 8)
                     } else if accounts != nil && shown.isEmpty {
@@ -1945,7 +2198,7 @@ struct AccountSwitchView: View {
         Task {
             do {
                 try await api.reloginAccount(id)
-                withAnimation(.snappy) { note = tr("Taskdesk signs {name} in again by itself; its own task shows how it goes.", ["name": a.title]); error = nil }
+                withAnimation(.snappy) { note = tr("Taskdesk signs {name} in again by itself; its own chat shows how it goes.", ["name": a.title]); error = nil }
             } catch {
                 self.error = error.localizedDescription
             }
@@ -1983,9 +2236,9 @@ private struct AccountFooter: View {
                 if let n = tasks {
                     if n > 0 {
                         Dot(tone: .ok, size: .sm)
-                        Text(n == 1 ? tr("{n} task running", ["n": n]) : tr("{n} tasks running", ["n": n])).foregroundStyle(Palette.inkMuted)
+                        Text(n == 1 ? tr("{n} chat running", ["n": n]) : tr("{n} chats running", ["n": n])).foregroundStyle(Palette.inkMuted)
                     } else {
-                        Text(tr("No task running")).foregroundStyle(Palette.inkFaint)
+                        Text(tr("No chat running")).foregroundStyle(Palette.inkFaint)
                     }
                 }
                 if let until = usableAgain {
@@ -2036,4 +2289,27 @@ func resetText(_ ms: Double) -> String {
     if cal.isDateInToday(d) { return d.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale)) }
     if d.timeIntervalSinceNow < 6 * 86400 { return d.formatted(.dateTime.weekday(.abbreviated).hour().minute().locale(L10n.shared.locale)) }
     return d.formatted(.dateTime.day().month(.abbreviated).locale(L10n.shared.locale))
+}
+
+/// Loading card matching `UsageCard` / `ProviderUsageCard` (logo + name + badge, subtitle, usage bar inside `.raisedCard()`).
+private struct ProviderCardSkeleton: View {
+    let index: Int
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Skeleton(width: 20, height: 20, radius: 10)
+                Skeleton(width: index % 2 == 0 ? 136 : 112, height: 14)
+                Spacer()
+                Skeleton(width: 64, height: 18, radius: 9)
+            }
+            Skeleton(width: index % 2 == 0 ? 156 : 124, height: 11)
+            Skeleton(height: 6, radius: 3)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .raisedCard()
+        .accessibilityElement()
+        .accessibilityLabel(Text(tr("Loading…")))
+        .accessibilityHidden(index > 0)
+    }
 }

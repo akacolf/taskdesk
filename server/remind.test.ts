@@ -346,7 +346,7 @@ test('task_action remind on a workflow task needs text; schedule refuses a one-d
   assert.equal(bare.isError, true);
   const ok = await tool('task_action').handler({ action: 'remind', until: Date.now() + H, text: 'Check the deploy window' });
   assert.notEqual(ok.isError, true);
-  assert.match(JSON.stringify(ok), /task of its own/);
+  assert.match(JSON.stringify(ok), /chat of its own/);
   const once = await tool('schedule').handler({ cron: '0 10 4 12 *', prompt: 'switch day' });
   assert.equal(once.isError, true);
   const monthly = await tool('schedule').handler({ cron: '0 10 3 * *', prompt: 'monthly check' });
