@@ -396,15 +396,25 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (y: number, m: number, d: number) => (m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y < 100 ? 2000 + y : y}-${pad(m)}-${pad(d)}` : null);
 
-/** A date in the exports' forms as YYYY-MM-DD: ISO, Jira's 16/Dec/26, US 12/16/2026, German 16.12.2026, "Dec 16, 2026". */
-export function csvDate(s: string): string | null {
+const SLASH_DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/;
+
+/** Whether a column's d/d/yyyy dates put the day first (UK, Europe, India: 16/12/2026) rather than the month (US):
+ *  one date whose first number cannot be a month, and none whose second one cannot, as a spreadsheet decides. */
+export function dayFirstDates(cells: string[]): boolean {
+  const slash = cells.map((c) => SLASH_DATE.exec(c.trim())).filter((m) => m !== null);
+  return slash.some((m) => +m[1] > 12) && !slash.some((m) => +m[2] > 12);
+}
+
+/** A date in the exports' forms as YYYY-MM-DD: ISO, Jira's 16/Dec/26, US 12/16/2026 (16/12/2026 with `dayFirst`, see
+ *  dayFirstDates), German 16.12.2026, "Dec 16, 2026". */
+export function csvDate(s: string, dayFirst = false): string | null {
   const v = s.trim();
   let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
   if (m) return ymd(+m[1], +m[2], +m[3]);
   m = /^(\d{1,2})\/([A-Za-z]{3})[a-z]*\/(\d{2,4})/.exec(v);
   if (m && MONTHS.includes(m[2].toLowerCase())) return ymd(+m[3], MONTHS.indexOf(m[2].toLowerCase()) + 1, +m[1]);
-  m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/.exec(v);
-  if (m) return ymd(+m[3], +m[1], +m[2]);
+  m = SLASH_DATE.exec(v);
+  if (m) return dayFirst ? ymd(+m[3], +m[2], +m[1]) : ymd(+m[3], +m[1], +m[2]);
   m = /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})/.exec(v);
   if (m) return ymd(+m[3], +m[2], +m[1]);
   const t = Date.parse(v);
@@ -437,6 +447,10 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
   const columns = Object.fromEntries(Object.entries(col).map(([f, at]) => [f, [...new Set(at!.map((i) => header[i].trim()))].join(', ')])) as Partial<Record<CsvField, string>>;
   if (col.title === undefined) return { items: [], columns };
   const cell = (r: string[], f: CsvField) => (col[f] ? (r[col[f]![0]] ?? '').trim() : '');
+  // Each date column reads its d/d/yyyy dates in one order, the one its cells show.
+  const dayFirst = (f: CsvField) => dayFirstDates(body.map((r) => cell(r, f)));
+  const dueDayFirst = dayFirst('due');
+  const createdDayFirst = dayFirst('created');
   const fileGroup = name.replace(/\.(csv|tsv|txt)$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 60) || 'Imported';
   const items: ImportedIssue[] = [];
   for (const r of body) {
@@ -451,8 +465,8 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
     const assignee = personOf(cell(r, 'assignee'));
     if (status === 'todo' && !assignee) status = 'backlog';
     const labels = [...new Set((col.labels ?? []).flatMap((i) => (r[i] ?? '').split(/[,;|]/).map((l) => l.trim().slice(0, 30)).filter(Boolean)))];
-    const due = csvDate(cell(r, 'due'));
-    const created = csvDate(cell(r, 'created'));
+    const due = csvDate(cell(r, 'due'), dueDayFirst);
+    const created = csvDate(cell(r, 'created'), createdDayFirst);
     const notes = cell(r, 'notes');
     const url = cell(r, 'url');
     // The same row again (the same file once more, or a newer export): its id, else its title, group and date.
