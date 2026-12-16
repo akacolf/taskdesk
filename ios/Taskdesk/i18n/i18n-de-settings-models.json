@@ -84,7 +84,12 @@
   "Save key": "Schlüssel speichern",
   "{name}: sign in with {with}": "{name}: mit {with} anmelden",
   "{name}: sign in": "{name}: anmelden",
-  "Models shown first in the model picker (space-separated)": "Modelle, die die Modellauswahl zuerst zeigt (durch Leerzeichen getrennt)",
+  "Models shown first in the model picker": "Modelle, die die Modellauswahl zuerst zeigt",
+  "No pinned models yet. Pick models below to show them first.": "Noch keine angepinnten Modelle. Wähl unten Modelle aus, die zuerst angezeigt werden.",
+  "Search models or type an ID…": "Modelle suchen oder ID eingeben…",
+  "Add “{id}”": "„{id}“ hinzufügen",
+  "No matching models.": "Keine passenden Modelle.",
+  "Type a model ID above to add one.": "Gib oben eine Modell-ID ein, um eins hinzuzufügen.",
   "{name} is ready.": "{name} ist bereit.",
   "Run this command on the server to install it:": "Führe diesen Befehl auf dem Server aus, um es zu installieren:",
   "Start sign-in": "Anmeldung starten",
@@ -92,6 +97,7 @@
   "Signed in.": "Angemeldet.",
   "Enter this one-time code on the page:": "Gib diesen Einmalcode auf der Seite ein:",
   "Paste the code from the sign-in page:": "Füge den Code von der Anmeldeseite ein:",
+  "Verify your Google account in your browser (Google may ask you to scan a QR code with your phone), then check again.": "Bestätige dein Google-Konto im Browser (Google bittet dich ggf., einen QR-Code mit dem Handy zu scannen) und prüfe dann erneut.",
   "Waiting for sign-in to finish…": "Warte auf den Abschluss der Anmeldung…",
   "Use first": "Zuerst verwenden",
   "Add a Codex account": "Codex-Konto hinzufügen",
@@ -104,5 +110,6 @@
   "Ask first": "Zuerst fragen",
   "Auto": "Auto",
   "Asks first before it is used. Click to let Taskdesk switch to it automatically.": "Fragt, bevor er benutzt wird. Tippen, damit Taskdesk automatisch darauf wechselt.",
-  "Taskdesk switches to it automatically. Click to ask first instead.": "Taskdesk wechselt automatisch darauf. Tippen, damit es stattdessen zuerst fragt."
+  "Taskdesk switches to it automatically. Click to ask first instead.": "Taskdesk wechselt automatisch darauf. Tippen, damit es stattdessen zuerst fragt.",
+  "Use for new chats": "Für neue Chats verwenden"
 }

@@ -251,12 +251,10 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
   async function post(samples, r) {
     if (onMac()) {
       const system = typeof app?.getPreferredSystemLanguages === 'function' ? app.getPreferredSystemLanguages() : [];
-      // Keep language detection open until a partial hears enough confident speech to lock it; a 0.4 s silence or
-      // single word ties at 0 confidence and would otherwise lock to the first configured language for the whole clip.
-      const res = await apple.transcribe(wav(samples), [r?.lang, ...languages, ...system, 'en'], r?.lang ? [] : languages);
+      // Always let Apple Speech score all configured languages on the fly (never lock one for the whole recording).
+      const res = await apple.transcribe(wav(samples), [...languages, ...system, 'en'], languages);
       const code = res.locale ? res.locale.split(/[-_]/)[0].toLowerCase() : '';
       if (r && res.text && code) r.lastLang = code;
-      if (r && !r.lang && appleSpeech.lockableLocale(res) && code) r.lang = code;
       return res.text;
     }
     const res = await fetch(`${serviceUrl}/api/dictate?lang=${r?.lang || 'auto'}`, {

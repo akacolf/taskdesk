@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LimitBook, byRoom, cappedUntil, exhaustedUntil, overWindowCap, fallbackOf, firstLive, isSubscription, limitMarkOf, limitNote, orderSubscriptions, pickFallback, quotaText, rankFallbacks, resetsIn, roomOf, sameKindFirst, signedOutError, switchModeOf, tierModels, moveUpTarget, walkOrder } from './fallback.ts';
+import { LimitBook, byRoom, cappedUntil, exhaustedUntil, overWindowCap, fallbackOf, firstLive, isSubscription, limitMarkOf, limitNote, orderSubscriptions, pickFallback, quotaText, rankFallbacks, resetsIn, roomOf, signedOutError, switchModeOf, tierModels, moveUpTarget, walkOrder } from './fallback.ts';
 
 const c = (id: string, ready = true) => ({ id, ready });
 const none = () => false;
@@ -144,14 +144,17 @@ test('walkOrder: every switch starts at the top, so a higher provider with room 
 
 test('moveUpTarget: strictly from the top, up to the highest provider with room above the current one', () => {
   const order = ['a', 'b', 'c', 'd'];
+  // The highest usable provider needs approval. Do not silently jump past it to b.
+  assert.equal(moveUpTarget(order, 'c', () => true, (id) => id !== 'a'), null);
+  assert.equal(moveUpTarget(order, 'c', (id) => id !== 'a', (id) => id !== 'a'), 'b');
   // On c after a ran out: b has room again, a not yet: up to b.
-  assert.equal(moveUpTarget(order, 'c', (id) => id === 'b'), 'b');
+  assert.equal(moveUpTarget(order, 'c', (id) => id === 'b', () => true), 'b');
   // a has room again: straight to a, the top.
-  assert.equal(moveUpTarget(order, 'c', (id) => id === 'a' || id === 'b'), 'a');
+  assert.equal(moveUpTarget(order, 'c', (id) => id === 'a' || id === 'b', () => true), 'a');
   // Nothing above has room, d (below) does: it stays, never further down.
-  assert.equal(moveUpTarget(order, 'c', (id) => id === 'd'), null);
+  assert.equal(moveUpTarget(order, 'c', (id) => id === 'd', () => true), null);
   // On the top one: nothing to move up to, also not to where it started below.
-  assert.equal(moveUpTarget(order, 'a', () => true), null);
+  assert.equal(moveUpTarget(order, 'a', () => true, () => true), null);
 });
 
 test('roomOf and byRoom: most room left first, unknown last, passed windows ignored', () => {
@@ -228,18 +231,6 @@ test('signedOutError: an expired Antigravity or Codex sign-in, not other errors'
   assert.equal(signedOutError('Codex is not signed in for Tim. Sign in with ChatGPT once (⇧A → Codex → S, or Settings › AI providers), or add an OpenAI API key; then send the message again.'), true);
   assert.equal(signedOutError('Claude Code process exited with code 1'), false);
   assert.equal(signedOutError(null), false);
-});
-
-test('sameKindFirst: a limited Codex or Antigravity account moves to the next account of its kind first, order kept', () => {
-  const subs = [
-    { id: 'claude', kind: 'claude' },
-    { id: 'antigravity', kind: 'antigravity' },
-    { id: 'codex-2', kind: 'codex' },
-    { id: 'codex-3', kind: 'codex' },
-  ];
-  assert.deepEqual(sameKindFirst(subs, 'codex').map((s) => s.id), ['codex-2', 'codex-3', 'claude', 'antigravity']);
-  assert.deepEqual(sameKindFirst(subs, 'antigravity').map((s) => s.id), ['antigravity', 'claude', 'codex-2', 'codex-3']);
-  assert.deepEqual(sameKindFirst(subs, undefined), subs);
 });
 
 test('exhaustedUntil: returns capped reset time only when a live window is at 100 %', () => {

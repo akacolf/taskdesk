@@ -52,13 +52,14 @@ export function walkOrder<T extends { id: string; mode: SwitchMode; usable: bool
 
 /**
  * Where a task that moved because of a limit goes now (returnFromLimit), strictly from the top: the highest provider
- * above the one it is on (`current`) that may take it (`fits`: auto, fits the task, has room; the provider it started
- * on counts like an auto one). Never one further down, also not the provider it started on: a higher one wins.
+ * above the one it is on (`current`) that fits the task and has room. If that first usable provider asks for
+ * approval, stay put. Never skip past it to a lower automatic provider.
  * Null: it stays.
  */
-export function moveUpTarget(order: string[], current: string, fits: (id: string) => boolean): string | null {
+export function moveUpTarget(order: string[], current: string, fits: (id: string) => boolean, automatic: (id: string) => boolean): string | null {
   const here = order.indexOf(current);
-  return (here < 0 ? order : order.slice(0, here)).find(fits) ?? null;
+  const first = (here < 0 ? order : order.slice(0, here)).find(fits);
+  return first && automatic(first) ? first : null;
 }
 
 /**
@@ -135,15 +136,6 @@ export function cappedUntil(windows: Parameters<typeof overWindowCap>[0], cap: W
 }
 
 export type Candidate = { id: string; ready: boolean };
-
-/**
- * Like Claude's accounts: a task whose Codex or Antigravity account is out moves to the next account of the same kind
- * first (in the given order), then to the other subscriptions. `kind`: the kind of the provider it leaves.
- */
-export function sameKindFirst<T extends { kind: string }>(subs: T[], kind: string | undefined): T[] {
-  if (!kind) return subs;
-  return [...subs.filter((p) => p.kind === kind), ...subs.filter((p) => p.kind !== kind)];
-}
 
 /** The subscriptions a limited task may move to, in the given order: ready, not `from`, not limited. */
 export function rankFallbacks(from: string, ordered: Candidate[], limited: (id: string) => boolean): string[] {

@@ -4,15 +4,16 @@
 // own view with what to pick, a preview and its last runs. A run brings the open issues into shared groups; run again,
 // it adds the new ones and follows what was closed or moved there (server/issueimport.ts). The iPhone and Android have
 // the same pages (ios/Taskdesk/TodoSettings.swift, android/…/ui/TodoSettings.kt; web/settings.cases.json).
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type CsvPreview, type IssueGroup, type IssueImportResult, type IssueList } from "./api.ts";
 import { I } from "./icons.tsx";
-import { Button, Empty, Segmented, Select, Skeleton, SkeletonRows } from "./ui.tsx";
+import { Button, Empty, Highlight, SearchEmpty, SearchField, Segmented, Select, Skeleton, SkeletonRows } from "./ui.tsx";
+import { filterBy } from "./search.ts";
 import { Input } from "./components/ui/input.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
 import { Label } from "./components/ui/label.tsx";
 import { Switch } from "./components/ui/switch.tsx";
-import { DONE_WINDOWS, STATUS_NAMES, doneWindowOf, todoStyleOf, type DoneWindow, type TodoStyle } from "./issues.ts";
+import { AGENT_TODO_MODES, DONE_WINDOWS, STATUS_NAMES, agentTodosOf, doneWindowOf, todoStyleOf, type AgentTodos, type DoneWindow, type TodoStyle } from "./issues.ts";
 import { GROUP_COLORS } from "./todos.ts";
 import { TODOS_EVENT } from "./Todos.tsx";
 import { undoable } from "./undo.ts";
@@ -73,13 +74,14 @@ export function TodosSettingsPage({ flash, onImport, inSidebar, onSidebar }: { f
   const [style, setStyle] = useState<TodoStyle | null>(null);
   const [doneWindow, setDoneWindow] = useState<DoneWindow | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [agentTodos, setAgentTodos] = useState<AgentTodos | null>(null);
   const [data, setData] = useState<IssueList | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
   const [status, setStatus] = useState<ImportStatus | null>(null);
   // A failed first load ends its shimmer with the error; a failed reload keeps what shows and says why.
   const load = () => void api.issues().then((d) => (setData(d), setDataError(null)), (e: Error) => (setDataError(e.message), flash(e.message)));
   useEffect(() => {
-    api.settings().then((s) => (setStyle(todoStyleOf(s.todoStyle)), setDoneWindow(doneWindowOf(s.doneWindow))), (e: Error) => setSettingsError(e.message));
+    api.settings().then((s) => (setStyle(todoStyleOf(s.todoStyle)), setDoneWindow(doneWindowOf(s.doneWindow)), setAgentTodos(agentTodosOf(s.agentTodos))), (e: Error) => setSettingsError(e.message));
     load();
     api.importStatus().then(setStatus, () => {});
     window.addEventListener(TODOS_EVENT, load);
@@ -95,6 +97,11 @@ export function TodosSettingsPage({ flash, onImport, inSidebar, onSidebar }: { f
     setDoneWindow(v);
     api.saveSettings({ doneWindow: v }).then(settingsChanged, (e: Error) => (setDoneWindow(was), flash(e.message)));
   };
+  const saveAgentTodos = (v: AgentTodos) => {
+    const was = agentTodos;
+    setAgentTodos(v);
+    api.saveSettings({ agentTodos: v }).then(settingsChanged, (e: Error) => (setAgentTodos(was), flash(e.message)));
+  };
   const used = status ? SOURCES.filter((s) => status[s.id].all || status[s.id].runs.length).length : 0;
   return (
     <>
@@ -106,6 +113,27 @@ export function TodosSettingsPage({ flash, onImport, inSidebar, onSidebar }: { f
         </SetRow>
         <SetRow label={tr("Show done ones")} tip={tr("How long done to-dos stay on the board and in the list")}>
           {doneWindow ? <Select ariaLabel={tr("Show done ones")} value={doneWindow} onChange={(v) => saveDone(v as DoneWindow)} options={DONE_WINDOWS.map((w) => ({ value: w.id, label: tr(w.name) }))} /> : settingsError ? <span className="hint">{settingsError}</span> : <Skeleton className="set-skel-val" />}
+        </SetRow>
+      </SetGroup>
+      <SetGroup title={tr("AI agents")}>
+        <SetRow label={tr("Add and edit to-dos")} tip={tr("Whether AI agents may add, edit or tick your own to-dos. Your own setting, on all your devices")}>
+          {agentTodos ? (
+            <Select
+              ariaLabel={tr("Add and edit to-dos")}
+              value={agentTodos}
+              onChange={(v) => saveAgentTodos(v as AgentTodos)}
+              options={AGENT_TODO_MODES.map((m) => ({
+                value: m.id,
+                short: tr(m.name),
+                label: (
+                  <span className="mem-mode-opt">
+                    <span>{tr(m.name)}</span>
+                    <small>{tr(m.tip)}</small>
+                  </span>
+                ),
+              }))}
+            />
+          ) : settingsError ? <span className="hint">{settingsError}</span> : <Skeleton className="set-skel-val" />}
         </SetRow>
       </SetGroup>
       <GroupsBlock data={data} error={dataError} onReload={load} flash={flash} />
@@ -287,10 +315,20 @@ function LastRuns({ runs, from }: { runs: Run[]; from: string }) {
 }
 
 /** A list to tick (teams, repositories) as rows, with All / None in the box's head and a filter once it is long. */
-function Picks({ title, items, picked, setPicked, render }: { title: string; items: string[]; picked: Set<string>; setPicked: (s: Set<string>) => void; render: (id: string) => ReactNode }) {
+function Picks({ title, placeholder, things, items, picked, setPicked, render }: {
+  title: string;
+  placeholder: string;
+  things: string;
+  items: { id: string; name: string }[];
+  picked: Set<string>;
+  setPicked: (s: Set<string>) => void;
+  render: (id: string, title: ReactNode) => ReactNode;
+}) {
   const tr = useT();
+  const search = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
-  const shown = useMemo(() => (q ? items.filter((i) => i.toLowerCase().includes(q.toLowerCase())) : items), [items, q]);
+  const shown = filterBy(items, q, ({ name, id }) => [name, id]);
+  const shownIds = new Set(shown.map(({ id }) => id));
   const toggle = (id: string) => {
     const n = new Set(picked);
     if (n.has(id)) n.delete(id);
@@ -302,22 +340,25 @@ function Picks({ title, items, picked, setPicked, render }: { title: string; ite
       title={title}
       actions={
         <>
-          <Button size="sm" variant="ghost" onClick={() => setPicked(new Set([...picked, ...shown]))}>{tr("All")}</Button>
-          <Button size="sm" variant="ghost" onClick={() => setPicked(new Set([...picked].filter((p) => !shown.includes(p))))}>{tr("None")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setPicked(new Set([...picked, ...shownIds]))}>{tr("All")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setPicked(new Set([...picked].filter((p) => !shownIds.has(p))))}>{tr("None")}</Button>
         </>
       }
     >
       {items.length > 8 && (
         <div className="mrow set-row tds-filter">
-          <I.search />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Filter")} aria-label={tr("Filter {what}", { what: title })} />
+          <SearchField ref={search} size="sm" value={q} onChange={setQ} placeholder={placeholder} />
         </div>
       )}
       <div className="tds-picks">
-        {shown.map((id) => (
+        {!shown.length && <SearchEmpty query={q} things={things} onClear={() => {
+          setQ("");
+          search.current?.focus();
+        }} />}
+        {shown.map(({ id, name }) => (
           <Label key={id} htmlFor={`tds-pick-${id}`} className="mrow set-row tds-pick">
             <Checkbox id={`tds-pick-${id}`} checked={picked.has(id)} onCheckedChange={() => toggle(id)} />
-            <span className="set-label">{render(id)}</span>
+            <span className="set-label">{render(id, <Highlight text={name} query={q} />)}</span>
           </Label>
         ))}
       </div>
@@ -379,17 +420,18 @@ function LinearImport({ onDone, flash }: { onDone: () => void; flash: Flash }) {
   if (problem) return <Empty size="sm" center boxed>{problem.text}</Empty>;
   if (!teams) return <SkeletonRows rows={3} meta={false} label={tr("Asking Linear for your teams…")} className="set-skel" />;
   if (!teams.length) return <Empty size="sm" center boxed>{tr("This Linear key sees no teams.")}</Empty>;
-  const name = new Map(teams.map((t) => [t.key, t.name]));
   return (
     <>
       <Picks
         title={tr("Teams")}
-        items={teams.map((t) => t.key)}
+        placeholder={tr("Search teams")}
+        things={tr("teams")}
+        items={teams.map(({ key, name }) => ({ id: key, name }))}
         picked={picked}
         setPicked={setPicked}
-        render={(k) => (
+        render={(k, name) => (
           <>
-            {name.get(k)} <span className="tds-meta">{k}</span>
+            {name} <span className="tds-meta">{k}</span>
           </>
         )}
       />
@@ -430,12 +472,14 @@ function GithubImport({ onDone, flash }: { onDone: () => void; flash: Flash }) {
     <>
       <Picks
         title={tr("Repositories")}
-        items={repos.map((r) => r.name)}
+        placeholder={tr("Search repositories")}
+        things={tr("repositories")}
+        items={repos.map(({ name }) => ({ id: name, name }))}
         picked={picked}
         setPicked={setPicked}
-        render={(n) => (
+        render={(n, name) => (
           <>
-            {n} {by.get(n)!.private && <span className="tds-meta">{tr("private")}</span>}
+            {name} {by.get(n)!.private && <span className="tds-meta">{tr("private")}</span>}
           </>
         )}
       />
