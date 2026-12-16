@@ -29,6 +29,12 @@ test('a proposal shows only without open questions; an archived task has no dock
   assert.equal(both.proposal, null);
   assert.equal(both.asks[0].id, q.id);
   assert.deepEqual(dockOf([user('a'), q], false), { asks: [], proposal: null, done: null });
+
+  // A takeover offered to me stays: its owner may archive the task after offering it, and the card is my only way in.
+  const offer = ask('Take over X?', { proposal: { kind: 'takeover', to: 'ben', from: 'ana' } });
+  assert.equal(dockOf([user('a'), q, offer], false, 'ben').proposal?.id, offer.id);
+  assert.equal(dockOf([user('a'), q, offer], false, 'ana').proposal, null);
+  assert.equal(dockOf([user('a'), q, offer], false).proposal, null);
 });
 
 test('the done card stays through side questions and Explain, and folds on a normal reply or a chosen step', () => {
@@ -85,6 +91,9 @@ test('a new card lets go of the empty reply box, also after a send kept it open 
   // Text the person typed while the agent worked stays where it is.
   assert.equal(letGoOfBox(open(sent), open(next), 'half a sentence'), false);
   assert.equal(letGoOfBox(open(sent), open(next), '  \n'), true, 'blank text is no text');
+  // A voice message being recorded (or still written down) holds the box like typed text: the card never takes it.
+  assert.equal(letGoOfBox(open(sent), open(next), '', true), false, 'a card must never close the box of a recording');
+  assert.equal(letGoOfBox(open([first]), open(next), '', true), false, 'nor a card that replaces the open one');
   // The same card staying open (an Explain, a question the agent only answers) or a card going away: nothing to do.
   assert.equal(letGoOfBox(open(next), open(next), ''), false);
   assert.equal(letGoOfBox(open(next), open(sent), ''), false);
@@ -143,6 +152,7 @@ test('the open card folds to its line once the person sends something while it s
   assert.equal(foldLineText(done({ summary: '**Shipped** the fix.\n\nMore text.' }) as never), 'Done · Shipped the fix.');
   assert.equal(foldLineText(ask('Which `region`?') as never), 'Which region?');
   assert.equal(foldLineText(ask('Merge with X?', { proposal: { kind: 'merge' } }) as never), 'Taskdesk suggests · Merge with X?');
+  assert.equal(foldLineText(ask('Sign in anyway?', { proposal: { kind: 'risky-login' } }) as never), 'Taskdesk warns · Sign in anyway?');
 });
 
 test('an answered card shows what the person picked and their note, or what they wrote', () => {

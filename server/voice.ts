@@ -11,7 +11,7 @@ import { applySnippets } from './dictformat.ts';
 import { speechPrefs } from './speech/prefs.ts';
 import { uploadPaths } from './uploadpaths.ts';
 import { ATTACHED } from '../web/imagerefs.ts';
-import { PICKED_HEAD } from '../web/picker.ts';
+import { pickedHeadAt } from '../web/picker.ts';
 
 const DIR = path.join(DATA_DIR, 'voice');
 
@@ -228,7 +228,7 @@ export function voiceMeta(v: VoiceRef, r?: VoiceResult): VoiceMeta {
 
 /** Where the blocks the composer appends to the typed text start (picked elements, then the file list), else -1. */
 function tailAt(typed: string): number {
-  const at = [typed.startsWith(`${PICKED_HEAD}\n`) ? 0 : typed.indexOf(`\n${PICKED_HEAD}\n`), typed.indexOf(ATTACHED)].filter((i) => i >= 0);
+  const at = [pickedHeadAt(typed)?.at ?? -1, typed.indexOf(ATTACHED)].filter((i) => i >= 0);
   return at.length ? Math.min(...at) : -1;
 }
 

@@ -1,11 +1,11 @@
 package dev.taskdesk.mobile
 
 import dev.taskdesk.mobile.api.Issue
-import dev.taskdesk.mobile.api.TaskItem
 
 /**
- * The Issues tab's rules (web/issues.ts, the web's Issues page web/Issues.tsx, ios/Taskdesk/Issues.swift): statuses,
- * the board's lanes, the list's order, the filters and the search. Pure, tested in IssueRulesTest.
+ * The To-dos tab's rules (web/issues.ts, the web's To-dos page web/Issues.tsx, ios/Taskdesk/Issues.swift): statuses,
+ * the board's lanes, the list's order, the filters, the search and the simple checklist's sections. To-dos are things
+ * people do: what agents do (each task's own issue) never shows (`forPeople`). Pure, tested in IssueRulesTest.
  */
 object IssueRules {
     val STATUSES = listOf("backlog", "todo", "progress", "review", "done", "canceled")
@@ -22,18 +22,16 @@ object IssueRules {
     fun priorityName(p: Int) = tr(PRIORITIES.getOrElse(p) { PRIORITIES[0] })
     fun closed(i: Issue) = i.status == "done" || i.status == "canceled"
 
-    /** The board's lanes; the phone shows one at a time (segments Backlog · You · Agents · Done). */
+    /** The board's lanes; the phone shows one at a time (segments Todo · I do it · Done; `boardLanes`). No agents' lane. */
     enum class Lane(private val en: String) {
-        BACKLOG("Todo"), PEOPLE("I do it"), AGENTS("Agent does it"), DONE("Done"); // i18n-ignore (English keys; `label` translates)
+        BACKLOG("Todo"), PEOPLE("I do it"), DONE("Done"); // i18n-ignore (English keys; `label` translates)
 
         val label: String get() = tr(en)
     }
 
-    /** web/issues.ts laneOf: Done (also canceled), Agents (an agent does it), Backlog (nobody does it yet), else the
-     *  people's lane (a person does it). */
+    /** web/issues.ts laneOf: Done (also canceled), Backlog (nobody does it yet), else the people's lane. */
     fun laneOf(status: String, assignee: String?): Lane = when {
         status == "done" || status == "canceled" -> Lane.DONE
-        assignee == "agent" -> Lane.AGENTS
         assignee.isNullOrEmpty() -> Lane.BACKLOG
         else -> Lane.PEOPLE
     }
@@ -199,69 +197,169 @@ object IssueRules {
         GroupBy.NONE -> tr("To-dos")
     }
 
-    /** Open ones always; done and won't do for 14 days (web/issues.ts recentEnough). */
-    fun recentEnough(i: Issue, now: Double = System.currentTimeMillis().toDouble()) = !closed(i) || now - (i.doneAt ?: i.updatedAt) < RECENT_MS
+    /** Open ones always; done and won't do for the person's window, 14 days by default (web/issues.ts recentEnough). */
+    fun recentEnough(i: Issue, now: Double = System.currentTimeMillis().toDouble(), windowMs: Double = RECENT_MS) = !closed(i) || now - (i.doneAt ?: i.updatedAt) < windowMs
 
-    /** Done in the last 14 days (the Done lane without "Show older"). */
-    fun recentDone(i: Issue, now: Double = System.currentTimeMillis().toDouble()) = now - (i.doneAt ?: i.updatedAt) < RECENT_MS
+    /** The group chips under the filter (web/issues.ts mineGroupIds, web/issues.cases.json "mineGroups"): with several
+     *  people Mine offers only the groups with a to-do of mine on screen (open, or done within the window; "none" for
+     *  one without a group), so a group only someone else's to-dos use never shows; Everyone, or alone, every group (null). */
+    fun mineGroupIds(items: List<Issue>, who: Who, me: String, team: Boolean, simple: Boolean, now: Double = System.currentTimeMillis().toDouble(), windowMs: Double): Set<String>? =
+        if (!team || who != Who.MINE) null
+        else items.filter { shownFor(it, who, me, team, simple) && recentEnough(it, now, windowMs) }.map { it.group?.takeIf { g -> g.isNotEmpty() } ?: "none" }.toSet()
 
-    /** Search (web/issues.ts matches): every word must be in the key, the title, the notes or a label. */
-    fun matches(i: Issue, q: String): Boolean {
-        val words = q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        if (words.isEmpty()) return true
-        val hay = "${i.key} ${i.text} ${i.notes.orEmpty()} ${i.labels.joinToString(" ")}".lowercase()
-        return words.all { hay.contains(it) }
-    }
+    /** Done within the window (the Done lane without "Show older"). */
+    fun recentDone(i: Issue, now: Double = System.currentTimeMillis().toDouble(), windowMs: Double = RECENT_MS) = now - (i.doneAt ?: i.updatedAt) < windowMs
 
-    /** Who: Mine (I do it or made it, like the web's Mine), Agents (an agent does it), All. */
+    /** Settings › To-dos › Show done ones (web/issues.ts DONE_WINDOWS): how long done to-dos stay; `name` is the tr() key. */
+    data class DoneWindow(val id: String, val ms: Double, val name: String)
+    val DONE_WINDOWS = listOf(
+        DoneWindow("1d", 86_400_000.0, "Last day"), // i18n-ignore: translated where shown
+        DoneWindow("7d", 7 * 86_400_000.0, "Last 7 days"), // i18n-ignore: translated where shown
+        DoneWindow("14d", RECENT_MS, "Last 14 days"), // i18n-ignore: translated where shown
+        DoneWindow("all", Double.POSITIVE_INFINITY, "All"), // i18n-ignore: translated where shown
+    )
+    const val DEFAULT_DONE_WINDOW = "14d"
+    /** The saved window; anything unknown is the default (web doneWindowOf). */
+    fun doneWindowOf(v: String?): String = DONE_WINDOWS.firstOrNull { it.id == v }?.id ?: DEFAULT_DONE_WINDOW
+    fun doneWindowMs(v: String?): Double = DONE_WINDOWS.first { it.id == doneWindowOf(v) }.ms
+
+    /** Settings › To-dos › AI agents (web/issues.ts AGENT_TODO_MODES): what AI agents may do with your own to-dos. */
+    data class AgentTodoMode(val id: String, val name: String, val tip: String)
+    val AGENT_TODO_MODES = listOf(
+        AgentTodoMode("auto", "Automatically", "AI agents add and edit to-dos you need to do on their own"), // i18n-ignore: translated where shown
+        AgentTodoMode("ask", "Only when I ask", "AI agents add or edit your to-dos only when you tell them to or approve it"), // i18n-ignore: translated where shown
+        AgentTodoMode("off", "Never", "AI agents can't add, edit or tick your to-dos"), // i18n-ignore: translated where shown
+    )
+    const val DEFAULT_AGENT_TODOS = "ask"
+    fun agentTodosOf(v: String?): AgentTodoMode = AGENT_TODO_MODES.firstOrNull { it.id == v } ?: AGENT_TODO_MODES[1]
+
+    /** Search (SearchMatch, docs/search.md): every term in the title, the key, the notes or a label, in any order. */
+    fun matches(i: Issue, q: String): Boolean = SearchMatch.matches(listOf(i.text, i.key, i.notes) + i.labels, q)
+
+    /** Whether a to-do shows on the To-dos tab at all: never the issues agents do (web/issues.ts forPeople). */
+    fun forPeople(i: Issue) = i.assignee != "agent"
+
+    /** The filter, the same words as the task lists (web/issues.ts WHO): Mine (the default: what I do myself) or
+     *  Everyone (the whole team's list with what nobody does yet). Shown only with several people (`whoShown`). */
     enum class Who(private val en: String) {
-        MINE("Mine"), AGENTS("Agents"), ALL("All"); // i18n-ignore (English keys; `label` translates)
+        MINE("Mine"), ALL("Everyone"); // i18n-ignore (English keys; `label` translates)
 
         val label: String get() = tr(en)
+        companion object {
+            /** A saved filter read back; anything else is Mine (also the old Agents filter; web/issues.ts cleanWho). */
+            fun of(saved: String?): Who = if (saved == ALL.name) ALL else MINE
+        }
     }
+
+    /** Mine · Everyone shows only when more than one person is on this server (web/issues.ts whoShown). */
+    fun whoShown(people: Int) = people > 1
+
+    /** The lanes the board shows (web/issues.ts boardLaneIds, web/issues.cases.json "lanes"): with several people Mine
+     *  has no Todo lane, since what nobody does yet is never mine; alone, every lane. */
+    fun boardLanes(who: Who, team: Boolean): List<Lane> = if (team && who == Who.MINE) listOf(Lane.PEOPLE, Lane.DONE) else Lane.entries
+
+    /** The people's lane's name (web/issues.ts peopleLaneName): "We do it" with several people under Everyone (it holds
+     *  the whole team's), else "I do it". English; translated where shown. */
+    fun peopleLaneName(who: Who, team: Boolean): String = if (team && who != Who.MINE) "We do it" else "I do it" // i18n-ignore
+
+    /** A lane's name as shown under the filter. */
+    fun laneName(l: Lane, who: Who, team: Boolean): String = if (l == Lane.PEOPLE) tr(peopleLaneName(who, team)) else l.label
+
+    /** Whether a to-do shows under the filter (web/issues.ts shownFor): never what agents do; alone (`team` false)
+     *  everything; Everyone everything; Mine what I do, and in the simple list also what nobody does yet. */
+    fun shownFor(i: Issue, who: Who, me: String, team: Boolean, simple: Boolean): Boolean {
+        if (!forPeople(i)) return false
+        if (!team || who == Who.ALL) return true
+        return i.assignee == me || (simple && i.assignee.isNullOrEmpty())
+    }
+
+    /** web/issues.ts dropInto / dropFields and web/Issues.tsx dropInCol. */
+    fun moveFields(i: Issue, by: GroupBy, from: String, to: String, name: String, me: String,
+                   rows: List<Issue>, before: String?, order: OrderBy): Map<String, Any?> = buildMap {
+        if (from != to) when (by) {
+            GroupBy.STATUS -> put("status", to)
+            GroupBy.PRIORITY -> put("priority", to.toInt())
+            GroupBy.GROUP -> put("group", to.ifEmpty { null })
+            GroupBy.LABEL -> put("labels", if (to == NO_LABEL) emptyList() else i.labels.filterNot {
+                it.equals(from, true) || it.equals(to, true)
+            } + name)
+            GroupBy.WHO -> when (Lane.valueOf(to)) {
+                Lane.DONE -> put("status", "done")
+                Lane.BACKLOG -> { put("status", "backlog"); put("assignee", null) }
+                Lane.PEOPLE -> {
+                    put("status", if (closed(i) || i.status == "backlog") "todo" else i.status)
+                    put("assignee", i.assignee?.takeUnless { it.isEmpty() || it == "agent" } ?: me)
+                }
+            }
+            GroupBy.NONE -> Unit
+        }
+        if (from == to && by == GroupBy.WHO && to == "DONE") return@buildMap
+        if (order != OrderBy.MANUAL && (by != GroupBy.WHO || from == to)) return@buildMap
+        val others = rows.filterNot { it.id == i.id }
+        val at = others.indexOfFirst { it.id == before }.takeIf { it >= 0 } ?: others.size
+        val prev = others.getOrNull(at - 1)?.order
+        val next = others.getOrNull(at)?.order
+        put("order", when {
+            prev == null -> next?.minus(1) ?: i.order
+            next == null -> prev + 1
+            else -> (prev + next) / 2
+        })
+    }
+
+    /** Only undo fields that changed. Clearing a due date also removes its reminders. */
+    fun previousFields(i: Issue, keys: Set<String>): Map<String, Any?> = mapOf(
+        "title" to i.text, "notes" to i.notes.orEmpty(), "priority" to i.priority, "labels" to i.labels,
+        "group" to i.group, "assignee" to i.assignee, "status" to i.status, "order" to i.order,
+        "due" to i.due, "remind" to i.remind.orEmpty(),
+    ).filterKeys { it in keys || (it == "remind" && "due" in keys) }
 
     /** What shows: the who filter, the group chip (null: all) and the search. */
-    fun filter(issues: List<Issue>, who: Who, group: String?, query: String, me: String): List<Issue> = issues.filter { i ->
-        (group == null || i.group == group) &&
-            when (who) {
-                Who.MINE -> i.assignee == me || i.creator == me
-                Who.AGENTS -> i.assignee == "agent"
-                Who.ALL -> true
-            } &&
-            matches(i, query)
+    fun filter(issues: List<Issue>, who: Who, group: String?, query: String, me: String, team: Boolean = true, simple: Boolean = false): List<Issue> = issues.filter { i ->
+        (group == null || (i.group?.ifEmpty { null } ?: "none") == group) && shownFor(i, who, me, team, simple) && matches(i, query)
     }
 
-    /** The live state of the task an agent does an issue in, for its row. */
-    enum class AgentState(private val en: String) {
-        WORKING("Agent on it"), NEEDS("Agent needs you"), FINISHED("Agent finished"), IDLE("Agent idle"); // i18n-ignore (English keys; `text` translates)
+    /** The To-dos tab's style (the person's `todoStyle`, web/issues.ts todoStyleOf): simple unless "advanced". */
+    fun simpleStyle(v: String?) = v != "advanced"
 
-        val text: String get() = tr(en)
+    /** The simple list's order inside a section (web/todos.ts byDue): earliest due first, then the ones without a
+     *  date, newest first. */
+    val byDue: Comparator<Issue> = Comparator { a, b ->
+        val da = a.due?.let { TodoRules.date(it) }
+        val db = b.due?.let { TodoRules.date(it) }
+        when {
+            da != null && db != null -> da.compareTo(db).takeIf { it != 0 } ?: b.at.compareTo(a.at)
+            da != null -> -1
+            db != null -> 1
+            else -> b.at.compareTo(a.at)
+        }
     }
 
-    fun agentState(task: TaskItem?): AgentState? = when {
-        task == null -> null
-        task.status == "archived" -> AgentState.FINISHED
-        ViewRule.needsYou(task) -> AgentState.NEEDS
-        task.busy || task.status == "working" -> AgentState.WORKING
-        else -> AgentState.IDLE
+    /** The simple list's sections (web/issues.ts dueSections): open to-dos by due date (Overdue, Today, Next 7 days,
+     *  Later, No date), soonest first inside, only the sections with something in them. */
+    fun dueSections(items: List<Issue>, now: java.time.LocalDateTime = java.time.LocalDateTime.now()): List<Pair<String, List<Issue>>> {
+        val open = items.filter { !closed(it) }
+        return TodoRules.BUCKETS.map { b -> b to open.filter { TodoRules.bucket(it.due, now) == b }.sortedWith(byDue) }.filter { it.second.isNotEmpty() }
     }
 
-    /** "You", a teammate's name, "Agent" or "Nobody yet". */
+    /** The simple list names who does a to-do only when one on screen is someone else's (web/issues.ts othersShown). */
+    fun othersShown(items: List<Issue>, me: String) = items.any { !it.assignee.isNullOrEmpty() && it.assignee != me }
+
+    /** "You", a teammate's name or "Nobody yet". */
     fun assigneeName(a: String?, me: String, people: List<dev.taskdesk.mobile.api.IssuePerson>): String = when {
         a.isNullOrEmpty() -> tr("Nobody yet")
-        a == "agent" -> tr("Agent")
         a == me -> tr("You")
         else -> people.firstOrNull { it.id == a }?.name ?: a
     }
 
     /** A new issue (the + button), like the web's quick add: without group and labels it goes with `tidy`, so a small
-     *  model names, files and labels it. From the You lane or Mine it is mine (Todo), else the backlog. */
+     *  model names, files and labels it. From the I do it lane, Mine or the simple list it is mine (Todo), else the
+     *  backlog. */
     fun newIssueBody(title: String, notes: String, status: String, priority: Int, assignee: String?, group: String?, labels: List<String>, due: String? = null, remind: List<Int> = emptyList()): Map<String, Any?> = buildMap {
         put("title", title.trim())
         if (notes.isNotBlank()) put("notes", notes.trim())
         put("status", status)
         put("priority", priority)
-        // "agent" is not set here: the agent's task is started after the add (Store.startAgent).
+        // To-dos are things people do: never "agent".
         put("assignee", assignee?.takeIf { it != "agent" })
         if (group != null) put("group", group)
         if (labels.isNotEmpty()) put("labels", labels)

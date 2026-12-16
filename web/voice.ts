@@ -81,6 +81,11 @@ export class Recorder {
     this.onPcm = onPcm;
   }
 
+  /** The microphone's track while recording (live text listens to the same microphone, web/livetext.ts). */
+  get track(): MediaStreamTrack | undefined {
+    return this.stream?.getAudioTracks()[0];
+  }
+
   static supported(): boolean {
     return typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof AudioContext !== 'undefined';
   }
@@ -197,8 +202,6 @@ export function cancelableVoice<E extends { id: string; kind: string; voice?: { 
 type VoiceKey = { key: string; ctrlKey: boolean; altKey: boolean; metaKey: boolean; code: string; getModifierState?: (k: string) => boolean };
 // AltGr characters (Ctrl+Alt on Windows and Linux) are typing, not Ctrl+Alt shortcuts (keys.ts altGrText).
 const voiceMod = (e: VoiceKey) => e.ctrlKey && e.altKey && !e.metaKey && !altGrText(e);
-/** ^⌥R in a box: start a voice message, again: send it. */
-export const isVoiceKey = (e: VoiceKey) => voiceMod(e) && e.code === 'KeyR';
 /** ^⌥T in a task: transcribe its newest failed voice message again (Chat.tsx). */
 export const isVoiceRetryKey = (e: VoiceKey) => voiceMod(e) && e.code === 'KeyT';
 /** ^⌥X in a task: cancel the transcription of its newest voice message still transcribing (Chat.tsx, #1238). */

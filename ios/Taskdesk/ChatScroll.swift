@@ -39,9 +39,13 @@ enum ChatScroll {
     /// Whether the chat reached or left its very bottom (nil: no change). Only a scroll towards older messages leaves
     /// it: a new row makes the content taller for a moment before the chat follows, and counting that as leaving made
     /// the chat stop following and show the pill while the person was at the newest message.
-    static func bottomChange(wasAt: Bool, isAt: Bool, oldY: CGFloat, newY: CGFloat) -> Bool? {
+    ///
+    /// `byPerson`: the person's finger moves the chat (dragging or its fling). Only the person leaves the bottom: right
+    /// after opening, the chat settled a little above its exact end while the rows were still laid out (a scroll by
+    /// the app, not the person), counted as scrolled up, and every new message showed the pill instead of following.
+    static func bottomChange(wasAt: Bool, isAt: Bool, oldY: CGFloat, newY: CGFloat, byPerson: Bool = true) -> Bool? {
         if isAt { return wasAt ? nil : true }
-        return newY < oldY - 0.5 ? false : nil
+        return byPerson && newY < oldY - 0.5 ? false : nil
     }
 
     /// How far the chat scrolls to hold the card the person reads still: as far as the same card moved in the content
@@ -101,7 +105,7 @@ struct ChatFollow: ViewModifier {
         @State private var position = ScrollPosition()
         /// The scroll offset, kept out of view state (it changes every scroll frame).
         @State private var offset = Offset()
-        final class Offset { var y: CGFloat = 0 }
+        final class Offset { var y: CGFloat = 0; var byPerson = false }
         struct Bottom: Equatable { var at: Bool; var y: CGFloat }
 
         func body(content: Content) -> some View {
@@ -116,8 +120,12 @@ struct ChatFollow: ViewModifier {
                                                    clientHeight: g.containerSize.height),
                            y: g.contentOffset.y)
                 }, action: { old, new in
-                    if let v = ChatScroll.bottomChange(wasAt: old.at, isAt: new.at, oldY: old.y, newY: new.y) { changed(v) }
+                    if let v = ChatScroll.bottomChange(wasAt: old.at, isAt: new.at, oldY: old.y, newY: new.y, byPerson: offset.byPerson) { changed(v) }
                 })
+                // The person's finger on the chat (dragging, or the fling after it); a scroll by the app is `.animating`.
+                .onScrollPhaseChange { _, phase in
+                    offset.byPerson = phase == .tracking || phase == .interacting || phase == .decelerating
+                }
                 // ScrollPosition counts from the content's top; contentOffset from the top inset (negative at the very top).
                 .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }, action: { _, y in offset.y = y })
                 .onChange(of: card) { old, new in

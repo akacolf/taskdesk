@@ -2,6 +2,7 @@ package dev.taskdesk.mobile
 
 import android.content.Context
 import dev.taskdesk.mobile.api.ChatEvent
+import dev.taskdesk.mobile.api.Me
 import dev.taskdesk.mobile.api.TaskItem
 import dev.taskdesk.mobile.api.json
 import kotlinx.serialization.SerializationException
@@ -17,6 +18,9 @@ class ChatCache(ctx: Context) {
 
     fun tasks(): List<TaskItem> = read("tasks.json") { json.decodeFromString(ListSerializer(TaskItem.serializer()), it) }.orEmpty()
     fun saveTasks(list: List<TaskItem>) = write("tasks.json", json.encodeToString(ListSerializer(TaskItem.serializer()), list))
+    /** Who the phone acted as when the list was saved: the next start filters Mine before GET /api/me answers. */
+    fun me(): Me? = read("me.json") { json.decodeFromString(Me.serializer(), it) }
+    fun saveMe(me: Me) = write("me.json", json.encodeToString(Me.serializer(), me))
 
     fun events(id: String): List<ChatEvent> = read(name(id)) { json.decodeFromString(ListSerializer(ChatEvent.serializer()), it) }.orEmpty()
     fun saveEvents(id: String, list: List<ChatEvent>) {
