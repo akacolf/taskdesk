@@ -124,6 +124,24 @@ test('browser MCP tools: navigate, click with uid or text, fill without the valu
   assert.equal(item('mcp__playwright__browser_click', { element: 'Sign in', ref: 'e3' }).label, 'Clicked “Sign in”');
 });
 
+test('Claude in Chrome and computer use: the one computer tool reads as its action', () => {
+  const c = (input: unknown) => item('mcp__claude-in-chrome__computer', { tabId: 1, ...(input as object) });
+  assert.equal(c({ action: 'left_click', coordinate: [10, 20] }).label, 'Clicked in the page');
+  assert.equal(c({ action: 'double_click', coordinate: [10, 20] }).label, 'Clicked in the page');
+  assert.equal(c({ action: 'screenshot' }).label, 'Took a screenshot');
+  assert.equal(c({ action: 'zoom', region: [0, 0, 10, 10] }).label, 'Took a screenshot');
+  assert.equal(c({ action: 'type', text: 'hunter2' }).label, 'Typed in the page');
+  assert.ok(!c({ action: 'type', text: 'hunter2' }).label.includes('hunter2'), 'never the typed value');
+  assert.equal(c({ action: 'key', text: 'cmd+a' }).label, 'Pressed cmd+a');
+  assert.equal(c({ action: 'scroll', coordinate: [1, 1], scroll_direction: 'down' }).label, 'Scrolled');
+  assert.equal(c({ action: 'left_click_drag', start_coordinate: [1, 1], coordinate: [2, 2] }).label, 'Dragged');
+  assert.equal(c({ action: 'mouse_move', coordinate: [1, 1] }).label, 'Hovered');
+  assert.equal(c({ action: 'left_click' }).act, 'browser');
+  assert.equal(c({}).label, 'Used the browser: computer', 'no action: the tool name, as before');
+  const u = item('mcp__computer-use__computer', { action: 'left_click', coordinate: [1, 2] });
+  assert.deepEqual([u.label, u.act], ['Clicked in a window', 'computer']);
+});
+
 test('cua_mac: run_steps with element tokens, click, type_text, apps', () => {
   const c = (tool: string, input: unknown) => item(`mcp__cua_mac__${tool}`, input);
   const steps = { steps: [{ tool: 'click', args: { pid: 1, window_id: 2, element_token: 's4:12' } }, { tool: 'type_text', args: { text: 'secret', element_token: 's4:13' } }, { tool: 'press_key', args: { key: 'return' } }], observe: {} };

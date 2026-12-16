@@ -450,6 +450,12 @@ function browserDraft(tool: string, o: Record<string, unknown>, source: string, 
   const t = tool.toLowerCase().replace(/^browser_/, '').replace(/^(?:tabs?_)/, (m) => m);
   const base = { act, source } as const;
   const where = act === 'browser';
+  // Claude in Chrome's and computer use's one `computer` tool: what it did is its action ("left_click", "type", "key",
+  // "screenshot"), read by the rules below. Its key action names the keys in `text`.
+  if (t === 'computer') {
+    const a = sfield(o, 'action').toLowerCase();
+    if (a && a !== 'computer') return browserDraft(a, a === 'key' && !keyOf(o) ? { ...o, key: sfield(o, 'text') } : o, source, act);
+  }
   if (/^(?:navigate(?:_page|_to)?|goto|go_to|open(?:_url|_page)?|new_page|new_tab|tabs_create|visit)$/.test(t)) {
     const kind = sfield(o, 'type', 'direction', 'action').toLowerCase();
     if (kind === 'back') return { ...base, key: 'Went back' };
@@ -481,8 +487,8 @@ function browserDraft(tool: string, o: Record<string, unknown>, source: string, 
   if (/^(?:take_snapshot|snapshot|read_page|get_page_text|get_browser_state|get_accessibility_tree|get_text|page|find|get_window_state)$/.test(t)) return { ...base, key: where ? 'Read the page' : 'Read the window' };
   if (t === 'get_desktop_state' || t === 'parse_visual_regions') return { ...base, key: 'Looked at the screen' };
   if (/^scroll/.test(t)) return { ...base, key: 'Scrolled' };
-  if (/^hover/.test(t) || t === 'move_cursor' || t === 'pointer') return { ...base, key: 'Hovered' };
-  if (/^drag/.test(t)) return { ...base, key: 'Dragged' };
+  if (/^hover/.test(t) || t === 'move_cursor' || t === 'mouse_move' || t === 'pointer') return { ...base, key: 'Hovered' };
+  if (/^drag|_drag$/.test(t)) return { ...base, key: 'Dragged' };
   if (/^wait/.test(t)) {
     const text = sfield(o, 'text', 'selector', 'for');
     return text ? { ...base, key: 'Waited for “{text}”', vars: { text: v(text, 50) } } : { ...base, key: 'Waited' };
