@@ -300,11 +300,13 @@ export async function importGithub(personId: string | null, repos: string[]): Pr
 
 // ---------- CSV ----------
 
-/** RFC 4180 rows; the separator is the one of , ; or tab the header line has most of. */
+/** RFC 4180 rows; the separator is the one of , ; or tab the header line has most of. A header with none of them is a
+ * list of one column: each line is one cell, so a title with a comma ("Buy milk, eggs and bread") stays whole. */
 export function parseCsv(text: string): string[][] {
   const t = text.replace(/^﻿/, '');
   const head = t.slice(0, t.search(/\r?\n/) >>> 0 || t.length);
-  const sep = [',', ';', '\t'].map((s) => [s, head.split(s).length] as const).sort((a, b) => b[1] - a[1])[0][0];
+  const [best, parts] = [',', ';', '\t'].map((s) => [s, head.split(s).length] as const).sort((a, b) => b[1] - a[1])[0];
+  const sep = parts > 1 ? best : null;
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
