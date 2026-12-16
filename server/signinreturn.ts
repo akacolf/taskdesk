@@ -35,7 +35,7 @@ import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import tls from 'node:tls';
 import { splitPem } from './pagesd.ts';
-import { gatewayCallback, takeSignin } from './oauthcallback.ts';
+import { gatewayCallback, gatewayRedirect, takeSignin } from './oauthcallback.ts';
 import { takeOpenRouterByState } from './openrouterlogin.ts';
 import { takePairCode } from './paircodes.ts';
 
@@ -300,6 +300,30 @@ async function route(cfg: { host: string; port: number }, ownHost: string, url: 
       'content-length': '0',
     });
     return void res.end();
+  }
+  // Client metadata document (CIMD): the server's own https address is the document's address, one per person and
+  // connector so its redirect_uris never change (docs/connectors.md, docs/mesh.md "Sign-ins").
+  const meta = /^\/oauth\/client-metadata\/([^/]+)\/([^/]+)\.json$/.exec(p);
+  if (meta) {
+    let person: string;
+    let connector: string;
+    try {
+      person = decodeURIComponent(meta[1]);
+      connector = decodeURIComponent(meta[2]);
+    } catch {
+      return notFound(res);
+    }
+    const callback = gatewayRedirect(cfg.host, person, connector, cfg.port);
+    if (!callback) return notFound(res);
+    const doc = {
+      client_id: `https://${ownHost}/oauth/client-metadata/${encodeURIComponent(person)}/${encodeURIComponent(connector)}.json`,
+      client_name: 'Taskdesk',
+      redirect_uris: [callback],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    };
+    return send(res, 200, JSON.stringify(doc), 'application/json; charset=utf-8');
   }
   if (p === '/oauth/cb/openrouter') {
     const code = url.searchParams.get('code');

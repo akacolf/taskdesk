@@ -29,7 +29,7 @@ const agent = (p: string, taskId: string) => ({ person: p, actor: { kind: 'agent
 
 function relayed(owner = 'bob') {
   const t = store.createTask({ prompt: 'x', cwd: path.join(dir, 'home', `td-${owner}`), model: 'opus', owner });
-  store.updateTask(t.id, { relay: { unit: 'u', offset: 1, pending: [], at: 1, run: {}, engine: { kind: 'codex' }, token: SECRET } });
+  store.updateTask(t.id, { relay: { unit: 'u', offset: 1, pending: [], at: 1, run: {}, engine: { kind: 'codex' }, token: SECRET }, judgingStop: 123456 });
   assert.equal(store.getTask(t.id)!.relay?.token, SECRET, 'the runner still has it');
   return store.getTask(t.id)!;
 }
@@ -37,6 +37,7 @@ const clean = (body: unknown, what: string) => {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   assert.ok(!text.includes(SECRET), `${what} carries the token`);
   assert.ok(!text.includes('"relay"'), `${what} carries relay`);
+  assert.ok(!text.includes('"judgingStop"'), `${what} carries judgingStop`);
 };
 
 test('GET /api/tasks/<id> leaves the internal fields out, for the owner, another person and an agent', async () => {
@@ -93,6 +94,25 @@ test('publicTask keeps everything else and does not touch objects that are not t
   assert.ok(store.getTask(t.id)!.relay, 'the stored task is unchanged');
   const notTask = { relay: { token: 'x' }, id: 'a' };
   assert.equal(publicTask(notTask), notTask);
+});
+
+test('half an emoji in a saved text goes out as U+FFFD, the rest unchanged', async () => {
+  const saved = '😀 \\ud83d \ud83d';
+  const sent = '😀 \\ud83d \ufffd';
+  const live: unknown[] = [];
+  const off = store.onChange((m) => live.push(m));
+  const t = store.createTask({ prompt: saved, title: saved, cwd: path.join(dir, 'home', 'td-bob'), model: 'opus', owner: 'bob' });
+  off?.();
+  store.addEvent(t.id, { kind: 'user', text: saved, by: 'person', mode: 'continue' });
+  const get = async (url: string) => (await callApi(ctx('bob'), 'GET', url)).body;
+  const texts = (list: unknown) => (list as { id: string; title: string; prompt: string }[]).filter((x) => x.id === t.id).map((x) => [x.title, x.prompt]);
+
+  assert.deepEqual(texts(await get('/api/tasks?archived=none')), [[sent, sent]], 'the list');
+  assert.deepEqual(((await get(`/api/tasks/${t.id}/events`)) as { text: string }[]).map((e) => e.text), [sent], 'the chat');
+  assert.deepEqual(texts(live.map((m) => (JSON.parse(toWire(m)) as { task: unknown }).task)), [[sent, sent]], 'the live message');
+  store.updateTask(t.id, { status: 'archived', archivedAt: Date.now() });
+  assert.deepEqual(texts(((await get('/api/tasks/archive')) as { tasks: unknown }).tasks), [[sent, sent]], 'the archive page');
+  assert.equal(store.getTask(t.id)!.title, saved, 'the saved text stays');
 });
 
 test('guard: every Task field whose type names a token, secret, password or key is internal', () => {

@@ -23,6 +23,7 @@ import { STACK_INSTRUCTIONS_KEY } from "./keymap.data.ts";
 import { DictationState, useDictationBox, useVoice, VoiceBar, VoiceError, VoiceMic } from "./Voice.tsx";
 import { around, dictate } from "./voicetext.ts";
 import { SKIP, askingCard, countsOf, currentOf, nextAfter, positionOf, shownCards, stackLine, STATE_WORD, undoKind, waitingCard, waitsFor, type StackEv } from "./stack.ts";
+import { I } from "./icons.tsx";
 
 /** A number key (1–9) for the open card (App.tsx sends it; Dock.tsx exports the same name). */
 const DOCK_KEY = "taskdesk:dock-key";
@@ -49,7 +50,7 @@ export function StateBadge({ c }: { c: StackCard }) {
 }
 
 /** The stack's card that waits now, the last thing in the chat's stream (Dock.tsx OpenCards). */
-export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv; onUndo: () => void }) {
+export function StackDock({ task, stack, onUndo, onClose }: { task: Task; stack: StackEv; onUndo: () => void; onClose: (stackId: string) => Promise<unknown> }) {
   const tr = useT();
   const root = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<string | null>(null);
@@ -59,12 +60,11 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
   const [commentOpen, setCommentOpen] = useState(false);
   const [sendingComment, setSendingComment] = useState(false);
   const [explaining, setExplaining] = useState<string | null>(null);
-  const [closing, setClosing] = useState(false);
   const commentButton = useRef<HTMLButtonElement>(null);
   const commentBox = useRef<HTMLTextAreaElement>(null);
   // Dictation into the Custom Instructions field, the same mic as the reply box (Voice.tsx): the words come into the field.
   const dictBox = `stack:${stack.id}`;
-  const voice = useVoice((rec) => rec && dictate(dictBox, rec, around(commentBox.current, document.activeElement === commentBox.current)));
+  const voice = useVoice(dictBox, (rec) => rec && dictate(dictBox, rec, around(commentBox.current, document.activeElement === commentBox.current)), { label: tr("Custom instructions") });
   const dictation = useDictationBox(dictBox, commentBox, setComment);
   const [leftOut, setLeftOut] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -227,17 +227,16 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
     if (undoHistory.size() === 0 && card && undoKind(card)) void undo();
     else onUndo();
   };
+  // Close goes off the screen at once (App.tsx patches the stack event as closed, optimistic.ts) and the call runs
+  // behind; a refused close brings the stack back and says why (Tim, 15.12.2026: it waited for the round trip).
   const closeStack = async () => {
-    if (closing || finishing) return;
-    setClosing(true);
-    setError(null);
+    if (finishing) return;
+    const title = stack.title;
     try {
-      await api.stackClose(task.id, stack.id);
-      record(tr("Closed {title}", { title: stack.title }), () => api.stackClose(task.id, stack.id, true));
+      await onClose(stack.id);
+      record(tr("Closed {title}", { title }), () => api.stackClose(task.id, stack.id, true));
     } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setClosing(false);
+      flashNote(tr("Not closed: {error}", { error: (e as Error).message }));
     }
   };
   const explainQ = card?.qa ? [...card.qa].reverse().find((q) => q.option === undefined && q.q === EXPLAIN_CARD_Q) : undefined;
@@ -325,7 +324,6 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
         {!finishing && (
           <CloseX
             className="stack-close"
-            disabled={closing}
             label={tr("Close decision stack")}
             tip={tr("Close without deciding the rest")}
             onClick={() => void closeStack()}
@@ -340,7 +338,7 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
             <Shimmer>{tr("All decided. Sending your answers to the agent…")}</Shimmer>
           ) : (
             <>
-              <span className="stack-finished-mark" aria-hidden="true">✓</span>
+              <span className="stack-finished-mark" aria-hidden="true"><I.check /></span>
               {tr("All decided. Your answers go to the agent.")}
             </>
           )}
@@ -456,7 +454,7 @@ export function StackDock({ task, stack, onUndo }: { task: Task; stack: StackEv;
                     </span>
                     {k === 0 && !/recommend/i.test(o.label) && <span className="dock-rec">{tr("Recommended")}</span>}
                   </button>
-                  <ExplainBtn n={k + 1} keys what="option" asked={!!card.qa?.some((q) => q.option === k)} onExplain={() => setAsking((a) => (a === k ? null : k))} />
+                  <ExplainBtn n={k + 1} keys what="option" label={o.label} asked={!!card.qa?.some((q) => q.option === k)} onExplain={() => setAsking((a) => (a === k ? null : k))} />
                 </div>
                 {asking === k && <AskField onSend={(text) => void ask(text, k)} onClose={() => setAsking(null)} />}
                 <QuestionThread qa={card.qa} option={k} />

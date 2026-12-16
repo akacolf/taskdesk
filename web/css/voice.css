@@ -84,8 +84,10 @@
 /* Dictation (Voice.tsx VoiceBar, DictationState): one pill next to the send button. Recording: × · red dot · time ·
    waveform · ✓ (as tall as the send button); then "Transcribing…" with × until the text is in the box. */
 .voice-pill { display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 34px; padding: 2px; border-radius: 999px; background: color-mix(in srgb, var(--surface-strong) 50%, transparent); box-shadow: inset 0 0 0 1px var(--line); }
+.voice-pill:not(.voice-error):not(.voice-bar) { flex: none; }
 .voice-pill > .icon-btn { width: 28px; height: 28px; border-radius: 50%; color: var(--ink-muted); flex: none; }
 .voice-pill-text { font-size: var(--fs-sm); color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 10px; }
+.voice-pill-text:first-child { padding-left: 10px; }
 .voice-bar { flex: none; width: min(300px, 46vw); max-width: 100%; } /* fixed width: the waveform filling up must not widen the pill */
 .composer.voicing .composer-bar { flex-wrap: wrap; row-gap: 6px; }
 .composer.voicing .composer-bar .composer-btns { flex: 1 1 160px; justify-content: flex-end; min-width: 0; }
@@ -98,8 +100,8 @@
 .voice-wave i { flex: none; width: 2px; border-radius: 2px; background: var(--ink-muted); transition: height 80ms linear; } /* design-lint: allow round ends of a 2px bar */
 .voice-pill .send.voice-done { width: 30px; height: 30px; flex: none; }
 .voice-error:not(.voice-pill) { font-size: var(--fs-xs); color: var(--danger); padding: 0 0 6px; }
-.voice-pill.voice-error { max-width: min(320px, 50vw); background: color-mix(in srgb, var(--danger) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 24%, transparent); }
-.voice-pill.voice-error .voice-pill-text { color: var(--danger); }
+.voice-pill.voice-error { max-width: min(420px, 85vw); background: color-mix(in srgb, var(--danger) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 24%, transparent); }
+.voice-pill.voice-error .voice-pill-text { min-width: 0; flex: 1; color: var(--danger); }
 
 /* Dictation (voicetext.ts): the box's "Transcribing…" row, the recording bar's ✓, a dictated message sent before its
    text was ready (one quiet line, no audio). */
@@ -113,3 +115,10 @@
 .composer textarea.has-live { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; pointer-events: none; }
 /* The "Use Gemini" link of the Transcribe with row's recommendation (web/VoiceSettings.tsx). */
 .link-btn.speech-recommend { display: inline; font-size: inherit; color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-soft); text-underline-offset: 3px; }
+
+/* The recording pill (Voice.tsx RecordingPill): a recording whose box is not shown (the reply box closed, another task,
+   a page) stays in sight at the top, under the chat's header and over everything (never over a reply box); the name opens its box again. */
+.recording-pill { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 60px); transform: translateX(-50%); z-index: var(--z-toast); width: min(340px, calc(100vw - 24px)); height: 38px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line), 0 6px 20px rgb(var(--ink-rgb) / 0.14); }
+.recording-pill .voice-wave { flex: 0 1 60px; width: auto; }
+.recording-where { flex: 1 1 0; min-width: 0; border: 0; padding: 0 4px; background: none; font: inherit; font-size: var(--fs-sm); color: var(--ink); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.recording-where:hover { text-decoration: underline; text-underline-offset: 3px; }

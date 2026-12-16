@@ -14,9 +14,9 @@ import { api, type OwnTodo, type Task, type TodoFields, type TodoGroup } from ".
 import { I } from "./icons.tsx";
 import { getCaps } from "./caps.ts";
 import { BUCKETS, GROUP_COLORS, PRIO_BUCKETS, REMIND_STEPS, bucketOf, byDue, cleanGrouping, dueLabel, hasTime, prioBucketOf, remindLabel, type TodoGrouping } from "./todos.ts";
-import { PriorityIcon } from "./Issues.tsx";
+import { PriorityIcon } from "./PriorityIcon.tsx";
 import { CloseButton, Surface } from "./surface.tsx";
-import { Button, Chip, Empty, IconButton, Segmented, Select } from "./ui.tsx";
+import { Button, Chip, Count, Empty, IconButton, Segmented, Select, SidebarRow } from "./ui.tsx";
 
 /** The group dropdown's last item: makes a new group (a name field takes the dropdown's place). */
 const NEW_GROUP = "\u0001new";
@@ -178,24 +178,6 @@ export function YourTodos({ tasks, all, onOpen, onTick, onError, mode, onPage, s
       });
   };
 
-  // "Let an agent do it": a new task does the to-do and ticks it when done; its chat opens at once.
-  const [handing, setHanding] = useState<string | null>(null);
-  const handOff = (r: Row, note?: string) => {
-    if (handing) return;
-    setHanding(r.key);
-    undoable(tr("Handed “{text}” to an agent", { text: r.text.slice(0, 40) }), () => api.todoTask({ id: r.own.id }, note), async (t) => {
-      await api.action(t.id, "stop").catch(() => {});
-      await api.action(t.id, "delete");
-      reload();
-    })
-      .then((t) => {
-        setEditing(null);
-        load();
-        onOpen(t);
-      })
-      .catch((e: Error) => onError(e.message))
-      .finally(() => setHanding(null));
-  };
   const agentOf = (r: Row) => (r.agentTask ? (all ?? tasks).find((t) => t.id === r.agentTask) : undefined);
   /** The task a done card's to-do came from (its row names it). */
   const fromOf = (r: Row) => (r.own.card ? (all ?? tasks).find((t) => t.id === r.own.card!.task) : undefined);
@@ -237,14 +219,10 @@ export function YourTodos({ tasks, all, onOpen, onTick, onError, mode, onPage, s
         </button>
         {!r.done &&
           (agent ? (
-            <IconButton size="sm" className="todo-row-act" label={tr("Open the agent's task")} onClick={() => onOpen(agent)}>
+            <IconButton size="sm" className="todo-row-act" label={tr("Open the agent's chat")} onClick={() => onOpen(agent)}>
               <I.forward />
             </IconButton>
-          ) : (
-            <IconButton size="sm" className="todo-row-act" disabled={handing === r.key} label={tr("Let an agent do it: a new task does this to-do and ticks it")} onClick={() => handOff(r)}>
-              <I.play />
-            </IconButton>
-          ))}
+          ) : null)}
       </div>
     );
   };
@@ -252,21 +230,33 @@ export function YourTodos({ tasks, all, onOpen, onTick, onError, mode, onPage, s
   return (
     <div className={mode === "side" ? "todos-side" : "todos-page"}>
       {mode === "side" && (
-        <div className="todos-head-row">
-          <button type="button" className={`side-item todos-head${sel ? " sel" : ""}`} onClick={onPage} data-tip={tr("To-dos · G T")}>
-            <I.check />
-            <span>{tr("To-dos")}</span>
-            {overdue > 0 && (
-              <span className="count overdue" title={tr("Overdue")}>
-                {overdue}
-              </span>
-            )}
-            {allOpen.length > 0 && <span className="count">{allOpen.length}</span>}
-          </button>
-          <IconButton size="sm" className="todos-add" tip={tr("New to-do · ⇧T")} label={tr("New to-do")} onClick={() => setEditing("new")}>
-            <I.plus />
-          </IconButton>
-        </div>
+        <SidebarRow
+          className="todos-head"
+          icon={<I.check />}
+          selected={sel}
+          onClick={onPage}
+          tip={tr("To-dos · G T")}
+          kbd="G T"
+          trailing={
+            (overdue > 0 || allOpen.length > 0) && (
+              <>
+                {overdue > 0 && (
+                  <Count className="overdue" tip={tr("Overdue")}>
+                    {overdue}
+                  </Count>
+                )}
+                {allOpen.length > 0 && <Count>{allOpen.length}</Count>}
+              </>
+            )
+          }
+          actions={
+            <IconButton size="sm" tip={tr("New to-do · ⇧T")} label={tr("New to-do")} onClick={() => setEditing("new")}>
+              <I.plus />
+            </IconButton>
+          }
+        >
+          {tr("To-dos")}
+        </SidebarRow>
       )}
       {open && (
         <div className="todos-list">
@@ -366,9 +356,7 @@ export function YourTodos({ tasks, all, onOpen, onTick, onError, mode, onPage, s
             setEditing(null);
             onOpen(t);
           }}
-          onAgent={editing !== "new" && !editing.done ? (note) => handOff(editing, note) : undefined}
           agentTask={editing !== "new" ? agentOf(editing) : undefined}
-          handing={!!handing}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -448,7 +436,7 @@ function useDialogKeys(onClose: () => void, onSave?: () => void, onAgent?: () =>
   }, []);
 }
 
-function TodoEditor({ row, groups, defaultGroup, onGroups, onOpenTask, onAgent, agentTask, handing, onClose, onSaved, onError }: { row: Row | null; groups: TodoGroup[]; defaultGroup?: string; onGroups: (g: TodoGroup[]) => void; onOpenTask: (t: Task) => void; onAgent?: (note?: string) => void; agentTask?: Task; handing?: boolean; onClose: () => void; onSaved: () => void; onError: (m: string) => void }) {
+function TodoEditor({ row, groups, defaultGroup, onGroups, onOpenTask, agentTask, onClose, onSaved, onError }: { row: Row | null; groups: TodoGroup[]; defaultGroup?: string; onGroups: (g: TodoGroup[]) => void; onOpenTask: (t: Task) => void; agentTask?: Task; onClose: () => void; onSaved: () => void; onError: (m: string) => void }) {
   const tr = useT();
   const [text, setText] = useState(row?.text ?? "");
   const [notes, setNotes] = useState(row?.notes ?? "");
@@ -495,9 +483,7 @@ function TodoEditor({ row, groups, defaultGroup, onGroups, onOpenTask, onAgent, 
       onError((e as Error).message);
     }
   };
-  // ⌘⇧↵ hands it to an agent; the notes typed here go along (own to-dos save them too).
-  const agent = onAgent && !agentTask ? () => onAgent(notes.trim() !== (row?.notes ?? "").trim() ? notes : undefined) : undefined;
-  useDialogKeys(onClose, () => void save(), agent);
+  useDialogKeys(onClose, () => void save());
   const quick: [string, () => string][] = [
     ["Today", () => dayOf(new Date())],
     ["Tomorrow", () => dayOf(plusDays(1))],
@@ -509,7 +495,7 @@ function TodoEditor({ row, groups, defaultGroup, onGroups, onOpenTask, onAgent, 
   return (
     <Surface className="todo-dialog" onClose={onClose}>
       <h2>{row ? tr("To-do") : tr("New to-do")}</h2>
-      {fromCard && <p className="dialog-lede">{tr("From a task’s done card. Ticking it here ticks it there too.")}</p>}
+      {fromCard && <p className="dialog-lede">{tr("From a chat’s done card. Ticking it here ticks it there too.")}</p>}
       <div className="todo-field">
         <Label htmlFor="todo-text">{tr("To-do")}</Label>
         <Input id="todo-text" autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={tr("What needs doing")} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && void save()} />
@@ -584,19 +570,13 @@ function TodoEditor({ row, groups, defaultGroup, onGroups, onOpenTask, onAgent, 
           </Button>
         )}
         {agentTask ? (
-          <Button variant="ghost" onClick={() => onOpenTask(agentTask)} tip={tr("The task an agent does this to-do in")}>
-            {tr("Open the agent's task")}
+          <Button variant="ghost" onClick={() => onOpenTask(agentTask)} tip={tr("The chat an agent does this to-do in")}>
+            {tr("Open the agent's chat")}
           </Button>
-        ) : (
-          agent && (
-            <Button variant="ghost" icon={<I.play />} disabled={handing} onClick={agent} tip={tr("A new task does this to-do and ticks it when done · ⌘⇧↵")}>
-              {tr("Let an agent do it")}
-            </Button>
-          )
-        )}
+        ) : null}
         {row?.own.taskId && (
           <Button variant="ghost" onClick={() => onOpenTask({ id: row.own.taskId } as Task)}>
-            {tr("Open the task")}
+            {tr("Open the chat")}
           </Button>
         )}
         <span className="spacer" />
@@ -638,7 +618,7 @@ function GroupsDialog({ groups, onClose, onError }: { groups: TodoGroup[]; onClo
       <div className="todo-group-list">
         {list.map((g) => (
           <div key={g.id} className="todo-group-row">
-            <IconButton size="xs" className="todo-color" style={{ background: g.color }} label={tr("Next colour")} onClick={() => recolor(g)} />
+            <IconButton size="sm" className="todo-color" style={{ background: g.color }} label={tr("Next colour")} onClick={() => recolor(g)} />
             <Input aria-label={tr("Name")} defaultValue={g.name} onBlur={(e) => rename(g, e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
             <IconButton label={tr("Remove the group")} onClick={() => remove(g)}>
               <I.trash />

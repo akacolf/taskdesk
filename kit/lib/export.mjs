@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { credFiles, defOf } from './credseal.mjs'
 import { GATEWAY_TOKEN, blockers, thisMachine, loadConnectors, loginsOf, register, saveConnectors, secretsOf, serverMode, setServerMode } from './connectors.mjs'
 import { DEFAULT_PORT, GATEWAY_FILE, LOGINS, loadLogins, validPerson, validPort } from './gateway.mjs'
 import os from 'node:os'
@@ -135,7 +136,7 @@ export function collect({ connectors, claudeJson = {}, secret, google = {}, logi
 /**
  * The server side: writes what collect() made, hands the logins to the gateway, registers the connectors (through
  * the gateway when b.gateway is set). Logins and Google files the server has already are kept (the server refreshes
- * them; the Mac's copies are older), unless b.force. Returns lines to print.
+ * them; the Mac's copies are older; also sealed ones, "Asks you"), unless b.force. Returns lines to print.
  */
 export function importBundle(b, { claude = 'claude', plugins = true } = {}) {
   const lines = []
@@ -154,9 +155,22 @@ export function importBundle(b, { claude = 'claude', plugins = true } = {}) {
   const here = loadConnectors()
   const connectors = { ...here, ...(b.connectors ?? {}) }
   for (const [n, c] of Object.entries(b.connectors ?? {})) if (here[n]?.level && c && typeof c === 'object' && !c.level) connectors[n] = { ...c, level: here[n].level }
+  // So is the seal of an "Asks you" connector's sign-in (lib/credseal.mjs): only this server knows what it sealed.
+  // Without the mark and with nothing in the clear, Taskdesk deletes the sealed sign-in as left over. A connector
+  // that is now another program or URL does not keep it: the old sign-in does not fit it (defOf).
+  const sealed = []
+  for (const [n, c] of Object.entries(b.connectors ?? {})) {
+    if (!c || typeof c !== 'object') continue
+    const { sealed: _theirs, ...def } = connectors[n]
+    const keep = here[n]?.sealed && defOf(here[n]) === defOf(def)
+    connectors[n] = keep ? { ...def, level: here[n].level, sealed: here[n].sealed } : def
+    if (keep) sealed.push(n)
+  }
   saveConnectors(connectors)
   ok('connectors.json:', `${Object.keys(b.connectors ?? {}).length} connector(s)`)
 
+  // Nor does it get this computer's older sign-in in the clear (Taskdesk would seal that one over the newer one).
+  const sealedFiles = new Set(sealed.flatMap(n => credFiles(connectors[n]).map(f => f.path)))
   const gdir = path.join(CONFIG_DIR, 'google')
   if (Object.keys(b.google ?? {}).length) {
     fs.mkdirSync(gdir, { recursive: true, mode: 0o700 })
@@ -164,7 +178,7 @@ export function importBundle(b, { claude = 'claude', plugins = true } = {}) {
     for (const [f, content] of Object.entries(b.google)) {
       if (f !== path.basename(f)) throw new Error(`Bad file name: ${f}`)
       const dest = path.join(gdir, f)
-      if (fs.existsSync(dest) && !b.force) {
+      if ((fs.existsSync(dest) || sealedFiles.has(dest)) && !b.force) {
         ok('Google login', `${f.replace(/\.json$/, '')} (kept the server's)`)
         continue
       }
@@ -186,7 +200,7 @@ export function importBundle(b, { claude = 'claude', plugins = true } = {}) {
   }
 
   const have = loadLogins()
-  const fresh = Object.fromEntries(Object.entries(b.logins ?? {}).filter(([n]) => b.force || !have[n]?.accessToken))
+  const fresh = Object.fromEntries(Object.entries(b.logins ?? {}).filter(([n]) => b.force || !(have[n]?.accessToken || sealed.includes(n))))
   if (Object.keys(fresh).length) writeJson(LOGINS, { ...have, ...fresh })
   for (const n of Object.keys(b.logins ?? {})) ok('login', `${n}${fresh[n] ? '' : " (kept the server's)"}`)
   if (!Object.keys(b.logins ?? {}).length) lines.push('  · no connector logins to add')

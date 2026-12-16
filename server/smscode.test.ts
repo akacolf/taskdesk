@@ -196,3 +196,16 @@ test('a reason or task title cut at its limit never ends in half an emoji (a lon
   assert.equal(req.taskTitle, 't'.repeat(119));
   assert.equal(req.reason, 'r'.repeat(199));
 });
+
+test('a task that ends while a fill runs does not get its code back', async () => {
+  await flow.smsCode(ctx, { reason: 'Sign in to TK' }, deps());
+  const [req] = sms.smsView('alice');
+  sms.approveSms('alice', req.id, { code: CODE });
+  // The task is handed over (or archived) while the fill looks for a field, and the fill finds none.
+  const ends = { ...deps(), fill: async () => (sms.endTaskSms('t1'), { ok: false, filled: [], fields: { username: false, password: false, otp: false }, submitted: false }) };
+  const out = await flow.smsCode(ctx, {}, ends as never);
+  assert.ok(out.isError);
+  assert.match(out.text, /used up/);
+  assert.equal(sms.approvedSms('t1', 'tk.de'), undefined);
+  assert.deepEqual(sms.heldCodes(), []);
+});

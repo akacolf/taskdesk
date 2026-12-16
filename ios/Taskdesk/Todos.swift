@@ -91,6 +91,18 @@ enum TodoRules {
         }
     }
 
+    static func changingDay(_ date: Date, to day: Date) -> Date {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return Calendar.current.date(bySettingHour: c.hour ?? 9, minute: c.minute ?? 0, second: 0, of: day) ?? day
+    }
+    static func nextMonday(_ date: Date) -> Date {
+        let days = (8 - Calendar.current.component(.weekday, from: date)) % 7 + 1
+        return Calendar.current.date(byAdding: .day, value: days, to: date) ?? date
+    }
+    static func dueString(_ date: Date, timed: Bool) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return dayString(date) + (timed ? String(format: "T%02d:%02d", c.hour ?? 0, c.minute ?? 0) : "")
+    }
     static func dayString(_ d: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
@@ -160,8 +172,8 @@ extension Store {
         }
     }
 
-    /// The task an agent does this to-do in, when it is still in the list.
-    func agentTask(of e: TodoEntry) -> TaskItem? { e.agentTask.flatMap { task($0) } }
+    /// The live task an agent does this to-do in: in the list and not archived.
+    func agentTask(of e: TodoEntry) -> TaskItem? { e.agentTask.flatMap { task($0) }.flatMap { $0.status == "archived" ? nil : $0 } }
 
     /// "Let an agent do it" (web/Todos.tsx): a new task does the to-do and ticks it when done. Returns its id to open.
     func handTodoToAgent(_ e: TodoEntry, note: String? = nil) async -> String? {
@@ -208,6 +220,21 @@ struct TodoGroupChips: View {
     @State private var adding = false
     @State private var name = ""
 
+    @State private var changing: TodoGroup?
+    private func saveGroup(_ group: TodoGroup, name: String, color: String) {
+        Task {
+            guard let api = store.api else { return }
+            do {
+                try await api.editTodoGroup(group.id, name: name, color: color)
+                await store.refresh()
+                store.issueUndo(tr("Saved")) { api in
+                    try await api.editTodoGroup(group.id, name: group.name, color: group.color)
+                    await store.refresh()
+                }
+            } catch { store.notice = error.localizedDescription }
+        }
+    }
+
     init(filter: Binding<String>) { _filter = filter }
 
     var body: some View {
@@ -218,6 +245,12 @@ struct TodoGroupChips: View {
                     Button { filter = filter == g.id ? "all" : g.id } label: { GroupTag(group: g).padding(.horizontal, 10).frame(height: 28) }
                         .buttonStyle(ChipStyle(on: filter == g.id))
                         .contextMenu {
+                            Button(tr("Rename")) { changing = g; name = g.name }
+                            Button(tr("Next colour")) {
+                                let colors = TodoImportWords.colors
+                                let next = ((colors.firstIndex(of: g.color) ?? -1) + 1) % colors.count
+                                saveGroup(g, name: g.name, color: colors[next])
+                            }
                             Button(role: .destructive) { Task { try? await store.api?.deleteTodoGroup(g.id); if filter == g.id { filter = "all" }; await store.refresh() } } label: { Label(tr("Remove group (its to-dos stay)"), systemImage: "trash") }
                         }
                 }
@@ -226,6 +259,12 @@ struct TodoGroupChips: View {
             }
             .font(.footnote)
             .padding(.horizontal, 16)
+        }
+        .alert(tr("Rename"), isPresented: Binding(get: { changing != nil }, set: { if !$0 { changing = nil } }), presenting: changing) { g in
+            TextField(tr("Name"), text: $name)
+            Button(tr("Save")) { saveGroup(g, name: name, color: g.color); name = "" }
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button(tr("Cancel"), role: .cancel) { name = "" }
         }
         .alert(tr("New group"), isPresented: $adding) {
             TextField(tr("Name, e.g. Private"), text: $name)
@@ -298,6 +337,11 @@ struct TodoEditor: View {
                     Button(tr("New group…")) { newGroup = true }
                 }
                 Section {
+                    HStack {
+                        Button(tr("Today")) { quickDay(Date()) }
+                        Button(tr("Tomorrow")) { quickDay(Calendar.current.date(byAdding: .day, value: 1, to: Date())!) }
+                        Button(tr("Next Monday")) { quickDay(TodoRules.nextMonday(Date())) }
+                    }.buttonStyle(.borderless)
                     Toggle(tr("Due date"), isOn: $hasDue.animation())
                     if hasDue {
                         DatePicker(tr("Day"), selection: $date, displayedComponents: .date)
@@ -326,7 +370,7 @@ struct TodoEditor: View {
                     Section {
                         if let openTask {
                             if let agent = store.agentTask(of: e) {
-                                Button(tr("Open the agent's task")) { dismiss(); openTask(agent.id) }
+                                Button(tr("Open the agent's chat")) { dismiss(); openTask(agent.id) }
                             } else {
                                 Button {
                                     Task { await handOff(e) }
@@ -335,7 +379,7 @@ struct TodoEditor: View {
                             }
                         }
                         if let t = e.task, let openTask {
-                            Button(tr("Open the task")) { dismiss(); openTask(t.id) }
+                            Button(tr("Open the chat")) { dismiss(); openTask(t.id) }
                         }
                         if let own = e.own {
                             Button(tr("Delete"), role: .destructive) {
@@ -345,7 +389,7 @@ struct TodoEditor: View {
                     } footer: {
                         VStack(alignment: .leading, spacing: 4) {
                             if store.agentTask(of: e) == nil && openTask != nil {
-                                Text(e.own == nil ? tr("A new task does this to-do and ticks it when done.") : tr("A new task does this to-do and ticks it when done; the notes go along."))
+                                Text(e.own == nil ? tr("A new chat does this to-do and ticks it when done.") : tr("A new chat does this to-do and ticks it when done; the notes go along."))
                             }
                             if e.own == nil, let t = e.task { Text(tr("From the done card of “{title}”.", ["title": t.title])) }
                         }
@@ -397,6 +441,11 @@ struct TodoEditor: View {
         openTask?(id)
     }
 
+    private func quickDay(_ day: Date) {
+        hasDue = true
+        date = TodoRules.changingDay(date, to: day)
+    }
+
     private func save() async {
         busy = true
         var due: Any = NSNull()
@@ -425,26 +474,20 @@ struct TodoRowView: View {
     let entry: TodoEntry
     let group: TodoGroup?
     var done = false
-    /// The task an agent does it in: "Agent on it", and the trailing button opens it.
-    var agent: TaskItem? = nil
-    /// "Let an agent do it" (the trailing ▷); nil hides the button.
-    var handOff: (() -> Void)? = nil
-    var openAgent: (() -> Void)? = nil
     let tick: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Button(action: tick) {
-                Image(systemName: done ? "checkmark.square.fill" : "square").font(.system(size: 20)).foregroundStyle(done ? Palette.inkFaint : Palette.inkMuted)
-                    .frame(width: 28, height: 28).contentShape(Rectangle())
+                Checkbox(on: done)
+                    .frame(minWidth: 28, minHeight: 28).contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(done ? tr("Not done: {text}", ["text": entry.text]) : tr("Done: {text}", ["text": entry.text]))
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.text).font(.body).foregroundStyle(done ? Palette.inkFaint : Palette.ink).strikethrough(done).multilineTextAlignment(.leading)
                 let due = entry.due.map { TodoRules.label($0) }
-                let agentLine = agent != nil && !done ? (agent?.status == "archived" ? tr("Agent finished") : tr("Agent on it")) : nil
-                if due != nil || group != nil || agentLine != nil || entry.priority > 0 || (entry.task != nil && entry.own == nil) {
+                if due != nil || group != nil || entry.priority > 0 || (entry.task != nil && entry.own == nil) {
                     HStack(spacing: 8) {
                         if let due, !done {
                             HStack(spacing: 3) {
@@ -456,35 +499,19 @@ struct TodoRowView: View {
                         // The priority, like the To-dos page's rows (urgent spelled out in red).
                         if entry.priority > 0 && !done {
                             HStack(spacing: 3) {
-                                Image(systemName: IssueRules.priorityIcon(entry.priority))
+                                PriorityGlyph(priority: entry.priority, size: 11)
                                 if entry.priority == 1 { Text(tr("Urgent")).fontWeight(.medium) }
                             }
                             .foregroundStyle(entry.priority == 1 ? Palette.danger : Palette.inkMuted)
                             .accessibilityLabel(tr(IssueRules.priorities[entry.priority]))
                         }
                         if let group { GroupTag(group: group).foregroundStyle(Palette.inkFaint) }
-                        if let agentLine { Text(agentLine).fontWeight(.medium).foregroundStyle(Palette.inkMuted) }
                         if let t = entry.task, entry.own == nil { Text(IssueKey.split(t.title).title).foregroundStyle(Palette.inkFaint).lineLimit(1) }
                     }
                     .font(.caption)
                 }
             }
             Spacer(minLength: 0)
-            if !done {
-                if agent != nil, let openAgent {
-                    Button(action: openAgent) {
-                        Image(systemName: "arrow.right.circle").font(.system(size: 18)).foregroundStyle(Palette.inkMuted).frame(width: 28, height: 28).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(tr("Open the agent's task"))
-                } else if agent == nil, let handOff {
-                    Button(action: handOff) {
-                        Image(systemName: "play").font(.system(size: 15)).foregroundStyle(Palette.inkMuted).frame(width: 28, height: 28).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(tr("Let an agent do it: {text}", ["text": entry.text]))
-                }
-            }
         }
         .contentShape(Rectangle())
     }

@@ -640,7 +640,22 @@ export const pickScript = (opts: PickOptions = {}) => `(${pickInPage.toString()}
 // ---- the block in the message ----
 
 /** The line that starts the block, right after the person's text (before the composer's file list). */
-export const PICKED_HEAD = 'Elements picked in the preview (each one\'s screenshot is the image named):';
+export const PICKED_HEAD = 'Elements picked in the local browser (each one\'s screenshot is the image named):';
+/** The same block's head before the preview was renamed "Local browser": messages sent before still carry it, so every
+ *  reader (here, quote.ts, unsent.ts, server/voice.ts, server/firsttitle.ts, the phone apps) takes both. */
+export const PICKED_HEAD_OLD = 'Elements picked in the preview (each one\'s screenshot is the image named):';
+export const PICKED_HEADS = [PICKED_HEAD, PICKED_HEAD_OLD];
+
+/** Where a picked-elements block starts in a text (its head, either wording) and that head, else null. */
+export function pickedHeadAt(text: string): { at: number; head: string } | null {
+  let best: { at: number; head: string } | null = null;
+  for (const head of PICKED_HEADS) {
+    const i = text.startsWith(`${head}\n`) ? 0 : text.indexOf(`\n${head}\n`);
+    const at = i > 0 ? i + 1 : i;
+    if (at >= 0 && (!best || at < best.at)) best = { at, head };
+  }
+  return best;
+}
 
 const one = (s: string, max: number) => {
   const t = s.replace(/\s+/g, ' ').trim();
@@ -702,10 +717,10 @@ const ATTACHED = 'Attached files (open them with the Read tool):';
 /** A message's text without its block, and the elements in it. The phone apps read it back the same way: their
  *  cases are web/picker.cases.json (web/picker.test.ts, ios/TaskdeskTests/PicksTests.swift); change them together. */
 export function splitPicks(text: string): { body: string; picks: PickedShown[] } {
-  const i = text.indexOf(`\n${PICKED_HEAD}\n`);
-  const at = i >= 0 ? i + 1 : text.startsWith(`${PICKED_HEAD}\n`) ? 0 : -1;
-  if (at < 0) return { body: text, picks: [] };
-  const rest = text.slice(at + PICKED_HEAD.length + 1);
+  const found = pickedHeadAt(text);
+  if (!found) return { body: text, picks: [] };
+  const { at, head } = found;
+  const rest = text.slice(at + head.length + 1);
   const end = rest.indexOf(`\n\n${ATTACHED}`);
   const block = end >= 0 ? rest.slice(0, end) : rest;
   const after = end >= 0 ? rest.slice(end) : '';

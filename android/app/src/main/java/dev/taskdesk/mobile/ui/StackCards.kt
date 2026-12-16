@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +56,7 @@ class StackActions(
     val undo: (stack: ChatEvent, card: StackCard) -> Unit,
     val openUrl: (String) -> Unit,
     val ask: (stack: ChatEvent, card: StackCard, text: String, index: Int?, done: (Boolean) -> Unit) -> Unit = { _, _, _, _, _ -> },
+    val close: (stack: ChatEvent) -> Unit = {},
 )
 
 @Composable
@@ -79,17 +84,17 @@ fun StackStateTag(state: String) {
 }
 
 /** The decision stack's waiting card at the end of the chat: one card at a time (docs/cards.md "Decision stack"). A tap
- *  on an option picks it and the next card shows at once; a swipe left (or Skip) decides it later, a swipe right (or
- *  Back) shows the card before; the header's Overview lists every card with its state. "?" next to an option (or Ask
- *  for the whole card) sends a question: the card waits at the end of the queue and comes back with the answer, shown
- *  inside it (CardQA.kt), while the person goes on with the next card. */
+ *  on an option picks it and the next card shows at once; Skip marks the card done without an option; swipe or the
+ *  arrows only move back and forth between cards; Undo reopens the last skipped or decided card; the header's Overview
+ *  lists every card with its state. Custom Instructions on a waiting card count as its answer (done, does not come
+ *  back); "?" next to an option sends a question that waits at the end of the queue. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StackDockCard(stack: ChatEvent, a: StackActions) {
     val p = LocalPalette.current
     val cards = stack.cards.orEmpty()
-    var skipped by rememberSaveable(stack.id) { mutableStateOf(listOf<String>()) }
     var at by rememberSaveable(stack.id) { mutableStateOf<String?>(null) }
+    var undoIds by rememberSaveable(stack.id) { mutableStateOf(listOf<String>()) }
     var plain by rememberSaveable(stack.id) { mutableStateOf(false) }
     var overview by rememberSaveable(stack.id) { mutableStateOf(false) }
     var note by rememberSaveable(stack.id) { mutableStateOf("") }
@@ -102,7 +107,8 @@ fun StackDockCard(stack: ChatEvent, a: StackActions) {
     // "Asked about x. It comes back with the answer.", shown on the next card (`first`: the card it was asked on).
     var info by rememberSaveable(stack.id) { mutableStateOf<Pair<String, String>?>(null) }
     val pinned = pin?.takeIf { id -> cards.any { it.id == id && Stacks.waiting(it) } }
-    val card = Stacks.current(cards, skipped, at ?: pinned)
+    val card = Stacks.current(cards, emptyList(), at ?: pinned)
+    val canUndo = cards.any { Stacks.undoKind(it) != null }
     LaunchedEffect(card?.id, card?.state) { if (card != null && Stacks.waiting(card) && card.id != pin) pin = card.id }
     LaunchedEffect(card?.id) { note = ""; noteOpen = false; leftOut = emptyList(); plain = false; asking = null }
     // The last waiting card was picked: the card says the answers go to the agent instead of staying as it was until
@@ -113,21 +119,48 @@ fun StackDockCard(stack: ChatEvent, a: StackActions) {
     val waitingIds = cards.filter { Stacks.waiting(it) }.map { it.id }
     LaunchedEffect(waitingIds) { finishing?.let { at0 -> if (waitingIds != at0 && waitingIds.isNotEmpty()) finishing = null } }
 
+    fun pickCard(c: StackCard, option: Int, instructions: String? = null) {
+        if (finishing != null || !Stacks.waiting(c)) return
+        val n = (instructions ?: note).trim().ifEmpty { null }
+        val out = leftOut
+        val next = Stacks.next(cards, emptyList(), c.id)
+        val last = next == null || next == c.id
+        if (last) finishing = waitingIds
+        undoIds = undoIds.filter { it != c.id } + c.id
+        at = if (!last) next else null
+        if (at == null) pin = null
+        a.pick(stack, c, option, n, out) {
+            finishing = null
+            undoIds = undoIds.filter { it != c.id }
+            at = c.id
+        }
+    }
     fun skip() {
         val c = card ?: return
-        val next = Stacks.next(cards, skipped.filter { it != c.id } + c.id, c.id)
-        if (Stacks.waiting(c)) skipped = skipped.filter { it != c.id } + c.id
-        at = next
-        if (next == null) pin = null
+        if (Stacks.waiting(c)) pickCard(c, Stacks.SKIP)
     }
-    fun back() { at = Stacks.previous(cards, card?.id) ?: card?.id }
+    fun navigate(direction: Int) {
+        val next = Stacks.navigate(cards, card?.id, direction) ?: return
+        at = next
+    }
+    fun undoLast() {
+        val target = undoIds.asReversed().firstNotNullOfOrNull { id -> cards.firstOrNull { it.id == id && Stacks.undoKind(it) != null } }
+            ?: card?.takeIf { Stacks.undoKind(it) != null }
+            ?: cards.lastOrNull { Stacks.undoKind(it) != null }
+            ?: return
+        undoIds = undoIds.filter { it != target.id }
+        finishing = null
+        overview = false
+        at = target.id
+        a.undo(stack, target)
+    }
     /** A question on the card (`index` null) or one of its options: it goes to the agent, and the person goes on with
      *  the next card; this one comes back with the answer (Stacks.queue). */
     fun ask(text: String, index: Int?) {
         val c = card ?: return
         a.ask(stack, c, text, index) { ok ->
             if (!ok) return@ask
-            val next = if (Stacks.waiting(c)) Stacks.next(cards, skipped, c.id) else null
+            val next = if (Stacks.waiting(c)) Stacks.next(cards, emptyList(), c.id) else null
             if (next != null && next != c.id) {
                 info = c.id to tr("Asked about {card}. It comes back with the answer.", "card" to c.id)
                 at = next
@@ -139,7 +172,7 @@ fun StackDockCard(stack: ChatEvent, a: StackActions) {
         Modifier.fillMaxWidth().background(p.surface, RoundedCornerShape(12.dp)).border(1.dp, p.line, RoundedCornerShape(12.dp))
             .pointerInput(stack.id, card?.id) {
                 var dx = 0f
-                detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = { if (dx < -120) skip() else if (dx > 120) back() }) { _, d -> dx += d }
+                detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = { if (dx < -120) navigate(1) else if (dx > 120) navigate(-1) }) { _, d -> dx += d }
             }
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -152,6 +185,11 @@ fun StackDockCard(stack: ChatEvent, a: StackActions) {
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { overview = !overview }) { Text(if (overview) tr("Back to the card") else tr("Overview")) }
+            if (finishing == null) {
+                IconButton(onClick = { a.close(stack) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.Close, tr("Close decision stack"), Modifier.size(16.dp), tint = p.inkFaint)
+                }
+            }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Stacks.shown(cards).forEach { c ->
@@ -195,12 +233,15 @@ fun StackDockCard(stack: ChatEvent, a: StackActions) {
                         items.forEachIndexed { i, it ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = i !in leftOut, enabled = waits, onCheckedChange = { on -> leftOut = if (on) leftOut - i else leftOut + i })
-                                Text(it.label, color = p.ink, style = MaterialTheme.typography.bodyMedium)
+                                Text(it.label, color = p.ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                it.url?.takeIf { url -> android.util.Patterns.WEB_URL.matcher(url).matches() && (url.startsWith("https://", true) || url.startsWith("http://", true)) }?.let { url ->
+                                    TextButton(onClick = { a.openUrl(url) }) { Text(tr("Open")) }
+                                }
                             }
                         }
                     }
                 }
-                if (plain) PlainWords(card)
+                if (plain) PlainWords(card) { ask("", null) }
                 if (waits) {
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).border(0.5.dp, p.line, RoundedCornerShape(10.dp))) {
                         card.options.forEachIndexed { k, o ->
@@ -208,15 +249,7 @@ fun StackDockCard(stack: ChatEvent, a: StackActions) {
                             val first = k == 0
                             Row(
                                 Modifier.fillMaxWidth().background(if (first) p.ink else p.surface).clickable(enabled = finishing == null) {
-                                    val n = note.trim().ifEmpty { null }
-                                    val out = leftOut
-                                    val next = Stacks.next(cards, skipped, card.id)
-                                    val last = next == null || next == card.id
-                                    if (last) finishing = waitingIds
-                                    skipped = skipped - card.id
-                                    at = if (!last) next else null
-                                    if (at == null) pin = null
-                                    a.pick(stack, card, k, n, out) { finishing = null; at = card.id }
+                                    pickCard(card, k)
                                 }.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -243,8 +276,8 @@ fun StackDockCard(stack: ChatEvent, a: StackActions) {
                         }
                     }
                 }
-                // Custom Instructions (web Stack.tsx, ⌘I there): Send gives them to the agent now, a pick takes them along.
-                // Closing empties the field, so no hidden text goes with a pick (the options say "+ instructions" while it has text).
+                // Custom Instructions (web Stack.tsx): on a waiting card, Send counts as the card's answer (done, does
+                // not come back); on a decided card it asks the agent; a pick takes the text along. Closing empties it.
                 if (noteOpen) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     OutlinedTextField(
                         note, { note = it }, Modifier.fillMaxWidth(),
@@ -252,14 +285,27 @@ fun StackDockCard(stack: ChatEvent, a: StackActions) {
                     )
                     OutlinedButton(onClick = {
                         val text = note.trim()
-                        if (text.isNotEmpty()) { note = ""; noteOpen = false; ask(text, null) }
+                        if (text.isNotEmpty()) {
+                            note = ""; noteOpen = false
+                            if (waits) pickCard(card, Stacks.SKIP, text) else ask(text, null)
+                        }
                     }, enabled = note.isNotBlank()) { Text(tr("Send instructions")) }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { plain = !plain }) { Text(if (plain) tr("Hide plain words") else tr("Plain words")) }
-                    TextButton(onClick = { if (noteOpen) note = ""; noteOpen = !noteOpen }) { Text(tr("Custom Instructions")) }
-                    TextButton(onClick = ::skip) { Text(tr("Skip")) }
-                    TextButton(onClick = ::back) { Text(tr("Back")) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { plain = !plain }) { Text(if (plain) tr("Hide plain words") else tr("Plain words")) }
+                        TextButton(onClick = { if (noteOpen) note = ""; noteOpen = !noteOpen }) { Text(tr("Custom Instructions")) }
+                        if (waits) TextButton(onClick = ::skip) { Text(tr("Skip")) }
+                        if (canUndo) TextButton(onClick = ::undoLast) { Text(tr("Undo")) }
+                    }
+                    if (Stacks.shown(cards).size > 1) {
+                        IconButton(onClick = { navigate(-1) }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, tr("Previous card"), tint = p.inkMuted, modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(onClick = { navigate(1) }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, tr("Next card"), tint = p.inkMuted, modifier = Modifier.size(20.dp))
+                        }
+                    }
                 }
             }
         }
@@ -273,11 +319,14 @@ private fun Banner(text: String, fill: Color) {
 }
 
 @Composable
-private fun PlainWords(card: StackCard) {
+private fun PlainWords(card: StackCard, onExplain: () -> Unit) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxWidth().background(p.bubble, RoundedCornerShape(10.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(if (card.explain == null) tr("The agent wrote no plain words for this card.") else tr("In plain words"), style = MaterialTheme.typography.labelMedium, color = p.inkMuted)
         card.explain?.let { Markdown(it, card = true) }
+        if (card.qa.orEmpty().none { it.option == null && it.q == "Explain this card before I decide." }) {
+            TextButton(onClick = onExplain, enabled = !Stacks.asking(card)) { Text(tr("Ask the agent to explain more")) }
+        }
         card.risks?.takeIf { it.isNotEmpty() }?.let { r ->
             Text(tr("Risks"), style = MaterialTheme.typography.labelMedium, color = p.inkMuted, modifier = Modifier.padding(top = 4.dp))
             r.forEach { Text("• $it", color = p.ink, style = MaterialTheme.typography.bodyMedium) }
