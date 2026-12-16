@@ -598,7 +598,8 @@ export type SpeechStatus = {
   apple: { available: boolean; locales: string[] };
   cloud: { id: SpeechCloudId; label: string; key: string; hasKey: boolean; defaultModel: string }[];
   keysHere: boolean;
-  cleanupChoices: { provider: string; name: string; kind: string; models: string[] }[];
+  /** Each model's display name in `labels` ("Haiku 5.5", "Kimi K3.1 Pro"); older servers send none. */
+  cleanupChoices: { provider: string; name: string; kind: string; models: string[]; labels?: Record<string, string> }[];
   cleanupDefault?: { provider: string; model: string } | null;
   defaultPrompt: string;
 };

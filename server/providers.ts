@@ -31,6 +31,7 @@ import { accountLoginCommand, activeAccount, accountOf as claudeAccountOf, claud
 import { agentEnvOf, agentKeyNames, agentStoreKey, loginMethodsOf, type LoginMethod, type MethodCommands } from './loginmethods.ts';
 import { exhaustedUntil, tierModels, type TierModel } from './fallback.ts';
 import { openModel } from './openmodels.ts';
+import { displayName, learnNames } from './modelnames.ts';
 import { claudeOptions, codexOptions, type OptionDescriptor } from '../web/modeloptions.ts';
 import { kitDir } from './github.ts';
 import { AGENTS, agentSpec, learnedOptions, sessionModels, sessionOptions, type AcpSession, type AcpAgentSpec } from './acpagents.ts';
@@ -1324,7 +1325,8 @@ export async function providerModels(p: Provider, person?: string | null): Promi
       const j = (await getJson(`${p.baseUrl}/v1/models`)) as { data?: { id: string }[] };
       ids.push(...(j.data ?? []).map((m) => m.id).filter((id) => !/embed/i.test(id)));
     } else if (p.kind === 'openrouter') {
-      const j = (await getJson('https://openrouter.ai/api/v1/models?supported_parameters=tools')) as { data?: { id: string }[] };
+      const j = (await getJson('https://openrouter.ai/api/v1/models?supported_parameters=tools')) as { data?: { id: string; name?: string }[] };
+      learnNames(j.data ?? []);
       ids.push(...(j.data ?? []).map((m) => m.id));
     }
   } catch {
@@ -1369,7 +1371,7 @@ export async function providerModels(p: Provider, person?: string | null): Promi
     const listed = codexListed.find((m) => m.id === resolved);
     const options = optionsOf(resolved);
     const acpLabel = p.kind === 'acp' ? credentialSources(p, person).flatMap((who) => acpModelsOf(p, who)).find((m) => m.id === resolved)?.label : undefined;
-    return { provider: p.id, id, ...(id === defaultId && id ? { isDefault: true } : {}), label: LABELS[resolved] ?? (p.kind === 'antigravity' ? agyLabel(resolved) : undefined) ?? acpLabel ?? listed?.label ?? (p.kind === 'openrouter' ? resolved : short(resolved)), ...(options?.length ? { options } : {}) };
+    return { provider: p.id, id, ...(id === defaultId && id ? { isDefault: true } : {}), label: LABELS[resolved] ?? (p.kind === 'antigravity' ? agyLabel(resolved) : undefined) ?? acpLabel ?? listed?.label ?? displayName(resolved) ?? (p.kind === 'openrouter' ? resolved : short(resolved)), ...(options?.length ? { options } : {}) };
   });
   // A Codex list that did not answer is kept for 30 s only (MODELS_EMPTY_MS): with the usual 5 minutes, one slow start of
   // Codex left every picker with only "Default model" for that long.
@@ -1686,7 +1688,9 @@ async function computeProviderStatus(p: Provider, person?: string | null): Promi
   }
 }
 
-export const label = (p: Provider, model: string) => `${LABELS[model] ?? (model ? short(model) : 'Default model')}${p.kind === 'claude' ? '' : ` · ${p.name}`}`;
+/** A model's name alone: "Opus 5.5", "Kimi K3.1 Pro" (OpenRouter's own name, modelnames.ts), else the id's short form. */
+export const modelName = (model: string) => LABELS[model] ?? displayName(model) ?? (model ? short(model) : 'Default model');
+export const label = (p: Provider, model: string) => `${modelName(model)}${p.kind === 'claude' ? '' : ` · ${p.name}`}`;
 
 // ---- The add-provider wizard's list (web/ProviderWizard.tsx) ----
 

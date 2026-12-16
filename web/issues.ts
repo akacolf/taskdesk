@@ -359,6 +359,12 @@ export function visibleGroupIds(items: (Parameters<typeof recentEnough>[0] & { g
   for (const i of items) if (recentEnough(i, now, windowMs)) ids.add(i.group || 'none');
   return ids;
 }
+/** The group chips under the filter (web/issues.cases.json "mineGroups", also run by the phone apps): with several
+ *  people Mine offers only the groups with a visible row of mine, so a group only someone else's to-dos use never
+ *  shows; Everyone, or alone, every group (null). */
+export function mineGroupIds(items: (Parameters<typeof recentEnough>[0] & { group?: string; assignee: string | null })[], who: Who, me: string, team: boolean, simple: boolean, now: number, windowMs: number): Set<string> | null {
+  return team && who === 'mine' ? visibleGroupIds(items.filter((i) => shownFor(i, who, me, team, simple)), now, windowMs) : null;
+}
 
 /** Display properties: what a row or card shows besides its title (Linear's chips). All on by default. */
 export type Prop = 'priority' | 'status' | 'labels' | 'due' | 'group' | 'assignee' | 'task';

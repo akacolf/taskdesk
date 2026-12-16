@@ -1056,6 +1056,24 @@ export function mintAskOf(g: LoginGrant, device: string): Record<string, unknown
   };
 }
 
+/**
+ * A device moved a connector's sign-in into "Connector sign-ins" (connseal.ts writeResealed): every other request and
+ * approval still open for it points there now, without a move of its own. Otherwise the next one found no sign-in at
+ * its old place, the device got no boxes and its approval failed ("This phone has no token for these logins yet").
+ * `except`: the request that made the move (connseal.ts sets its own). Returns how many it changed.
+ */
+export function retargetMint(person: string, from: { vault: string; id: string }, to: { vault: string; id: string }, except?: string): number {
+  let n = 0;
+  for (const g of load().grants) {
+    if (g.person !== person || g.id === except || !g.mint || g.mint.vault !== from.vault || g.mint.id !== from.id) continue;
+    if (g.state !== 'pending' && g.state !== 'approving' && g.state !== 'active') continue;
+    g.mint = { vault: to.vault, id: to.id, title: g.mint.title, ...(g.mint.reveal ? { reveal: true as const } : {}) };
+    n++;
+  }
+  if (n) save();
+  return n;
+}
+
 /** What happens to a mint request besides its decision: claimed (the other devices close their dialog), remint (the
  *  approving device refreshes again), forget (the approval is over: the device drops what it holds). */
 type MintListener = (g: LoginGrant, change: 'claimed' | 'remint' | 'forget') => void;

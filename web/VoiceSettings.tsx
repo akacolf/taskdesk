@@ -409,44 +409,50 @@ function LiveTextRow() {
 
 /** Settings › Voice › Microphone: this device's microphones in your order; voice input uses the first
  *  one that is connected (web/mics.ts; the desktop app's dictation gets the same order). */
-const modelName = (m: string) => (/^(sonnet|haiku|opus)$/.test(m) ? m[0].toUpperCase() + m.slice(1) : m);
+/** A clean-up model's name: the server's display name, else (older servers) the id. */
+const modelName = (m: string, labels?: Record<string, string>) => labels?.[m] || (/^(sonnet|haiku|opus)$/.test(m) ? m[0].toUpperCase() + m.slice(1) : m);
 
-/** The clean-up's model: every quick model of the person's providers, the recommended one (a cheap model of the main
- *  provider) preselected; picking it again goes back to automatic. */
+/** The clean-up's model: Automatic (the default: a cheap model of the main provider, then the next subscription when
+ *  that one is out; server speech/llm.ts `autoCleanupModels`), or one fixed model of the person's providers. */
 function CleanupModel({ s, p, save }: { s: SpeechStatus; p: SpeechPrefs; save: (patch: Partial<SpeechPrefs>) => Promise<unknown> | void }) {
   const tr = useT();
   const rec = s.cleanupDefault ?? null;
   const key = (m: { provider: string; model: string }) => `${m.provider}\u0000${m.model}`;
-  const options: SelectOption[] = s.cleanupChoices.flatMap((c) => [
-    { value: `h:${c.provider}`, label: c.name, heading: true },
-    ...c.models.map((m) => {
-      const isRec = !!rec && rec.provider === c.provider && rec.model === m;
-      const icon = c.kind === "anthropic" ? <I.server /> : <Logo kind={c.kind} />;
-      return { value: key({ provider: c.provider, model: m }), label: isRec ? tr("{model} (Recommended)", { model: modelName(m) }) : modelName(m), short: modelName(m), icon };
-    }),
-  ]);
+  const recChoice = rec ? s.cleanupChoices.find((c) => c.provider === rec.provider) : undefined;
+  const recName = rec ? modelName(rec.model, recChoice?.labels) : "";
+  const recIcon = recChoice ? (recChoice.kind === "anthropic" ? <I.server /> : <Logo kind={recChoice.kind} />) : undefined;
+  const options: SelectOption[] = [
+    { value: AUTO, label: rec ? tr("Automatic · {model}", { model: recName }) : tr("Automatic"), short: tr("Automatic"), ...(recIcon ? { icon: recIcon } : {}) },
+    ...s.cleanupChoices.flatMap((c) => [
+      { value: `h:${c.provider}`, label: c.name, heading: true },
+      ...c.models.map((m) => {
+        const icon = c.kind === "anthropic" ? <I.server /> : <Logo kind={c.kind} />;
+        const name = modelName(m, c.labels);
+        return { value: key({ provider: c.provider, model: m }), label: name, short: name, icon };
+      }),
+    ]),
+  ];
   if (!s.cleanupChoices.length) return null;
-  const current = p.cleanup.model ?? rec;
   return (
     // Part of the switch above: no line between them (web/css/voice.css).
     <div className="speech-sub-row">
-      <SetRow label={tr("Clean-up model")} sub={tr("Recommended: a cheap, fast model of your main AI provider.")}>
+      <SetRow label={tr("Clean-up model")} sub={tr("Automatic: a cheap, fast model of your main AI provider, and the next of your subscriptions when it runs out.")}>
         <Select
         withIcon
         ariaLabel={tr("Clean-up model")}
-        value={current ? key(current) : ""}
-        placeholder={tr("Not set")}
+        value={p.cleanup.model ? key(p.cleanup.model) : AUTO}
         options={options}
         onChange={(v) => {
+          if (v === AUTO) return void save({ cleanup: { ...p.cleanup, model: null } });
           const [provider, model] = v.split("\u0000");
-          const auto = !!rec && rec.provider === provider && rec.model === model;
-          void save({ cleanup: { ...p.cleanup, model: auto ? null : { provider, model } } });
+          void save({ cleanup: { ...p.cleanup, model: { provider, model } } });
         }}
       />
       </SetRow>
     </div>
   );
 }
+const AUTO = "auto";
 
 function Microphones() {
   const tr = useT();

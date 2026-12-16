@@ -17,6 +17,23 @@ struct ModelItem: Codable, Identifiable, Equatable {
     var name: String { (label?.isEmpty == false ? label! : id) }
 }
 
+/// The display names of models the server named (GET /api/models: "Kimi K3.1 Pro" for OpenRouter's
+/// "moonshotai/kimi-k3.1-pro"), kept on this device so a chat's header names its model the same way before the list loads.
+enum ModelNames {
+    private static let key = "modelNames"
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: String] = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+    static func learn(_ models: [ModelItem]) {
+        lock.lock(); defer { lock.unlock() }
+        var next = cache
+        for m in models where !m.id.isEmpty { if let l = m.label, !l.isEmpty, l != m.id { next[m.id] = l } }
+        guard next != cache else { return }
+        cache = next
+        UserDefaults.standard.set(next, forKey: key)
+    }
+    static func name(_ id: String) -> String? { lock.lock(); defer { lock.unlock() }; return cache[id] }
+}
+
 /// A page of the archive (GET /api/tasks/archive).
 struct ArchivePage: Decodable {
     var tasks: [TaskItem]
@@ -41,7 +58,7 @@ struct TaskItem: Codable, Identifiable, Equatable {
     var modelText: String? {
         guard let m = model, !m.isEmpty else { return nil }
         let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "haiku": "Haiku 5.5", "claude-fable-5-2": "Fable 5.2", "auto": "Automatic"]
-        let name = names[m] ?? String(m.split(separator: "/").last ?? Substring(m))
+        let name = names[m] ?? ModelNames.name(m) ?? String(m.split(separator: "/").last ?? Substring(m))
         let provNames = ["openrouter": "OpenRouter", "codex": "Codex", "antigravity": "Antigravity"]
         let base = (provider != nil && provider != "claude") ? "\(name) · \(provNames[provider!] ?? provider!)" : name
         if let r = route { return r.pick == "pending" ? "Automatic · picking…" : "\(base) · Auto" }
@@ -362,7 +379,7 @@ struct SpeechStatus: Decodable, Equatable {
         var hasKey: Bool
     }
     struct Apple: Decodable, Equatable { var available: Bool }
-    struct Choice: Decodable, Equatable { var provider: String; var name: String; var kind: String; var models: [String] }
+    struct Choice: Decodable, Equatable { var provider: String; var name: String; var kind: String; var models: [String]; var labels: [String: String]? }
     var supported: Bool
     var canDownload: Bool
     var prefs: DictationPrefs.Prefs
@@ -1460,7 +1477,11 @@ struct API {
         try JSONDecoder().decode([AccountUsage].self, from: await send(refresh ? "/api/accounts?refresh=1" : "/api/accounts", timeout: refresh ? 30 : 20))
     }
     /// The models of every provider (ids and labels only): the model picker of a task (ModelPicker in TaskDetailView.swift).
-    func models() async throws -> [ModelItem] { try JSONDecoder().decode([ModelItem].self, from: await send("/api/models", timeout: 20)) }
+    func models() async throws -> [ModelItem] {
+        let list = try JSONDecoder().decode([ModelItem].self, from: await send("/api/models", timeout: 20))
+        ModelNames.learn(list)
+        return list
+    }
     /// The favourite models of the model picker (the same list on every device) and saving the whole list.
     func favorites() async throws -> [ModelRows.Pick] {
         struct Resp: Codable { var favorites: [ModelRows.Pick] }

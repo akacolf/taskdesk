@@ -202,6 +202,14 @@ enum IssueRules {
     static func recentDone(_ i: Issue, now: Double = Date().timeIntervalSince1970 * 1000, windowMs: Double = 14 * 86_400_000) -> Bool { now - (i.doneAt ?? i.updatedAt) < windowMs }
     /// Open ones always; done and won't do for 14 days or the window (web/issues.ts recentEnough).
     static func recentEnough(_ i: Issue, now: Double = Date().timeIntervalSince1970 * 1000, windowMs: Double = 14 * 86_400_000) -> Bool { !closed(i) || recentDone(i, now: now, windowMs: windowMs) }
+    /// The group chips under the filter (web/issues.ts mineGroupIds, web/issues.cases.json "mineGroups"): with several
+    /// people Mine offers only the groups with a to-do of mine on screen (open, or done within the window; "none" for one
+    /// without a group), so a group only someone else's to-dos use never shows; Everyone, or alone, every group (nil).
+    static func mineGroupIds(_ items: [Issue], who: Who, me: String, team: Bool, simple: Bool, now: Double = Date().timeIntervalSince1970 * 1000, windowMs: Double) -> Set<String>? {
+        guard team && who == .mine else { return nil }
+        return Set(items.filter { shown($0, who: who, me: me, team: team, simple: simple) && recentEnough($0, now: now, windowMs: windowMs) }
+            .map { ($0.group ?? "").isEmpty ? "none" : $0.group! })
+    }
 
     /// Display › Grouping (web/issues.ts GROUPINGS): the list's sections and the board's columns, saved per layout. On
     /// the board "Who does it" is its classic lanes; the board has no "No grouping".
@@ -453,14 +461,21 @@ struct IssuesView: View {
     }
     private var cmp: (Issue, Issue) -> Bool { IssueRules.sorter(orderBy, desc: desc) }
     private var isDefault: Bool { orderBy == .priority && !desc && groupBy == .who }
-    private var shown: [Issue] {
+    /// What the filter and the search show, before the group chip (web/Issues.tsx `scoped`).
+    private var scoped: [Issue] {
         guard let l = store.issueList else { return [] }
         let (who, team, simple) = (who, team, simple)
-        return l.issues.filter { i in
-            (groupFilter == "all" || i.group == groupFilter)
-                && IssueRules.shown(i, who: who, me: l.me, team: team, simple: simple)
-                && IssueRules.matches(i, query)
-        }
+        return l.issues.filter { i in IssueRules.shown(i, who: who, me: l.me, team: team, simple: simple) && IssueRules.matches(i, query) }
+    }
+    /// The group chips: under Mine with several people only the groups with a to-do of mine on screen, Done counted while
+    /// it shows (web/Issues.tsx `tabs`); else every group.
+    private var chipGroups: [IssueGroup] {
+        let ids = IssueRules.mineGroupIds(scoped, who: who, me: me, team: team, simple: simple, windowMs: !simple && showOlder ? .infinity : doneWindow.ms)
+        return store.issueGroups.filter { ids?.contains($0.id) ?? true }
+    }
+    private var shown: [Issue] {
+        let all = scoped
+        return groupFilter == "all" ? all : all.filter { $0.group == groupFilter }
     }
 
     var body: some View {
@@ -476,7 +491,7 @@ struct IssuesView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
-                if !store.issueGroups.isEmpty {
+                if !chipGroups.isEmpty {
                     groupChips.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
             }
@@ -491,6 +506,10 @@ struct IssuesView: View {
         .refreshable { await store.refresh() }
         .navigationTitle(tr("To-dos"))
         .onChange(of: groupRaw) { _, _ in showOlder = false }
+        // A picked group whose chip is gone (e.g. switched to Mine) falls back to All (web/Issues.tsx).
+        .onChange(of: chipGroups.map(\.id), initial: true) { _, ids in
+            if store.issueList != nil && groupFilter != "all" && !ids.contains(groupFilter) { groupFilter = "all" }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if simple {
@@ -661,7 +680,7 @@ struct IssuesView: View {
             HStack(spacing: 6) {
                 Button { groupFilter = "all" } label: { Text(tr("All")).padding(.horizontal, 12).frame(height: 28) }
                     .buttonStyle(ChipStyle(on: groupFilter == "all"))
-                ForEach(store.issueGroups) { g in
+                ForEach(chipGroups) { g in
                     Button { groupFilter = groupFilter == g.id ? "all" : g.id } label: {
                         HStack(spacing: 4) {
                             Circle().fill(Color(personHex: g.color) ?? Palette.inkFaint).frame(width: 7, height: 7)

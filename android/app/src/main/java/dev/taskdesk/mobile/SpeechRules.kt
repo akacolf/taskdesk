@@ -95,7 +95,8 @@ object SpeechRules {
     }
 
     /** "sonnet" → "Sonnet" (the Claude aliases); other model ids stay. */
-    fun modelName(m: String): String = if (m in listOf("sonnet", "haiku", "opus")) m.replaceFirstChar { it.uppercase() } else m
+    /** A clean-up model's name: the server's display name (`labels`), else (older servers) the id. */
+    fun modelName(m: String, labels: Map<String, String> = emptyMap()): String = labels[m]?.takeIf { it.isNotBlank() } ?: if (m in listOf("sonnet", "haiku", "opus")) m.replaceFirstChar { it.uppercase() } else m
 
     /** Where each provider makes an API key (the key dialog links there). */
     val KEY_PAGES = mapOf(

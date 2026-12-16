@@ -64,6 +64,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -155,7 +156,14 @@ fun IssuesScreen(
     // The lanes shown as sections under the filter (web/issues.ts boardLaneIds): with several people Mine has no Todo.
     val shownLanes = IssueRules.boardLanes(view.who, team)
     val byTaskId = remember(tasks) { tasks.associateBy { it.id } }
-    val shown = IssueRules.filter(list.issues, view.who, group?.takeIf { g -> list.groups.any { it.id == g } }, query, list.me, team, simple)
+    // The group chips: under Mine with several people only the groups with a to-do of mine on screen, Done counted
+    // while it shows (web/Issues.tsx `tabs`, IssueRules.mineGroupIds); else every group. A picked group whose chip is
+    // gone falls back to All.
+    val mineIds = IssueRules.mineGroupIds(IssueRules.filter(list.issues, view.who, null, query, list.me, team, simple), view.who, list.me, team, simple,
+        windowMs = if (!simple && showOlder) Double.POSITIVE_INFINITY else doneMs)
+    val chipGroups = list.groups.filter { mineIds?.contains(it.id) ?: true }
+    LaunchedEffect(chipGroups.map { it.id }) { if (group != null && chipGroups.none { it.id == group }) group = null }
+    val shown = IssueRules.filter(list.issues, view.who, group?.takeIf { g -> chipGroups.any { it.id == g } }, query, list.me, team, simple)
 
     Scaffold(
         containerColor = p.bg,
@@ -202,11 +210,11 @@ fun IssuesScreen(
                 )
             }
             // Mine · Everyone (several people only), then the groups (once there are any).
-            if (team || list.groups.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (team || chipGroups.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (team) IssueRules.Who.entries.forEach { w -> FilterChip(selected = view.who == w, onClick = { actions.view(view.copy(who = w)) }, label = { Text(w.label) }) }
-                if (list.groups.isNotEmpty()) {
+                if (chipGroups.isNotEmpty()) {
                     if (team) Box(Modifier.padding(horizontal = 4.dp).size(width = 1.dp, height = 20.dp).background(p.line))
-                    list.groups.forEach { g ->
+                    chipGroups.forEach { g ->
                         FilterChip(
                             selected = group == g.id, onClick = { group = if (group == g.id) null else g.id },
                             label = { Text(g.name) },

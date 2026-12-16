@@ -283,6 +283,8 @@ targets:
         buildPhase: resources
       - path: ../web/settings.cases.json  # one Settings tree for every app: SettingsTreeTests checks SettingsTree.swift against it
         buildPhase: resources
+      - path: ../web/interface.actions.json  # one interface for every app: InterfaceActionsTests checks InterfaceActions.swift against it
+        buildPhase: resources
       - path: ../web/phonekeys.cases.json  # the keys with a hardware keyboard: PhoneKeysTests checks PhoneKeys.swift against it
         buildPhase: resources
       - path: ../web/setupflow.cases.json  # one setup wizard for every app: SetupFlowTests replays its phone paths against SetupFlow.swift

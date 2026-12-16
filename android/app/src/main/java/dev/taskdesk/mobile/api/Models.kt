@@ -416,7 +416,7 @@ data class ChatEvent(
     )
     @Serializable data class Apple(val available: Boolean = false)
     @Serializable data class Cloud(val id: String = "", val label: String = "", val key: String = "", val hasKey: Boolean = false)
-    @Serializable data class Choice(val provider: String = "", val name: String = "", val kind: String = "", val models: List<String> = emptyList())
+    @Serializable data class Choice(val provider: String = "", val name: String = "", val kind: String = "", val models: List<String> = emptyList(), val labels: Map<String, String> = emptyMap())
 }
 
 /** POST /api/speech/test: a test recording's text before and after the clean-up, and how long each took. */

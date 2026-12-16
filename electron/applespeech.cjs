@@ -87,16 +87,6 @@ function bestScore(results) {
   return results.reduce((best, r) => (r && (!best || r.confidence > best.confidence) ? r : best), null);
 }
 
-/** Whether a detected Apple Speech result is clear enough to lock its language for the rest of a recording:
- *  at least 4 words (like server/dictate.ts guessLanguage) and confident enough not to be a silence/short-word tie. */
-function lockableLocale(result) {
-  if (!result || !result.locale) return null;
-  const words = String(result.text || '').trim().split(/\s+/).filter(Boolean).length;
-  if (words < 4) return null;
-  if (typeof result.confidence === 'number' && result.confidence < 0.6) return null;
-  return result.locale;
-}
-
 /** 16 kHz mono 16-bit PCM bytes wrapped in a 44-byte WAV header (for the live fallback when an older helper has no `stream`). */
 function pcmToWav(pcm) {
   const h = Buffer.alloc(44);
@@ -228,7 +218,6 @@ function create(o = {}) {
     let pcmBytes = 0;
     let lastFallbackBytes = 0;
     let fallbackBusy = false;
-    let fallbackLang = null;
     let fallbackTimer = null;
     let fallbackInFlight = null;
     let stopPromise = null;
@@ -247,11 +236,9 @@ function create(o = {}) {
       fallbackBusy = true;
       lastFallbackBytes = pcmBytes;
       const wav = pcmToWav(Buffer.concat(pcmChunks));
-      const p = transcribe(wav, fallbackLang ? [fallbackLang] : wanted, fallbackLang ? [] : detect)
+      const p = transcribe(wav, wanted, detect)
         .then((r) => {
           if (stopped) return;
-          const locked = lockableLocale(r);
-          if (locked) fallbackLang = locked;
           if (r?.text) onText(r.text);
         })
         .catch(() => {})
@@ -341,4 +328,4 @@ function create(o = {}) {
   return { status, transcribe, startLive };
 }
 
-module.exports = { create, missing, pickLocale, candidates, parseScore, bestScore, lockableLocale, pcmToWav };
+module.exports = { create, missing, pickLocale, candidates, parseScore, bestScore, pcmToWav };

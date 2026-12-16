@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { create, missing, pickLocale, parseScore, bestScore, lockableLocale, pcmToWav } = require('./applespeech.cjs');
+const { create, missing, pickLocale, parseScore, bestScore, pcmToWav } = require('./applespeech.cjs');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-applespeech-app-'));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -52,14 +52,6 @@ test('parseScore / bestScore: confidence and text; the most confident wins, the 
   assert.equal(parseScore('Hallo'), null);
   assert.equal(bestScore([{ confidence: 0.35, text: 'a' }, { confidence: 0.99, text: 'b' }]).text, 'b');
   assert.equal(bestScore([{ confidence: 0.5, text: 'a' }, { confidence: 0.5, text: 'b' }]).text, 'a');
-});
-
-test('lockableLocale: refuses empty, short, or low-confidence partials; locks once 4+ confident words are heard', () => {
-  assert.equal(lockableLocale({ text: '', locale: 'en-US', confidence: 0 }), null);
-  assert.equal(lockableLocale({ text: 'Hallo Welt', locale: 'de-DE', confidence: 0.99 }), null);
-  assert.equal(lockableLocale({ text: 'One two three four', locale: 'en-US', confidence: 0.35 }), null);
-  assert.equal(lockableLocale({ text: 'Ich möchte das testen', locale: 'de-DE', confidence: 0.92 }), 'de-DE');
-  assert.equal(lockableLocale({ text: 'Ich möchte das testen', locale: 'de-DE' }), 'de-DE');
 });
 
 test('transcribe with several languages: each one runs, the most confident text wins', async () => {

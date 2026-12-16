@@ -200,6 +200,13 @@ object IssueRules {
     /** Open ones always; done and won't do for the person's window, 14 days by default (web/issues.ts recentEnough). */
     fun recentEnough(i: Issue, now: Double = System.currentTimeMillis().toDouble(), windowMs: Double = RECENT_MS) = !closed(i) || now - (i.doneAt ?: i.updatedAt) < windowMs
 
+    /** The group chips under the filter (web/issues.ts mineGroupIds, web/issues.cases.json "mineGroups"): with several
+     *  people Mine offers only the groups with a to-do of mine on screen (open, or done within the window; "none" for
+     *  one without a group), so a group only someone else's to-dos use never shows; Everyone, or alone, every group (null). */
+    fun mineGroupIds(items: List<Issue>, who: Who, me: String, team: Boolean, simple: Boolean, now: Double = System.currentTimeMillis().toDouble(), windowMs: Double): Set<String>? =
+        if (!team || who != Who.MINE) null
+        else items.filter { shownFor(it, who, me, team, simple) && recentEnough(it, now, windowMs) }.map { it.group?.takeIf { g -> g.isNotEmpty() } ?: "none" }.toSet()
+
     /** Done within the window (the Done lane without "Show older"). */
     fun recentDone(i: Issue, now: Double = System.currentTimeMillis().toDouble(), windowMs: Double = RECENT_MS) = now - (i.doneAt ?: i.updatedAt) < windowMs
 

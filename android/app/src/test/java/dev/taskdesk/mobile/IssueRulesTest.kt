@@ -8,11 +8,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -146,6 +148,19 @@ class IssueRulesTest {
             val team = c["team"]!!.jsonPrimitive.boolean
             assertEquals("lanes $c", c["lanes"]!!.jsonArray.map { it.jsonPrimitive.content }, IssueRules.boardLanes(who, team).map { it.name.lowercase() })
             assertEquals("people's lane $c", c["people"].str(), IssueRules.peopleLaneName(who, team))
+        }
+        val mg = root["mineGroups"]!!.jsonObject
+        val mgNow = mg["now"]!!.jsonPrimitive.double
+        val mgRows = mg["rows"]!!.jsonArray.mapIndexed { k, r ->
+            val o = r.jsonObject
+            i("m$k", status = o["status"].str()!!, assignee = o["assignee"].str(), group = o["group"].str(), doneAt = mgNow - o["doneAgoDays"]!!.jsonPrimitive.double * 86_400_000)
+        }
+        for (c in mg["cases"]!!.jsonArray.map { it.jsonObject }) {
+            val window = (c["windowDays"] as? JsonPrimitive)?.doubleOrNull?.let { it * 86_400_000 } ?: Double.POSITIVE_INFINITY
+            val ids = IssueRules.mineGroupIds(mgRows, IssueRules.Who.of(c["who"].str()!!.uppercase()), mg["me"].str()!!, c["team"]!!.jsonPrimitive.boolean,
+                c["simple"]!!.jsonPrimitive.boolean, mgNow, window)
+            val expect = (c["expect"] as? JsonArray)?.map { it.jsonPrimitive.content }
+            assertEquals("group chips $c", expect, ids?.sorted())
         }
     }
 

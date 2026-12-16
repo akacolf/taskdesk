@@ -490,34 +490,33 @@ struct VoiceAdvancedSection: View {
         }
     }
 
-    private static func modelName(_ m: String) -> String {
-        ["sonnet", "haiku", "opus"].contains(m) ? m.prefix(1).uppercased() + m.dropFirst() : m
+    /// The server's display name of a clean-up model, else (older servers) the id.
+    private static func modelName(_ m: String, _ labels: [String: String]? = nil) -> String {
+        if let l = labels?[m], !l.isEmpty { return l }
+        return ["sonnet", "haiku", "opus"].contains(m) ? m.prefix(1).uppercased() + m.dropFirst() : m
     }
 
-    /// Every quick model of the person's providers, the recommended one (a cheap model of the main provider)
-    /// preselected; picking it again goes back to automatic.
+    /// Automatic (nil: a cheap model of the main provider, then the next subscription when that one is out; the
+    /// server's `autoCleanupModels`) or one fixed model of the person's providers, as on the web.
     @ViewBuilder private func cleanupModel(_ s: SpeechStatus, _ p: DictationPrefs.Prefs) -> some View {
         let rec = s.cleanupDefault
-        let current = p.cleanup?.model ?? rec
+        let recName = rec.map { r in Self.modelName(r.model, s.cleanupChoices.first { $0.provider == r.provider }?.labels) }
         VStack(alignment: .leading, spacing: 2) {
-            Picker(tr(V.cleanupModel), selection: Binding<SpeechModelRef?>(get: { current }, set: { picked in
-                guard let picked else { return }
-                let auto = picked == rec
-                speech.prefs?.cleanup = SpeechCleanup(on: true, model: auto ? nil : picked)
-                let model: Any = auto ? NSNull() : ["provider": picked.provider, "model": picked.model]
+            Picker(tr(V.cleanupModel), selection: Binding<SpeechModelRef?>(get: { p.cleanup?.model }, set: { picked in
+                speech.prefs?.cleanup = SpeechCleanup(on: true, model: picked)
+                let model: Any = picked.map { ["provider": $0.provider, "model": $0.model] } ?? NSNull()
                 Task { await speech.save(["cleanup": ["model": model]]) }
             })) {
-                if current == nil { Text(tr("Not set")).tag(SpeechModelRef?.none) }
+                Text(recName.map { tr("Automatic · {model}", ["model": $0]) } ?? tr("Automatic")).tag(SpeechModelRef?.none)
                 ForEach(s.cleanupChoices, id: \.provider) { c in
                     Section(c.name) {
                         ForEach(c.models, id: \.self) { m in
-                            let ref = SpeechModelRef(provider: c.provider, model: m)
-                            Text(ref == rec ? tr("{model} (Recommended)", ["model": Self.modelName(m)]) : Self.modelName(m)).tag(SpeechModelRef?.some(ref))
+                            Text(Self.modelName(m, c.labels)).tag(SpeechModelRef?.some(SpeechModelRef(provider: c.provider, model: m)))
                         }
                     }
                 }
             }
-            Text(tr("Recommended: a cheap, fast model of your main AI provider.")).font(.footnote).foregroundStyle(.secondary)
+            Text(tr("Automatic: a cheap, fast model of your main AI provider, and the next of your subscriptions when it runs out.")).font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
