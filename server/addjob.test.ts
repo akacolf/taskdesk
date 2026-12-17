@@ -10,7 +10,7 @@ process.env.HOME = dir;
 process.env.TASKDESK_DATA = path.join(dir, 'data');
 fs.mkdirSync(process.env.TASKDESK_DATA, { recursive: true });
 
-const { addJob, checkCron, isOneDateCron } = await import('./addjob.ts');
+const { addJob, checkCron, isOneDateCron, normalizeCron } = await import('./addjob.ts');
 const store = await import('./store.ts');
 const { callApi, taskdeskTools } = await import('./tools.ts');
 const { LOCAL_CTX } = await import('./ctx.ts');
@@ -31,6 +31,39 @@ test('a cron is valid, recurring and at most once an hour without a gate', () =>
   if (!often.ok) assert.equal(often.why, 'often');
   assert.equal(checkCron('*/20 * * * *', 'test -f /tmp/x').ok, true, 'a gate allows more than once an hour');
   assert.equal(checkCron('15 * * * *').ok, true, 'once an hour is fine');
+});
+
+test('month and weekday names and the @ shortcuts are saved as numbers', () => {
+  assert.equal(normalizeCron('0 9 * * MON-FRI'), '0 9 * * 1-5');
+  assert.equal(normalizeCron('30 8 * * sun,Sat'), '30 8 * * 0,6');
+  assert.equal(normalizeCron('0 9 1 jan,JUL *'), '0 9 1 1,7 *');
+  assert.equal(normalizeCron('0 18 * Mar-Oct FRI'), '0 18 * 3-10 5');
+  assert.equal(normalizeCron('0 9 * * mon/2'), '0 9 * * 1/2');
+  assert.equal(normalizeCron(' @Daily '), '0 0 * * *');
+  assert.equal(normalizeCron('@hourly'), '0 * * * *');
+  assert.equal(normalizeCron('@weekly'), '0 0 * * 0');
+  assert.equal(normalizeCron('@monthly'), '0 0 1 * *');
+  // The minute, hour and day-of-month fields have no names; a word that is no name stays and is refused.
+  assert.equal(normalizeCron('0 9 mon * *'), '0 9 mon * *');
+  assert.deepEqual(checkCron('0 9 * * MONDAY'), { ok: false, why: 'invalid' });
+  assert.deepEqual(checkCron('@reboot'), { ok: false, why: 'invalid' });
+  const weekdays = checkCron('0 9 * * Mon-Fri', undefined, 'UTC');
+  assert.ok(weekdays.ok && weekdays.cron === '0 9 * * 1-5');
+  assert.ok(checkCron('@daily').ok);
+  assert.deepEqual(checkCron('@yearly'), { ok: false, why: 'one-date' }, 'one date a year is a reminder, as "0 0 1 1 *" is');
+});
+
+test('schedule tool: a job written with names is saved as numbers and is the same job as them', async () => {
+  const t = store.createTask({ prompt: 'p', cwd: dir, model: 'sonnet' });
+  const tools = taskdeskTools(t.id, () => ({ ask: null, done: null }) as never);
+  const schedule = tools.find((x) => x.name === 'schedule')!;
+  await schedule.handler({ cron: '0 9 * * MON-FRI', prompt: 'Write the report' });
+  await schedule.handler({ cron: '0 9 * * 1-5', prompt: 'Write the weekly report' });
+  await schedule.handler({ cron: '@daily', prompt: 'Tidy up' });
+  const jobs = () => store.getTask(t.id)!.workflow!.jobs;
+  assert.deepEqual(jobs().map((j) => [j.cron, j.prompt]), [['0 9 * * 1-5', 'Write the weekly report'], ['0 0 * * *', 'Tidy up']]);
+  await tools.find((x) => x.name === 'unschedule')!.handler({ cron: '0 9 * * mon-fri' });
+  assert.deepEqual(jobs().map((j) => j.cron), ['0 0 * * *']);
 });
 
 test('name-job checks the gate that will remain after the edit', async () => {

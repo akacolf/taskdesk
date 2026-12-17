@@ -9,8 +9,31 @@ import { GATE_MIN_GAP, minGap } from './schedgate.ts';
 import { getTask, updateTask } from './store.ts';
 import { metrics } from './goaltypes.ts';
 
-/** A cron with single spaces between its fields: "0  9 * * *" and "0 9 * * *" are the same job. */
-export const normalizeCron = (raw: string) => raw.trim().replace(/\s+/g, ' ');
+// Names and shortcuts of crontab(5), so a cron written as a person or an agent knows it ("0 9 * * MON-FRI", "@daily")
+// is saved as the numbers every app reads (cronText in web/cron.ts and its phone ports, nextCron in cronzone.ts).
+const SHORTCUTS: Record<string, string> = { '@hourly': '0 * * * *', '@daily': '0 0 * * *', '@midnight': '0 0 * * *', '@weekly': '0 0 * * 0', '@monthly': '0 0 1 * *', '@yearly': '0 0 1 1 *', '@annually': '0 0 1 1 *' };
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+/** A field's three-letter names as numbers ("MON-FRI" → "1-5", "jan,jul" → "1,7"); `first`: the number of the first
+ *  name. A word that is no name stays as it is, so the cron stays invalid. */
+const numbered = (field: string, names: string[], first: number) =>
+  field.replace(/[a-z]+/gi, (w) => {
+    const i = names.indexOf(w.toLowerCase());
+    return i < 0 ? w : String(i + first);
+  });
+
+/** One way to write each job: single spaces between the fields ("0  9 * * *" and "0 9 * * *" are the same job), a
+ *  shortcut as its five fields ("@daily" is "0 0 * * *") and month and weekday names as numbers ("0 9 * * MON-FRI" is
+ *  "0 9 * * 1-5"). */
+export const normalizeCron = (raw: string) => {
+  const cron = raw.trim().replace(/\s+/g, ' ');
+  const short = SHORTCUTS[cron.toLowerCase()];
+  if (short) return short;
+  const f = cron.split(' ');
+  if (f.length !== 5) return cron;
+  return [f[0], f[1], f[2], numbered(f[3], MONTHS, 1), numbered(f[4], DAYS, 0)].join(' ');
+};
 
 export { isOneDateCron };
 
