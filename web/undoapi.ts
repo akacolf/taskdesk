@@ -73,6 +73,16 @@ export const UNDO_TABLE: Record<string, Entry> = {
   next: { what: () => t("Picked a next step"), why: MESSAGE },
   nextMany: { what: () => t("Picked next steps"), why: MESSAGE },
   compact: { what: () => t("Compacted the chat"), why: () => t("The summary already replaced the conversation.") },
+  // Drive my screen: who may use the computer's pointer and keys is the person's new click, never Undo's. The desktop
+  // app's reports while it watches (`watch`) record nothing.
+  screen: {
+    what: (a) => {
+      const b = (a[1] ?? {}) as { on?: boolean; resume?: boolean };
+      return b.resume ? t("Drive my screen resumed") : b.on ? t("Drive my screen on: the agent may use your pointer and keys while you watch") : t("Drive my screen off");
+    },
+    why: SECURITY,
+    skip: (a) => !!(a[1] as { watch?: boolean } | undefined)?.watch,
+  },
   rewind: { what: () => t("Rewound the chat"), why: () => t("The later messages and file changes are gone from the chat.") },
   startNow: { what: () => t("Started a waiting chat now"), why: () => t("Its turn already started; stop it with X.") },
   setPlace: { what: () => t("Moved a chat to another place"), why: () => t("It moved with a handover; move it back with ⇧P.") },
