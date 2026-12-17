@@ -2,7 +2,7 @@
 // an admin's own click, never themselves, never the last admin, never an agent).
 //
 // What the service does itself, at once (it may):
-//   1. takes them out of people.json: no Tailscale login, phone token or Taskdesk network device signs in as them any
+//   1. takes them out of people.json: no phone token or Taskdesk network device signs in as them any
 //      more, and their open app windows close (people.ts dropPerson, index.ts);
 //   2. stops their working tasks and pauses their scheduled jobs (a task of a person who is not in people.json cannot
 //      run anyway; paused, the jobs stay as they were and show why nothing ran);

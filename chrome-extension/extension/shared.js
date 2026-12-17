@@ -1,13 +1,13 @@
 // Helpers shared by the popup, the confirm page and the service worker. No remote code, no eval.
 
 /**
- * A bridge address we accept: wss://<host>[:port]/chromebridge, ws:// only on this computer (a local dev server), or
- * the Taskdesk desktop app's relay ws://127.0.0.1:<port>/chromebridge/v2 (the Taskdesk network: challenge, no token on
- * the wire, isRelay).
+ * A bridge address we accept: the Taskdesk desktop app's relay ws://127.0.0.1:<port>/chromebridge/v2 (a server on the
+ * Taskdesk network: challenge, no token on the wire, isRelay), or ws://<loopback>/chromebridge, the Taskdesk service on
+ * this computer itself. Never a remote address: a server is reached only through the desktop app's relay.
  */
 export function validServer(s) {
   const v = String(s || '').trim()
-  return /^wss:\/\/[A-Za-z0-9.\-[\]:]+\/chromebridge$/.test(v) || /^ws:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\/chromebridge$/.test(v) || isRelay(v)
+  return /^ws:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\/chromebridge$/.test(v) || isRelay(v)
 }
 
 /** The desktop app's relay (v2): the extension never sends its token there, it answers the server's challenge. */
@@ -31,7 +31,7 @@ export function hostOf(server) {
   try { return new URL(String(server).replace(/^ws/, 'http')).host } catch { return '' }
 }
 
-/** Where the confirm page trades the code for a token: https://<host>/chromebridge/pair. */
+/** Where the confirm page trades the code for a token: http://127.0.0.1:<port>/chromebridge[/v2]/pair. */
 export function pairUrl(server) {
   return String(server).replace(/^ws/, 'http') + '/pair'
 }

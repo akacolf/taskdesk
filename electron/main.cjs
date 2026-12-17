@@ -115,7 +115,7 @@ if (SERVER_ARG) {
 }
 const URL = server.resolve({ file: SERVER_FILE });
 // The Taskdesk network (mesh.cjs, docs/mesh.md): a server joined with an invite link, reached through the app's own helper
-// instead of Tailscale. URL is then the helper's proxy on this computer. TASKDESK_URL (development) wins.
+// (the one way to a server). URL is then the helper's proxy on this computer. TASKDESK_URL (development) wins.
 const MESH = process.env.TASKDESK_URL ? null : server.readMesh(SERVER_FILE);
 // The Taskdesk service this app carries (macOS, Linux; localservice.cjs, scripts/desktop-service.mjs), null in a build
 // without it (Windows, `pnpm app`, install.sh's Mac app). TASKDESK_LOCAL_SERVICE=0 leaves it off.
@@ -230,9 +230,10 @@ function openInBrowser(url) {
 }
 
 // Local browser (artifacts): the page shows claude.ai artifacts in a <webview> with its own persistent session.
-// Only claude.ai pages, pages on this computer (localhost, 127.0.0.1), on the tailnet (*.ts.net) and the Taskdesk
-// network's share links on the app's own proxy (`http://<id>.share.localhost:<port>`) may load there, without Node and
-// without a preload. The same rule as PREVIEW_OK in web/links.ts (web/netlinks.test.ts checks it).
+// Only claude.ai pages, pages on this computer (localhost, 127.0.0.1), *.ts.net pages (old chats' links, which on the
+// Taskdesk network count as the server's, web/netlinks.ts) and the Taskdesk network's share links on the app's own
+// proxy (`http://<id>.share.localhost:<port>`) may load there, without Node and without a preload. The same rule as
+// PREVIEW_OK in web/links.ts (web/netlinks.test.ts checks it).
 const ARTIFACT_PARTITION = 'persist:claude';
 const WEBVIEW_OK =
   /^(https:\/\/((?:[\w-]+\.)*claude\.ai|(?:[\w-]+\.)*claude\.site|[\w-]+\.[\w-]+\.ts\.net)(:\d+)?|https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?|http:\/\/[a-f0-9]{12,32}\.share\.localhost(:\d+)?)(\/|$)/;
@@ -390,7 +391,6 @@ ipcMain.handle('approval:open', async (e, raw) => {
   const script = approval.frontScript(url);
   const stale = approval.closeScript(url, { exact: true });
   if (stale) await osa(stale);
-  warnSecureDns(url);
   // Chrome's own program, not `open -na`: a second launch hands the window to the running Chrome; `open -na` while
   // Chrome ran gave a "Something went wrong" window instead of the page on some Macs.
   if (!spawnDetached(chrome, platform.chromeAppArgs(approval.openArgs(url, bounds, area)))) {
@@ -468,22 +468,6 @@ ipcMain.handle('oauth-callback:cancel', (e) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
   stopOauthWait();
 });
-// Chrome's Secure DNS in "secure" mode (a public resolver, no fallback) cannot find a tailnet name (*.ts.net is not in
-// public DNS): the approval window then stays empty. Say so once per app start, with the setting that fixes it.
-let secureDnsWarned = false;
-function warnSecureDns(url) {
-  if (secureDnsWarned) return;
-  const state = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'Local State');
-  fs.readFile(state, 'utf8', (err, text) => {
-    if (err || !approval.secureDnsBlocks(text, url)) return;
-    secureDnsWarned = true;
-    new Notification({
-      title: L('Chrome cannot open this approval page'),
-      body: L('Chrome’s Secure DNS uses a public resolver that does not know tailnet names. In Chrome › Settings › Privacy and security › Use secure DNS, pick “OS default”.'),
-    }).show();
-  });
-}
-
 // The drag helper next to System Settings (allowpanel.cjs, native/allowpanel.swift, built into the app as
 // taskdesk-allow): it opens the permission's pane and shows a small panel with the app to drag into the list. One at a
 // time. Without the helper (a build without swiftc) the buttons work as before: macOS' prompt or the pane alone.
@@ -614,18 +598,14 @@ ipcMain.handle('server:join', (e, code) => {
   if (!fromWizard(e)) throw new Error('not allowed');
   const value = String(code || '').trim();
   try {
-    if (mesh.looksLikeJoin(value)) {
-      mesh.parseJoin(value);
-      void joinServer(value);
-      return { ok: true };
-    }
-    if (!/^https:\/\//i.test(value)) throw new Error(L('This is not an invite link. It starts with taskdesk://join.'));
-    server.write(SERVER_FILE, value);
+    // Only an invite link: the Taskdesk network is the one way to a server (docs/mesh.md).
+    if (!mesh.looksLikeJoin(value)) throw new Error(L('This is not an invite link. It starts with taskdesk://join.'));
+    mesh.parseJoin(value);
+    void joinServer(value);
+    return { ok: true };
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
-  restart();
-  return { ok: true };
 });
 // The same tour screen's "Set up a new server" (older pages): the tour's server wizard (openWizard).
 ipcMain.handle('server:setup', (e) => {
@@ -894,9 +874,9 @@ app.on('web-contents-created', (_e, contents) => {
 
 // The connection to the service. Root cause of the old "Waiting for the Taskdesk service…" hang: the retry chain
 // could die (loading the waiting page was aborted by a second, parallel retry loop from did-fail-load, the error
-// escaped the catch and nothing scheduled the next try), and the probe had no timeout (a half-up network or
-// Tailscale at login kept it open for minutes). Now: one retry loop, a timeout on every step, backoff, and an
-// immediate try when the network comes back, the Mac wakes or the person clicks Retry.
+// escaped the catch and nothing scheduled the next try), and the probe had no timeout (a half-up network at login kept
+// it open for minutes). Now: one retry loop, a timeout on every step, backoff, and an immediate try when the network
+// comes back, the computer wakes or the person clicks Retry.
 let attempt = 0;
 let retryTimer = null;
 let loading = false;
@@ -1423,21 +1403,18 @@ function watchNetwork() {
   }, 2000);
 }
 
-// The start page's "Connect" (Windows, Linux): save the address and start the app again on it.
+// The start page's "Connect": join the server of the invite link pasted there (the only way in, docs/mesh.md).
 function setServer(url) {
   demoOpen = false;
   let value = '';
   try {
     value = (new globalThis.URL(url).searchParams.get('url') || '').trim();
-    if (mesh.looksLikeJoin(value)) return void joinServer(value);
-    if (!/^https?:\/\//i.test(value)) value = `https://${value}`;
-    server.write(SERVER_FILE, value);
+    if (!mesh.looksLikeJoin(value)) throw new Error(L('This is not an invite link. It starts with taskdesk://join.'));
+    void joinServer(value);
   } catch (err) {
     const state = connect.pageState({ url: URL, reason: { kind: 'noservice' }, mac: MAC, selfService: SELF_SERVICE, ask: true });
     showOffline({ ...state, body: String(err?.message || err), server: value, failed: true });
-    return;
   }
-  restart();
 }
 
 // Taskdesk is a normal app with a Dock icon and the menu bar. Should anything turn it into a UIElement (Electron does
@@ -2188,14 +2165,14 @@ function openShareWindow(shareId) {
     return { action: 'deny' };
   });
   shareWin.webContents.on('will-navigate', (e, url) => {
-    if (mesh.staysInShare(url, URL, shareId, shareWin.webContents.getURL())) return;
+    if (mesh.staysInShare(url, URL, shareId)) return;
     e.preventDefault();
     openInBrowser(url);
   });
   // A redirect does not fire will-navigate: the shared app's 30x to another site would show it here without an address
-  // bar. The share's own redirect to its tailnet address (meshshare.ts shareTailnetRedirect) stays.
+  // bar.
   shareWin.webContents.on('will-redirect', (e) => {
-    if (!e.isMainFrame || mesh.staysInShare(e.url, URL, shareId, shareWin.webContents.getURL()) || mesh.shareTailnetHop(e.url, URL)) return;
+    if (!e.isMainFrame || mesh.staysInShare(e.url, URL, shareId)) return;
     e.preventDefault();
     openInBrowser(e.url);
   });

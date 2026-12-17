@@ -88,7 +88,7 @@ test('the start page, the network check and the dialogs come out in German', () 
     const { en, de } = both(() => netcheck.textOf(verdict));
     translated(en, de, verdict);
   }
-  for (const reason of ['tailscale', 'name', 'timeout', 'refused', 'tls', 'http', 'mesh', 'unknown']) {
+  for (const reason of ['name', 'timeout', 'refused', 'tls', 'http', 'mesh', 'unknown']) {
     const { en, de } = both(() => netcheck.textOf('server', { reason, status: 502 }));
     translated(en, de, reason);
   }

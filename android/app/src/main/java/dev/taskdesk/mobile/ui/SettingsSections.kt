@@ -1239,7 +1239,7 @@ internal fun WebhooksPage(call: SettingsCall, offline: Boolean, onBack: () -> Un
         }
     }
     ColumnPage(tr(SettingsTree.section("webhooks").key), onBack) {
-        if (privateBase) NoteRow(Note(false, tr("This address is reachable only on your private network (the Taskdesk network or a tailnet), so CI, Sentry or a form on the internet cannot reach it. Put a reverse proxy with a public name in front of Taskdesk and add that name to TASKDESK_PUBLIC_HOSTS; the URLs then use it.")))
+        if (privateBase) NoteRow(Note(false, tr("This address is reachable only on your private network (the Taskdesk network), so CI, Sentry or a form on the internet cannot reach it. Put a reverse proxy with a public name in front of Taskdesk and add that name to TASKDESK_PUBLIC_HOSTS; the URLs then use it.")))
         NoteRow(note)
         created?.let { (n, url) ->
             Head(tr(W.NEW_URL))
@@ -1766,7 +1766,7 @@ private fun PersonRow(
 ) {
     val pal = LocalPalette.current
     var open by remember { mutableStateOf(false) }
-    val title = p.name + (if (mesh || p.login.isEmpty()) "" else " · ${p.login}")
+    val title = p.name
     val step = p.setup
     if (step != null) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1786,7 +1786,7 @@ private fun PersonRow(
             DropdownMenuItem(text = { Text(tr("Remove from server…"), color = pal.danger) }, enabled = !lastAdmin, onClick = { open = false; onAskRemove() })
         }
     }
-    // Not joined yet, on a Taskdesk network server: the link with its time left, or a new one once it ran out.
+    // Not joined yet (the server is on the Taskdesk network): the link with its time left, or a new one once it ran out.
     if (p.invited && mesh) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
             if (live != null) {
@@ -1811,9 +1811,10 @@ private fun PersonRow(
 
 /**
  * Settings › Team (admins of a shared server; web PeoplePage): the people on this server and adding one. Add person
- * (top right) opens one row at the top of the list: name, on a Tailscale server their login, Member or Admin, Add. A
- * root unit makes their account in seconds, without a restart; the new person shows at once with the step it is at,
- * then (Taskdesk network) Copy invite link with the time it is still valid.
+ * (top right) opens one row at the top of the list: name, Member or Admin, Add. A root unit makes their account in
+ * seconds, without a restart; the new person shows at once with the step it is at, then Copy invite link (to the
+ * Taskdesk network) with the time it is still valid. A server without the Taskdesk network cannot add anyone (people
+ * join it with a code): Add person is off and a note says so, like the web and the iPhone.
  */
 @Composable
 internal fun PeoplePage(call: SettingsCall, offline: Boolean, onBack: () -> Unit) {
@@ -1825,7 +1826,6 @@ internal fun PeoplePage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
     var note by remember { mutableStateOf<Note?>(null) }
     var adding by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
-    var login by remember { mutableStateOf("") }
     var admin by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf<String?>(null) }
@@ -1851,12 +1851,13 @@ internal fun PeoplePage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
     LaunchedEffect(busy) { while (busy) { delay(1000); load() } }
     LaunchedEffect(Unit) { while (true) { delay(15_000); now = System.currentTimeMillis() } }
     val installed = d != null && st?.installed != false
-    val canAdd = installed && name.isNotBlank() && (d?.mesh == true || login.isNotBlank()) && !sending && !offline
-    fun closeAdd() { adding = false; name = ""; login = ""; admin = false }
+    val mesh = d?.mesh == true
+    val canAdd = installed && mesh && name.isNotBlank() && !sending && !offline
+    fun closeAdd() { adding = false; name = ""; admin = false }
     fun add() {
         error = null; sending = true
         scope.launch {
-            runCatching { call.send<PersonAdded>("/api/people-admin", buildMap { put("name", name); if (d?.mesh != true) put("login", login); put("admin", admin) }) }
+            runCatching { call.send<PersonAdded>("/api/people-admin", mapOf("name" to name, "admin" to admin)) }
                 .onSuccess { closeAdd(); load() }
                 .onFailure { error = it.message }
             sending = false
@@ -1891,19 +1892,19 @@ internal fun PeoplePage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
         }
     }
     ColumnPage(tr(SettingsTree.section("people").key), onBack, actions = {
-        if (d != null) TextButton(onClick = { if (adding) closeAdd() else adding = true }, enabled = installed && !offline) { Text(tr("Add person")) }
+        if (d != null) TextButton(onClick = { if (adding) closeAdd() else adding = true }, enabled = installed && mesh && !offline) { Text(tr("Add person")) }
     }) {
         SetFoot(tr("Everyone who can sign in to this server. Each person has their own chats, keys and connectors."))
         error?.let { NoteRow(Note(false, it)) }
         NoteRow(note)
         if (d != null && st?.installed == false) NoteRow(Note(false, tr("This server cannot add people from the app yet. An admin runs scripts/install-server.sh once, with TASKDESK_MULTIPLAYER=1.")))
+        if (d != null && st?.installed != false && !mesh) NoteRow(Note(false, tr("Set up the Taskdesk network on this server first: people join it with a code.")))
         if (st?.state == "failed" && st.kind != "remove") NoteRow(Note(false, tr("{name} could not be added.", "name" to (st.name ?: "")) + (st.message?.let { "\n$it" } ?: "")))
         if (st?.state == "failed" && st.kind == "remove") NoteRow(Note(false, tr("Removing {name} did not finish.", "name" to (st.name ?: "")) + (st.message?.let { "\n$it" } ?: "")))
 
         Head(tr(P.ON_SERVER))
-        if (adding && d != null) {
+        if (adding && d != null && mesh) {
             Field(name, { name = it.take(40) }, tr("Name"), enabled = !sending, onDone = { if (canAdd) add() })
-            if (!d.mesh) Field(login, { login = it }, tr("Tailscale login"), "name@example.com", enabled = !sending, keyboard = KeyboardType.Email, onDone = { if (canAdd) add() })
             PickRow(tr("Role"), if (admin) "admin" else "member", listOf("member" to tr("Member"), "admin" to tr("Admin")), enabled = !sending) { admin = it == "admin" }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = { closeAdd() }) { Text(tr("Cancel")) }

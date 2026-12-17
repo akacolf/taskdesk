@@ -360,20 +360,6 @@ struct OfflineNote: View {
     }
 }
 
-/// Transition banner: this phone reaches the server over Tailscale, which the next release drops; says to join the
-/// Taskdesk network (ServerInfo.tailscaleNotice). In a box like OfflineNote, at the top of the task list and of
-/// Settings › Environments. Remove with the Tailscale code (TAS-298).
-struct TailscaleNote: View {
-    var text: String
-    var body: some View {
-        Label(text, systemImage: "exclamationmark.triangle")
-            .font(.footnote).foregroundStyle(Palette.inkMuted)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Palette.surfaceStrong, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-
 /// When an old list is from: the time today ("01:24"), else the day and time ("Tue 01:24").
 func listTime(_ d: Date, now: Date = Date()) -> String {
     let f = DateFormatter()

@@ -26,7 +26,7 @@ test('a plain Mac without anything set up: only what needs nothing', () => {
 });
 
 test('a Mac linked to a server: pairing and push go through the server', () => {
-  const c = uiCaps({ ...base, linkedServer: 'https://myserver.tailXXXX.ts.net' });
+  const c = uiCaps({ ...base, linkedServer: 'https://td.example.com' });
   assert.equal(c.serverLinked, true);
   assert.equal(c.mobile, true);
   assert.equal(c.push, true);

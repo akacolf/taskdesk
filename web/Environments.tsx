@@ -95,8 +95,8 @@ export function EnvironmentsPage({ flash, servers, mesh, places: placesOn, serve
   const devices = useMemo(() => {
     const basePlaces = (places ?? []).map((p) => ({ ...p, name: serverText(p.name) }));
     const hasMyMac = basePlaces.some((p) => p.id === "my-mac");
-    // Paired computers that are not on the Taskdesk network and not already shown as my-mac (e.g. an offline Tailscale
-    // computer or a second paired Mac) still appear under Computers and on the map.
+    // Paired computers that are not on the Taskdesk network and not already shown as my-mac (e.g. an offline computer
+    // or a second paired Mac) still appear under Computers and on the map.
     const extraMacPlaces = macs
       .filter((m) => !meshDevices.some((d) => d.id === m.id) && !(m.primary && hasMyMac))
       .map((m) => ({

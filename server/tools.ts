@@ -105,8 +105,8 @@ const cleanLinks = (links?: Link[]): Link[] =>
 /** Card links that open in the local browser next to the chat (web/links.ts `previewable`). */
 const PREVIEW_LINKS = (n: string) =>
   meshNet()
-    ? `A share link of this server (taskdesk://netshare/<id>, from \`share_port\` or the dev server start call; never a .ts.net address) or a page on ${n}'s computer (http://localhost) opens in the local browser next to the chat with one click, also on ${n}'s phone.`
-    : `A tailnet page (https://….ts.net) or a page on ${n}'s computer (http://localhost) opens in the local browser next to the chat with one click.`;
+    ? `A share link of this server (taskdesk://netshare/<id>, from \`share_port\` or the dev server start call; never a host name of this server) or a page on ${n}'s computer (http://localhost) opens in the local browser next to the chat with one click, also on ${n}'s phone.`
+    : `A page on ${n}'s computer (http://localhost) opens in the local browser next to the chat with one click.`;
 /** A workflow task gets no reminder of its own: later work is split off, and that needs the work in words. */
 const WORKFLOW_REMIND_NEEDS_TEXT = 'This is a scheduled chat: it keeps only its recurring runs and gets no reminder of its own. Give the reminder a `text` that stands on its own (what to do then, with the background it needs); Taskdesk then puts it into a chat of its own that waits until then and starts with that text.';
 

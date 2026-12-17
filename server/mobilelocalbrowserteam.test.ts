@@ -6,13 +6,13 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 
 // A shared server: the phone opens a task's files only as a person who may read that task (the web's rule,
-// `can(ctx, task, 'read')` in index.ts), with its bearer token (the app's own requests) or its Tailscale login.
+// `can(ctx, task, 'read')` in index.ts), with its bearer token (the app's own requests).
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-mpvt-data-'));
 const homes = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'td-mpvt-homes-')));
 process.env.TASKDESK_DATA = data;
 process.env.TASKDESK_PEOPLE_HOME = homes;
 for (const u of ['td-ann', 'td-bob']) fs.mkdirSync(path.join(homes, u));
-const person = (id: string) => ({ id, name: id, logins: [`${id}@example.com`], linuxUser: `td-${id}`, admin: false, git: { name: id, email: `${id}@example.com` }, gateway: { port: 7400 }, accountOrder: [], allowAgentWake: 'no' });
+const person = (id: string) => ({ id, name: id, linuxUser: `td-${id}`, admin: false, git: { name: id, email: `${id}@example.com` }, gateway: { port: 7400 }, accountOrder: [], allowAgentWake: 'no' });
 fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify({ people: [person('ann'), person('bob')] }));
 const work = path.join(homes, 'td-ann', 'work');
 fs.mkdirSync(work);
@@ -40,8 +40,7 @@ test("shared server: the person's own task and a teammate's task open; another p
   const chat = createTask({ prompt: 'chat', cwd: work, model: 'sonnet', owner: 'ann', channel: 'whatsapp' });
   const url = localBrowserUrlFor(task, 'page.html');
   const chatUrl = localBrowserUrlFor(chat, 'page.html');
-  const whois = async (ip: string) => (ip === '127.0.0.1' ? undefined : null);
-  const server = http.createServer(mobileHandler(async () => {}, () => {}, whois));
+  const server = http.createServer(mobileHandler(async () => {}, () => {}));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const get = (u: string, token?: string) => fetch(base + u, token ? { headers: { authorization: `Bearer ${token}` } } : {}).then((r) => r.status);
@@ -58,22 +57,19 @@ test("shared server: the person's own task and a teammate's task open; another p
   }
 });
 
-test('shared server, no bearer token: the Tailscale login decides; no login known: the preview token alone', async () => {
+test('shared server, no bearer token: the page token alone (no login is read from the network)', async () => {
   const { localBrowserCtx } = await import('./mobile.ts');
-  const req = (ip: string) => ({ headers: {}, socket: { remoteAddress: ip } }) as unknown as http.IncomingMessage;
-  const whois = async (ip: string) => (ip === '100.64.0.5' ? 'bob@example.com' : ip === '100.64.0.6' ? 'eve@example.com' : undefined);
-  assert.deepEqual(await localBrowserCtx(req('100.64.0.5'), whois), { person: 'bob', actor: { kind: 'person', person: 'bob' } });
-  assert.equal(await localBrowserCtx(req('100.64.0.6'), whois), null);
-  assert.equal(await localBrowserCtx(req('100.64.0.7'), whois), 'token');
-  assert.equal(await localBrowserCtx(req('127.0.0.1'), whois), 'token');
+  const req = (ip: string, auth?: string) => ({ headers: auth ? { authorization: auth } : {}, socket: { remoteAddress: ip } }) as unknown as http.IncomingMessage;
+  assert.equal(await localBrowserCtx(req('127.0.0.1')), 'token');
+  assert.deepEqual(await localBrowserCtx(req('127.0.0.1', `Bearer ${mobileTokenFor('bob')}`)), { person: 'bob', actor: { kind: 'person', person: 'bob' } });
+  assert.equal(await localBrowserCtx(req('127.0.0.1', 'Bearer nope')), null);
 });
 
 test("a teammate sees only the files the agent opened, never the rest of the owner's folder (Files is owner-only)", async () => {
   const task = createTask({ prompt: 'p', cwd: work, model: 'sonnet', owner: 'ann' });
   const url = localBrowserUrlFor(task, 'page.html');
   const dir = localBrowserUrlFor(task, 'site');
-  const whois = async (ip: string) => (ip === '127.0.0.1' ? undefined : null);
-  const server = http.createServer(mobileHandler(async () => {}, () => {}, whois));
+  const server = http.createServer(mobileHandler(async () => {}, () => {}));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const get = (u: string, token: string) => fetch(base + u, { headers: { authorization: `Bearer ${token}` }, redirect: 'manual' }).then(async (r) => ({ status: r.status, body: await r.text() }));

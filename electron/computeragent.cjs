@@ -4,8 +4,9 @@
 // passkeys, the kit). This computer's device key for the person's vaults is here too (devicekey.cjs, `onDevice`: the
 // Mac's logins messages and the phone pairing). The protocol is the same as the Mac's:
 //
-//   - the app opens a WebSocket to <server>/macchannel (through `tailscale serve`; the server checks the device with
-//     `tailscale whois`) and says hello: platform, host name, home folder, what it can do (caps), memory and disk;
+//   - the app opens a WebSocket to <server>/macchannel (over the Taskdesk network, through the app's proxy; the server
+//     knows the device by its node there) and says hello: platform, host name, home folder, what it can do (caps),
+//     memory and disk;
 //   - a new computer waits ("pending") until the person trusts it in Settings › Your computer (⇧D), then "ready";
 //   - jobs: `run` (a command in the person's shell: PowerShell on Windows, the login shell elsewhere), `action`
 //     (file.read / file.write; the kit's named actions need the Mac), and on Linux `spawn` (whole task sessions and

@@ -729,7 +729,7 @@ test('the browser scrubs a filled password from everything agents get (evaluate,
   assert.ok(!last.includes(encodeURIComponent(PASSWORD)) && !last.includes('postDataEntries'));
 });
 
-test('setup routes refuse requests that start on the server itself (tailscale serve names the node owner)', async () => {
+test('setup routes refuse requests that start on the server itself (they act as nobody)', async () => {
   const { fromThisMachine } = await import('./identity.ts');
   const req = (xff?: string, unix = true) => ({ headers: xff ? { 'x-forwarded-for': xff } : {}, socket: { server: { address: () => (unix ? '/run/taskdesk/http.sock' : { port: 1 }) } } }) as never;
   const mine = new Set(['100.64.0.34']);

@@ -127,7 +127,7 @@ export function register(router: Router) {
       // From the phone app (Connect, Developer install, Update & reload there): the address the computer's Chrome
       // reaches, never the phone listener's own (chromebridge.ts phoneBridgeUrl).
       const phone = viaPhoneListener(req);
-      const wssUrl = phone ? phoneBridgeUrl(publicHosts(), meshName(), computerChromePort(ctx.person)) : bridgeUrlFor(host, req.headers[RELAY_HEADER], meshName());
+      const wssUrl = phone ? phoneBridgeUrl(meshName(), computerChromePort(ctx.person)) : bridgeUrlFor(host, req.headers[RELAY_HEADER], meshName());
       const noRelay = phone ? PHONE_NO_RELAY_TEXT : NO_RELAY_TEXT;
       // The store item this server points people to (chromestore.ts): beta on a beta or edge server once it is live.
       const refreshStore = () => Promise.all([refreshStoreVersion(chromeStoreId('stable')), refreshStoreVersion(chromeStoreId('beta'))]);

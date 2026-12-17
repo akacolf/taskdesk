@@ -1,5 +1,5 @@
 // Taskdesk Chrome Bridge: emulates a browser-level CDP endpoint on top of chrome.debugger.
-// Protocol with Taskdesk server (/chromebridge) or standalone bridge.mjs:
+// Protocol with the Taskdesk server (/chromebridge, through the desktop app's relay or on this computer):
 //   in:  {cid, label?, id, method, params, sessionId} | {cid, helloClient:{label}} | {cid, clientGone:true} | {reload:true} | {pong:1}
 //        | {ctl:n, listTabs:true} | {ctl:n, cid, shareTab:tabId} | {ctl:n, cid, unshareTab:tabId} | {ctl:n, wakeTab:tabId}
 //   out: {cid, id, result|error} | {cid, method, params, sessionId} | {hello:...} | {tabs:n} | {claims:[...]} | {ping:1}
@@ -61,14 +61,11 @@ function wsUrl() {
   const base = String(cfg.server || '').replace(/\/+$/, '')
   // The desktop app's relay (Taskdesk network): no token in the address; the server asks a challenge (onAuth).
   if (isRelay(base)) return base
-  const sep = base.includes('?') ? '&' : '?'
-  // Built-in Taskdesk endpoint ends with /chromebridge; standalone bridge.mjs expects /ext.
-  const endpoint = /\/(chromebridge|ext)$/i.test(base) ? base : `${base}/ext`
-  return `${endpoint}${sep}token=${encodeURIComponent(cfg.token || '')}`
+  // The Taskdesk service on this computer (loopback only, validServer): the token in the address never leaves it.
+  return `${base}?token=${encodeURIComponent(cfg.token || '')}`
 }
 function configured() {
-  // The standalone bridge.mjs (testing) uses a plain base URL; the store extension only Taskdesk's /chromebridge.
-  return !!(cfg.server && cfg.token && (validServer(cfg.server) || CONFIG.server === cfg.server))
+  return !!(cfg.server && cfg.token && validServer(cfg.server))
 }
 
 // --- connection ---------------------------------------------------------------

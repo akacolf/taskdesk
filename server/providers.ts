@@ -247,8 +247,9 @@ export function inferProvider(model: unknown, fallback: string, providers: Provi
 const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/[^\s'"`$;|&<>]*)?$/;
 const HTTPS = /^https:\/\/([a-z0-9.-]+|\[[0-9a-f:.]+\])(:\d+)?(\/[^\s'"`$;|&<>]*)?$/i;
 
-/** A host on this computer, the local network or the tailnet: loopback, private and link-local ranges (IPv4, IPv6 and
- *  IPv4-mapped), Tailscale's 100.64.0.0/10 and *.ts.net, and .local, .lan, .internal, .home.arpa names. */
+/** A host on this computer or the person's own networks: loopback, private and link-local ranges (IPv4, IPv6 and
+ *  IPv4-mapped), the CGNAT range 100.64.0.0/10, and .local, .lan, .internal, .home.arpa names, and *.ts.net (a VPN of
+ *  the person's own, e.g. a model server on their tailnet; not how Taskdesk is reached). */
 export function nearHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
   if (/^(localhost|[a-z0-9.-]+\.(local|lan|internal|home\.arpa|ts\.net))$/.test(h)) return true;
@@ -266,7 +267,7 @@ export function nearHost(host: string): boolean {
   // ::1, unique local fc00::/7, link-local fe80::/10.
   return h === '::1' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe[89ab][0-9a-f]:/.test(h);
 }
-/** Is this address on this computer, the local network or the tailnet? Only there a custom endpoint goes without a key by itself. */
+/** Is this address on this computer or the person's own networks? Only there a custom endpoint goes without a key by itself. */
 export function nearAddress(url: string): boolean {
   try {
     return nearHost(new URL(url).hostname);

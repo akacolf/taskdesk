@@ -1,6 +1,6 @@
 // The task list as the apps load it (GET /api/tasks on the web and the phone listener). A server's list grew to
 // several MB: hundreds of archived tasks, and per task fields only the open task needs (its session's slash
-// commands, connectors, subagents). Over Tailscale or mobile data that was the seconds before the phone app showed
+// commands, connectors, subagents). Over the Taskdesk network or mobile data that was the seconds before the phone app showed
 // anything, every 4 s again. So a list is slim (no session details), the archive comes in pages as the person scrolls,
 // and the answer is gzipped with an ETag, so an unchanged list costs one small 304. Pure, tested in tasklist.test.ts.
 

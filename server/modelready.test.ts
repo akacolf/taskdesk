@@ -143,7 +143,7 @@ test('custom endpoints saved before: the key name and the address fix only at re
   const saved = [
     { ...CUSTOM, id: 'custom-3', baseUrl: 'https://api.example.com/v1' },
     { ...CUSTOM, id: 'custom-4', name: 'Keyless gateway', keyless: true },
-    { ...CUSTOM, id: 'custom-5', baseUrl: 'https://gpu.tail0000.ts.net' },
+    { ...CUSTOM, id: 'custom-5', baseUrl: 'https://gpu.example.internal' },
   ];
   const r = run({ BIN: process.execPath }, saved, `
     const fs = await import('node:fs');
@@ -158,18 +158,18 @@ test('custom endpoints saved before: the key name and the address fix only at re
     console.log(JSON.stringify({
       v1: [g('custom-3').baseUrl, g('custom-3').key],
       keyless: [g('custom-4').key ?? null, m.looksReady(g('custom-4'), null), p.needsKey(g('custom-4'))],
-      tailnet: [g('custom-5').key ?? null, m.looksReady(g('custom-5'), null)],
+      nearby: [g('custom-5').key ?? null, m.looksReady(g('custom-5'), null)],
       file: file.map((x) => [x.id, x.baseUrl, x.key ?? null, x.keyless ?? false]),
     }));
   `);
   assert.deepEqual(r.v1, ['https://api.example.com', 'CUSTOM_API_EXAMPLE_COM_API_KEY']);
   assert.deepEqual(r.keyless, [null, true, false]);
-  assert.deepEqual(r.tailnet, [null, true]);
+  assert.deepEqual(r.nearby, [null, true]);
   // Saving (an edit of another provider) writes the list as it was: no default key name, the address untouched.
   assert.deepEqual(r.file, [
     ['custom-3', 'https://api.example.com/v1', null, false],
     ['custom-4', 'https://llm.example.com', null, true],
-    ['custom-5', 'https://gpu.tail0000.ts.net', null, false],
+    ['custom-5', 'https://gpu.example.internal', null, false],
   ]);
 });
 

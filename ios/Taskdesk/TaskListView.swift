@@ -754,14 +754,6 @@ struct TaskListView: View {
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         }
-        // Transition banner while the pairing is over Tailscale; remove with the Tailscale code (TAS-298).
-        if let text = ServerInfo.tailscaleNotice(tailscale: store.pairing?.overTailscale == true) {
-            TailscaleNote(text: text)
-                .id("list-top-note")
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-        }
         if store.shadowing {
             // No list with a known viewer yet. A saved list stays visible while it updates.
             ForEach(0 ..< 8, id: \.self) { i in
@@ -973,7 +965,6 @@ struct TaskListView: View {
     /// The first row the list shows (what a tile page scrolls to when it opens), in the order of `rows`; nil while
     /// there is none (shadow rows, an empty page).
     private var topRow: String? {
-        if ServerInfo.tailscaleNotice(tailscale: store.pairing?.overTailscale == true) != nil { return "list-top-note" }
         if store.shadowing { return nil }
         if let t = offers.first { return t.id }
         if let t = pins.first { return t.id }

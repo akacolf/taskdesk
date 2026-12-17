@@ -407,8 +407,8 @@ export function cardAsk(ev: AskEv, buttons = false, lang: Language = 'en', repea
 
 /**
  * A card's link as a messenger may send it (docs/mesh.md, "Pages and links"): a share link becomes the app's deep link
- * (`taskdesk://netshare/<id>`, it opens in the phone app); a page of the server itself, its tailnet or Taskdesk
- * network name, or localhost is left out (no phone opens it from a messenger); public links stay.
+ * (`taskdesk://netshare/<id>`, it opens in the phone app); a page of the server itself, its Taskdesk network
+ * name, or localhost is left out (no phone opens it from a messenger); public links stay.
  */
 export function messengerLink(url: string, hosts: string[] = [...publicHosts(), meshName() ?? '']): string | null {
   const r = routeLink(url, { mesh: true, hosts: hosts.filter(Boolean) });

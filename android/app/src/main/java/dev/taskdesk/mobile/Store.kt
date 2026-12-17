@@ -421,17 +421,20 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     /** An invite link is being used (the node joins the Taskdesk network); its error when it failed. */
     val joining = MutableStateFlow(false)
-    val joinError = MutableStateFlow<String?>(null)
+    val joinError = MutableStateFlow(if (SavedServers.hasOld(app)) Pairing.OLD_CODE else null)
 
-    /** A pairing link or a Taskdesk network invite link (the camera app, or pasted): true when it was one. A new server
-     *  is added to the saved ones and becomes the current one; the others stay. `done`: an invite link's result once it
-     *  is known (true: paired), for the server setup's Connect (setup/). */
+    /** A Taskdesk network invite link (the camera app, or pasted): true when it was one. A new server is added to the
+     *  saved ones and becomes the current one; the others stay. `done`: an invite link's result once it is known (true:
+     *  paired), for the server setup's Connect (setup/). An old pairing link (`Pairing.isOldCode`) shows `OLD_CODE`
+     *  where the join's errors show and counts as read (the scanner does not say "not a code"). */
     fun pair(link: String, done: ((Boolean) -> Unit)? = null): Boolean {
         Pairing.parseJoin(link)?.let { join(it, done); return true }
-        val p = Pairing.parse(link) ?: return false
-        paired(p)
-        done?.invoke(true)
-        return true
+        if (Pairing.isOldCode(link)) {
+            joinError.value = Pairing.OLD_CODE
+            done?.invoke(false)
+            return true
+        }
+        return false
     }
 
     /**
@@ -845,7 +848,7 @@ class Store(app: Application) : AndroidViewModel(app) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             if (pairing.value != p) return
             ErrorLog.add("Reading chats failed", e)
-            // Out of reach (no tailnet, the Taskdesk is down): view only with what the cache has.
+            // Out of reach (no network, the Taskdesk is down): view only with what the cache has.
             offline.value = true
             loaded.value = true
             failChatLoad(gen, e)

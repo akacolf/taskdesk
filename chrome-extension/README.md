@@ -5,7 +5,8 @@ the person's only when the agent shares that one tab for its chat (see "Your own
 Chrome stays in the background; new tabs open inactive; nothing steals focus.
 
 ```
-agent (browser_mac) -> chrome-devtools-mcp -> Taskdesk server (/chromebridge, WSS) <- extension (chrome.debugger) -> tabs
+agent (browser_mac) -> chrome-devtools-mcp -> Taskdesk server (/chromebridge) <- Taskdesk network <- desktop app's relay
+  <- extension (chrome.debugger) -> tabs
 ```
 
 ## Install from the Chrome Web Store (recommended)
@@ -21,15 +22,17 @@ agent (browser_mac) -> chrome-devtools-mcp -> Taskdesk server (/chromebridge, WS
 
 Connect codes are single use, valid 10 minutes and bound to your Taskdesk person. The extension trades the code at
 `POST /chromebridge/pair` (only `chrome-extension://` origins) for your bridge token and keeps it in
-`chrome.storage.local`. The paste code is `tdc1.` + base64url of `{"s": <wss server url>, "c": <code>}`.
+`chrome.storage.local`. The paste code is `tdc1.` + base64url of `{"s": <bridge address>, "c": <code>}`.
 
 The confirm page works only in a tab of its own, never in a frame (CSP `frame-ancestors 'none'` and a check in the
 page), shows the server as host:port, keeps Connect off for a second after it becomes visible, and asks a second time
 before it replaces a connection to another server. An older Windows or Linux desktop app (without the `chrome-extra`
 cap) gets an "update the desktop app" error instead of a partial extension.
 
-The extension needs no host permissions: `debugger`, `tabs`, `alarms` and `storage` only. It talks only to `wss://`
-servers (`ws://` only on localhost). Store listing text, permission justifications and screenshots: [`store/`](store/).
+The extension needs no host permissions: `debugger`, `tabs`, `alarms` and `storage` only. It talks only to this
+computer: the desktop app's relay (`ws://127.0.0.1:<port>/chromebridge/v2`) or a Taskdesk service on this computer
+(`ws://127.0.0.1:<port>/chromebridge`), never to a remote address. Store listing text, permission justifications and
+screenshots: [`store/`](store/).
 
 ## Developer install
 
@@ -41,15 +44,13 @@ For a local build or a fork, without the store:
      `~/.taskdesk/chrome-extension/` on your computer, opens `chrome://extensions` and reveals the folder in Finder.
    - Switch on **Developer mode** (top right) and drag `chrome-extension` onto the page (or click **Load unpacked**).
    - Without a paired computer online (or on Windows/Linux), use **Download extension (.zip, developer install)**.
-2. Every agent session gets `browser_mac` automatically over Taskdesk's existing HTTPS/WSS endpoint (`/chromebridge`,
-   behind `tailscale serve`; no extra port or daemon). On a server on the Taskdesk network (no Tailscale) Chrome cannot
-   resolve the server's name: the desktop app relays only `/chromebridge/v2` and `/chromebridge/v2/pair` on a loopback
-   port of its own (`electron/chromerelay.cjs`, only for Origin `chrome-extension://…`), and the extension's server is
-   `ws://127.0.0.1:<port>/chromebridge/v2`. There the token never goes on the wire: the server sends a challenge and the
-   extension answers with an HMAC of it, the token and the relay's port (`bridgeProof` in `shared.js`). This needs
-   extension 1.2.0 or later (older ones refuse the address); Tailscale keeps the token address, so older extensions
-   keep working there. Connect Chrome from the desktop app on the computer with that Chrome; it works while the app
-   runs.
+2. Every agent session gets `browser_mac` automatically. A server is reached only over the Taskdesk network, whose
+   names Chrome cannot resolve: the desktop app relays only `/chromebridge/v2` and `/chromebridge/v2/pair` on a
+   loopback port of its own (`electron/chromerelay.cjs`, only for Origin `chrome-extension://…`), and the extension's
+   server is `ws://127.0.0.1:<port>/chromebridge/v2`. The token never goes on the wire: the server sends a challenge
+   and the extension answers with an HMAC of it, the token and the relay's port (`bridgeProof` in `shared.js`).
+   Connect Chrome from the desktop app on the computer with that Chrome; it works while the app runs. The Taskdesk
+   service on this computer itself (no server) takes `ws://127.0.0.1:<port>/chromebridge`.
 3. Updates: **Update & reload extension** (or `scripts/install.sh`), with no clicks in Chrome.
 
 A stored connection (from Connect) wins over `config.js`; after Disconnect the extension ignores `config.js` until you
@@ -96,8 +97,3 @@ and the tabs shared with its chat; after an unshare its sessions end and attachi
 `shareTab` / `unshareTab` / `listTabs` as control requests (`{ctl}` ... `{ctlReply}`); a client can never send them.
 A chat's connection proves its chat with the service's signature (`&sig=`, HMAC with a key agents cannot read), so
 no agent can connect as another chat. Needs extension 1.1.0 or newer.
-
-## Standalone bridge (manual / testing)
-
-`bridge.mjs` is kept for standalone testing outside Taskdesk: `pnpm add ws`, run `node bridge.mjs`, expose `5710` on the
-tailnet, copy `extension/` with a `config.js`, then Chrome › Extensions › Developer mode › Load unpacked.

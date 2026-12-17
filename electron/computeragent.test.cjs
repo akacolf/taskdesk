@@ -80,12 +80,12 @@ test('file actions only; the kit\'s actions need the Mac', () => {
 });
 
 test('the agent runs only in the desktop app outside macOS, with a server', () => {
-  assert.equal(a.shouldRun({ platform: 'win32', url: 'https://box.tailxxxx.ts.net', env: {} }), true);
-  assert.equal(a.shouldRun({ platform: 'linux', url: 'https://box.tailxxxx.ts.net', env: {} }), true);
-  assert.equal(a.shouldRun({ platform: 'darwin', url: 'https://box.tailxxxx.ts.net', env: {} }), false, 'the Mac has its service');
+  assert.equal(a.shouldRun({ platform: 'win32', url: 'https://taskdesk.example.com', env: {} }), true);
+  assert.equal(a.shouldRun({ platform: 'linux', url: 'https://taskdesk.example.com', env: {} }), true);
+  assert.equal(a.shouldRun({ platform: 'darwin', url: 'https://taskdesk.example.com', env: {} }), false, 'the Mac has its service');
   assert.equal(a.shouldRun({ platform: 'win32', url: 'http://127.0.0.1:5270', env: {} }), false);
-  assert.equal(a.shouldRun({ platform: 'win32', url: 'https://box.tailxxxx.ts.net', env: { TASKDESK_SMOKE: '1' } }), false);
-  assert.equal(a.shouldRun({ platform: 'win32', url: 'https://box.tailxxxx.ts.net', env: { TASKDESK_COMPUTER_CHANNEL: 'off' } }), false);
+  assert.equal(a.shouldRun({ platform: 'win32', url: 'https://taskdesk.example.com', env: { TASKDESK_SMOKE: '1' } }), false);
+  assert.equal(a.shouldRun({ platform: 'win32', url: 'https://taskdesk.example.com', env: { TASKDESK_COMPUTER_CHANNEL: 'off' } }), false);
   assert.equal(a.shouldRun({ platform: 'linux', url: 'http://127.0.0.1:5271', env: { TASKDESK_COMPUTER_CHANNEL: 'on' } }), true, 'a local test instance');
   assert.equal(a.shouldRun({ platform: 'linux', url: 'http://127.0.0.1:31000', env: {}, mesh: true }), true, 'a server on the Taskdesk network');
   assert.equal(a.shouldRun({ platform: 'darwin', url: 'http://127.0.0.1:31000', env: {}, mesh: true }), false, 'the Mac: its service');

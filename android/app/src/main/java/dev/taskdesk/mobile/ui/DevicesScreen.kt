@@ -48,7 +48,6 @@ import dev.taskdesk.mobile.api.MeshPage
 import dev.taskdesk.mobile.api.Place
 import dev.taskdesk.mobile.EnvMap
 import dev.taskdesk.mobile.Pairing
-import dev.taskdesk.mobile.ServerInfo
 import dev.taskdesk.mobile.tr
 import kotlinx.coroutines.launch
 
@@ -139,7 +138,6 @@ fun DevicesScreen(
     }
 
     Page(tr(dev.taskdesk.mobile.SettingsTree.section("places").key), onBack, list) {
-        if (!pairing.isDemo) ServerInfo.tailscaleNotice(pairing.overTailscale)?.let { t -> item { TailscaleNote(t) } }
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
         item {
             Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {

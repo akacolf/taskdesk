@@ -558,7 +558,7 @@ function ChoiceChips({ links }: { links: Link[] }) {
           onClick={(e) => {
             if (e.metaKey || e.ctrlKey || e.shiftKey) return; // opens on this device, as before
             e.preventDefault();
-            if (!e.altKey && previewLink(l)) return; // desktop app: a tailnet or localhost page opens next to the chat
+            if (!e.altKey && previewLink(l)) return; // desktop app: a share link or localhost page opens next to the chat
             const how = linkChoice();
             if (how && !e.altKey) openLinkAs(l.url, how);
             else ask(l, e.currentTarget);

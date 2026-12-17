@@ -218,7 +218,7 @@ const srvBeforeOf = (): ServerBefore | undefined => {
 };
 import { dockOf, withNote } from "./dock.ts";
 import { DOCK_KEY } from "./Dock.tsx";
-import { appVersionLabel, behindLabel, serverVersionLabel, tailscaleNotice, updateLabel } from "./serverinfo.ts";
+import { appVersionLabel, behindLabel, serverVersionLabel, updateLabel } from "./serverinfo.ts";
 import { desktopReporter, deviceId, deviceRows, type SeenDevice } from "./devices.ts";
 import { clientOs, computerLabel, computerName } from "./device.ts";
 import { isTyping, inOverlay } from "./typing.ts";
@@ -2687,9 +2687,6 @@ export function App() {
   // (#1180); Settings › Updates and system › Version keeps showing it.
   const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
   const [appUpdateClosed, setAppUpdateClosed] = useState<string | null>(() => sessionStorage.getItem(APP_UPDATE_CLOSED_KEY));
-  // The banner of the release before Tailscale goes (TAS-298, serverinfo.ts tailscaleNotice): closed for this session.
-  // Remove with the Tailscale code.
-  const [tsNoticeClosed, setTsNoticeClosed] = useState(() => sessionStorage.getItem("td-ts-notice-closed") === "1");
   useEffect(() => {
     const d = desktopUpdater();
     if (!d?.onAppUpdate) return;
@@ -6542,7 +6539,7 @@ export function App() {
   const linksToServer = linksInServerBrowser(server, task, !!task && isMine(task));
   const linksToServerRef = useRef(linksToServer);
   linksToServerRef.current = linksToServer;
-  // Mac app: a tailnet or claude.ai page, or localhost when the task runs on the Mac, opens in the local browser next to the
+  // Desktop app: a claude.ai page, a share link, or localhost when the task runs on the Mac, opens in the local browser next to the
   // chat (links.ts `previewable`), before the server browser or Chrome. Taskdesk's own pages never do, except a task's
   // files (/preview/…, server/preview.ts), which open in the local browser in every client.
   const previewHere = (label: string, href: string | null | undefined) => {
@@ -9712,23 +9709,6 @@ export function App() {
           <CloseX label={tr("Not now")} tip={tr("Not now · it is applied at the next start")} onClick={closeAppUpdate} />
         </div>
       )}
-      {me?.tailscale && !tsNoticeClosed && !updateReady && !appUpdate && (
-        <div className="update-banner app-update" role="status">
-          <Dot tone="warn" />
-          <span className="update-text">
-            <strong>{tr("Tailscale support ends")}</strong>
-            <span>{tailscaleNotice(true)}</span>
-          </span>
-          <CloseX
-            label={tr("Not now")}
-            tip={tr("Not now · it shows again at the next start")}
-            onClick={() => {
-              sessionStorage.setItem("td-ts-notice-closed", "1");
-              setTsNoticeClosed(true);
-            }}
-          />
-        </div>
-      )}
       {/* Last in the DOM on purpose: Electron applies drag regions in DOM order, not by z-index, so the
          sidebar's and the heads' drag strips (later in the page) would swallow these buttons' clicks. */}
       {!phone && (
@@ -10103,7 +10083,7 @@ function ReconnectBanner({ state, onRetry }: { state: { since: number; nextAt: n
           : serverAnswer === "none"
             ? { verdict: "server", title: tr("No connection to the server"), hint: tr("Your internet or the way to the server (the Taskdesk network or a VPN) is down. The desktop app tells which."), at: now, checks: [] }
             : null;
-  // Always the exact cause: the desktop app's check names it (no internet, DNS, Tailscale off, refused, HTTP …);
+  // Always the exact cause: the desktop app's check names it (no internet, DNS, the network off, refused, HTTP …);
   // a browser has only its online flag and the server's own answer (browserNet).
   const shownNet = net ?? browserNet;
   const verdict = shownNet ? shownNet.verdict : "server";

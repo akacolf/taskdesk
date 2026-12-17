@@ -864,20 +864,18 @@ export async function squarePicture(file: File, size = 256): Promise<string> {
 /** The line under "Profile picture": where the picture shown comes from (the phones show the same, `pictureSource` in
  *  ios/Taskdesk/SettingsRows.swift and android/…/ui/SettingsRows.kt). */
 function pictureSource(pic: ProfilePicture, tr: ReturnType<typeof useT>): string {
-  if (pic.mode === "upload") return tr("Your own picture");
-  if (pic.mode === "sso") return pic.from ? tr("From {provider}", { provider: pic.from }) : tr("From your sign-in account");
-  return tr("Your initial");
+  return pic.mode === "upload" ? tr("Your own picture") : tr("Your initial");
 }
 
-/** Shared server: the person's profile picture (server/avatars.ts): the sign-in account's picture, one of their own,
- *  or the initial. Everyone sees it next to the person's tasks and messages. */
+/** Shared server: the person's profile picture (server/avatars.ts): one of their own, or the initial. Everyone sees it
+ *  next to the person's chats and messages. */
 export function ProfilePictureField({ onSaved }: { onSaved: (m: string) => void }) {
   const tr = useT();
   const [pic, setPic] = useState<ProfilePicture | null>(null);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    api.profilePicture().then(setPic).catch(() => setPic({ mode: "initials", sso: false }));
+    api.profilePicture().then(setPic).catch(() => setPic({ mode: "initials" }));
   }, []);
   const save = async (body: Parameters<typeof api.setProfilePicture>[0], done: string) => {
     setBusy(true);
@@ -907,17 +905,6 @@ export function ProfilePictureField({ onSaved }: { onSaved: (m: string) => void 
       <Button size="sm" variant="outline" disabled={busy || !pic} onClick={() => fileRef.current?.click()} tip={tr("Choose a picture from this device")}>
         {tr("Upload…")}
       </Button>
-      {pic?.sso && pic.mode !== "sso" && (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => void save({ mode: "sso" }, pic.from ? tr("Using your {provider} picture", { provider: pic.from }) : tr("Using the picture of your sign-in account"))}
-          tip={pic.from ? tr("The picture of your {provider} account, the one you sign in to this server with", { provider: pic.from }) : tr("The picture of the account you sign in to this server with")}
-        >
-          {pic.from ? tr("Use your {provider} picture", { provider: pic.from }) : tr("Use sign-in picture")}
-        </Button>
-      )}
     </SetRow>
   );
 }

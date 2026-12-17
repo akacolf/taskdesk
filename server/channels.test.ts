@@ -113,7 +113,7 @@ test('cardAsk: a command is a code block of its own, so no messenger reads its f
   assert.match(text, /▶ Restart:\n```\nsudo systemctl restart nginx\n```\n/);
 });
 
-test('messengerLink: share links become the app deep link, server and tailnet pages are left out, public links stay', async () => {
+test('messengerLink: share links become the app deep link, server pages (also an old chat\'s *.ts.net page) are left out, public links stay', async () => {
   const { messengerLink } = await import('./channels.ts');
   const hosts = ['box.tailxxxx.ts.net', 'taskdesk.mesh.internal'];
   assert.equal(messengerLink('taskdesk://netshare/0123456789abcdef', hosts), 'taskdesk://netshare/0123456789abcdef');

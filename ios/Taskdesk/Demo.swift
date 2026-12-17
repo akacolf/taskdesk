@@ -55,7 +55,7 @@ enum Demo {
         var bugOffers = true
         /// Settings › Profile › Profile picture (the team flavour only: a shared server): an upload, with a GitHub picture
         /// to go back to (ProfilePictureRow).
-        var profilePicture: Obj = ["mode": "upload", "sso": true, "from": "GitHub"]
+        var profilePicture: Obj = ["mode": "upload"]
         var reports: [Obj] = []
         // Approvals (Settings › Passwords and keys and the popup): the card payment of "Renew the domain" asks once its chat
         // is opened (askToPay), the same demo moment as Android's Demo.kt.
@@ -342,7 +342,7 @@ enum Demo {
         switch url {
         case "/api/push", "/api/push/remove": return ok
         case "/api/profile-picture":
-            s.profilePicture["mode"] = b["mode"] as? String == "sso" ? "sso" : "upload"
+            s.profilePicture["mode"] = "upload"
             return encode(s.profilePicture)
         case "/api/settings/working-chip": s.me["workingChip"] = b["on"] as? Bool == true; return encode(["on": s.me["workingChip"]!])
         case "/api/settings/voice": return encode(["on": false])

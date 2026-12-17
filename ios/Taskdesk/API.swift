@@ -468,9 +468,8 @@ struct SpeechSnippet: Decodable, Equatable, Identifiable {
     var id: String { cue }
     var json: [String: Any] { ["cue": cue, "text": text] }
 }
-/// GET /api/profile-picture: `mode` is upload, sso or initials; `sso`: the sign-in account has a picture to use; `from`:
-/// whose it is (GitHub, Google; nil from a server before it).
-struct ProfilePictureState: Decodable, Equatable { var mode: String; var sso: Bool; var from: String? }
+/// GET /api/profile-picture: `mode` is upload or initials.
+struct ProfilePictureState: Decodable, Equatable { var mode: String }
 /// The person's Mac as the server sees it (only what the app shows).
 struct MacPage: Decodable {
     struct Node: Decodable { var name: String; var label: String? }
@@ -1193,24 +1192,45 @@ struct Pairing: Equatable {
     var port: Int
     var token: String
     /// A server on the Taskdesk network (a `taskdesk://join` code): requests go through the app's own node
-    /// (MeshNet), host and port are only its name there. nil: Tailscale, straight to host:port.
+    /// (MeshNet), host and port are only its name there. nil: the demo (and, in debug builds, the screenshot harness's
+    /// `-demoPair`), straight to host:port.
     var mesh: MeshServer? = nil
     /// The invite link's one-time key, only between the scan and `save()` (then the Keychain until the first start).
     var joinKey: String? = nil
 
-    /// Tailscale: the server itself. The Taskdesk network: the node's proxy on 127.0.0.1 (nil while it is stopped;
-    /// `API.ready()` starts it).
+    /// The Taskdesk network: the node's proxy on 127.0.0.1 (nil while it is stopped; `API.ready()` starts it). The
+    /// demo: its own host, which `DemoURLProtocol` answers.
     var baseURL: URL? {
         if mesh != nil { return MeshNet.current?.baseURL }
         return URL(string: "http://\(host):\(port)")
     }
-    /// Where the phone is paired, for texts ("100.64.0.1:5272", or the network's host).
+    /// Where the phone is paired, for texts (the network's host).
     var label: String { mesh.map { "\($0.controlHost) (Taskdesk network)" } ?? "\(host):\(port)" }
     /// The demo ("Try the demo"): `DemoURLProtocol` answers every call from Demo.swift, nothing leaves the phone.
     var isDemo: Bool { host == Demo.host }
-    /// Paired over Tailscale (not the Taskdesk network, not the demo): the transition banner shows
-    /// (ServerInfo.tailscaleNotice, TailscaleNote). Remove with the Tailscale code (TAS-298).
-    var overTailscale: Bool { mesh == nil && !isDemo }
+    /// A pairing of an older build that went straight to host:port (over Tailscale, which Taskdesk no longer uses):
+    /// it no longer loads, and the pairing screen says to make a phone code (`oldCodeText`).
+    var isOld: Bool { mesh == nil && !isDemo && !Pairing.harness }
+    /// Debug builds: the screenshot and UI test harness pairs with `-demoPair` straight to a local test server.
+    static var harness: Bool {
+        #if DEBUG
+        UserDefaults.standard.string(forKey: "demoPair") != nil
+        #else
+        false
+        #endif
+    }
+    /// What a scanned or pasted old pairing link (`taskdesk://pair?host=…`) and an old saved pairing say.
+    static var oldCodeText: String {
+        tr("This is an old Tailscale code. Taskdesk now connects through the Taskdesk network: make a phone code in Settings › Environments › Taskdesk network on a device that is in already.")
+    }
+    /// A `taskdesk://pair?…` link of older servers (a pairing over Tailscale): no longer accepted (`oldCodeText`).
+    static func isOldCode(_ url: URL) -> Bool { url.scheme == "taskdesk" && url.host == "pair" }
+    /// The current server is an older build's pairing straight to it (`isOld`): the pairing screen says why it shows.
+    /// Once another server is paired it is no longer current (the old entry stays in the list until removed).
+    static var hasOld: Bool {
+        guard !harness, let id = Servers.currentId, let s = Servers.all.first(where: { $0.id == id }) else { return false }
+        return s.mesh == nil && s.host != Demo.host
+    }
 
     private static let service = "dev.taskdesk.mobile"
 
@@ -1225,7 +1245,8 @@ struct Pairing: Equatable {
     /// A saved server's pairing (the switcher).
     static func load(id: String) -> Pairing? {
         guard let s = Servers.all.first(where: { $0.id == id }), let token = readToken(account: id) else { return nil }
-        return Pairing(host: s.mesh?.targetHost ?? s.host, port: s.mesh?.targetPort ?? s.port, token: token, mesh: s.mesh)
+        let p = Pairing(host: s.mesh?.targetHost ?? s.host, port: s.mesh?.targetPort ?? s.port, token: token, mesh: s.mesh)
+        return p.isOld ? nil : p
     }
 
     /// Adds this server to the saved ones (or updates it in its place) and makes it the current one. A new join code
@@ -1240,26 +1261,32 @@ struct Pairing: Equatable {
         Servers.setCurrent(id)
     }
 
-    /// taskdesk://pair?host=100.x.y.z&port=5272&token=… (Tailscale), or
     /// taskdesk://join?control=https://…&target=<name>:5272&key=…&token=… (the Taskdesk network: Settings ›
     /// Taskdesk network › Add a phone; server/routes/mesh.ts), or a computer's join code without `token` (a new
     /// server's setup code, Add a computer): `needsToken`, the phone asks for its token after the join (Store.join,
     /// docs/phone-setup.md "The join with a computer's code").
     static func from(url: URL) -> Pairing? {
-        guard url.scheme == "taskdesk", url.host == "pair" || url.host == "join",
+        guard url.scheme == "taskdesk", url.host == "join",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
         let get = { (k: String) in items.first { $0.name == k }?.value }
         let token = get("token") ?? ""
-        if url.host == "join" {
-            guard let control = get("control"), MeshServer.validControl(control), let target = get("target"), MeshServer.validTarget(target),
-                  let key = get("key"), key.count >= 16 else { return nil }
-            guard token.isEmpty || token.count >= 32 else { return nil }
-            let m = MeshServer(control: control, target: target)
-            return Pairing(host: m.targetHost, port: m.targetPort, token: token, mesh: m, joinKey: key)
-        }
-        guard token.count >= 32, let host = get("host"), isTailnet(host) else { return nil }
+        guard let control = get("control"), MeshServer.validControl(control), let target = get("target"), MeshServer.validTarget(target),
+              let key = get("key"), key.count >= 16 else { return nil }
+        guard token.isEmpty || token.count >= 32 else { return nil }
+        let m = MeshServer(control: control, target: target)
+        return Pairing(host: m.targetHost, port: m.targetPort, token: token, mesh: m, joinKey: key)
+    }
+
+    #if DEBUG
+    /// Debug builds only: the harness's `-demoPair taskdesk://pair?host=…&port=…&token=…` (scripts/ios-shots.sh, UI
+    /// tests) pairs straight with a local test server. Release builds never read it.
+    static func harnessLink(_ url: URL) -> Pairing? {
+        guard isOldCode(url), let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
+        let get = { (k: String) in items.first { $0.name == k }?.value }
+        guard let host = get("host"), !host.isEmpty, let token = get("token"), token.count >= 32 else { return nil }
         return Pairing(host: host, port: Int(get("port") ?? "") ?? 5272, token: token)
     }
+    #endif
 
     /// A computer's invite link (`from` made it without a token): the phone joins the network with it and then asks the
     /// server for its own phone-listener token (`POST /api/mobile/token`, Store.join).
@@ -1272,13 +1299,6 @@ struct Pairing: Equatable {
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
         let has = { (k: String) in !(items.first { $0.name == k }?.value ?? "").isEmpty }
         return has("control") && has("target") && has("key") && !has("token")
-    }
-
-    /// Only Tailscale addresses (100.64.0.0/10) or MagicDNS names: a pairing link cannot point the app at another server.
-    static func isTailnet(_ host: String) -> Bool {
-        if host.hasSuffix(".ts.net") { return true }
-        let p = host.split(separator: ".").compactMap { Int($0) }
-        return p.count == 4 && p[0] == 100 && (64 ... 127).contains(p[1]) && p.allSatisfy { (0 ... 255).contains($0) }
     }
 
     /// The token of one saved server (account = its id).
@@ -1326,10 +1346,7 @@ enum APIError: LocalizedError {
         case .offline:
             // Only after the request waited and tried again for a while (API.perform); the technical detail is in the
             // error log (Settings › Maintenance › Bug reports), not in front of the person.
-            if Pairing.load()?.mesh != nil {
-                return Host.isServer ? tr("The server is not reachable right now. Check your phone's connection.") : tr("Taskdesk is not reachable right now. Check your phone's connection.")
-            }
-            return Host.isServer ? tr("The server is not reachable right now. Is Tailscale on?") : tr("Taskdesk is not reachable right now. Is Tailscale on?")
+            return Host.isServer ? tr("The server is not reachable right now. Check your phone's connection.") : tr("Taskdesk is not reachable right now. Check your phone's connection.")
         case let .mesh(msg): return tr("Cannot connect to the Taskdesk network: {error}", ["error": msg])
         case .viewOnly: return Host.isServer ? tr("Offline: view only. Nothing is sent until the server is reachable again.") : tr("Offline: view only. Nothing is sent until Taskdesk is reachable again.")
         }
@@ -1368,22 +1385,6 @@ struct API {
         return URLSession(configuration: c)
     }
 
-    /// Drops the open connections. Call it each time the app opens on a Tailscale pairing: after the background, or
-    /// after Tailscale reconnected, a kept-alive connection can be dead, and requests on it hang until the timeout.
-    /// (The Taskdesk network needs none: its connections go to the node on 127.0.0.1, which never goes stale.)
-    ///
-    /// The old session is not invalidated at once: a request off the main thread may have read `session` just before
-    /// the swap and still makes its task on it, and a task on an invalidated session throws an Objective-C exception
-    /// that ends the app (a TestFlight crash in `API.send` from `Store.refresh`). Its running requests are cancelled
-    /// (they go out once more on the new session, ConnectionRules), and it is invalidated a minute later, when nothing
-    /// can still use it.
-    @MainActor static func resetConnections() {
-        let old = session
-        session = makeSession()
-        old.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { old.finishTasksAndInvalidate() }
-    }
-
     func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) -> URLRequest? {
         // The Taskdesk network while its node is stopped: a placeholder on loopback, which `fresh` points at the node
         // once it runs (a picture's request is built before `data` starts it).
@@ -1401,7 +1402,7 @@ struct API {
     }
 
     /// The Taskdesk network: starts the app's node when it is stopped (the app came back, a notification button), or
-    /// waits for the start under way (one start for every request). `within`: wait at most so long. Tailscale: nothing.
+    /// waits for the start under way (one start for every request). `within`: wait at most so long. The demo: nothing.
     func ready(within: TimeInterval? = nil) async throws {
         guard let m = pairing.mesh else { return }
         do { _ = try await MeshNet.ensure(m, within: within) } catch {
@@ -2120,9 +2121,9 @@ struct API {
     func profilePicture() async throws -> ProfilePictureState {
         try JSONDecoder().decode(ProfilePictureState.self, from: await send("/api/profile-picture", timeout: 15))
     }
-    /// Uploads the person's own picture (a JPEG, a few hundred KB at most) or goes back to the sign-in account's (`sso`).
-    func setProfilePicture(jpeg: Data? = nil, sso: Bool = false) async throws -> ProfilePictureState {
-        let body: [String: Any] = sso ? ["mode": "sso"] : ["data": (jpeg ?? Data()).base64EncodedString()]
+    /// Uploads the person's own picture (a JPEG, a few hundred KB at most).
+    func setProfilePicture(jpeg: Data) async throws -> ProfilePictureState {
+        let body: [String: Any] = ["data": jpeg.base64EncodedString()]
         return try JSONDecoder().decode(ProfilePictureState.self, from: await send("/api/profile-picture", method: "POST", body: body, timeout: 30))
     }
 

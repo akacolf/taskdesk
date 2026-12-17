@@ -219,8 +219,8 @@ internal fun CompactRow(s: PersonalSettings, offline: Boolean) {
     SetFoot(tr("400k is cheaper and faster per request, 1M keeps more context and uses more of the limits. For all your chats."))
 }
 
-/** Settings › Profile › Profile picture (a shared server only): upload one from this phone, or take the sign-in account's.
- *  The row's value says where the picture comes from ("From GitHub"), like the web's `pictureSource` and the iPhone. */
+/** Settings › Profile › Profile picture (a shared server only): upload one from this phone. The row's value says what
+ *  shows (your own picture or your initial), like the web's `pictureSource` and the iPhone. */
 @Composable
 internal fun ProfilePictureRow(load: (suspend () -> ProfilePicture)?, save: (suspend (Map<String, Any?>) -> ProfilePicture)?, offline: Boolean, onNote: (Note) -> Unit) {
     val ctx = LocalContext.current
@@ -250,19 +250,12 @@ internal fun ProfilePictureRow(load: (suspend () -> ProfilePicture)?, save: (sus
             tr(SettingsTree.Profile.PICTURE),
             value = when (pic?.mode) {
                 "upload" -> tr("Your own picture")
-                "sso" -> pic?.from?.let { tr("From {provider}", "provider" to it) } ?: tr("From your sign-in account")
                 else -> tr("Your initial")
             },
             enabled = pic != null && save != null && !busy && !offline, chevron = false,
         ) { open = true }
         DropdownMenu(open, onDismissRequest = { open = false }, modifier = Modifier.align(Alignment.TopEnd)) {
             DropdownMenuItem(text = { Text(tr("Choose a picture…")) }, onClick = { open = false; pick.launch("image/*") })
-            if (pic?.sso == true && pic?.mode != "sso") {
-                val from = pic?.from
-                val use = from?.let { tr("Use your {provider} picture", "provider" to it) } ?: tr("Use sign-in picture")
-                val done = from?.let { tr("Using your {provider} picture", "provider" to it) } ?: tr("Using the picture of your sign-in account")
-                DropdownMenuItem(text = { Text(use) }, onClick = { open = false; send(mapOf("mode" to "sso"), done) })
-            }
         }
     }
 }

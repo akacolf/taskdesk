@@ -33,12 +33,6 @@ struct DevicesView: View {
         // like it did nothing.
         ScrollViewReader { proxy in
             List {
-                // Transition banner while the pairing is over Tailscale; remove with the Tailscale code (TAS-298).
-                if store.pairing?.isDemo != true, let text = ServerInfo.tailscaleNotice(tailscale: store.pairing?.overTailscale == true) {
-                    Section { TailscaleNote(text: text) }
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
                 if let error { Section { Text(error).foregroundStyle(.red).font(.subheadline) }.id("top-error") }
                 addMenu
                 if places != nil, mesh != nil {

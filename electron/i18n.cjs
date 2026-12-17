@@ -137,9 +137,6 @@ const DE = {
   OK: 'OK',
   Cancel: 'Abbrechen',
   'Not now': 'Nicht jetzt',
-  'Chrome cannot open this approval page': 'Chrome kann diese Freigabeseite nicht öffnen',
-  'Chrome’s Secure DNS uses a public resolver that does not know tailnet names. In Chrome › Settings › Privacy and security › Use secure DNS, pick “OS default”.':
-    'Das sichere DNS von Chrome nutzt einen öffentlichen Resolver, der Tailnet-Namen nicht kennt. Wähle in Chrome › Einstellungen › Datenschutz und Sicherheit › Sicheres DNS verwenden „Betriebssystem-Standard“.',
   'This is not an invite link. It starts with taskdesk://join.': 'Das ist kein Einladungslink. Er beginnt mit taskdesk://join.',
   'Copy the command': 'Befehl kopieren',
   'The download stopped. It tries again by itself within 5 minutes.': 'Der Download wurde unterbrochen. Er versucht es innerhalb von 5 Minuten von selbst erneut.',
@@ -285,8 +282,8 @@ const DE = {
   'You are offline': 'Du bist offline',
   'Taskdesk connects again by itself when your network is back. Your chats keep running on the server.':
     'Taskdesk verbindet sich von selbst wieder, sobald dein Netzwerk zurück ist. Deine Chats laufen auf dem Server weiter.',
-  'Your network is on, but the server does not answer. Check that Tailscale (or your VPN) is connected. Your chats keep running on the server.':
-    'Dein Netzwerk ist an, aber der Server antwortet nicht. Prüfe, ob Tailscale (oder dein VPN) verbunden ist. Deine Chats laufen auf dem Server weiter.',
+  'Your network is on, but the server does not answer. Your chats keep running on the server.':
+    'Dein Netzwerk ist an, aber der Server antwortet nicht. Deine Chats laufen auf dem Server weiter.',
   'The Taskdesk server has a problem': 'Der Taskdesk-Server hat ein Problem',
   'It answered with an error. It is probably restarting after an update.': 'Er hat mit einem Fehler geantwortet. Wahrscheinlich startet er nach einem Update neu.',
   'The Taskdesk service on this computer is starting. The first start can take up to a minute.': 'Der Taskdesk-Dienst auf diesem Computer startet. Der erste Start kann bis zu einer Minute dauern.',
@@ -328,8 +325,6 @@ const DE = {
   'You are on a network, but it does not reach the internet.': 'Du bist in einem Netzwerk, aber es erreicht das Internet nicht.',
   'The internet answers, but names do not resolve. Try another network or DNS server.': 'Das Internet antwortet, aber Namen werden nicht aufgelöst. Versuch ein anderes Netzwerk oder einen anderen DNS-Server.',
   'Open a web page in your browser to sign in to this network.': 'Öffne eine Webseite in deinem Browser, um dich bei diesem Netzwerk anzumelden.',
-  'Tailscale is off on this computer': 'Tailscale ist auf diesem Computer aus',
-  'The server is on your tailnet. Turn Tailscale on and Taskdesk connects by itself.': 'Der Server ist in deinem Tailnet. Schalte Tailscale ein, dann verbindet sich Taskdesk von selbst.',
   'The server does not answer over the Taskdesk network': 'Der Server antwortet nicht über das Taskdesk-Netzwerk',
   'The app’s network helper runs, but finds no way to the server. This network may block it (a company firewall: turn on your VPN or try a hotspot), or the server is down.':
     'Der Netzwerk-Helfer der App läuft, findet aber keinen Weg zum Server. Dieses Netzwerk sperrt ihn vielleicht (eine Firmen-Firewall: schalte dein VPN ein oder nimm einen Hotspot), oder der Server ist aus.',
@@ -337,10 +332,10 @@ const DE = {
   'A firewall on this network ({vendor}) stands between you and the server. The server itself is probably fine: turn on your VPN or use another network (a hotspot).':
     'Eine Firewall in diesem Netzwerk ({vendor}) steht zwischen dir und dem Server. Der Server selbst läuft wahrscheinlich: schalte dein VPN ein oder nimm ein anderes Netzwerk (einen Hotspot).',
   'The server’s name does not resolve': 'Der Name des Servers wird nicht aufgelöst',
-  'Check the server address, or that Tailscale (or your VPN) is connected.': 'Prüfe die Server-Adresse oder ob Tailscale (oder dein VPN) verbunden ist.',
+  'Check the server address.': 'Prüfe die Server-Adresse.',
   'The server does not answer': 'Der Server antwortet nicht',
-  'There is no route to it: this network may block it (a company firewall: turn on your VPN or try a hotspot), Tailscale or the VPN is not connected, or the server is down.':
-    'Es gibt keinen Weg zu ihm: dieses Netzwerk sperrt ihn vielleicht (eine Firmen-Firewall: schalte dein VPN ein oder nimm einen Hotspot), Tailscale oder das VPN ist nicht verbunden, oder der Server ist aus.',
+  'There is no route to it: this network may block it (a company firewall: turn on your VPN or try a hotspot), or the server is down.':
+    'Es gibt keinen Weg zu ihm: dieses Netzwerk sperrt ihn vielleicht (eine Firmen-Firewall: schalte dein VPN ein oder nimm einen Hotspot), oder der Server ist aus.',
   'The server refuses the connection': 'Der Server lehnt die Verbindung ab',
   'The machine is up, but Taskdesk is not running on it.': 'Die Maschine läuft, aber Taskdesk läuft nicht darauf.',
   'Secure connection to the server failed': 'Sichere Verbindung zum Server fehlgeschlagen',

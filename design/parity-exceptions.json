@@ -183,14 +183,15 @@
     "on": [
       "web"
     ],
-    "why": "the Tailscale pairing link; Tailscale leaves Taskdesk (TAS-298), phones join through the Taskdesk network",
+    "why": "⇧I shortcut on the computer shows the Taskdesk network phone join code as a QR code; phones add another phone directly in Settings › Environments › Taskdesk network",
     "reviewWhen": "Pairing links or supported transports change.",
     "watch": [
       "/api/mobile/pair",
       "pairLink",
       "PairPhone"
     ],
-    "decision": "Previously approved in settings.actions.json at 1d3cab0e2"
+    "decision": "TAS-298 Tailscale removal 2026-12-17: ⇧I Phone app QR dialog stays computer-only for the Taskdesk network phone join code; phones add another phone in Settings › Environments › Taskdesk network",
+    "review": "2026-12-17: Tailscale pairing links removed (TAS-298). GET /api/mobile/pair now only returns the Taskdesk network phone join code for the computer's ⇧I QR dialog (or 409 without a server); phones add another phone via POST /api/mesh/join in Settings › Environments › Taskdesk network."
   },
   "settings.places.disconnect-web": {
     "on": [

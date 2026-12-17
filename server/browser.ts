@@ -720,7 +720,7 @@ type Viewer = {
   acks?: boolean;
   inflight?: number;
 };
-/** Frames on their way to a viewer that confirms them: the link's buffers (tailscale, TCP) never fill with old pictures. */
+/** Frames on their way to a viewer that confirms them: the link's buffers (the Taskdesk network, TCP) never fill with old pictures. */
 const FRAMES_IN_FLIGHT = 2;
 /** A viewer gets the next frame only when less than this is still on its way (one frame in flight, little lag). */
 const FRAME_BUFFER = 48_000;

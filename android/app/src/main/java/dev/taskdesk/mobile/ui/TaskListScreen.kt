@@ -227,9 +227,6 @@ fun TaskListScreen(
     /** "Share to…" (SharePickerScreen.kt): the list picks where a share goes. A row or a Bot is the pick (`onOpen`),
      *  New task sits on top, a search filters the rows; no swipes, no menus. */
     pick: ListPick? = null,
-    /** Transition banner (ServerInfo.tailscaleNotice): the pairing is over Tailscale; null: none. Remove with the
-     *  Tailscale code (TAS-298). */
-    tailscaleNotice: String? = null,
     /** Server health warning notice (GET /api/system, web/App.tsx SystemLine); null when healthy or hidden until tomorrow. */
     systemNotice: dev.taskdesk.mobile.api.SystemStatus? = null,
     fixingSystem: Boolean = false,
@@ -408,7 +405,6 @@ fun TaskListScreen(
                     onHide = if (systemNotice.canHide) onHideSystem else null,
                 )
             }
-            if (pick == null && tailscaleNotice != null) TailscaleNote(tailscaleNotice)
             // The first read after coming to the front (the iPhone's "Updating…"), else offline or the last error.
             if (updating && !offline && tasks.isNotEmpty()) ShimmerText(tr("Updating…"), Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
             else if (offline) Text(tr("Offline · view only"), color = p.inkFaint, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -863,6 +859,7 @@ private fun ViewTiles(tiles: List<ViewTile>, onSegment: (Segment) -> Unit) {
     }
 }
 
+<<<<<<< HEAD
 /** Transition banner: this phone reaches the server over Tailscale, which the next release drops; says to join the
  *  Taskdesk network (ServerInfo.tailscaleNotice). A line like the list's offline and error lines, above the task list
  *  and at the top of Settings › Environments. Remove with the Tailscale code (TAS-298). */
@@ -935,6 +932,8 @@ private fun SystemNoticeBanner(
     }
 }
 
+=======
+>>>>>>> 805e75fe4 (Tailscale is gone: the Taskdesk network is the only way in)
 /** The task list as "Share to…" (SharePickerScreen.kt): what was shared on top, New task (`onNew`), Close. */
 class ListPick(val header: @Composable () -> Unit, val onCancel: () -> Unit)
 

@@ -372,11 +372,9 @@ final class Store: ObservableObject {
         if error != nil { error = nil }
         ApprovalCenter.shared.reset()
         if p.isDemo { ApprovalCenter.shared.stop() } else if timer != nil { ApprovalCenter.shared.start() }
-        // AutoFill's own saves go to the current server (a Tailscale one; the Taskdesk network needs the app's node).
         // The vaults AutoFill shows are the old server's: they go until the new server's come in (saves made from them
-        // wait for their own server, PwShared.queue).
+        // wait for their own server, PwShared.queue, and the app sends them).
         if !p.isDemo { PwShared.switchPage(to: p.id) }
-        PwShared.setServer(p.mesh == nil && !p.isDemo ? p.baseURL.map { PwShared.Server(base: $0.absoluteString, token: p.token, sid: p.id) } : nil)
         if !p.isDemo, let api { Task { await PwShared.sendSaves(api) } }
         // The push stream reads the new server (LiveStream.swift).
         if timer != nil { stream.restart(api) }
@@ -572,9 +570,6 @@ final class Store: ObservableObject {
         stream.onList = { [weak self] in Task { @MainActor in await self?.refresh(full: false) } }
         stream.start(api, front: true)
         if !quick {
-            // Tailscale: connections kept alive from before may be dead now. The Taskdesk network needs no reset (its
-            // connections go to the node on 127.0.0.1); cancelling them only turned requests under way into errors.
-            if pairing?.mesh == nil { API.resetConnections() }
             // What the app knew before it went away is old: sends wait for the connection (API.perform) instead of
             // being refused as view only, until a list load that waited and failed says the server is really away.
             if offline { offline = false }

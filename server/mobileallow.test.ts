@@ -515,12 +515,11 @@ test('Settings › Maintenance parity: the phone reads every device version and 
   assert.equal(ok('POST', '/api/update-channel'), false);
 });
 
-test('Settings › Environments: Load, system health notice (and admin fix) and the pairing link; the rest stays off', () => {
+test('Settings › Environments: Load and system health notice (and admin fix); all of /api/mobile (phones add phones through the Taskdesk network) stays off', () => {
   assert.equal(allowed('GET', ['api', 'system']), true);
   assert.equal(allowed('POST', ['api', 'system', 'fix']), true);
   assert.equal(allowed('GET', ['api', 'system', 'history']), true);
-  assert.equal(allowed('GET', ['api', 'mobile', 'pair']), true);
-  for (const [m, p] of [['POST', 'system'], ['POST', 'system/history'], ['GET', 'system/fix'], ['GET', 'system/history/x'], ['POST', 'mobile/pair'], ['POST', 'mobile/token'], ['GET', 'mobile/token'], ['GET', 'mobile/pair/x']] as const) {
+  for (const [m, p] of [['POST', 'system'], ['POST', 'system/history'], ['GET', 'system/fix'], ['GET', 'system/history/x'], ['GET', 'mobile/pair'], ['POST', 'mobile/pair'], ['POST', 'mobile/token'], ['GET', 'mobile/token'], ['GET', 'mobile/pair/x']] as const) {
     assert.equal(allowed(m, ['api', ...p.split('/')]), false, `${m} ${p}`);
   }
 });

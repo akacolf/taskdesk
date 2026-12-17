@@ -1,7 +1,7 @@
 // Environment for agent sessions and terminals: the user's PATH, without variables of a parent Claude session
 // and without the service's secrets (server mode: TASKDESK_SECRET_*, TASKDESK_ACCOUNT_*, CLAUDE_CODE_OAUTH_TOKEN).
 // Nor the service's own unix sockets (TASKDESK_SOCKET, TASKDESK_ADMIN_SOCKET): a test instance an agent starts must
-// never bind them (it once took the live sockets over, and `tailscale serve` answered 502 until a restart).
+// never bind them (it once took the live sockets over, and the network node's serve answered 502 until a restart).
 import os from 'node:os';
 import path from 'node:path';
 import { isServer } from './mode.ts';

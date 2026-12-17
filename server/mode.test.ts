@@ -47,7 +47,7 @@ console.log(JSON.stringify({
 `;
 
 test('the Mac is the default and ignores the server variables', () => {
-  const r = inMode({ TASKDESK_PUBLIC_HOSTS: 'td.example.ts.net' }, probe) as Record<string, unknown>;
+  const r = inMode({ TASKDESK_PUBLIC_HOSTS: 'td.example.com' }, probe) as Record<string, unknown>;
   assert.equal(r.mode, 'mac');
   assert.equal(r.hub, 'This computer');
   assert.deepEqual(r.hosts, []);
@@ -64,7 +64,7 @@ test('server mode: one token from the environment, no Keychain, no secrets in th
   const r = inMode(
     {
       TASKDESK_MODE: 'server',
-      TASKDESK_PUBLIC_HOSTS: 'td.example.ts.net, https://Other.Example:443/, bad host!',
+      TASKDESK_PUBLIC_HOSTS: 'td.example.com, https://Other.Example:443/, bad host!',
       CLAUDE_CODE_OAUTH_TOKEN: 'sk-test-token',
       TASKDESK_SECRET_OPENROUTER_API_KEY: 'or-test-key',
     },
@@ -72,7 +72,7 @@ test('server mode: one token from the environment, no Keychain, no secrets in th
   ) as Record<string, any>;
   assert.equal(r.mode, 'server');
   assert.equal(r.hub, os.hostname());
-  assert.deepEqual(r.hosts, ['td.example.ts.net', 'other.example']);
+  assert.deepEqual(r.hosts, ['td.example.com', 'other.example']);
   assert.deepEqual(r.caps, { keychain: false, electron: false, awake: false, dictation: true, chromeLocal: false });
   assert.deepEqual(r.leaked, []);
   // The Node that runs the service comes right after ~/.local/bin unless it is a system one (#3429).

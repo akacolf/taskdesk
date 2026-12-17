@@ -1,8 +1,7 @@
 // Your Chrome over the Taskdesk network (docs/mesh.md, "Your Chrome and the other ways in"). The Taskdesk extension in
-// the person's own Chrome connects to the server's /chromebridge. On Tailscale that is wss://<name>.ts.net/chromebridge.
-// On the Taskdesk network Chrome cannot resolve the server's name, and the app's proxy (mesh.cjs) refuses every
-// request without its per-start secret, which Chrome never has and must not get (with it, any page or program could act
-// as the person on the whole API).
+// the person's own Chrome connects to the server's /chromebridge. Chrome cannot resolve the server's name on the
+// Taskdesk network, and the app's proxy (mesh.cjs) refuses every request without its per-start secret, which Chrome
+// never has and must not get (with it, any page or program could act as the person on the whole API).
 //
 // So the app relays exactly the bridge, on a loopback port of its own (saved in server.json, `chromePort`, so the
 // address the extension keeps stays the same): it takes only
@@ -44,7 +43,8 @@ function kindOf({ method, url, headers }) {
 }
 
 /** The headers for the proxy (pure): the request's own, without Host, cookies, the secret, the relay headers or
- *  Tailscale-*, plus the proxy's Host, the relay's own port and the secret. */
+ *  Tailscale-* (the mesh node's serve sets Tailscale-User-Login; a client must never send its own), plus the proxy's
+ *  Host, the relay's own port and the secret. */
 function forwardHeaders(rawHeaders, proxyHost, secret, relayPort) {
   const out = [];
   const drop = new Set(['host', 'cookie', HEADER.toLowerCase(), RELAY_HEADER.toLowerCase(), PORT_HEADER.toLowerCase()]);
