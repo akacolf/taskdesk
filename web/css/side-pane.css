@@ -32,7 +32,7 @@
 .sp-path:hover { text-decoration: underline; background: none; }
 .sp-path span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sp-status { font-size: var(--fs-xs); color: var(--ink-muted); }
-.sp-lines { margin: 0; padding: 0 0 6px; font-family: var(--font-mono); font-size: 12px; line-height: 1.55; overflow-x: auto; }
+.sp-lines { margin: 0; padding: 0 0 6px; font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.55; overflow-x: auto; }
 .sp-lines > div { padding: 0 12px 0 0; white-space: pre; }
 .dl-mark { display: inline-block; width: 22px; text-align: center; color: var(--ink-disabled); user-select: none; }
 .dl-add { background: color-mix(in srgb, var(--add) 12%, transparent); }
@@ -52,5 +52,5 @@
 .sp-save.error { color: var(--danger); }
 .sp-file { display: flex; flex-direction: column; min-height: 100%; }
 .sp-md { padding: 16px 22px 40px; }
-.sp-source { margin: 0; padding: 14px 16px; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.sp-edit { flex: 1; min-height: 360px; width: 100%; margin: 0; padding: 14px 16px; border: 0; outline: none; resize: none; background: var(--surface); color: var(--ink); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
+.sp-source { margin: 0; padding: 14px 16px; font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sp-edit { flex: 1; min-height: 360px; width: 100%; margin: 0; padding: 14px 16px; border: 0; outline: none; resize: none; background: var(--surface); color: var(--ink); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.6; }

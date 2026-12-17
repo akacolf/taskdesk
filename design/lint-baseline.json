@@ -198,9 +198,6 @@
   "web/Widget.tsx": {
     "color-raw": 8
   },
-  "web/css/agent-cites.css": {
-    "radius-raw": 1
-  },
   "web/css/bots-parts.css": {
     "icon-size": 6
   },
@@ -229,15 +226,6 @@
   "web/css/password-lists.css": {
     "icon-size": 6
   },
-  "web/css/progress.css": {
-    "radius-raw": 3
-  },
-  "web/css/queued.css": {
-    "radius-raw": 1
-  },
-  "web/css/reactions.css": {
-    "radius-raw": 1
-  },
   "web/css/search-field.css": {
     "icon-size": 2
   },
@@ -245,14 +233,10 @@
     "icon-size": 8
   },
   "web/css/segmented.css": {
-    "color-raw": 1,
-    "radius-raw": 1
+    "color-raw": 1
   },
   "web/css/settings-rows.css": {
     "selector-dup": 1
-  },
-  "web/css/side-pane.css": {
-    "font-size-raw": 3
   },
   "web/css/sidebar-row.css": {
     "icon-size": 4
@@ -271,7 +255,6 @@
   },
   "web/css/widgets.css": {
     "color-raw": 4,
-    "radius-raw": 2,
     "z-index-raw": 3
   },
   "web/dialogs.tsx": {
