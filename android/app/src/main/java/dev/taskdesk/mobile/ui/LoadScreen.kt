@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -30,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -115,7 +117,7 @@ fun LoadScreen(api: Api, server: Boolean, onBack: () -> Unit) {
             return@Page
         }
         val machine = if (onComputer) tr("your computer") else if (server) tr("this server") else tr("this computer")
-        item { Panel { Verdict(r, machine) } }
+        item { Panel { Verdict(r, machine, onComputer) } }
         val s = r.stats
         item { Spacer8() }
         item { InfoRow(tr("CPU at its limit · {n} cores", "n" to s.cores.roundToInt()), pct(s.cpuBusyShare)) }
@@ -132,9 +134,16 @@ fun LoadScreen(api: Api, server: Boolean, onBack: () -> Unit) {
 private fun pct(x: Double) = "${(x * 100).roundToInt()} %"
 private fun num(x: Double): String = if (x == Math.floor(x)) x.toLong().toString() else "%.1f".format(x)
 
+/**
+ * Taskdesk Cloud, for an admin: the account page where the plan changes, with the upgrade verdict of the server's own
+ * history (Load.tsx `cloudPlanUrl`).
+ */
+internal fun cloudPlanUrl(h: LoadHistory, onComputer: Boolean): String? =
+    h.cloudUrl?.takeIf { !onComputer && h.advice.verdict == "upgrade" && it.startsWith("https://") }
+
 /** The verdict with its reasons and the next size, in the web's words (Load.tsx `Verdict`). */
 @Composable
-private fun Verdict(h: LoadHistory, machine: String) {
+private fun Verdict(h: LoadHistory, machine: String, onComputer: Boolean) {
     val p = LocalPalette.current
     val a = h.advice
     val s = h.stats
@@ -160,7 +169,17 @@ private fun Verdict(h: LoadHistory, machine: String) {
         a.suggest.memGb?.let { tr("about {n} GB of memory (now {now} GB)", "n" to num(it), "now" to num(s.memGb)) },
         if (a.suggest.disk == true) tr("a bigger disk") else null,
     )
-    if (sizes.isNotEmpty()) Text(tr("Next step for {machine}: {sizes}. Measure again after the upgrade.", "machine" to machine, "sizes" to sizes.joinToString(", ")), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+    val plan = cloudPlanUrl(h, onComputer)
+    if (plan != null) {
+        // Taskdesk Cloud: a bigger server is a bigger plan, changed on the account page.
+        val uri = LocalUriHandler.current
+        Text(
+            if (sizes.isEmpty()) tr("On Taskdesk Cloud a bigger server is a bigger plan. Measure again after the change.")
+            else tr("On Taskdesk Cloud a bigger server is a bigger plan: {sizes}. Measure again after the change.", "sizes" to sizes.joinToString(", ")),
+            style = MaterialTheme.typography.bodySmall, color = p.inkFaint,
+        )
+        OutlinedButton(onClick = { uri.openUri(plan) }) { Text(tr("Change plan")) }
+    } else if (sizes.isNotEmpty()) Text(tr("Next step for {machine}: {sizes}. Measure again after the upgrade.", "machine" to machine, "sizes" to sizes.joinToString(", ")), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
 }
 
 /** CPU busy (average) and memory used (peak) per bucket, the minutes at the CPU's limit shaded behind them. */

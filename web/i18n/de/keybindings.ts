@@ -112,4 +112,6 @@ export const DE_KEYBINDINGS: Record<string, string> = {
   'This server or your computer': 'Dieser Server oder dein Computer',
   'Load, with a paired computer': 'Auslastung, mit einem gekoppelten Computer',
   'Hand over to…: offer the chat to another person; it moves once they accept': 'Übergeben an…: den Chat einer anderen Person anbieten; er wechselt, sobald die Person annimmt',
+  'Change plan on Taskdesk Cloud': 'Tarif bei Taskdesk Cloud ändern',
+  'Load, when it recommends an upgrade': 'Auslastung, wenn sie ein Upgrade empfiehlt',
 };

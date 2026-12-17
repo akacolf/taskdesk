@@ -334,6 +334,7 @@ export const KEYMAP: KeyAction[] = [
   { id: 'settings.usage-days', group: 'Settings pages', label: 'Last 7 / 30 days', keys: ['D'], note: 'AI cost', where: USAGE },
   { id: 'settings.load-days', group: 'Settings pages', label: 'Last 1 / 7 / 30 days', keys: ['D'], note: 'Load', where: LOAD },
   { id: 'settings.load-machine', group: 'Settings pages', label: 'This server or your computer', keys: ['M'], note: 'Load, with a paired computer', where: LOAD, when: 'server' },
+  { id: 'settings.load-plan', group: 'Settings pages', label: 'Change plan on Taskdesk Cloud', keys: ['U'], note: 'Load, when it recommends an upgrade', where: LOAD, when: 'server' },
   { id: 'settings.usage-month', group: 'Settings pages', label: 'One calendar month', keys: ['M'], note: 'AI cost', where: USAGE },
   { id: 'settings.usage-month-before', group: 'Settings pages', label: 'Month before', keys: ['←'], note: 'AI cost, month', where: USAGE },
   { id: 'settings.usage-month-after', group: 'Settings pages', label: 'Month after', keys: ['→'], note: 'AI cost, month', where: USAGE },

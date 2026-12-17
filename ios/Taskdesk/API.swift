@@ -855,6 +855,8 @@ struct LoadHistory: Decodable {
     var advice: Advice
     /// A server with a paired computer: its name (`machine=computer` gives its history); nil without one.
     var computer: Computer?
+    /// Taskdesk Cloud, for an admin: the account page where the plan (the server's size) changes.
+    var cloudUrl: String?
 }
 
 struct PlaceItem: Codable, Hashable, Identifiable {

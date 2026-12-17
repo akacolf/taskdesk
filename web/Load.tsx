@@ -5,8 +5,9 @@
 // so a person sees how busy the computer is that tasks move to (Use my computer, ⇧D).
 import { useEffect, useRef, useState } from "react";
 import { api, type LoadHistory } from "./api.ts";
+import { cloudPlanUrl } from "./loadplan.ts";
 import { SetGroup, SetTitle } from "./Settings.tsx";
-import { Badge, Card, Segmented } from "./ui.tsx";
+import { Badge, Button, Card, Segmented } from "./ui.tsx";
 import { LoadSkeleton } from "./skeletons.tsx";
 import { isTyping } from "./typing.ts";
 import { getLang, langLocale, useT } from "./i18n.ts";
@@ -60,6 +61,8 @@ function Chart({ h }: { h: LoadHistory }) {
   );
 }
 
+const openPlan = (url: string) => window.open(url, "_blank", "noopener");
+
 function Verdict({ h, server, computer }: { h: LoadHistory; server: boolean; computer: boolean }) {
   const tr = useT();
   const { advice: a, stats: s } = h;
@@ -85,12 +88,26 @@ function Verdict({ h, server, computer }: { h: LoadHistory; server: boolean; com
     a.suggest.memGb ? tr("about {n} GB of memory (now {now} GB)", { n: a.suggest.memGb, now: s.memGb }) : "",
     a.suggest.disk ? tr("a bigger disk") : "",
   ].filter(Boolean);
+  const plan = cloudPlanUrl(h, computer);
   return (
     <div className="lverdict">
       <Badge tone={tone}>{head}</Badge>
       <div>
         {lines.length ? lines.map((l) => <p key={l}>{l}</p>) : <p>{tr("In the last {n} days {machine} kept up: CPU and memory were rarely at their limit.", { n: h.days, machine })}</p>}
-        {sizes.length > 0 && <p className="muted">{tr("Next step for {machine}: {sizes}. Measure again after the upgrade.", { machine, sizes: sizes.join(", ") })}</p>}
+        {plan ? (
+          <p className="muted">
+            {sizes.length > 0
+              ? tr("On Taskdesk Cloud a bigger server is a bigger plan: {sizes}. Measure again after the change.", { sizes: sizes.join(", ") })
+              : tr("On Taskdesk Cloud a bigger server is a bigger plan. Measure again after the change.")}
+          </p>
+        ) : (
+          sizes.length > 0 && <p className="muted">{tr("Next step for {machine}: {sizes}. Measure again after the upgrade.", { machine, sizes: sizes.join(", ") })}</p>
+        )}
+        {plan && (
+          <Button size="sm" kbd="U" tip={tr("Change your plan on your Taskdesk Cloud account · U")} onClick={() => openPlan(plan)}>
+            {tr("Change plan")}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -138,6 +155,8 @@ export function LoadPage({ server }: { server: boolean }) {
   }, [days, machine]);
   const hasComputer = useRef(false);
   hasComputer.current = !!computer;
+  const planUrl = useRef<string | null>(null);
+  planUrl.current = cloudPlanUrl(h, machine === "computer" && !!computer);
   // ⌘K "Load: this server or your computer" (App.tsx): the same switch as M.
   useEffect(() => {
     // Right after the page opened the server's first answer may not be here yet: then the computer once it says one.
@@ -145,7 +164,8 @@ export function LoadPage({ server }: { server: boolean }) {
     window.addEventListener(LOAD_MACHINE, on);
     return () => window.removeEventListener(LOAD_MACHINE, on);
   }, []);
-  // D steps through 1 / 7 / 30 days, like on Usage; M between this server and your computer.
+  // D steps through 1 / 7 / 30 days, like on Usage; M between this server and your computer; U changes the plan on
+  // Taskdesk Cloud.
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || isTyping(e)) return;
@@ -153,6 +173,10 @@ export function LoadPage({ server }: { server: boolean }) {
       if (k === "d") {
         e.preventDefault();
         setDays((d) => DAYS[(DAYS.indexOf(d) + 1) % DAYS.length]);
+      } else if (k === "u" && planUrl.current) {
+        // U: change the plan on Taskdesk Cloud, when the verdict says upgrade.
+        e.preventDefault();
+        openPlan(planUrl.current);
       } else if (k === "m" && hasComputer.current) {
         // M switches between this server and your computer.
         e.preventDefault();

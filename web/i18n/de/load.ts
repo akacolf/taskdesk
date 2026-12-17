@@ -44,4 +44,8 @@ export const DE_LOAD: Record<string, string> = {
   'chats working there at once (most)': 'Chats dort gleichzeitig aktiv (höchstens)',
   'Load: this server or your computer': 'Auslastung: dieser Server oder dein Computer',
   'With a paired computer': 'Mit gekoppeltem Computer',
+  'On Taskdesk Cloud a bigger server is a bigger plan: {sizes}. Measure again after the change.': 'Bei Taskdesk Cloud ist ein größerer Server ein größerer Tarif: {sizes}. Nach dem Wechsel neu messen.',
+  'On Taskdesk Cloud a bigger server is a bigger plan. Measure again after the change.': 'Bei Taskdesk Cloud ist ein größerer Server ein größerer Tarif. Nach dem Wechsel neu messen.',
+  'Change your plan on your Taskdesk Cloud account · U': 'Tarif in deinem Taskdesk-Cloud-Konto ändern · U',
+  'Change plan': 'Tarif ändern',
 };

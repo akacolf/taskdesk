@@ -1662,6 +1662,8 @@ export type LoadHistory = {
   advice: { verdict: 'collecting' | 'ok' | 'watch' | 'upgrade'; reasons: { kind: 'cpu' | 'memory' | 'disk'; level: 'watch' | 'upgrade'; share?: number; pct?: number }[]; suggest: { cores?: number; memGb?: number; disk?: boolean } };
   /** Server mode: the person's paired computer (its history with `machine=computer`), null without one. */
   computer?: { name: string } | null;
+  /** Taskdesk Cloud, for an admin: the account page where the plan (the server's size) changes. */
+  cloudUrl?: string;
 };
 export type AwakeStatus = { on: boolean; working: number; holding: boolean; ready: boolean; command: string | null; lid?: boolean };
 export type CuaPermissions = { installed: boolean; accessibility: boolean; screenRecording: boolean };

@@ -8,6 +8,7 @@ import SwiftUI
 /// computer, a switch shows that computer's history too. Read only; it loads again every minute while it is open.
 struct LoadView: View {
     @EnvironmentObject var store: Store
+    @Environment(\.openURL) private var openURL
     @State private var days = 7
     @State private var onComputer = false
     @State private var history: LoadHistory?
@@ -112,6 +113,13 @@ struct LoadView: View {
         }
     }
 
+    /// Taskdesk Cloud, for an admin: the account page where the plan changes, with the upgrade verdict of the server's
+    /// own history (Load.tsx `cloudPlanUrl`).
+    private func cloudPlanURL(_ h: LoadHistory) -> URL? {
+        guard !onComputer, h.advice.verdict == "upgrade", let raw = h.cloudUrl, let url = URL(string: raw), url.scheme == "https" else { return nil }
+        return url
+    }
+
     /// The verdict with its reasons and the next size, in the web's words (Load.tsx `Verdict`).
     @ViewBuilder private func verdict(_ h: LoadHistory) -> some View {
         let a = h.advice, s = h.stats
@@ -141,7 +149,15 @@ struct LoadView: View {
                 } else {
                     ForEach(lines, id: \.self) { Text($0).font(.subheadline) }
                 }
-                if !sizes.isEmpty {
+                if let plan = cloudPlanURL(h) {
+                    // Taskdesk Cloud: a bigger server is a bigger plan, changed on the account page (Load.tsx `cloudPlanUrl`).
+                    Text(sizes.isEmpty
+                        ? tr("On Taskdesk Cloud a bigger server is a bigger plan. Measure again after the change.")
+                        : tr("On Taskdesk Cloud a bigger server is a bigger plan: {sizes}. Measure again after the change.", ["sizes": sizes.joined(separator: ", ")]))
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button(tr("Change plan")) { openURL(plan) }
+                        .buttonStyle(.bordered).controlSize(.small)
+                } else if !sizes.isEmpty {
                     Text(tr("Next step for {machine}: {sizes}. Measure again after the upgrade.", ["machine": machine, "sizes": sizes.joined(separator: ", ")]))
                         .font(.footnote).foregroundStyle(.secondary)
                 }

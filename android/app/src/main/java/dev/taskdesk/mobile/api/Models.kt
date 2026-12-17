@@ -458,6 +458,8 @@ data class ChatEvent(
     val advice: Advice = Advice(),
     /** A server with a paired computer: its name (`machine=computer` gives its history); null without one. */
     val computer: Computer? = null,
+    /** Taskdesk Cloud, for an admin: the account page where the plan (the server's size) changes. */
+    val cloudUrl: String? = null,
 ) {
     @Serializable data class Bucket(val at: Double = 0.0, val cpu: Double = 0.0, val mem: Double = 0.0, val busy: Double = 0.0)
     @Serializable data class Stats(

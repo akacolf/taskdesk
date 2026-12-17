@@ -44,4 +44,8 @@ export const ES_LOAD: Record<string, string> = {
   "Is your computer big enough for the chats that move there?": "¿Es tu ordenador lo bastante potente para los chats que se mueven allí?",
   "CPU busy in the busiest 5 % of the minutes. Above 80 %, Taskdesk sends no new chats there.": "CPU ocupada en el 5 % de minutos más cargados. Por encima del 80 %, Taskdesk no envía allí chats nuevos.",
   "chats working there at once (most)": "chats trabajando allí a la vez (máximo)",
+  "On Taskdesk Cloud a bigger server is a bigger plan: {sizes}. Measure again after the change.": "En Taskdesk Cloud, un servidor más grande es un plan mayor: {sizes}. Vuelve a medir tras el cambio.",
+  "On Taskdesk Cloud a bigger server is a bigger plan. Measure again after the change.": "En Taskdesk Cloud, un servidor más grande es un plan mayor. Vuelve a medir tras el cambio.",
+  "Change your plan on your Taskdesk Cloud account · U": "Cambia tu plan en tu cuenta de Taskdesk Cloud · U",
+  "Change plan": "Cambiar plan",
 };

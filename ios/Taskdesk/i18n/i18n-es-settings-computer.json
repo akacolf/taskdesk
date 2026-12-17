@@ -167,5 +167,8 @@
   "Picks per chat": "Elige por chat",
   "Connected for {when}": "Conectado durante {when}",
   "Default: agents use it when they name no computer": "Predeterminado: los agentes lo usan cuando no indican ningún ordenador",
-  "{n} % of its CPU in use": "{n} % de su CPU en uso"
+  "{n} % of its CPU in use": "{n} % de su CPU en uso",
+  "On Taskdesk Cloud a bigger server is a bigger plan: {sizes}. Measure again after the change.": "En Taskdesk Cloud, un servidor más grande es un plan mayor: {sizes}. Vuelve a medir tras el cambio.",
+  "On Taskdesk Cloud a bigger server is a bigger plan. Measure again after the change.": "En Taskdesk Cloud, un servidor más grande es un plan mayor. Vuelve a medir tras el cambio.",
+  "Change plan": "Cambiar plan"
 }

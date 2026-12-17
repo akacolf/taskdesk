@@ -404,7 +404,8 @@ export function register(router: Router) {
     if (parts[1] === 'awake' && method === 'GET') return json(res, 200, awakeStatus());
     // Settings › Load: the last 1 to 30 days of one-minute samples as chart buckets, stats and the upgrade verdict.
     // Server mode: `computer` names the person's paired computer (null without one); `?machine=computer` gives its
-    // history instead of the server's (loadhistory.ts keeps it while the computer is online).
+    // history instead of the server's (loadhistory.ts keeps it while the computer is online). `cloudUrl`: on a Taskdesk
+    // Cloud server, for an admin, the account page where the plan changes (the server's history only).
     if (parts[1] === 'system' && parts[2] === 'history' && method === 'GET') {
       const days = Math.min(30, Math.max(1, Math.round(Number(url.searchParams.get('days')) || 7)));
       const paired = isServer() ? macStatusOf(ctx.person).paired : null;
@@ -413,7 +414,10 @@ export function register(router: Router) {
         if (!paired) return json(res, 404, { error: 'No computer is paired.' });
         return json(res, 200, { ...loadHistory(days, computerDir(ctx.person)), computer });
       }
-      return json(res, 200, { ...loadHistory(days), computer });
+      // Taskdesk Cloud: a bigger server is a bigger plan, bought on the account page. Its address goes to the admins
+      // (who buy it); the apps show it with the upgrade verdict.
+      const cloud = isAdmin(ctx) ? cloudAccountUrl() : null;
+      return json(res, 200, { ...loadHistory(days), computer, ...(cloud ? { cloudUrl: cloud } : {}) });
     }
     if (parts[1] === 'system' && method === 'GET' && parts.length === 2) return json(res, 200, DEMO ? DEMO_SYSTEM : await systemStatus());
     if (parts[1] === 'system' && parts[2] === 'fix' && method === 'POST') {
