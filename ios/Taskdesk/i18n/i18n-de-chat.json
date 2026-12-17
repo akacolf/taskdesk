@@ -741,5 +741,11 @@
  "Sent to {title}.": "An {title} gesendet.",
  "Linear ({n})": "Linear ({n})",
  "Mode": "Modus",
- "Could not send": "Konnte nicht senden"
+ "Could not send": "Konnte nicht senden",
+  "Drive my screen": "Meinen Bildschirm steuern",
+  "Stop driving my screen": "Bildschirm nicht mehr steuern",
+  "Resume driving my screen": "Bildschirm wieder steuern lassen",
+  "Drive my screen on: the agent may use your pointer and keys while you watch": "Bildschirmsteuerung an: Der Agent darf Zeiger und Tastatur nutzen, während du zusiehst",
+  "Drive my screen off": "Bildschirmsteuerung aus",
+  "Drive my screen resumed": "Bildschirmsteuerung fortgesetzt"
 }

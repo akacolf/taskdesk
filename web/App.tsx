@@ -103,6 +103,8 @@ import { amAdmin, canDo, filterTasks, isMine, nextWho, isMultiplayer, myBot, myI
 import { HANDOVER_EVENT, OFFER_HEAD, handoverShown, offeredToMe, withOffers } from "./takeover.ts";
 import { Avatar } from "./Team.tsx";
 import { AccountRow } from "./AccountRow.tsx";
+import { setScreen, useScreenWatch } from "./ScreenBanner.tsx";
+import { heldChat, screenState } from "./screen.ts";
 import { LANGUAGES, getLang, langOf, serverText, setLang, t as tr, useLang, type Lang, uiLocale, whenAt } from "./i18n.ts";
 import { setThemePref, themeOf, useThemePref } from "./theme.ts";
 
@@ -2598,6 +2600,18 @@ export function App() {
     },
     [flash, denied],
   );
+  // ⌥D: Drive my screen (server/screenhold.ts): the agent of the person's own chat may use their computer's pointer and
+  // keys while they watch; again to stop it.
+  const toggleScreen = useCallback(
+    (t: Task) => {
+      if (!isMine(t)) return Promise.resolve(flash(tr("Only the owner of this chat lets it drive their screen.")));
+      if (!t.screen && (t.incognito || t.status === "archived")) return Promise.resolve(flash(tr("Drive my screen works in an open chat that is not incognito.")));
+      return setScreen(t, { on: !t.screen });
+    },
+    [flash],
+  );
+  // The desktop app on this computer shows the sign and watches for the person's input while their chat holds the screen.
+  useScreenWatch(useMemo(() => heldChat(serverTasks, isMine), [serverTasks]));
   const renameTask = useCallback(
     (t: Task, title: string) => {
       if (denied(t, "rename")) return Promise.resolve();
@@ -5278,6 +5292,27 @@ export function App() {
         when: !!task && !task.incognito && providerCan(task.provider, "compact"),
         run: () => task && void compactTask(task),
       },
+      ...(task && screenState(task) === "paused"
+        ? [
+            {
+              id: "screen-resume",
+              label: tr("Resume driving my screen"),
+              group: "This chat",
+              hint: tr("You took over: the agent may use your pointer and keys again"),
+              when: isMine(task),
+              run: () => void setScreen(task, { resume: true }),
+            },
+          ]
+        : []),
+      {
+        id: "screen",
+        label: task?.screen ? tr("Stop driving my screen") : tr("Drive my screen"),
+        group: "This chat",
+        keys: "⌥ D",
+        hint: task?.screen ? tr("The agent goes on in the background") : tr("The agent may use your computer's pointer and keys while you watch; move the mouse or press a key to take over"),
+        when: !!task && isMine(task) && !task.incognito && task.status !== "archived",
+        run: () => task && void toggleScreen(task),
+      },
       {
         id: "run-now",
         label: tr("Run the scheduled chat now"),
@@ -6869,7 +6904,7 @@ export function App() {
         report ||
         e.metaKey ||
         e.ctrlKey ||
-        (e.altKey && !((/^Digit[1-9]$/.test(e.code) || e.code === "KeyR") && !e.shiftKey))
+        (e.altKey && !((/^Digit[1-9]$/.test(e.code) || e.code === "KeyR" || e.code === "KeyD") && !e.shiftKey))
       )
         return;
       // The reply box is open but lost focus without a click elsewhere (a re-render): letters are text, never shortcuts. Put them into the box.
@@ -6946,6 +6981,7 @@ export function App() {
       if (e.altKey) {
         if (e.code === "KeyR" && task && !creating && !LIST_PAGES.has(routeRef.current.page))
           act(() => !denied(task, "rename") && document.querySelector<HTMLButtonElement>(".title-btn")?.click());
+        else if (e.code === "KeyD" && kt && !creating) act(() => void toggleScreen(kt));
         else if (/^Digit[1-9]$/.test(e.code) && task)
           act(() => window.dispatchEvent(new CustomEvent(EXPLAIN, { detail: Number(e.code.slice(5)) - 1 })));
         return;

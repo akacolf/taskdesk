@@ -79,6 +79,6 @@ export function refusalText(why, who = 'the person', where = 'the Mac') {
     'Stay in the background: element tokens (AX), background pixel clicks, set_value, invoke_menu, browser_* tools ' +
     'with their default delivery, browser_pointer, launch_app (it launches in the background; with `urls` it opens a page in the browser without fronting it). ' +
     'Open/Save panels: in list view (view menu button, then "List"), click a row\'s AXRow by element_token to select it, then press the panel\'s Open button; a sidebar place takes action "open" (it works even when it reports -25205). ' +
-    `If a step truly needs the front window, ask ${who} to do that one step.`
+    `If a step truly needs the front window, ask ${who} to do that one step, or to turn on Drive my screen for this chat (⌥D) if they want to watch you do it.`
   )
 }

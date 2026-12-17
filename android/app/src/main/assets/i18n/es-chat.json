@@ -681,5 +681,11 @@
   "Thursday": "jueves",
   "Friday": "viernes",
   "Saturday": "sábado",
-  "File overlap": "Solapamiento de archivos"
+  "File overlap": "Solapamiento de archivos",
+  "Drive my screen": "Controlar mi pantalla",
+  "Stop driving my screen": "Dejar de controlar mi pantalla",
+  "Resume driving my screen": "Reanudar el control de mi pantalla",
+  "Drive my screen on: the agent may use your pointer and keys while you watch": "Control de pantalla activado: el agente puede usar tu puntero y teclado mientras miras",
+  "Drive my screen off": "Control de pantalla desactivado",
+  "Drive my screen resumed": "Control de pantalla reanudado"
 }

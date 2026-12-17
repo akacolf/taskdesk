@@ -1313,6 +1313,19 @@ private fun ChatOverflowMenu(
             enabled = !offline,
             onClick = { onDismiss(); actions.act("compact", emptyMap()) {} },
         )
+        // Drive my screen (web ⌥D): the person's own chat lets its agent use their computer's pointer and keys.
+        if (ChatMenu.drivesScreen(task, me)) {
+            if (task.screen?.paused != null) DropdownMenuItem(
+                text = { Text(tr("Resume driving my screen")) },
+                enabled = !offline,
+                onClick = { onDismiss(); actions.act("screen", mapOf("resume" to true)) {} },
+            )
+            DropdownMenuItem(
+                text = { Text(if (task.screen != null) tr("Stop driving my screen") else tr("Drive my screen")) },
+                enabled = !offline,
+                onClick = { onDismiss(); actions.act("screen", mapOf("on" to (task.screen == null))) {} },
+            )
+        }
         val runsOn = if (developer) ChatMenu.placesFor(task, places) else emptyList()
         if (runsOn.isNotEmpty()) {
             HorizontalDivider()

@@ -57,6 +57,7 @@ import { CHAT_WINDOW, FULL_WINDOW, compactWindow } from '../env.ts';
 import { SLASH_OUT, slashOutput, type SlashData, type SlashOutName } from '../slashout.ts';
 import { costOf, flushUsage, loadRows } from '../usagelog.ts';
 import { planOf } from '../../web/plan.ts';
+import { endHold, resumeHold, startHold, watchReport } from '../screenhold.ts';
 import { activity, byOf, refOf } from '../activity.ts';
 import { addJob, checkCron, normalizeCron } from '../addjob.ts';
 import { botDirOf } from '../../web/botdir.ts';
@@ -1676,6 +1677,29 @@ export function register(router: Router) {
           const left = value?.until ? ` for ${priorityLeft({ priority: value })}` : '';
           activity(task.id, 'priority', on ? `Priority${left}: pinned at the top, its questions pop up` : 'Priority off', { by: byOf(ctx, task.id) });
           return json(res, 200, { ok: true, priority: value });
+        }
+        if (action === 'screen') {
+          // Drive my screen (screenhold.ts, #4552): the person's own clicks only, never an agent's (like letting the
+          // computer run without asking, routes/mac.ts), and only the owner's: it drives the owner's computer.
+          if (personOnly(ctx)) return json(res, 403, { error: 'Only the person lets an agent drive their screen, by their own click.' });
+          if (isMultiplayer() && (task.owner ?? null) !== ctx.person) return json(res, 403, { error: 'Only the owner of this chat lets it drive their screen.' });
+          // The desktop app on the computer reports in while it shows the sign: watched, and the person's own input.
+          if (body.watch === true) {
+            const ago = typeof body.inputAgoMs === 'number' && Number.isFinite(body.inputAgoMs) ? body.inputAgoMs : null;
+            watchReport(task.owner ?? null, ago);
+            return json(res, 200, { ok: true, screen: getTask(task.id)?.screen ?? null });
+          }
+          if (body.resume === true) {
+            if (!task.screen) return json(res, 409, { error: 'Drive my screen is not on for this chat.' });
+            resumeHold(task);
+            return json(res, 200, { ok: true, screen: getTask(task.id)?.screen ?? null });
+          }
+          if (body.on === false) {
+            endHold(task.id, 'person');
+            return json(res, 200, { ok: true, screen: null });
+          }
+          if (task.status === 'archived' || task.incognito) return json(res, 400, { error: 'Drive my screen works in an open chat that is not incognito.' });
+          return json(res, 200, { ok: true, screen: startHold(task) });
         }
         if (action === 'side') {
           // The person's +, or this task's own agent (open_side_chat): another task's agent does not start a session in

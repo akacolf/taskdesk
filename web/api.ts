@@ -67,6 +67,8 @@ export type NowInfo = { text: string; key?: string; vars?: Record<string, string
  *  the agent's own words). */
 export const nowText = (n: NowInfo): string => (n.key ? stepLabel({ labelKey: n.key, labelVars: n.vars, labelSub: n.sub }, tr) : serverText(n.text));
 
+export type ScreenHold = { since: number; until: number; paused: number | null; watched: boolean };
+
 export type Task = {
   /** "whatsapp": the person's WhatsApp chat (the Personal Assistant): its own chat, never in the task lists. */
   channel?: 'whatsapp' | 'inbox';
@@ -98,6 +100,9 @@ export type Task = {
   traits?: Traits;
   /** A priority task (web/priority.ts): pinned at the top, its cards pop up over other tasks (Peek.tsx). */
   priority?: Priority | null;
+  /** Drive my screen (server/screenhold.ts): this chat's agent may use the computer's real pointer and keys while the
+   *  person watches. `paused`: the person took over; `watched`: the desktop app on that computer shows the sign. */
+  screen?: ScreenHold | null;
   /** Smart order (server/rank.ts): 1 = most important in Needs you. */
   rank?: number | null;
   /** Pinned per person (web/pins.ts): person id ('' in single-user mode) → when they pinned it. */
@@ -429,7 +434,7 @@ export type TodoFields = { text?: string; notes?: string; group?: string | null;
 export type UserBy = 'person' | 'orchestrator' | 'system' | 'coordinator';
 /** Where a user message sits in the Claude Code session (server/store.ts): set once it went in; `queued` while the agent has not read it. */
 export type SessionRef = { uuid?: string; parentUuid?: string | null; sessionId?: string; queued?: boolean; /** Send now was pressed: the agent's step is stopping, it reads this at once */ sendingNow?: boolean; /** web only: shown at once, the service does not have it yet */ local?: true; /** web only, with `local`: `sent` the service answered OK (its copy is on the way), `failed` it did not get through (Retry) (unsent.ts) */ sendState?: 'sent' | 'failed' };
-export type Act = 'split' | 'kept' | 'merge' | 'closed' | 'account' | 'provider' | 'clear' | 'place' | 'schedule' | 'unschedule' | 'remind' | 'unremind' | 'reminded' | 'archive' | 'unarchive' | 'reply' | 'stop' | 'resume' | 'rename' | 'access' | 'report' | 'priority' | 'page' | 'widget' | 'import' | 'clipboard' | 'overlap';
+export type Act = 'split' | 'kept' | 'merge' | 'closed' | 'account' | 'provider' | 'clear' | 'place' | 'schedule' | 'unschedule' | 'remind' | 'unremind' | 'reminded' | 'archive' | 'unarchive' | 'reply' | 'stop' | 'resume' | 'rename' | 'access' | 'report' | 'priority' | 'page' | 'widget' | 'import' | 'clipboard' | 'overlap' | 'screen';
 /** One field of a card's form (ask_user `fields`). */
 export type CardField = { label: string; placeholder?: string; value?: string; kind?: 'long' | 'code' };
 
@@ -936,6 +941,8 @@ const rawApi = {
   setContext: (id: string, window: 'full' | 'default') => call<{ ok: boolean; contextWindow: number | null }>('POST', `/api/tasks/${id}/context`, { window }),
   /** Compact the session now (Claude Code's /compact, ⇧C): the agent summarizes the conversation and goes on from it. */
   compact: (id: string) => call<{ ok: boolean }>('POST', `/api/tasks/${id}/compact`, {}),
+  /** Drive my screen (server/screenhold.ts): `{on}` start or stop, `{resume}` after the person took over, `{watch, inputAgoMs}` the desktop app's reports. */
+  screen: (id: string, body: { on?: boolean; resume?: boolean; watch?: boolean; inputAgoMs?: number | null }) => call<{ ok: boolean; screen: ScreenHold | null }>('POST', `/api/tasks/${id}/screen`, body),
   /** A new conversation in this task (Claude Code's /clear): the next message starts a new session; the chat stays. */
   /** /context, /status, /usage, /todos, /agents: their result goes into the chat (server/slashout.ts). */
   slashOut: (id: string, name: string) => call<{ ok: boolean }>('POST', `/api/tasks/${id}/slash`, { name }),

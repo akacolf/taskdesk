@@ -340,6 +340,8 @@ const TASK_ACTIONS = new Set(['reply', 'react', 'send-now', 'cancel-queued', 'ex
   // Take a Bot over that its owner offered to the person, or say no (handover.ts checks it is their own click; the
   // phone's bearer token is the person's, never an agent's).
   'take-bot',
+  // Drive my screen (screenhold.ts): start, stop and resume from the phone; the route checks it is the person's own.
+  'screen',
   // The model of a task (the phone apps' model picker; the route checks the provider, as on the web), and its options
   // (reasoning, speed, …; the route checks them with parseTraits).
   'model', 'traits', 'route-mode',

@@ -736,5 +736,11 @@
   "Reminder due": "Rappel arrivé à échéance",
   "Chat split": "Discussion scindée",
   "Chats merged": "Discussions fusionnées",
-  "Chat imported": "Discussion importée"
+  "Chat imported": "Discussion importée",
+  "Drive my screen": "Piloter mon écran",
+  "Stop driving my screen": "Ne plus piloter mon écran",
+  "Resume driving my screen": "Reprendre le pilotage de mon écran",
+  "Drive my screen on: the agent may use your pointer and keys while you watch": "Pilotage de l’écran activé : l’agent peut utiliser votre pointeur et votre clavier pendant que vous regardez",
+  "Drive my screen off": "Pilotage de l’écran désactivé",
+  "Drive my screen resumed": "Pilotage de l’écran repris"
 }

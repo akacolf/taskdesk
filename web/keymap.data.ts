@@ -253,6 +253,7 @@ export const KEYMAP: KeyAction[] = [
   { id: 'task.priority-open', group: 'This chat', label: 'Open the priority chat that needs you (the pop-up)', keys: ['⌘J'], where: PEEK },
   { id: 'task.priority-later', group: 'This chat', label: 'The priority chat: later', keys: ['⇧⌘J'], where: PEEK },
   { id: 'task.priority-answer', group: 'This chat', label: 'The priority chat: quick answer', keys: ['⌥⌘J'], where: PEEK },
+  { id: 'task.screen', group: 'This chat', label: "Drive my screen on or off: the agent may use your computer's pointer and keys while you watch", keys: ['⌥D'] },
   { id: 'task.compact', group: 'This chat', label: 'Compact the chat: the agent summarizes and goes on from the summary', keys: ['⇧C'] },
   { id: 'task.run-next', group: 'This chat', label: 'Schedule: run the next run now (without its gate)', keys: ['⇧F'] },
   { id: 'task.pause-runs', group: 'This chat', label: 'Schedule: pause or resume the runs', keys: ['⇧Z'] },

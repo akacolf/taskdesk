@@ -46,6 +46,9 @@ data class TaskItem(
     /** Priority (server Task.priority, ms epoch): pinned at the top, an amber bolt, its cards push as urgent. Active
      *  while `until` is null or ahead (`isPriority`, Priority.kt). */
     val priority: PriorityMark? = null,
+    /** Drive my screen (server/screenhold.ts): this chat's agent may use the computer's real pointer and keys while the
+     *  person watches. `paused`: the person took over (ms); `watched`: the desktop app on that computer shows the sign. */
+    val screen: ScreenHold? = null,
     /** Sort by urgency (server rank.ts, the person's `smartOrder`): 1 = most important in Needs you; null: not ranked. */
     val rank: Int? = null,
     /** Pinned tasks, each person's own (web/pins.ts, Pins.kt): person id → when they pinned it ("" in single-user mode). */
@@ -87,6 +90,7 @@ data class TaskItem(
     /** `to`: the person it is offered to; `from`: the owner who offered it; `at`: when (ms). */
     @Serializable data class OwnerOffer(val to: String = "", val from: String? = null, val at: Double? = null, val taken: Boolean? = null)
     @Serializable data class PriorityMark(val at: Double = 0.0, val until: Double? = null)
+    @Serializable data class ScreenHold(val since: Double = 0.0, val until: Double = 0.0, val paused: Double? = null, val watched: Boolean = false)
     /** All local browser pages of this task, preferring `localBrowserPages` and falling back to legacy `previews`. */
     val effectiveLocalBrowserPages: List<PreviewRef> get() = localBrowserPages ?: previews.orEmpty()
 

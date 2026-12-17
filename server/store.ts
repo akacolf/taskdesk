@@ -103,6 +103,10 @@ export type Task = {
    *  tasks (web/Peek.tsx) and push as time-sensitive. `until` ends it by itself (null: until turned off); see
    *  `isPriority` in web/priority.ts. */
   priority?: { at: number; until: number | null } | null;
+  /** Drive my screen (server/screenhold.ts, #4552): the person lets this task's agent use their computer's real pointer
+   *  and keys while they watch, until `until`. `paused`: when the person took over with their own input (null: not);
+   *  `watched`: the desktop app on the computer reports in (shows the sign, hands control back). Ends at a restart. */
+  screen?: { since: number; until: number; paused: number | null; watched: boolean } | null;
   /** Smart order (rank.ts): 1 = most important of the tasks in Needs you, set quietly in the background. */
   rank?: number | null;
   /** Pinned per person (like Claude desktop's pinned sessions; `pin` action, I on the web): person id ('' in
@@ -273,7 +277,7 @@ export type Task = {
 };
 
 /** What an activity row says happened (its icon). */
-export type Act = 'split' | 'kept' | 'merge' | 'closed' | 'account' | 'provider' | 'clear' | 'place' | 'schedule' | 'unschedule' | 'remind' | 'unremind' | 'reminded' | 'archive' | 'unarchive' | 'reply' | 'stop' | 'resume' | 'rename' | 'access' | 'report' | 'priority' | 'page' | 'widget' | 'import' | 'clipboard' | 'overlap';
+export type Act = 'split' | 'kept' | 'merge' | 'closed' | 'account' | 'provider' | 'clear' | 'place' | 'schedule' | 'unschedule' | 'remind' | 'unremind' | 'reminded' | 'archive' | 'unarchive' | 'reply' | 'stop' | 'resume' | 'rename' | 'access' | 'report' | 'priority' | 'page' | 'widget' | 'import' | 'clipboard' | 'overlap' | 'screen';
 
 export type CreatedBy = { kind: 'person'; person: string } | { kind: 'agent'; taskId: string } | { kind: 'workflow'; taskId: string };
 

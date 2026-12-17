@@ -2780,7 +2780,7 @@ async function taskServers(task: Task, run: Run, owner: Person | null, remote: b
       const computer = cua === 'cua_mac' ? 'mac' : (liveComputerPlatform(who) ?? 'windows');
       // The Mac's config stays as it was (its proxy key and tool cache); the others name their platform.
       const cfg = { type: 'mac', person: who, command: 'cua-driver', args: ['mcp'], ...(computer === 'mac' ? {} : { computer }) };
-      servers[cua] = proxyServer(owner ? `${cua}@${owner.id}` : cua, cfg as unknown as McpServerConfig, os.homedir());
+      servers[cua] = proxyServer(owner ? `${cua}@${owner.id}` : cua, cfg as unknown as McpServerConfig, os.homedir(), { task: task.id });
     }
   }
   // A fresh scheduled run whose job names its connectors gets only those (plus Taskdesk's tools): a quiet run then

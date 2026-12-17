@@ -112,4 +112,5 @@ export const DE_KEYBINDINGS: Record<string, string> = {
   'This server or your computer': 'Dieser Server oder dein Computer',
   'Load, with a paired computer': 'Auslastung, mit einem gekoppelten Computer',
   'Hand over to…: offer the chat to another person; it moves once they accept': 'Übergeben an…: den Chat einer anderen Person anbieten; er wechselt, sobald die Person annimmt',
+  'Drive my screen on or off: the agent may use your computer\'s pointer and keys while you watch': 'Bildschirmsteuerung an oder aus: Der Agent darf Zeiger und Tastatur deines Computers nutzen, während du zusiehst',
 };

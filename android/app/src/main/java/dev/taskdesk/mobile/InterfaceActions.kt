@@ -72,6 +72,7 @@ object InterfaceActions {
         "chat.clear",
         "chat.context",
         "chat.priority",
+        "chat.screen",
         "chat.pin",
         "chat.export",
         "chat.share",

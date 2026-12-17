@@ -682,5 +682,11 @@
   "1 reply": "1 Antwort",
   "{n} replies": "{n} Antworten",
   "Show the agent's answer": "Antwort des Agenten zeigen",
-  "Edit: back into the reply box, out of the queue": "Bearbeiten: zurück ins Antwortfeld, raus aus der Warteschlange"
+  "Edit: back into the reply box, out of the queue": "Bearbeiten: zurück ins Antwortfeld, raus aus der Warteschlange",
+  "Drive my screen": "Meinen Bildschirm steuern",
+  "Stop driving my screen": "Bildschirm nicht mehr steuern",
+  "Resume driving my screen": "Bildschirm wieder steuern lassen",
+  "Drive my screen on: the agent may use your pointer and keys while you watch": "Bildschirmsteuerung an: Der Agent darf Zeiger und Tastatur nutzen, während du zusiehst",
+  "Drive my screen off": "Bildschirmsteuerung aus",
+  "Drive my screen resumed": "Bildschirmsteuerung fortgesetzt"
 }

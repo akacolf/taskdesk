@@ -1049,6 +1049,16 @@ final class Store: ObservableObject {
         if await run(t.id, "pin", body: ["on": on], patch: patch) { show(on ? tr("Pinned") : tr("Unpinned"), icon: on ? "pin.fill" : "pin.slash") }
     }
 
+    /// Drive my screen (server/screenhold.ts): on, off, or resume after the person took over. The person's own chat only;
+    /// the desktop app on their computer shows the sign and hands control back (web/ScreenBanner.tsx).
+    func setScreen(_ t: TaskItem, on: Bool? = nil, resume: Bool = false) async {
+        let body: [String: Any] = resume ? ["resume": true] : ["on": on ?? (t.screen == nil)]
+        let starting = !resume && (on ?? (t.screen == nil))
+        if await run(t.id, "screen", body: body) {
+            show(resume ? tr("Drive my screen resumed") : starting ? tr("Drive my screen on: the agent may use your pointer and keys while you watch") : tr("Drive my screen off"), icon: "cursorarrow.rays")
+        }
+    }
+
     func isUnread(_ t: TaskItem) -> Bool { Unread.isUnread(t, pinWho) }
     /// Mark a task read (looked at) or unread for me; the title turns bold or plain at once.
     func markSeen(_ t: TaskItem, unread: Bool) async {

@@ -1948,6 +1948,13 @@ struct TaskChat: View {
                 if store.developer, t.incognito != true, !t.busy, t.status != "working" {
                     Button(tr("Compact chat"), systemImage: "arrow.down.right.and.arrow.up.left") { Task { await store.run(taskId, "compact") } }
                 }
+                // Drive my screen (web ⌥D): the person's own chat lets its agent use their computer's pointer and keys.
+                if own, t.incognito != true, t.status != "archived" || t.screen != nil {
+                    if t.screen?.paused != nil {
+                        Button(tr("Resume driving my screen"), systemImage: "cursorarrow.motionlines") { Task { await store.setScreen(t, resume: true) } }
+                    }
+                    Button(t.screen != nil ? tr("Stop driving my screen") : tr("Drive my screen"), systemImage: "cursorarrow.rays") { Task { await store.setScreen(t) } }
+                }
                 // Two columns: the server browser here instead of a bar button (see the toolbar).
                 if store.hasBrowser, let browserBeside {
                     Button(tr("Server browser"), systemImage: "globe") { browserBeside(nil) }

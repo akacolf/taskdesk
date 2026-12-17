@@ -26,6 +26,7 @@ import { readLive, updateLive } from './accounts.ts';
 import { ReadBuffer, serializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import { spawnOnMac, type MacProc } from './macchannel.ts';
 import { realPointerUse, realPointerRefusal, withPanelNote, PANEL_NOTE } from './macpointer.ts';
+import { callEnd, callStart, holdDecision, takeHoldNote } from './screenhold.ts';
 import { userName } from './settings.ts';
 import { DEFAULT_SERVICE, findSecret } from './secrets.ts';
 import { APP_TOKEN_KEY, loadToken } from '../kit/lib/github.mjs';
@@ -433,6 +434,8 @@ export type ProxyOpts = {
   tabs?: { task: string; mark: (task: string | null, tool?: string) => void };
   /** Shared cache key for initialize / tools/list when each task uses its own upstream process (e.g. browser_mac). */
   cacheKey?: string;
+  /** Cua Driver on the person's computer: the task whose calls these are (Drive my screen, screenhold.ts). */
+  task?: string;
 };
 
 /**
@@ -519,11 +522,17 @@ export function proxyServer(name: string, config: McpServerConfig, cwd = os.home
         }
         // Cua Driver on the person's computer (Mac, Windows PC, Linux desktop) stays in the background: never their real
         // pointer or focus.
-        const why = (cfg.type as string | undefined) === 'mac' && call?.name ? realPointerUse(call.name, call.arguments) : null;
-        if (why) {
-          void t.send({ jsonrpc: '2.0', id: m.id, result: realPointerRefusal(why, userName(cfg.person ?? null), macOs(cfg)) } as JSONRPCMessage).catch(() => {});
+        // Drive my screen (screenhold.ts): a task the person lets drive their screen passes, while the hold is live.
+        const cua = (cfg.type as string | undefined) === 'mac' && !!call?.name;
+        const why = cua ? realPointerUse(call!.name!, call!.arguments) : null;
+        const hold = why && opts.task ? holdDecision(cfg.person ?? null, opts.task, call!.name!, call!.arguments) : null;
+        if (why && !hold?.ok) {
+          const result = hold && !hold.ok ? { isError: true, content: [{ type: 'text', text: hold.text.replace(/^Refused:/, 'Refused by Taskdesk:') }] } : realPointerRefusal(why, userName(cfg.person ?? null), macOs(cfg));
+          void t.send({ jsonrpc: '2.0', id: m.id, result } as JSONRPCMessage).catch(() => {});
           return;
         }
+        const holdTask = cua ? opts.task : undefined;
+        if (holdTask) callStart(holdTask);
         const ac = new AbortController();
         inflight.set(m.id, ac);
         const tabs = opts.tabs;
@@ -559,6 +568,11 @@ export function proxyServer(name: string, config: McpServerConfig, cwd = os.home
               else if (call.name === 'select_page' && typeof pid === 'number') page = pid;
               else if (call.name === 'close_page' && pid === page) page = null;
             }
+            const note = holdTask && r.result ? takeHoldNote(holdTask) : null;
+            if (note) {
+              const res = r.result as ToolResult;
+              r = { ...r, result: { ...res, content: [...(Array.isArray(res.content) ? res.content : []), { type: 'text', text: note }] } };
+            }
             if (macOs(cfg) && call?.name && r.result) return { ...r, result: withPanelNote(call.name, r.result) };
             return r;
           })
@@ -573,6 +587,7 @@ export function proxyServer(name: string, config: McpServerConfig, cwd = os.home
             void t.send({ jsonrpc: '2.0', id: m.id, error: { code, message: err.message ?? String(e), ...(err.data !== undefined ? { data: err.data } : {}) } } as JSONRPCMessage).catch(() => {});
           })
           .finally(() => {
+            if (holdTask) callEnd(holdTask);
             if (inflight.get(m.id) === ac) inflight.delete(m.id);
           });
       };

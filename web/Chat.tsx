@@ -55,6 +55,7 @@ import { providerOf } from "./provideraccount.ts";
 import { creditBalance, isCreditOffer, limitOffers } from "./defaultModel.ts";
 import { Md, ago, duration, kTok, tildify } from "./md.tsx";
 import { MacCmd, NotRun, SiteLoginRequests } from "./Mac.tsx";
+import { ScreenBanner } from "./ScreenBanner.tsx";
 import { HANDOVER_EVENT, handoverShown, proposalShown } from "./takeover.ts";
 import { stickToEnd } from "./stickend.ts";
 import { NewMessagesPill, useChatScroll } from "./ChatScroll.tsx";
@@ -3372,6 +3373,7 @@ export function Chat(props: {
               onWrite={onWriteOnce}
             />
           )}
+          {task.screen && <ScreenBanner task={task} />}
           {task.pending === "limit" && task.status === "input" && (
             <div className="limit-banner">
               <span>

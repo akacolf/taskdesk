@@ -1,0 +1,13 @@
+export const HOLD_MAX_MS: number;
+export const HOLD_IDLE_MS: number;
+export const WATCH_MS: number;
+export const INPUT_GRACE_MS: number;
+export const HOOK_CALL_MS: number;
+export type HoldView = { since: number; until: number; paused?: boolean | number | null; lastCallAt?: number; watchAt?: number };
+export function sensitiveTarget(tool: string, args: unknown, depth?: number): string | null;
+export function holdBlocked(hold: HoldView | null, now?: number): 'none' | 'paused' | 'time' | 'idle' | 'unwatched' | null;
+export function personInput(o: { at: number; busy?: number; lastEnd?: number; since?: number }): boolean;
+export function holdFile(env?: Record<string, string | undefined>): string;
+export function readHold(task: string | undefined, file?: string): HoldView | null;
+export function holdRefusal(why: string, who?: string): string;
+export function holdNote(who: string, untilText: string): string;

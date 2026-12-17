@@ -837,6 +837,17 @@ ipcMain.handle('speech:mics', (e, order) => {
   return true;
 });
 
+// Drive my screen (screensign.cjs, server/screenhold.ts): the page shows the sign over the screen while one of the
+// person's chats may drive it, and gets every report of the person's own input to pass on to the server.
+let screenSign = null;
+ipcMain.handle('screen:sign', (e, state) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  screenSign ??= require('./screensign.cjs').createScreenSign({ BrowserWindow, screen, powerMonitor, report: (agoMs) => win?.webContents.send('screen:input', agoMs) });
+  screenSign.set(state && typeof state === 'object' ? { text: String(state.text ?? '').slice(0, 200) } : null);
+  return true;
+});
+app.on('will-quit', () => screenSign?.stop());
+
 // The Needs you sound (web/sound.ts asks first): none on a Mac whose output device is also an input while the
 // microphone is not granted, since playing it there makes macOS ask for the microphone (soundgate.cjs, #1374).
 ipcMain.handle('sound:allowed', (e) => {
@@ -1512,6 +1523,7 @@ function createWindow() {
   win.on('restore', () => win?.webContents.invalidate());
   win.on('closed', () => {
     win = null;
+    screenSign?.stop(); // nobody passes the person's input on without the page: the hold is no longer watched
     createFlow?.leave(); // the provider token lives only as long as the window
     setupOpen = false; // a new window starts on the server again (the setup being watched goes on)
     // Taskdesk Cloud: no polling without its page; a sign-in that waits for the browser stays (its link opens it again).

@@ -108,4 +108,5 @@ export const FR_KEYBINDINGS: Record<string, string> = {
   "Load, with a paired computer": "Charge, avec un ordinateur jumelé",
   "Hand over to…: offer the chat to another person; it moves once they accept": "Transférer à… : proposer la discussion à une autre personne ; elle est transférée dès qu’elle accepte",
   "Rename the open chat": "Renommer le chat ouvert",
+  "Drive my screen on or off: the agent may use your computer's pointer and keys while you watch": "Pilotage de l’écran activé ou désactivé : l’agent peut utiliser le pointeur et le clavier de votre ordinateur pendant que vous regardez",
 };

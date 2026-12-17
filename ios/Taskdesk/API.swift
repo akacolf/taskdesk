@@ -132,6 +132,9 @@ struct TaskItem: Codable, Identifiable, Equatable {
     /// A priority task (server: `priority`, ms epoch): pinned on top of its list, an amber ⚡, its cards push as
     /// time-sensitive. `until`: when it ends by itself, nil = until the person turns it off.
     var priority: Priority?
+    /// Drive my screen (server/screenhold.ts): this chat's agent may use the computer's real pointer and keys while the
+    /// person watches. `paused`: the person took over (ms); `watched`: the desktop app on that computer shows the sign.
+    var screen: ScreenHold?
     /// "Sort by urgency" (server/rank.ts): 1 = the most important task in Needs you, set quietly by the server while the
     /// person's `smartOrder` is on; nil otherwise. The Needs-you list sorts by it (ListSettings.rankFirst).
     var rank: Int?
@@ -143,6 +146,7 @@ struct TaskItem: Codable, Identifiable, Equatable {
     var seen: [String: Double]?
 
     struct Priority: Codable, Equatable { var at: Double; var until: Double? }
+    struct ScreenHold: Codable, Equatable { var since: Double; var until: Double; var paused: Double?; var watched: Bool? }
     /// Priority is on: set and not run out (`now` in ms).
     func isPriority(now: Double) -> Bool {
         guard let p = priority else { return false }

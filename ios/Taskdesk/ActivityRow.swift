@@ -22,7 +22,7 @@ enum Activities {
         "page": "globe", "widget": "visual", "split": "split", "kept": "kept", "merge": "merge", "closed": "closed", "account": "account",
         "provider": "model", "place": "server", "schedule": "repeat", "unschedule": "repeat", "remind": "bell", "reminded": "bell",
         "unremind": "bellOff", "archive": "archive", "unarchive": "unarchive", "reply": "message", "stop": "stop", "resume": "play",
-        "rename": "pencil", "access": "lock", "report": "bug", "clipboard": "copy", "priority": "priority", "import": "import", "overlap": "merge",
+        "rename": "pencil", "access": "lock", "report": "bug", "clipboard": "copy", "priority": "priority", "import": "import", "overlap": "merge", "screen": "visual",
     ]
 
     /// The icon's name: the server's, else by the act.

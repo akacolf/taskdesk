@@ -577,5 +577,15 @@
   "Send the recommended answer": "Empfohlene Antwort senden",
   "Archive##verb": "Archivieren",
   "Remind in 1 hour": "In 1 Stunde erinnern",
-  "Reply": "Antworten"
+  "Reply": "Antworten",
+  "Drive my screen on until {time}: the agent may use the pointer and keys while you watch": "Bildschirmsteuerung an bis {time}: Der Agent darf Zeiger und Tastatur nutzen, während du zusiehst",
+  "Drive my screen off": "Bildschirmsteuerung aus",
+  "Drive my screen resumed": "Bildschirmsteuerung fortgesetzt",
+  "Drive my screen paused: you took over": "Bildschirmsteuerung pausiert: Du hast übernommen",
+  "Drive my screen ended with the turn": "Bildschirmsteuerung endete mit dem Durchgang",
+  "Drive my screen ended: the chat waits for you": "Bildschirmsteuerung beendet: Der Chat wartet auf dich",
+  "Drive my screen ended: its time ran out": "Bildschirmsteuerung beendet: Die Zeit ist abgelaufen",
+  "Drive my screen ended: no step on the screen for a while": "Bildschirmsteuerung beendet: eine Weile kein Schritt auf dem Bildschirm",
+  "Drive my screen moved to another chat": "Bildschirmsteuerung ging an einen anderen Chat",
+  "Drive my screen ended: the chat was archived": "Bildschirmsteuerung beendet: Der Chat wurde archiviert"
 }

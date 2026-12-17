@@ -58,6 +58,11 @@ object ChatMenu {
      *  busy=false; #1357). The iPhone's `t.busy || t.status == "working"`. */
     fun stops(t: TaskItem): Boolean = t.busy || t.status == "working"
 
+    /** "Drive my screen": the owner's own chat (an ownerless one in single-user mode), not incognito; an archived chat
+     *  only to stop a hold it still has (server/screenhold.ts). */
+    fun drivesScreen(t: TaskItem, me: String?): Boolean =
+        (t.owner == null || t.owner == me) && t.incognito != true && (t.status != "archived" || t.screen != null)
+
     /** "Compact chat": every engine can (server/engines.ts), not incognito, while the agent is idle. */
     fun compacts(t: TaskItem): Boolean =
         t.incognito != true && !t.busy && t.status != "working" && t.status != "archived"

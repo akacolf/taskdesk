@@ -579,5 +579,15 @@
   "Remind in 1 hour": "Rappeler dans 1 heure",
   "Reply": "Répondre",
   "Taskdesk was away. Your messages from more than 24 hours ago did not run: send them again if you still need them.": "Taskdesk était absent. Vos messages d’il y a plus de 24 heures ne se sont pas exécutés : renvoyez-les si vous en avez encore besoin.",
-  "Invite links are for a server on the Taskdesk network. Set the network up first (scripts/server/mesh.sh, docs/mesh.md).": "Les liens d’invitation sont réservés à un serveur sur le réseau Taskdesk. Configurez d’abord le réseau (scripts/server/mesh.sh, docs/mesh.md)."
+  "Invite links are for a server on the Taskdesk network. Set the network up first (scripts/server/mesh.sh, docs/mesh.md).": "Les liens d’invitation sont réservés à un serveur sur le réseau Taskdesk. Configurez d’abord le réseau (scripts/server/mesh.sh, docs/mesh.md).",
+  "Drive my screen on until {time}: the agent may use the pointer and keys while you watch": "Pilotage de l’écran activé jusqu’à {time} : l’agent peut utiliser le pointeur et le clavier pendant que vous regardez",
+  "Drive my screen off": "Pilotage de l’écran désactivé",
+  "Drive my screen resumed": "Pilotage de l’écran repris",
+  "Drive my screen paused: you took over": "Pilotage de l’écran en pause : vous avez repris la main",
+  "Drive my screen ended with the turn": "Le pilotage de l’écran s’est terminé avec le tour",
+  "Drive my screen ended: the chat waits for you": "Pilotage de l’écran terminé : la discussion vous attend",
+  "Drive my screen ended: its time ran out": "Pilotage de l’écran terminé : le temps est écoulé",
+  "Drive my screen ended: no step on the screen for a while": "Pilotage de l’écran terminé : aucune action à l’écran depuis un moment",
+  "Drive my screen moved to another chat": "Le pilotage de l’écran est passé à une autre discussion",
+  "Drive my screen ended: the chat was archived": "Pilotage de l’écran terminé : la discussion a été archivée"
 }

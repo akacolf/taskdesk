@@ -67,6 +67,14 @@ const calls = {
   // The Needs you sound asks first (web/sound.ts): false on a Mac whose output device is also an input while the
   // microphone is not granted (soundgate.cjs, #1374); true everywhere else.
   soundAllowed: () => ipcRenderer.invoke('sound:allowed'),
+  // Drive my screen (web/ScreenBanner.tsx): show the sign over this computer's screen ({text}) or hide it (null), and
+  // hear the person's own input while it shows (ms ago, null about once a second: watched, no input).
+  screenSign: (state) => ipcRenderer.invoke('screen:sign', state && typeof state === 'object' ? { text: String(state.text ?? '') } : null),
+  onScreenInput: (cb) => {
+    const on = (_e, agoMs) => cb(typeof agoMs === 'number' ? agoMs : null);
+    ipcRenderer.on('screen:input', on);
+    return () => ipcRenderer.removeListener('screen:input', on);
+  },
   // The first-start permissions screen: Taskdesk's own macOS permissions, and ask for one (prompt or System Settings pane).
   permissions: () => ipcRenderer.invoke('permissions:status'),
   askPermission: (kind) => ipcRenderer.invoke('permissions:ask', String(kind)),
