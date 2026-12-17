@@ -67,8 +67,7 @@
     "icon-size": 4
   },
   "ios/Taskdesk/Issues.swift": {
-    "color-raw": 3,
-    "loading-static": 1
+    "color-raw": 3
   },
   "ios/Taskdesk/PasswordSettings.swift": {
     "icon-size": 1
@@ -77,20 +76,13 @@
     "icon-size": 1
   },
   "ios/Taskdesk/TaskListView.swift": {
-    "color-raw": 2,
-    "loading-static": 1
+    "color-raw": 2
   },
   "ios/Taskdesk/Todos.swift": {
     "color-raw": 1
   },
   "ios/Taskdesk/TurnFold.swift": {
     "icon-size": 1
-  },
-  "ios/Taskdesk/UsageReport.swift": {
-    "loading-static": 1
-  },
-  "ios/Taskdesk/UsageView.swift": {
-    "loading-static": 1
   },
   "web/AccountRow.tsx": {
     "button-raw": 1,

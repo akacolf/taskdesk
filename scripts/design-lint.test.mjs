@@ -323,6 +323,9 @@ test('spinner and loading-static on the phones and the desktop app pages: one sh
   // iPhone: an indeterminate ProgressView is a spinner; a determinate one (value:) is progress.
   assert.deepEqual(rules('ios/Taskdesk/X.swift', 'ProgressView()\nProgressView().controlSize(.small)\nProgressView(value: 0.4)\nProgressView(tr("Loading…"))'), ['spinner', 'spinner', 'spinner'])
   assert.deepEqual(rules('ios/Taskdesk/X.swift', 'Text(tr("Loading…")).foregroundStyle(.secondary)\nShimmerText(tr("Loading…"))\nText(tr("Connecting…")).shimmer()'), ['loading-static'])
+  // A skeleton's VoiceOver name is not shown text; a shown text on the same line still counts.
+  assert.deepEqual(rules('ios/Taskdesk/X.swift', '.accessibilityLabel(Text(tr("Loading…")))\n.accessibilityLabel( Text( tr("Searching…") ) )'), [])
+  assert.deepEqual(rules('ios/Taskdesk/X.swift', 'Text(tr("Loading…")).accessibilityLabel(Text(tr("Loading…")))'), ['loading-static'])
   // Android: indeterminate indicators are spinners; with progress = they show a real value.
   assert.deepEqual(rules('android/app/X.kt', 'CircularProgressIndicator(Modifier.size(20.dp))\nLinearProgressIndicator(progress = { p })\nLinearProgressIndicator()'), ['spinner', 'spinner'])
   assert.deepEqual(rules('android/app/X.kt', 'Text(tr("Loading…"), color = p.inkMuted)\nShimmerText(tr("Loading…"))'), ['loading-static'])

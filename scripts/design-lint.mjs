@@ -169,6 +169,8 @@ export function slowSelector(list) {
   })
 }
 
+/** An iPhone accessibility label given as a Text: `.accessibilityLabel(Text(tr("…")))`. */
+const SWIFT_A11Y_LABEL = /\.accessibilityLabel\(\s*Text\(\s*tr\(\s*"[^"]*"\s*\)\s*\)\s*\)/g
 /** A plain Text of a phone app that says it waits ("Loading…", "Connecting…"): it must shimmer (ShimmerText). */
 const PHONE_WAIT_TEXT = /\bText\(\s*tr\(\s*"(?:Loading|Searching|Checking|Connecting|Starting|Fetching)[^"]*…"/
 
@@ -282,7 +284,8 @@ export function lintText(file, text, defined = null) {
       if (swiftToolbar.has(i) && /\.buttonStyle\s*\(/.test(l)) hit('toolbar-button', i)
       // Waiting is a shimmer on the phones too (Loading.swift): no indeterminate ProgressView, no plain "Loading…".
       if (/\bProgressView\b(?!\s*\(\s*value\s*:)/.test(l) && !/\bstruct\s+ProgressView\b/.test(l)) hit('spinner', i)
-      if (PHONE_WAIT_TEXT.test(l) && !/shimmer|ShimmerText|\.busy\(/.test(l)) hit('loading-static', i)
+      // A skeleton's VoiceOver name (`.accessibilityLabel(Text(tr("Loading…")))`) is read, not shown: not a static text.
+      if (PHONE_WAIT_TEXT.test(l.replace(SWIFT_A11Y_LABEL, '')) && !/shimmer|ShimmerText|\.busy\(/.test(l)) hit('loading-static', i)
     } else if (kind === 'kt') {
       if (/\bIcon\(/.test(l)) {
         if (/\bIcon\([^;]*?\.size\((?!16\.dp|20\.dp|24\.dp)(?:[89]|1\d|2[0-6])\.dp\)/.test(l)) hit('icon-size', i)

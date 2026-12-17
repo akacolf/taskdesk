@@ -75,7 +75,8 @@ Android (`android/…/Theme.kt`) apps use the same tokens and button kinds. Wher
      and scale from 95 %) for what opens over the page, the same as the shadcn overlays. Going: a short fade.
    - Hover and press change colour only. `prefers-reduced-motion` stops all of it. Determinate progress stays a
      `Progress` bar (`PartProgress` on the iPhone, `Progress` on Android). Lint: `spinner`, `loading-static` (web,
-     iPhone, Android, the desktop app's pages).
+     iPhone, Android, the desktop app's pages). A skeleton names itself for VoiceOver with
+     `.accessibilityLabel(Text(tr("Loading…")))`: that label is read, not shown, so the lint leaves it alone.
 8. **Keycaps.** `<Kbd>`: on the Mac the modifiers are drawn glyphs (⇧ ⌘ ⌥ ⌃ ↵ ⌫ ⇥ and the arrows,
    `web/ui/keycap.ts`), elsewhere the words ("Ctrl+Shift+K"). Never a raw `<kbd>`.
    Use `<Button kbd="E">` to keep the shortcut out of the accessible name. For other controls, use `<Kbd hint>`
