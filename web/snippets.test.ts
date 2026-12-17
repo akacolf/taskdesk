@@ -173,3 +173,23 @@ test("firstNameOf: names starting like titles and bare titles (#3803)", () => {
     ['"Sig.ra" <laura.bianchi@example.com>', "Laura"],
   ]) assert.equal(firstNameOf(who), first, who);
 });
+
+test("firstNameOf: a leading initial is not the first name", () => {
+  for (const [who, first] of [
+    ["J. Robert Smith <j@example.com>", "Robert"],
+    ["F. Scott Fitzgerald <f@example.com>", "Scott"],
+    // "J.R." is what someone goes by: it stays.
+    ["J.R. Ewing <jr@example.com>", "J.R."],
+    ["A J Smith <a@example.com>", "Smith"],
+    ["Dr. J. Robert Smith <j@example.com>", "Robert"],
+    // An initial and a surname: the surname, as "Dr. Smith" gives "Smith".
+    ["J. Smith <js@example.com>", "Smith"],
+    ['"Smith, J. Robert" <j@example.com>', "Robert"],
+    // Only initials: the initial, as before.
+    ['"Smith, J." <js@example.com>', "J."],
+    // Two-letter first names stay.
+    ["JD Vance <j@example.com>", "JD"],
+    ["Bo Li <b@example.com>", "Bo"],
+  ]) assert.equal(firstNameOf(who), first, who);
+  assert.equal(fullNameOf("J. Robert Smith <j@example.com>"), "J. Robert Smith");
+});

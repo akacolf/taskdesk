@@ -113,7 +113,9 @@ export function firstNameOf(who: string): string {
     .map(stripTitles)
     .join(",");
   if (name.includes(",")) name = name.split(",").slice(1).join(",").trim() || name.split(",")[0];
-  let first = name.split(/\s+/).find((w) => /\p{L}/u.test(w)) ?? "";
+  // A leading initial is not what a person is called: "J. Robert Smith" is Robert, "J. Smith" Smith (as "Dr. Smith").
+  const words = name.split(/\s+/).filter((w) => /\p{L}/u.test(w));
+  let first = words.find((w) => !/^\p{L}\.?$/u.test(w)) ?? words[0] ?? "";
   if (!first) {
     const local = (a?.email || who).split("@")[0] ?? "";
     // An address like "jane.doe" or "jane_doe" gives "Jane"; "info", "hello", "noreply" give nothing.
