@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { KINDS, type Provider } from './providers.ts';
 import { dayOf } from '../web/inboxcalendar.ts';
+import { importRefs, importTarget } from '../kit/lib/claudeimports.mjs';
 
 /** A function name chat completions accept (^[a-zA-Z0-9_-]{1,64}$) for an MCP tool, unique per server and tool. */
 export function loopFunctionName(server: string, tool: string): string {
@@ -108,8 +109,12 @@ Your own tools: Bash (a shell command in the task folder; each call is a new she
  *  own, then the project's. Claude Code loads them whole; a small model's window cannot. */
 export const INSTRUCTIONS_MAX = { person: 24_000, project: 48_000 };
 
-/** A file with its `@path` imports (lines that are only `@/abs`, `@~/…` or `@relative`), as Claude Code reads them. */
-function withImports(file: string, depth = 0, seen = new Set<string>()): string {
+/**
+ * A file with its `@path` imports as Claude Code reads them (`importRefs`, kit/lib/claudeimports.mjs: in a sentence
+ * too, never in code): a line that is only the import becomes the file's contents, any other line keeps its text and
+ * the contents follow it.
+ */
+function withImports(file: string, home: string, depth = 0, seen = new Set<string>()): string {
   if (seen.has(file)) return '';
   seen.add(file);
   let text: string;
@@ -119,11 +124,23 @@ function withImports(file: string, depth = 0, seen = new Set<string>()): string 
     return '';
   }
   if (depth >= 4) return text;
-  return text.replace(/^@(\S+)\s*$/gm, (line, ref: string) => {
-    const p = ref.startsWith('~/') ? path.join(os.homedir(), ref.slice(2)) : path.resolve(path.dirname(file), ref);
-    const inner = withImports(p, depth + 1, seen);
-    return inner ? `Contents of ${p}:\n\n${inner.trim()}\n` : line;
-  });
+  const byLine = new Map<number, string[]>();
+  for (const { ref, line } of importRefs(text)) {
+    const p = importTarget(ref, file, home);
+    if (p) byLine.set(line, [...(byLine.get(line) ?? []), p]);
+  }
+  if (!byLine.size) return text;
+  return text
+    .split('\n')
+    .map((line, i) => {
+      const inner = (byLine.get(i) ?? []).flatMap((p) => {
+        const t = withImports(p, home, depth + 1, seen).trim();
+        return t ? [`Contents of ${p}:\n\n${t}\n`] : [];
+      });
+      if (!inner.length) return line;
+      return /^@\S+\s*$/.test(line) ? inner.join('\n') : [line, ...inner].join('\n');
+    })
+    .join('\n');
 }
 
 const capped = (file: string, text: string, max: number) =>
@@ -137,7 +154,7 @@ const capped = (file: string, text: string, max: number) =>
 export function loopInstructions(cwd: string, home = os.homedir()): string {
   const parts: string[] = [];
   for (const own of [path.join(home, '.taskdesk', 'AGENTS.md'), path.join(home, '.claude', 'CLAUDE.md')]) {
-    const mine = withImports(own).trim();
+    const mine = withImports(own, home).trim();
     if (mine) {
       parts.push(`Contents of ${own} (the person's own instructions for all projects):\n\n${capped(own, mine, INSTRUCTIONS_MAX.person)}`);
       break;
@@ -153,7 +170,7 @@ export function loopInstructions(cwd: string, home = os.homedir()): string {
     for (const name of ['CLAUDE.md', 'AGENTS.md']) {
       const f = path.join(d, name);
       if (left <= 0 || !fs.existsSync(f)) continue;
-      const text = withImports(f).trim();
+      const text = withImports(f, home).trim();
       if (!text) continue;
       const shown = capped(f, text, left);
       left -= Math.min(text.length, left);

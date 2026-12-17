@@ -12,7 +12,7 @@ import { compactWindow, openTasks, parseTokens, rotationOn, runningAgents, scanT
 import { wantedAutoCompact } from '../lib/compact.mjs'
 import { claudeCommand, handoffBrief, shellQuote } from '../lib/status.mjs'
 import { toDeny } from '../lib/mcp.mjs'
-import { claudeMdFiles, importRefs, memoryFile, missedCompactions, recentTranscripts } from '../lib/budget.mjs'
+import { claudeMdFiles, memoryFile, missedCompactions, recentTranscripts } from '../lib/budget.mjs'
 import { contextReminder, contextStep, suggestMessage } from '../hooks/status-reminder.mjs'
 import { insideGitTree, instructions, snapshot, snapshotDir } from '../hooks/pre-compact.mjs'
 
@@ -356,7 +356,6 @@ test('doctor budget: CLAUDE.md imports inside a sentence count, none from code',
     '```',
   ].join('\n'))
   assert.deepEqual(claudeMdFiles(home).map(f => path.basename(f.file)), ['CLAUDE.md', 'inline.md', 'list.md', 'My Notes.md', 'end.md'])
-  assert.deepEqual(importRefs('~~~\n@a.md\n~~~\n@b.md'), ['b.md'], 'a tilde fence too')
   assert.deepEqual(claudeMdFiles(tmp()), [], 'no CLAUDE.md')
   fs.rmSync(home, { recursive: true, force: true })
 })

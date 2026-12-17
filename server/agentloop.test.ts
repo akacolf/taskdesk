@@ -541,6 +541,16 @@ test('instructions: the person\'s CLAUDE.md with imports, then the project\'s CL
   assert.equal(loopInstructions(fs.mkdtempSync(path.join(dir, 'none-')), fs.mkdtempSync(path.join(dir, 'nohome-'))), '');
 });
 
+test('instructions: an import inside a sentence is read after its line, one in code is not (the doctor\'s rule)', () => {
+  const home = fs.mkdtempSync(path.join(dir, 'imhome-'));
+  fs.mkdirSync(path.join(home, '.claude'));
+  for (const f of ['style.md', 'span.md', 'fence.md']) fs.writeFileSync(path.join(home, f), `${f.toUpperCase()} RULE`);
+  fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'Follow @~/style.md.\nNot `@~/span.md`.\n```\n@~/fence.md\n```\n');
+  const text = loopInstructions(fs.mkdtempSync(path.join(dir, 'imcwd-')), home);
+  assert.match(text, /Follow @~\/style\.md\.\nContents of .*style\.md:\n\nSTYLE\.MD RULE/);
+  assert.ok(!text.includes('SPAN.MD RULE') && !text.includes('FENCE.MD RULE'));
+});
+
 test('engines: a custom endpoint runs on the loop only by its own setting; loop session ids are foreign to Claude Code', async () => {
   const { engineOf } = await import('./providers.ts');
   const { foreignSession } = await import('./engines.ts');

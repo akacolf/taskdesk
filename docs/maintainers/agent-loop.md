@@ -91,7 +91,8 @@ before each of its tool calls (`guard` in `LoopOptions`, `loopGuard`):
 
 The system prompt ends with the instructions Claude Code would load (`loopInstructions` in `loopturn.ts`): the
 person's `~/.claude/CLAUDE.md`, then each `CLAUDE.md` and `AGENTS.md` from the repository root down to the task folder,
-with `@path` imports resolved. Capped (`INSTRUCTIONS_MAX`: 24k characters for the person's, 48k for the project's);
+with `@path` imports resolved by the same rule as `taskdesk doctor` (`importRefs` in `kit/lib/claudeimports.mjs`:
+in a sentence too, never in code; a line that is only the import becomes the file, otherwise the file follows its line). Capped (`INSTRUCTIONS_MAX`: 24k characters for the person's, 48k for the project's);
 a cut file says so and names the file to read for the rest.
 - Errors: 402, 429 and quota texts → a limit (the existing fallback to the next provider); 401/403 → "check the key";
   others → the turn's error.
