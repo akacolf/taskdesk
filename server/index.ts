@@ -16,6 +16,7 @@ import { AVATAR_PATH, serveAvatar } from './avatars.ts';
 import './cltshim.ts';
 import { startOpenModelRefresh } from './openmodels.ts';
 import { toWire } from './publictask.ts';
+import { toItem, type ItemEvent } from '../shared/items/chatitem.ts';
 import { handleMacUpgrade, macStatusOf } from './macchannel.ts';
 import { MAC_PLACE } from './macplace.ts';
 import { setMcpDispatch } from './mcpdispatch.ts';
@@ -23,6 +24,7 @@ import { handleChromeBridgePair, handleChromeBridgeUpgrade } from './chromebridg
 import { handleGateway, singleGatewayPort } from './gatewayroute.ts';
 import { serverMcp, startMacAgent } from './macagent.ts';
 import fs from 'node:fs';
+import { assetEncodings } from './assetencoding.ts';
 import http from 'node:http';
 import type net from 'node:net';
 import path from 'node:path';
@@ -33,9 +35,10 @@ import { startGithubRefresh } from './github.ts';
 import { handleVaultMcp } from './vaultmcp.ts';
 import { handleEngineMcp } from './enginemcp.ts';
 import { runMigrations } from './migrate.ts';
-import { DATA_DIR, broadcast, getTask, indexPrs, listTasks, onChange, ownerOnlyTask } from './store.ts';
+import { DATA_DIR, broadcast, getEvents, getTask, indexPrs, listTasks, onChange, ownerOnlyTask } from './store.ts';
+import { hiddenRow } from '../shared/items/hiddenrows.ts';
 import { syncOfferCard } from './handover.ts';
-import { attachTerminal, isPersonTerminal, personTerminalPids } from './terminal.ts';
+import { attachTerminal, isPersonTerminal } from './terminal.ts';
 import { isRevealPath, startMobile } from './mobile.ts';
 import { startSigninReturn } from './signinreturn.ts';
 import { notifyPerson, notifyTodo, startPush } from './push.ts';
@@ -48,9 +51,9 @@ import { startCleanup } from './cleanup.ts';
 import { isServer } from './mode.ts';
 import { handleLiveView, planBrowsers, startBrowsers, stopBrowsers } from './browser.ts';
 import { LOCAL_CTX, byAgent, type Ctx } from './ctx.ts';
-import { checksLocalCaller, ctxOfCaller, forwardedHost, fromThisMachine, localRefused, resolveCtx, viaUnixSocket, withLocalCaller } from './identity.ts';
-import { callerOf, ownCgroup, type Rules, unixCallerKnown, unixCallerOf } from './localcaller.ts';
-import { profileDir as macChromeProfile } from './macbrowser.ts';
+import { checksLocalCaller, ctxOfCaller, forwardedHost, fromThisMachine, localRefused, resolveCtx, viaUnixSocket } from './identity.ts';
+import { callerOf, unixCallerKnown, unixCallerOf } from './localcaller.ts';
+import { callerRules, exactCtx } from './localctx.ts';
 import { getPerson, isMultiplayer, listPeople, onPersonRemoved, personByLogin } from './people.ts';
 import { asPerson } from './settings.ts';
 import { MCP_TOKEN_HEADER, can, canAttachTerminal, isAdmin, mcpAllowed, visibleTo } from './authz.ts';
@@ -123,6 +126,7 @@ import { startTodoReminders } from './todos.ts';
 import { watchTasks } from './issues.ts';
 import { watchTaskApprovals } from './taskapprovals.ts';
 import { startStreams } from './streams.ts';
+import { startOverlap } from './overlap.ts';
 import { ensureRetro } from './retro.ts';
 import { startTaskTmpSweep } from './tasktmp.ts';
 import { requestRelogin } from './relogin.ts';
@@ -197,17 +201,6 @@ function ctxOf(req: http.IncomingMessage, opts: { allowLocal?: boolean } = {}): 
   return resolveCtx(req, opts);
 }
 
-/** Who is a local caller (identity.ts withLocalCaller, localcaller.ts). Browsers Taskdesk runs for agents keep their
- *  profiles in its data folder (the server browser, the re-login Chrome) or in the Taskdesk Chrome profile. */
-const AGENT_DIRS = [DATA_DIR, macChromeProfile()];
-let agentCgroups: string[] = [];
-void ownCgroup().then((cg) => {
-  // The service's own unit, and the browser host's next to it (its Chromes are the agents' server browser).
-  if (cg) agentCgroups = [cg, path.posix.join(path.posix.dirname(cg), 'taskdesk-browser.service')];
-});
-const callerRules = (): Rules => ({ self: process.pid, personTerminals: personTerminalPids(), knownTask: (id) => !!getTask(id), agentDirs: AGENT_DIRS, agentCgroups });
-const exactCtx = (req: http.IncomingMessage, ctx: Ctx) => withLocalCaller(req, ctx, callerRules);
-
 const isLoopback = (req: http.IncomingMessage) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
 
 const MIME: Record<string, string> = {
@@ -228,7 +221,7 @@ const BUILDING_PAGE = `<!doctype html><meta charset="utf-8"><meta http-equiv="re
 <meta name="color-scheme" content="light dark"><style>body{background:#ffffff;color:#52525b}@media (prefers-color-scheme:dark){body{background:#09090b;color:#a1a1aa}}</style>
 <body style="font:14px -apple-system,sans-serif;display:grid;place-items:center;height:100vh;margin:0">Loading the new version…</body>`;
 
-function serveStatic(res: http.ServerResponse, pathname: string) {
+function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, pathname: string) {
   let file = path.join(DIST, pathname);
   const exists = file.startsWith(DIST) && fs.existsSync(file) && !fs.statSync(file).isDirectory();
   // A missing file with an extension (an old build's /assets/index-<hash>.js) is a 404. Sending index.html in its
@@ -246,7 +239,18 @@ function serveStatic(res: http.ServerResponse, pathname: string) {
   }
   // Hashed assets never change; index.html must always come fresh, else a cached one points at deleted assets.
   const cache = pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
-  res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': cache });
+  const ext = path.extname(file);
+  if (pathname.startsWith('/assets/') && (ext === '.js' || ext === '.css')) {
+    res.setHeader('vary', 'Accept-Encoding');
+    for (const encoding of assetEncodings(req.headers['accept-encoding'])) {
+      const sibling = file + (encoding === 'br' ? '.br' : '.gz');
+      if (!fs.existsSync(sibling)) continue;
+      file = sibling;
+      res.setHeader('content-encoding', encoding);
+      break;
+    }
+  }
+  res.writeHead(200, { 'content-type': MIME[ext] ?? 'application/octet-stream', 'cache-control': cache });
   pipeline(fs.createReadStream(file), res, () => {});
 }
 
@@ -435,7 +439,7 @@ const onRequest: http.RequestListener = (req, res) => {
     res.end('Forbidden');
     return;
   }
-  serveStatic(res, url.pathname);
+  serveStatic(req, res, url.pathname);
 };
 
 /** The Taskdesk tools (ask_user, report_done, …) for Codex tasks, as an MCP server over HTTP. Same guard as the API,
@@ -555,8 +559,30 @@ const ownerOf =(taskId: string) => getTask(taskId)?.owner;
  *  the one it has (App.tsx). An empty list says it is gone. A window that connects later reads the whole task when it
  *  opens it (GET /api/tasks/<id>). */
 const sentCommands = new Map<string, unknown>();
+/** Whether a new or changed event is a row the chat leaves out (shared/items/hiddenrows.ts), as the event lists do.
+ *  Only Taskdesk's own messages need the event before them, so only those read the chat. */
+function liveHidden(taskId: string | undefined, ev: ItemEvent): boolean {
+  const t = taskId ? getTask(taskId) : undefined;
+  const limitBanner = t?.pending === 'limit' && t.status === 'input';
+  const opts = { limitLogin: limitBanner && !!t?.limitLogin, limitBanner };
+  if (ev.kind === 'error') return hiddenRow(ev, null, opts);
+  if (ev.kind === 'assistant') return hiddenRow(ev, null, opts);
+  if (ev.kind !== 'status' && (ev.kind !== 'user' || ev.by !== 'system')) return false;
+  if (hiddenRow(ev, null, opts)) return true;
+  if (!taskId) return false;
+  const list = getEvents(taskId);
+  let i = list.length - 1;
+  while (i >= 0 && list[i].id !== ev.id) i--;
+  return i > 0 && hiddenRow(ev, list[i - 1], opts);
+}
 function liveTask(msg: unknown): unknown {
-  const m = msg as { type?: string; id?: string; task?: { id: string; commands?: unknown[] } };
+  const m = msg as { type?: string; id?: string; taskId?: string; task?: { id: string; commands?: unknown[] }; event?: ItemEvent };
+  // A new or changed event goes out with its typed item (shared/items/chatitem.ts) next to its older fields.
+  if (m.type === 'event' && m.event) {
+    if (liveHidden(m.taskId, m.event)) return null;
+    const item = toItem(m.event);
+    return item ? { ...m, event: { ...m.event, item } } : msg;
+  }
   if (m.type === 'task-deleted' && m.id) sentCommands.delete(m.id);
   if (m.type !== 'task' || !m.task) return msg;
   const now = m.task.commands?.length ? m.task.commands : undefined;
@@ -573,7 +599,9 @@ onChange((msg) => {
   const hidden = getTask(m.taskId ?? m.task?.id ?? m.id ?? '');
   const privateTo = ownerOnlyTask(hidden) ? (hidden?.owner ?? null) : undefined;
   if (!clients.size) return;
-  const data = toWire(liveTask(msg));
+  const live = liveTask(msg);
+  if (live === null) return;
+  const data = toWire(live);
   for (const [c, ctx] of clients) if (visibleTo(ctx, msg, ownerOf) && (privateTo === undefined || privateTo === null || ctx.person === null || ctx.person === privateTo)) sendLive(c, data);
 });
 
@@ -756,6 +784,7 @@ server.listen(PORT, '127.0.0.1', () => {
     if (n) console.log(`Ended ${n} process(es) an earlier 1Password call left behind.`);
   }
   startStreams();
+  startOverlap();
   // Sessions that resume now wait for the server browser (browserReady in runner.ts), so they keep their browser tools.
   if (isServer() && !DEMO) planBrowsers();
   recover();

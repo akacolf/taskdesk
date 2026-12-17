@@ -27,7 +27,7 @@ export type Session = { id: string; messages: Msg[]; updatedAt: number };
 
 /** A tool the runner hands in (taskdesk tools, connectors). `name` is the function name the model sees. */
 export type ExternalTool = { name: string; description: string; parameters: Record<string, unknown>; call: (args: Record<string, unknown>) => Promise<ToolResult> };
-export type ToolResult = { text: string; isError?: boolean };
+export type ToolResult = { text: string; isError?: boolean; exitCode?: number };
 
 /** One model call's usage (OpenAI fields, normalized). */
 export type LoopUsage = { id: string; model: string; prompt: number; completion: number; cached: number; cost?: number };
@@ -35,6 +35,8 @@ export type LoopUsage = { id: string; model: string; prompt: number; completion:
 export type LoopHooks = {
   /** Text the model wrote before its tool calls or as its answer (one chat message per step). */
   onText?: (text: string) => void;
+  /** The model's reasoning of one step (its readable text, thoughtText), before the text and tool calls of that step. */
+  onThought?: (text: string) => void;
   /** A tool call starts (`result` undefined) or ended. `display`: the name the chat shows (Bash, Read, mcp__x__y). */
   onTool?: (id: string, display: string, input: Record<string, unknown>, result?: ToolResult) => void;
   onUsage?: (u: LoopUsage) => void;
@@ -69,6 +71,8 @@ export type LoopOptions = LoopHooks & {
   /** Before each tool call (`tool`: the name Claude Code would see, Bash or mcp__server__tool): `block` refuses it with
    *  that text, `input` runs it with other arguments (loophooks.ts: the person's PreToolUse hooks, Bot levels). */
   guard?: (tool: string, input: Record<string, unknown>) => Promise<{ block?: string; input?: Record<string, unknown> } | null>;
+  /** Pull queued person messages waiting in the inbox between tool batches (or before ending a turn). */
+  takeMessages?: () => string[];
   fetch?: typeof fetch;
 };
 
@@ -133,10 +137,10 @@ export function repair(messages: Msg[]): Msg[] {
 
 // ---- the model call ----
 
-type Delta = { content?: string | null; reasoning_details?: unknown[]; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] };
+type Delta = { content?: string | null; reasoning_details?: unknown[]; /** plain reasoning text (DeepSeek, Ollama, LM Studio, vLLM): shown, never sent back */ reasoning?: string | null; reasoning_content?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] };
 type Chunk = { id?: string; model?: string; choices?: { delta?: Delta; message?: Delta; finish_reason?: string | null }[]; usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; cost?: number }; error?: { message?: string; code?: number | string } };
 
-type Answer = { content: string; toolCalls: ToolCall[]; usage: LoopUsage | null; finish: string | null; reasoningDetails: unknown[] };
+type Answer = { content: string; toolCalls: ToolCall[]; usage: LoopUsage | null; finish: string | null; reasoningDetails: unknown[]; /** plain reasoning text, for the chat's thinking step */ reasoning: string };
 
 /** For the request body: a string cut through an emoji (a long command output or file line cut to size) ends in half
  *  of a surrogate pair, which JSON.stringify writes as a lone `\ud83c`. That is not valid JSON for every API (the
@@ -212,9 +216,20 @@ export function mergeDetail(list: unknown[], piece: unknown) {
   }
 }
 
+/** The readable reasoning of an answer: the plain reasoning text, else the text or summary of its reasoning_details
+ *  (encrypted ones have none). */
+export function thoughtText(ans: { reasoning?: string; reasoningDetails?: unknown[] }): string {
+  if (ans.reasoning?.trim()) return ans.reasoning.trim();
+  return (ans.reasoningDetails ?? [])
+    .map((d) => (d && typeof d === 'object' ? ((d as { text?: unknown }).text ?? (d as { summary?: unknown }).summary) : ''))
+    .filter((t): t is string => typeof t === 'string' && !!t.trim())
+    .join('\n\n')
+    .trim();
+}
+
 /** Reads an SSE stream (or a plain JSON answer from a server that does not stream) into one answer. */
 async function readStream(res: Response, model: string): Promise<Answer> {
-  const ans: Answer = { content: '', toolCalls: [], usage: null, finish: null, reasoningDetails: [] };
+  const ans: Answer = { content: '', toolCalls: [], usage: null, finish: null, reasoningDetails: [], reasoning: '' };
   const calls: { id: string; name: string; args: string }[] = [];
   let id = '';
   let usedModel = model;
@@ -228,6 +243,8 @@ async function readStream(res: Response, model: string): Promise<Answer> {
       // Reasoning models (OpenRouter): reasoning_details go back with the assistant message, else some refuse the
       // next call (thought signatures) or lose their thread.
       if (Array.isArray(d?.reasoning_details)) for (const r of d.reasoning_details) mergeDetail(ans.reasoningDetails, r);
+      const plain = d?.reasoning ?? d?.reasoning_content;
+      if (typeof plain === 'string' && ans.reasoning.length < 200_000) ans.reasoning += plain;
       for (const t of d?.tool_calls ?? []) {
         // A delta without an index (some servers): a new call when it brings a new id, else the last one goes on.
         const last = calls.length - 1;
@@ -442,7 +459,7 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
       const timeoutMs = Math.min(Math.max(Number(a.timeout) || 120_000, 1000), 600_000);
       const r = await runCommand('bash', ['-c', command], { cwd: o.cwd, env: o.env, timeoutMs, signal: o.signal });
       const tail = r.timedOut ? `\n[timed out after ${timeoutMs} ms]` : r.code === null ? `\n[${r.signal ?? 'cancelled'}]` : r.code ? `\n[exit code ${r.code}]` : '';
-      return { text: commandText(r.out, r.dropped, tail) || '(no output)', isError: r.timedOut || r.code !== 0 };
+      return { text: commandText(r.out, r.dropped, tail) || '(no output)', isError: r.timedOut || r.code !== 0, ...(r.code !== null ? { exitCode: r.code } : {}) };
     }
     case 'Read': {
       const file = abs(a.file_path);
@@ -464,12 +481,15 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
       return { text: cut(shown.join('\n') + more) };
     }
     case 'Write': {
+      if (typeof a.content !== 'string') return { text: 'Write requires content as a string.', isError: true };
       const file = abs(a.file_path);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, str(a.content));
+      fs.writeFileSync(file, a.content);
       return { text: `Wrote ${file} (${lineCount(a.content)} lines).` };
     }
     case 'Edit': {
+      if (typeof a.old_string !== 'string' || typeof a.new_string !== 'string') return { text: 'Edit requires old_string and new_string as strings.', isError: true };
+      if (a.replace_all !== undefined && typeof a.replace_all !== 'boolean') return { text: 'replace_all must be a boolean.', isError: true };
       const file = abs(a.file_path);
       const bytes = fs.readFileSync(file);
       if (!isUtf8(bytes)) return { text: 'Edit requires valid UTF-8. The file was left unchanged.', isError: true };
@@ -479,8 +499,8 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
       const crlf = raw.includes('\r\n') && !/(^|[^\r])\n/.test(raw);
       const lf = (s: string) => (crlf ? s.replace(/\r\n/g, '\n') : s);
       const text = lf(raw);
-      const old = lf(str(a.old_string));
-      const neu = lf(str(a.new_string));
+      const old = lf(a.old_string);
+      const neu = lf(a.new_string);
       if (!old) return { text: 'old_string is empty.', isError: true };
       const count = text.split(old).length - 1;
       if (!count) return { text: `old_string not found in ${file}. Read the file and copy the text exactly.`, isError: true };
@@ -644,11 +664,27 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
     if (toolCalls.length) s.messages.push({ role: 'assistant', content: ans.content || null, tool_calls: toolCalls, ...reasoning });
     else if (ans.content) s.messages.push({ role: 'assistant', content: ans.content, ...reasoning });
     save();
+    const thought = thoughtText(ans);
+    if (thought) o.onThought?.(thought);
     if (text) {
       lastText = text;
       o.onText?.(text);
     }
-    if (!toolCalls.length) return { lastText, steps: step + 1, stopped: 'end', sessionId: s.id };
+    const appendIncoming = () => {
+      if (o.signal?.aborted) return false;
+      const incoming = o.takeMessages?.() ?? [];
+      if (!incoming.length) return false;
+      for (const msg of incoming) {
+        s.messages.push({ role: 'user', content: msg });
+        used += Math.ceil(msg.length / 4);
+      }
+      save();
+      return true;
+    };
+    if (!toolCalls.length) {
+      if (appendIncoming()) continue;
+      return { lastText, steps: step + 1, stopped: 'end', sessionId: s.id };
+    }
     for (const c of toolCalls) {
       let args: Record<string, unknown> = {};
       let result: ToolResult;
@@ -676,6 +712,7 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
       used += Math.ceil(Math.min(result.text.length, OUT_MAX) / 4);
       save();
     }
+    appendIncoming();
   }
   return { lastText, steps: max, stopped: 'max_steps', sessionId: s.id };
 }

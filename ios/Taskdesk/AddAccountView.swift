@@ -73,7 +73,7 @@ struct AddAccountsView: View {
                         Label(note, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(Palette.inkMuted)
                     }
                     if let error {
-                        Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.danger)
+                        Label(error, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(Palette.danger)
                     }
                     if !adds {
                         Text(tr("Here accounts and keys are added on the computer (Settings › AI providers in the desktop app). Update Taskdesk there to add them from the phone too."))
@@ -420,8 +420,7 @@ private struct Step: View {
     let text: String
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("\(n)").font(.caption.weight(.bold)).foregroundStyle(Palette.inkMuted)
-                .frame(width: 18, height: 18).overlay(Circle().strokeBorder(Palette.line))
+            Count(n, size: .step).firstLineCentered(.footnote)
             Text(text).font(.footnote).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
         }
     }

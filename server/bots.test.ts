@@ -316,8 +316,9 @@ test('Hire a Bot in words: its agent drafts the Bot, makes the task a Bot at onc
   assert.match(p, /> Watch our Stripe payouts\n> and tell me when one fails/);
   assert.match(p, /POST \/api\/tasks\/abcdef12\/bot with \{"name", "face", "job", "level", "budget", "company", "unit"\}/);
   assert.match(p, /mine: Acme/);
-  assert.match(p, /Post one ask_user card: in 2-4 short lines your plan/);
-  assert.match(p, /when you wake up, how much you do alone/);
+  assert.match(p, /Post one ask_user card proposing:/);
+  assert.match(p, /concrete steps you can execute/);
+  assert.match(p, /measurable outcome\/KPI/);
   assert.match(p, /Schedule your wake-ups with the schedule tool: the rhythm you chose/);
   assert.doesNotMatch(p, /template/);
   const t = builderPrompt('abcdef12', 'Keep CI green', [], { name: 'CI Keeper', face: '🟢', job: 'Keep the trunk green.', wake: 'every 3 hours', budget: 0, level: 2 });
@@ -329,6 +330,78 @@ test('Hire a Bot in words: its agent drafts the Bot, makes the task a Bot at onc
   assert.match(builderPrompt('abcdef12', 'Keep CI green', [], undefined, [], true), /> Keep CI green\n\nMore in my voice message/);
   // The settings set in Hire a Bot are kept as they are; empty ones the agent drafts.
   const c = builderPrompt('abcdef12', 'Keep CI green', [], undefined, [], false, { name: 'CI Keeper', wake: 'every 3 hours', level: 2, budget: 0 });
-  assert.match(c, /I already set: name "CI Keeper", wakes up every 3 hours, level 2 \(merge on green\), \$0 a month for company spend\. Use these exactly; draft only the rest\./);
+  assert.match(c, /I already set: name "CI Keeper", wakes up every 3 hours, level 2 \(act safely\), \$0 a month for company spend\. Use these exactly; draft only the rest\./);
   assert.doesNotMatch(builderPrompt('abcdef12', 'Keep CI green', [], undefined, [], false, {}), /I already set/);
+});
+
+test('a dedicated goal wake-up reserves one attempt before dispatch and ordinary edits keep the allowance', () => {
+  const t = store.createTask({ prompt: 'p', cwd: dir, model: 'sonnet' });
+  const b = bots.botFrom({ name: 'Builds', job: 'Keep builds fast' }, null, t.id);
+  if ('error' in b) throw new Error(b.error);
+  b.goal = {id:'goal1', metric:'Duration', unit:'min', source:'CI', direction:'down', target:5, tracking:true, remaining:3, paused:false, readings:[{at:Date.now(),value:13}]};
+  const nextRunAt = Date.now()+3600000;
+  const job = { id: 'goal1', cron: '0 9 * * *', prompt: 'Measure', nextRunAt, fresh: true };
+  store.updateTask(t.id, { status: 'input', bot: b, workflow: { jobs: [{ ...job, paused: Date.now() }] } });
+  assert.match(runJobNow(t.id, 'goal1') ?? '', /Resume goal checks/);
+  assert.equal(store.getTask(t.id)?.bot?.goal?.remaining, 3);
+  store.updateTask(t.id, { workflow: { jobs: [job] } });
+  assert.equal(runJobNow(t.id,'goal1'), null);
+  const updated = bots.botFrom({ metric:'In progress' },store.getTask(t.id)!.bot,t.id);
+  if ('error' in updated) throw new Error(updated.error);
+  assert.equal(updated.goal?.remaining,2);
+});
+
+test('automatic Bot faces default to onboarding mint while respecting explicit choices', () => {
+  const used = ['g:smile::banker', 'g:builder', 'g:inbox:orange'];
+  const body = { name: 'Ledger', job: 'Check invoices' };
+  const b = bots.botFrom(body, null, 'abcdef12', 1000, used);
+  assert.ok(!('error' in b));
+  assert.equal(b.face, 'g:smile');
+  assert.equal(bots.automaticFace('Pull requests', []), 'g:smile');
+  assert.equal(bots.automaticFace('Clinic', []), 'g:smile');
+  const chosen = bots.botFrom({ ...body, face: 'g:inbox:orange' }, null, 'abcdef12', 1000, used);
+  assert.ok(!('error' in chosen));
+  assert.equal(chosen.face, 'g:inbox:orange');
+});
+
+test('optional AI usage limit (% of subscription or $ actual spend) validates and detects near/over states', () => {
+  const base = bots.botFrom({ name: 'Watch', job: 'Check logs' }, null, 'bot-ai-1', 1000);
+  assert.ok(!('error' in base));
+  assert.equal(base.aiLimit, undefined);
+  const sub = bots.botFrom({ aiLimit: { mode: 'subscription', pct: 25 } }, base, 'bot-ai-1', 1000);
+  assert.ok(!('error' in sub));
+  assert.deepEqual(sub.aiLimit, { mode: 'subscription', pct: 25 });
+  const spend = bots.botFrom({ aiLimit: { mode: 'spend', usd: 15.5 } }, sub, 'bot-ai-1', 1000);
+  assert.ok(!('error' in spend));
+  assert.deepEqual(spend.aiLimit, { mode: 'spend', usd: 15.5 });
+  const cleared = bots.botFrom({ aiLimit: null }, spend, 'bot-ai-1', 1000);
+  assert.ok(!('error' in cleared));
+  assert.equal(cleared.aiLimit, undefined);
+  assert.ok('error' in bots.botFrom({ aiLimit: { mode: 'subscription', pct: 0 } }, base, 'bot-ai-1', 1000));
+  assert.ok('error' in bots.botFrom({ aiLimit: { mode: 'subscription', pct: 101 } }, base, 'bot-ai-1', 1000));
+  assert.ok('error' in bots.botFrom({ aiLimit: { mode: 'spend', usd: 0 } }, base, 'bot-ai-1', 1000));
+  assert.ok('error' in bots.botFrom({ aiLimit: 'extreme' }, base, 'bot-ai-1', 1000));
+
+  // Subscription % attributes the owner's live weekly plan % by the Bot's share of subscription work.
+  const ledger = [
+    { t: 1000, task: 'bot-ai-1', k: 'workflow' as const, m: 'claude-sonnet-4-6', i: 1_000_000, o: 200_000, cr: 0, cw: 0 },
+    { t: 1100, task: 'other-chat', k: 'task' as const, m: 'claude-sonnet-4-6', i: 1_000_000, o: 200_000, cr: 0, cw: 0 },
+    { t: 1200, task: 'bot-ai-1', k: 'workflow' as const, v: 'anthropic', m: 'claude-sonnet-4-6', i: 1_000_000, o: 200_000, cr: 0, cw: 0 },
+  ];
+  const subPct = bots.subscriptionPctOf(new Set(['bot-ai-1']), ledger, { planPct: { claude: 40 } });
+  assert.equal(subPct, 20);
+
+  // Actual $ spend counts only pay-per-use rows (`paidOf`), ignoring subscription calls.
+  const paid = bots.paidSpentOf(new Set(['bot-ai-1']), ledger);
+  assert.ok(paid > 0);
+  const subOnlyPaid = bots.paidSpentOf(new Set(['other-chat']), ledger);
+  assert.equal(subOnlyPaid, 0);
+
+  assert.equal(bots.aiLimitState(undefined, { subPct: 90, paidUsd: 90 }), 'ok');
+  assert.equal(bots.aiLimitState({ mode: 'subscription', pct: 25 }, { subPct: 19, paidUsd: 99 }), 'ok');
+  assert.equal(bots.aiLimitState({ mode: 'subscription', pct: 25 }, { subPct: 20, paidUsd: 0 }), 'near');
+  assert.equal(bots.aiLimitState({ mode: 'subscription', pct: 25 }, { subPct: 25, paidUsd: 0 }), 'over');
+  assert.equal(bots.aiLimitState({ mode: 'spend', usd: 25 }, { subPct: 99, paidUsd: 19 }), 'ok');
+  assert.equal(bots.aiLimitState({ mode: 'spend', usd: 25 }, { subPct: 0, paidUsd: 20 }), 'near');
+  assert.equal(bots.aiLimitState({ mode: 'spend', usd: 25 }, { subPct: 0, paidUsd: 25 }), 'over');
 });

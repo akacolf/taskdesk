@@ -14,7 +14,7 @@ import {
   WEBHOOK_PREFIX,
   checkWebhookRateLimit,
   createWebhook,
-  deliveryLinks,
+  routeLinks,
   extractWebhookToken,
   formatWebhookPrompt,
   hasAnyWebhooks,
@@ -155,7 +155,7 @@ export async function handleIncomingWebhook(
   }
 
   // A sender that delivers again (a timeout, a 5xx, Redeliver) gets the first answer instead of starting a second
-  // task: GitHub, GitLab, Sentry and Linear by their delivery id, anything else by an Idempotency-Key. Called before anything
+  // task: GitHub, Sentry and Linear by their delivery id, anything else by an Idempotency-Key. Called before anything
   // awaits, so the body is hashed as it comes in.
   await idempotent(`webhook:${rec.id}`, req, res, async () => {
     const rl = checkWebhookRateLimit(rec.id);
@@ -190,7 +190,7 @@ export async function handleIncomingWebhook(
     const result = await asPerson(rec.person, async () => {
       // With replies allowed, a delivery that names a link one of the person's open tasks produced (its PR, issue,
       // deploy) goes into that task instead of starting one.
-      const hit = !payload.taskId && rec.allowReply ? taskForLinks(rec.person, deliveryLinks(payload.text)) : null;
+      const hit = !payload.taskId && rec.allowReply ? taskForLinks(rec.person, routeLinks(payload)) : null;
       if (hit) return replyTask(ctx, hit.taskId, { prompt: formatWebhookPrompt(rec.name, payload, hit.link), webhookName: rec.name });
       if (payload.taskId) {
         if (!rec.allowReply) {

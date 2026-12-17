@@ -1,5 +1,5 @@
 // Small line icons (lucide-style, 16px).
-import type { RowMark as RowMarkKind } from './rowstatus.ts';
+import type { StatusMarkSize, StatusState } from './ui/classes.ts';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useT } from './i18n.ts';
 
@@ -12,6 +12,23 @@ function Svg({ children, size = 16 }: { children: ReactNode; size?: number }) {
 }
 
 export const I = {
+  // A computer's platform (Settings › Your computer, Passwords and keys › Devices): the Apple mark, Windows' four panes, a screen for Linux.
+  apple: () => (
+    <Svg>
+      <path fill="currentColor" stroke="none" d="M16.4 12.6c0-2.4 2-3.5 2-3.6-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9-.7 0-1.9-.9-3.1-.8-1.6 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7c1.3 0 2.1-1.1 2.8-2.3.9-1.3 1.3-2.6 1.3-2.6s-2.4-1-2.4-3.7zM14.2 5.6c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.7 1.4-.6.7-1.1 1.8-1 2.8 1 .1 2.1-.5 2.7-1.2z" />
+    </Svg>
+  ),
+  windows: () => (
+    <Svg>
+      <path d="M3 5.5 10.5 4.4v7.1H3zM13.5 4 21 3v8.5h-7.5zM3 12.5h7.5v7.1L3 18.5zM13.5 12.5H21V21l-7.5-1z" />
+    </Svg>
+  ),
+  monitor: () => (
+    <Svg>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4" />
+    </Svg>
+  ),
   // Keycap glyphs (<Kbd>, web/ui/parts.tsx): the Mac's modifier and named keys, drawn to sit next to a letter.
   keyShift: () => (
     <Svg size={12}>
@@ -170,6 +187,39 @@ export const I = {
       <path d="M11 18h2" />
     </Svg>
   ),
+  /** Not linked (with the phone): a broken chain. */
+  unlink: () => (
+    <Svg size={14}>
+      <path d="m18.8 13.4 1.7-1.7a5 5 0 0 0-7-7l-1.7 1.7M5.2 10.6l-1.7 1.7a5 5 0 0 0 7 7l1.7-1.7M8 2v3M2 8h3M16 22v-3M22 16h-3" />
+    </Svg>
+  ),
+  file: () => (
+    <Svg size={14}>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3v5h5" />
+    </Svg>
+  ),
+  // A vault's counts (PasswordVaults.tsx VaultList): cards, passkeys, notes; 13px.
+  card: () => (
+    <Svg size={13}>
+      <rect x="2.5" y="5" width="19" height="14" rx="2" />
+      <path d="M2.5 10h19" />
+    </Svg>
+  ),
+  passkey: () => (
+    <Svg size={13}>
+      <circle cx="9" cy="7" r="4" />
+      <path d="M3 21v-2a4 4 0 0 1 4-4h4" />
+      <circle cx="18" cy="14.5" r="2.5" />
+      <path d="M18 17v5M18 20h2" />
+    </Svg>
+  ),
+  note: () => (
+    <Svg size={13}>
+      <path d="M4 4h16v11l-5 5H4z" />
+      <path d="M15 20v-5h5M8 9h8M8 13h4" />
+    </Svg>
+  ),
   // Activity rows (Chat.tsx ActivityRow): 13px.
   split: () => (
     <Svg size={13}>
@@ -284,6 +334,12 @@ export const I = {
     </Svg>
   ),
   // Ask the agent to do it (the preview's empty state).
+  // A priority chat (the sidebar, the peek, a card's chip): Lucide's zap, drawn small to sit in a line of text.
+  zap: () => (
+    <Svg size={12}>
+      <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />
+    </Svg>
+  ),
   sparkle: () => (
     <Svg size={14}>
       <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />
@@ -416,6 +472,12 @@ export const I = {
       <path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" />
     </Svg>
   ),
+  folderPlus: () => (
+    <Svg size={14}>
+      <path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" />
+      <path d="M12 10.5v5M9.5 13h5" />
+    </Svg>
+  ),
   /** GitHub's mark (simple-icons, CC0), filled in the text colour: the GitHub page's tile in Settings. */
   github: () => (
     <svg width={14} height={14} viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true">
@@ -437,7 +499,7 @@ export const I = {
       <path d="m5 12 5 5 9-10" />
     </Svg>
   ),
-  /** A filled circle with a check cut out (done, like Claude Code's CheckCircleFilled). */
+  /** A filled circle with a check cut out (done step in the step list). */
   checkCircle: () => (
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
       <circle cx="8" cy="8" r="7" fill="currentColor" />
@@ -618,6 +680,28 @@ export const I = {
       <path d="M2 19h20" />
     </Svg>
   ),
+  // Free memory of a machine (Places: the memory column).
+  memory: () => (
+    <Svg>
+      <path d="M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1.1a2 2 0 0 0 0 3.8V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5.1a2 2 0 0 0 0-3.8zM2 15h20M6 19v-2M10 19v-2M14 19v-2M18 19v-2M8 11V9M12 11V9M16 11V9" />
+    </Svg>
+  ),
+  // A connector that needs an app of your own at the service (the catalog's "Own app").
+  apps: () => (
+    <Svg>
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <rect x="14" y="14" width="7" height="7" rx="1" />
+    </Svg>
+  ),
+  // Nothing needed (the catalog's "No sign-in").
+  ban: () => (
+    <Svg>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m5.6 5.6 12.8 12.8" />
+    </Svg>
+  ),
   play: () => (
     <Svg size={13}>
       <path d="M7 5v14l11-7z" />
@@ -714,27 +798,87 @@ export const I = {
       <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
     </Svg>
   ),
+  arrowUpRight: () => (
+    <Svg size={14}>
+      <path d="M7 17 17 7M8 7h9v9" />
+    </Svg>
+  ),
+  arrowDown: () => (
+    <Svg size={14}>
+      <path d="M12 5v14M19 12l-7 7-7-7" />
+    </Svg>
+  ),
+  target: () => (
+    <Svg size={14}>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="5" />
+      <circle cx="12" cy="12" r="1" />
+    </Svg>
+  ),
+  wallet: () => (
+    <Svg size={15}>
+      <path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2" />
+      <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+    </Svg>
+  ),
+  trendChart: () => (
+    <Svg size={15}>
+      <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+      <path d="m7 15 4-5 3 3 6-7" />
+    </Svg>
+  ),
+  activity: () => (
+    <Svg size={15}>
+      <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+    </Svg>
+  ),
+  database: () => (
+    <Svg size={15}>
+      <ellipse cx="12" cy="5" rx="8" ry="3" />
+      <path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0" />
+    </Svg>
+  ),
+  history: () => (
+    <Svg size={14}>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5M12 7v5l4 2" />
+    </Svg>
+  ),
+  pr: () => (
+    <Svg size={15}>
+      <circle cx="18" cy="18" r="3" />
+      <circle cx="6" cy="6" r="3" />
+      <path d="M13 6h3a2 2 0 0 1 2 2v7M6 9v12" />
+    </Svg>
+  ),
 };
 
-/** The round mark at the start of a task row (sidebar, Later and Workflows pages): which one is `rowMark` in
- * web/rowstatus.ts, the same rule as the phone apps' rows; its colour is the row's (`data-mark` in styles.css). */
-// Desktop marks: Lucide icons (the set shadcn/ui uses, ISC licence), drawn inline like the rest of this file. The phone keeps the round marks below (.rm-p).
-function rowIcon(mark: RowMarkKind): ReactNode {
-  const c = <circle cx="12" cy="12" r="10" />;
-  switch (mark) {
-    case 'question': return <>{c}<path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5" /><path d="M12 17h.01" /></>;
-    // Working: three dots that wave (CSS .rm-w in styles.css).
-    case 'working': return <><circle className="rm-w1" cx="5" cy="12" r="1.7" fill="currentColor" /><circle className="rm-w2" cx="12" cy="12" r="1.7" fill="currentColor" /><circle className="rm-w3" cx="19" cy="12" r="1.7" fill="currentColor" /></>;
-    case 'done': return <>{c}<path d="m9 12 2 2 4-4" /></>;
-    case 'error': return <>{c}<line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></>;
-    case 'limit': return <><path d="m12 14 4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></>;
-    case 'passkey': return <><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /><circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></>;
-    case 'later': return <I.clock />;
-    case 'workflow': return <I.repeat />;
-    case 'archived': return <I.archive />;
-    default: return c;
+/** Priority marks for the chat list and the To-dos page. They live with the other icons so the To-dos page can stay off the first load. */
+export function priorityMark(kind: "urgent" | "none" | "bars", label: string, filled = 0) {
+  if (kind === "urgent") {
+    return (
+      <svg className="is-prio urgent" width="14" height="14" viewBox="0 0 14 14" role="img" aria-label={label}>
+        <rect x="1" y="1" width="12" height="12" rx="3" fill="var(--danger)" />
+        <path d="M7 3.8v4M7 10v.2" stroke="var(--surface)" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
   }
+  if (kind === "none") {
+    return (
+      <svg className="is-prio" width="14" height="14" viewBox="0 0 14 14" role="img" aria-label={label}>
+        <path d="M3 7h1.5M6.25 7h1.5M9.5 7H11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="is-prio" width="14" height="14" viewBox="0 0 14 14" role="img" aria-label={label}>
+      {[0, 1, 2].map((i) => (
+        <rect key={i} x={2 + i * 3.7} y={9 - i * 3} width="2.6" height={3 + i * 3} rx=".8" fill="currentColor" opacity={i < filled ? 1 : 0.25} />
+      ))}
+    </svg>
+  );
 }
+
 /** The working wave's period: every row starts on this shared clock, so all rows wave in step. */
 export const WAVE_MS = 1600;
 let waveUsers = 0;
@@ -745,13 +889,12 @@ function syncWaves() {
     if ((a as CSSAnimation).animationName === 'rmwave' && a.startTime !== 0) a.startTime = 0;
   }
 }
-/** `label`: English text instead of the mark's own (rowMarkLabel), translated here. */
-export function RowMark({ mark, label: own }: { mark: RowMarkKind; label?: string | null }) {
+/** Keeps a working wave in step with every other one on the page while `on`. */
+function useWaveSync(on: boolean) {
   // Every wave starts at the document timeline's origin (startTime 0), so all rows are in the same phase whenever they
   // mount, re-render or scroll into view. (A per-row negative delay drifted: rows mounted late or hidden started late.)
-  const ref = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    if (mark !== 'working') return;
+    if (!on) return;
     syncWaves();
     // The browser may create a row's animations after this effect, or restart them on a style change: sync once more
     // next frame, and keep all rows aligned on a slow timer (one shared timer, see syncWaves).
@@ -762,33 +905,41 @@ export function RowMark({ mark, label: own }: { mark: RowMarkKind; label?: strin
       cancelAnimationFrame(raf);
       if (--waveUsers <= 0 && waveTimer) { clearInterval(waveTimer); waveTimer = undefined; }
     };
-  }, [mark]);
-  const tr = useT();
-  const label = tr(own || ROW_MARK_LABEL[mark]);
-  const inner =
-    mark === 'working' ? null
-    : mark === 'question' ? '?'
-    : mark === 'error' ? '!'
-    : mark === 'passkey' ? <I.fingerprint />
-    : mark === 'limit' ? <I.gauge />
-    : mark === 'done' ? <I.check />
-    : mark === 'later' ? <I.clock />
-    : mark === 'workflow' ? <I.repeat />
-    : mark === 'archived' ? <I.archive />
-    : null;
-  const lucide = mark === 'later' || mark === 'workflow' || mark === 'archived'
-    ? rowIcon(mark)
-    : <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{rowIcon(mark)}</svg>;
+  }, [on]);
+}
+
+/** The symbol of a status mark (StatusMark in web/ui/parts.tsx): one outline set, Lucide's shapes (ISC licence) in a
+ *  circle where there is one, at the icons' one line weight. Only the checkbox of a to-do fills; no mark here does. */
+export function statusShape(state: StatusState): ReactNode {
+  const c = <circle cx="12" cy="12" r="10" />;
+  switch (state) {
+    case 'question': return <>{c}<path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></>;
+    // Working: three dots that wave (CSS .rm-w* in web/css/status-mark.css).
+    case 'working': return <><circle className="rm-w1" cx="5" cy="12" r="1.7" fill="currentColor" stroke="none" /><circle className="rm-w2" cx="12" cy="12" r="1.7" fill="currentColor" stroke="none" /><circle className="rm-w3" cx="19" cy="12" r="1.7" fill="currentColor" stroke="none" /></>;
+    case 'done': case 'ok': return <>{c}<path d="m8.5 12 2.5 2.5 4.5-5" /></>;
+    case 'error': return <>{c}<path d="M12 7.5v5M12 16.5h.01" /></>;
+    case 'limit': return <><path d="m12 14 4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></>;
+    case 'passkey': return <><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /><circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></>;
+    case 'later': return <>{c}<path d="M12 6.5V12l3.5 2" /></>;
+    case 'workflow': return <path d="m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3" />;
+    case 'archived': return <><rect x="2.5" y="3.5" width="19" height="5" rx="1" /><path d="M4.5 8.5V19a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8.5M10 12.5h4" /></>;
+    case 'backlog': return <circle cx="12" cy="12" r="10" strokeDasharray="3.2 3.1" />;
+    // In progress: half of the ring filled, drawn as a shape (never the text glyph ◐).
+    case 'progress': return <>{c}<path d="M12 6.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none" /></>;
+    case 'review': return <>{c}<path d="M6.5 12s2-3.5 5.5-3.5 5.5 3.5 5.5 3.5-2 3.5-5.5 3.5S6.5 12 6.5 12z" /><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" /></>;
+    case 'canceled': return <>{c}<path d="m15 9-6 6M9 9l6 6" /></>;
+    case 'skipped': return <>{c}<path d="M8 12h8" /></>;
+    case 'paused': return <>{c}<path d="M10 9v6M14 9v6" /></>;
+    default: return c; // idle, todo: the empty ring
+  }
+}
+
+/** A status mark's drawing at one of its two sizes (16 in dense rows, 20 in big ones). */
+export function StatusGlyph({ state, size = 16 }: { state: StatusState; size?: StatusMarkSize }) {
+  useWaveSync(state === 'working');
   return (
-    <span className="rmark" ref={ref} data-mark={mark} role="img" aria-label={label} title={label}>
-      <span className="rm-i">{lucide}</span>
-      <span className="rm-p">{inner}</span>
-    </span>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={size >= 20 ? 2.15 : 1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {statusShape(state)}
+    </svg>
   );
 }
-// English here, translated at render.
-const ROW_MARK_LABEL: Record<RowMarkKind, string> = { // i18n-ignore
-  // i18n-ignore
-  working: 'Working', question: 'Needs you', passkey: 'Waits for your passkey', error: 'Error', limit: 'Limit',
-  done: 'Done', later: 'Later', workflow: 'Scheduled', archived: 'Archived', idle: 'Idle',
-};

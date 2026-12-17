@@ -97,6 +97,12 @@ describe('webhooks store & security', () => {
     assert.throws(() => webhooks.createWebhook('alice', { name: 'One too many' }), /At most/);
   });
 
+  test('rejects duplicate webhook name for the same person but allows it for another person', () => {
+    webhooks.createWebhook('alice', { name: 'GitHub CI' });
+    assert.throws(() => webhooks.createWebhook('alice', { name: 'github ci' }), /already there/);
+    assert.equal(webhooks.createWebhook('bob', { name: 'github ci' }).webhook.name, 'github ci');
+  });
+
   test('per-token sliding-window rate limiter', () => {
     const t0 = 10_000;
     for (let i = 0; i < webhooks.WEBHOOK_RATE_LIMIT; i++) {
@@ -141,7 +147,21 @@ describe('payload parsing & untrusted framing', () => {
     assert.equal(webhooks.parseWebhookPayload('{"text":"ok"}', 'application/xml').ok, false);
   });
 
-  test('takes GitHub, Sentry, Linear and GitLab deliveries as they are sent', () => {
+  test('takes a form with the same fields as the JSON body', () => {
+    const form = new URLSearchParams({ title: 'New  signup', text: 'Ann <ann@example.com> wants a demo & a call', folder: '~/code/app', source: 'site form' });
+    const r = webhooks.parseWebhookPayload(form.toString(), 'application/x-www-form-urlencoded; charset=UTF-8');
+    assert.deepEqual(r, {
+      ok: true,
+      payload: { text: 'Ann <ann@example.com> wants a demo & a call', title: 'New signup', cwd: '~/code/app', source: 'site form' },
+    });
+    const reply = webhooks.parseWebhookPayload('taskId=t1&text=Retry+%232+logs', 'application/x-www-form-urlencoded');
+    assert.deepEqual(reply, { ok: true, payload: { text: 'Retry #2 logs', taskId: 't1' } });
+    const noText = webhooks.parseWebhookPayload('title=Only+a+title', 'application/x-www-form-urlencoded');
+    assert.deepEqual(noText, { ok: false, error: 'Field "text" is required and must be a non-empty string.' });
+    assert.equal(webhooks.parseWebhookPayload('', 'application/x-www-form-urlencoded').ok, false);
+  });
+
+  test('takes GitHub, Sentry and Linear deliveries as they are sent', () => {
     const gh = webhooks.webhookEvent({ 'x-github-event': 'workflow_run', 'x-github-delivery': '72d3162e-cc78-11e3-81ab-4c9367dc0958' });
     assert.deepEqual(gh, { sender: 'GitHub', event: 'workflow_run', delivery: '72d3162e-cc78-11e3-81ab-4c9367dc0958' });
     assert.equal(webhooks.webhookEvent({ 'content-type': 'application/json' }), null);
@@ -163,7 +183,7 @@ describe('payload parsing & untrusted framing', () => {
     // GitHub's default content type: the same JSON in the form field `payload`.
     const form = webhooks.parseWebhookPayload(`payload=${encodeURIComponent(JSON.stringify(run))}`, 'application/x-www-form-urlencoded', gh);
     assert.equal(form.ok && form.payload.title, 'GitHub workflow_run completed: CI');
-    // A form post without a sender's header is still refused.
+    // Without a sender's header a form's `payload` field is no delivery: the form needs `text` like a JSON body.
     assert.equal(webhooks.parseWebhookPayload('payload=%7B%7D', 'application/x-www-form-urlencoded').ok, false);
 
     const sentry = webhooks.parseWebhookPayload(JSON.stringify({ action: 'created', data: { issue: { title: 'TypeError: x is undefined' } } }), 'application/json', { sender: 'Sentry', event: 'issue' });
@@ -183,39 +203,31 @@ describe('payload parsing & untrusted framing', () => {
     const linear = webhooks.parseWebhookPayload(JSON.stringify({ action: 'update', data: { title: 'Fix login' } }), 'application/json', { sender: 'Linear', event: 'Issue' });
     assert.equal(linear.ok && linear.payload.title, 'Linear Issue update: Fix login');
 
-    // GitLab (X-Gitlab-Event "Merge Request Hook", …): the event without " Hook", the action or status of its own
-    // shape, and its web links (`url`, `web_url`) kept; the clone, avatar and account links left out.
-    const glEv = webhooks.webhookEvent({ 'x-gitlab-event': 'Merge Request Hook', 'idempotency-key': 'a0000000-0000-0000-0000-000000000009' });
-    assert.deepEqual(glEv, { sender: 'GitLab', event: 'Merge Request', delivery: 'a0000000-0000-0000-0000-000000000009' });
-    const glUser = { name: 'Rev', username: 'rev', avatar_url: 'https://gitlab.example.com/uploads/rev.png', web_url: 'https://gitlab.example.com/rev' };
-    const glProject = { path_with_namespace: 'acme/app', web_url: 'https://gitlab.example.com/acme/app', git_http_url: 'https://gitlab.example.com/acme/app.git', git_ssh_url: 'git@gitlab.example.com:acme/app.git' };
-    const mr = { object_kind: 'merge_request', user: glUser, project: glProject, object_attributes: { iid: 12, title: 'Fix login', action: 'open', state: 'opened', url: 'https://gitlab.example.com/acme/app/-/merge_requests/12' } };
-    const glMr = webhooks.parseWebhookPayload(JSON.stringify(mr), 'application/json', glEv);
-    assert.equal(glMr.ok, true);
-    if (glMr.ok) {
-      assert.equal(glMr.payload.title, 'GitLab Merge Request open: Fix login');
-      assert.equal(glMr.payload.source, 'GitLab');
-      assert.doesNotMatch(glMr.payload.text, /avatar|git_http_url|gitlab\.example\.com\/rev"/);
-      assert.match(glMr.payload.text, /"username": "rev"/);
-      assert.deepEqual(webhooks.deliveryLinks(glMr.payload.text), ['https://gitlab.example.com/acme/app/-/merge_requests/12'], 'the merge request, not its project or who opened it');
-    }
-    const glTitle = (event: string, body: unknown) => {
-      const r = webhooks.parseWebhookPayload(JSON.stringify(body), 'application/json', webhooks.webhookEvent({ 'x-gitlab-event': event }));
-      return r.ok ? r.payload.title : r.error;
-    };
-    assert.equal(glTitle('Pipeline Hook', { object_kind: 'pipeline', object_attributes: { id: 7, status: 'failed', name: null }, merge_request: { iid: 12, title: 'Fix login' } }), 'GitLab Pipeline failed: Fix login');
-    assert.equal(glTitle('Pipeline Hook', { object_kind: 'pipeline', object_attributes: { id: 8, status: 'success', name: 'Nightly' } }), 'GitLab Pipeline success: Nightly');
-    assert.equal(glTitle('Job Hook', { object_kind: 'build', build_name: 'test', build_status: 'failed' }), 'GitLab Job failed: test');
-    assert.equal(glTitle('Issue Hook', { object_kind: 'issue', object_attributes: { title: 'Crash on start', action: 'close' } }), 'GitLab Issue close: Crash on start');
-    assert.equal(glTitle('Note Hook', { object_kind: 'note', object_attributes: { note: 'LGTM' }, merge_request: { title: 'Fix login' } }), 'GitLab Note: Fix login');
-    assert.equal(glTitle('Deployment Hook', { object_kind: 'deployment', status: 'success', environment: 'production' }), 'GitLab Deployment success');
-    assert.equal(glTitle('Release Hook', { object_kind: 'release', action: 'create', name: 'v1.2.0' }), 'GitLab Release create: v1.2.0');
-
     // A huge payload is cut, not refused; a delivery that does send `text` is read as before.
     const big = webhooks.parseWebhookPayload(JSON.stringify({ commits: 'x'.repeat(40_000) }), 'application/json', gh);
     assert.ok(big.ok && big.payload.text.length <= webhooks.WEBHOOK_MAX_TEXT && big.payload.text.endsWith('(cut: the payload was longer)'));
     const own = webhooks.parseWebhookPayload('{"text":"my own text"}', 'application/json', gh);
     assert.equal(own.ok && own.payload.text, 'my own text');
+  });
+
+  test('any sender may name the links a delivery is about: one link, a list, or one per form field; https only', () => {
+    const one = webhooks.parseWebhookPayload(JSON.stringify({ text: 'Pipeline failed', links: 'https://gitlab.example.com/acme/app/-/merge_requests/12#note_1' }));
+    assert.deepEqual(one.ok && one.payload.links, ['https://gitlab.example.com/acme/app/-/merge_requests/12'], 'normalized as a chat\'s own links');
+    const list = webhooks.parseWebhookPayload(JSON.stringify({ text: 'x', links: ['https://ci.example.com/b/7', 'https://ci.example.com/b/7', 'https://example.com/PR/3'] }));
+    assert.deepEqual(list.ok && list.payload.links, ['https://ci.example.com/b/7', 'https://example.com/pr/3']);
+    const form = webhooks.parseWebhookPayload('text=x&links=https%3A%2F%2Fa.example.com%2F1&links=https%3A%2F%2Fb.example.com%2F2', 'application/x-www-form-urlencoded');
+    assert.deepEqual(form.ok && form.payload.links, ['https://a.example.com/1', 'https://b.example.com/2']);
+    const none = webhooks.parseWebhookPayload(JSON.stringify({ text: 'x', links: [] }));
+    assert.ok(none.ok && !('links' in none.payload));
+    for (const bad of [{ links: 'http://example.com/1' }, { links: 'javascript:alert(1)' }, { links: [1] }, { links: { a: 'https://example.com' } }]) {
+      const r = webhooks.parseWebhookPayload(JSON.stringify({ text: 'x', ...bad }));
+      assert.equal(r.ok, false, JSON.stringify(bad));
+      assert.match(!r.ok ? r.error : '', /Field "links"/);
+    }
+    const capped = webhooks.parseWebhookPayload(JSON.stringify({ text: 'x', links: Array.from({ length: 60 }, (_, i) => `https://example.com/${i}`) }));
+    assert.equal(capped.ok && capped.payload.links?.length, 50);
+    const prompt = webhooks.formatWebhookPrompt('CI', { title: 'Pipeline failed', text: 'log', links: ['https://ci.example.com/b/7'] });
+    assert.match(prompt, /Title: Pipeline failed\n\nLinks: https:\/\/ci\.example\.com\/b\/7\n\nlog/);
   });
 
   test('frames webhook text as untrusted input with origin', () => {
@@ -414,9 +426,9 @@ describe('HTTP trigger & management routes', () => {
     );
   });
 
-  test('GitLab: a retry with the same Idempotency-Key gets the first answer instead of a second task', async () => {
+  test('any sender: a retry with the same Idempotency-Key gets the first answer instead of a second task', async () => {
     const started: string[] = [];
-    const { token } = webhooks.createWebhook(null, { name: 'GitLab' });
+    const { token } = webhooks.createWebhook(null, { name: 'CI' });
     await withServer(
       (req, res) => {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -428,12 +440,11 @@ describe('HTTP trigger & management routes', () => {
         });
       },
       async (baseUrl) => {
+        // What a GitLab custom webhook template (or any CI) sends: its own title, text and links; GitLab 17.4+ keeps
+        // the Idempotency-Key across the retries of one delivery.
+        const body = { title: 'Pipeline failed: Fix login', text: 'Job test failed', links: ['https://gitlab.example.com/acme/app/-/pipelines/7'] };
         const send = (key: string) =>
-          fetch(`${baseUrl}/webhook/${token}`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-gitlab-event': 'Pipeline Hook', 'idempotency-key': key, 'x-gitlab-event-uuid': `uuid-${key}` },
-            body: JSON.stringify({ object_kind: 'pipeline', object_attributes: { id: 7, status: 'failed' }, merge_request: { title: 'Fix login' } }),
-          });
+          fetch(`${baseUrl}/webhook/${token}`, { method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': key }, body: JSON.stringify(body) });
         const first = await send('a0000000-0000-0000-0000-000000000001');
         assert.equal(first.status, 201);
         const again = await send('a0000000-0000-0000-0000-000000000001');
@@ -441,7 +452,7 @@ describe('HTTP trigger & management routes', () => {
         assert.equal((await again.json()).taskId, 'task-1');
         const other = await send('a0000000-0000-0000-0000-000000000002');
         assert.equal((await other.json()).taskId, 'task-2');
-        assert.deepEqual(started, ['GitLab Pipeline failed: Fix login', 'GitLab Pipeline failed: Fix login']);
+        assert.deepEqual(started, ['Pipeline failed: Fix login', 'Pipeline failed: Fix login']);
       },
     );
   });
@@ -604,26 +615,18 @@ test('a delivery goes to the open task whose agent produced one of its links', a
     assert.deepEqual(webhooks.taskForLinks(null, ciLinks), { taskId: main, link: pr });
   }
 
-  // GitLab: a pipeline that ran for a merge request names it (`merge_request.url`), so its result goes to the task
-  // that opened that merge request.
-  const glMr = 'https://gitlab.example.com/acme/app/-/merge_requests/5';
-  const glTask = mk('opened the MR');
-  tool(glTask, `View it on GitLab:\n  ${glMr}\n`);
-  const pipeline = {
-    object_kind: 'pipeline',
-    object_attributes: { id: 99, status: 'failed', url: 'https://gitlab.example.com/acme/app/-/pipelines/99' },
-    merge_request: { iid: 5, title: 'Fix', url: glMr },
-    user: { username: 'bot', web_url: 'https://gitlab.example.com/bot', avatar_url: 'https://gitlab.example.com/bot.png' },
-    project: { web_url: 'https://gitlab.example.com/acme/app', git_http_url: 'https://gitlab.example.com/acme/app.git' },
-    commit: { id: 'abc', url: 'https://gitlab.example.com/acme/app/-/commit/abc' },
-  };
-  const parsedGl = webhooks.parseWebhookPayload(JSON.stringify(pipeline), 'application/json', { sender: 'GitLab', event: 'Pipeline' });
-  assert.equal(parsedGl.ok, true);
-  if (parsedGl.ok) {
-    const glLinks = webhooks.deliveryLinks(parsedGl.payload.text);
-    assert.ok(glLinks.includes(glMr) && !glLinks.some((u) => u.endsWith('/bot') || u.endsWith('/acme/app')), glLinks.join(' '));
-    assert.deepEqual(webhooks.taskForLinks(null, glLinks), { taskId: glTask, link: glMr });
+  // Links the sender names route the delivery even when its text has none of them, and come before the text's links.
+  const mrLink = 'https://gitlab.example.com/acme/app/-/merge_requests/5';
+  const mrTask = mk('opened the MR');
+  tool(mrTask, `View it on GitLab:\n  ${mrLink}\n`);
+  const named = webhooks.parseWebhookPayload(JSON.stringify({ text: 'Pipeline #99 failed', links: [mrLink] }));
+  assert.ok(named.ok);
+  if (named.ok) {
+    assert.deepEqual(webhooks.routeLinks(named.payload), [mrLink]);
+    assert.deepEqual(webhooks.taskForLinks(null, webhooks.routeLinks(named.payload)), { taskId: mrTask, link: mrLink });
   }
+  assert.deepEqual(webhooks.routeLinks({ text: `see ${pr}`, links: [mrLink] }), [mrLink, pr]);
+  assert.deepEqual(webhooks.routeLinks({ text: `see ${mrLink}`, links: [mrLink] }), [mrLink], 'each link once');
 
   // A pull_request object that already carries `html_url` keeps dropping its API `url` so the link is not repeated.
   const prEv = {

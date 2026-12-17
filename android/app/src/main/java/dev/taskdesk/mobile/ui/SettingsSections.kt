@@ -66,6 +66,7 @@ import dev.taskdesk.mobile.api.SecretSaved
 import dev.taskdesk.mobile.api.SecretValue
 import dev.taskdesk.mobile.api.SecretsPage
 import dev.taskdesk.mobile.api.SensitiveSites
+import dev.taskdesk.mobile.api.HomeIpStatus
 import dev.taskdesk.mobile.api.WebhookCreated
 import dev.taskdesk.mobile.api.WebhookItem
 import dev.taskdesk.mobile.api.WebhookUpdated
@@ -203,10 +204,10 @@ private fun ColumnPage(title: String, onBack: () -> Unit, actions: @Composable (
 
 // ---- Module switches (web/features.ts), each on top of its own domain ----
 
-/** The modules (web/features.ts FEATURES): id, label (the spec's row), what it does. Inbox is the computer's only (the
- *  web's App › Advanced); the others sit on top of their page: Developer tools in App, Personal assistant in Chat
+/** The modules (web/features.ts FEATURES): id, label (the spec's row), what it does. Inbox is under App › Advanced, the others sit on top of their page: Developer tools in App, Personal assistant in Chat
  *  apps, Passwords in Passwords and keys, Computer use in Your computer. */
 private val FEATURES = mapOf(
+    "inbox" to (SettingsTree.App.INBOX to "Experimental beta. Not ready to use. Agents sort incoming mail and chats and draft replies."), // i18n-ignore: translated where shown
     "developer" to (SettingsTree.App.DEVELOPER to "Folders and branches on New chat, the terminal, code changes, places, the machine list and model details"), // i18n-ignore: translated where shown
     "assistant" to (SettingsTree.Chats.ASSISTANT to "Talk to your agent from WhatsApp, Telegram, Slack, Discord or email"), // i18n-ignore: translated where shown
     "passwords" to (SettingsTree.Passwords.MODULE to "Taskdesk's own vaults: logins, cards and passkeys for agents and your phone"), // i18n-ignore: translated where shown
@@ -219,6 +220,7 @@ private fun assistantInUse(wa: WhatsAppSummary?, chat: ChatSummary?): Boolean =
 
 /** Whether a module is in use without the person's own switch (the web's `featureUse`). */
 private suspend fun featureInUse(call: SettingsCall, id: String, s: FeatureSettingsView): Boolean = when (id) {
+    "inbox" -> s.inboxUsed == true
     "developer" -> s.gitSeen == true
     "computerUse" -> true
     "passwords" -> {
@@ -1411,50 +1413,39 @@ internal fun siteOf(text: String): String {
     return if (Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)+$").matches(h)) h else ""
 }
 
+/** An exit's name for people (the web's useExitName): `short` in a sentence ("3 sites through Residential IP"). */
+private fun exitName(x: String, short: Boolean = false) = when (x) {
+    "careful" -> if (short) tr("Residential IP") else tr("Residential IP, paced like a person")
+    "default" -> tr("Default")
+    else -> x
+}
+
 /**
  * Settings › Agent browser (web AgentBrowserPage): on a server the live view (the app's own, also behind the Chats screen's globe), one row
- * that opens Network exit per site (its own page, like the web's `browser-sites`) and the sites signed out after each
- * task (only an admin changes the two lists); with a paired computer, Your Chrome there (the Taskdesk extension, and
+ * for the residential IP and the sites that go through it (its own page, Residential IP, like the web's `residential-ip`) and the sites
+ * signed out after each task (only an admin changes the lists); with a paired computer, Your Chrome there (the Taskdesk extension, and
  * retrying failed browser steps on the computer). `server` false: a single computer, only Your Chrome.
  */
 @Composable
-internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boolean, openLive: (() -> Unit)?, server: Boolean = true, computer: Boolean = false, onBack: () -> Unit) {
+internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boolean, openLive: (() -> Unit)?, openUrl: (String) -> Unit = {}, server: Boolean = true, computer: Boolean = false, onBack: () -> Unit) {
     val B = SettingsTree.Browser
     val scope = rememberCoroutineScope()
     var routes by remember { mutableStateOf<BrowserRoutes?>(null) }
+    var homeIp by remember { mutableStateOf<HomeIpStatus?>(null) }
     var sensitive by remember { mutableStateOf<SensitiveSites?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<Note?>(null) }
-    var newSite by remember { mutableStateOf("") }
-    var newExit by remember { mutableStateOf("careful") }
     var newSensitive by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
-    var sitesOpen by remember { mutableStateOf(false) }
+    var residentialOpen by remember { mutableStateOf(false) }
     var signOutOpen by remember { mutableStateOf(false) }
     suspend fun load() {
         error = null
-        runCatching { call.read<BrowserRoutes>("/api/browser/routes") }
-            .onSuccess { r ->
-                routes = r
-                val own = r.exits.filter { it != "default" }
-                newExit = if (newExit in own) newExit else if ("careful" in own) "careful" else own.firstOrNull() ?: ""
-            }
-            .onFailure { error = it.message }
+        runCatching { call.read<BrowserRoutes>("/api/browser/routes") }.onSuccess { routes = it }.onFailure { error = it.message }
+        homeIp = runCatching { call.read<HomeIpStatus>("/api/browser/home-ip") }.getOrNull()
         sensitive = runCatching { call.read<SensitiveSites>("/api/browser/sensitive") }.getOrElse { SensitiveSites() }
     }
     LaunchedEffect(server) { if (server) load() }
-    // The web's useExitName: `short` in a sentence ("3 sites through Careful").
-    fun exitName(x: String, short: Boolean = false) = when (x) { "careful" -> if (short) tr("Careful") else tr("Careful: home internet address, paced like a person"); "default" -> tr("Default"); else -> x }
-    fun route(site: String, exit: String, after: () -> Unit = {}) {
-        busy = site
-        scope.launch {
-            runCatching { call.send<BrowserRoutes>("/api/browser/routes", mapOf("site" to site, "exit" to exit)) }
-                .onSuccess { routes = it; note = Note(true, if (exit == "default") tr("{site} uses the default exit again", "site" to site) else tr("{site} goes out through {exit}", "site" to site, "exit" to exitName(exit, true))); after() }
-                .onFailure { note = failed(it) }
-            busy = ""
-        }
-    }
     fun saveSensitive(sites: List<String>, after: () -> Unit = {}) {
         busy = "sensitive"
         scope.launch {
@@ -1464,52 +1455,14 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
     }
     val r = routes
 
-    // Agent browser › Network exit per site (the web's `browser-sites`): All other sites, Add a site, a search once the
-    // list is long, then one block per exit with its sites.
-    if (sitesOpen) {
-        androidx.activity.compose.BackHandler { sitesOpen = false }
-        ColumnPage(tr(B.EXITS), { sitesOpen = false }) {
-            SetFoot(tr("A site with a hard bot check (Cloudflare and similar) works better through the careful exit. Agents may move a site there themselves when they hit a check."))
-            NoteRow(note)
-            error?.let { e -> LabeledRow(e) { OutlinedButton(onClick = { scope.launch { load() } }) { Text(tr("Try again")) } } }
-            Block("")
-            InfoRow(tr(B.ALL_OTHER), if (r == null) tr("Loading…") else if (r.defaultExit.startsWith("direct")) tr("The server's own internet address") else tr("The server's default proxy"), loading = r == null && error == null)
-            val own = r?.exits.orEmpty().filter { it != "default" }.map { it to exitName(it) }
-            if (admin && r != null && own.isNotEmpty() && newExit.isNotEmpty()) {
-                Text(tr(B.ADD_SITE), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
-                Field(newSite, { newSite = it }, tr("Site address"), "example.com", keyboard = KeyboardType.Uri)
-                if (own.size > 1) PickRow(tr("Exit"), newExit, own) { newExit = it }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
-                    OutlinedButton(onClick = { val s = siteOf(newSite); if (s.isEmpty()) note = Note(false, tr("Type a site such as example.com")) else route(s, newExit) { newSite = "" } }, enabled = newSite.isNotBlank() && busy.isEmpty() && !offline) { Text(tr("Add")) }
-                }
-            }
-            val all = r?.sites?.entries?.sortedBy { it.key }.orEmpty()
-            if (all.size > 12) Field(query, { query = it }, tr("Find a site"), tr("Search {n} sites", "n" to all.size))
-            if (!admin) SetFoot(tr("Only an admin changes this list."))
-            val q = query.trim().lowercase()
-            val shown = if (q.isEmpty()) all else all.filter { q in it.key }
-            val exits = all.map { it.value }.distinct().sortedWith(compareBy<String>({ it != "careful" }, { it }))
-            exits.forEach { exit ->
-                val sites = shown.filter { it.value == exit }
-                if (sites.isNotEmpty()) {
-                    Head("${exitName(exit)} · ${sites.size}") // i18n-ignore: its parts go through tr()
-                    sites.forEach { (site, _) ->
-                        if (admin) {
-                            if (own.size > 1) PickRow(site, exit, if (own.any { it.first == exit }) own else own + (exit to exit), enabled = busy != site && !offline) { route(site, it) }
-                            else Plain(site)
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
-                                TextButton(onClick = { route(site, "default") }, enabled = busy != site && !offline) { Text(tr("Remove")) }
-                            }
-                        } else Plain(site)
-                    }
-                }
-            }
-            if (q.isNotEmpty() && shown.isEmpty()) Plain(tr("No site matches “{q}”", "q" to query.trim()))
-        }
+    if (residentialOpen) {
+        val close = { residentialOpen = false; scope.launch { load() }; Unit }
+        androidx.activity.compose.BackHandler { close() }
+        ResidentialIpPage(call, admin, offline, openUrl, onBack = close)
         return
     }
 
-    // Agent browser › Sign out after each task (its own page, like Network exit per site).
+    // Agent browser › Sign out after each task (its own page, like Residential IP).
     if (signOutOpen) {
         androidx.activity.compose.BackHandler { signOutOpen = false }
         ColumnPage(tr(B.SIGN_OUT), { signOutOpen = false }) {
@@ -1547,14 +1500,15 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
             SetFoot(tr("The Chrome on this server that agents use for websites. Sign-ins made there stay for later chats."))
             Block("")
             if (openLive != null) SettingsRow(tr(B.LIVE_VIEW), value = tr("Watch the agents, sign in to a site yourself, paste a key"), onClick = openLive)
-            // One line for the sites page's row: how many sites go out another way, by exit (the web's summary).
+            // One line for the Residential IP row: whether it is set up and how many sites go through it (other exits of
+            // the server's own, if any, after it; the web's summary).
+            val hip = homeIp
             val counts = r?.sites?.values?.groupingBy { it }?.eachCount().orEmpty()
-            val summary = when {
-                r == null -> tr("Loading…")
-                counts.isEmpty() -> tr("Every site uses the default exit")
-                else -> counts.entries.sortedBy { it.key }.joinToString(" · ") { tr("{n} sites through {exit}", "n" to it.value, "exit" to exitName(it.key, true)) }
-            }
-            SettingsRow(tr(B.EXITS), value = summary, loading = r == null && error == null) { sitesOpen = true }
+            val residential = if (hip == null || r == null) tr("Loading…") else (
+                listOf(if (!hip.set) tr("Not set up") else if (hip.always) tr("On for every site") else tr("On for {n} sites", "n" to (counts["careful"] ?: 0))) +
+                    counts.entries.filter { it.key != "careful" }.map { tr("{n} sites through {exit}", "n" to it.value, "exit" to exitName(it.key, true)) }
+                ).joinToString(" · ")
+            SettingsRow(tr(B.RESIDENTIAL_IP), value = residential, loading = (hip == null || r == null) && error == null) { residentialOpen = true }
             NoteRow(note)
             error?.let { e -> LabeledRow(e) { OutlinedButton(onClick = { scope.launch { load() } }) { Text(tr("Try again")) } } }
 
@@ -1571,6 +1525,180 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
             ChromeRow(call) { note = it }
             RetryOnComputerRow(call, offline)
         }
+    }
+}
+
+/**
+ * Settings › Agent browser › Residential IP (the web's `ResidentialIpPage`, page id `residential-ip`; until 2026-12 two
+ * pages of their own): the residential proxy that is the careful exit (GET/POST /api/browser/home-ip)
+ * and the sites that go through it (GET/POST /api/browser/routes). Not set up: the provider and one field for its address
+ * with the login; set up: where it comes from and Every site. Then the sites: All other sites, Add a site, a search once
+ * the list is long, one block per exit (a recommended careful site says why), and the recommended ones taken off (Add puts
+ * one back). Admin permissions match the server routes (`canEdit` for the proxy login and removal, `admin` for the rest).
+ */
+@Composable
+internal fun ResidentialIpPage(
+    call: SettingsCall,
+    admin: Boolean,
+    offline: Boolean,
+    openUrl: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val B = SettingsTree.Browser
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<HomeIpStatus?>(null) }
+    var routes by remember { mutableStateOf<BrowserRoutes?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var note by remember { mutableStateOf<Note?>(null) }
+    var address by remember { mutableStateOf("") }
+    var newSite by remember { mutableStateOf("") }
+    var newExit by remember { mutableStateOf("careful") }
+    var query by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf("") }
+    suspend fun loadRoutes() {
+        runCatching { call.read<BrowserRoutes>("/api/browser/routes") }
+            .onSuccess { r ->
+                routes = r
+                // The exit a new site goes to: careful (the residential IP) where the server has it, else its first own exit.
+                val own = r.exits.filter { it != "default" }
+                newExit = if (newExit in own) newExit else if ("careful" in own) "careful" else own.firstOrNull() ?: ""
+            }
+            .onFailure { error = it.message }
+    }
+    suspend fun load() {
+        error = null
+        runCatching { call.read<HomeIpStatus>("/api/browser/home-ip") }.onSuccess { status = it }.onFailure { error = it.message }
+        loadRoutes()
+    }
+    LaunchedEffect(Unit) { load() }
+    fun save(body: Map<String, Any?>, key: String, done: ((HomeIpStatus) -> String)? = null, after: () -> Unit = {}) {
+        busy = key
+        scope.launch {
+            runCatching { call.send<HomeIpStatus>("/api/browser/home-ip", body) }
+                .onSuccess { r ->
+                    status = r
+                    if (done != null) note = Note(true, done(r))
+                    after()
+                    loadRoutes() // setting it up puts the recommended sites on it
+                }
+                .onFailure { note = failed(it) }
+            busy = ""
+        }
+    }
+    fun setUp() {
+        val trimmed = address.trim()
+        if (trimmed.isEmpty() || busy.isNotEmpty() || offline) return
+        save(mapOf("upstream" to trimmed), "setup", done = { r -> tr("The residential IP works: sites now see {ip}", "ip" to (r.ip ?: "?")) }) { address = "" }
+    }
+    fun route(site: String, exit: String, after: () -> Unit = {}) {
+        busy = site
+        scope.launch {
+            runCatching { call.send<BrowserRoutes>("/api/browser/routes", mapOf("site" to site, "exit" to exit)) }
+                .onSuccess {
+                    routes = it
+                    note = Note(true, if (exit == "default") tr("{site} uses the default exit again", "site" to site) else tr("{site} goes out through {exit}", "site" to site, "exit" to exitName(exit, true)))
+                    after()
+                    // A recommended site's switch follows its route.
+                    runCatching { call.read<HomeIpStatus>("/api/browser/home-ip") }.onSuccess { s -> status = s }
+                }
+                .onFailure { note = failed(it) }
+            busy = ""
+        }
+    }
+
+    ColumnPage(tr(B.RESIDENTIAL_IP), onBack) {
+        SetFoot(tr("A residential internet address for the server browser. Sites that ban accounts or block servers see a residential connection instead of a datacenter, and agents act at a person's pace there."))
+        NoteRow(note)
+        error?.let { e -> LabeledRow(e) { OutlinedButton(onClick = { scope.launch { load() } }) { Text(tr("Try again")) } } }
+        val st = status
+        val r = routes
+        when {
+            st == null -> if (error == null) SkeletonRows(3)
+            !st.set -> {
+                Head(tr("Set up"))
+                LabeledRow(tr("Recommended provider"), sub = "${st.provider.name} · ${tr(st.provider.product)}") {
+                    if (st.provider.url.isNotBlank()) OutlinedButton(onClick = { openUrl(st.provider.url) }) { Text(tr("Open {name}", "name" to st.provider.name)) }
+                }
+                if (st.canEdit) {
+                    Field(address, { address = it }, tr("Proxy address"), "http://user:password@host:port", secret = true, enabled = busy.isEmpty() && !offline, onDone = ::setUp)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+                        Button(onClick = ::setUp, enabled = address.isNotBlank() && busy.isEmpty() && !offline) { Text(tr("Check and save")) }
+                    }
+                }
+                SetFoot(if (st.canEdit) tr("Buy one static residential (ISP) proxy, best in your own country, and paste its address with the login. Taskdesk checks it, then puts the recommended sites on it. The login stays on this server and never shows again.") else tr("Only an admin of this server sets up the residential IP."))
+            }
+            else -> {
+                Block("")
+                LabeledRow(tr("Proxy"), sub = "${st.host.orEmpty()} · ${if (st.source == "server") tr("set up by this server's settings") else tr("set up here")}") {
+                    if (st.source == "app" && st.canEdit) {
+                        OutlinedButton(onClick = { save(mapOf("remove" to true), "remove", done = { tr("Residential IP removed: sites use the server's own address again") }) }, enabled = busy.isEmpty() && !offline) { Text(tr("Remove")) }
+                    }
+                }
+                SwitchRow(tr("Every site through the residential IP"), tr("Off: only the sites below. On: every site, and the list below no longer matters."), st.always, admin && busy.isEmpty() && !offline) { v ->
+                    save(mapOf("always" to v), "always")
+                }
+            }
+        }
+
+        // Sites: All other sites, Add a site, a search once the list is long.
+        Head(tr("Sites"))
+        val defaultText = when {
+            r == null -> tr("Loading…")
+            st?.always == true -> tr("Through the residential IP")
+            r.defaultExit.startsWith("direct") -> tr("The server's own internet address")
+            else -> tr("The server's default proxy")
+        }
+        InfoRow(tr(B.ALL_OTHER), defaultText, loading = r == null && error == null)
+        val own = r?.exits.orEmpty().filter { it != "default" }.map { it to exitName(it) }
+        if (admin && r != null && own.isNotEmpty() && newExit.isNotEmpty()) {
+            Text(tr(B.ADD_SITE), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+            Field(newSite, { newSite = it }, tr("Site address"), "example.com", keyboard = KeyboardType.Uri)
+            if (own.size > 1) PickRow(tr("Exit"), newExit, own) { newExit = it }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+                OutlinedButton(onClick = { val s = siteOf(newSite); if (s.isEmpty()) note = Note(false, tr("Type a site such as example.com")) else route(s, newExit) { newSite = "" } }, enabled = newSite.isNotBlank() && busy.isEmpty() && !offline) { Text(tr("Add")) }
+            }
+        }
+        val all = r?.sites?.entries?.sortedBy { it.key }.orEmpty()
+        if (all.size > 12 || query.isNotEmpty()) Field(query, { query = it }, tr("Find a site"), tr("Search {n} sites", "n" to all.size))
+        SetFoot(if (admin) tr("A site with a hard bot check (Cloudflare and similar) works better through the residential IP. Agents may move a site there themselves when they hit a check.") else tr("Only an admin changes this list."))
+
+        // One block per exit with its sites (careful first); a recommended site on the residential IP says why.
+        val hard = st?.sites.orEmpty().associateBy { it.site }
+        fun why(site: String): String? = hard[site]?.let { h -> "${h.who} · ${if (h.why == "locks") tr("may lock accounts signed in from a server") else tr("often blocks servers")}" }
+        val q = query.trim().lowercase()
+        val shown = if (q.isEmpty()) all else all.filter { q in it.key }
+        val exits = all.map { it.value }.distinct().sortedWith(compareBy<String>({ it != "careful" }, { it }))
+        exits.forEach { exit ->
+            val sites = shown.filter { it.value == exit }
+            if (sites.isNotEmpty()) {
+                Head("${exitName(exit)} · ${sites.size}") // i18n-ignore: its parts go through tr()
+                sites.forEach { (site, _) ->
+                    val sub = if (exit == "careful") why(site) else null
+                    if (admin && own.size > 1) {
+                        PickRow(site, exit, if (own.any { it.first == exit }) own else own + (exit to exit), enabled = busy != site && !offline) { route(site, it) }
+                        if (sub != null) SetFoot(sub)
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { route(site, "default") }, enabled = busy != site && !offline) { Text(tr("Remove")) }
+                        }
+                    } else LabeledRow(site, sub = sub) {
+                        if (admin) TextButton(onClick = { route(site, "default") }, enabled = busy != site && !offline) { Text(tr("Remove")) }
+                    }
+                }
+            }
+        }
+
+        // Recommended sites the admin took off (or routed elsewhere): one Add each puts it back on the residential IP.
+        val offHard = if (st?.set == true && !st.always) st.sites.filter { !it.on && r?.sites?.containsKey(it.site) != true && (q.isEmpty() || q in it.site) } else emptyList()
+        if (offHard.isNotEmpty()) {
+            Head("${tr("Recommended, taken off")} · ${offHard.size}") // i18n-ignore: its parts go through tr()
+            offHard.forEach { x ->
+                LabeledRow(x.site, sub = why(x.site)) {
+                    if (admin) OutlinedButton(onClick = { route(x.site, "careful") }, enabled = busy != x.site && !offline) { Text(tr("Add")) }
+                }
+            }
+            SetFoot(tr("These go out the server's own way, and Taskdesk does not warn about them again."))
+        }
+        if (q.isNotEmpty() && shown.isEmpty() && offHard.isEmpty()) Plain(tr("No site matches “{q}”", "q" to query.trim()))
     }
 }
 
@@ -1715,7 +1843,7 @@ internal fun PeoplePage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
         }
     }
     ColumnPage(tr(SettingsTree.section("people").key), onBack, actions = {
-        if (d != null) Button(onClick = { if (adding) closeAdd() else adding = true }, enabled = installed && !offline) { Text(tr("Add person")) }
+        if (d != null) TextButton(onClick = { if (adding) closeAdd() else adding = true }, enabled = installed && !offline) { Text(tr("Add person")) }
     }) {
         SetFoot(tr("Everyone who can sign in to this server. Each person has their own chats, keys and connectors."))
         error?.let { NoteRow(Note(false, it)) }

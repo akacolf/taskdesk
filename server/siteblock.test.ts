@@ -55,10 +55,10 @@ test('block pages by their title; normal pages are none', () => {
   for (const t of ['', 'LinkedIn Login, Sign in | LinkedIn', 'Access denied to your files? Here is how', 'Just a moment of your time']) assert.equal(sb.blockOfTitle(t), null, t);
 });
 
-test('no home IP: one card per task and site, Set up a home IP; the tick sends only domain, kind and exit', async () => {
+test('no residential IP: one card per task and site, Set up a residential IP; the tick sends only domain, kind and exit', async () => {
   const t = store.createTask({ prompt: 'x', cwd: dir, model: 'opus', owner: 'ann' });
   const said = sb.siteBlocked(t.id, 'https://www.example-shop.com/login?next=/orders/123', 'akamai');
-  assert.match(said ?? '', /home IP/);
+  assert.match(said ?? '', /residential IP/);
   assert.equal(sb.siteBlocked(t.id, 'https://example-shop.com/', 'akamai'), null, 'the same site and state again: no second card');
   const [card] = cards(t.id);
   assert.equal(card.proposal?.kind === 'site-blocked' && card.proposal.state, 'setup');
@@ -95,7 +95,7 @@ test('unticked: nothing leaves', async () => {
   assert.equal((await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/card-tick`, { askId: card.id, on: true })).status, 409, 'an answered card keeps its tick');
 });
 
-test('with a home IP: Try puts the site on it for 2 hours, Always for good, only for an admin; blocked there too says so', async () => {
+test('with a residential IP: Try puts the site on it for 2 hours, Always for good, only for an admin; blocked there too says so', async () => {
   process.env.TASKDESK_BROWSER_EXITS = 'careful=http://127.0.0.1:9';
   const t = store.createTask({ prompt: 'x', cwd: dir, model: 'opus', owner: 'ann' });
   sb.siteBlocked(t.id, 'https://tickets.example.net/', 'cloudflare');
@@ -111,7 +111,7 @@ test('with a home IP: Try puts the site on it for 2 hours, Always for good, only
   assert.deepEqual(sb.endTrials(process.env, until + 1), ['example.net']);
   assert.equal(loadSiteRoutes()['example.net'], undefined, 'back to its old exit');
 
-  // Blocked again, this time through the home IP: a new card that only says so.
+  // Blocked again, this time through the residential IP: a new card that only says so.
   sb.startTrial('example.net');
   sb.siteBlocked(t.id, 'https://tickets.example.net/', 'cloudflare');
   const home = cards(t.id).find((c) => c.proposal?.kind === 'site-blocked' && c.proposal.state === 'home')!;
@@ -132,6 +132,35 @@ test('with a home IP: Try puts the site on it for 2 hours, Always for good, only
   assert.equal(loadSiteRoutes()['example.com'], 'careful');
   assert.deepEqual(sb.endTrials(process.env, Date.now() + 10 * sb.TRIAL_MS), ['example.net']);
   assert.equal(loadSiteRoutes()['example.com'], 'careful');
+  delete process.env.TASKDESK_BROWSER_EXITS;
+});
+
+test('a trial ends back on the named exit the site had before, not on the server address', async () => {
+  const { saveSiteRoute } = await import('./browsernet.ts');
+  process.env.TASKDESK_BROWSER_EXITS = 'careful=http://127.0.0.1:9,vpn=http://127.0.0.1:10';
+  saveSiteRoute('example.org', 'vpn');
+  sb.startTrial('example.org');
+  assert.equal(loadSiteRoutes()['example.org'], 'careful');
+  const end = loadHomeIp().trials?.['example.org'] ?? 0;
+  assert.deepEqual(sb.endTrials(process.env, end + 1), ['example.org']);
+  assert.equal(loadSiteRoutes()['example.org'], 'vpn', 'back to its old exit');
+  assert.equal(loadHomeIp().trialFrom?.['example.org'], undefined);
+
+  // The old exit is gone by the trial's end: the default one.
+  sb.startTrial('example.org');
+  process.env.TASKDESK_BROWSER_EXITS = 'careful=http://127.0.0.1:9';
+  assert.deepEqual(sb.endTrials(process.env, Date.now() + 10 * sb.TRIAL_MS), ['example.org']);
+  assert.equal(loadSiteRoutes()['example.org'], undefined);
+
+  // Always during a trial: stays on the home IP, nothing to go back to.
+  process.env.TASKDESK_BROWSER_EXITS = 'careful=http://127.0.0.1:9,vpn=http://127.0.0.1:10';
+  saveSiteRoute('example.org', 'vpn');
+  sb.startTrial('example.org');
+  sb.keepOnHomeIp('example.org');
+  assert.equal(loadHomeIp().trialFrom?.['example.org'], undefined);
+  assert.deepEqual(sb.endTrials(process.env, Date.now() + 10 * sb.TRIAL_MS), []);
+  assert.equal(loadSiteRoutes()['example.org'], 'careful');
+  saveSiteRoute('example.org', null);
   delete process.env.TASKDESK_BROWSER_EXITS;
 });
 

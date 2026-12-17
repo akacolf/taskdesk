@@ -40,7 +40,7 @@ test('English passes through unchanged, unknown text too', () => {
 
 test('German: exact texts, templates and translated parts', () => {
   assert.equal(serverTextIn('de', 'Archived'), 'Archiviert');
-  assert.equal(serverTextIn('de', 'Editing web/App.tsx'), 'Bearbeitet web/App.tsx');
+  assert.equal(serverTextIn('de', 'Orchestrator failed: no answer'), 'Orchestrator fehlgeschlagen: no answer');
   assert.equal(serverTextIn('de', 'Moved to server-1'), 'Verschoben nach server-1');
   assert.equal(serverTextIn('de', 'Moved to server-1: your computer went offline'), 'Verschoben nach server-1: dein Computer ist offline gegangen');
   assert.equal(serverTextIn('de', 'Moved to server-1: Alice is closing the computer'), 'Verschoben nach server-1: Alice klappt den Computer zu');
@@ -73,4 +73,14 @@ test('German: exact texts, templates and translated parts', () => {
     serverTextIn('de', 'Claude Code cannot run the model gemma4:e4b on Claude: it runs Claude models only. Pick a Claude model, or the same model on Ollama: ⌘⇧M (⌘K → Model…).'),
     'Claude Code kann das Modell gemma4:e4b nicht mit Claude ausführen: Claude führt nur Claude-Modelle aus. Wähle ein Claude-Modell oder dasselbe Modell bei Ollama: ⌘⇧M (⌘K → Modell…).',
   );
+});
+
+test('the server\'s and a device\'s default name in a server text is German as the server names them: "Max\' Server" after s, ß, x, z', () => {
+  assert.equal(serverTextIn('de', "Max's server"), "Max' Server");
+  assert.equal(serverTextIn('de', "Moved to Felix's server"), "Verschoben nach Felix' Server");
+  assert.equal(serverTextIn('de', "Moved to Anna's server"), 'Verschoben nach Annas Server');
+  assert.equal(serverTextIn('de', "New tasks run on Strauß's server"), "Neue Chats laufen auf Strauß' Server");
+  // The devices are named with the same rule (server/devicename.ts).
+  assert.equal(serverTextIn('de', "Moved to Alex's MacBook Pro"), "Verschoben nach Alex' MacBook Pro");
+  assert.equal(serverTextIn('de', "Moved to Bea's Windows PC (2)"), 'Verschoben nach Beas Windows-PC (2)');
 });
