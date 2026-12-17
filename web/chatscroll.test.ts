@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { atBottom, cardTop, firstBelow, newSince, pillText, seenUpTo } from "./chatscroll.ts";
+import { atBottom, cardTop, firstBelow, leavesBottom, newSince, pillText, seenUpTo } from "./chatscroll.ts";
 
 const cases = JSON.parse(fs.readFileSync(new URL("./chatscroll.cases.json", import.meta.url), "utf8"));
 
@@ -33,4 +33,19 @@ test('firstBelow finds the first row reaching into view, skipping rows without a
   assert.equal(f(60), 7);
   assert.equal(f(100), 8);
   assert.equal(firstBelow(0, () => 0, 5), 0);
+});
+
+test("leavesBottom: only a move up leaves the bottom, growth below keeps following", () => {
+  // The person scrolled up.
+  assert.equal(leavesBottom(1400, 1200, 1400), true);
+  // Content grew below (a widget loaded, the side panel opened): the position stayed, the gap is closed again.
+  assert.equal(leavesBottom(1400, 1400, 1700), false);
+  // A chat that just opened at the top and jumps down.
+  assert.equal(leavesBottom(0, 900, 1400), false);
+  // Rounding of fractional pixels.
+  assert.equal(leavesBottom(1400, 1399.5, 1700), false);
+  // A slow scroll, 1 px per event: the first step counts, the next text of the agent would undo it.
+  assert.equal(leavesBottom(1400, 1399, 1400), true);
+  // Content got shorter and took the chat up with it: still at the bottom.
+  assert.equal(leavesBottom(1400, 1370, 1370), false);
 });

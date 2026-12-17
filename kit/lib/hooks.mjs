@@ -39,7 +39,7 @@ export const HOOKS = {
   'cua-background': {
     events: [['PreToolUse', cuaBackgroundMatcher()]],
     script: path.join(KIT, 'hooks', 'cua-background.mjs'),
-    about: 'Work on the Mac stays in the background: no Cua foreground delivery, desktop-scoped input, bring_to_front or set_window_frame; on a Mac in Taskdesk tasks also no chrome-devtools select_page bringToFront and no shell open <url> / open -a <browser> / osascript activate',
+    about: 'Work on the Mac stays in the background: no Cua foreground delivery, desktop-scoped input, bring_to_front or set_window_frame; on a Mac in Taskdesk chats also no chrome-devtools select_page bringToFront and no shell open <url> / open -a <browser> / osascript activate',
     timeout: 10,
   },
   'pinned-installs': {
@@ -49,7 +49,9 @@ export const HOOKS = {
     timeout: 20,
   },
   'merge-needs-green': {
-    events: [['PreToolUse', 'Bash|mcp__github.*__merge_pull_request|mcp__github.*__cancel_workflow_run|mcp__github.*__actions_run_trigger']],
+    // The GitHub tools of a server of its own, of the GitHub plugin (mcp__plugin_github_github__…) and of the claude.ai
+    // connector (mcp__claude_ai_GitHub__…): githubTool in the hook decides.
+    events: [['PreToolUse', 'Bash|mcp__(plugin_[^_]+_|claude_ai_)?[Gg]it[Hh]ub.*__(merge_pull_request|cancel_workflow_run|actions_run_trigger)']],
     script: path.join(KIT, 'hooks', 'merge-needs-green.mjs'),
     about: 'no PR merge while its checks fail or still run, none past a merge queue, no cancelled runs, no fast watch loops (free stand-in for branch protection)',
     timeout: 30,

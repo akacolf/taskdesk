@@ -61,10 +61,10 @@ struct FolderConnectorsView: View {
     var body: some View {
         Form {
             if let note {
-                Section { Label(note.text, systemImage: note.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(note.ok ? Color.green : Color.red).font(.subheadline) }
+                Section { ResultLabel(text: note.text, ok: note.ok) }
             }
             if let error { Section { Text(error).foregroundStyle(.red).font(.subheadline) } }
-            if data == nil && error == nil { Section { ProgressView() } }
+            if data == nil && error == nil { Section { SkeletonRows(count: 3, leading: .icon, trailing: .chevron) } }
             if data != nil {
                 ForEach(rules.indices, id: \.self) { i in
                     Section {
@@ -92,7 +92,7 @@ struct FolderConnectorsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                if saving { ProgressView() } else { Button(tr("Save")) { Task { await save() } }.disabled(!changed) }
+                Button(tr("Save")) { Task { await save() } }.disabled(!changed).busy(saving)
             }
         }
         .task { await load() }
@@ -130,7 +130,7 @@ struct FolderConnectorsView: View {
             data = d
             rules = d.rules
             def = d.default
-            note = (true, tr("Connectors saved. Sessions use them from their next turn."))
+            note = (true, tr("Connectors saved. Chats use them from their next turn."))
         } catch {
             note = (false, tr("Could not save the connectors: {error}", ["error": error.localizedDescription]))
         }

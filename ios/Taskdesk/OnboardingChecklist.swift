@@ -66,8 +66,8 @@ struct SetupChecklistSheet: View {
                     if let error { Text(error).font(.footnote).foregroundStyle(Palette.danger) }
                     if let page {
                         ForEach(page.items.filter { $0.state != "na" }) { item in itemCard(item) }
-                    } else {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                    } else if error == nil {
+                        SkeletonRows(count: 4, meta: false, leading: .check, trailing: .chevron)
                     }
                 }
                 .padding(16)
@@ -148,10 +148,10 @@ struct SetupChecklistSheet: View {
 
     @ViewBuilder private func icon(_ state: String) -> some View {
         switch state {
-        case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.live)
-        case "running": ProgressView().controlSize(.small)
-        case "skipped", "declined": Image(systemName: "minus.circle").foregroundStyle(Palette.inkFaint)
-        default: Image(systemName: "circle").foregroundStyle(Palette.inkMuted)
+        case "done": StatusMark(.done, size: .inline)
+        case "running": StatusMark(.working, size: .inline)
+        case "skipped", "declined": StatusMark(.canceled, size: .inline)
+        default: StatusMark(.todo, size: .inline)
         }
     }
 

@@ -1,6 +1,8 @@
 package dev.taskdesk.mobile.ui
 
+import androidx.compose.material3.Icon
 import dev.taskdesk.mobile.CardParts
+import dev.taskdesk.mobile.gen.HeadingScale
 import dev.taskdesk.mobile.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,8 +94,8 @@ object Md {
         return out
     }
 
-    /** A heading's size against the body: h1 1.25, h2 1.125, h3 to h6 1 (iOS title3 / headline, web 18 / 16 over 14). */
-    fun headingScale(level: Int): Float = when (level) { 1 -> 1.25f; 2 -> 1.125f; else -> 1f }
+    /** Unified heading scale over the body size (gen/Headings.kt, from shared/contracts/headings.tokens.json). */
+    fun headingScale(level: Int): Float = HeadingScale.ratio(level)
 
     private val INLINE = Regex("""\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)]\(((?:https?://|/(?!/))[^)\s]+)\)|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)""")
 
@@ -184,14 +186,40 @@ fun Markdown(text: String, modifier: Modifier = Modifier, muted: Boolean = false
                 }
                 flushRun()
             }
-            is MdBlock.Code -> Text(
-                b.code,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                color = p.ink,
-                modifier = Modifier.fillMaxWidth().background(p.bubble, RoundedCornerShape(8.dp)).horizontalScroll(rememberScrollState()).padding(10.dp),
-            )
+            is MdBlock.Code -> CodeBlock(b.code)
         }
+    }
+}
+
+/** A code block with a Copy code button (like the web and iPhone); tapping the button copies the whole block. */
+@Composable
+private fun CodeBlock(code: String) {
+    val p = LocalPalette.current
+    val clip = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { delay(1200); copied = false } }
+    val copy = { clip.setText(AnnotatedString(code)); copied = true }
+    Column(
+        Modifier.fillMaxWidth()
+            .background(p.bubble, RoundedCornerShape(8.dp))
+            .border(0.5.dp, p.line, RoundedCornerShape(8.dp)),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = copy, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                Text(if (copied) tr("Copied") else tr("Copy code"), fontSize = 12.sp, color = if (copied) p.live else p.inkFaint)
+            }
+        }
+        Text(
+            code,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.sp,
+            color = p.ink,
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+        )
     }
 }
 
@@ -279,24 +307,20 @@ private fun CardQuote(text: String, style: androidx.compose.ui.text.TextStyle) {
     if (callout != null) {
         val (kind, rest) = callout
         val (edge, mark) = when (kind) {
-            "warning" -> p.warn to "!"
-            "caution" -> p.danger to "!"
-            "important" -> p.warn to "!"
-            "tip" -> p.live to "✓"
-            else -> p.info to "i"
+            "warning" -> p.warn to Glyphs.ErrorCircle
+            "caution" -> p.danger to Glyphs.ErrorCircle
+            "important" -> p.warn to Glyphs.ErrorCircle
+            "tip" -> p.inkMuted to Glyphs.CheckCircle
+            else -> p.info to Glyphs.Info
         }
         val fill = if (kind == "caution") p.dangerSoft else p.surface
         val border = if (kind == "caution") p.danger.copy(alpha = 0.35f) else p.line
-        Row(
-            Modifier.fillMaxWidth().background(fill, RoundedCornerShape(10.dp)).border(0.5.dp, border, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Top,
+        IconLabel(
+            icon = { Icon(mark, null, Modifier.size(IconSize.inline), tint = edge) },
+            modifier = Modifier.fillMaxWidth().background(fill, RoundedCornerShape(10.dp)).border(0.5.dp, border, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+            style = style, gap = 10.dp,
         ) {
-            androidx.compose.foundation.layout.Box(
-                Modifier.padding(top = 2.dp).size(16.dp).border(1.5.dp, edge, androidx.compose.foundation.shape.CircleShape),
-                contentAlignment = Alignment.Center,
-            ) { Text(mark, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = edge) }
-            if (rest.isNotEmpty()) Text(Md.inline(rest, p.info), style = style, color = p.ink, modifier = Modifier.weight(1f))
+            Text(Md.inline(rest, p.info), style = style, color = p.ink)
         }
         return
     }

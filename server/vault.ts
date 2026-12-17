@@ -223,15 +223,15 @@ type Saved = { accounts: Record<string, Account[]>; grants: Grant[]; clients?: P
 let saved: Saved | null = null;
 /** The access of active grants: memory only. */
 const tokens = new Map<string, { token: string; scope?: string; cred?: Cred }>();
-/** A sealed connector's credential for one approval (connseal.ts): the bundle the kit exported (kit/lib/credseal.mjs)
- *  and the values of its keys at "Asks you". Memory only, like the tokens. */
-export type Cred = { v: number; logins?: unknown; files?: unknown[]; keys?: Record<string, string>; /** what the connector was when sealed (kit/lib/credseal.mjs defOf) */ def?: string };
+/** A sealed connector's credential for one approval (connseal.ts): the access token the approving device minted (never
+ *  the sign-in itself; docs/security-model.md "Connector sign-ins: the device mints the access token") and the values
+ *  of its keys at "Asks you". Memory only, like the tokens. */
+export type Cred = { v: number; minted?: { accessToken: string; expiresAt: number; scope?: string; account?: string }; keys?: Record<string, string>; /** what the connector was when sealed (kit/lib/credseal.mjs defOf) */ def?: string };
 /** connseal.ts: links a new request of a sealed connector to a key request on the person's devices (its id), or null
  *  for a connector whose credential the kit keeps. */
-let linker: ((g: Grant) => string | null) | null = null;
+let linker: ((g: Grant, again?: boolean) => string | null) | null = null;
 export const setLinker = (fn: typeof linker) => (linker = fn);
-/** The tokens of approvals that just ended, for two minutes: a sealed connector's server that stops with its approval
- *  may still hand back a renewed sign-in (connseal.ts resealFromKit). Memory only. */
+/** The tokens of approvals that just ended, for two minutes (`tokenOk`). Memory only. */
 const endedTokens = new Map<string, { token: string; at: number }>();
 const ENDED_MS = 2 * 60_000;
 /** Kit approvals a restart ended (load): the gateway still holds their credential until told (vaultmcp.ts). */
@@ -279,9 +279,9 @@ function load(): Saved {
 
 function save() {
   const s = load();
-  // The last 200, and every open request (they wait for the person, however old).
+  // The last 200, every open request (they wait for the person, however old) and every live access (it must end).
   if (s.grants.length > 200) {
-    const old = s.grants.slice(0, -200).filter((g) => g.state === 'pending');
+    const old = s.grants.slice(0, -200).filter((g) => g.state === 'pending' || g.state === 'active');
     s.grants = [...old, ...s.grants.slice(-200)];
   }
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -432,13 +432,23 @@ export function setAccountLevel(person: string, connector: string, level: 'appro
   return a;
 }
 
-/** The person's grants for the phone: the last 20, newest first; never a token. */
+/** The person's grants for the phone: every open and live one and the last 20 others, newest first; never a token. */
 export function grantsOf(person: string): Grant[] {
   sweep();
-  return load()
-    .grants.filter((g) => g.person === person)
-    .slice(-20)
-    .reverse();
+  const mine = load().grants.filter((g) => g.person === person);
+  const over = new Set(mine.filter((g) => g.state !== 'pending' && g.state !== 'active').slice(-20));
+  return mine.filter((g) => g.state === 'pending' || g.state === 'active' || over.has(g)).reverse();
+}
+
+/** The newest connector request that waited for this key request. */
+export const grantOfLogin = (person: string, loginId: string) => load().grants.findLast((g) => g.person === person && g.linked === loginId);
+
+/** Snapshot after the synchronous key handoff. A consumed key alone says nothing about connector access. */
+export function connectorResults(person: string, loginId: string) {
+  sweep();
+  return load().grants
+    .filter((g) => g.person === person && g.linked === loginId)
+    .map((g) => ({ name: g.account.replace(/^kit_/, ''), mode: g.mode, state: g.state }));
 }
 
 export function getGrant(grantId: string): Grant | undefined {
@@ -455,19 +465,19 @@ export function accountOfConnector(person: string, connector: string): Account |
   return CONNECTOR.test(connector) ? allAccountsOf(person).find((a) => a.connector === connector) : undefined;
 }
 
-/** The task's active grant for this account that covers the mode (write covers read). */
-export function activeGrant(taskId: string, accountId: string, mode: Mode): Grant | undefined {
+/** The task's active grant for this person's account that covers the mode (write covers read). */
+export function activeGrant(taskId: string, accountId: string, mode: Mode, person: string): Grant | undefined {
   sweep();
-  return load().grants.find((g) => g.taskId === taskId && g.account === accountId && g.state === 'active' && (mode === 'read' || g.mode === 'write') && tokens.has(g.id));
+  return load().grants.find((g) => g.person === person && g.taskId === taskId && g.account === accountId && g.state === 'active' && (mode === 'read' || g.mode === 'write') && tokens.has(g.id));
 }
 
-/** The task's open request for this account that covers the mode, if any. */
-export function pendingGrant(taskId: string, accountId: string, mode: Mode): Grant | undefined {
+/** The task's open request for this person's account that covers the mode, if any. */
+export function pendingGrant(taskId: string, accountId: string, mode: Mode, person: string): Grant | undefined {
   sweep();
-  return load().grants.find((g) => g.taskId === taskId && g.account === accountId && g.state === 'pending' && (mode === 'read' || g.mode === 'write'));
+  return load().grants.find((g) => g.person === person && g.taskId === taskId && g.account === accountId && g.state === 'pending' && (mode === 'read' || g.mode === 'write'));
 }
 
-export function request(input: { person: string; taskId: string; taskTitle: string; account: Account; mode?: Mode; reason: string; minutes?: number }): Grant {
+export function request(input: { person: string; taskId: string; taskTitle: string; account: Account; mode?: Mode; reason: string; minutes?: number; /** the person's own "Try again" (`retry`) */ again?: boolean }): Grant {
   const reason = input.reason.trim().slice(0, 300);
   if (reason.length < 3) throw new Error('Say what you need the access for (reason).');
   const mode: Mode = input.mode === 'write' ? 'write' : 'read';
@@ -491,7 +501,7 @@ export function request(input: { person: string; taskId: string; taskTitle: stri
   };
   // A sealed connector: its key request first (it may refuse: too many requests of the task).
   if (input.account.kind === 'connector' && linker) {
-    const to = linker(g);
+    const to = linker(g, input.again);
     if (to) g.linked = to;
   }
   load().grants.push(g);
@@ -614,11 +624,12 @@ export function retry(person: string, grantId: string, now = Date.now()): Grant 
   const g = getGrant(grantId);
   if (!g || g.person !== person) throw new Error('No such request.');
   if (g.state !== 'ended' || g.endedBy !== 'error' || now - (g.decidedAt ?? g.createdAt) > RETRY_MS) throw new Error('This request cannot be tried again: the agent asks again if it still needs it.');
-  const open = load().grants.find((x) => x.retryOf === g.id && x.state === 'pending');
+  // Also the agent's own next request, when it asked again first.
+  const open = load().grants.find((x) => x.state === 'pending' && x.person === person && x.taskId === g.taskId && x.account === g.account && x.mode === g.mode);
   if (open) return open;
   const account = allAccountsOf(person).find((a) => a.id === g.account);
   if (!account) throw new Error('This account is no longer set up.');
-  const copy = request({ person, taskId: g.taskId, taskTitle: g.taskTitle, account, mode: g.mode, reason: g.reason, minutes: g.minutes });
+  const copy = request({ person, taskId: g.taskId, taskTitle: g.taskTitle, account, mode: g.mode, reason: g.reason, minutes: g.minutes, again: true });
   copy.retryOf = g.id;
   save();
   return copy;
@@ -678,13 +689,13 @@ export const takeRestarted = () => {
   return restarted.splice(0);
 };
 
-/** A sealed connector renewed its sign-in during an approval (connseal.ts reseal): the approval goes on with the new
- *  one. Only with the approval's own token, which only the gateway has. */
-export function renewCred(grantId: string, token: string, cred: Cred): boolean {
+/** The approving device refreshed a sealed connector's access token during the approval (connseal.ts remintFor): the
+ *  approval goes on with the new one. */
+export function renewMinted(grantId: string, minted: NonNullable<Cred['minted']>): boolean {
   const g = getGrant(grantId);
   const t = tokens.get(grantId);
-  if (!g || g.state !== 'active' || !t?.cred || !tokenOk(grantId, token)) return false;
-  t.cred = cred;
+  if (!g || g.state !== 'active' || !t?.cred) return false;
+  t.cred = { ...t.cred, minted };
   return true;
 }
 

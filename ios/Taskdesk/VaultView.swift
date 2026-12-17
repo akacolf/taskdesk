@@ -8,7 +8,8 @@ import SwiftUI
 /// Settings › Passwords and keys, in the spec's blocks (SettingsTree.Passwords, web/settings.cases.json): the Passwords
 /// switch (a server's own vaults, FeatureSwitch) and the row to Keys (SecretsView, a page inside this one), Your vaults (Taskdesk's own, PasswordSettings.swift), Your devices
 /// (with the paired computer's Website logins row, ComputerLogins.swift), Copy a connected vault in, the connected password managers and
-/// connecting one (website logins, WebLogins.swift), and at the end the phone's own SMS codes. A connector at "Asks you"
+/// connecting one (website logins, WebLogins.swift), and at the end the phone's own SMS codes and Fill in other apps
+/// (FillOtherApps.swift: Taskdesk as the phone's AutoFill provider). A connector at "Asks you"
 /// asks for each task's access on Settings › Connectors (LoginsView, ConnectorGrantSections below).
 struct VaultView: View {
     @EnvironmentObject var store: Store
@@ -65,8 +66,9 @@ struct VaultView: View {
                 }
                 if let logins { WebLoginsSections(page: logins, reload: { await load(quiet: true) }) }
                 SMSSections(requests: page.sms ?? [], reload: { await load(quiet: true) })
-            } else {
-                Section { ProgressView() }
+                if vaults.page != nil { FillOtherAppsSection() }
+            } else if error == nil {
+                Section { SkeletonRows(count: 4, leading: .icon, trailing: .chevron) }
             }
         }
         .navigationTitle(tr(SettingsTree.entry("passwords").key))
@@ -124,7 +126,7 @@ struct ConnectorGrantSections<Middle: View>: View {
 
     var body: some View {
         if let note {
-            Section { Label(note.text, systemImage: note.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(note.ok ? Color.green : Color.red).font(.subheadline) }
+            Section { ResultLabel(text: note.text, ok: note.ok) }
         }
         let open = page.grants.filter { $0.state == "pending" }
         if !open.isEmpty {
@@ -174,9 +176,10 @@ struct ConnectorGrantSections<Middle: View>: View {
                 Button {
                     Task { await approve(g) }
                 } label: {
-                    if busy == g.id { ProgressView().frame(maxWidth: .infinity) } else { Label(tr("Approve"), systemImage: "faceid").frame(maxWidth: .infinity) }
+                    Label(tr("Approve"), systemImage: "faceid").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle())
+                .shimmer(busy == g.id)
                 Button(tr("Deny"), role: .destructive) { Task { await act(g, "deny") } }.buttonStyle(.bordered)
             }
             .disabled(busy != nil)

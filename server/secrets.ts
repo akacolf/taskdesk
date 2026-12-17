@@ -21,7 +21,7 @@ import { activeSecretValue, requestSecret, waitForLogin, getLoginGrant } from '.
 import { readProviderKey } from './tokenstore.ts';
 import { keychainRead, setLocalOnly } from '../kit/lib/secrets.mjs';
 import { mcpTokenOk } from './authz.ts';
-import { checkFor, headersFor } from '../kit/lib/secretcheck.mjs';
+import { checkFor, headersFor, unreachable, verdict } from '../kit/lib/secretcheck.mjs';
 
 // This process is the service: it reads its vaults itself; the kit's functions it imports must never call it back.
 setLocalOnly(true);
@@ -160,7 +160,7 @@ export async function readSecretFor(person: string, name: string, service: strin
     }
   }
   // Asks you: per task, like a login of a protected vault.
-  if (!taskOk || !task) return { ok: false, why: 'no-task', message: `${name} asks you before each use (${v.name}): it works only inside a task, where the person approves it on their phone or computer.` };
+  if (!taskOk || !task) return { ok: false, why: 'no-task', message: `${name} asks you before each use (${v.name}): it works only inside a chat, where the person approves it on their phone or computer.` };
   const got = activeSecretValue(task.id, v.slug, f.item.id);
   if (got) {
     use(person, f, who.by, task);
@@ -181,7 +181,7 @@ export async function readSecretFor(person: string, name: string, service: strin
       return { ok: true, value, level: v.level };
     }
   }
-  if (now?.state === 'denied') return { ok: false, why: 'denied', message: `The person said no to ${name} for this task.`, grant: g.id };
+  if (now?.state === 'denied') return { ok: false, why: 'denied', message: `The person said no to ${name} for this chat.`, grant: g.id };
   if (now?.state === 'ended' || now?.state === 'expired') return { ok: false, why: 'error', message: now.error ?? `The approval for ${name} ended.`, grant: g.id };
   return { ok: false, why: 'asks', message: `${name} asks the person first: Taskdesk sent the request to their phone and computer. Run the same command again once they approved.`, grant: g.id };
 }
@@ -266,13 +266,12 @@ export async function checkSecretNow(person: string, name: string, service = DEF
   let check: { ok: boolean | null; detail: string; at: number };
   if (!value || !c) check = { ok: null, detail: 'No check known for this key', at };
   else {
+    // The same verdict as the kit's `taskdesk secret check` (kit/lib/secretcheck.mjs).
     try {
       const r = await f(c.url, { method: c.method ?? 'GET', headers: headersFor(c, value), ...(c.body ? { body: c.body } : {}), redirect: 'manual', signal: AbortSignal.timeout(15_000) });
-      const j = (await r.json().catch(() => null)) as { ok?: boolean } | null;
-      const ok = c.slack ? r.ok && j?.ok === true : c.forbiddenOk && r.status === 403 ? true : r.status >= 200 && r.status < 300;
-      check = { ok, detail: ok ? `${c.what} accepted it` : `${c.what} refused it (${r.status})`, at };
-    } catch {
-      check = { ok: null, detail: `${c.what} not reachable`, at };
+      check = { ...verdict(c, r.status, await r.json().catch(() => null)), at };
+    } catch (e) {
+      check = { ...unreachable(c, e), at };
     }
   }
   noteSecret(person, found.vault.slug, found.item.id, { check });
@@ -284,6 +283,13 @@ export async function checkSecretNow(person: string, name: string, service = DEF
 export function noteSecretCheck(person: string, name: string, service: string, check: { ok: boolean | null; detail: string; at?: number }): void {
   const found = findSecret(person, name, service);
   if (found) noteSecret(person, found.vault.slug, found.item.id, { check: { ok: check.ok, detail: check.detail.slice(0, 200), at: check.at ?? Date.now() } });
+}
+
+/** The last check of this key: true, false, or null when it has not been checked. */
+export function secretCheckState(person: string | null | undefined, name: string | undefined): boolean | null {
+  if (!name || !SECRET_NAME.test(name)) return null;
+  const ok = findSecret(pw(person), name)?.item.secret?.check?.ok;
+  return ok === true || ok === false ? ok : null;
 }
 
 /** Whether the person has this key at all (any level, or an older copy): a program may ask for it (an "Asks you" key

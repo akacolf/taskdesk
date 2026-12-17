@@ -1,4 +1,4 @@
-// ⇧H · Settings › Chat apps › WhatsApp: talk to your Taskdesk agent from WhatsApp (server/whatsapp.ts). A number of your own is
+// ⇧H · Settings › Messenger apps › WhatsApp: talk to your Taskdesk agent from WhatsApp (server/whatsapp.ts). A number of your own is
 // linked to Taskdesk as a WhatsApp linked device (QR code, or a pairing code for the number); only numbers you allow
 // reach your agent. Shows what it is, the link step, who may write, the state, and Unlink. docs/whatsapp.md.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -6,7 +6,7 @@ import { api, type WhatsAppStatus } from "./api.ts";
 import { SetGroup, SetRow, SetTitle } from "./Settings.tsx";
 import { AssistantNote } from "./Messenger.tsx";
 import { getMe } from "./team.ts";
-import { Badge, Button, Notice, Segmented, Select, SkeletonRows } from "./ui.tsx";
+import { Badge, Button, Notice, Segmented, Select, SkeletonRows, Shimmer } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
 import { serverText, uiLocale, t, useT, useTN } from "./i18n.ts";
@@ -32,7 +32,7 @@ export function waStateText(s: { linked?: boolean; state: WhatsAppStatus["state"
   return { text: t("Not linked"), tone: "" };
 }
 
-export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flash: (m: string) => void }) {
+export function WhatsAppPage({ onChanged, flash, inboxOn }: { onChanged: () => void; flash: (m: string) => void; inboxOn?: boolean }) {
   const tr = useT();
   const [confirmUi, ask] = useConfirm();
   const tn = useTN();
@@ -126,7 +126,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
           <Notice tone="danger" inline as="p" className="mrow">{error}</Notice>
         ) : (
           <SetGroup>
-            <SkeletonRows rows={3} label={tr("Loading…")} className="set-skel" />
+            <SkeletonRows variant="settings" rows={3} label={tr("Loading…")} trailing="switch" />
           </SetGroup>
         )}
       </>
@@ -142,7 +142,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
         sub={tr("Talk to your personal assistant from WhatsApp.")}
         info={
           <>
-            {tr("Give Taskdesk a WhatsApp number of its own (a second SIM, an eSIM or a WhatsApp Business number) and link it here. Then you write to that number from your own WhatsApp: the assistant answers there, with the same access as your tasks.")}
+            {tr("Give Taskdesk a WhatsApp number of its own (a second SIM, an eSIM or a WhatsApp Business number) and link it here. Then you write to that number from your own WhatsApp: the assistant answers there, with the same access as your chats.")}
             <ul className="wa-points">
               <li>{tr("Only the numbers you allow below reach the assistant. Every other chat, group or status is ignored.")}</li>
               <li>{tr("Voice notes work (Taskdesk writes them down), and so do photos and files.")}</li>
@@ -154,10 +154,10 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
         }
       >
         <span data-testid="wa-state">
-          <Badge tone={state.tone || "neutral"}>{state.text}</Badge>
+          <Badge tone={state.tone || "neutral"}>{state.text.endsWith("…") ? <Shimmer>{state.text}</Shimmer> : state.text}</Badge>
         </span>
       </SetTitle>
-      <AssistantNote />
+      <AssistantNote inboxOn={inboxOn} />
 
       {st.line ? (
         <SetGroup title={tr("Your chat")}>
@@ -168,7 +168,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
       ) : linked ? (
         <SetGroup title={tr("Linked number")}>
           <SetRow label={<span className="mono">{st.number ? `+${st.number}` : "—"}</span>} tip={tr("The number Taskdesk is linked to as a WhatsApp linked device")}>
-            <Badge tone={state.tone || "neutral"}>{state.text}</Badge>
+            <Badge tone={state.tone || "neutral"}>{state.text.endsWith("…") ? <Shimmer>{state.text}</Shimmer> : state.text}</Badge>
             <Button size="sm" onClick={() => void unlink()} disabled={busy} tip={tr("Log Taskdesk out of this number")}>
               {tr("Unlink")}
             </Button>

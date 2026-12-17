@@ -215,6 +215,10 @@ struct LoginGrantItem: Codable, Identifiable {
     var changeSecrets: [String: String]?
     var signText: String?
     var lines: [String]?
+    /// A sealed connector's sign-in (ConnMint.swift): this phone refreshes it itself and hands over only the access token.
+    var mint: LoginMint?
+    /// Later in the approval: the server asks this phone to refresh again without asking Face ID.
+    var remint: Bool?
     /// The signed text, read here (v2 only, this request only): the only source of what the card shows for it.
     var shown: Shown? {
         guard let t = signText, let s = try? JSONDecoder().decode(Shown.self, from: Data(t.utf8)), s.v == 2, s.id == id, s.rev == (rev ?? 1) else { return nil }
@@ -234,9 +238,11 @@ struct LoginVaultInfo: Codable, Identifiable { var slug: String; var name: Strin
 struct LoginKeyInfo: Codable { var publicKey: String; var code: String }
 /// A computer set up for passwords: `platform` mac, windows or linux and `presence` touchid, hello or dialog (how it
 /// asks; ComputerCheck in MacGuard.swift). Older servers send neither: a Mac with Touch ID.
-struct LoginMacInfo: Codable { var publicKey: String; var host: String; var code: String; var platform: String?; var presence: String? }
+struct LoginMacInfo: Codable { var publicKey: String; var host: String; var label: String?; var code: String; var platform: String?; var presence: String? }
 /// The pairing covered a Mac logins key the server does not have yet (MacView.swift adds it with Face ID).
-struct LoginMacToAdd: Codable { var host: String }
+struct LoginMacToAdd: Codable { var host: String; var label: String? }
+/// A computer with a new, safer key (the security switch, web/bindswitch.ts) that waits for this phone to link it again.
+struct LoginRelink: Codable { var host: String; var label: String?; var mac: String? }
 struct WebLoginsPage: Codable {
     var person: String
     var minutes: Int
@@ -245,6 +251,8 @@ struct WebLoginsPage: Codable {
     /// Every computer set up for passwords (several Macs, PCs, Linux desktops); older servers send only `mac`.
     var computers: [LoginMacInfo]?
     var macToAdd: LoginMacToAdd?
+    /// A computer to link again after its security switch (server sitelogins.ts relinkOf): Your computer asks by itself.
+    var relink: LoginRelink?
     /// This iPhone's own sealed copy of each on-request token, to seal to the paired Mac's logins key (MacView.swift).
     var macSeal: [String: SealedToken?]?
     /// This iPhone's keep copy of each Taskdesk vault the linked computer has none of yet: sealed to the computer here,
@@ -357,7 +365,7 @@ struct WebLoginsSections: View {
 
     var body: some View {
         if let note {
-            Section { Label(note.text, systemImage: note.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(note.ok ? Color.green : Color.red).font(.subheadline) }
+            Section { ResultLabel(text: note.text, ok: note.ok) }
         }
         Section {
             let mine = LoginsKey.existing()
@@ -368,7 +376,7 @@ struct WebLoginsSections: View {
                 }
             } else {
                 Button { Task { await setUp(replace: false) } } label: {
-                    if busy == "key" { ProgressView() } else { Label(tr("Set up"), systemImage: "key") }
+                    Label(tr("Set up"), systemImage: "key").shimmer(busy == "key")
                 }
                 .disabled(busy != nil)
             }
@@ -391,7 +399,7 @@ struct WebLoginsSections: View {
             if let lt = page.listTokens, !lt.isEmpty {
                 // The lists come from the Mac too; this reads them here (for a Mac that is offline, or none).
                 Button { Task { await syncLists() } } label: {
-                    if busy == "lists" { ProgressView() } else { Label(tr("Read the lists from 1Password"), systemImage: "arrow.clockwise") }
+                    Label(tr("Read the lists from 1Password"), systemImage: "arrow.clockwise").shimmer(busy == "lists")
                 }
                 .disabled(busy != nil)
             }
@@ -408,7 +416,7 @@ struct WebLoginsSections: View {
                     Button(tr("Remove"), role: .destructive) { if let v = removing { Task { await remove(v) } } }
                 } message: { Text(tr("Agents can no longer use its logins. The vault and its entries stay in your password manager.")) }
         } footer: {
-            Text((page.paired == true ? tr("Agents in the server browser get logins from your password manager (1Password, Bitwarden or KeePassXC) without seeing them. Protected vaults open only with your approval: here with {biometry}, or on your computer (fingerprint or face); one approval covers that task and site for {n} hours.", ["biometry": Biometry.name, "n": page.minutes / 60]) : tr("Agents in the server browser get logins from your password manager (1Password, Bitwarden or KeePassXC) without seeing them. Protected vaults open only with your approval: here with {biometry}; one approval covers that task and site for {n} hours.", ["biometry": Biometry.name, "n": page.minutes / 60])) + (page.paired == true ? " " + tr("Your computer sets the vaults up and gives this phone its own access to them, so it works on its own while the computer is offline.") : ""))
+            Text((page.paired == true ? tr("Agents in the server browser get logins from your password manager (1Password, Bitwarden or KeePassXC) without seeing them. Protected vaults open only with your approval: here with {biometry}, or on your computer (fingerprint or face); one approval covers that chat and site for {n} hours.", ["biometry": Biometry.name, "n": page.minutes / 60]) : tr("Agents in the server browser get logins from your password manager (1Password, Bitwarden or KeePassXC) without seeing them. Protected vaults open only with your approval: here with {biometry}; one approval covers that chat and site for {n} hours.", ["biometry": Biometry.name, "n": page.minutes / 60])) + (page.paired == true ? " " + tr("Your computer sets the vaults up and gives this phone its own access to them, so it works on its own while the computer is offline.") : ""))
         }
         // Connect a password manager, as on the web: 1Password (without a paired computer this phone adds the vault
         // itself with a service-account token; with one, the computer does), Bitwarden or KeePassXC (a vault that fills
@@ -509,9 +517,10 @@ struct WebLoginsSections: View {
             }
             HStack {
                 Button { Task { await approve(g) } } label: {
-                    if busy == g.id { ProgressView().frame(maxWidth: .infinity) } else { Label(tr("Approve"), systemImage: "faceid").frame(maxWidth: .infinity) }
+                    Label(tr("Approve"), systemImage: "faceid").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle())
+                .shimmer(busy == g.id)
                 .disabled(cannot)
                 Button(tr("Deny"), role: .destructive) { Task { await act(g, "deny") } }.buttonStyle(.bordered)
             }
@@ -644,11 +653,11 @@ struct AddVaultSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { done(nil) } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else if found.isEmpty {
+                    if found.isEmpty {
                         // Trimmed like check() and add() read it: a pasted token with a space in front stayed greyed out.
-                        Button(tr("Check")) { Task { await check() } }.disabled(!token.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("ops_"))
+                        Button(tr("Check")) { Task { await check() } }.disabled(!token.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("ops_")).busy(busy)
                     } else {
-                        Button(tr("Add")) { Task { await add() } }.disabled(pick.isEmpty || (free && !readOnly.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("ops_")))
+                        Button(tr("Add")) { Task { await add() } }.disabled(pick.isEmpty || (free && !readOnly.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("ops_"))).busy(busy)
                     }
                 }
             }
@@ -756,7 +765,7 @@ struct OtherManagerSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { clearSecrets(); done(nil) } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else { Button(tr("Add")) { Task { await add() } } }
+                    Button(tr("Add")) { Task { await add() } }.busy(busy)
                 }
             }
         }

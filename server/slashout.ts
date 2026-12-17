@@ -51,7 +51,8 @@ export function bar(pct: number, width = BAR): string {
 
 /** 168000 → "168k", 1000000 → "1M", 950 → "950". */
 export function tok(n: number): string {
-  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0))}M`;
+  // From 999,500 on the k figure would round to 1000: that is "1M".
+  if (Math.round(n / 1000) >= 1000) return `${Number((n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0))}M`;
   if (n >= 1000) return `${Math.round(n / 1000)}k`;
   return String(Math.round(n));
 }
@@ -93,13 +94,13 @@ function contextText(d: SlashData, now: number): string {
   ]));
   const last = d.compactions?.at(-1);
   if (last) out.push('', `Compacted ${d.compactions!.length}× · last ${ago(last.at, now)} ago (${tok(last.before)}${last.after ? ` → ${tok(last.after)}` : ''})`);
-  if (!d.reportedWindow) out.push('', 'Compact now: /compact · Compact at: Settings › AI providers › Advanced · ⇧K changes this task');
+  if (!d.reportedWindow) out.push('', 'Compact now: /compact · Compact at: Settings › AI providers › Advanced · ⇧K changes this chat');
   return out.join('\n');
 }
 
 function statusText(d: SlashData): string {
   const pairs: [string, string][] = [
-    ['Task', d.title],
+    ['Chat', d.title],
     ['Model', d.model],
     ['Provider', d.provider],
   ];
@@ -130,7 +131,7 @@ function usageText(d: SlashData, now: number): string {
     out.push('No plan limits reported for this provider yet.');
   }
   const s = d.spend;
-  out.push('', 'This task');
+  out.push('', 'This chat');
   if (s && s.calls) {
     out.push(...rows([
       ['Cost', `${money(s.cost)} at list price`],
@@ -144,14 +145,14 @@ function usageText(d: SlashData, now: number): string {
 }
 
 function todosText(d: SlashData): string {
-  if (!d.steps?.length) return 'No step list in this task.';
+  if (!d.steps?.length) return 'No step list in this chat.';
   const mark = (s: string) => (s === 'completed' ? '☒' : s === 'in_progress' ? '▶' : '☐');
   return [...d.steps.map((s) => `${mark(s.status)} ${s.content}`)].join('\n');
 }
 
 function agentsText(d: SlashData, now: number): string {
   const list = d.subagents ?? [];
-  if (!list.length) return 'No subagents in this task.';
+  if (!list.length) return 'No subagents in this chat.';
   const out: string[] = [];
   for (const a of list) {
     const how = a.status === 'running' ? `running ${ago(a.startedAt, now)}` : `${a.status}${a.endedAt ? ` · took ${ago(a.startedAt, a.endedAt)}` : ''}`;

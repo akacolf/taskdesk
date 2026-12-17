@@ -15,7 +15,7 @@ import type { Task } from './store.ts';
 import { kitText } from './kit.ts';
 // Sealed connectors link their requests to a key request on the person's devices (its hooks register on import).
 import './connseal.ts';
-import { type Account, type Cred, type Grant, type Mode, accessOf, accountLabel, accountOfConnector, allAccountsOf, activeGrant, endForTask, logCall, onGrantChange, pendingGrant, request, revokeGrant, takeRestarted, waitFor } from './vault.ts';
+import { type Account, type Cred, type Grant, type Mode, accessOf, getGrant, accountLabel, accountOfConnector, allAccountsOf, activeGrant, endForTask, logCall, onGrantChange, pendingGrant, request, revokeGrant, takeRestarted, waitFor } from './vault.ts';
 
 type Msg = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 type Tool = { name: string; annotations?: { readOnlyHint?: boolean } };
@@ -104,6 +104,8 @@ async function gatewayKey(personId: string, connector: string): Promise<string> 
 const handed = new Set<string>();
 /** The gateway's answer to a call of a sealed connector whose credential it has not got (kit/lib/gateway.mjs). */
 const CRED_MISSING = -32050;
+/** Its answer when the access token the approving device minted ends within two minutes (gateway.mjs MINT_NEEDED). */
+const MINT_NEEDED = -32051;
 
 async function handCred(personId: string, port: number, connector: string, grant: { id: string; token: string; until: number; cred: Cred }) {
   const r = await fetch(`http://127.0.0.1:${port}/u/${encodeURIComponent(personId)}/grant`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: await gatewayKey(personId, connector) }, body: JSON.stringify({ id: grant.id, token: grant.token, name: connector, cred: grant.cred, until: grant.until }), signal: AbortSignal.timeout(15_000) });
@@ -147,10 +149,22 @@ async function toGateway(personId: string, connector: string, msg: Msg, grant?: 
   if (!person) throw new Error('No such person.');
   if (grant?.cred && !handed.has(`${person.gateway.port}/${grant.id}`)) await handCred(personId, person.gateway.port, connector, grant as typeof grant & { cred: Cred });
   const first = await gatewayCall(personId, person.gateway.port, connector, msg, grant);
+  const code = (first.error as { code?: number } | undefined)?.code;
   // The gateway restarted since the hand-over: once more with the credential.
-  if (grant?.cred && (first.error as { code?: number } | undefined)?.code === CRED_MISSING) {
+  if (grant?.cred && code === CRED_MISSING) {
     await handCred(personId, person.gateway.port, connector, grant as typeof grant & { cred: Cred });
     return gatewayCall(personId, person.gateway.port, connector, msg, grant);
+  }
+  // The access token the device minted ends: that device refreshes again (connseal.ts remintFor), then once more.
+  if (grant?.cred && code === MINT_NEEDED) {
+    const g = getGrant(grant.id);
+    const { remintFor } = await import('./connseal.ts');
+    if (!g || !(await remintFor(g))) return { jsonrpc: '2.0', id: msg.id ?? null, error: { code: -32000, message: `${connector}: the access ran out and the device that approved it did not refresh it. Call the tool again: Taskdesk asks for a new approval.` } } as Msg;
+    const now = accessOf(grant.id);
+    if (!now?.cred) return first;
+    const next = { ...grant, cred: now.cred };
+    await handCred(personId, person.gateway.port, connector, next as typeof next & { cred: Cred });
+    return gatewayCall(personId, person.gateway.port, connector, msg, next);
   }
   return first;
 }
@@ -221,10 +235,10 @@ export function callSummary(tool: string, args: unknown): string {
 export async function handleVaultMcp(taskId: string, connector: string, msg: Msg): Promise<unknown | null> {
   if (msg.id === undefined || msg.id === null) return null;
   const task = getTask(taskId);
-  if (!task) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'Unknown task' } };
+  if (!task) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'Unknown chat' } };
   const v = taskVaults(task).find((x) => x.name === connector);
   const account = v && accountOfConnector(v.person, v.connector);
-  if (!v || !account) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `${connector} is not a connector of this task that asks you` } };
+  if (!v || !account) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `${connector} is not a connector of this chat that asks you` } };
   const personId = v.person;
   connector = v.connector;
   const listKey = `${personId}/${connector}`;
@@ -246,10 +260,10 @@ export async function handleVaultMcp(taskId: string, connector: string, msg: Msg
     if (mode === 'write' && !account.write) {
       return toolError(msg.id, `${tool} changes data in ${accountLabel(account)}, which may only be read (writing was not allowed when it was added on the phone). Use read-only tools, or ask the person to add the account again on the phone with writing on.`);
     }
-    let g: Grant | undefined = activeGrant(taskId, account.id, mode);
+    let g: Grant | undefined = activeGrant(taskId, account.id, mode, personId);
     if (!g) {
       // Ask (unless this task asked already: parallel calls share that one request), then wait for the answer.
-      const open = pendingGrant(taskId, account.id, mode) ?? request({ person: personId, taskId, taskTitle: requestTitle(task, personId), account, mode, reason: callSummary(tool, msg.params?.arguments), minutes: 30 });
+      const open = pendingGrant(taskId, account.id, mode, personId) ?? request({ person: personId, taskId, taskTitle: requestTitle(task, personId), account, mode, reason: callSummary(tool, msg.params?.arguments), minutes: 30 });
       const after = await waitFor(open.id, WAIT_MS);
       if (after?.state === 'denied') return toolError(msg.id, `The person denied access to ${connector}. Accept it; do not try another way to reach ${account.kind === 'connector' ? 'it' : account.email}.`);
       if (after?.state === 'ended' && after.endedBy === 'error') return toolError(msg.id, `The person approved, but the phone could not make the access to ${connector}: ${after.error ?? 'unknown error'} This is not a denial: call the tool again to ask again.`);
@@ -275,13 +289,13 @@ export async function handleVaultMcp(taskId: string, connector: string, msg: Msg
 /** For the agent's own `protected_access`: an approval asked ahead, with a reason. */
 export function askAhead(taskId: string, connectorOrEmail: string, reason: string, opts: { write?: boolean; minutes?: number }) {
   const task = getTask(taskId);
-  if (!task) throw new Error('No such task.');
+  if (!task) throw new Error('No such chat.');
   const v = findTaskVault(task, connectorOrEmail);
-  if (!v) throw new Error(`"${connectorOrEmail}" is not a connector of this task that asks you. Those that ask you: ${taskVaults(task).map((c) => (c.account.kind === 'connector' ? c.name : `${c.name} (${c.account.email})`)).join(', ') || 'none'}.`);
+  if (!v) throw new Error(`"${connectorOrEmail}" is not a connector of this chat that asks you. Those that ask you: ${taskVaults(task).map((c) => (c.account.kind === 'connector' ? c.name : `${c.name} (${c.account.email})`)).join(', ') || 'none'}.`);
   const { account, person: personId } = v;
   const mode: Mode = opts.write ? 'write' : 'read';
-  const have = activeGrant(taskId, account.id, mode);
+  const have = activeGrant(taskId, account.id, mode, personId);
   if (have) return { grant: have, account, vault: v, already: true };
-  const g = pendingGrant(taskId, account.id, mode) ?? request({ person: personId, taskId, taskTitle: requestTitle(task, personId), account, mode, reason, minutes: opts.minutes });
+  const g = pendingGrant(taskId, account.id, mode, personId) ?? request({ person: personId, taskId, taskTitle: requestTitle(task, personId), account, mode, reason, minutes: opts.minutes });
   return { grant: g, account, vault: v, already: false };
 }

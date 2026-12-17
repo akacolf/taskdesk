@@ -1,6 +1,7 @@
 package dev.taskdesk.mobile
 
 import dev.taskdesk.mobile.ui.ChipColors
+import dev.taskdesk.mobile.ui.CountSize
 import dev.taskdesk.mobile.ui.DotTone
 import dev.taskdesk.mobile.ui.NoticeTone
 import dev.taskdesk.mobile.ui.PROGRESS_TRACK
@@ -23,7 +24,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The shared parts (Notice, Chip, Dot, Progress in ui/Theme.kt) against web/ui/parts.cases.json, the spec
+/** The shared parts (Notice, Progress in ui/Theme.kt; Chip, Dot in ui/Parts.kt) against web/ui/parts.cases.json, the spec
  *  web/ui/parts.test.ts checks the web's CSS with and the iPhone's PartsTests its parts. */
 class PartsTest {
     private val spec: JsonObject = Json.parseToJsonElement(
@@ -35,6 +36,14 @@ class PartsTest {
 
     private fun JsonObject.obj(k: String) = this[k]!!.jsonObject
     private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.contentOrNull
+
+    @Test
+    fun count() {
+        val count = spec.obj("count")
+        assertEquals(count["compactHeight"]!!.jsonPrimitive.int, CountSize.compact.diameter)
+        assertEquals(count["height"]!!.jsonPrimitive.int, CountSize.regular.diameter)
+        assertEquals(count["stepHeight"]!!.jsonPrimitive.int, CountSize.step.diameter)
+    }
 
     @Test
     fun dot() {

@@ -5,8 +5,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 /**
- * Every `@path` import of a text with the line it is on (0-based): anywhere in the text ("See @README.md for …", at
- * the start or after a space; `\ ` escapes a space), none inside a code span or a fenced code block (``` or ~~~).
+ * Every `@path` import of a text with the line it is on (0-based) and whether that line is only this import: anywhere
+ * in the text ("See @README.md for …", at the start or after a space; `\ ` escapes a space), none inside a code span or
+ * a fenced code block (``` or ~~~), none in quotes (`@"x.md"`).
  */
 export function importRefs(text) {
   const out = []
@@ -14,14 +15,20 @@ export function importRefs(text) {
   text.split('\n').forEach((line, i) => {
     const f = /^ {0,3}(`{3,}|~{3,})/.exec(line)
     if (fence) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !line.slice(line.indexOf(f[1]) + f[1].length).trim()) fence = null
       return
     }
     if (f) {
       fence = f[1]
       return
     }
-    for (const m of line.replace(/(`+)[\s\S]*?\1/g, ' ').matchAll(/(?:^|\s)@((?:\\ |\S)+)/g)) out.push({ ref: m[1].replace(/\\ /g, ' '), line: i })
+    // Code spans become blanks of the same length, so an `@x` in backticks is no import.
+    const masked = line.replace(/(`+)[\s\S]*?(?<!`)\1(?!`)/g, m => ' '.repeat(m.length))
+    const raw = [...masked.matchAll(/(^|\s)@((?:\\ |[^\s\\])+)/g)].map(m => m[2])
+    for (const r of raw) {
+      if (/^["'`]/.test(r)) continue
+      out.push({ ref: r.replace(/\\ /g, ' '), line: i, alone: raw.length === 1 && line.trim() === `@${r}` })
+    }
   })
   return out
 }
@@ -34,6 +41,7 @@ const isFile = f => !!fs.statSync(f, { throwIfNoEntry: false })?.isFile()
  */
 export function importTarget(ref, from, home) {
   for (const r of new Set([ref, ref.replace(/[.,;:!?)\]]+$/, '')])) {
+    if (!r) continue
     const p = r.replace(/^~(?=\/)/, home)
     const abs = path.isAbsolute(p) ? p : path.resolve(path.dirname(from), p)
     if (isFile(abs)) return abs

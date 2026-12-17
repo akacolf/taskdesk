@@ -3,6 +3,7 @@
 // the URL fragment (#td-servers=<base64url JSON>), which merges it into its own list and takes it out of the URL.
 // The desktop app keeps its list in server.json instead (electron/servers.cjs); both use the rules of servers.ts.
 import { removeServer, serverKey, serverLabels, upsertServer } from "./servers.ts";
+import { altGrText } from "./keys.ts";
 
 /** One saved server in the browser: servers.ts's entry plus where it is. */
 export type StoredServer = { id: string; name: string; host: string; url: string };
@@ -22,6 +23,12 @@ export const HANDOVER = "td-servers";
 
 // servers.ts keeps every field of an entry; its type only names the shared ones.
 const upsert = (list: StoredServer[], add: StoredServer) => upsertServer(list, add) as StoredServer[];
+
+/** The n-th saved server the key asks for (^?1 - ^?9, Ctrl+Alt outside the Mac), or null: other keys and AltGr digits (typing). */
+export function serverSwitchIndex(e: { key: string; code: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState?: (k: string) => boolean }): number | null {
+  if (!(e.metaKey || e.ctrlKey) || !e.altKey || e.shiftKey || altGrText(e) || !/^Digit[1-9]$/.test(e.code)) return null;
+  return Number(e.code.slice(5));
+}
 
 /** A typed address as a server origin (https when no scheme is given); throws on anything that is not http(s). */
 export function normalizeAddress(input: string): string {

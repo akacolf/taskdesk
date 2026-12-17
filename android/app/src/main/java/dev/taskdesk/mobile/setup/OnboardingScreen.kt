@@ -21,7 +21,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +56,8 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import dev.taskdesk.mobile.ui.SkeletonRows
+import dev.taskdesk.mobile.ui.ShimmerText
 
 /** The server's welcome tour from the phone (GET/POST /api/onboarding, server/routes/setup.ts). */
 object Onboarding {
@@ -197,7 +198,7 @@ fun OnboardingScreen(api: Api, shared: Boolean, adds: Boolean, replay: Boolean =
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (view == null && !started) {
-                if (error == null) CircularProgressIndicator(Modifier.size(24.dp))
+                if (error == null) SkeletonRows(3)
                 else {
                     Text(error.orEmpty(), color = p.danger)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -287,7 +288,7 @@ private fun ModelScreen(api: Api, onAdd: () -> Unit, onContinue: ((String?) -> U
     WizardTitle(
         if (ready) tr("Your AI account is connected") else tr(SetupFlow.screen("model").title),
         if (ready) tr("That is the one thing Taskdesk needs. Then an agent sets up the rest with you: your apps and the phone.")
-        else tr("Your agents think with an AI subscription you already have. Sign in once; Taskdesk uses it for every task."),
+        else tr("Your agents think with an AI subscription you already have. Sign in once; Taskdesk uses it for every chat."),
     )
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CHOICES.forEach { c -> Choice(pick == c.id, c.label, tr(c.note)) { pick = c.id } }
@@ -363,7 +364,7 @@ private fun GithubScreen(api: Api, onDone: () -> Unit, onSkip: () -> Unit) {
                     OutlinedButton(onClick = { clip.setText(AnnotatedString(code)) }) { Text(tr("Copy")) }
                     Button(onClick = { openUrl(ctx, url.ifEmpty { "https://github.com/login/device" }) }) { Text(tr("Open github.com/login/device")) }
                 }
-                Text(tr("Waiting for GitHub…"), color = p.inkMuted, style = MaterialTheme.typography.bodySmall)
+                Text(tr("Finish signing in on GitHub. Taskdesk continues automatically."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
             }
             TextButton(onClick = onSkip, modifier = Modifier.fillMaxWidth()) { Text(tr("Skip for now")) }
         }

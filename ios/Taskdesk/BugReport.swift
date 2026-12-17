@@ -217,8 +217,12 @@ struct BugReportSheet: View {
         !busy && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || request.task != nil || request.offer != nil)
     }
 
+    /// `-demoBugReport 1` (screenshots, scripts/ios-shots.sh SHOTS_ONLY=bugreport): no keyboard, scrolled to the buttons.
+    private static var demo: Bool { UserDefaults.standard.bool(forKey: "demoBugReport") }
+
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
                 Section {
                     Picker(tr("Kind"), selection: $kind) {
@@ -262,18 +266,17 @@ struct BugReportSheet: View {
                     }
                     Toggle(tr("Versions and system"), isOn: $withSystem).tint(Palette.live)
                     Toggle(tr("Errors and logs"), isOn: $withErrors).tint(Palette.live)
-                    if request.task != nil { Toggle(tr("This task's steps"), isOn: $withSteps).tint(Palette.live) }
+                    if request.task != nil { Toggle(tr("This chat's steps"), isOn: $withSteps).tint(Palette.live) }
                     Button { Task { await loadPreview() } } label: {
                         HStack {
                             Text(tr("See what is sent"))
                             Spacer()
-                            if busy { ProgressView().controlSize(.small) }
                         }
                     }
-                    .disabled(busy)
+                    .busy(busy)
                 } header: { Text(tr("Sent along")) } footer: {
                     Text(error ?? (sending
-                        ? tr("Keys, emails, names, addresses and hosts are masked before it leaves. The task's steps are tool names and errors, never what you or the agent wrote.")
+                        ? tr("Keys, emails, names, addresses and hosts are masked before it leaves. The chat's steps are tool names and errors, never what you or the agent wrote.")
                         : Host.isServer ? tr("Sending is off on the server: the report is kept there.") : tr("Sending is off in Taskdesk: the report is kept there.")))
                         .foregroundStyle(error == nil ? Color.secondary : Palette.danger)
                 }
@@ -292,12 +295,11 @@ struct BugReportSheet: View {
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Palette.ink)
-                    .controlSize(.large)
+                    .buttonStyle(InkButtonStyle(large: true))
                     .disabled(!canSend)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .id("send")
                     Button { Task { await send() } } label: {
                         Text(tr("Report it (via Email)")).frame(maxWidth: .infinity)
                     }
@@ -325,10 +327,16 @@ struct BugReportSheet: View {
             }
             .navigationTitle(request.offer != nil ? tr("Report this error") : tr("Report a bug"))
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                guard Self.demo else { return }
+                try? await Task.sleep(for: .seconds(2))
+                proxy.scrollTo("send", anchor: .center)
+            }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() }
+                    if busy { ShimmerMark() }
                 }
             }
             .navigationDestination(isPresented: $showPreview) { BugReportPreview(json: preview ?? "") }
@@ -346,7 +354,7 @@ struct BugReportSheet: View {
             repo = page.repo
             github = page.github
         }
-        guard let id = request.offer else { textFocused = true; return }
+        guard let id = request.offer else { textFocused = !Self.demo; return }
         guard let data = try? await api.send("/api/bug-reports/\(id)", timeout: 10),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let report = obj["report"] as? [String: Any] else { return }
@@ -392,7 +400,7 @@ struct BugReportSheet: View {
             let data = try await api.send("/api/bug-reports/github", method: "POST", body: body, timeout: 40)
             let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
             guard let task = obj["task"] as? String else {
-                error = (obj["error"] as? String) ?? tr("The task that takes it to GitHub did not start.")
+                error = (obj["error"] as? String) ?? tr("The chat that takes it to GitHub did not start.")
                 return
             }
             store.show(BugReport.githubText, undo: nil, reopen: nil, icon: "checkmark")
@@ -564,7 +572,7 @@ struct BugReportRowView: View {
                 .contentShape(Rectangle())
             }
             .foregroundStyle(Palette.ink)
-            .accessibilityHint(tr("Opens the task that takes it to GitHub"))
+            .accessibilityHint(tr("Opens the chat that takes it to GitHub"))
         } else {
             content
         }
@@ -612,7 +620,7 @@ struct BugOfferRows: View {
                 Toggle(tr(C.offerReport), isOn: Binding(get: { page.offers }, set: { v in Task { await set(v) } }))
                     .tint(Palette.live)
             } else {
-                HStack { Text(tr(C.offerReport)); Spacer(); ProgressView().controlSize(.small) }
+                HStack { Text(tr(C.offerReport)); Spacer(); Skeleton(width: 51, height: 31, radius: 16) }
             }
         }
         .task { await load() }

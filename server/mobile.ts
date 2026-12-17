@@ -13,15 +13,20 @@ import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Duplex } from 'node:stream';
+import { slashList } from '../web/slash.ts';
+import { shellBlocks } from './phoneterminal.ts';
 import { isPlanTool } from '../web/plan.ts';
-import { cut, toolArgs, toolItem } from '../web/toolitem.ts';
+import { THINK_PHONE_MAX } from './thinking.ts';
+import { cut, isThinking, QUIET_TOOLS, toolArgs, toolItem } from '../web/toolitem.ts';
 import { DATA_DIR, eventsVersion, getEvents, getTask, isHiddenTask, listTasks, ownerOnlyTask, shownTasks, tasksVersion, type ChatEvent, type Task } from './store.ts';
 import { fixedBotShown } from './fixedbots.ts';
-import { archivePage, archiveQuery, listOf, slimTask } from './tasklist.ts';
-import { can } from './authz.ts';
+import { archiveCounts, archivePage, archiveQuery, listOf, slimTask } from './tasklist.ts';
+import { can, isAdmin } from './authz.ts';
 import { LOCAL_CTX, byAgent, type Ctx } from './ctx.ts';
+import { tcpFromThisMachine } from './identity.ts';
+import { mobileCtx } from './localctx.ts';
 import { getPerson, isMultiplayer, listPeople, personByLogin } from './people.ts';
-import { PREVIEW_PREFIX, previewAccess, servePreview } from './preview.ts';
+import { isLocalBrowserPath, LEGACY_PREVIEW_PREFIX, localBrowserAccess, serveLocalBrowser } from './localbrowser.ts';
 import { AVATAR_PATH, serveAvatar } from './avatars.ts';
 import { isServer } from './mode.ts';
 import { meshConfig } from './mesh.ts';
@@ -33,12 +38,12 @@ import { idempotent, IDEMPOTENT_SERVER_HEADER, tapBody } from './idempotency.ts'
 import { notePhoneOpen } from './clipboard.ts';
 import { forgetPhoneSeen, notePhoneSeen, notifyTest, previewOf, registerPhone, removeDevice } from './push.ts';
 import { quietAway, viewOf } from '../web/view.ts';
-import { allAccountsOf, approve, deny, end, fail as failGrant, grantsOf, providers, removeAccount, retry as retryGrant } from './vault.ts';
+import { allAccountsOf, approve, connectorResults, deny, end, fail as failGrant, grantOfLogin, grantsOf, providers, removeAccount, retry as retryGrant } from './vault.ts';
 import { readableConnectorError } from './vaulterrors.ts';
 import { kitText } from './kit.ts';
 import { isSealed } from './sealed.ts';
 import { deleteItem, isOwnVault, itemView, phoneVaultsOf, putSealedItem, resealForPhone, restoreItem, setLevel, setKeepMac, macKeepNeeds } from './pwstore.ts';
-import { macSignedKey, failLogin, retryLogin, approveLogin, checkFreeToken, checkOneVault, phoneKeyOf, slugOf, vaultsOf, denyLogin, endLogin, macKeyOf, notePairing, phoneView, putVault, removeMacKey, removeVault, setMacKey, setPhoneKey, setPhoneList, setPhoneToken, vaultInfo } from './sitelogins.ts';
+import { macSignedKey, failLogin, retryLogin, approveLogin, answerRemint, claimLogin, checkFreeToken, checkOneVault, phoneKeyOf, slugOf, vaultsOf, denyLogin, endLogin, macKeyOf, notePairing, phoneView, putVault, removeMacKey, removeVault, setMacKey, setPhoneKey, setPhoneList, setPhoneToken, vaultInfo } from './sitelogins.ts';
 import { dismissAllOnMac } from './loginsonmac.ts';
 /** The channel id of the person's default computer (the one the phone pairs with), or null. */
 const defaultNode = (person: string | null) => {
@@ -50,6 +55,7 @@ import { approveSms, denySms, smsView } from './smscode.ts';
 import { approveOnPhone, forgetOnMac } from './itemsonmac.ts';
 import { computerPlatform, macGuardShown, macHasCap, macStatus, resolveMac } from './macchannel.ts';
 import { approveMacGrant, denyMacGrant, endMacGrant, macGrantsOf, pairBegin, pairMac, unpairMac, unpairQueued } from './macguard.ts';
+import { foldEventsForWire, foldSliceForWire, itemOptsOf, withItems, type WithItemsOptions } from '../shared/items/chatitem.ts';
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse, url: URL, ctx: Ctx) => unknown;
 type ApiHandler = (ctx: Ctx, req: http.IncomingMessage, res: http.ServerResponse, url: URL) => unknown;
@@ -215,14 +221,20 @@ const sameToken = (given: string, want: string) => {
 };
 
 /**
- * Who a phone request acts as, or null (401). Single-user: the shared token, as the local person. Multiplayer: the
- * person whose own token it carries; when whois knows the peer, its login must be that person too. A request from
- * this machine itself (loopback) has no Tailscale login: the token alone counts.
+ * Who a phone request acts as, or null (401). Single-user: the shared token; a request from this machine is judged by
+ * the local-caller rule (the person's own process, else an agent), while a phone on the tailnet is the local person.
+ * Multiplayer: the person whose own token it carries; when whois knows the peer, its login must be that person too.
+ * A request from this machine itself has no Tailscale login: the token identifies the person (whois is skipped).
  */
-export async function mobileCtxFor(req: http.IncomingMessage, whois: Whois = tailscaleWhois): Promise<Ctx | null> {
+export async function mobileCtxFor(req: http.IncomingMessage, whois: Whois = tailscaleWhois, localCtx = mobileCtx): Promise<Ctx | null> {
   const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
   if (!m) return null;
-  if (!isMultiplayer()) return sameToken(m[1], mobileToken()) ? LOCAL_CTX : null;
+  if (!isMultiplayer()) {
+    if (!sameToken(m[1], mobileToken())) return null;
+    // A local process using the shared token (the desktop app, or an agent that read mobile-token) is judged like any
+    // local caller (localcaller.ts), never automatically the person; a phone on the tailnet is not from this machine.
+    return tcpFromThisMachine(req) ? localCtx(req, LOCAL_CTX) : LOCAL_CTX;
+  }
   const person = listPeople().find((p) => {
     const t = readToken(path.join(TOKENS_DIR, p.id));
     return t !== null && sameToken(m[1], t);
@@ -321,28 +333,61 @@ function json(res: http.ServerResponse, status: number, body: unknown) {
 
 /** Chat events for the phone: tool calls without their (large) input and output. Each keeps the item model (act,
  *  label, icon, source; web/toolitem.ts) and, for the opened step, its arguments as short `kv` lines ({k, v, d, label}: nested values indented, a step list's steps as labels), its command
- *  (`cmd`) and the start of its output (`result`); `running` while it has no result yet. The step list's tools keep
- *  their input (small) as `args`, so the phone apps build the same steps (web/plan.ts, web/plan.cases.json). */
-export function slimEvents(list: ChatEvent[]) {
+ *  (`cmd`) and the start of its output (`result`); `running` while it has no result yet; `quiet` for the plan's
+ *  bookkeeping and tool loading, which no app shows as a step. The phone apps show the step list from Task.plan; the
+ *  step list's tools still keep their input (small) as `args` for older phone apps, which build the steps themselves
+ *  (web/plan.ts; until 2027-06-30, then `args` goes). */
+export function slimEvents(list: ChatEvent[], opts: WithItemsOptions = {}) {
   // Rewound events (`hidden`) are gone from the conversation: the web hides them too.
-  return list.filter((e) => !(e as { hidden?: boolean }).hidden).map((e) => {
-    if (e.kind !== 'tool') return e;
-    const item = e.labelKey ? e : { ...e, ...toolItem(e) };
-    const slim = {
-      id: e.id, at: e.at, kind: e.kind, name: e.name, summary: e.summary, isError: e.isError,
-      act: item.act, label: item.label, labelKey: item.labelKey, labelVars: item.labelVars, labelSub: item.labelSub, icon: item.icon, source: item.source,
-      ...(e.added ? { added: e.added } : {}), ...(e.removed ? { removed: e.removed } : {}),
-      ...(e.result === undefined ? { running: true } : {}),
-    };
-    if (isPlanTool(e.name)) return { ...slim, args: e.input.slice(0, 4000), ...(typeof e.result === 'string' ? { result: e.result.slice(0, 300) } : {}) };
-    const a = toolArgs(e);
-    return {
-      ...slim,
-      kv: a.args.slice(0, KV_MAX).map((r) => ({ ...r, v: cut(r.v, KV_VALUE_MAX) })),
-      ...(a.command ? { cmd: cut(a.command, 1000) } : {}),
-      ...(typeof e.result === 'string' ? { result: cut(e.result, RESULT_MAX) } : {}),
-    };
+  const visible = list.filter((e) => !(e as { hidden?: boolean }).hidden);
+  // The typed item (shared/items/chatitem.ts) next to the older fields, made from the whole event with `requestStatus`
+  // and `keep` computed across the list; outputs as short as the phone's result.
+  const enriched = withItems(visible, { ...opts, outputMax: RESULT_MAX });
+  return enriched.map((e) => {
+    const slim = slimEvent(e);
+    return e.item ? { ...slim, item: e.item } : slim;
   });
+}
+/** What a phone gets of one event: a tool's step without its whole input and output. */
+function slimEvent(e: ChatEvent) {
+  if (e.kind === 'assistant') {
+    const blocks = shellBlocks(e);
+    return blocks.length ? { ...e, shellBlocks: blocks } : e;
+  }
+  // A visual (the agent's widget, up to 200 KB of HTML): the phone apps show its card and open its page in the
+  // preview (`url`, web/linkcard.ts), so the HTML stays on the server.
+  if (e.kind === 'activity' && e.act === 'widget' && 'html' in e) {
+    const { html: _html, ...rest } = e as typeof e & { html?: string };
+    return rest;
+  }
+  if (e.kind !== 'tool') {
+    // Status notes carry a structured `action: { key, arg? }` (phones read it from `item.action`), while orchestrator
+    // notes use top-level `action` as a string. Older iOS/Android builds decode top-level `ChatEvent.action` strictly
+    // as a string and fail the whole chat on an object.
+    if ('action' in e && e.action !== undefined && typeof e.action !== 'string') {
+      const { action: _action, ...rest } = e as typeof e & { action?: unknown };
+      return rest;
+    }
+    return e;
+  }
+  const item = e.labelKey ? e : { ...e, ...toolItem(e) };
+  const slim = {
+    id: e.id, at: e.at, kind: e.kind, name: e.name, summary: e.summary, isError: e.isError,
+    act: item.act, label: item.label, labelKey: item.labelKey, labelVars: item.labelVars, labelSub: item.labelSub, icon: item.icon, source: item.source,
+    ...(item.quiet || QUIET_TOOLS.has(e.name) ? { quiet: true } : {}),
+    ...(e.added ? { added: e.added } : {}), ...(e.removed ? { removed: e.removed } : {}),
+    ...(e.result === undefined || e.sub?.status === 'running' ? { running: true } : {}),
+    // A subagent's step: its progress (web/stepsub.ts), the summary already cut.
+    ...(e.sub ? { sub: e.sub } : {}),
+  };
+  if (isPlanTool(e.name)) return { ...slim, args: e.input.slice(0, 4000), ...(typeof e.result === 'string' ? { result: e.result.slice(0, 300) } : {}) };
+  const a = toolArgs(e);
+  return {
+    ...slim,
+    kv: a.args.slice(0, KV_MAX).map((r) => ({ ...r, v: cut(r.v, KV_VALUE_MAX) })),
+    ...(a.command ? { cmd: cut(a.command, 1000) } : {}),
+    ...(typeof e.result === 'string' ? { result: cut(e.result, isThinking(e) ? THINK_PHONE_MAX : RESULT_MAX) } : {}),
+  };
 }
 /** What a phone gets of an opened step: at most this many arguments, each cut, and the start of the output. */
 const KV_MAX = 30;
@@ -350,8 +395,13 @@ const KV_VALUE_MAX = 240;
 const RESULT_MAX = 1500;
 
 const TASK_ACTIONS = new Set(['reply', 'react', 'send-now', 'cancel-queued', 'explain', 'next', 'todo', 'archive', 'unarchive', 'stop', 'resume', 'start-now', 'compact', 'clear', 'remind', 'unremind', 'place', 'card-command', 'stack-pick', 'stack-undo', 'stack-close', 'stack-ask',
-  // A Bot from the phone (docs/bots.md): its settings and End Bot, a rename, and its routines (pause, resume, run now).
-  'bot', 'rename', 'pause-job', 'resume-job', 'run-job',
+  // One chat only. routes/tasks.ts checks its normal write right per action and handover.ts checks the owner.
+  'delete', 'rewind-preview', 'rewind', 'fork', 'side', 'context', 'slash', 'handover',
+  // A Bot from the phone (docs/bots.md): its settings and End Bot, work list and routines.
+  // The task route checks 'reply' for work, 'schedule' for the routines, just as on the web.
+  'bot', 'rename', 'pause-job', 'resume-job', 'run-job', 'work', 'schedule-title', 'unschedule',
+  // Edit only the time (name-job can also set shell gates). Terminal sessions are bound to this task and person.
+  'schedule-time', 'brief', 'phone-terminal', 'phone-terminal-read', 'phone-terminal-input',
   // Take a Bot over that its owner offered to the person, or say no (handover.ts checks it is their own click; the
   // phone's bearer token is the person's, never an agent's).
   'take-bot',
@@ -364,6 +414,8 @@ const TASK_ACTIONS = new Set(['reply', 'react', 'send-now', 'cancel-queued', 'ex
   'pin',
   // Mark a task read or unread (bold title in the list).
   'seen',
+  // A card's tickbox (a blocked-site card's Report to Taskdesk, siteblock.ts): the person's own click.
+  'card-tick',
   // A voice bubble: Cancel while it transcribes, Transcribe again once it failed or heard nothing (#1254, as on the web).
   'voice-cancel', 'voice-retry']);
 
@@ -376,15 +428,47 @@ export function isRevealPath(parts: string[]): boolean {
   return parts.join('/') === REVEAL_PATH.slice(1);
 }
 
-/** Which API calls the phone may make. Everything else (terminals, commands, settings, place setup) stays on the computer. */
+/** Which API calls the phone may make. Unrestricted terminal attachment, commands and place setup stay on the computer. */
 export function allowed(method: string, parts: string[]): boolean {
   if (parts[0] !== 'api') return false;
-  if (parts[1] === 'folders' && parts.length === 2) return method === 'GET';
+  // The Inbox on the person's own phone. The normal inbox and outbox routes select the store by
+  // ctx.person. Sends go through the keyed outbox, including New mail. No ingestion, agent reports,
+  // immediate send endpoints or thread deletion.
+  if (parts[1] === 'inbox') {
+    const [, , section, id, action] = parts;
+    if (parts.length === 2) return method === 'GET';
+    if (parts.length === 3) {
+      if (method === 'GET') return ['search', 'calendar', 'connectors', 'outbox'].includes(section);
+      return method === 'POST' && ['open', 'rules', 'auto', 'sync', 'sources', 'outbox'].includes(section);
+    }
+    if (!/^[a-zA-Z0-9_-]+$/.test(id)) return false;
+    if (parts.length === 4) {
+      if (section === 'threads') return method === 'GET' || method === 'POST';
+      if (section === 'sources') return method === 'POST' || method === 'DELETE';
+      return section === 'outbox' && id === 'settings' && method === 'POST';
+    }
+    if (parts.length !== 5) return false;
+    if (section === 'sources') return method === 'POST' && action === 'study';
+    if (section === 'outbox') return method === 'POST' && action === 'cancel';
+    if (section === 'threads') {
+      if (method === 'GET') return ['mail', 'labels', 'slack'].includes(action);
+      return method === 'POST' && ['session', 'research', 'gmail', 'slack'].includes(action);
+    }
+    return false;
+  }
+  if (parts[1] === 'folders' && (parts.length === 2 || (parts.length === 3 && parts[2] === 'sub'))) return method === 'GET';
+  // Chat details: use the same per-task permissions as the web. Files and changes require terminal rights.
+  if (parts[1] === 'tasks' && parts.length === 4 && ['info', 'files', 'changes', 'linear', 'published', 'panel'].includes(parts[3])) return method === 'GET';
   // A task's chat as a Markdown file (Export as Markdown; the route checks that the person may read the task).
   if (parts[1] === 'tasks' && parts.length === 4 && parts[3] === 'export.md') return method === 'GET';
+  // One tool step's raw JSON input for "Copy the input as JSON" (slimEvents leaves large inputs out of the chat poll).
+  if (parts[1] === 'tasks' && parts.length === 6 && parts[3] === 'events' && parts[5] === 'input') return method === 'GET';
+  // Linear issues the chat names, with their live status (read only; the route checks that the person may read the task).
+  if (parts[1] === 'tasks' && parts.length === 4 && parts[3] === 'linear') return method === 'GET';
   // Who the phone acts as and the people on a shared server (owners and authors in the list and chat).
   if ((parts[1] === 'me' || parts[1] === 'people') && parts.length === 2) return method === 'GET';
   // The Bots section and a Bot's stat tiles (hiring stays on the web; a Bot's settings are task actions below).
+  if (parts[1] === 'bots' && parts.length === 3) return (method === 'GET' && parts[2] === 'templates') || (method === 'POST' && parts[2] === 'brief');
   if (parts[1] === 'bots' && parts.length === 2) return method === 'GET';
   // Places: the list (for the new task, a move and Settings › Environments), and as on the web adding an SSH
   // place, removing one and the default (routes/places.ts lets only an admin change them).
@@ -420,7 +504,7 @@ export function allowed(method: string, parts: string[]): boolean {
   // code for the computer's Chrome, and Developer install / Update & reload, which the person's own paired computer runs
   // (routes/browser.ts: the person only, never an agent; the computer is the person's own, macchannel.ts connFor).
   // The tabs and the extension's .zip stay off: the tabs are an agent's call, the file is for the computer itself.
-  if (parts[1] === 'chromebridge') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && ['reload', 'rotate', 'code', 'install'].includes(parts[2]) && method === 'POST');
+  if (parts[1] === 'chromebridge') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && ['reload', 'rotate', 'code', 'install', 'open-store'].includes(parts[2]) && method === 'POST');
   // Settings › Agent browser › Taskdesk Chrome (a Chrome profile of its own on the person's Mac, server/macbrowser.ts):
   // its state, its sites and a site's cookie names (never values), open it, Send login to server, Share with the
   // server's agents. On a server each call runs on the person's own paired Mac (macchannel.ts macBrowserOnMac; the
@@ -458,7 +542,7 @@ export function allowed(method: string, parts: string[]): boolean {
   // and one-time code, and send the code Google shows (providersignin.ts; only the person who started it).
   if (parts[1] === 'providers' && parts.length === 3) return parts[2] === 'catalog' ? method === 'GET' : method === 'POST';
   if (parts[1] === 'providers' && parts.length === 4 && parts[3] === 'status') return method === 'GET';
-  if (parts[1] === 'providers' && parts.length === 4 && ['delete', 'email', 'login', 'account-order'].includes(parts[3])) return method === 'POST';
+  if (parts[1] === 'providers' && parts.length === 4 && ['delete', 'email', 'login', 'account-order', 'cap', 'check'].includes(parts[3])) return method === 'POST';
   if (parts[1] === 'providers' && parts.length === 5 && parts[3] === 'login') return method === 'GET';
   if (parts[1] === 'providers' && parts.length === 6 && parts[3] === 'login' && parts[5] === 'code') return method === 'POST';
   // Adding a Claude account (or signing one in again) from the phone, as on the web's Team page: start the sign-in,
@@ -477,11 +561,14 @@ export function allowed(method: string, parts: string[]): boolean {
   if (parts[1] === 'dictate') return (method === 'POST' || (method === 'GET' && parts.length === 2)) && (parts.length === 2 || (parts.length === 3 && parts[2] === 'cleanup'));
   // GET: only a project's chats (`?project=`, the list itself is answered above); POST: a new task (in a project too).
   if (parts[1] === 'tasks' && parts.length === 2) return method === 'POST' || method === 'GET';
-  // Projects (web/projects.ts): the person's projects and which chat is in which, read only (changing them stays on the
-  // computer's app).
+  // The person's own projects and reference files. Only individual project changes, never the full settings route.
   if (parts[1] === 'projects' && parts.length === 2) return method === 'GET';
+  if (parts[1] === 'projects' && parts.length === 3 && parts[2] === 'change') return method === 'POST';
+  if (parts[1] === 'projects' && parts.length === 4 && /^[\w-]{1,300}$/.test(parts[2]) && parts[3] === 'files') return method === 'GET' || method === 'POST';
+  // The list's filter menu: one list or by projects (only the sort, never the projects).
+  if (parts[1] === 'settings' && parts.length === 3 && parts[2] === 'sidebar-sort') return method === 'POST';
   // The phone can write specific personal settings through their dedicated routes.
-  if (parts[1] === 'settings' && parts.length === 3 && (parts[2] === 'working-chip' || parts[2] === 'voice' || parts[2] === 'bug-offers' || parts[2] === 'language' || parts[2] === 'time-zone' || parts[2] === 'name' || parts[2] === 'names-in-app-language')) return method === 'POST';
+  if (parts[1] === 'settings' && parts.length === 3 && (parts[2] === 'working-chip' || parts[2] === 'chat-steps' || parts[2] === 'voice' || parts[2] === 'bug-offers' || parts[2] === 'language' || parts[2] === 'time-zone' || parts[2] === 'name' || parts[2] === 'names-in-app-language')) return method === 'POST';
   // Settings › Sessions: the person's own switches and default folder (routes/settings.ts), one lean route.
   if (parts[1] === 'settings' && parts.length === 3 && parts[2] === 'personal') return method === 'GET' || method === 'POST';
   // Settings › Voice (routes/speech.ts), as on the web: the status (engines, models, cloud services, clean-up models),
@@ -510,7 +597,8 @@ export function allowed(method: string, parts: string[]): boolean {
   // with its own Touch ID (routes/mac.ts, macguard.ts setMacGuard, forgetMacPhone). The phone's own signed way to turn
   // the guard off is /api/vault/mac/unpair (vaultRoute).
   // Settings › Maintenance › Update settings: the update channel of a paired computer (the route refuses agents).
-  if (parts[1] === 'mac') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && ['auto', 'closing', 'pairing', 'primary', 'unpair', 'guard', 'update-channel'].includes(parts[2]) && method === 'POST') || (parts.length === 4 && ((parts[2] === 'refused' && parts[3] === 'forget') || (parts[2] === 'guard' && parts[3] === 'forget')) && method === 'POST');
+  // Settings › Maintenance › Your computers › Update now (POST /api/mac/update; the route refuses agents).
+  if (parts[1] === 'mac') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && ['auto', 'closing', 'pairing', 'primary', 'unpair', 'guard', 'update-channel', 'update'].includes(parts[2]) && method === 'POST') || (parts.length === 4 && ((parts[2] === 'refused' && parts[3] === 'forget') || (parts[2] === 'guard' && parts[3] === 'forget')) && method === 'POST');
   // The brief of a task that connects one service of the catalog (Settings › Connectors › Connect a service).
   // Connectors: the brief of a Connect, the person's connectors and a search of every catalog (read), add one (a
   // catalog name or a URL) and remove one, and the connectors per folder (read, save). The route refuses agents for
@@ -533,9 +621,14 @@ export function allowed(method: string, parts: string[]): boolean {
   if (parts[1] === 'tasks' && parts[3] === 'devservers') return (parts.length === 4 && method === 'GET') || (parts.length === 6 && method === 'POST' && ['start', 'restart', 'stop'].includes(parts[5]));
   // The to-do list: the person's own to-dos and groups (todos.ts), all of it, as on the web.
   if (parts[1] === 'todos') return parts.length <= 4 && (method === 'GET' ? parts.length === 2 : ['POST', 'DELETE'].includes(method));
-  // Issues (routes/issues.ts): the list, one issue, a new one and changes to one; groups, labels, delete and the
-  // Linear import stay on the web.
-  if (parts[1] === 'issues') return parts.length === 2 ? method === 'GET' || method === 'POST' : parts.length === 3 && !['groups', 'labels', 'restore', 'import'].includes(parts[2]) && (method === 'GET' || method === 'POST');
+  // Issues (routes/issues.ts): the list, one issue, a new one and changes to one. Settings › To-dos: the groups (a new
+  // one, a change, delete) and the import (the state of each source, Linear's teams and GitHub's repositories, a run,
+  // a CSV file's preview and run; the route refuses agents). The same access checks apply to deletion, restore and tags.
+  if (parts[1] === 'issues' && parts[2] === 'restore') return parts.length === 3 && method === 'POST';
+  if (parts[1] === 'issues' && parts[2] === 'labels') return (parts.length === 3 && method === 'POST') || (parts.length === 4 && method === 'DELETE');
+  if (parts[1] === 'issues' && parts[2] === 'groups') return (parts.length === 3 && method === 'POST') || (parts.length === 4 && (method === 'POST' || method === 'DELETE'));
+  if (parts[1] === 'issues' && parts[2] === 'import') return (parts.length === 3 && method === 'GET') || (parts.length === 4 && ['linear', 'github', 'csv'].includes(parts[3]) && (method === 'POST' || (method === 'GET' && parts[3] !== 'csv')));
+  if (parts[1] === 'issues') return parts.length === 2 ? method === 'GET' || method === 'POST' : parts.length === 3 && (method === 'GET' || method === 'POST' || method === 'DELETE');
   // Settings › Maintenance on the phone: the version this server runs and how far it is behind (both modes), and on a
   // server its updates: the state, Update now (everyone of the server), channel and automatic updates (the route lets
   // only an admin change those two; routes/update.ts).
@@ -550,7 +643,10 @@ export function allowed(method: string, parts: string[]): boolean {
   if (parts[1] === 'onboarding' && parts.length === 2) return method === 'GET' || method === 'POST';
   if (parts[1] === 'setup-items') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && method === 'POST');
   if (parts[1] === 'github' && parts[2] === 'login') return (parts.length === 3 && method === 'POST') || (parts.length === 4 && method === 'GET');
-  if (parts[1] === 'github' && parts[2] === 'app' && parts.length === 3) return method === 'GET';
+  // Settings › GitHub on the phone (the web's connector-github page): which GitHub App the sign-in goes through (read,
+  // the person's own app or back to Taskdesk Agents) and Sign out. Both changes refuse agents in routes/setup.ts.
+  if (parts[1] === 'github' && parts[2] === 'app' && parts.length === 3) return method === 'GET' || method === 'POST';
+  if (parts[1] === 'github' && parts[2] === 'logout' && parts.length === 3) return method === 'POST';
   // Settings › Memory (routes/memory.ts): the notes and the trash, one note, saving one (new or edited), forgetting one
   // (to the trash) and bringing it back, and the import of Claude Code's own memory. The mode goes through
   // /api/settings/personal. The route lets only the person (or their own agents) at their memory.
@@ -562,14 +658,14 @@ export function allowed(method: string, parts: string[]): boolean {
     if (parts.length === 4) return method === 'GET' || method === 'DELETE';
     return parts.length === 5 && parts[4] === 'restore' && method === 'POST';
   }
-  // Settings › Chat apps: which messengers this server offers and which are linked (read only; sending, reacting and a
+  // Settings › Messenger apps: which messengers this server offers and which are linked (read only; sending, reacting and a
   // new chat stay with the agent's routines).
   if (parts[1] === 'chat' && parts.length === 2) return method === 'GET';
-  // Settings › Chat apps › WhatsApp (routes/whatsapp.ts): the state, linking a number (QR code or pairing code),
+  // Settings › Messenger apps › WhatsApp (routes/whatsapp.ts): the state, linking a number (QR code or pairing code),
   // unlinking, who may write and a code for another person of the server. The route refuses agents for the allowlist
   // and the invite; the phone's bearer token is the person's own.
   if (parts[1] === 'whatsapp') return (method === 'GET' && (parts.length === 2 || (parts.length === 3 && parts[2] === 'status'))) || (method === 'POST' && parts.length === 3 && ['link', 'unlink', 'allow', 'invite'].includes(parts[2]));
-  // Settings › Chat apps › Telegram, Slack, Discord, Email (routes/channels.ts): the state, connecting the bot (its
+  // Settings › Messenger apps › Telegram, Slack, Discord, Email (routes/channels.ts): the state, connecting the bot (its
   // key goes to the server, never back), a link code, who may write, Disconnect. Person only in the route.
   if (parts[1] === 'channels') return (parts.length === 3 && method === 'GET') || (parts.length === 4 && method === 'POST' && ['setup', 'link', 'allow', 'unlink'].includes(parts[3]));
   // Settings › Passwords and keys › Keys (routes/secrets.ts): the keys with their state (names, levels, checks), a new
@@ -580,9 +676,9 @@ export function allowed(method: string, parts: string[]): boolean {
   // Settings › Webhooks (routes/webhooks.ts): the list, a new one (its URL shown once, as on the web), replies on or
   // off, revoke. The route refuses agents.
   if (parts[1] === 'webhooks') return parts.length === 2 ? method === 'GET' || method === 'POST' : parts.length === 3 && (method === 'PATCH' || method === 'DELETE');
-  // Settings › Agent browser (server mode): the network exit per site and the sites signed out after each task (the
-  // route lets only an admin change the second list).
-  if (parts[1] === 'browser' && parts.length === 3 && (parts[2] === 'routes' || parts[2] === 'sensitive')) return method === 'GET' || method === 'POST';
+  // Settings › Agent browser (server mode): the residential IP, network exit per site and the sites signed out after each task
+  // (the route checks admin for writes; reads are for everyone).
+  if (parts[1] === 'browser' && parts.length === 3 && (parts[2] === 'routes' || parts[2] === 'sensitive' || parts[2] === 'home-ip')) return method === 'GET' || method === 'POST';
   // Settings › Team (routes/peopleadmin.ts): the people of a shared server, adding one, a person's role (POST /:id) and
   // removing one (DELETE /:id). Admins only, their own click (the route refuses others and agents).
   if (parts[1] === 'people-admin' && parts.length === 2) return method === 'GET' || method === 'POST';
@@ -681,7 +777,7 @@ export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.
         if (r.ok && isServer()) {
           // The pairing is with the default computer: its channel id goes with the key (several computers per person).
           const node = defaultNode(ctx.person);
-          notePairing(person, { phoneKey: body.publicKey as string, loginsKey: typeof r.loginsKey === 'string' ? r.loginsKey : null, host: macStatus(ctx.person).host ?? 'Mac', platform: computerPlatform(ctx.person), node });
+          notePairing(person, { phoneKey: body.publicKey as string, loginsKey: typeof r.loginsKey === 'string' ? r.loginsKey : null, host: macStatus(ctx.person).label ?? 'Mac', platform: computerPlatform(ctx.person), node });
           dismissAllOnMac(person, node);
         }
         return json(res, 200, r);
@@ -766,15 +862,29 @@ export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.
         if (ok && typeof body.vault === 'string') forgetOnMac(person, [body.vault]);
         return json(res, 200, { ok });
       }
-      if (parts.length === 5 && parts[4] === 'approve') return json(res, 200, { grant: await approveOnPhone(person, parts[3], body as Record<string, unknown>) });
+      if (parts.length === 5 && parts[4] === 'approve') {
+        const grant = await approveOnPhone(person, parts[3], body as Record<string, unknown>);
+        return json(res, 200, { grant, connectors: grant.kind === 'secret' ? connectorResults(person, grant.id) : [] });
+      }
       if (parts.length === 5 && parts[4] === 'deny') return json(res, 200, { grant: denyLogin(person, parts[3]) });
+      // A sealed connector's sign-in (docs/security-model.md "Connector sign-ins: the device mints the access token"):
+      // the claim after Face ID, before the phone refreshes; later in the approval a refresh the server asked for.
+      if (parts.length === 5 && parts[4] === 'claim') {
+        const g = claimLogin(person, parts[3], body.rev, 'phone', 'phone');
+        return json(res, 200, { grant: { id: g.id, state: g.state } });
+      }
+      if (parts.length === 5 && parts[4] === 'minted') return json(res, 200, { ok: answerRemint(person, parts[3], 'phone', body) });
       // Face ID passed but the phone could not do it (1Password, the network, the app): ended with why, never denied.
       if (parts.length === 5 && parts[4] === 'fail') {
         const g = failLogin(person, parts[3], body.error, 'phone');
         return json(res, 200, { grant: { id: g.id, state: g.state, error: g.error ?? g.result?.error ?? null }, retry: g.retry !== false && g.kind !== 'change' });
       }
       // The person's "Try again" after a failure: the same request once more (a new id the phone then shows).
-      if (parts.length === 5 && parts[4] === 'retry') return json(res, 200, { grant: { id: retryLogin(person, parts[3]).id } });
+      if (parts.length === 5 && parts[4] === 'retry') {
+        // A sealed connector's key request: its access is asked for again with it.
+        const access = grantOfLogin(person, parts[3]);
+        return json(res, 200, { grant: { id: access ? retryGrant(person, access.id).linked : retryLogin(person, parts[3]).id } });
+      }
       if (parts.length === 5 && parts[4] === 'end') return json(res, 200, { grant: endLogin(person, parts[3]) });
       return json(res, 404, { error: 'Not found' });
     }
@@ -806,14 +916,14 @@ export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.
   }
 }
 
-/** Who opens this /preview/ address on the phone listener (the person whose task's files these are, or a person who
+/** Who opens this /local-browser/ (or legacy /preview/) address on the phone listener (the person whose task's files these are, or a person who
  *  may read that task, like the web: `can(ctx, task, 'read')` in index.ts).
  *  - With the bearer token (the app's own requests: its web view's scheme handler on iOS, `shouldInterceptRequest` on
  *    Android, also over the Taskdesk network's proxy): that person, the same check as the API.
  *  - Without it (a web view that loads the tailnet address straight): single-user the local person; multiplayer the
- *    person whois names. No whois here (no Tailscale): `'token'`, the preview's own token alone, as before.
+ *    person whois names. No whois here (no Tailscale): `'token'`, the page's own token alone, as before.
  *  null: refused (a wrong bearer token, a login that is no person of this server). */
-export async function previewCtx(req: http.IncomingMessage, whois: Whois): Promise<Ctx | 'token' | null> {
+export async function localBrowserCtx(req: http.IncomingMessage, whois: Whois): Promise<Ctx | 'token' | null> {
   if (req.headers.authorization) return mobileCtxFor(req, whois);
   if (!isMultiplayer()) return LOCAL_CTX;
   const ip = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
@@ -825,26 +935,26 @@ export async function previewCtx(req: http.IncomingMessage, whois: Whois): Promi
 }
 
 /** The listener's request handler (exported for tests). */
-export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = tailscaleWhois): http.RequestListener {
+export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = tailscaleWhois, localCtx = mobileCtx): http.RequestListener {
   return (req, res) => {
     if (!fromTailnet(req)) return void req.socket.destroy();
     // Before anything awaits: the body's hash, so a repeated send with another body is told apart (idempotency.ts).
     if (req.headers['idempotency-key']) tapBody(req);
     const url = requestUrl(req);
     if (!url) return void res.writeHead(400).end();
-    // A task's files in the phone's web view (preview.ts): a web view cannot send the bearer token with a page's
-    // pictures and scripts, so the preview's own token is the key here, as on the web. On a shared server the phone's
+    // A task's files in the phone's web view (localbrowser.ts): a web view cannot send the bearer token with a page's
+    // pictures and scripts, so the page's own token is the key here, as on the web. On a shared server the phone's
     // Tailscale login must be a person of this server, when whois knows it.
-    if (url.pathname.startsWith(PREVIEW_PREFIX)) {
-      void previewCtx(req, whois).then((ctx) => {
+    if (isLocalBrowserPath(url.pathname)) {
+      void localBrowserCtx(req, whois).then((ctx) => {
         if (!ctx) return json(res, 404, { error: 'Not found' });
         // Another person's task (or their WhatsApp chat) answers like a missing token: nothing to probe.
         // No login known (loopback, no whois): the token alone shows only what the agent opened, never the folder.
-        servePreview(req, res, url, (root) => (ctx === 'token' ? 'opened' : ctx.person === null ? true : previewAccess(ctx, root)));
+        serveLocalBrowser(req, res, url, (root) => (ctx === 'token' ? 'opened' : ctx.person === null ? true : localBrowserAccess(ctx, root)));
       });
       return;
     }
-    mobileCtxFor(req, whois)
+    mobileCtxFor(req, whois, localCtx)
       .then((ctx) => {
         if (!ctx) return json(res, 401, { error: 'Unauthorized' });
         // Tells the phone this server dedups repeated sends (idempotency.ts), so it may send a lost one again.
@@ -866,7 +976,13 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
         }
         // The list (tasklist.ts): slim, gzipped, with an ETag (an unchanged list is a 304 without a body);
         // `?archived=none` without the archive, which comes in pages from /api/tasks/archive.
-        const listed = (t: Task) => { const s = slimTask(t); const preview = previewOf(t); return preview ? { ...s, preview } : s; };
+        const listed = (t: Task) => {
+          const s = slimTask(t);
+          const preview = previewOf(t);
+          // The apps up to 0.5.0 read these pages as `previews` and open only /preview/ addresses. Goes after 2027-06-30.
+          const previews = s.localBrowserPages?.map((p) => ({ ...p, url: p.url.replace(/^\/local-browser\//, LEGACY_PREVIEW_PREFIX) }));
+          return { ...s, ...(preview ? { preview } : {}), ...(previews ? { previews } : {}) };
+        };
         // Built once per change of a task (store.ts tasksVersion) for all phones: they poll every 4 s each. The
         // previews follow the task's changes too (push.ts previewOf, cached by updatedAt).
         // A project's chats (`?project=`, Projects): the web's route below, scoped to the person's own chats there.
@@ -875,35 +991,52 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
         const phoneTasks = () => [...shownTasks(), ...listTasks().filter((t) => isHiddenTask(t) && fixedBotShown(t))].filter((t) => !ownerOnlyTask(t) || ctx.person === null || t.owner === ctx.person);
         if (url.pathname === '/api/tasks' && method === 'GET' && !url.searchParams.has('project')) return void jsonCachedBy(req, res, `phone|${ctx.person ?? ''}|${url.searchParams.get('archived') ?? ''}`, tasksVersion(), () => listOf(phoneTasks().filter((t) => !quietAway(t, viewOf(t))), url).map(listed));
         if (url.pathname === '/api/tasks/archive' && method === 'GET') {
-          const page = archivePage(phoneTasks(), archiveQuery(url));
-          return void jsonCached(req, res, { tasks: page.tasks.map(listed), next: page.next });
+          const list = phoneTasks();
+          if (url.searchParams.get('counts') === '1') return void jsonCached(req, res, archiveCounts(list, ctx.person, isAdmin(ctx)));
+          const page = archivePage(list, archiveQuery(url));
+          return void jsonCached(req, res, { tasks: page.tasks.map(listed), next: page.next, total: page.total });
         }
         // One task (a push or a link to a task the list has not loaded, e.g. an archived one).
         if (parts[0] === 'api' && parts[1] === 'tasks' && parts.length === 3 && method === 'GET') {
           const task = getTask(parts[2]);
-          if (!task || !can(ctx, task, 'read')) return json(res, 404, { error: 'No such task' });
+          if (!task || !can(ctx, task, 'read')) return json(res, 404, { error: 'No such chat' });
+          // Requested only by the open composer's slash menu. Keep the session's commands out of every list poll.
+          if (url.searchParams.get('slash') === '1') {
+            if (!can(ctx, task, 'model')) return json(res, 403, { error: 'Only the owner can list session commands.' });
+            return json(res, 200, slashList(task.commands));
+          }
           return json(res, 200, listed(task));
         }
         if (parts[0] === 'api' && parts[1] === 'tasks' && parts[3] === 'events' && parts.length === 4 && method === 'GET') {
           const task = getTask(parts[2]);
           // Same rule as the web's events route: the WhatsApp chat is its owner's alone (authz.ts `can`).
-          if (!task || !can(ctx, task, 'read')) return json(res, 404, { error: 'No such task' });
+          if (!task || !can(ctx, task, 'read')) return json(res, 404, { error: 'No such chat' });
+          const opts = itemOptsOf(task);
+          const fold = url.searchParams.get('fold');
+          const folded = url.searchParams.get('folded') === '1';
+          const stateTag = `${task.busy ? 1 : 0}.${task.status}`;
+          const tag = `mev.${eventsVersion(task.id)}.${task.owner ?? ''}.${stateTag}.${folded ? 'f' : ''}.${fold ?? ''}`;
           // gzipped with an ETag of the chat's version: the open chat polls every 2.5 s and mostly gets a 304, which
           // costs nothing (the body is built only when the chat changed).
-          return void jsonVersioned(req, res, `mev.${eventsVersion(task.id)}.${task.owner ?? ''}`, () => slimEvents(getEvents(task.id)));
+          if (fold) return void jsonVersioned(req, res, tag, () => foldSliceForWire(slimEvents(getEvents(task.id), opts), fold, opts));
+          return void jsonVersioned(req, res, tag, () => {
+            const slim = slimEvents(getEvents(task.id), opts);
+            return folded ? foldEventsForWire(slim, opts) : slim;
+          });
         }
         // The push stream (mobilestream.ts): Server-Sent Events that say when the list or a chat changed, so the app
         // loads them then instead of polling; only about tasks this person may read.
         if (url.pathname === '/api/stream' && method === 'GET') {
           // At every heartbeat the token is checked again like a new request: a revoked one or a removed person ends it.
           watchTokens();
-          return void openStream(ctx, req, res, url, async () => (await mobileCtxFor(req, whois))?.person === ctx.person);
+          return void openStream(ctx, req, res, url, async () => (await mobileCtxFor(req, whois, localCtx))?.person === ctx.person);
         }
         // A send the app repeats after it lost the answer (same Idempotency-Key) gets the first answer again instead of
         // running twice (idempotency.ts; docs/mesh.md "Requests and the connection").
         // A key's value (Keys › Show/Copy) is a read with nothing to repeat: it skips the kept answers, so the value is
         // never held in memory for a repeat.
-        if (isRevealPath(parts)) return allowed(method, parts) ? api(ctx, req, res, url) : json(res, 404, { error: 'Not found' });
+        // Terminal snapshots are reads with the session key in the body. Never retain their output for a retry.
+        if (isRevealPath(parts) || (parts[1] === 'tasks' && parts[3] === 'phone-terminal-read')) return allowed(method, parts) ? api(ctx, req, res, url) : json(res, 404, { error: 'Not found' });
         return idempotent(ctx.person ?? '', req, res, () => {
           if (parts[0] === 'api' && parts[1] === 'push' && parts.length <= 3 && method === 'POST') return pushRoute(ctx, req, res, parts[2]);
           if (parts[0] === 'api' && parts[1] === 'vault' && parts.length <= 5) return vaultRoute(ctx, req, res, method, parts);
@@ -926,7 +1059,7 @@ const refuse = (socket: Duplex, status: string) => socket.end(`HTTP/1.1 ${status
  * one-time ticket from /api/browser/ticket (checked by handleLiveView). A browser page cannot set the Authorization
  * header on a WebSocket; one with an Origin is refused anyway. Everything else (the app's /ws, terminals) stays off.
  */
-export function mobileUpgrade(liveView: LiveViewUpgrade, whois: Whois = tailscaleWhois) {
+export function mobileUpgrade(liveView: LiveViewUpgrade, whois: Whois = tailscaleWhois, localCtx = mobileCtx) {
   return (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     // A phone that drops while whois runs: without a listener that error ends the whole service.
     socket.on('error', () => {});
@@ -935,7 +1068,7 @@ export function mobileUpgrade(liveView: LiveViewUpgrade, whois: Whois = tailscal
     if (!url) return void socket.destroy();
     const parts = url.pathname.split('/').filter(Boolean);
     if (parts[0] !== 'browser' || parts.length !== 2 || req.headers.origin || !isServer()) return void refuse(socket, '404 Not Found');
-    mobileCtxFor(req, whois)
+    mobileCtxFor(req, whois, localCtx)
       .then((ctx) => {
         if (!ctx) return refuse(socket, '401 Unauthorized');
         let profile = '';

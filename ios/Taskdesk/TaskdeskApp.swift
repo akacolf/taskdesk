@@ -11,6 +11,9 @@ struct TaskdeskApp: App {
     @State private var store: Store
     // The app's language (I18n.swift): a change draws every view again in the new language.
     @ObservedObject private var l10n = L10n.shared
+    // Settings › App › Appearance (Theme.swift): light, dark or the system's look, per device.
+    @AppStorage(AppTheme.key) private var appThemeRaw = AppTheme.system.rawValue
+    private var appTheme: AppTheme { AppTheme(rawValue: appThemeRaw) ?? .system }
     @Environment(\.scenePhase) private var phase
     @State private var offer: Pairing?
     /// A join with a computer's code (opened from the Camera app) that failed: its error.
@@ -42,7 +45,9 @@ struct TaskdeskApp: App {
             .environmentObject(store)
             .id(l10n.lang)
             .environment(\.locale, l10n.locale)
+            .preferredColorScheme(appTheme.colorScheme)
             .tint(Palette.ink)
+            .toggleStyle(LiveSwitchStyle())
             // Every link (cards, messages): Safari, or Safari's in-app view when Settings › App › Links says so.
             .environment(\.openURL, RootLinks.open)
             .onOpenURL { url in
@@ -303,8 +308,7 @@ struct PairView: View {
 struct JoiningView: View {
     var body: some View {
         VStack(spacing: 14) {
-            ProgressView().controlSize(.large)
-            Text(tr("Connecting to your server…")).font(.headline).foregroundStyle(Palette.ink)
+            Text(tr("Connecting to your server…")).font(.headline).foregroundStyle(Palette.ink).shimmer()
             Text(tr("This can take up to a minute.")).font(.footnote).foregroundStyle(Palette.inkMuted)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

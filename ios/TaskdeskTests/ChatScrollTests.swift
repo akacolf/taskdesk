@@ -63,5 +63,7 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertNil(ChatScroll.bottomChange(wasAt: true, isAt: false, oldY: 400, newY: 400), "a new row made the content taller: still following")
         XCTAssertNil(ChatScroll.bottomChange(wasAt: true, isAt: false, oldY: 400, newY: 430), "the chat moving down towards the new row")
         XCTAssertNil(ChatScroll.bottomChange(wasAt: true, isAt: true, oldY: 400, newY: 460), "still at the bottom")
+        XCTAssertNil(ChatScroll.bottomChange(wasAt: true, isAt: false, oldY: 400, newY: 370, byPerson: false), "the app settled the chat a little higher while opening: still following")
+        XCTAssertEqual(ChatScroll.bottomChange(wasAt: false, isAt: true, oldY: 370, newY: 400, byPerson: false), true, "the app scrolled it to the bottom")
     }
 }

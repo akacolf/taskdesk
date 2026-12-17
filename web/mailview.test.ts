@@ -1,12 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { firstName, linkify, matchLabels, proxyCss, parseAddrs, recipientsLine, replyRecipients, styledHtml, trimText } from "./mailview.ts";
+import { firstName, formatAddr, linkify, matchLabels, proxyCss, parseAddrs, recipientsLine, replyRecipients, styledHtml, trimText } from "./mailview.ts";
 
 test("parseAddrs keeps quoted commas and bare addresses", () => {
   assert.deepEqual(parseAddrs('"Stecher, Stefanie - LBV" <s@example.com>, jakob@example.com'), [
     { name: "Stecher, Stefanie - LBV", email: "s@example.com" },
     { name: "", email: "jakob@example.com" },
   ]);
+});
+
+test("parseAddrs: a semicolon separates, a group gives its members, formatAddr quotes what would split (#3037)", () => {
+  assert.deepEqual(parseAddrs('a@example.com; "Doe; Max" <max@example.com>;').map((a) => a.email), ["a@example.com", "max@example.com"]);
+  assert.deepEqual(parseAddrs("undisclosed-recipients:;"), []);
+  assert.deepEqual(parseAddrs('Team: a@example.com, "Weber: Jo" <jo@example.com>;').map((a) => [a.name, a.email]), [["", "a@example.com"], ["Weber: Jo", "jo@example.com"]]);
+  for (const name of ["Doe; Max", "Support: Acme"]) assert.deepEqual(parseAddrs(formatAddr({ name, email: "x@example.com" })), [{ name, email: "x@example.com" }]);
+  assert.deepEqual(replyRecipients("Jane <jane@example.com>", "undisclosed-recipients:;", undefined, ["me@example.com"], true), { to: "Jane <jane@example.com>", cc: "" });
 });
 
 test("parseAddrs reads a quoted name with escaped quotes (a nickname)", () => {
@@ -64,12 +72,33 @@ test("linkify: brackets that belong to an address stay in it, the ones around it
   assert.deepEqual(links("(https://example.com/x)"), ["https://example.com/x"]);
 });
 
+test("linkify: an apostrophe inside an address stays in it, one around it does not", () => {
+  const links = (text: string) => linkify(text).filter((x) => x.href).map((x) => x.href);
+  assert.deepEqual(links("Write to sean.o'brien@example.com please"), ["mailto:sean.o'brien@example.com"]);
+  assert.deepEqual(links("D'Angelo: d'angelo@example.com."), ["mailto:d'angelo@example.com"]);
+  assert.deepEqual(links("'jane@example.com'"), ["mailto:jane@example.com"]);
+  assert.deepEqual(links("it's jane@example.com"), ["mailto:jane@example.com"]);
+  assert.equal(linkify("Write to sean.o'brien@example.com please").map((x) => x.text).join(""), "Write to sean.o'brien@example.com please");
+});
+
 test("replyRecipients: Reply goes to the sender, Reply all adds the others, never me", () => {
   const r = replyRecipients("Jane <jane@example.com>", "me@example.com, Max <max@example.com>", "team@example.com", ["me@example.com"], true);
   assert.deepEqual(r, { to: "Jane <jane@example.com>", cc: "Max <max@example.com>, team@example.com" });
   assert.equal(replyRecipients("a@example.com", '"Doe, Max" <max@example.com>', undefined, [], true).cc, '"Doe, Max" <max@example.com>');
   assert.deepEqual(replyRecipients("Jane <jane@example.com>", "me@example.com, max@example.com", undefined, ["me@example.com"], false), { to: "Jane <jane@example.com>", cc: "" });
   assert.equal(replyRecipients("Me <me@example.com>", "jane@example.com", undefined, ["me@example.com"], false).to, "jane@example.com");
+});
+
+test("replyRecipients: a Reply-To (a mailing list, a notification's reply address) is where the reply goes, as the send does", () => {
+  const gh = "GitHub <notifications@github.com>";
+  const rt = "acme/app <reply+abc@reply.github.com>";
+  assert.deepEqual(replyRecipients(gh, "acme/app <app@noreply.github.com>", "Me <me@example.com>", ["me@example.com"], false, rt), { to: "acme/app <reply+abc@reply.github.com>", cc: "" });
+  // Reply all: the others in Cc, the From that the Reply-To stands for is not added.
+  assert.deepEqual(replyRecipients("Jane <jane@example.com>", "me@example.com, max@example.com", undefined, ["me@example.com"], true, "list@example.com"), { to: "list@example.com", cc: "max@example.com" });
+  // A Reply-To that is only me: my own message, its recipients again (gmailReply does the same).
+  assert.equal(replyRecipients("Jane <jane@example.com>", "max@example.com", undefined, ["me@example.com"], false, "me@example.com").to, "max@example.com");
+  // No or an empty Reply-To: the From, as before.
+  assert.equal(replyRecipients("Jane <jane@example.com>", "me@example.com", undefined, ["me@example.com"], false, "").to, "Jane <jane@example.com>");
 });
 
 test("styledHtml tells newsletters from plain mail", () => {

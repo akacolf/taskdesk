@@ -127,6 +127,13 @@ test('decodeWords: RFC 2047 encoded-words in header values read as text', () => 
   assert.equal(s.decodeWords('=?UTF-8?Q?J=C3=BCrgen?= =?UTF-8?Q?_M=C3=BCller?='), 'Jürgen Müller')
   assert.equal(s.decodeWords('=?windows-1252?Q?Andr=E9?='), 'André')
   assert.equal(s.decodeWords('=?Shift_JIS?B?k/qWew==?='), '日本')
+  // A letter split across two adjacent words in the same charset reads whole, not as two replacement marks.
+  assert.equal(s.decodeWords('=?UTF-8?B?R3LD?= =?UTF-8?B?vMOfZSBhdXMgS8O2bG4=?='), 'Grüße aus Köln')
+  assert.equal(s.decodeWords('=?UTF-8?Q?Gr=C3?= =?UTF-8?Q?=BC=C3=9Fe?='), 'Grüße')
+  // Words in two charsets next to each other still read each in its own.
+  assert.equal(s.decodeWords('=?ISO-8859-1?Q?Andr=E9?= =?UTF-8?Q?_M=C3=BCller?='), 'André Müller')
+  // A malformed word between two good ones stays as it came, with the spaces around it.
+  assert.equal(s.decodeWords('=?UTF-8?Q?a?= =?UTF-8?X?b?= =?UTF-8?Q?c?='), 'a =?UTF-8?X?b?= c')
   // Plain text, a charset we do not read and a malformed word stay as they came.
   assert.equal(s.decodeWords('Jane <j@example.com>'), 'Jane <j@example.com>')
   assert.equal(s.decodeWords('=?x-unknown?Q?x?='), '=?x-unknown?Q?x?=')
@@ -166,6 +173,13 @@ test('decodeEntities: lone surrogate references stay as they are', () => {
   assert.equal(s.decodeEntities('&#55296;'), '&#55296;')
 })
 
+test('decodeEntities: a capital letter stays capital, an all-caps name still reads', () => {
+  assert.equal(s.decodeEntities('&Eacute;cole, &Egrave;re, &Agrave; bient&ocirc;t'), 'École, Ère, À bient&ocirc;t')
+  assert.equal(s.decodeEntities('&eacute;t&eacute;'), 'été')
+  assert.equal(s.decodeEntities('&AMP; &LT;b&GT;'), '& <b>')
+  assert.equal(s.decodeEntities('&EUml;'), '&EUml;', 'a mixed-case name it does not know stays as it is')
+})
+
 test('tidyText: a ZWJ/ZWNJ between characters is text, at the edges it is filler (#2315)', () => {
   assert.equal(s.tidyText(s.decodeEntities('👨&zwj;👩 family')), '👨\u200d👩 family')
   assert.equal(s.tidyText('\u200ca\u200d'), 'a')
@@ -193,6 +207,7 @@ test('gmailThread: the whole thread, own mail marked, the whole Gmail inbox mirr
 test('slackText, slackHits, slackConversations', () => {
   assert.equal(s.slackPlain('Plan *Friday* _x_ snake_case ~old~ 2*3*4'), 'Plan Friday x snake_case old 2*3*4')
   assert.equal(s.slackText('hi <@U2> see <https://example.com|this> in <#C1|general> &amp; more', { U2: 'Tim' }), 'hi @Tim see this (https://example.com) in #general & more')
+  assert.equal(s.slackText('write to <mailto:jane@example.com|jane@example.com> or <mailto:ops@example.com>'), 'write to jane@example.com or ops@example.com')
   { const t = Date.now(); s.slackText('<@A|'.repeat(30_000) + '<https:x'.repeat(30_000)); assert.ok(Date.now() - t < 500, 'slackText stays linear without a closing >') }
   const im = { id: 'D1', is_im: true }
   const ch = { id: 'C1', name: 'eng' }
@@ -271,6 +286,36 @@ function fakeApis() {
   }
   return { fetcher, asked }
 }
+
+test('runSync: the person\'s own answer written in Gmail itself (SENT, not INBOX) brings its conversation in', async () => {
+  fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: { 'google-work': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } } } }))
+  fs.mkdirSync(path.join(dir, 'google'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'google', 'me@example.com.json'), JSON.stringify({ token: 'ya29.ok', expiry: '2999-01-01T00:00:00Z', refresh_token: 'r', client_id: 'c', token_uri: 'https://oauth2.googleapis.com/token' }))
+  // t1: Jane asked (INBOX), the person answered in Gmail (SENT only). t2: a new mail the person sent, not in the inbox.
+  const t1 = { id: 't1', messages: [msg('m1', 'Jane <jane@example.com>', 'Can we talk price?'), msg('m2', 'Me <me@example.com>', 'Sure, Friday', ['SENT'])] }
+  const t2 = { id: 't2', messages: [msg('m3', 'Me <me@example.com>', 'Lunch?', ['SENT'])] }
+  const labels = []
+  const fetcher = async url => {
+    const u = new URL(url)
+    const ok = j => new Response(JSON.stringify(j), { status: 200 })
+    if (u.pathname.endsWith('/profile')) return ok({ emailAddress: 'me@example.com', historyId: '600' })
+    if (u.pathname.endsWith('/history')) {
+      const label = u.searchParams.get('labelId')
+      labels.push(label)
+      return ok({ historyId: '600', history: label === 'SENT' ? [{ messagesAdded: [{ message: { id: 'm2', threadId: 't1' } }, { message: { id: 'm3', threadId: 't2' } }] }] : [] })
+    }
+    if (u.pathname.endsWith('/threads/t1')) return ok(t1)
+    if (u.pathname.endsWith('/threads/t2')) return ok(t2)
+    if (u.pathname.endsWith('/threads')) return ok({ threads: [{ id: 't1' }] }) // the inbox mirror
+    return new Response('{}', { status: 404 })
+  }
+  const r = (await s.runSync({ sources: [{ id: 'g', channel: 'email', connector: 'google-work', account: 'me@example.com', cursor: '590' }] }, { fetcher, dir, now: 1796690100_000 })).results[0]
+  assert.equal(r.error, undefined, r.error)
+  assert.deepEqual(labels, ['INBOX', 'SENT'])
+  assert.deepEqual([r.ok, r.catchup, r.cursor], [true, undefined, '600'])
+  assert.deepEqual(r.threads.map(t => t.ext), ['t1'], 'only the conversation in the inbox')
+  assert.deepEqual(r.threads[0].messages.map(m => [m.id, m.fromMe]), [['m1', false], ['m2', true]], 'the answer is there: answeredToDone can close it')
+})
 
 test('runSync: Gmail and Slack end to end, cursors, an old cursor, an unsupported channel', async () => {
   fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: {
@@ -960,6 +1005,25 @@ test('gmailNew: a new mail with To, Cc and Bcc, no address twice, names quoted o
   assert.throws(() => s.gmailNew({ to: Array.from({ length: 101 }, (_, i) => `p${i}@example.com`).join(','), text: 'x' }), /at most 100/)
 })
 
+test('gmailNew and gmailReply: a list with semicolons, as Outlook copies it, goes to each person (#3037)', () => {
+  const m = s.gmailNew({ to: 'Jane Doe <jane@example.com>; bob@example.com;', cc: '"Weber; Max" <max@example.com>; carla@example.com', bcc: 'dan@example.com; jane@example.com', text: 'x' })
+  assert.deepEqual(m.to, ['Jane Doe <jane@example.com>', 'bob@example.com'], 'the trailing semicolon adds no one')
+  assert.deepEqual(m.cc, ['"Weber; Max" <max@example.com>', 'carla@example.com'], 'a semicolon inside quotes stays in the name')
+  assert.deepEqual(m.bcc, ['dan@example.com'], 'jane once only')
+  assert.match(m.mime, /^To: Jane Doe <jane@example\.com>, bob@example\.com\r\n/)
+  assert.throws(() => s.gmailNew({ to: 'a@example.com; jane', text: 'x' }), /not a mail address: jane/)
+  const h = (n, v) => ({ name: n, value: v })
+  const th = { messages: [{ id: 'a', labelIds: ['INBOX'], payload: { headers: [h('From', 'Jane <jane@example.com>'), h('To', 'me@example.com'), h('Subject', 'Pilot'), h('Message-ID', '<a@mail>')] } }] }
+  const r = s.gmailReply(th, 'me@example.com', 'ok', 'boss@example.com; Jane <jane@example.com>', { cc: 'x@example.com; me@example.com' })
+  assert.deepEqual([r.to, r.cc], [['boss@example.com', 'Jane <jane@example.com>'], ['x@example.com']])
+  // A semicolon also ends an address group (RFC 5322): Reply all goes to its members, never to the label, and a mail
+  // sent only in Bcc ("undisclosed-recipients:;") adds no one.
+  const all = to => s.gmailReply({ messages: [{ id: 'a', labelIds: ['INBOX'], payload: { headers: [h('From', 'Jane <jane@example.com>'), h('To', to), h('Subject', 'Hi')] } }] }, 'me@example.com', 'x')
+  assert.deepEqual(all('undisclosed-recipients:;').cc, [])
+  assert.deepEqual(all('Team: a@example.com, "Doe: Max" <max@example.com>;, me@example.com').cc, ['a@example.com', '"Doe: Max" <max@example.com>'])
+  assert.deepEqual(s.splitAddresses('Team: a@example.com, b@example.com; c@example.com'), ['a@example.com', 'b@example.com', 'c@example.com'])
+})
+
 test('composeMail: sends a new Gmail thread (no threadId), errors named, a lost answer is "not sure"', async () => {
   fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: {
     'google-work': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } },
@@ -993,6 +1057,15 @@ test('composeMail: sends a new Gmail thread (no threadId), errors named, a lost 
   assert.doesNotMatch((await s.composeMail({ connector: 'google-work', to: 'jane@example.com', text: 'x' }, { fetcher: refused, dir })).error, /Not sure/)
   const down = async (url) => (new URL(url).pathname.endsWith('/profile') ? new Response(JSON.stringify({ emailAddress: 'me@example.com' })) : new Response('oops', { status: 502 }))
   assert.match((await s.composeMail({ connector: 'google-work', to: 'jane@example.com', text: 'x' }, { fetcher: down, dir })).error, /^Not sure it went out/)
+})
+
+test('an unsent Gmail draft is no answer, nobody to reply to and no search hit; a draft on its own still opens', () => {
+  const draft = msg('d1', 'Me <sales@example.com>', 'Hi Jane, I will', ['DRAFT'])
+  const th = { id: 't1', messages: [msg('m1', 'Jane <jane@example.com>', 'Can you send it?'), draft] }
+  assert.deepEqual(s.gmailThread(th, 'me@example.com').messages.map(m => m.id), ['m1'])
+  assert.deepEqual(s.gmailReply(th, 'me@example.com', 'Here it is').to, ['Jane <jane@example.com>'])
+  assert.equal(s.gmailHit(th, 'me@example.com').count, 1)
+  assert.equal(s.gmailThread({ id: 't2', messages: [draft] }, 'me@example.com', { any: true }).messages.length, 1)
 })
 
 test('gmailThread: each message keeps its sender\'s address (New mail\'s recipients)', () => {
@@ -1097,6 +1170,21 @@ test('parseUtcExpiry and googleToken: naive UTC expiry from google-auth refreshe
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
+})
+
+test('readMail: a message gives its Reply-To, where a reply goes (the compose shows it in To)', async () => {
+  fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: { 'google-work': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } } } }))
+  fs.mkdirSync(path.join(dir, 'google'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'google', 'me@example.com.json'), JSON.stringify({ token: 'ya29.ok', expiry: '2999-01-01T00:00:00Z', refresh_token: 'r', client_id: 'c', token_uri: 'https://oauth2.googleapis.com/token' }))
+  const body = { mimeType: 'text/plain', body: { data: Buffer.from('hi').toString('base64url') } }
+  const thread = { messages: [
+    { id: 'm1', payload: { ...body, headers: [{ name: 'From', value: 'GitHub <notifications@github.com>' }, { name: 'Reply-To', value: 'acme/app <reply+abc@reply.github.com>' }, { name: 'To', value: 'me@example.com' }] } },
+    { id: 'm2', payload: { ...body, headers: [{ name: 'From', value: 'jane@example.com' }] } },
+  ] }
+  const r = await s.readMail({ channel: 'email', connector: 'google-work', account: 'me@example.com', ext: 't1' }, { fetcher: async () => new Response(JSON.stringify(thread), { status: 200 }), dir })
+  assert.equal(r.ok, true)
+  assert.equal(r.messages[0].replyTo, 'acme/app <reply+abc@reply.github.com>')
+  assert.equal(r.messages[1].replyTo, undefined)
 })
 
 test('readMail: an image named many times stays a cid: address (no copy per mention); a normal newsletter still inlines', async () => {

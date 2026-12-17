@@ -1,6 +1,7 @@
 // The GitHub star prompt (star.ts has the rules; server/githubstar.ts checks and stars with the person's `gh` login).
-// A card top right like T3 Code's: "Enjoying Taskdesk?", Star on GitHub, Dismiss. Star stars in place through the
-// service; when it cannot (no gh login, no permission) it opens the repository on GitHub instead.
+// A card like T3 Code's: "Enjoying Taskdesk?", Star on GitHub, Dismiss. Star stars in place through the service; when
+// it cannot (no gh login, no permission) it opens the repository on GitHub instead. App renders it at the foot of the
+// sidebar, above the account row, so it covers no page (#1196); with the sidebar hidden it waits there unseen.
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from './api.ts';
 import { I } from './icons.tsx';

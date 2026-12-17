@@ -27,7 +27,8 @@ const person = (id: string, name: string, admin: boolean) => ({
 fs.writeFileSync(path.join(process.env.TASKDESK_DATA, 'people.json'), JSON.stringify({ people: [person('ann', 'Ann', true), person('bob', 'Bob', false)] }));
 
 const store = await import('./store.ts');
-const { requestRelogin, requestCodexRelogin, reloginPerson, RETRY_MS } = await import('./relogin.ts');
+const { blocksReloginProvider, requestRelogin, requestCodexRelogin, reloginPerson, RETRY_MS } = await import('./relogin.ts');
+const { codexReloginIntro, codexReloginRunPrompt } = await import('./prompts.ts');
 
 const sent: { taskId: string; text: string }[] = [];
 const deliver = (taskId: string, text: string) => void sent.push({ taskId, text });
@@ -94,9 +95,18 @@ test('Codex signed out: one run in the person\'s own "Codex re-login" task, per 
   // Another Codex account of Bob: its own folder, its own wait, the same task.
   assert.equal(requestCodexRelogin({ id: 'codex-2', name: 'Codex 2', account: 'codex-2' }, 'bob', deliver, { now: now + 60_000 }), id);
   assert.match(sent.at(-1)!.text, /CODEX_HOME="\$HOME\/\.codex-accounts\/codex-2"/);
+  assert.deepEqual(t.codexReloginTargets, ['codex', 'codex-2']);
   assert.equal(sent.length, before + 3);
   // Never the Claude re-login task, and nobody's on a shared server without a person.
   assert.notEqual(id, requestRelogin({ id: 'bob-own', email: 'bob@acme.test', owner: 'bob' }, deliver, { now, force: true }));
   assert.equal(requestCodexRelogin({ id: 'codex', name: 'Codex' }, null, deliver, { now, force: true }), null);
   assert.equal(requestCodexRelogin({ id: 'codex', name: 'Codex' }, 'ghost', deliver, { now, force: true }), null);
+});
+
+test('an existing recovery task keeps its exclusion after an upgrade', () => {
+  const task = store.createTask({ prompt: codexReloginIntro('Ann'), cwd: dir, model: 'sonnet' });
+  const target = { id: 'codex-9', kind: 'codex' as const, name: 'Codex 9', account: 'codex-9' };
+  store.addEvent(task.id, { kind: 'user', by: 'system', mode: 'continue', text: codexReloginRunPrompt(target) });
+  assert.equal(blocksReloginProvider(task, target), true);
+  assert.equal(blocksReloginProvider(task, { ...target, id: 'codex' }), false);
 });

@@ -97,22 +97,27 @@ export async function loopWindow(p: Provider, model: string, key: string | null,
  *  date where the person is (`tz`, their Settings `timeZone`), else this computer's own date, never the UTC date. */
 export function loopIntro(cwd: string, person: string, tz?: string | null, now = Date.now()): string {
   const today = dayOf(now, tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
-  return `You are an autonomous agent that works for ${person} in Taskdesk, on this computer, in the folder ${cwd}. Work with the tools until the task is done: read before you change, change only what the task needs, check your work (run the tests or the command), then say in a few sentences what you did. Today is ${today}.\n`;
+  return `You are an autonomous agent that works for ${person} in Taskdesk, on this computer, in the folder ${cwd}. Work with the tools until the work is done: read before you change, change only what the work needs, check your work (run the tests or the command), then say in a few sentences what you did. Today is ${today}.\n`;
 }
 
 export const LOOP_NOTE = `
 ## In this session (Taskdesk agent loop)
-Your own tools: Bash (a shell command in the task folder; each call is a new shell), Read, Write, Edit (exact text replacement; Read first), Glob, Grep, and TodoWrite (update the live step list next to the chat). The Taskdesk tools above are functions named mcp__taskdesk__<tool> (mcp__taskdesk__ask_user, mcp__taskdesk__report_done, …). The task's connectors are functions named mcp__<connector>__<tool>; when a connector's tools are not in your list, mcp__connectors__call_tool reaches them (\`server\`, \`tool\`, \`arguments\`; without \`tool\` it lists them). Skills, subagents and web search do not exist here: skip what you do not have and say so in your summary.
+Your own tools: Bash (a shell command in the chat's folder; each call is a new shell), Read, Write, Edit (exact text replacement; Read first), Glob, Grep, and TodoWrite (update the live step list next to the chat). The Taskdesk tools above are functions named mcp__taskdesk__<tool> (mcp__taskdesk__ask_user, mcp__taskdesk__report_done, …). The task's connectors are functions named mcp__<connector>__<tool>; when a connector's tools are not in your list, mcp__connectors__call_tool reaches them (\`server\`, \`tool\`, \`arguments\`; without \`tool\` it lists them). Skills, subagents and web search do not exist here: skip what you do not have and say so in your summary.
 `;
 
 /** At most this many characters of instructions files in the loop's system prompt (about 18k tokens): the person's
  *  own, then the project's. Claude Code loads them whole; a small model's window cannot. */
 export const INSTRUCTIONS_MAX = { person: 24_000, project: 48_000 };
 
+/** How many hops of imports Claude Code follows (a file, an import of it, … four deep). */
+const IMPORT_HOPS = 4;
+
 /**
- * A file with its `@path` imports as Claude Code reads them (`importRefs`, kit/lib/claudeimports.mjs: in a sentence
- * too, never in code): a line that is only the import becomes the file's contents, any other line keeps its text and
- * the contents follow it.
+ * A file with its `@path` imports, as Claude Code reads them, by the rule `taskdesk doctor` counts them with
+ * (`importRefs` and `importTarget` in kit/lib/claudeimports.mjs): an `@` reference anywhere in the text, relative to the
+ * file, `@~/…` in the home folder; none in code or quotes, and only a file that exists. A line that is only an import
+ * is replaced by the file; the files of imports inside a sentence ("See @README.md for …") follow the text. Up to
+ * IMPORT_HOPS deep.
  */
 function withImports(file: string, home: string, depth = 0, seen = new Set<string>()): string {
   if (seen.has(file)) return '';
@@ -123,24 +128,24 @@ function withImports(file: string, home: string, depth = 0, seen = new Set<strin
   } catch {
     return '';
   }
-  if (depth >= 4) return text;
-  const byLine = new Map<number, string[]>();
-  for (const { ref, line } of importRefs(text)) {
+  if (depth >= IMPORT_HOPS) return text;
+  const refs = importRefs(text);
+  if (!refs.length) return text;
+  // The imported file's text, or null when the reference is no file (a handle, a decorator, a path that is gone).
+  const load = (ref: string) => {
     const p = importTarget(ref, file, home);
-    if (p) byLine.set(line, [...(byLine.get(line) ?? []), p]);
+    const inner = p ? withImports(p, home, depth + 1, seen).trim() : '';
+    return p && inner ? `Contents of ${p}:\n\n${inner}\n` : null;
+  };
+  const lines = text.split('\n');
+  const after: string[] = [];
+  for (const { ref, line, alone } of refs) {
+    const got = load(ref);
+    if (!got) continue;
+    if (alone) lines[line] = got;
+    else after.push(got);
   }
-  if (!byLine.size) return text;
-  return text
-    .split('\n')
-    .map((line, i) => {
-      const inner = (byLine.get(i) ?? []).flatMap((p) => {
-        const t = withImports(p, home, depth + 1, seen).trim();
-        return t ? [`Contents of ${p}:\n\n${t}\n`] : [];
-      });
-      if (!inner.length) return line;
-      return /^@\S+\s*$/.test(line) ? inner.join('\n') : [line, ...inner].join('\n');
-    })
-    .join('\n');
+  return [lines.join('\n'), ...after].join('\n\n');
 }
 
 const capped = (file: string, text: string, max: number) =>

@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +84,7 @@ fun StepStrip(plan: List<PlanRules.Item>, modifier: Modifier = Modifier) {
     }
 }
 
-/** Every step with its mark: done (tick), in progress (spinner), open (empty ring). A long list scrolls. */
+/** Every step with its mark: done (tick), in progress (wave), open (dashed ring). A long list scrolls. */
 @Composable
 fun StepRows(plan: List<PlanRules.Item>, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
@@ -112,11 +111,9 @@ fun StepRows(plan: List<PlanRules.Item>, modifier: Modifier = Modifier) {
 @Composable
 private fun StepMark(status: PlanRules.Status) {
     val p = LocalPalette.current
-    Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-        when (status) {
-            PlanRules.Status.COMPLETED -> Icon(Icons.Filled.CheckCircle, null, tint = p.live, modifier = Modifier.size(16.dp))
-            PlanRules.Status.IN_PROGRESS -> CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp, color = p.inkMuted)
-            PlanRules.Status.PENDING -> Box(Modifier.size(13.dp).border(1.2.dp, p.inkFaint, CircleShape))
-        }
+    when (status) {
+        PlanRules.Status.COMPLETED -> Icon(Icons.Filled.CheckCircle, null, tint = p.inkMuted, modifier = Modifier.size(IconSize.row))
+        PlanRules.Status.IN_PROGRESS -> StatusMark(StatusKind.WORKING)
+        PlanRules.Status.PENDING -> StatusMark(StatusKind.BACKLOG)
     }
 }

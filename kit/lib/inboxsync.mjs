@@ -68,37 +68,63 @@ function partText(p) {
   return bytes.toString('utf8')
 }
 
-/** One RFC 2047 encoded-word ("=?charset?B?…?=" / "=?charset?Q?…?=") as text; a word that is malformed or in a
- * charset we do not read stays as it came. */
-function decodeWord(m) {
+/** One RFC 2047 encoded-word ("=?charset?B?…?=" / "=?charset?Q?…?=") as its charset and bytes; null when it is
+ * malformed. */
+function wordBytes(m) {
   const w = m.match(/^=\?([^?]+)\?([bq])\?([^?]*)\?=$/i)
-  if (!w) return m
+  if (!w) return null
+  const bytes =
+    w[2].toLowerCase() === 'b'
+      ? Buffer.from(w[3].replace(/\s/g, ''), 'base64')
+      : Buffer.from(
+          w[3].replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (_x, hex) => String.fromCharCode(parseInt(hex, 16))),
+          'latin1',
+        )
+  return { charset: w[1].toLowerCase(), bytes }
+}
+
+/** Bytes in a charset as text; null for a charset we do not read. */
+function textOf(charset, bytes) {
   try {
-    const raw =
-      w[2].toLowerCase() === 'b'
-        ? Buffer.from(w[3].replace(/\s/g, ''), 'base64')
-        : Buffer.from(
-            w[3].replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (_x, hex) => String.fromCharCode(parseInt(hex, 16))),
-            'latin1',
-          )
-    return new TextDecoder(w[1]).decode(raw)
+    return new TextDecoder(charset).decode(bytes)
   } catch {
-    /* undecodable: as it came */
+    return null
   }
-  return m
 }
 
 /** RFC 2047 encoded-words in a header value as text: the Gmail API keeps them verbatim in `format=full`, so a sender
  * named "Jürgen Müller" or a subject with non-ASCII letters would reach the Inbox as `=?UTF-8?…?=` markup without
- * this. Whitespace between two adjacent encoded-words belongs to the encoding, not the text. */
+ * this. Whitespace between two adjacent encoded-words belongs to the encoding, not the text. Adjacent words in the
+ * same charset are read as one run of bytes: many mailers split a long subject inside a letter ("Gr=C3" then
+ * "=BC=C3=9Fe"), which word by word would read as "Gr��ße". A word that is malformed or in a charset we do not read
+ * stays as it came. */
 export function decodeWords(v) {
   const s = String(v ?? '')
   if (!s.includes('=?')) return s
-  const words = []
-  const marked = s.replace(/=\?[^?]+\?[bqBQ]\?[^?]*\?=/g, m => `\0${words.push(decodeWord(m)) - 1}\0`)
-  return marked
-    .replace(/(\0\d+\0)\s+(?=\0\d+\0)/g, '$1')
-    .replace(/\0(\d+)\0/g, (_m, i) => words[Number(i)])
+  const WORD = /=\?[^?]+\?[bqBQ]\?[^?]*\?=/g
+  return s.replace(/=\?[^?]+\?[bqBQ]\?[^?]*\?=(?:\s+=\?[^?]+\?[bqBQ]\?[^?]*\?=)*/g, run => {
+    let out = ''
+    let group = null // { charset, bytes: Buffer[], raw: string[] } of the words still to read
+    const flush = () => {
+      if (!group) return
+      out += textOf(group.charset, Buffer.concat(group.bytes)) ?? group.raw.join('')
+      group = null
+    }
+    for (const [m] of run.matchAll(WORD)) {
+      const w = wordBytes(m)
+      if (!w) {
+        flush()
+        out += m
+        continue
+      }
+      if (group && group.charset !== w.charset) flush()
+      if (!group) group = { charset: w.charset, bytes: [], raw: [] }
+      group.bytes.push(w.bytes)
+      group.raw.push(m)
+    }
+    flush()
+    return out
+  })
 }
 
 const rawHeader = (p, name) => p?.headers?.find(h => h.name.toLowerCase() === name.toLowerCase())?.value ?? ''
@@ -113,15 +139,16 @@ export function parseAddress(v) {
   return { name: s, email: s.toLowerCase() }
 }
 
-const NAMED = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", zwnj: '\u200c', zwj: '\u200d', shy: '', ndash: '–', mdash: '—', hellip: '…', laquo: '«', raquo: '»', bdquo: '„', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', sbquo: '‚', euro: '€', copy: '©', reg: '®', trade: '™', middot: '·', bull: '•', auml: 'ä', ouml: 'ö', uuml: 'ü', Auml: 'Ä', Ouml: 'Ö', Uuml: 'Ü', szlig: 'ß', eacute: 'é', egrave: 'è', agrave: 'à' }
-/** Character references (named, decimal, hex) to their characters; an unknown name stays as it is. */
+const NAMED = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", zwnj: '\u200c', zwj: '\u200d', shy: '', ndash: '–', mdash: '—', hellip: '…', laquo: '«', raquo: '»', bdquo: '„', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', sbquo: '‚', euro: '€', copy: '©', reg: '®', trade: '™', middot: '·', bull: '•', auml: 'ä', ouml: 'ö', uuml: 'ü', Auml: 'Ä', Ouml: 'Ö', Uuml: 'Ü', szlig: 'ß', eacute: 'é', egrave: 'è', agrave: 'à', Eacute: 'É', Egrave: 'È', Agrave: 'À' }
+/** Character references (named, decimal, hex) to their characters; an unknown name stays as it is. Names are
+ * case-sensitive (&Eacute; is É, &eacute; is é); only an all-caps name (&AMP;, &LT;) reads as its lowercase one. */
 export function decodeEntities(t) {
   return String(t).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e) => {
     if (e[0] === '#') {
       const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1))
       return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : m
     }
-    return NAMED[e] ?? NAMED[e.toLowerCase()] ?? m
+    return NAMED[e] ?? (e === e.toUpperCase() ? NAMED[e.toLowerCase()] : undefined) ?? m
   })
 }
 
@@ -326,9 +353,16 @@ const AUTO_DOMAIN = /@(reply\.github\.com|users\.noreply\.github\.com)$/i
  *  mail never suggests it as a recipient (routes/inbox.ts contacts). */
 export const isAutoAddress = email => AUTO_FROM.test(String(email ?? '')) || AUTO_DOMAIN.test(String(email ?? '').trim())
 
+/** A Gmail thread's messages without the person's unsent drafts: Gmail lists them too, but a draft is no answer and
+ *  nobody to reply to. A thread that is nothing but a draft (a search finds one) keeps it. */
+const sentOf = th => {
+  const sent = (th?.messages ?? []).filter(m => !(m.labelIds ?? []).includes('DRAFT'))
+  return sent.length ? sent : th?.messages ?? []
+}
+
 /** One Gmail thread (threads.get, format full) → the Inbox's thread, or null when it is not for the Inbox. */
 export function gmailThread(th, me, { any = false } = {}) {
-  const msgs = th?.messages ?? []
+  const msgs = sentOf(th)
   if (!msgs.length) return null
   // `any`: a thread the person opened from a search of the whole mailbox (fetchThread), also when it is not in the inbox.
   if (!any && !msgs.some(m => (m.labelIds ?? []).includes('INBOX'))) return null
@@ -530,16 +564,24 @@ export async function syncGmail(src, c, { fetcher = fetch, dir = CONFIG_DIR, now
   if (src.cursor) {
     try {
       ids = new Set()
-      let page = ''
-      let done = false
-      for (let i = 0; i < 5; i++) {
-        const h = await get(`/history?startHistoryId=${encodeURIComponent(src.cursor)}&historyTypes=messageAdded&labelId=INBOX&maxResults=500${page ? `&pageToken=${page}` : ''}`, GMAIL_COST.history)
-        for (const e of h.history ?? []) for (const a of e.messagesAdded ?? []) if (a.message?.threadId) ids.add(a.message.threadId)
-        if (!h.nextPageToken) {
-          done = true
-          break
+      let done = true
+      // Gmail's labels are per message: the person's own answer, written in Gmail itself (the phone's Gmail app), is
+      // SENT and never INBOX, so the INBOX history alone missed it, and the conversation stayed in Needs you though
+      // it was answered (answeredToDone in server/inbox.ts). SENT brings its thread in too; one not in the inbox
+      // reads as nothing (gmailThread). One label per history request, so two walks from the same cursor.
+      for (const label of ['INBOX', 'SENT']) {
+        let page = ''
+        let walked = false
+        for (let i = 0; i < 5; i++) {
+          const h = await get(`/history?startHistoryId=${encodeURIComponent(src.cursor)}&historyTypes=messageAdded&labelId=${label}&maxResults=500${page ? `&pageToken=${page}` : ''}`, GMAIL_COST.history)
+          for (const e of h.history ?? []) for (const a of e.messagesAdded ?? []) if (a.message?.threadId) ids.add(a.message.threadId)
+          if (!h.nextPageToken) {
+            walked = true
+            break
+          }
+          page = h.nextPageToken
         }
-        page = h.nextPageToken
+        if (!walked) done = false
       }
       // More than one run can read (a long outage, a mail burst): a catch-up of the newest threads instead.
       if (!done || ids.size > MAX_THREADS) ids = null
@@ -650,13 +692,16 @@ export async function slackCall(fetcher, token, method, params = {}) {
   return j
 }
 
-/** Slack's markup as plain text: mentions and channels by name, links as "label (url)", entities decoded. */
+/** Slack's markup as plain text: mentions and channels by name, links as "label (url)", email links as the address, entities decoded. */
 export function slackText(text, names = {}) {
   return String(text ?? '')
     // [^<>]: without a closing '>' a match cannot run past the next '<', so a long text of '<@A' stays linear.
     .replace(/<@([A-Z0-9]+)(\|[^<>]*)?>/g, (_, id) => `@${names[id] ?? id}`)
     .replace(/<#[A-Z0-9]+\|([^<>]*)>/g, '#$1')
     .replace(/<!(here|channel|everyone)>/g, '@$1')
+    // A typed email address comes as <mailto:jane@example.com|jane@example.com>: the address alone.
+    .replace(/<mailto:([^|<>]+)\|([^<>]+)>/g, '$2')
+    .replace(/<mailto:([^|<>]+)>/g, '$1')
     .replace(/<(https?:[^|<>]+)\|([^<>]+)>/g, '$2 ($1)')
     .replace(/<(https?:[^<>]+)>/g, '$1')
     .replace(/&lt;/g, '<')
@@ -886,14 +931,18 @@ export async function readable({ fetcher = fetch, dir = CONFIG_DIR } = {}) {
 
 // ---- sending (the person's Send: exactly the approved text, in the same conversation) ----
 
-/** "A <a@x>, \"B, C\" <b@x>" → its addresses, commas inside quotes kept. */
+/** "A <a@x>, \"B, C\" <b@x>" → its addresses, commas inside quotes kept. A semicolon separates too, as Outlook copies
+ *  a list ("a@x; b@x"), so what New mail accepts (web/mailview.ts splitAddressList) is also what it sends. A group
+ *  (RFC 5322: "Team: a@x, b@x;", and "undisclosed-recipients:;" of a mail sent only in Bcc) gives its members: the
+ *  label before the colon is no address, and the semicolon ends the group. */
 export function splitAddresses(v) {
   const out = []
   let cur = ''
   let quoted = false
   for (const ch of String(v ?? '')) {
     if (ch === '"') quoted = !quoted
-    if (ch === ',' && !quoted) {
+    if (ch === ':' && !quoted && !/[@<]/.test(cur)) cur = ''
+    else if ((ch === ',' || ch === ';') && !quoted) {
       if (cur.trim()) out.push(cur.trim())
       cur = ''
     } else cur += ch
@@ -923,7 +972,7 @@ export function forwardBlock(m) {
  */
 /** The message a reply or forward is about: `msg` when it is in the thread, else the newest from someone else. Pure. */
 export function pickMessage(th, me, msg) {
-  const msgs = th?.messages ?? []
+  const msgs = sentOf(th)
   const mine = m => (m.labelIds ?? []).includes('SENT') || parseAddress(header(m.payload, 'From')).email === me
   return (msg && msgs.find(m => m.id === msg)) || [...msgs].reverse().find(m => !mine(m)) || msgs.at(-1)
 }
@@ -1306,6 +1355,8 @@ export async function readMail(a, { fetcher = fetch, dir = CONFIG_DIR } = {}) {
         html: html ?? undefined,
         text: html ? undefined : clip(tidyText(parts.text ?? '')) || undefined,
         from: header(m.payload, 'From').slice(0, 400),
+        // Where a reply goes (gmailReply answers Reply-To before From): the compose shows it in To.
+        replyTo: header(m.payload, 'Reply-To').slice(0, 400) || undefined,
         to: header(m.payload, 'To').slice(0, 2000) || undefined,
         cc: header(m.payload, 'Cc').slice(0, 2000) || undefined,
         files: parts.files.slice(0, 30).map(f => ({ name: f.name, size: f.size, mime: f.mime })),
@@ -1375,7 +1426,7 @@ async function inBatches(items, n, fn) {
 
 /** One Gmail thread read as metadata (format=metadata) → a search result. Pure. */
 export function gmailHit(th, me) {
-  const msgs = th?.messages ?? []
+  const msgs = sentOf(th)
   if (!msgs.length) return null
   const last = msgs.at(-1)
   const labels = new Set(msgs.flatMap(m => m.labelIds ?? []))

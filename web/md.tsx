@@ -22,7 +22,7 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   if (node.tagName === 'INPUT' && !keptInput(node.getAttribute('type'))) node.remove();
 });
 
-// A share link of the server (taskdesk://netshare/<id>, web/netlinks.ts) stays a link: a click opens it in the preview
+// A share link of the server (taskdesk://netshare/<id>, web/netlinks.ts) stays a link: a click opens it in the local browser
 // (App's link handler). DOMPurify drops every other address of an app's own scheme.
 DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
   if (node.tagName === 'A' && data.attrName === 'href' && SHARE_HREF.test(data.attrValue)) data.forceKeepAttr = true;
@@ -225,6 +225,10 @@ function cardParts(frag: DocumentFragment) {
     // A key/value table has an empty head row ("| | |"); it shows no empty band.
     const head = t.querySelector('thead');
     if (head && !head.textContent?.trim()) head.remove();
+    const wrap = document.createElement('div');
+    wrap.className = 'card-facts-wrap';
+    t.replaceWith(wrap);
+    wrap.appendChild(t);
   }
 }
 
@@ -286,7 +290,8 @@ export function duration(ms: number) {
 }
 
 export const folderName = (p: string) => p.split('/').filter(Boolean).slice(-1)[0] ?? p;
-export const tildify = (p: string) => p.replace(/^\/Users\/[^/]+/, '~');
+// The home folder as ~ on a Mac and on a Linux server alike (/Users/<name>, /home/<name>, /root): one rule with the steps.
+export { tildify } from './toolitem.ts';
 
 /** Token counts (the panel's Context row, a compaction row): 412k, 1.0M. */
 export const kTok = (x: number) => (x >= 1_000_000 ? `${(x / 1_000_000).toFixed(1)}M` : `${Math.round(x / 1000)}k`);

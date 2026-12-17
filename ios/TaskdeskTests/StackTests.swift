@@ -10,7 +10,12 @@ final class StackTests: XCTestCase {
         var name: String; var fn: String; var skipped: [String]?; var at: String?; var from: String?; var card: String?
         /// A case may bring its own stack instead of the shared one.
         var stack: StackData?
-        var events: [ChatEvent]?; var want: Want
+        var events: [ChatEvent]?
+        var pending: [String: Stacks.PendingPick]?
+        var inFlight: [String]?
+        var option: Int?
+        var actor: String?
+        var want: Want
     }
     /// `want` is a text, a list of texts, a yes or no, null or an object of numbers.
     enum Want: Decodable, Equatable {
@@ -38,6 +43,13 @@ final class StackTests: XCTestCase {
             case "queueOf": got = .list(Stacks.queue(cards, skipped: c.skipped ?? []))
             case "currentOf": got = text(Stacks.current(cards, skipped: c.skipped ?? [], at: c.at)?.id)
             case "nextAfter": got = text(Stacks.next(cards, skipped: c.skipped ?? [], from: c.from))
+            case "nextAfterPending":
+                let eff = Stacks.applyPendingPicks(cards, pending: c.pending ?? [:])
+                got = text(Stacks.next(eff, skipped: c.skipped ?? [], from: c.from))
+            case "decisionPhase":
+                got = text(Stacks.decisionPhase(try XCTUnwrap(card, c.name), inFlight: Set(c.inFlight ?? [])))
+            case "resolvePickConflict":
+                got = .text(Stacks.resolvePickConflict(try XCTUnwrap(card, c.name), attemptedOption: c.option ?? 0, actorId: c.actor))
             case "previousOf": got = text(Stacks.previous(cards, from: c.from))
             case "waitsFor": got = .list(Stacks.waitsFor(cards, try XCTUnwrap(card, c.name)))
             case "countsOf":
@@ -54,5 +66,38 @@ final class StackTests: XCTestCase {
             }
             XCTAssertEqual(got, c.want, c.name)
         }
+    }
+
+    func testNavigate() {
+        let cards = ["a", "b", "c"].map { StackCard(id: $0, question: $0, options: [], rev: 1, state: "open") }
+        XCTAssertEqual(Stacks.navigate(cards, from: "a", direction: 1), "b")
+        XCTAssertEqual(Stacks.navigate(cards, from: "c", direction: 1), "a")
+        XCTAssertEqual(Stacks.navigate(cards, from: "a", direction: -1), "c")
+        XCTAssertEqual(Stacks.navigate(cards, from: "b", direction: -1), "a")
+    }
+
+    func testApplyingClosed() {
+        let card = StackCard(id: "a", question: "Merge?", options: [], rev: 1, state: "open")
+        let s1 = ChatEvent(id: "s1", at: 1, kind: "stack", cards: [card])
+        let s2 = ChatEvent(id: "s2", at: 2, kind: "stack", closed: "Closed by server", cards: [card])
+        let ask = ChatEvent(id: "a1", at: 3, kind: "ask", question: "Wait?")
+
+        let patched = Stacks.applyingClosed([s1, s2, ask], closed: ["s1": "Closed by you", "s2": "Override", "a1": "Ignored"])
+        XCTAssertEqual(patched[0].closed, "Closed by you")
+        XCTAssertEqual(patched[1].closed, "Closed by server")
+        XCTAssertNil(patched[2].closed)
+        XCTAssertNil(Stacks.openStack(patched))
+        // Rollback (removing from closed map) restores the open stack.
+        XCTAssertEqual(Stacks.openStack(Stacks.applyingClosed([s1, s2], closed: [:]))?.id, "s1")
+    }
+
+    func testAskKeyAndCardExplain() {
+        XCTAssertEqual(Stacks.askKey(cardId: "c1", text: "  Why?  ", index: nil), "c1||Why?")
+        XCTAssertEqual(Stacks.askKey(cardId: "c1", text: "Why?", index: 0), "c1|0|Why?")
+        XCTAssertNotEqual(Stacks.askKey(cardId: "c1", text: "", index: nil), Stacks.askKey(cardId: "c1", text: "", index: 0))
+        XCTAssertTrue(Stacks.isCardExplain(text: "", index: nil))
+        XCTAssertTrue(Stacks.isCardExplain(text: "   ", index: nil))
+        XCTAssertFalse(Stacks.isCardExplain(text: "Why?", index: nil))
+        XCTAssertFalse(Stacks.isCardExplain(text: "", index: 0))
     }
 }

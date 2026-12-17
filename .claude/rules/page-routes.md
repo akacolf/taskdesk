@@ -9,4 +9,4 @@ Pages with an address (`web/route.ts`, tested; no router library): `#/settings/<
 
 See also (notes that name the same files; read them before you change shared rules): `scheduled-jobs`.
 
-An agent's `ui` open_artifact with url `#/settings/<section>` (`settingsSection` in `web/route.ts`) is kept per task (`settingsAsks` in `App.tsx`, not in `previews`, so it never loads as an `ArtifactPane`): it waits in its task when another task (or none) is open and opens as Settings beside the chat when the person comes to that task (one opening, #2702); afterwards the Preview chip and V open it again. A newer page in the task's preview takes its place (issue #1127).
+An agent's `ui` open_local_browser with url `#/settings/<section>` (`settingsSection` in `web/route.ts`) is kept per task (`settingsAsks` in `App.tsx`, not in `previews`, so it never loads as an `ArtifactPane`): it waits in its task when another task (or none) is open and opens as Settings beside the chat when the person comes to that task (one opening, #2702); afterwards the Preview chip and V open it again. A newer page in the task's preview takes its place (issue #1127).

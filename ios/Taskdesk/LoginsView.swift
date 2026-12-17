@@ -48,7 +48,7 @@ struct LoginsView: View {
         // and earlier (ConnectorGrantSections in VaultView.swift).
         List {
             if let note {
-                Section { Label(note.text, systemImage: note.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(note.ok ? Color.green : Color.red).font(.subheadline) }
+                Section { ResultLabel(text: note.text, ok: note.ok) }
             }
             if let error {
                 Section { Text(error).foregroundStyle(.red).font(.subheadline) }
@@ -63,8 +63,8 @@ struct LoginsView: View {
                 signInsSection
                 if let catalog = page.catalog, !catalog.isEmpty { connectSection(catalog) }
                 searchSection(page)
-            } else {
-                Section { ProgressView() }
+            } else if error == nil {
+                Section { SkeletonRows(count: 4, leading: .icon, trailing: .chevron) }
             }
             if let vault { ConnectorGrantSections(page: vault, reload: { await load() }) { asksSection(vault) } }
         }
@@ -91,7 +91,7 @@ struct LoginsView: View {
         .alert(tr("Remove {name}?", ["name": removing ?? ""]), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button(tr("Remove"), role: .destructive) { if let n = removing { Task { await removeConnector(n) } } }
             Button(tr("Cancel"), role: .cancel) {}
-        } message: { Text(tr("Your tasks lose it from their next turn. Its level goes with it.")) }
+        } message: { Text(tr("Your chats lose it from their next turn. Its level goes with it.")) }
     }
 
     /// Connected: every connector that works now, by name, each row saying how it gets in, and Keys and tokens.
@@ -119,7 +119,7 @@ struct LoginsView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr("Per folder")).foregroundStyle(Palette.ink)
-                        Text(tr("Which connectors the sessions in a folder get")).font(.caption).foregroundStyle(.secondary)
+                        Text(tr("Which connectors the chats in a folder get")).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
@@ -140,12 +140,14 @@ struct LoginsView: View {
                 }
                 Spacer()
                 if busy == "github" {
-                    ProgressView()
+                    ShimmerMark()
                 } else if github == false {
                     Button(tr("Sign in to GitHub")) { Task { await githubSignIn() } }
                         .buttonStyle(InkButtonStyle(small: true)).disabled(busy != nil || githubCode != nil)
                 }
             }
+            // The GitHub row's detail (Settings › GitHub, the web's "GitHub App and repositories").
+            NavigationLink { GithubSettingsView() } label: { Text(tr("GitHub App and repositories")) }
         } header: { Text(tr("Sign-ins")) }
     }
 
@@ -166,9 +168,9 @@ struct LoginsView: View {
                 if let u = URL(string: s.url.isEmpty ? "https://github.com/login/device" : s.url), u.scheme == "https" {
                     Button(tr("Open github.com/login/device")) { UIApplication.shared.open(u) }.buttonStyle(InkButtonStyle(small: true))
                 }
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Waiting for GitHub…")).font(.footnote).foregroundStyle(.secondary) }
+                Text(tr("Finish signing in on GitHub. Taskdesk continues automatically.")).font(.footnote).foregroundStyle(Palette.inkMuted)
             } else {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Starting…")).font(.footnote).foregroundStyle(.secondary) }
+                ShimmerText(tr("Starting…"), font: .footnote)
             }
         } header: { Text(verbatim: "GitHub") }
     }
@@ -227,7 +229,7 @@ struct LoginsView: View {
                 .swipeActions { if !a.isServerConnector { Button(tr("Remove"), role: .destructive) { confirmRemove = a } } }
             }
         } header: { Text(tr(C.asksYou)) } footer: {
-            Text(tr("A lock: every task needs your approval first ({biometry}), on this page. Their sign-in stays on the server.", ["biometry": Biometry.name]))
+            Text(tr("A lock: every chat needs your approval first ({biometry}), on this page. Their sign-in stays on the server.", ["biometry": Biometry.name]))
         } }
     }
 
@@ -284,9 +286,9 @@ struct LoginsView: View {
                 if let u = URL(string: s.url), u.scheme == "https" {
                     Button(tr("Open Microsoft")) { UIApplication.shared.open(u) }.buttonStyle(InkButtonStyle(small: true))
                 }
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Waiting for Microsoft…")).font(.footnote).foregroundStyle(.secondary) }
+                Text(tr("Finish signing in at Microsoft. Taskdesk continues automatically.")).font(.footnote).foregroundStyle(Palette.inkMuted)
             } else {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Getting a code from Microsoft…")).font(.footnote).foregroundStyle(.secondary) }
+                ShimmerText(tr("Getting a code from Microsoft…"), font: .footnote)
             }
         } header: { Text(name) }
     }
@@ -320,7 +322,7 @@ struct LoginsView: View {
                     if e.connected != nil {
                         Text(tr("Connected")).font(.caption).foregroundStyle(.green)
                     } else if busy == "connect:\(e.id)" {
-                        ProgressView()
+                        ShimmerMark()
                     } else {
                         Button(tr("Connect")) { Task { await connect(e) } }
                             .buttonStyle(InkButtonStyle(small: true))
@@ -329,7 +331,7 @@ struct LoginsView: View {
                 }
             }
         } header: { Text(tr(C.connectService)) } footer: {
-            Text(tr("A browser login or a service without sign-in is added at once; one with a key or an account a Taskdesk task connects with you."))
+            Text(tr("A browser login or a service without sign-in is added at once; one with a key or an account a Taskdesk chat connects with you."))
         }
     }
 
@@ -342,7 +344,7 @@ struct LoginsView: View {
                     .onSubmit { Task { await searchAll() } }
                     .onChange(of: query) { _, q in if q.trimmingCharacters(in: .whitespaces).isEmpty { hits = nil } }
                 if busy == "search" || (busy?.hasPrefix("add:http") ?? false) {
-                    ProgressView()
+                    ShimmerMark()
                 } else {
                     Button(isURL(query) ? tr("Add this URL") : tr("Search")) { Task { await searchAll() } }
                         .buttonStyle(InkButtonStyle(small: true))
@@ -361,7 +363,7 @@ struct LoginsView: View {
                         if page.connectors.contains(where: { $0.name == h.id }) {
                             Text(tr("Added")).font(.caption).foregroundStyle(.green)
                         } else if busy == "add:\(h.id)" {
-                            ProgressView()
+                            ShimmerMark()
                         } else {
                             Button(tr("Add")) { Task { await add(h.id) } }.buttonStyle(InkButtonStyle(small: true)).disabled(busy != nil)
                         }
@@ -395,7 +397,7 @@ struct LoginsView: View {
             _ = try await api.kitAdd(input)
             hits = nil
             query = ""
-            note = (true, tr("Added. Your sessions get it from their next turn; a key or sign-in it needs shows in its row."))
+            note = (true, tr("Added. Your chats get it from their next turn; a key or sign-in it needs shows in its row."))
         } catch { note = (false, "\(input): \(error.localizedDescription)") }
         await load()
     }
@@ -415,7 +417,7 @@ struct LoginsView: View {
     /// The one button that fixes a broken item, right in "Needs you".
     @ViewBuilder private func fixButton(_ b: LoginBroken, _ page: LoginsPage) -> some View {
         if busy == b.id || busy == b.name {
-            ProgressView()
+            ShimmerMark()
         } else if b.kind == "secret", let s = page.secrets.first(where: { "secret:\($0.id)" == b.id }) {
             Button(tr("Replace")) { value = ""; replacing = s }.buttonStyle(InkButtonStyle(small: true))
         } else if let c = page.connectors.first(where: { "connector:\($0.name)" == b.id }) {
@@ -441,7 +443,7 @@ struct LoginsView: View {
             }
             Spacer()
             if busy == c.name || busy == "check:\(c.name)" || busy == "level:\(c.name)" {
-                ProgressView()
+                ShimmerMark()
             } else {
                 let keys = c.how == "key" ? keysOf(c, page) : []
                 // The one clear action as the button itself ("Sign in again" on a broken connector signs in on the
@@ -501,7 +503,7 @@ struct LoginsView: View {
             }
             Spacer()
             if busy == s.id {
-                ProgressView()
+                ShimmerMark()
             } else if !gateway {
                 // One action: the button itself, not a menu with one row.
                 Button(tr("Replace key")) { value = ""; replacing = s }
@@ -637,7 +639,7 @@ struct LoginsView: View {
                 busy = nil
                 await loginAgain(name)
             } else {
-                note = (true, tr("{name} is connected. Your sessions get it from their next turn.", ["name": e.title]))
+                note = (true, tr("{name} is connected. Your chats get it from their next turn.", ["name": e.title]))
             }
         } catch {
             let m = error.localizedDescription
@@ -756,9 +758,9 @@ struct LoginsView: View {
             if pending {
                 note = (true, tr("Approve on your phone or computer: {name} goes back to “Fills at once” then.", ["name": c.name]))
             } else if level == "never" {
-                note = (true, tr("{name} is turned off for agents. Tasks get it again once you set another level.", ["name": c.name]))
+                note = (true, tr("{name} is turned off for agents. Chats get it again once you set another level.", ["name": c.name]))
             } else {
-                note = (true, tr("{name}: {level}. Tasks get it from their next turn.", ["name": c.name, "level": tr(ConnectorLevels.text(level))]))
+                note = (true, tr("{name}: {level}. Chats get it from their next turn.", ["name": c.name, "level": tr(ConnectorLevels.text(level))]))
             }
         } catch {
             note = (false, "\(c.name): \(error.localizedDescription)")
