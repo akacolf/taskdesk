@@ -2196,8 +2196,9 @@ function deviceOf(where) {
   });
   return device;
 }
-// Cua Driver for the agents' computer use on this PC (cuadriver.cjs): on Windows installed after the person's yes to
-// computer use and kept current, found on Linux when the person installed it. Quiet; its steps go to the app's log.
+// Cua Driver for the agents' computer use on this PC (cuadriver.cjs): on Windows and Linux installed after the person's
+// yes to computer use and kept current (Linux: one the person installed themselves is used instead and left alone).
+// Quiet; its steps go to the app's log.
 let cua = null;
 // The Mac app from the download (it carries the service, BUNDLE) keeps Cua Driver too, with or without a server: the
 // Mac's own tasks and the server's `cua_mac` both use it. It installs a missing one only after the person's yes to

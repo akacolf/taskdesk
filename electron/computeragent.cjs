@@ -681,7 +681,10 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
         // Cua Driver sends no telemetry from Dreamshift's runs.
         if (argv[0] === 'cua-driver' && !script) Object.assign(env, { CUA_DRIVER_RS_TELEMETRY_ENABLED: '0', DO_NOT_TRACK: '1' });
         const shell = process.env.SHELL || '/bin/bash';
-        const args = script ? ['-lc', script] : ['-lc', 'c=$(command -v "$1" 2>/dev/null) || c="$HOME/.local/bin/$1"; shift; exec "$c" "$@"', 'taskdesk', ...argv];
+        // Cua Driver: the one the desktop app found or keeps (cuadriver.cjs: the person's own first, else Dreamshift's own
+        // folder, which is on no PATH).
+        const run = !script && argv[0] === 'cua-driver' && cua() ? [cua(), ...argv.slice(1)] : argv;
+        const args = script ? ['-lc', script] : ['-lc', 'c=$(command -v "$1" 2>/dev/null) || c="$HOME/.local/bin/$1"; shift; exec "$c" "$@"', 'taskdesk', ...run];
         let p;
         try {
           p = tool
