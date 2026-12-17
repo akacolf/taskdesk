@@ -180,14 +180,14 @@ export type GithubIssue = {
 };
 const GH_ISSUE = '{number, title, body, state, reason: .state_reason, labels: [.labels[] | {name, color}], assignees: [.assignees[].login], due: .milestone.due_on, url: .html_url, created: .created_at}';
 
-/** A priority from a label ("P1", "priority: high", "urgent"); 0 without one. */
+const LABEL_PRIORITY: Record<string, number> = { p0: 1, urgent: 1, critical: 1, blocker: 1, p1: 2, high: 2, p2: 3, medium: 3, normal: 3, p3: 4, p4: 4, low: 4, minor: 4 };
+
+/** A priority from a label ("P1", "priority: high", "high priority", "P1 - High", "urgent"); 0 without one. A label
+ *  with any other word ("low hanging fruit", "high impact") is no priority. */
 export function priorityFromLabels(labels: string[]): number {
   for (const l of labels) {
-    const s = l.toLowerCase().replace(/^(priority|prio)\s*[:/-]?\s*/, '').trim();
-    if (/^(p0|urgent|critical|blocker)$/.test(s)) return 1;
-    if (/^(p1|high)$/.test(s)) return 2;
-    if (/^(p2|medium|normal)$/.test(s)) return 3;
-    if (/^(p3|p4|low|minor)$/.test(s)) return 4;
+    const words = l.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && w !== 'priority' && w !== 'prio');
+    if (words.length && words.every((w) => w in LABEL_PRIORITY)) return LABEL_PRIORITY[words[0]];
   }
   return 0;
 }

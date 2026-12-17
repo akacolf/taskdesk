@@ -105,6 +105,10 @@ test('a run again follows only what changed there (followsOutside)', () => {
 
 test('GitHub issues: status, priority from labels, colors, the number kept, people by login', () => {
   assert.deepEqual(['P1', 'priority: urgent', 'Low', 'bug'].map((l) => priorityFromLabels([l])), [2, 1, 4, 0]);
+  // Labels as many repositories name them: the word before "priority", a prefix with a slash or dash, a P with its word.
+  assert.deepEqual(['high priority', 'High-Priority', 'priority/low', 'prio-medium', 'P1 - High', 'p0: critical'].map((l) => priorityFromLabels([l])), [2, 2, 4, 3, 2, 1]);
+  // Another word makes it no priority label.
+  assert.deepEqual(['low hanging fruit', 'high impact', 'priority', 'critical bug'].map((l) => priorityFromLabels([l])), [0, 0, 0, 0]);
   const g = (o: object = {}) => ({ number: 42, title: 'Crash on start', body: 'Steps', state: 'open' as const, labels: [{ name: 'bug', color: 'd73a4a' }, { name: 'P0' }], assignees: ['octo'], url: 'https://github.com/acme/rocket/issues/42', created: '2026-12-01T10:00:00Z', ...o });
   const x = fromGithub('acme/rocket', g(), (l) => (l === 'octo' ? 'me' : null));
   assert.deepEqual([x.ext.github, x.num, x.status, x.priority, x.assignee, x.group.name, x.group.key, x.labelColors], ['acme/rocket#42', 42, 'todo', 1, 'me', 'rocket', 'ROC', { bug: 'd73a4a' }]);
