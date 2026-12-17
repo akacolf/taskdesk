@@ -488,7 +488,7 @@ export const ES_TODOS: Record<string, string> = {
   "Open in Slack · ↵": "Abrir en Slack · ↵",
   "Bring it into the Inbox and open it · ↵": "Traerlo a la Bandeja de entrada y abrirlo · ↵",
   "Open in Slack": "Abrir en Slack",
-  "Every conversation the Inbox knows (Inbox, Archive, Later), then your whole mailbox. Words in any order, \"a phrase\", -word, from:, to:, subject:, is:unread, is:starred, has:attachment, in:done, in:inbox.": "Todas las conversaciones que conoce la Bandeja de entrada (Bandeja de entrada, Archivo, Más tarde) y después todo tu buzón. Palabras en cualquier orden, \"una frase\", -palabra, from:, to:, subject:, is:unread, is:starred, has:attachment, in:done, in:inbox.",
+  "Every conversation the Inbox knows (Inbox, Archive, Later), then your whole mailbox. Words in any order, \"a phrase\", -word, from:, to:, subject:, is:unread, is:starred, has:attachment, in:done, in:inbox, after:2026/12/01, newer_than:7d.": "Todas las conversaciones que conoce la Bandeja de entrada (Bandeja de entrada, Archivo, Más tarde) y después todo tu buzón. Palabras en cualquier orden, \"una frase\", -palabra, from:, to:, subject:, is:unread, is:starred, has:attachment, in:done, in:inbox, after:2026/12/01, newer_than:7d.",
   "Search results": "Resultados de búsqueda",
   "Conversations · {n}": "Conversaciones · {n}",
   "No conversation in the Inbox matches.": "Ninguna conversación de la Bandeja de entrada coincide.",
