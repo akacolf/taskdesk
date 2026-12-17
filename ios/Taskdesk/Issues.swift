@@ -352,9 +352,9 @@ enum IssueRules {
 
     static func statusColor(_ s: String) -> Color {
         switch s {
-        case "progress": return Color(hex: 0xB45309, dark: 0xF59E0B)
-        case "review": return Color(hex: 0x2563EB, dark: 0x60A5FA)
-        case "done": return Color(hex: 0x16A34A, dark: 0x4ADE80)
+        case "progress": return Palette.stProgress
+        case "review": return Palette.stReview
+        case "done": return Palette.stDone
         default: return Palette.inkFaint
         }
     }

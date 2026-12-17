@@ -22,7 +22,6 @@
     "part-raw": 2
   },
   "android/app/src/main/java/dev/taskdesk/mobile/ui/IssuesScreen.kt": {
-    "color-raw": 3,
     "icon-size": 1,
     "part-raw": 1
   },
@@ -54,9 +53,6 @@
   "android/app/src/main/java/dev/taskdesk/mobile/ui/TaskListScreen.kt": {
     "icon-size": 5
   },
-  "android/app/src/main/java/dev/taskdesk/mobile/ui/TodosScreen.kt": {
-    "color-raw": 1
-  },
   "android/app/src/main/java/dev/taskdesk/mobile/ui/ToolSteps.kt": {
     "icon-size": 2
   },
@@ -66,9 +62,6 @@
   "ios/Taskdesk/IconCells.swift": {
     "icon-size": 4
   },
-  "ios/Taskdesk/Issues.swift": {
-    "color-raw": 3
-  },
   "ios/Taskdesk/PasswordSettings.swift": {
     "icon-size": 1
   },
@@ -77,9 +70,6 @@
   },
   "ios/Taskdesk/TaskListView.swift": {
     "color-raw": 2
-  },
-  "ios/Taskdesk/Todos.swift": {
-    "color-raw": 1
   },
   "ios/Taskdesk/TurnFold.swift": {
     "icon-size": 1

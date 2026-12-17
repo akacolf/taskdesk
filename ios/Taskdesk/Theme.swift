@@ -46,6 +46,10 @@ enum Palette {
     static let prioritySoft = Color(hex: 0xFEF3C7, dark: 0x2E2412)
     /// Something needs a look but is not broken (Notice warn, Dot warn, Progress warn): the web's warn.
     static let warn = Color(hex: 0xB45309, dark: 0xF59E0B)
+    /// The status marks of to-dos and issues (web --st-*): in progress amber, in review blue, done green.
+    static let stProgress = Color(hex: 0xB45309, dark: 0xF59E0B)
+    static let stReview = Color(hex: 0x2563EB, dark: 0x60A5FA)
+    static let stDone = Color(hex: 0x16A34A, dark: 0x4ADE80)
     /// Swipe actions: iOS always draws their label white, so these stay dark in both modes (ink is near white in dark).
     static let swipe = Color(hex: 0x09090B, dark: 0x52525B)
     static let swipeQuiet = Color(hex: 0x52525B, dark: 0x3F3F46)

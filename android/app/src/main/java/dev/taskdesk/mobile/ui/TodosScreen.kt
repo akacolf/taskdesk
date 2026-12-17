@@ -305,13 +305,11 @@ internal fun toneColor(t: TodoRules.Tone): Color {
     val p = LocalPalette.current
     return when (t) {
         TodoRules.Tone.OVERDUE -> p.danger
-        TodoRules.Tone.TODAY -> if (p.bg.luminance() < 0.5f) Color(0xFFF59E0B) else Color(0xFFB45309)
+        TodoRules.Tone.TODAY -> p.warn
         TodoRules.Tone.SOON -> p.inkMuted
         TodoRules.Tone.LATER -> p.inkFaint
     }
 }
-
-private fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
 
 /** A group's color (`#rrggbb` from the server), else the faint ink. */
 fun groupColor(hex: String, fallback: Color): Color =
