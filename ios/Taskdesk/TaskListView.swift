@@ -2160,7 +2160,7 @@ struct FlashBar: View {
             if flash.next != nil {
                 Button { next() } label: {
                     HStack(spacing: 4) { Text(tr("Next##step")); Image(systemName: "arrow.right").font(.caption.weight(.bold)) }
-                        .font((compact ? Font.footnote : .subheadline).weight(.semibold)).foregroundStyle(Color(red: 0.11, green: 0.1, blue: 0.09))
+                        .font((compact ? Font.footnote : .subheadline).weight(.semibold)).foregroundStyle(Palette.pillBg)
                         .padding(.horizontal, compact ? 9 : 12).padding(.vertical, compact ? 3 : 5).background(Capsule().fill(.white))
                 }
                 .buttonStyle(.plain).accessibilityLabel(tr("Next chat that needs you"))
@@ -2168,7 +2168,7 @@ struct FlashBar: View {
         }
         .foregroundStyle(.white)
         .padding(.horizontal, compact ? 12 : 16).padding(.vertical, compact ? 4 : 11)
-        .background(Capsule().fill(Color(red: 0.11, green: 0.1, blue: 0.09)))
+        .background(Capsule().fill(Palette.pillBg))
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
         .accessibilityElement(children: .contain)
