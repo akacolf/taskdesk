@@ -842,9 +842,14 @@ ipcMain.handle('speech:mics', (e, order) => {
 let screenSign = null;
 ipcMain.handle('screen:sign', (e, state) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
-  screenSign ??= require('./screensign.cjs').createScreenSign({ BrowserWindow, screen, powerMonitor, report: (agoMs) => win?.webContents.send('screen:input', agoMs) });
-  screenSign.set(state && typeof state === 'object' ? { text: String(state.text ?? '').slice(0, 200) } : null);
+  screenSign ??= require('./screensign.cjs').createScreenSign({ BrowserWindow, screen, powerMonitor, report: (agoMs, away) => win?.webContents.send('screen:input', agoMs, !!away) });
+  screenSign.set(state && typeof state === 'object' ? { text: String(state.text ?? '').slice(0, 200), pointer: String(state.pointer ?? 'Agent').slice(0, 40) } : null);
   return true;
+});
+// The agent pointer: where the agent's call lands (server `screen-pointer`); only while the sign shows.
+ipcMain.handle('screen:pointer', (e, p) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return screenSign?.point(p) ?? false;
 });
 app.on('will-quit', () => screenSign?.stop());
 

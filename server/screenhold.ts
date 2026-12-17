@@ -11,8 +11,8 @@
 //   a foreground step, archive, a restart (holds live in memory with the service; `clearHoldsAtStart`).
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOLD_IDLE_MS, HOLD_MAX_MS, HOOK_CALL_MS, WATCH_MS, holdBlocked, holdFile, holdNote, holdRefusal, personInput, sensitiveTarget } from '../kit/lib/screenhold.mjs';
-import { getTask, listTasks, onChange, updateTask, type Task } from './store.ts';
+import { HOLD_IDLE_MS, HOLD_MAX_MS, HOOK_CALL_MS, WATCH_MS, agentPoint, holdBlocked, holdFile, holdNote, holdRefusal, personInput, sensitiveTarget } from '../kit/lib/screenhold.mjs';
+import { broadcast, getTask, listTasks, onChange, updateTask, type Task } from './store.ts';
 import { activity } from './activity.ts';
 import { userName } from './settings.ts';
 
@@ -120,8 +120,9 @@ export const resumeHold = (t: Task) => setPaused(t, false);
 /**
  * The desktop app on the person's computer reports in (about once a second while it shows the sign): the hold stays
  * watched, and `inputAgoMs` (the person's mouse or keys this long ago, null: none) pauses it when it was their own.
+ * `away`: the pointer left the spot the agent's own call put it on (the agent pointer, electron/screensign.cjs).
  */
-export function watchReport(person: string | null, inputAgoMs: number | null, now = Date.now()) {
+export function watchReport(person: string | null, inputAgoMs: number | null, now = Date.now(), away = false) {
   for (const t of held(person)) {
     const l = liveOf(t.id);
     l.watchAt = now;
@@ -129,7 +130,7 @@ export function watchReport(person: string | null, inputAgoMs: number | null, no
     if (inputAgoMs !== null && Number.isFinite(inputAgoMs) && !t.screen!.paused) {
       const hook = hookCallAt(t.id);
       const lastEnd = Math.max(l.lastEnd, hook ? hook + HOOK_CALL_MS : 0);
-      if (personInput({ at: now - Math.max(0, inputAgoMs), busy: l.busy, lastEnd, since: t.screen!.since })) setPaused(getTask(t.id)!, true, now);
+      if (personInput({ at: now - Math.max(0, inputAgoMs), busy: l.busy, lastEnd, since: t.screen!.since, away })) setPaused(getTask(t.id)!, true, now);
     }
   }
   writeFile();
@@ -145,12 +146,19 @@ export function holdDecision(person: string | null, taskId: string, tool: string
   return blocked ? { ok: false, text: holdRefusal(blocked, name) } : { ok: true };
 }
 
-/** A Cua call of this task starts / ends (all of them while it holds the screen: their input is not the person's). */
-export function callStart(taskId: string, now = Date.now()) {
-  if (!getTask(taskId)?.screen) return;
+/**
+ * A Cua call of this task starts / ends (all of them while it holds the screen: their input is not the person's).
+ * A desktop-scoped pointer call also tells the person's desktop app where it lands (`screen-pointer`, live only, never
+ * on the task): it draws the agent pointer there and tells the agent's own pointer moves from the person's.
+ */
+export function callStart(taskId: string, now = Date.now(), tool?: string, args?: unknown) {
+  const t = getTask(taskId);
+  if (!t?.screen) return;
   const l = liveOf(taskId);
   l.busy++;
   l.lastCallAt = now;
+  const point = tool && !t.screen.paused ? agentPoint(tool, args) : null;
+  if (point) broadcast({ type: 'screen-pointer', taskId, ...(t.owner ? { person: t.owner } : {}), ...point });
 }
 export function callEnd(taskId: string, now = Date.now()) {
   const l = live.get(taskId);

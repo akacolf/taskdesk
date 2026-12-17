@@ -532,7 +532,7 @@ export function proxyServer(name: string, config: McpServerConfig, cwd = os.home
           return;
         }
         const holdTask = cua ? opts.task : undefined;
-        if (holdTask) callStart(holdTask);
+        if (holdTask) callStart(holdTask, Date.now(), call!.name!, call!.arguments);
         const ac = new AbortController();
         inflight.set(m.id, ac);
         const tabs = opts.tabs;

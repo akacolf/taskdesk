@@ -10,6 +10,8 @@
 //   it nobody could take over, so nothing passes).
 // - Calls that name a password, sign-in, payment or system-settings app or window stay refused in a hold too.
 // - Input of the person's own (outside the agent's calls) pauses the hold at once; the person resumes it.
+// - The desktop app draws an agent pointer where each desktop-scoped call lands (`agentPoint`), so the person sees
+//   what the agent is about to do, and tells the agent's own pointer moves from theirs.
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -107,10 +109,42 @@ export function holdBlocked(hold, now = Date.now()) {
  * Was input at `at` the person's own? Not while one of the agent's calls runs (`busy`), nor within INPUT_GRACE_MS of
  * the end of its last call (`lastEnd`) or of the hold's start: those may be the agent's own clicks.
  */
-export function personInput({ at, busy = 0, lastEnd = 0, since = 0 }) {
+export function personInput({ at, busy = 0, lastEnd = 0, since = 0, away = false }) {
   if (!Number.isFinite(at)) return false
   if (busy > 0) return false
+  // `away`: the pointer left the spot the agent's own call put it on (electron/screensign.cjs), so it was the person;
+  // the grace after the agent's call does not apply (the one after the start does: the person's own click on Drive my screen).
+  if (away) return at > since + INPUT_GRACE_MS
   return at > Math.max(lastEnd, since) + INPUT_GRACE_MS
+}
+
+/** Pointer actions whose point the agent pointer shows (the same as the background rule's, cuabackground.mjs). */
+const POINTER_ACTS = { click: 'click', double_click: 'click', right_click: 'click', drag: 'drag', move_cursor: 'move', scroll: 'scroll' }
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null)
+
+/**
+ * Where on the screen this call puts the real pointer, for the agent pointer the desktop app draws (screensign.cjs):
+ * `{ x, y, act }` (screen coordinates as Cua Driver takes them; `act` click, drag, move or scroll), or null. Only
+ * desktop-scoped pointer actions: a window-scoped point is inside its window, and the screen spot is not known here.
+ * A drag ends at its end point; `run_steps` at the last step with a point.
+ */
+export function agentPoint(tool, args, depth = 0) {
+  if (!args || typeof args !== 'object' || depth > 6) return null
+  if (tool === 'run_steps' && Array.isArray(args.steps)) {
+    let last = null
+    for (const s of args.steps) last = (typeof s?.tool === 'string' && agentPoint(s.tool, s.args, depth + 1)) || last
+    return last
+  }
+  const act = POINTER_ACTS[tool]
+  if (!act) return null
+  if (!(args.scope === 'desktop' || args.target?.kind === 'desktop')) return null
+  const ends = act === 'drag' ? [['to_x', 'to_y'], ['end_x', 'end_y'], ['x2', 'y2']] : []
+  for (const [kx, ky] of [...ends, ['x', 'y']]) {
+    const x = num(args[kx])
+    const y = num(args[ky])
+    if (x !== null && y !== null) return { x: Math.round(x), y: Math.round(y), act }
+  }
+  return null
 }
 
 /** The file the server writes for the kit hook: the live holds of chats on this computer. */

@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { check } from '../hooks/cua-background.mjs'
-import { HOLD_IDLE_MS, INPUT_GRACE_MS, WATCH_MS, holdBlocked, holdFile, holdRefusal, personInput, readHold, sensitiveTarget } from '../lib/screenhold.mjs'
+import { HOLD_IDLE_MS, INPUT_GRACE_MS, WATCH_MS, holdBlocked, holdFile, agentPoint, holdRefusal, personInput, readHold, sensitiveTarget } from '../lib/screenhold.mjs'
 
 const now = 1_000_000_000
 const live = { since: now - 60_000, until: now + 60_000, paused: null, lastCallAt: now - 1000, watchAt: now - 500 }
@@ -43,6 +43,32 @@ test("input counts as the person's only outside the agent's calls and their grac
   assert.equal(personInput({ at: now, lastEnd: now - INPUT_GRACE_MS - 10 }), true)
   assert.equal(personInput({ at: now, since: now - 100 }), false, 'right after the hold started')
   assert.equal(personInput({ at: NaN }), false)
+})
+
+test('the pointer leaving the agent\'s spot is the person\'s, also right after the call; never during one or right after the start', () => {
+  const since = now - 60_000
+  assert.equal(personInput({ at: now, lastEnd: now - 100, since }), false, 'plain input: the grace after the call')
+  assert.equal(personInput({ at: now, lastEnd: now - 100, since, away: true }), true, 'away from the agent\'s spot: the person')
+  assert.equal(personInput({ at: now, busy: 1, lastEnd: now - 100, since, away: true }), false, 'a call still runs')
+  assert.equal(personInput({ at: now, since: now - 500, away: true }), false, 'right after the person turned it on')
+})
+
+test('the agent pointer: where desktop-scoped pointer calls land, nothing for window-scoped ones or keys', () => {
+  assert.deepEqual(agentPoint('click', { x: 10.4, y: 20, scope: 'desktop' }), { x: 10, y: 20, act: 'click' })
+  assert.deepEqual(agentPoint('double_click', { x: '5', y: '6', target: { kind: 'desktop' } }), { x: 5, y: 6, act: 'click' })
+  assert.deepEqual(agentPoint('move_cursor', { x: 1, y: 2, scope: 'desktop' }), { x: 1, y: 2, act: 'move' })
+  assert.deepEqual(agentPoint('drag', { x: 1, y: 2, to_x: 30, to_y: 40, scope: 'desktop' }), { x: 30, y: 40, act: 'drag' }, 'a drag ends at its end')
+  assert.deepEqual(agentPoint('scroll', { x: 3, y: 4, dy: -5, scope: 'desktop' }), { x: 3, y: 4, act: 'scroll' })
+  assert.equal(agentPoint('click', { x: 10, y: 20, window_id: 7 }), null, 'a window-scoped point is inside its window')
+  assert.equal(agentPoint('type_text', { text: 'hi', scope: 'desktop' }), null)
+  assert.equal(agentPoint('click', { scope: 'desktop' }), null, 'no point')
+  assert.equal(agentPoint('click', { x: 'a', y: 2, scope: 'desktop' }), null)
+  assert.deepEqual(
+    agentPoint('run_steps', { steps: [{ tool: 'click', args: { x: 1, y: 1, scope: 'desktop' } }, { tool: 'type_text', args: { text: 'x' } }, { tool: 'click', args: { x: 9, y: 9, scope: 'desktop' } }, { tool: 'press_key', args: { key: 'enter' } }] }),
+    { x: 9, y: 9, act: 'click' },
+    'run_steps: the last step with a point',
+  )
+  assert.equal(agentPoint('click', null), null)
 })
 
 test('the refusals say what to do', () => {

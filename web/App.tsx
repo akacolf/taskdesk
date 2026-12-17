@@ -103,7 +103,7 @@ import { amAdmin, canDo, filterTasks, isMine, nextWho, isMultiplayer, myBot, myI
 import { HANDOVER_EVENT, OFFER_HEAD, handoverShown, offeredToMe, withOffers } from "./takeover.ts";
 import { Avatar } from "./Team.tsx";
 import { AccountRow } from "./AccountRow.tsx";
-import { setScreen, useScreenWatch } from "./ScreenBanner.tsx";
+import { SCREEN_POINTER_EVENT, setScreen, useScreenWatch } from "./ScreenBanner.tsx";
 import { heldChat, screenState } from "./screen.ts";
 import { LANGUAGES, getLang, langOf, serverText, setLang, t as tr, useLang, type Lang, uiLocale, whenAt } from "./i18n.ts";
 import { setThemePref, themeOf, useThemePref } from "./theme.ts";
@@ -2910,6 +2910,9 @@ export function App() {
         } else if (msg.type === "inbox") {
           // The Inbox changed (server/inbox.ts): the page and the sidebar's count read it again.
           window.dispatchEvent(new Event(INBOX_EVENT));
+        } else if (msg.type === "screen-pointer") {
+          // Drive my screen: where the agent's call lands (server/screenhold.ts); the desktop app draws the agent pointer.
+          window.dispatchEvent(new CustomEvent(SCREEN_POINTER_EVENT, { detail: msg }));
         } else if (msg.type === "clipboard") {
           // An agent's clipboard_set (server/clipboard.ts): ClipToast writes it (desktop app) or offers Copy (browser).
           window.dispatchEvent(new CustomEvent(CLIP_EVENT, { detail: msg }));

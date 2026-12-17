@@ -67,11 +67,14 @@ const calls = {
   // The Needs you sound asks first (web/sound.ts): false on a Mac whose output device is also an input while the
   // microphone is not granted (soundgate.cjs, #1374); true everywhere else.
   soundAllowed: () => ipcRenderer.invoke('sound:allowed'),
-  // Drive my screen (web/ScreenBanner.tsx): show the sign over this computer's screen ({text}) or hide it (null), and
-  // hear the person's own input while it shows (ms ago, null about once a second: watched, no input).
-  screenSign: (state) => ipcRenderer.invoke('screen:sign', state && typeof state === 'object' ? { text: String(state.text ?? '') } : null),
+  // Drive my screen (web/ScreenBanner.tsx): show the sign over this computer's screen ({text, pointer}: its label and
+  // the agent pointer's) or hide it (null), move the agent pointer to where the agent's call lands ({x, y, act}), and
+  // hear the person's own input while it shows (ms ago, null about once a second: watched, no input; and whether the
+  // pointer left the agent's spot).
+  screenSign: (state) => ipcRenderer.invoke('screen:sign', state && typeof state === 'object' ? { text: String(state.text ?? ''), pointer: String(state.pointer ?? '') || undefined } : null),
+  screenPointer: (p) => ipcRenderer.invoke('screen:pointer', p && typeof p === 'object' ? { x: Number(p.x), y: Number(p.y), act: String(p.act ?? '') } : null),
   onScreenInput: (cb) => {
-    const on = (_e, agoMs) => cb(typeof agoMs === 'number' ? agoMs : null);
+    const on = (_e, agoMs, away) => cb(typeof agoMs === 'number' ? agoMs : null, away === true);
     ipcRenderer.on('screen:input', on);
     return () => ipcRenderer.removeListener('screen:input', on);
   },

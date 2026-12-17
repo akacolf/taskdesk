@@ -1683,10 +1683,11 @@ export function register(router: Router) {
           // computer run without asking, routes/mac.ts), and only the owner's: it drives the owner's computer.
           if (personOnly(ctx)) return json(res, 403, { error: 'Only the person lets an agent drive their screen, by their own click.' });
           if (isMultiplayer() && (task.owner ?? null) !== ctx.person) return json(res, 403, { error: 'Only the owner of this chat lets it drive their screen.' });
-          // The desktop app on the computer reports in while it shows the sign: watched, and the person's own input.
+          // The desktop app on the computer reports in while it shows the sign: watched, and the person's own input
+          // (`away`: the pointer left the spot the agent's call put it on).
           if (body.watch === true) {
             const ago = typeof body.inputAgoMs === 'number' && Number.isFinite(body.inputAgoMs) ? body.inputAgoMs : null;
-            watchReport(task.owner ?? null, ago);
+            watchReport(task.owner ?? null, ago, Date.now(), body.away === true);
             return json(res, 200, { ok: true, screen: getTask(task.id)?.screen ?? null });
           }
           if (body.resume === true) {

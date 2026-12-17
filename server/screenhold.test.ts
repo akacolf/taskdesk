@@ -101,6 +101,40 @@ test("the person's own input pauses it; the agent's own does not; one click resu
   await screen(t.id, { on: false });
 });
 
+test("the agent pointer: a desktop-scoped call tells the desktop app where it lands; the pointer leaving that spot is the person's", async () => {
+  const t = chat('Pointer');
+  const heard: Record<string, unknown>[] = [];
+  const off = store.onChange((m) => {
+    if ((m as { type?: string }).type === 'screen-pointer') heard.push(m as Record<string, unknown>);
+  });
+  sh.callStart(t.id, Date.now(), 'click', fg);
+  assert.equal(heard.length, 0, 'no hold: nothing');
+  // Started a while ago (the grace after the start is past for the route's report below).
+  sh.startHold(store.getTask(t.id)!, Date.now() - 10_000);
+  const since = store.getTask(t.id)!.screen!.since;
+  sh.callStart(t.id, since + 5_000, 'click', fg);
+  sh.callStart(t.id, since + 5_000, 'click', { x: 1, y: 1, window_id: 3 });
+  sh.callStart(t.id, since + 5_000, 'type_text', { text: 'hi', scope: 'desktop' });
+  assert.deepEqual(heard, [{ type: 'screen-pointer', taskId: t.id, x: 5, y: 5, act: 'click' }], 'only the desktop-scoped pointer call, live only');
+  assert.equal('pointer' in store.getTask(t.id)!.screen!, false, 'never on the task');
+  for (let i = 0; i < 3; i++) sh.callEnd(t.id, since + 5_200);
+  // Right after the call: plain input may be its own, the pointer leaving its spot is the person.
+  sh.watchReport(null, 0, since + 5_400);
+  assert.equal(store.getTask(t.id)?.screen?.paused, null);
+  sh.watchReport(null, 0, since + 5_400, true);
+  assert.equal(store.getTask(t.id)?.screen?.paused, since + 5_400);
+  // The route passes `away` on (right after a call of the agent, where plain input would not count).
+  assert.equal((await screen(t.id, { resume: true })).status, 200);
+  sh.callStart(t.id);
+  sh.callEnd(t.id);
+  assert.equal((await screen(t.id, { watch: true, inputAgoMs: 0 })).status, 200);
+  assert.equal(store.getTask(t.id)?.screen?.paused, null, 'plain input right after the call');
+  assert.equal((await screen(t.id, { watch: true, inputAgoMs: 0, away: true })).status, 200);
+  assert.ok(store.getTask(t.id)?.screen?.paused, 'paused through the route');
+  off();
+  await screen(t.id, { on: false });
+});
+
 test('it ends with the turn, when the chat waits for the person, and at its time', async () => {
   const t = chat('Turn');
   await screen(t.id, { on: true });

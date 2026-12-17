@@ -941,8 +941,8 @@ const rawApi = {
   setContext: (id: string, window: 'full' | 'default') => call<{ ok: boolean; contextWindow: number | null }>('POST', `/api/tasks/${id}/context`, { window }),
   /** Compact the session now (Claude Code's /compact, ⇧C): the agent summarizes the conversation and goes on from it. */
   compact: (id: string) => call<{ ok: boolean }>('POST', `/api/tasks/${id}/compact`, {}),
-  /** Drive my screen (server/screenhold.ts): `{on}` start or stop, `{resume}` after the person took over, `{watch, inputAgoMs}` the desktop app's reports. */
-  screen: (id: string, body: { on?: boolean; resume?: boolean; watch?: boolean; inputAgoMs?: number | null }) => call<{ ok: boolean; screen: ScreenHold | null }>('POST', `/api/tasks/${id}/screen`, body),
+  /** Drive my screen (server/screenhold.ts): `{on}` start or stop, `{resume}` after the person took over, `{watch, inputAgoMs, away}` the desktop app's reports. */
+  screen: (id: string, body: { on?: boolean; resume?: boolean; watch?: boolean; inputAgoMs?: number | null; away?: boolean }) => call<{ ok: boolean; screen: ScreenHold | null }>('POST', `/api/tasks/${id}/screen`, body),
   /** A new conversation in this task (Claude Code's /clear): the next message starts a new session; the chat stays. */
   /** /context, /status, /usage, /todos, /agents: their result goes into the chat (server/slashout.ts). */
   slashOut: (id: string, name: string) => call<{ ok: boolean }>('POST', `/api/tasks/${id}/slash`, { name }),
