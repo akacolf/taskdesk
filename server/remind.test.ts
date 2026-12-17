@@ -353,6 +353,30 @@ test('task_action remind on a workflow task needs text; schedule refuses a one-d
   assert.notEqual(monthly.isError, true);
 });
 
+test('task_action remind takes `at` as a card does: relative, ISO or words where the person is', async () => {
+  const t = newTask();
+  const tool = tools(t.id);
+  const before = Date.now();
+  const r = await tool('task_action').handler({ action: 'remind', at: '+2h', text: 'Look at the CI run again' });
+  assert.notEqual(r.isError, true, JSON.stringify(r));
+  const at = store.getTask(t.id)!.remindAt!;
+  assert.ok(at >= before + 2 * H && at <= Date.now() + 2 * H, 'two hours from now');
+  const iso = '2099-03-04T09:30:00+01:00';
+  assert.notEqual((await tool('task_action').handler({ action: 'remind', at: iso })).isError, true);
+  assert.equal(store.getTask(t.id)!.remindAt, Date.parse(iso));
+  assert.notEqual((await tool('task_action').handler({ action: 'remind', at: 'tomorrow 9:00' })).isError, true);
+  assert.equal(store.getTask(t.id)!.remindAt, remindAtOf('tomorrow 9:00', Date.now()));
+
+  const bad = await tool('task_action').handler({ action: 'remind', at: 'whenever' });
+  assert.equal(bad.isError, true);
+  assert.match(JSON.stringify(bad), /needs an `at` in the future/);
+  const past = await tool('task_action').handler({ action: 'remind', at: '2020-01-01T09:00:00Z' });
+  assert.equal(past.isError, true);
+  const both = await tool('task_action').handler({ action: 'remind', at: '+2h', until: Date.now() + H });
+  assert.equal(both.isError, true);
+  assert.equal(store.getTask(t.id)!.remindAt, remindAtOf('tomorrow 9:00', Date.now()), 'a refused call leaves the reminder');
+});
+
 test('a remind step clicked again makes no second reminder; on a workflow task no second split task', async () => {
   const t = newTask();
   store.updateTask(t.id, { title: 'Runs', workflow: { jobs: [{ id: 'j1', cron: '7 * * * *', prompt: 'run', nextRunAt: Date.now() + H }] } });

@@ -847,12 +847,13 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
     ),
     def(
       'task_action',
-      `Do to a chat what ${n} can do with its buttons. Defaults to this chat, except archive, delete, stop and unschedule, which need \`taskId\` (\`self\` for this chat). archive (${n} must have said yes; archiving your own chat stops you), unarchive, stop, resume, rename (title), delete, remind (until = ms epoch; optional text: the message you get when it is due, without it the chat only comes back to ${n}; title: the chat's new title while it waits, why to look at it again; without it Taskdesk writes one; on a scheduled chat text is required and Taskdesk puts the reminder into a chat of its own), unremind, unschedule (end its schedule), reply (text, mode continue|wait: sends a message to that chat's agent), restore (status, pending: undo), command (label, command, cwd, secret: run in the embedded terminal), terminal (open a terminal in the chat's folder), open-claude.${multi ? ` Chats of other people: only what ${n} may do there (read, reply, stop, resume).` : ''}`,
+      `Do to a chat what ${n} can do with its buttons. Defaults to this chat, except archive, delete, stop and unschedule, which need \`taskId\` (\`self\` for this chat). archive (${n} must have said yes; archiving your own chat stops you), unarchive, stop, resume, rename (title), delete, remind (when: \`at\` as on a card's remind button, e.g. "+2h", "tomorrow 9:00", "fri 14:00", where the person is; or until = ms epoch; optional text: the message you get when it is due, without it the chat only comes back to ${n}; title: the chat's new title while it waits, why to look at it again; without it Taskdesk writes one; on a scheduled chat text is required and Taskdesk puts the reminder into a chat of its own), unremind, unschedule (end its schedule), reply (text, mode continue|wait: sends a message to that chat's agent), restore (status, pending: undo), command (label, command, cwd, secret: run in the embedded terminal), terminal (open a terminal in the chat's folder), open-claude.${multi ? ` Chats of other people: only what ${n} may do there (read, reply, stop, resume).` : ''}`,
       {
         taskId: z.string().optional().describe('Chat id from list_tasks, or self; default: this chat (archive, delete, stop and unschedule need it named)'),
         action: z.enum(['archive', 'unarchive', 'stop', 'resume', 'rename', 'delete', 'remind', 'unremind', 'unschedule', 'reply', 'restore', 'command', 'terminal', 'open-claude']),
         title: z.string().optional(),
         until: z.number().optional(),
+        at: z.string().optional().describe(`remind only, instead of until: when. ${AT_HELP}`),
         text: z.string().optional(),
         mode: z.enum(['continue', 'wait']).optional(),
         status: z.string().optional(),
@@ -864,11 +865,18 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
         secret: z.boolean().optional(),
       },
       async (args) => {
-        const { taskId: id, action, ...body } = args;
+        const { taskId: id, action, at, ...body } = args;
         // Ending or removing a task never happens by default: a misnamed id field (`task`) would else end this task itself.
         if (!id && ['archive', 'delete', 'stop', 'unschedule'].includes(action)) return text(`${action} needs \`taskId\`: the other chat's id, or \`self\` for this chat.`, true);
         const target = !id || id === 'self' ? taskId : id;
         if (!/^[A-Za-z0-9_-]{1,80}$/.test(target)) return text('Unknown chat id.', true);
+        // `at` as a card's remind button reads it, on the wall clock of the person whose chat it is.
+        if (at !== undefined && action === 'remind') {
+          if (body.until !== undefined) return text('Give remind either `at` or `until`, not both.', true);
+          const ms = remindAtOf(at.trim(), Date.now(), { timeZone: personZone(getTask(target)?.owner ?? task0?.owner) });
+          if (ms === null) return text(`The reminder needs an \`at\` in the future. ${AT_HELP}`, true);
+          body.until = ms;
+        }
         if (action === 'remind' && getTask(target)?.workflow?.jobs?.length) {
           // A workflow task keeps only its recurring runs: later work goes into a task of its own (splitReminder).
           // Only hiding another task (the person asked for it) stays as it was; this task's own later work needs words.
