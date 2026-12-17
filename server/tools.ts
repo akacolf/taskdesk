@@ -51,6 +51,7 @@ import { frontingCommand, frontingRefusal } from './macpointer.ts';
 import { type ComputerPlatform, computerName } from '../web/device.ts';
 import { actionLabel, actionNames, actionsHelp, checkAction } from './macactions.ts';
 import { remindAtOf } from '../web/when.ts';
+import { needsPerson, offeredTo, quietAway, viewFor, type PeopleTask, type ViewTask } from '../web/view.ts';
 import { AGENT_COMMANDS } from '../web/stayput.ts';
 import { safeHref } from '../web/links.ts';
 import { cardTodoFields, listTodos } from './todos.ts';
@@ -119,6 +120,8 @@ export const resolveSelfPath = (apiPath: string, taskId: string) =>
 export { isOneDateCron } from './addjob.ts';
 
 /** How an agent writes the time of a "remind" step or option (remindAtOf in web/when.ts). */
+/** list_tasks' `list`: the app's lists by the names agents read (web/view.ts `View`). */
+const LIST_VIEW = { needs_you: 'input', working: 'working', later: 'reminders', scheduled: 'workflows', archived: 'archived' } as const;
 const AT_HELP = `Relative to the click ("+2h", "+30m"; whole days and weeks, "+3d", "+1w", land at 9:00 that day), an ISO 8601 time with offset ("2026-11-24T09:00:00+01:00"), or words such as "tomorrow 9:00", "mon 9am", "fri 14:00", which mean that wall-clock time where the person is (their app's time zone; the server's, ${Intl.DateTimeFormat().resolvedOptions().timeZone}, when the person's time zone is unknown).`;
 const mediaSchema = z
   .array(z.string())
@@ -793,10 +796,11 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
     }),
     def(
       'list_tasks',
-      `List Taskdesk chats, one line each: id · status/pending · title · folder${multi ? ' · owner' : ''} (+ scheduled, reminder). Archived chats only with \`archived: true\`; \`query\` filters by title or folder. Use the ids with task_action.`,
+      `List Taskdesk chats, one line each: id · status/pending · title · folder${multi ? ' · owner' : ''} (+ scheduled, reminder). Archived chats only with \`archived: true\`; \`query\` filters by title or folder; \`list\` gives one of the app's lists, as ${n} sees it (e.g. "needs_you": what waits for ${n}). Use the ids with task_action.`,
       {
         archived: z.boolean().optional().describe('true: also archived chats (there are many)'),
         query: z.string().optional().describe('Only chats whose title, id or folder contains this text'),
+        list: z.enum(['needs_you', 'working', 'later', 'scheduled', 'archived']).optional().describe(`Only the chats of this list of the app, as ${n} sees it: needs_you (a card, a result or a stop waits for ${n}), working (an agent works), later (a reminder hides it until then), scheduled (a schedule between its runs), archived`),
       },
       async (args) => {
         const r = await callApi(ctx(), 'GET', '/api/tasks');
@@ -804,7 +808,17 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
         // One short line per task: the whole list as JSON was over 30k tokens in every session that asked for it.
         const q = args.query?.trim().toLowerCase();
         const all = r.body as Record<string, unknown>[];
-        const rows = all.filter((t) => (args.archived || t.status !== 'archived') && (!q || [t.title, t.id, t.cwd].some((v) => typeof v === 'string' && v.toLowerCase().includes(q))));
+        // The list the app shows each chat in, for the person this agent works for (web/view.ts, as the app and the phones).
+        const me = multi ? (task0?.owner ?? null) : null;
+        const want = args.list ? LIST_VIEW[args.list] : null;
+        const inList = (t: Record<string, unknown>) => {
+          if (!want) return args.archived || t.status !== 'archived';
+          const v = viewFor(t as unknown as ViewTask & PeopleTask, me);
+          // The nightly care task's quiet report stays out of Needs you and Working, as in the app.
+          if (v !== want || quietAway(t as ViewTask & { quiet?: boolean }, v)) return false;
+          return want !== 'input' || !me || needsPerson(t as PeopleTask, me) || offeredTo(t as PeopleTask, me);
+        };
+        const rows = all.filter((t) => inList(t) && (!q || [t.title, t.id, t.cwd].some((v) => typeof v === 'string' && v.toLowerCase().includes(q))));
         const home = os.homedir();
         const lines = rows.map((t) => {
           const owner = multi && typeof t.owner === 'string' ? ` · ${getPerson(t.owner)?.name ?? t.owner}` : '';
@@ -815,7 +829,7 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
           return `${t.id} · ${t.status}${t.pending ? `/${t.pending}` : ''} · ${String(t.title ?? '').slice(0, 90)} · ${cwd}${owner}${extra ? ` · ${extra}` : ''}`;
         });
         const hidden = all.length - rows.length;
-        return text(`${lines.join('\n') || 'No chats.'}${hidden ? `\n(${hidden} more ${args.archived ? 'filtered out' : 'archived or filtered out; archived: true shows archived ones'})` : ''}`);
+        return text(`${lines.join('\n') || 'No chats.'}${hidden ? `\n(${hidden} more ${args.archived || args.list ? 'filtered out' : 'archived or filtered out; archived: true shows archived ones'})` : ''}`);
       },
     ),
     def(

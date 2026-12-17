@@ -1308,6 +1308,34 @@ test('list_tasks: a reminder on the owner\'s clock, as agents write it, not a UT
   settings.asPerson('kim', () => settings.saveSettings({ timeZone: null }));
 });
 
+test('list_tasks: list gives one of the app\'s lists, as the owner sees it', async () => {
+  const me = ownTask('kim');
+  store.updateTask(me.id, { status: 'working', busy: true, title: 'This chat' });
+  const needs = ownTask('kim');
+  store.updateTask(needs.id, { status: 'input', busy: false, pending: 'done', title: 'Done, read it' });
+  const later = ownTask('kim');
+  store.updateTask(later.id, { status: 'input', busy: false, pending: 'done', remindAt: Date.now() + 3600_000, title: 'Back at five' });
+  const sched = ownTask('kim');
+  store.updateTask(sched.id, { status: 'input', busy: false, pending: null, workflow: { jobs: [{ id: 'j1', cron: '0 9 * * *', prompt: 'p', nextRunAt: Date.now() + 3600_000 }] }, title: 'Daily check' });
+  const gone = ownTask('kim');
+  store.updateTask(gone.id, { status: 'archived', busy: false, pending: null, title: 'Old one' });
+  const ids = [me.id, needs.id, later.id, sched.id, gone.id];
+  const tool = taskdeskTools(me.id, () => ({ ask: null, done: null })).find((t) => t.name === 'list_tasks')!;
+  const listed = async (list: string) => {
+    const out = (await tool.handler({ list })).content[0].text as string;
+    return out.split('\n').map((l) => l.split(' · ')[0]).filter((id) => ids.includes(id));
+  };
+  assert.deepEqual(await listed('needs_you'), [needs.id]);
+  assert.deepEqual(await listed('working'), [me.id]);
+  assert.deepEqual(await listed('later'), [later.id]);
+  assert.deepEqual(await listed('scheduled'), [sched.id]);
+  assert.deepEqual(await listed('archived'), [gone.id], 'archived without archived: true');
+  // Sam's chat that waits for Sam is not in Kim's Needs you.
+  const sams = ownTask('sam');
+  store.updateTask(sams.id, { status: 'input', busy: false, pending: 'done' });
+  assert.ok(!((await tool.handler({ list: 'needs_you' })).content[0].text as string).includes(sams.id));
+});
+
 test('an agent starts no task itself: propose_split puts a card in the owner\'s task', async () => {
   const parent = ownTask('kim');
   const tools = taskdeskTools(parent.id, () => ({ ask: null, done: null }));
