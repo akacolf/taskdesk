@@ -33,6 +33,27 @@ test('a cron is valid, recurring and at most once an hour without a gate', () =>
   assert.equal(checkCron('15 * * * *').ok, true, 'once an hour is fine');
 });
 
+test('schedule tool: tz reads the cron in another place, keeps it and moves an existing job', async () => {
+  const t = store.createTask({ prompt: 'p', cwd: dir, model: 'sonnet' });
+  const schedule = taskdeskTools(t.id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'schedule')!;
+  const said = (r: unknown) => (r as { content: { text: string }[] }).content[0].text;
+  const job = () => store.getTask(t.id)!.workflow!.jobs[0];
+  const r = await schedule.handler({ cron: '30 9 * * 1-5', prompt: 'Check the market open', tz: 'America/New_York' });
+  assert.equal(job().tz, 'America/New_York');
+  assert.equal(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).format(job().nextRunAt), '09:30');
+  assert.match(said(r), /in America\/New_York/);
+  // The same cron again without tz keeps the job's zone; with one it moves.
+  await schedule.handler({ cron: '30 9 * * 1-5', prompt: 'Check the market open' });
+  assert.equal(job().tz, 'America/New_York');
+  await schedule.handler({ cron: '30 9 * * 1-5', prompt: 'Check the market open', tz: 'Asia/Tokyo' });
+  assert.equal(job().tz, 'Asia/Tokyo');
+  assert.equal(store.getTask(t.id)!.workflow!.jobs.length, 1);
+  const bad = await schedule.handler({ cron: '0 9 * * *', prompt: 'x', tz: 'Mars/Olympus' });
+  assert.equal(bad.isError, true);
+  assert.match(said(bad), /Unknown time zone/);
+  assert.equal(store.getTask(t.id)!.workflow!.jobs.length, 1, 'nothing scheduled');
+});
+
 test('name-job checks the gate that will remain after the edit', async () => {
   const t = store.createTask({ prompt: 'Check', cwd: dir, model: 'sonnet' });
   const gate = 'echo TASKDESK_SKIP';

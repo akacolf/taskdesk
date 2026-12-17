@@ -30,7 +30,7 @@ import { peersOf, startNoteFor, tellChat } from './overlap.ts';
 import { type Ctx, LOCAL_CTX } from './ctx.ts';
 import { isMultiplayer, getPerson } from './people.ts';
 import { asPerson, getSettings, userName } from './settings.ts';
-import { clockLabel, personZone, timeLabel } from './cronzone.ts';
+import { clockLabel, personZone, timeLabel, zoneOrNull } from './cronzone.ts';
 import { isServer, sudoBlocked } from './mode.ts';
 import { Router } from './routes/router.ts';
 import { type AskEv, answerFirst, commandNotShown, writeTextNow, leftOutOfCard, leftOutText, sudoCardError } from './asks.ts';
@@ -725,9 +725,9 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
     ),
     def(
       'schedule',
-      `Make this chat a scheduled chat: Taskdesk starts a turn on the cron schedule (on the wall clock of ${n}'s time zone, as their app reports it; the server's only when it does not), also after this turn and after restarts. Use this, never CronCreate or /loop. Calling it again with the same cron changes that job (it keeps its state file, time zone and any field you leave out; pass gate: "" to remove its gate; to move its time zone, POST /api/tasks/<id>/name-job with jobId, cron and tz). Keep runs cheap: by default each run is a fresh short session (fresh: true) with only the connectors you name in \`connectors\`; a job that runs more than once an hour needs a \`gate\`, so that checks with nothing new cost no agent turn.`,
+      `Make this chat a scheduled chat: Taskdesk starts a turn on the cron schedule (on the wall clock of ${n}'s time zone, as their app reports it; the server's only when it does not), also after this turn and after restarts. Use this, never CronCreate or /loop. Calling it again with the same cron changes that job (it keeps its state file, time zone and any field you leave out; pass gate: "" to remove its gate, tz to move its time zone). Keep runs cheap: by default each run is a fresh short session (fresh: true) with only the connectors you name in \`connectors\`; a job that runs more than once an hour needs a \`gate\`, so that checks with nothing new cost no agent turn.`,
       {
-        cron: z.string().describe(`5-field cron in ${n}'s time zone ("0 9 * * 1-5" is 9:00 where they are; an existing job keeps its own time zone unless moved via name-job), e.g. "7,27,47 * * * *" or "0 9 * * 1-5". Not more often than every 5 minutes. More than once an hour only with a gate.`),
+        cron: z.string().describe(`5-field cron in ${n}'s time zone ("0 9 * * 1-5" is 9:00 where they are; an existing job keeps its own time zone unless given \`tz\`), e.g. "7,27,47 * * * *" or "0 9 * * 1-5". Not more often than every 5 minutes. More than once an hour only with a gate.`),
         prompt: z.string().describe('The full instruction for each run. It must stand on its own. Do not put times or changing values in it: the same text every run lets the prompt cache work.'),
         gate: z.string().optional().describe('Shell command that runs as you before each run (60 s at most). Exit 1, or a line TASKDESK_SKIP in its output: no run and nothing is shown. Exit 0: the run starts and gets its output (run_input). Other exits: the run starts with a note. Required when the job runs more than once an hour; make it pass only when there is really something new (e.g. compare with the last id it saw). On an existing job: omitted keeps its gate, empty removes it.'),
         fresh: z.boolean().optional().describe('Default true for a new job: each run starts a new short session with only the prompt and a small state file (not this chat); its cards and done report still land in this chat. false only when a run really needs this chat. On an existing job: omitted keeps its setting.'),
@@ -735,12 +735,15 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
         model: z.string().optional().describe('Optional model for the runs: "sonnet" (or "haiku") for simple triage runs on the quick model of whatever provider the chat uses (Claude, Codex, Gemini, …); a model id of the chat\'s own provider also works.'),
         title: z.string().optional().describe('A short name for the job, 2-5 words, e.g. "Slack watch" or "Weekly report". The app shows it in the schedule.'),
         about: z.string().optional().describe('One plain sentence for the person: what each run checks or does and when it speaks up, e.g. "Checks Sentry for new errors and opens a fix PR for each new one". Shown on a Bot\'s work list.'),
+        tz: z.string().optional().describe(`Only when the time belongs to another place than ${n}: the IANA time zone the cron is read in, e.g. "America/New_York" for a US market open. The job keeps it when ${n} travels. Omitted: ${n}'s zone, or the existing job's own.`),
       },
       async (args) => {
         // Calling it again with the same cron updates that job: fields not given keep their current values.
         const old = getTask(taskId)?.workflow?.jobs.find((j) => normalizeCron(j.cron) === normalizeCron(args.cron));
         const gate = args.gate !== undefined ? args.gate.trim() || undefined : old?.gate;
-        const c = checkCron(args.cron, gate);
+        const zone = args.tz?.trim() ? zoneOrNull(args.tz.trim()) : null;
+        if (args.tz?.trim() && !zone) return text(`Unknown time zone "${args.tz.trim()}". Use an IANA name such as "Europe/Berlin" or "America/New_York".`, true);
+        const c = checkCron(args.cron, gate, zone ?? personZone(getTask(taskId)?.owner));
         if (!c.ok && c.why === 'invalid') return text('Invalid cron. Use 5 fields: minute hour day-of-month month day-of-week.', true);
         if (!c.ok && c.why === 'one-date') return text('Not scheduled: this cron fires on one date only, so it is a one-off timer, not a recurring run. A scheduled chat keeps only recurring runs: set it as a reminder instead (task_action remind with `until` and a `text` that stands on its own); in a scheduled chat Taskdesk puts it into a chat of its own that starts when it is due.', true);
         if (!c.ok) return text(`Not scheduled: this cron runs more than once an hour (every ${Math.round((c.gap ?? 0) / 60_000)} min at times). Add a \`gate\` (a shell command that passes only when there is something new), or run it at most once an hour.`, true);
@@ -748,7 +751,7 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
         // A job that ran in the task's own session has no list: made fresh, it starts with none, like a new job. A fresh
         // job without a list (New task's Repeat, jobs from before) keeps every connector.
         const connectors = args.connectors !== undefined ? (jobConnectors(args.connectors) ?? []) : old?.fresh ? old.connectors : [];
-        const { next, connectors: saved, task: t, tz } = addJob(taskId, { cron: c.cron, prompt: args.prompt, gate, fresh, connectors: fresh ? connectors : null, model: args.model ?? old?.model, title: args.title, about: args.about });
+        const { next, connectors: saved, task: t, tz } = addJob(taskId, { cron: c.cron, prompt: args.prompt, gate, fresh, connectors: fresh ? connectors : null, model: args.model ?? old?.model, title: args.title, about: args.about, ...(zone ? { tz: zone } : {}) });
         return text(`Scheduled. Next run: ${new Date(next).toISOString()}${tz ? ` (${timeLabel(next, tz)} in ${tz})` : ' (the server\'s time zone: the person\'s is not known yet)'}.${fresh ? ` Fresh runs with ${!saved ? 'every connector of the task' : saved.length ? `the connectors ${saved.join(', ')}` : 'no connectors'} (plus Taskdesk's tools).` : ''} ${t?.bot ? ' The Bot waits in the Bots list between runs.' : ' The chat waits in the Scheduled list between runs.'}`);
       },
     ),
