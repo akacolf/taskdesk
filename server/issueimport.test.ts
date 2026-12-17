@@ -135,6 +135,9 @@ test('CSV: separators, quotes, the columns of Jira, Asana and Trello, dates and 
   assert.deepEqual(uk.items.map((x) => x.due), ['2027-01-05', '2027-01-31'], 'the 5th of January, not the 1st of May');
   assert.equal(uk.items[0].at, Date.parse('2026-12-16T12:00:00Z'));
   assert.deepEqual(['Done', 'In Progress', "Won't Do", 'Code Review', 'Backlog', 'Selected for Development', ''].map(csvStatus), ['done', 'progress', 'canceled', 'review', 'backlog', 'todo', 'todo']);
+  // What tools call shipped work, Pivotal Tracker's states, and a "not" in front.
+  assert.deepEqual(['Deployed', 'Merged', 'Fixed', 'Closed - Fixed', 'Accepted', 'Verified', 'Delivered', 'Ready to deploy'].map(csvStatus), ['done', 'done', 'done', 'done', 'done', 'done', 'review', 'todo']);
+  assert.deepEqual(['Not done', 'Not Completed', 'Not fixed', 'Undone', 'Incomplete', 'Not doing'].map(csvStatus), ['todo', 'todo', 'todo', 'todo', 'todo', 'canceled']);
   assert.deepEqual(['Highest', 'High', 'Medium', 'Low', '2', ''].map(csvPriority), [1, 2, 3, 4, 2, 0]);
   // Jira: Summary, Issue key, a Labels column twice, its date form; the project key becomes the group's.
   const jira = fromCsv(parseCsv('Summary,Issue key,Issue Type,Status,Priority,Assignee,Labels,Labels,Due date,Description,Project name\nFix login,ABC-12,Bug,In Progress,High,someone,auth,web,20/Dec/26 12:00 PM,It breaks,Alpha\nOld one,ABC-3,Task,Done,Low,,,,,,Alpha\n'), 'jira.csv');

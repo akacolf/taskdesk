@@ -378,9 +378,12 @@ export function csvColumns(header: string[]): Partial<Record<CsvField, number[]>
 export function csvStatus(s: string): IssueStatus {
   const v = s.trim().toLowerCase();
   if (!v) return 'todo';
-  if (/cancel|won'?t|wont|declined|rejected|duplicate|obsolete|not planned/.test(v)) return 'canceled';
-  if (/\b(done|closed|complete|completed|resolved|finished|shipped|released|erledigt)\b/.test(v)) return 'done';
-  if (/review|qa\b|testing|to check|verify/.test(v)) return 'review';
+  if (/cancel|won'?t|wont|declined|rejected|duplicate|obsolete|not planned|not doing/.test(v)) return 'canceled';
+  // "Not done", "Undone", "Incomplete": not begun or not finished, never done.
+  if (/^(not (done|complete|completed|finished|fixed|merged|deployed)|undone|incomplete|unfinished)\b/.test(v)) return 'todo';
+  if (/\b(done|closed|complete|completed|resolved|finished|shipped|released|deployed|merged|fixed|accepted|verified|erledigt)\b/.test(v)) return 'done';
+  // Pivotal Tracker's "Delivered": waits for the person who accepts it.
+  if (/review|qa\b|testing|to check|verify|delivered/.test(v)) return 'review';
   // Jira's "Selected for Development", "Ready", "Not started": not begun yet.
   if (/^(to ?do|open|new|selected|ready|planned|next|not started)\b/.test(v)) return 'todo';
   if (/progress|doing|started|active|in dev|development|working|blocked/.test(v)) return 'progress';
