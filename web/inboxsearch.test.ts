@@ -2,7 +2,7 @@
 // channels' own search gets.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gmailQuery, highlight, marksOf, matchThread, parseSearch, searchThreads, slackQuery, snippetOf } from "./inboxsearch.ts";
+import { gmailQuery, highlight, marksOf, matchThread, parseSearch, searchAgo, searchDate, searchThreads, slackQuery, snippetOf } from "./inboxsearch.ts";
 import type { InboxThread } from "./inbox-rules.ts";
 
 const now = 1_800_000_000_000;
@@ -167,4 +167,52 @@ test("quoted Inbox phrases use the shared accent and whitespace rules", () => {
   const thread = th("1", { subject: "Café   price" });
   assert.ok(matchThread(thread, parseSearch('subject:"cafe price"'), now));
   assert.ok(matchThread(thread, parseSearch('"cafe  price"'), now));
+});
+
+test("searchDate and searchAgo: Gmail's date forms, the day's start where the person is", () => {
+  const utc = Date.UTC(2026, 11, 1);
+  assert.equal(searchDate("2026/12/01", "UTC"), utc);
+  assert.equal(searchDate("2026-12-1", "UTC"), utc);
+  assert.equal(searchDate("12/01/2026", "UTC"), utc, "month first, as Gmail reads it");
+  assert.equal(searchDate("2026/12/01", "Europe/Berlin"), utc - 3600_000);
+  assert.equal(searchDate("2026/12/01", "America/New_York"), utc + 5 * 3600_000);
+  assert.equal(searchDate("1764547200", "UTC"), 1764547200_000, "Unix seconds");
+  assert.equal(searchDate("2026/02/30", "UTC"), null, "no such day");
+  assert.equal(searchDate("yesterday", "UTC"), null);
+  const at = Date.UTC(2026, 11, 17, 12);
+  assert.equal(searchAgo("2d", at, "UTC"), at - 2 * 86_400_000);
+  assert.equal(searchAgo("1M", at, "UTC"), Date.UTC(2026, 10, 17, 12));
+  assert.equal(searchAgo("1y", at, "UTC"), Date.UTC(2025, 11, 17, 12));
+  assert.equal(searchAgo("2w", at, "UTC"), null, "Gmail has d, m and y");
+});
+
+test("after:, before:, newer_than: and older_than: match a conversation with a message in between", () => {
+  const t = th("1", { messages: [{ id: "a", from: "Jane Weber", at: Date.UTC(2026, 10, 20, 9), text: "First price" }, { id: "b", from: "Jane Weber", at: Date.UTC(2026, 11, 3, 9), text: "Second" }] });
+  const hit = (q: string, at = Date.UTC(2026, 11, 17, 12)) => matchThread(t, parseSearch(q, at, "UTC"), at);
+  assert.equal(hit("after:2026/12/01"), true);
+  assert.equal(hit("after:2026/12/04"), false);
+  assert.equal(hit("before:2026/11/21"), true);
+  assert.equal(hit("before:2026/11/20"), false, "before: leaves its own day out, as Gmail does");
+  assert.equal(hit("after:2026/11/21 before:2026/12/03"), false, "a message in between, not one on each side");
+  assert.equal(hit("after:2026/11/21 before:2026/12/04"), true);
+  assert.equal(hit("newer_than:20d"), true);
+  assert.equal(hit("newer_than:10d"), false);
+  assert.equal(hit("older_than:1m"), false);
+  assert.equal(hit("older_than:20d"), true);
+  assert.equal(hit("price newer_than:10d"), false, "with words, both must match");
+  assert.equal(hit("price newer_than:30d"), true);
+  assert.equal(hit("-after:2026/12/04"), false, "-after: is Gmail's alone");
+  assert.equal(hit("after:someday"), false, "no date: nothing to check here");
+  // A date alone is a search of its own now: the known conversations of that time.
+  const found = searchThreads([t, th("2", { messages: [{ id: "c", from: "Tim", at: Date.UTC(2026, 11, 16), text: "Hi" }] })], parseSearch("newer_than:7d", Date.UTC(2026, 11, 17), "UTC"), Date.UTC(2026, 11, 17));
+  assert.deepEqual(found.map((x) => x.id), ["2"]);
+});
+
+test("slackQuery: dates as Slack's whole-day after: and before:", () => {
+  const at = Date.UTC(2026, 11, 17, 12);
+  assert.equal(slackQuery("price after:2026/12/01 before:2026/12/05", at, "UTC"), "price after:2026-11-30 before:2026-12-05");
+  assert.equal(slackQuery("price newer_than:2d", at, "UTC"), "price after:2026-12-14", "the whole day of the bound");
+  assert.equal(slackQuery("price older_than:2d", at, "UTC"), "price before:2026-12-16");
+  assert.equal(slackQuery("after:2026/12/01", at, "UTC"), "", "dates alone do not ask Slack");
+  assert.equal(slackQuery("price after:2026/12/01", at, "Asia/Tokyo"), "price after:2026-11-30", "the person's day");
 });

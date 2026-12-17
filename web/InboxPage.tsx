@@ -787,7 +787,7 @@ export function InboxList(props: {
     if (!q)
       return (
         <p className="ib-search-hint muted">
-          {tr("Every conversation the Inbox knows (Inbox, Archive, Later), then your whole mailbox. Words in any order, \"a phrase\", -word, from:, to:, subject:, is:unread, is:starred, has:attachment, in:done, in:inbox.")}
+          {tr("Every conversation the Inbox knows (Inbox, Archive, Later), then your whole mailbox. Words in any order, \"a phrase\", -word, from:, to:, subject:, is:unread, is:starred, has:attachment, in:done, in:inbox, after:2026/12/01, newer_than:7d.")}
         </p>
       );
     const fresh = remote?.q === q ? remote : null;

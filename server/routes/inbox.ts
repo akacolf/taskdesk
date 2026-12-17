@@ -56,6 +56,7 @@ import { imageLinks, imagePath } from '../mailimg.ts';
 import { slackForView } from '../slackview.ts';
 import { userName } from '../settings.ts';
 import { getPerson, isMultiplayer, listPeople } from '../people.ts';
+import { personZone } from '../cronzone.ts';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -189,8 +190,10 @@ export async function search(person: string | null, q: string): Promise<{ q: str
   q = q.trim().slice(0, 500);
   const d = readInbox(person);
   if (!q) return { q, local: [], remote: [], errors: [] };
-  const parsed = parseSearch(q);
   const now = Date.now();
+  // Dates (after:, newer_than:) are days where the person is, as on their page.
+  const tz = personZone(person) ?? undefined;
+  const parsed = parseSearch(q, now, tz);
   const local = searchThreads(d.threads, parsed, now).slice(0, 200).map((t) => t.id);
   const byExt = new Map(d.threads.map((t) => [`${t.source}|${t.ext}`, t]));
   const errors: { source: string; error: string }[] = [];
@@ -199,7 +202,7 @@ export async function search(person: string | null, q: string): Promise<{ q: str
       d.sources
         .filter((s) => sendsInCode(s))
         .map(async (s) => {
-          const sq = s.channel === 'slack' ? slackQuery(q) : gmailQuery(q);
+          const sq = s.channel === 'slack' ? slackQuery(q, now, tz) : gmailQuery(q);
           if (!sq) return [];
           const r = await searchInCode(person, s, sq);
           if (!r.ok) {

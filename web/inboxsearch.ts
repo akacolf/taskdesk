@@ -4,10 +4,12 @@
 //
 // The query: plain words and "quoted phrases" (all must match, any order, upper/lower case and accents do not count),
 // -word (must not match), from:, to:, cc: (as to:), subject:, is:unread, is:read, is:starred, has:attachment,
-// in:inbox, in:done (in:archive), in:later (in:snoozed), in:anywhere. A value may be quoted: from:"Jane Weber".
-// Gmail's other operators (after:, label:, …) are left to Gmail's own search of the whole mailbox.
+// in:inbox, in:done (in:archive), in:later (in:snoozed), in:anywhere, and Gmail's dates: after:, before: (2026/12/01,
+// 2026-12-01, 12/01/2026 or Unix seconds; older: and newer: too) and older_than:, newer_than: (2d, 3m, 1y). A value may be
+// quoted: from:"Jane Weber". Gmail's other operators (label:, …) are left to Gmail's own search of the whole mailbox.
 import type { InboxMessage, InboxThread } from "./inbox-rules.ts";
 import { fold, foldMap, hitParts } from "./search.ts";
+import { instantOf, wallOf } from "./wallclock.ts";
 
 export type InboxSearch = {
   /** Plain words and phrases, normalized (norm). */
@@ -26,6 +28,10 @@ export type InboxSearch = {
   in?: "inbox" | "done" | "snoozed";
   /** -in:later can accompany a view such as in:done in either order. */
   excludeLater?: boolean;
+  /** after: and newer_than: (ms, from then on) and before: and older_than: (ms, up to then): a conversation matches
+   *  when one of its messages is in between, as in Gmail. */
+  after?: number;
+  before?: number;
   /** The tokens as typed (the channels' own search gets them). */
   tokens: Token[];
 };
@@ -73,9 +79,44 @@ export function searchParticipants(messages: InboxMessage[]) {
   return { from: [...from].join("\n"), to: [...to].join("\n"), sent, received };
 }
 
-/** Reads what the person typed. Pure. */
-export function parseSearch(q: string): InboxSearch {
+const DAY = 86_400_000;
+/** The start of a day on the wall clock of `tz` (the runtime's own zone without one), as an instant. */
+const dayStart = (y: number, m: number, d: number, tz: string | undefined): number | null => {
+  const wall = Date.UTC(y, m - 1, d);
+  const back = new Date(wall);
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== m - 1 || back.getUTCDate() !== d) return null;
+  return instantOf(wall, -Infinity, tz);
+};
+
+/** A date of after: or before:, as Gmail takes it: 2026/12/01, 2026-12-01, 2026/12/1, 12/01/2026 (month first, as
+ *  Gmail reads it) or Unix seconds. The start of that day where the person is. Null: no date. */
+export function searchDate(v: string, tz?: string): number | null {
+  const x = v.trim();
+  if (/^\d{9,11}$/.test(x)) return Number(x) * 1000;
+  let m = x.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+  if (m) return dayStart(+m[1], +m[2], +m[3], tz);
+  m = x.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) return dayStart(+m[3], +m[1], +m[2], tz);
+  return null;
+}
+
+/** The instant `v` before `now` for older_than: and newer_than: (2d, 3m, 1y; Gmail's units), on the wall clock of `tz`
+ *  for months and years. Null: no such span. */
+export function searchAgo(v: string, now: number, tz?: string): number | null {
+  const m = v.trim().toLowerCase().match(/^(\d{1,4})([dmy])$/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (m[2] === "d") return now - n * DAY;
+  const wall = new Date(wallOf(now, tz));
+  wall.setUTCMonth(wall.getUTCMonth() - (m[2] === "m" ? n : 12 * n));
+  return now - (wallOf(now, tz) - wall.getTime());
+}
+
+/** Reads what the person typed. `now` and `tz` (the person's time zone, else the runtime's) place its dates. Pure. */
+export function parseSearch(q: string, now = Date.now(), tz?: string): InboxSearch {
   const s: InboxSearch = { terms: [], not: [], from: [], notFrom: [], to: [], notTo: [], subject: [], notSubject: [], tokens: tokens(q) };
+  const from = (at: number | null) => at !== null && (s.after = Math.max(s.after ?? -Infinity, at));
+  const until = (at: number | null) => at !== null && (s.before = Math.min(s.before ?? Infinity, at));
   for (const t of s.tokens) {
     const v = searchText(t.value.trim());
     if (!t.key) {
@@ -96,14 +137,18 @@ export function parseSearch(q: string): InboxSearch {
       if (t.neg) s.excludeLater = true;
       else s.in = "snoozed";
     }
-    // Anything else (after:, label:, in:anywhere, …) only Gmail's own search reads.
+    else if (!t.neg && (t.key === "after" || t.key === "newer")) from(searchDate(v, tz));
+    else if (!t.neg && (t.key === "before" || t.key === "older")) until(searchDate(v, tz));
+    else if (!t.neg && t.key === "newer_than") from(searchAgo(v, now, tz));
+    else if (!t.neg && t.key === "older_than") until(searchAgo(v, now, tz));
+    // Anything else (label:, in:anywhere, -after:, …) only Gmail's own search reads.
   }
   return s;
 }
 
 /** Whether the query asks for anything the Inbox can check itself. */
 export const searchesLocally = (s: InboxSearch) =>
-  !!(s.terms.length || s.not.length || s.from.length || s.notFrom.length || s.to.length || s.notTo.length || s.subject.length || s.notSubject.length || s.unread !== undefined || s.starred !== undefined || s.attachment !== undefined || s.in || s.excludeLater);
+  !!(s.terms.length || s.not.length || s.from.length || s.notFrom.length || s.to.length || s.notTo.length || s.subject.length || s.notSubject.length || s.unread !== undefined || s.starred !== undefined || s.attachment !== undefined || s.in || s.excludeLater || s.after !== undefined || s.before !== undefined);
 
 const has = (hay: string, v: string) => searchText(hay).includes(v);
 const ADDRESS = /(?<![\w.+'-])([\w.+'-]+)@[a-z0-9.-]+/g;
@@ -137,6 +182,12 @@ export function matchThread(t: InboxThread & { starred?: boolean }, s: InboxSear
   if (s.unread !== undefined && !!t.unread !== s.unread) return false;
   if (s.starred !== undefined && !!t.starred !== s.starred) return false;
   if (s.attachment !== undefined && t.messages.some((m) => m.files?.length) !== s.attachment) return false;
+  if (s.after !== undefined || s.before !== undefined) {
+    const after = s.after ?? -Infinity;
+    const before = s.before ?? Infinity;
+    const times = t.messages.length ? t.messages.map((m) => m.at) : [t.lastAt ?? t.updatedAt];
+    if (!times.some((at) => at >= after && at < before)) return false;
+  }
   const subject = t.subject ?? "";
   if (!s.subject.every((v) => has(subject, v))) return false;
   if (s.notSubject.some((v) => has(subject, v))) return false;
@@ -202,12 +253,18 @@ export function gmailQuery(q: string): string {
     .trim();
 }
 
-/** The query Slack's search gets: the plain words, phrases and -words only (Slack's from: wants a member id, and the
- *  Inbox's other operators mean nothing there). Empty: Slack is not asked. Pure. */
-export function slackQuery(q: string): string {
-  return tokens(q)
+/** The query Slack's search gets: the plain words, phrases and -words (Slack's from: wants a member id, and the
+ *  Inbox's other operators mean nothing there), and the dates as Slack's after: and before:, which take whole days and
+ *  leave both out (so after: is the day before). Empty: Slack is not asked, also when only dates are left. Pure. */
+export function slackQuery(q: string, now = Date.now(), tz?: string): string {
+  const words = tokens(q)
     .filter((t) => !t.key && t.value.trim())
-    .map((t) => (t.raw.includes('"') ? `${t.neg ? "-" : ""}"${t.value.replace(/"/g, "")}"` : t.raw))
-    .join(" ")
-    .trim();
+    .map((t) => (t.raw.includes('"') ? `${t.neg ? "-" : ""}"${t.value.replace(/"/g, "")}"` : t.raw));
+  if (!words.length) return "";
+  const s = parseSearch(q, now, tz);
+  const day = (at: number) => new Date(wallOf(at, tz)).toISOString().slice(0, 10);
+  // A bound inside a day (newer_than:, Unix seconds) widens to that whole day; the Inbox's own match is exact.
+  if (s.after !== undefined) words.push(`after:${day(s.after - DAY)}`);
+  if (s.before !== undefined) words.push(`before:${day(s.before + DAY - 1)}`);
+  return words.join(" ").trim();
 }

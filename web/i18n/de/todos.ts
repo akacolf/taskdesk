@@ -490,7 +490,7 @@ export const DE_TODOS: Record<string, string> = {
   "Open in Slack · ↵": "In Slack öffnen · ↵",
   "Bring it into the Inbox and open it · ↵": "In den Posteingang holen und öffnen · ↵",
   "Open in Slack": "In Slack öffnen",
-  "Every conversation the Inbox knows (Inbox, Archive, Later), then your whole mailbox. Words in any order, \"a phrase\", -word, from:, to:, subject:, is:unread, is:starred, has:attachment, in:done, in:inbox.": "Jede Unterhaltung, die der Posteingang kennt (Posteingang, Archiv, Später), dann dein ganzes Postfach. Wörter in beliebiger Reihenfolge, \"eine Phrase\", -wort, from:, to:, subject:, is:unread, is:starred, has:attachment, in:done, in:inbox.",
+  "Every conversation the Inbox knows (Inbox, Archive, Later), then your whole mailbox. Words in any order, \"a phrase\", -word, from:, to:, subject:, is:unread, is:starred, has:attachment, in:done, in:inbox, after:2026/12/01, newer_than:7d.": "Jede Unterhaltung, die der Posteingang kennt (Posteingang, Archiv, Später), dann dein ganzes Postfach. Wörter in beliebiger Reihenfolge, \"eine Phrase\", -wort, from:, to:, subject:, is:unread, is:starred, has:attachment, in:done, in:inbox, after:2026/12/01, newer_than:7d.",
   "Search results": "Suchergebnisse",
   "Conversations · {n}": "Unterhaltungen · {n}",
   "No conversation in the Inbox matches.": "Keine Unterhaltung im Posteingang passt.",
