@@ -161,9 +161,6 @@
   "web/ProviderCard.tsx": {
     "button-raw": 1
   },
-  "web/ProviderEmail.tsx": {
-    "control-raw": 1
-  },
   "web/Repeat.tsx": {
     "button-raw": 1
   },

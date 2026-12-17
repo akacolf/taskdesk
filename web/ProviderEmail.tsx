@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { api, type ProviderStatus } from './api.ts';
 import { useT } from './i18n.ts';
 import { record } from './undo.ts';
-import { Button } from './ui.tsx';
+import { Input } from './components/ui/input.tsx';
+import { Button, Notice } from './ui.tsx';
 
 export function ProviderEmailForm({ provider, onSaved, onClose }: { provider: ProviderStatus; onSaved: () => void; onClose: () => void }) {
   const tr = useT();
@@ -27,9 +28,13 @@ export function ProviderEmailForm({ provider, onSaved, onClose }: { provider: Pr
       setBusy(false);
     }
   }}>
-    <label>{tr('Account email')} <input autoFocus type="email" maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-    <Button type="submit" disabled={busy}>{tr('Save')}</Button>
-    <Button type="button" variant="ghost" onClick={onClose}>{tr('Cancel')}</Button>
-    {error && <span role="alert">{error}</span>}
+    {/* The same row as the key form beside it (ModelsPage `team-keyform`): the field, Cancel and Save. */}
+    <div className="team-keyform provider-email">
+      <Input className="plain" autoFocus type="email" maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)}
+        placeholder={tr('Account email')} aria-label={tr('Account email')} autoComplete="off" />
+      <Button type="button" variant="ghost" size="sm" onClick={onClose}>{tr('Cancel')}</Button>
+      <Button type="submit" variant="primary" size="sm" busy={busy}>{tr('Save')}</Button>
+    </div>
+    {error && <Notice tone="danger" inline>{error}</Notice>}
   </form>;
 }

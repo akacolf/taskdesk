@@ -1,0 +1,4 @@
+/* provider-email: loaded after styles.css (main.tsx imports every file in web/css). */
+/* The account email form under a provider's card (web/ProviderEmail.tsx): the key form's row, kept clear of the
+   card's ⋯ button on the right. */
+.provider-email { max-width: 480px; }
