@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { userData, checkSlug, secretName, overCap, contabo, hetzner, PLANS, checkOwnerName, capOf, reuseRefusal, destroyRefusal } from './lib.mjs';
+import { userData, checkSlug, secretName, overCap, contabo, hetzner, PLANS, checkOwnerName, capOf, reuseRefusal, destroyRefusal, newestRelease, releaseRefusal, MIN_STABLE, poolRows, POOL_NAME } from './lib.mjs';
 
 const TOKEN = 'tdc1_' + 'A'.repeat(22) + '_' + 'b'.repeat(43);
 
@@ -135,4 +135,45 @@ test('find a server by name after a failed create call', async () => {
 test('hetzner has no reinstall method so destroy and create --reuse treat it as non-pooled', () => {
   assert.equal(hetzner.reinstall, undefined);
   assert.equal(typeof contabo.reinstall, 'function');
+});
+
+test('newest release: only vX.Y.Z, compared as versions like td_newest_release', () => {
+  assert.equal(newestRelease(['v0.4.9', 'v0.10.0', 'v0.9.12', 'v0.11.0-beta.2', 'desktop-v0.5.296', 'v01.0.0']), 'v0.10.0');
+  assert.equal(newestRelease(['ios-b2400', 'v0.5.0-beta.8']), '');
+  assert.equal(newestRelease([]), '');
+});
+
+test('release check: stable needs MIN_STABLE or newer; beta and edge pass', () => {
+  assert.equal(MIN_STABLE, 'v0.5.0');
+  assert.equal(releaseRefusal(['v0.4.2', 'v0.5.0']), '');
+  assert.equal(releaseRefusal(['v0.5.1'], 'stable', 'v0.5.0'), '');
+  assert.match(releaseRefusal(['v0.3.2', 'v0.4.9', 'v0.5.0-beta.8']), /v0\.4\.9, older than v0\.5\.0/);
+  assert.match(releaseRefusal(['desktop-v1.0.0']), /no release tag/);
+  assert.equal(releaseRefusal(['v0.3.2'], 'beta'), '');
+  assert.equal(releaseRefusal([], 'edge'), '');
+});
+
+test('pool rows: only pooled servers, days since destroy --pool, refusals from reuseRefusal', () => {
+  const now = Date.parse('2026-12-17T12:00:00Z');
+  const insts = [
+    { id: '1', name: POOL_NAME, status: 'running', ip: '192.0.2.1', cancelDate: null },
+    { id: '2', name: POOL_NAME, status: 'running', ip: '192.0.2.2', cancelDate: '2027-01-05' },
+    { id: '3', name: 'taskdesk-acme', status: 'running', ip: '192.0.2.3', cancelDate: null },
+    { id: '4', name: POOL_NAME, status: 'running', ip: '192.0.2.4', cancelDate: null },
+    null,
+  ];
+  const records = [
+    { customer: 'old', instance: '1', destroyedAt: '2026-12-01T12:00:00Z' },
+    { customer: 'newer', instance: '1', destroyedAt: '2026-12-10T12:00:00Z' },
+    { customer: 'bee', instance: '2', destroyedAt: '2026-12-16T13:00:00Z' },
+    { customer: 'acme', instance: '3' },
+  ];
+  const rows = poolRows(insts, records, now);
+  assert.deepEqual(rows.map((r) => r.id), ['1', '2', '4']);
+  assert.equal(rows[0].days, 7);
+  assert.equal(rows[0].refusal, '');
+  assert.equal(rows[1].days, 0);
+  assert.match(rows[1].refusal, /cancelled/);
+  assert.equal(rows[2].days, null);
+  assert.equal(poolRows([], records).length, 0);
 });

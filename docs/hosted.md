@@ -28,6 +28,8 @@ link. Sign-up and billing come later (a small control plane); in the pilot the o
 
 Contabo bills at least one month and takes 25 minutes to 3 hours to deliver a new server, but reinstalls one it
 already has in a few minutes (same IP): keep one or two in a **pool** (`destroy --pool`, `create --reuse <id>`).
+A pooled server is billed every month until it is reused or cancelled: `node hosted/provision.mjs pool` lists each one,
+how many days it has waited since `destroy --pool`, and whether `create --reuse` would take it.
 Hetzner bills by the hour and has a server ready in about a minute.
 
 ## One-time setup (the operator)
@@ -52,6 +54,10 @@ node hosted/provision.mjs create acme --plan cloud            # new server; prin
 node hosted/provision.mjs create acme --reuse <instance id>    # Contabo: reinstall a pooled server instead
 node hosted/provision.mjs watch acme                           # the install's steps, then the invite link
 ```
+
+`create` first checks the release the server will install: on the stable channel it refuses when the newest release
+tag is older than `MIN_STABLE` in `hosted/lib.mjs` (v0.5.0, the first with the #916 fix), so a known setup bug never
+reaches a customer. Raise `MIN_STABLE` when a release fixes such a bug (`--allow-old-release` for a test server only).
 
 `create` makes a setup token (`tdc1_…`, kept as `HOSTED_ACME_CLAIM` in the key store), creates the server with the
 token, `WITH_LIMITS=1` and the stable channel in its user data, and watches the setup relay until the server reports

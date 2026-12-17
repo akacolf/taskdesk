@@ -204,3 +204,52 @@ export const PROVIDERS = { contabo, hetzner };
 
 /** Whether an instance is up: Contabo says running, Hetzner running; both need an IP. */
 export const isUp = (inst) => inst && inst.status === 'running' && Boolean(inst.ip);
+
+// ---------- releases and the pool ----------
+
+/**
+ * The oldest stable release a customer's server may install: older ones end a setup without SSH at its first step
+ * (#916, fixed in v0.5.0). Raise it when a release fixes a bug that would stop or harm a hosted install.
+ */
+export const MIN_STABLE = 'v0.5.0';
+
+const RELEASE_RE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const parts = (tag) => tag.match(RELEASE_RE).slice(1).map(Number);
+const older = (a, b) => {
+  const x = parts(a);
+  const y = parts(b);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i];
+  return false;
+};
+
+/** The newest release tag vX.Y.Z of the names given, as scripts/update-channel.sh's td_newest_release picks it, or ''. */
+export function newestRelease(tags) {
+  return (tags || []).filter((t) => RELEASE_RE.test(t)).reduce((best, t) => (!best || older(best, t) ? t : best), '');
+}
+
+/**
+ * Whether create may go ahead on this channel: on stable, the release the server will install must be at least `min`.
+ * beta and edge install newer code than stable, so they pass. Returns the reason to refuse, or ''.
+ */
+export function releaseRefusal(tags, channel = 'stable', min = MIN_STABLE) {
+  if (channel !== 'stable') return '';
+  const newest = newestRelease(tags);
+  if (!newest) return 'no release tag vX.Y.Z found in the repository';
+  if (older(newest, min)) return `the stable release is ${newest}, older than ${min} (hosted/lib.mjs MIN_STABLE)`;
+  return '';
+}
+
+/**
+ * The pooled servers in a provider's answer, with whether create --reuse would take each (reuseRefusal). A pooled
+ * Contabo server is paid month by month until someone uses or cancels it, so the list says how long it has waited.
+ */
+export function poolRows(insts, records = [], now = Date.now()) {
+  return (insts || [])
+    .filter((i) => i && i.name === POOL_NAME)
+    .map((i) => {
+      const rec = records.filter((r) => String(r.instance) === String(i.id) && r.destroyedAt).sort((a, b) => String(b.destroyedAt).localeCompare(String(a.destroyedAt)))[0];
+      const since = rec ? rec.destroyedAt : null;
+      const days = since ? Math.floor((now - Date.parse(since)) / 86_400_000) : null;
+      return { id: i.id, ip: i.ip, status: i.status, cancelDate: i.cancelDate, since, days, refusal: reuseRefusal(i, records) };
+    });
+}

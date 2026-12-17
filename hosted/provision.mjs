@@ -6,6 +6,7 @@
 //   node hosted/provision.mjs watch <customer>      the install's steps, then the invite link for the customer
 //   node hosted/provision.mjs list                  every customer this operator made
 //   node hosted/provision.mjs destroy <customer> --yes [--pool]
+//   node hosted/provision.mjs pool [--provider contabo]   the servers waiting in the pool, and how long each has waited
 //
 // What `create` does: a setup token (the claim of docs/deploy.md "Without SSH"), then the server with the token in its
 // user data. We never SSH in and keep no SSH key on it (--ssh-key only for debugging a test server). The customer joins
@@ -22,7 +23,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PLANS, PROVIDERS, checkSlug, secretName, userData, overCap, isUp, capOf, checkOwnerName, reuseRefusal, destroyRefusal, serverName } from './lib.mjs';
+import { PLANS, PROVIDERS, checkSlug, secretName, userData, overCap, isUp, capOf, checkOwnerName, reuseRefusal, destroyRefusal, serverName, POOL_NAME, poolRows, releaseRefusal } from './lib.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const claim = createRequire(import.meta.url)(join(ROOT, 'electron/setupclaim.cjs'));
@@ -122,6 +123,15 @@ function hetznerHttp() {
 
 const providerHttp = (id) => (id === 'contabo' ? contaboHttp() : hetznerHttp());
 
+const records = () => (existsSync(CUSTOMERS) ? readdirSync(CUSTOMERS).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(CUSTOMERS, f), 'utf8'))) : []);
+
+/** The release tags of the repository the server installs from (scripts/bootstrap.sh's default). */
+function releaseTags() {
+  const repo = process.env.TASKDESK_REPO || 'https://github.com/taskdeskdev/taskdesk.git';
+  const out = execFileSync('git', ['ls-remote', '--tags', '--refs', repo, 'v*'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 60_000 });
+  return out.split('\n').map((l) => l.split('refs/tags/')[1]).filter(Boolean);
+}
+
 // ---------- commands ----------
 
 async function create(slug, o) {
@@ -137,6 +147,11 @@ async function create(slug, o) {
   const cost = o.reuse ? 0 : PLANS[plan][providerId].eur + PLANS[plan][providerId].setupEur;
   const over = overCap(ledger(), cost, cap);
   if (over) die(`this server's first month (€${cost.toFixed(2)}) would pass the cap on new servers: €${over.spent.toFixed(2)} started of €${cap} (--cap, or capEur in config.json)`);
+  const channel = o.channel || 'stable';
+  if (o['allow-old-release'] !== true) {
+    const why = releaseRefusal(releaseTags(), channel);
+    if (why) die(`will not create a server that installs a release known to fail: ${why} (--allow-old-release for a test server only)`);
+  }
   const owner = o['owner-name'] ? { id: 'admin', name: checkOwnerName(o['owner-name']) } : null;
 
   const http = await providerHttp(providerId);
@@ -144,11 +159,10 @@ async function create(slug, o) {
   if (o.reuse) {
     if (!provider.reinstall) die(`${providerId} cannot reinstall a pooled server; create a new one`);
     const inst = await provider.get(http, String(o.reuse)).catch(() => null);
-    const records = existsSync(CUSTOMERS) ? readdirSync(CUSTOMERS).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(CUSTOMERS, f), 'utf8'))) : [];
-    const why = reuseRefusal(inst, records.filter((r) => r.provider === providerId), { allowCancelled: o['allow-cancelled'] === true });
+    const why = reuseRefusal(inst, records().filter((r) => r.provider === providerId), { allowCancelled: o['allow-cancelled'] === true });
     if (why) die(`will not reuse ${providerId} ${o.reuse}: ${why}`);
   }
-  const rec = { customer: slug, plan, provider: providerId, createdAt: new Date().toISOString(), channel: o.channel || 'stable' };
+  const rec = { customer: slug, plan, provider: providerId, createdAt: new Date().toISOString(), channel };
 
   say(`1/3 Setup token`);
   const token = await claim.makeToken();
@@ -247,6 +261,23 @@ function list() {
   say(`\nserver spend in the ledger: €${spent.toFixed(2)} of the €${config().capEur ?? 30} cap on new servers`);
 }
 
+async function pool(o) {
+  const providerId = o.provider || 'contabo';
+  const P = PROVIDERS[providerId];
+  if (!P) die(`unknown provider ${providerId} (contabo, hetzner)`);
+  if (!P.reinstall) return say(`${providerId} has no pool: destroy deletes its servers, and create makes a new one in about a minute`);
+  const http = await providerHttp(providerId);
+  const ids = await P.findByName(http, POOL_NAME);
+  const insts = await Promise.all(ids.map((id) => P.get(http, id).catch(() => null)));
+  const rows = poolRows(insts, records().filter((r) => r.provider === providerId));
+  if (!rows.length) return say(`no server in the ${providerId} pool`);
+  for (const r of rows) {
+    const waited = r.days === null ? 'not ours (no customer record)' : `in the pool ${r.days} day${r.days === 1 ? '' : 's'}`;
+    say(`${r.id.padEnd(12)} ${(r.ip || '-').padEnd(16)} ${String(r.status).padEnd(10)} ${waited}${r.refusal ? ` · not for reuse: ${r.refusal}` : ' · free for create --reuse'}`);
+  }
+  say(`\n${rows.length} pooled server${rows.length === 1 ? '' : 's'}: each is billed every month until create --reuse takes it or it is cancelled in the provider's panel`);
+}
+
 async function destroy(slug, o) {
   const rec = readRecord(slug);
   if (!rec) die(`no customer ${slug}`);
@@ -282,9 +313,9 @@ async function destroy(slug, o) {
 
 const o = args(process.argv.slice(2));
 const [cmd, slug] = o._;
-const run = { create: () => create(slug, o), watch: () => watch(slug, o), list, destroy: () => destroy(slug, o) }[cmd];
+const run = { create: () => create(slug, o), watch: () => watch(slug, o), list, destroy: () => destroy(slug, o), pool: () => pool(o) }[cmd];
 if (!run) {
-  say(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 9).join('\n').replace(/^\/\/ ?/gm, ''));
+  say(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 10).join('\n').replace(/^\/\/ ?/gm, ''));
   process.exit(cmd ? 2 : 0);
 }
 await Promise.resolve(run()).catch((e) => die(e.message));
