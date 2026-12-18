@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The notification icon (white on transparent, as Android draws it): the working ring with its light, as in the app icon. -->
+<!-- The notification icon (white on transparent, as Android draws it): the Dreamshift mark as a silhouette. The dark
+     planet is the empty space, its lit rim the crescent on the upper right, the sun behind it the dot (#5172). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.5" android:strokeLineCap="round"
-        android:pathData="M9.38,5.51A7,7 0,1 1,6.85,16.74" />
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M0,14.5a10.5,10.5 0,1 0,21 0a10.5,10.5 0,1 0,-21 0zM-0.6,16.4a9.6,9.6 0,1 0,19.2 0a9.6,9.6 0,1 0,-19.2 0z" />
     <path android:fillColor="#FFFFFFFF"
-        android:pathData="M3.31,9.26a2.25,2.25 0,1 0,4.5 0a2.25,2.25 0,1 0,-4.5 0z" />
+        android:pathData="M17.5,5a2.5,2.5 0,1 0,5 0a2.5,2.5 0,1 0,-5 0z" />
 </vector>
