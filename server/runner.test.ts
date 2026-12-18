@@ -1338,7 +1338,7 @@ test('list_tasks: a reminder on the owner\'s clock, as agents write it, not a UT
   store.updateTask(task.id, { remindAt: Date.parse('2026-12-15T01:00:00Z') }); // 17:00 on 14 Dec in Los Angeles
   const tools = taskdeskTools(task.id, () => ({ ask: null, done: null }));
   const list = await tools.find((t) => t.name === 'list_tasks')!.handler({ query: task.id });
-  assert.match(list.content[0].text as string, /· reminder Mon 14 Dec, 17:00$/m);
+  assert.match(list.content[0].text as string, /· reminder Mon,? 14 Dec(?: 2026)?, 17:00$/m); // the year once 2026 is over
   settings.asPerson('kim', () => settings.saveSettings({ timeZone: null }));
 });
 

@@ -147,11 +147,14 @@ export function clockLabel(at: number, tz?: unknown): string {
   return new Date(at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', ...(zone ? { timeZone: zone } : {}) });
 }
 
-/** A time for an activity row: "Mon 21 Nov, 09:00", in `tz`, else the server's zone. */
-export function timeLabel(at: number, tz?: unknown): string {
-  const opts: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' };
+/** A time for an activity row: "Mon 21 Nov, 09:00", in `tz`, else the server's zone. A day in another year names it
+ *  ("Fri, 17 Dec 2027, 09:00"): a yearly job's next run never reads as yesterday. */
+export function timeLabel(at: number, tz?: unknown, now = Date.now()): string {
   const zone = zoneOrNull(tz);
-  return new Date(at).toLocaleString('en-GB', zone ? { ...opts, timeZone: zone } : opts);
+  const inZone: Intl.DateTimeFormatOptions = zone ? { timeZone: zone } : {};
+  const year = (t: number) => new Date(t).toLocaleString('en-GB', { year: 'numeric', ...inZone });
+  const opts: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short', ...(year(at) !== year(now) ? { year: 'numeric' } : {}), hour: '2-digit', minute: '2-digit', ...inZone };
+  return new Date(at).toLocaleString('en-GB', opts);
 }
 
 /**

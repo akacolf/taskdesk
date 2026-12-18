@@ -262,3 +262,13 @@ test("schedule tool: the same cron keeps the job's zone, and a job without one s
   assert.equal(follows.job().nextRunAt, nextCron(cron, Date.now(), NY));
   saveSettings({ timeZone: null });
 });
+
+test('timeLabel: a day in another year names its year (a yearly job), in the zone of the person', async () => {
+  const { timeLabel } = await import('./cronzone.ts');
+  const now = Date.UTC(2026, 11, 18, 10);
+  assert.match(timeLabel(Date.UTC(2027, 11, 17, 9), 'UTC', now), /^Fri,? 17 Dec 2027, 09:00$/);
+  assert.equal(timeLabel(Date.UTC(2026, 11, 24, 9), 'UTC', now), 'Thu 24 Dec, 09:00');
+  // 31 Dec 23:30 UTC is already 1 Jan in Berlin: the year is the one where the person is.
+  assert.match(timeLabel(Date.UTC(2026, 11, 31, 23, 30), 'Europe/Berlin', now), /^Fri,? 1 Jan 2027, 00:30$/);
+  assert.equal(timeLabel(Date.UTC(2026, 11, 31, 23, 30), 'UTC', now), 'Thu 31 Dec, 23:30');
+});

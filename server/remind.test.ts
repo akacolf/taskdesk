@@ -189,7 +189,7 @@ test("an option in words keeps the time the app read in the person's zone; relat
   assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/remind`, { askId: ask.id, option: 0, until: at, tz: 'America/Los_Angeles' })).status, 200);
   assert.equal(store.getTask(t.id)!.remindAt, at);
   const row = store.getEvents(t.id).find((e) => e.kind === 'activity' && e.act === 'remind') as { text: string };
-  assert.match(row.text, /Mon 2 Mar, 09:00/);
+  assert.match(row.text, /Mon,? 2 Mar 2099, 09:00/);
 });
 
 test("agent reminders use the person's zone for both card validation and saving", async (ctx) => {
@@ -264,8 +264,8 @@ test('a reminder in words picked on the iPhone is set: its until 0 counts as a c
 
 test("remindLabel: the app's time zone, else the server's", () => {
   const at = Date.parse('2099-03-02T17:00:00Z');
-  assert.match(remindLabel(at, 'America/Los_Angeles'), /Mon 2 Mar, 09:00/);
-  assert.match(remindLabel(at, 'Europe/Berlin'), /Mon 2 Mar, 18:00/);
+  assert.match(remindLabel(at, 'America/Los_Angeles'), /Mon,? 2 Mar 2099, 09:00/);
+  assert.match(remindLabel(at, 'Europe/Berlin'), /Mon,? 2 Mar 2099, 18:00/);
   assert.equal(remindLabel(at, 'Not/AZone'), remindLabel(at));
   assert.equal(remindLabel(at, 42), remindLabel(at));
 });
