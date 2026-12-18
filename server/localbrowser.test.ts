@@ -248,6 +248,14 @@ test('fileTarget: path, file:// and a bare absolute path are files; web and Drea
   assert.equal(fileTarget(undefined), undefined);
 });
 
+test('a Markdown file saved with a UTF-8 byte order mark shows its first heading as a heading, and as the title', async () => {
+  fs.writeFileSync(path.join(work, 'site/bom.md'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('# Grüße\n\nText\n')]));
+  const { body } = await get(pv.localBrowserUrlFor(task, 'site/bom.md'));
+  assert.match(body, /<h1[^>]*>Grüße<\/h1>/);
+  assert.match(body, /<title>Grüße<\/title>/);
+  assert.doesNotMatch(body, /\uFEFF/);
+});
+
 test('a UTF-16 text file reads as text, as a UTF-16 CSV does (what Windows PowerShell writes for >) (#4715)', async () => {
   fs.writeFileSync(path.join(work, 'site/files.txt'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('Grüße aus Köln\r\n', 'utf16le')]));
   const { body } = await get(pv.localBrowserUrlFor(task, 'site/files.txt'));
