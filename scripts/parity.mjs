@@ -53,24 +53,28 @@ export function inventory(file = read) {
   return entries;
 }
 
-// A Settings block or row is known by its label, so renaming a label (Taskdesk → Dreamshift) would look like a new gap.
-// The same gap under a new label: an entry of the base at the same place (same page and block) that is gone now, with
-// the same apps and the same reason.
-function renamedFrom(id, e, entries, base) {
-  const cut = id.lastIndexOf('/');
-  if (!id.startsWith('page.') || cut < 0) return undefined;
-  const parent = id.slice(0, cut + 1);
-  for (const [old, b] of base)
-    if (old !== id && old.startsWith(parent) && !old.slice(parent.length).includes('/') && !entries.has(old) &&
-        b.why === e.why && isDeepStrictEqual(b.on, e.on)) return b;
-  return undefined;
+// A settings label is part of its id. Renaming the label of a gap (same page and block, same
+// apps, same reason) keeps the gap it had: one new id paired with exactly one vanished id.
+export function renames(entries, base) {
+  const parent = id => id.slice(0, id.lastIndexOf('/'));
+  const same = (a, b) => isDeepStrictEqual(a.on, b.on) && a.why === b.why && !!a.unchecked === !!b.unchecked && a.find === b.find;
+  const gone = [...base.keys()].filter(id => id.includes('/') && !entries.has(id));
+  const map = new Map();
+  for (const [id, e] of entries) {
+    if (!id.includes('/') || base.has(id)) continue;
+    const match = gone.filter(old => parent(old) === parent(id) && same(base.get(old), e));
+    const rivals = [...entries].filter(([other, o]) => other !== id && !base.has(other) && other.includes('/') && parent(other) === parent(id) && same(o, e));
+    if (match.length === 1 && !rivals.length) map.set(id, match[0]);
+  }
+  return map;
 }
 
 export function check(entries, exceptions, base = new Map(), previous = {}) {
   const errors = [], open = [];
+  const renamed = renames(entries, base);
   for (const [id, e] of entries) {
     const approval = exceptions[id];
-    const before = base.get(id) ?? renamedFrom(id, e, entries, base);
+    const before = base.get(id) ?? base.get(renamed.get(id));
     if (base.size && e.unchecked && (!before?.unchecked || before.find && !e.find))
       errors.push(id + ' needs a code check for each client.');
     if (!e.missing.length) {

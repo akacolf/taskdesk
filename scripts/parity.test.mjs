@@ -43,6 +43,19 @@ test('a renamed Settings row keeps its gap; another place, other apps or a reaso
   assert.equal(check(new Map([['page.notifications//Bring Taskdesk to the front', row], ['page.notifications//New row', row]]), {}, was).errors.length, 1);
 });
 
+test('renaming a gap row keeps its gap, but only for the same block, apps and reason', () => {
+  const row = { on: ['web'], missing: ['ios', 'android'], why: 'a window on the computer' };
+  const old = new Map([['page.notifications//Old name', row]]);
+  const compare = (key, entry) => check(new Map([[key, entry]]), {}, old).errors;
+  assert.deepEqual(compare('page.notifications//New name', row), []);
+  assert.equal(compare('page.places//New name', row).length, 1);
+  assert.equal(compare('page.notifications//New name', { ...row, why: 'other' }).length, 1);
+  assert.equal(compare('page.notifications//New name', { ...row, on: ['ios'], missing: ['web', 'android'] }).length, 1);
+  const two = new Map([['page.notifications//A', row], ['page.notifications//B', row]]);
+  assert.equal(check(two, {}, old).errors.length, 2);
+  assert.equal(check(new Map([['new', gap]]), {}, new Map([['old', gap]])).errors.length, 1);
+});
+
 test('an exception must match both sources exactly and be retired with the gap', () => {
   assert.deepEqual(check(entries, register, base), { errors: [], open: [] });
   assert.match(check(entries, {}).errors.join(), /no matching approval/);
