@@ -329,7 +329,7 @@ fun QuoteBlock(quote: Quote, onClick: (() -> Unit)?, onRemove: (() -> Unit)? = n
             Text(quoteLabel(quote), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = p.inkMuted, maxLines = 1)
             Text(quote.excerpt, style = MaterialTheme.typography.bodySmall, color = p.inkMuted, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
-        if (onRemove != null) IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.Close, tr("Remove the quote"), Modifier.size(16.dp)) }
+        if (onRemove != null) IconButton(onClick = onRemove) { Icon(Icons.Filled.Close, tr("Remove the quote"), Modifier.size(IconSize.inline)) }
     }
 }
 
@@ -417,7 +417,7 @@ internal fun EventRow(
         AgentSentRow(e, taskTitle = agentSenderTitle(e.text.orEmpty(), tr("another task")))
         return
     }
-    // Status lines, errors and Taskdesk's messages in the person's place: one note line (NoteRow.kt), like the web.
+    // Status lines, errors and Dreamshift's messages in the person's place: one note line (NoteRow.kt), like the web.
     if (dev.taskdesk.mobile.Notes.isNote(e)) { NoteRow(e, canAct = canActNotice, onAction = onNoticeAction); return }
     when (e.kind) {
         // A teammate's message (author set) sits on the left with its name on top; mine stay on the right (web/Chat.tsx).
@@ -581,7 +581,7 @@ internal fun PickedList(picks: List<Picks.Shown>) {
     Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         picks.forEach { pk ->
             Row(Modifier.background(p.surface, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.Top) {
-                Icon(Glyphs.Picked, tr("Picked element"), tint = p.inkMuted, modifier = Modifier.padding(end = 6.dp).size(16.dp))
+                Icon(Glyphs.Picked, tr("Picked element"), tint = p.inkMuted, modifier = Modifier.padding(end = 6.dp).size(IconSize.inline))
                 Column {
                     Text(
                         (if (pk.n > 0) tr("image #{n}", "n" to pk.n) + " · " else "") + pk.what,

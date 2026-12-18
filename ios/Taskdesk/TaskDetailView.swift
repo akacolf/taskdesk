@@ -216,8 +216,8 @@ struct TaskChat: View {
         nonmutating set { model.repliedCards = newValue }
     }
 
-    private var task: TaskItem? { store.task(taskId) }
-    /// This task's voice messages that the chat from Taskdesk does not show yet.
+    private var task: TaskItem? { model.chatTask }
+    /// This task's voice messages that the chat from Dreamshift does not show yet.
     private var myVoice: [VoiceOutbox.Item] { d.myVoice }
 
     /// The agent is idle and no card is open: a small Archive under its last text, whatever the turn ended with (a
@@ -233,7 +233,7 @@ struct TaskChat: View {
     /// The one open question card: the server keeps one open (a new card replaces the older one); old data with
     /// several shows the newest, then the next after an answer.
     private var focusedAsk: ChatEvent? { d.focusedAsk }
-    /// An open merge, split, move or Mac card: the "Taskdesk suggests" bar.
+    /// An open merge, split, move or Mac card: the "Dreamshift suggests" bar.
     private var dockProposal: ChatEvent? { d.dockProposal }
     /// The open done card (web/dock.ts `openDoneOf`).
     private var dockDone: ChatEvent? { d.dockDone }
@@ -285,7 +285,7 @@ struct TaskChat: View {
 
     /// A tapped link in the chat or on a card: a server path opens the task's preview of it, or says it is on the
     /// server (#1413); anything else as before (Settings › App › Links › Open links in).
-    /// A share link, a task's files elsewhere or (on the Taskdesk network) a page of the server open in the app's
+    /// A share link, a task's files elsewhere or (on the Dreamshift network) a page of the server open in the app's
     /// preview (NetLinks, `LinkOpening.handle` → `NetOpen`), never in a browser.
     private func openLink(_ url: URL) -> OpenURLAction.Result {
         switch PreviewTap.of(url.absoluteString, previews: task?.effectiveLocalBrowserPages ?? []) {
@@ -328,7 +328,7 @@ struct TaskChat: View {
                       discard: item.map { it in { withAnimation { voiceOutbox.discard(it.id) } } })
             .equatable()
         case let .event(e) where e.id.hasPrefix(Self.localPrefix):
-            // Same height as the sent message, so nothing moves when Taskdesk's copy replaces it.
+            // Same height as the sent message, so nothing moves when Dreamshift's copy replaces it.
             EventView(event: e, sending: true).equatable()
         case let .event(e):
             let canReact = !store.offline && task?.status != "archived"
@@ -446,9 +446,9 @@ struct TaskChat: View {
         if jobId == "inbox" { return tr("Inbox") }
         if jobId == "setup" { return tr("Setup") }
         if let job = task?.workflow?.jobs.first(where: { $0.id == jobId }) {
-            if let title = job.title, !title.isEmpty { return title }
-            let line = (job.prompt ?? "").components(separatedBy: "\n").first?.trimmingCharacters(in: .whitespaces) ?? ""
-            return line.isEmpty ? nil : String(line.prefix(48))
+            if let title = job.title, !title.isEmpty { return JobNames.tidy(title) }
+            let name = JobNames.fromPrompt(job.prompt ?? "", max: 80)
+            return name.isEmpty ? nil : name
         }
         return nil
     }
@@ -659,7 +659,7 @@ struct TaskChat: View {
                     )
                 }
             }
-            // Earlier pages may load once the chat from Taskdesk is in and laid out at its newest part; they load only
+            // Earlier pages may load once the chat from Dreamshift is in and laid out at its newest part; they load only
             // when the person scrolls up to the oldest shown row.
             .task(id: loaded) {
                 guard loaded else { return }
@@ -848,6 +848,9 @@ struct TaskChat: View {
             if let api = store.api { SetupChecklistSheet(api: api) }
         }
         .sheet(isPresented: $showLinearSheet) { LinearIssuesSheet(issues: linearIssues) }
+        .task(id: model.seen.task == nil && model.seen.bot?.isFixed == true && !model.seen.offline) {
+            if model.seen.task == nil && !model.seen.offline { await model.loadIdleBot() }
+        }
         .task(id: taskId) {
             linearIssues = []
             setupOpen = await SetupChecklist.openCount(store.api, taskId: taskId)
@@ -1029,7 +1032,6 @@ struct TaskChat: View {
         .onDisappear { speaker.stop(); model.stopPoll(); DictationJobs.shared.hide(taskId); VoiceRecorder.shared.hide(taskId) }
         // A dictated text that is ready goes into the box while it shows (else into the saved draft, DictationJobs).
         .onAppear {
-            files.onImageAdded = { n in draftBox.text = ImageRefRules.insertRef(draftBox.text, n) }
             files.onImageRemoved = { n in draftBox.text = ImageRefRules.dropRef(draftBox.text, n) }
             DictationJobs.shared.show(taskId) { said in draft = LiveSpeech.join(draft, said) }
             VoiceRecorder.shared.show(taskId)
@@ -1110,7 +1112,14 @@ struct TaskChat: View {
         }
     }
 
-    /// Edit a queued message: takes it out of the queue and puts its text and quote back into the reply box.
+    /// A message on its way back into the reply box: its files become tiles and its quote shows above the box. Returns its text.
+    private func takeBack(_ raw: String, eventId: String) -> String {
+        let back = QueuedEdit.restore(raw, events: events, eventId: eventId)
+        if let q = back.quote { quote = q }
+        return files.restore(back.text + back.files, api: store.api)
+    }
+
+    /// Edit a queued message: takes it out of the queue and puts its text, quote and files back into the reply box.
     private func editQueuedMessage(_ e: ChatEvent) {
         guard !editingQueued.contains(e.id), let api = store.api, !store.offline else { return }
         Haptics.decide()
@@ -1119,11 +1128,10 @@ struct TaskChat: View {
             do {
                 try await api.action(taskId, "cancel-queued", body: ["eventId": e.id])
                 model.hide(e.id)
-                let restored = QueuedEdit.restore(e.text ?? "", events: events, eventId: e.id)
-                if let q = restored.quote { quote = q }
-                if !restored.text.isEmpty {
+                let text = takeBack(e.text ?? "", eventId: e.id)
+                if !text.isEmpty {
                     let cur = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    draft = cur.isEmpty ? restored.text : restored.text + "\n\n" + draft
+                    draft = cur.isEmpty ? text : text + "\n\n" + draft
                 }
                 focused = true
             } catch {
@@ -1190,19 +1198,13 @@ struct TaskChat: View {
             Spacer(minLength: 6)
             if task?.placeWait != nil, task?.busy != true {
                 Button { Task { await store.run(taskId, "start-now") } } label: {
-                    Label(tr("Start now"), systemImage: "play.fill").font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).frame(height: 26)
-                        .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
-                        .foregroundStyle(Palette.ink)
+                    CapsuleLabel(tr("Start now"), small: true, icon: "play.fill")
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityHint(tr("Starts the chat on the server now"))
             } else if task?.busy == true {
                 Button { Task { await store.run(taskId, "stop") } } label: {
-                    Label(tr("Stop"), systemImage: "stop.fill").font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).frame(height: 26)
-                        .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
-                        .foregroundStyle(Palette.ink)
+                    CapsuleLabel(tr("Stop"), small: true, icon: "stop.fill")
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityHint(tr("Stops the agent"))
@@ -1217,10 +1219,7 @@ struct TaskChat: View {
             Text(error ? tr("The agent stopped after an error") : tr("The agent stopped")).font(.footnote).foregroundStyle(Palette.inkMuted)
             Spacer(minLength: 6)
             Button { Task { await store.run(taskId, "resume") } } label: {
-                Label(tr("Resume"), systemImage: "play.fill").font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10).frame(height: 26)
-                    .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
-                    .foregroundStyle(Palette.ink)
+                CapsuleLabel(tr("Resume"), small: true, icon: "play.fill")
             }
             .buttonStyle(PressableStyle())
             .accessibilityHint(tr("Lets the agent go on where it stopped"))
@@ -1235,7 +1234,7 @@ struct TaskChat: View {
             Label(noModel ? tr("No AI model is connected yet. Connect one, then reply to go on.")
                   : login ? tr("Claude login expired.")
                   : removed.map { tr("{provider} was removed. Pick another model to go on.", ["provider": $0]) }
-                        ?? failed.map { tr("{provider} could not finish the turn. Taskdesk goes on when another subscription has room.", ["provider": $0]) }
+                        ?? failed.map { tr("{provider} could not finish the turn. Dreamshift goes on when another subscription has room.", ["provider": $0]) }
                         ?? (creditOnly ? tr("Usage limit reached on all resetting providers. Continue with a credit-based provider or switch account.")
                             : tr("The Claude account hit its usage limit. Switch the account and the chat goes on.")),
                   systemImage: login ? "person.crop.circle.badge.exclamationmark" : failed != nil && removed == nil ? "exclamationmark.circle" : "gauge.with.dots.needle.100percent")
@@ -1246,21 +1245,13 @@ struct TaskChat: View {
                         ? tr("Switching to {name}…", ["name": offer.name])
                         : "\(tr("Continue on {name}", ["name": offer.name]))\(offer.balance.map { " (\($0))" } ?? "")"
                     Button { continueOn(offer) } label: {
-                        Text(label).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            .padding(.horizontal, 14).frame(height: 34)
-                            .background(idx == 0 ? Palette.ink : Palette.surface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(idx == 0 ? Color.clear : Palette.line, lineWidth: 1))
-                            .foregroundStyle(idx == 0 ? Palette.onInk : Palette.ink)
+                        CapsuleLabel(label, primary: idx == 0)
                     }
                     .buttonStyle(PressableStyle())
                     .disabled(switchingProvider != nil)
                 }
                 Button { showAccounts = true } label: {
-                    Text(noModel ? tr("Connect a model") : login ? tr("Sign in again") : tr("Switch account")).font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14).frame(height: 34)
-                        .background(limitOffers.isEmpty ? Palette.ink : Palette.surface, in: Capsule())
-                        .overlay(Capsule().strokeBorder(limitOffers.isEmpty ? Color.clear : Palette.line, lineWidth: 1))
-                        .foregroundStyle(limitOffers.isEmpty ? Palette.onInk : Palette.ink)
+                    CapsuleLabel(noModel ? tr("Connect a model") : login ? tr("Sign in again") : tr("Switch account"), primary: limitOffers.isEmpty)
                 }
                 .buttonStyle(PressableStyle())
                 .disabled(switchingProvider != nil)
@@ -1287,10 +1278,7 @@ struct TaskChat: View {
     /// The small Archive under a plain reply: quiet, not a card.
     private var replyArchiveRow: some View {
         Button { archive() } label: {
-            Label(ArchiveWord.shown(task?.archiveLabel ?? "Archive"), systemImage: "archivebox").font(.footnote.weight(.medium)) // i18n-ignore: the English key; ArchiveWord.shown translates it
-                .padding(.horizontal, 12).frame(height: 30)
-                .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
-                .foregroundStyle(Palette.inkMuted)
+            CapsuleLabel(ArchiveWord.shown(task?.archiveLabel ?? "Archive"), small: true, icon: "archivebox") // i18n-ignore: the English key; ArchiveWord.shown translates it
         }
         .buttonStyle(PressableStyle())
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1382,7 +1370,7 @@ struct TaskChat: View {
     private var dockLineText: String {
         if let a = focusedAsk { return a.question ?? tr("Needs you") }
         if let st = d.dockStack { return tr("Decisions") + " · " + (st.title ?? "") + " · " + tr("{n} wait", ["n": Stacks.counts(st.cards ?? []).waiting]) }
-        if let p = dockProposal { return tr("Taskdesk suggests") + " · " + (p.question ?? "") }
+        if let p = dockProposal { return tr("Dreamshift suggests") + " · " + (p.question ?? "") }
         if let d = dockDone { return tr("Done") + " · " + (d.summary ?? "").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "") }
         return tr("Needs you")
     }
@@ -1404,6 +1392,7 @@ struct TaskChat: View {
             StackDockCard(event: st, pick: { c, k, note, skip in try await stackPick(st, c, k, note: note, skip: skip) },
                           undo: { c in try await stackUndo(st, c) },
                           ask: { c, text, index in try await stackAsk(st, c, text, index) },
+                          flush: { try await stackFlush(st) },
                           close: { stackClose(st) },
                           keyPickSeq: stackKeyPickSeq,
                           keyPickIndex: stackKeyPickIndex)
@@ -1531,6 +1520,18 @@ struct TaskChat: View {
         return kind
     }
 
+    private func stackFlush(_ st: ChatEvent) async throws {
+        guard let api = store.api else { return }
+        if store.offline { throw APIError.viewOnly }
+        let (code, reply) = try await api.stackAction(taskId, "stack-flush", body: ["stack": st.id])
+        if let snap = reply.stack {
+            model.patchStack(st.id, title: snap.title, cards: snap.cards, closed: .some(snap.closed))
+        } else {
+            _ = await load()
+        }
+        if code == 409 { throw APIError.http(409, reply.error ?? "") }
+    }
+
     /// Close a decision stack without deciding the rest: patches the stack closed at once so it leaves the dock
     /// immediately; `stack-close` runs behind, and a refusal rolls the patch back with the reason as a toast.
     private func stackClose(_ st: ChatEvent) {
@@ -1581,8 +1582,8 @@ struct TaskChat: View {
         if send(Picks.combine(replies), askId: a.id, note: note) { decided(tr("Sent")) }
     }
 
-    /// A button of a "Taskdesk suggests" bar: only its buttons answer it.
-    /// A card's tickbox (Report to Taskdesk on a blocked-site card): the person's own tap, sent at once.
+    /// A button of a "Dreamshift suggests" bar: only its buttons answer it.
+    /// A card's tickbox (Report to Dreamshift on a blocked-site card): the person's own tap, sent at once.
     private func setCardTick(_ p: ChatEvent, _ on: Bool) {
         let id = taskId
         guard let api = store.api, !store.offline else { return }
@@ -1694,15 +1695,22 @@ struct TaskChat: View {
         HStack(alignment: .center, spacing: 0) {
         Button { withAnimation(.snappy) { topicOpen.toggle() } } label: {
             // The model the session runs on, always (also with Automatic): small, at the right of the topic.
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                if let task { ChatMark(task: task) }
                 Text(task?.title ?? "")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Palette.ink)
                     .multilineTextAlignment(.leading)
                     .lineLimit(topicOpen ? nil : 1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                // Never fixed to its whole width: a long one ("Gemini 4 Neon · antigravity-3 · Auto") made this line
+                // wider than the screen, and the top inset widened the whole chat with it (cut off left, under the
+                // Duo's side strip right). It ends in "…"; the tap that opens the topic shows it whole.
                 if let m = task?.modelText {
-                    Text(m).font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                    Text(m).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(topicOpen ? nil : 1).truncationMode(.middle)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: topicOpen ? 200 : 160, alignment: .trailing)
                 }
             }
             .padding(.leading, 16).padding(.trailing, task?.effectiveLocalBrowserPages.isEmpty == false ? 8 : 16).padding(.top, 2).padding(.bottom, 8)
@@ -1866,6 +1874,7 @@ struct TaskChat: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                     .focused($focused)
                                     .pastesFiles(into: files, api: store.api, focused: focused)
+                                    .accessibilityIdentifier("composer-input")
                             }
                             if !draft.isEmpty, !livePreview.isEmpty {
                                 Text(livePreview)
@@ -1914,6 +1923,7 @@ struct TaskChat: View {
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(sending || dictation.busy || files.uploading)
                     .accessibilityLabel(tr("Send"))
+                    .accessibilityIdentifier("composer-send")
                 }
             }
             .animation(Motion.tap, value: voice.phase)
@@ -2434,6 +2444,8 @@ struct TaskChat: View {
         if askId != nil || note != nil { Haptics.decide() } else { Haptics.send() }
         if fromBox { draft = "" }
         if sentQuote != nil { quote = nil }
+        // The files leave the box with the text; they come back when sending fails.
+        let takenFiles = files.take(sentFiles)
         error = nil
         // The network runs behind the screen: the reply is already in the chat, and a decision moves on at once.
         let st = store, id = taskId, reply = note == nil ? t : typed
@@ -2442,7 +2454,6 @@ struct TaskChat: View {
                 // In the task's send order: it waits for a voice message sent before it (SendOrder in VoiceOutbox.swift).
                 try await SendOrder.run(id) { try await st.mutate(id, .reply(mode)) { try await api.reply(id, text: reply, mode: mode, askId: askId, note: note) } }
                 if let i = outbox.firstIndex(where: { $0.id == local.id }) { outbox[i].accepted = true }
-                for f in sentFiles { files.remove(f) }
                 await load()
                 await st.refresh()
             } catch {
@@ -2455,6 +2466,7 @@ struct TaskChat: View {
                 if fromBox { Drafts.restore(id, boxText); draft = draft.isEmpty ? boxText : draft.contains(boxText) ? draft : boxText + "\n\n" + draft }
                 // Its quote comes back above the box too, unless another one is there by now.
                 if let sentQuote, quote == nil { quote = sentQuote; QuoteDrafts.set(id, sentQuote) }
+                files.putBack(takenFiles)
                 Haptics.error()
                 self.error = error.localizedDescription
                 if st.task(id) != nil, moved { st.notice = tr("Not sent: {error}", ["error": error.localizedDescription]) }
@@ -2504,7 +2516,7 @@ struct CompactRow: View {
 
     private var line: some View {
         HStack(spacing: 6) {
-            Image(systemName: "arrow.down.right.and.arrow.up.left").font(.system(size: 11, weight: .medium))
+            Image(systemName: "arrow.down.right.and.arrow.up.left").font(.caption2.weight(.medium))
             // The server's item (web/stepnote.ts); an older server's event by its fields.
             Text(event.labelKey.map { tr($0, event.labelVars ?? [:]) } ?? (event.trigger == "manual" ? tr("Compacted") : tr("Auto-compacted"))).font(.body)
             Text(event.sizeKey.map { tr($0, event.sizeVars ?? [:]) } ?? (event.after == nil ? tr("{n} tokens", ["n": size(event.before)]) : tr("{before} → {after} tokens", ["before": size(event.before), "after": size(event.after)]))).font(.caption).foregroundStyle(Palette.inkFaint)
@@ -2518,7 +2530,7 @@ struct CompactRow: View {
                 HStack(spacing: 6) {
                     line
                     if event.summary != nil {
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open ? 90 : 0))
+                        Image(systemName: "chevron.right").font(.caption2.weight(.bold)).rotationEffect(.degrees(open ? 90 : 0))
                     }
                 }
                 .foregroundStyle(Palette.inkFaint)
@@ -2558,7 +2570,7 @@ enum ChatRow: Identifiable, Equatable {
 
 struct EventView: View {
     let event: ChatEvent
-    /// A reply that is not yet in Taskdesk's chat: faded, with a clock, at the same height as the sent one.
+    /// A reply that is not yet in Dreamshift's chat: faded, with a clock, at the same height as the sent one.
     var sending = false
     /// Shared server: who typed this message, when it was not me ("Alice").
     var author: String? = nil
@@ -2576,7 +2588,7 @@ struct EventView: View {
     var sendNow: (() -> Void)? = nil
     var editQueued: (() -> Void)? = nil
     var cancelQueued: (() -> Void)? = nil
-    /// A voice message on Taskdesk: Cancel while it transcribes, Transcribe again once it failed or heard nothing
+    /// A voice message on Dreamshift: Cancel while it transcribes, Transcribe again once it failed or heard nothing
     /// (`VoiceBubble.look` decides which); `voiceBusy` while that call runs.
     var voiceBusy = false
     var voiceCancel: (() -> Void)? = nil
@@ -2817,8 +2829,11 @@ struct AskCard: View {
                     ForEach(opts, id: \.offset) { i, o in
                         let on = answer?.picked.contains(i) == true
                         HStack(spacing: 8) {
-                            Image(systemName: on ? "checkmark" : "circle.fill").font(.system(size: on ? 11 : 5, weight: .bold))
-                                .frame(width: 14).foregroundStyle(on ? Palette.ink : Palette.line)
+                            Group {
+                                if on { Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(Palette.ink) }
+                                else { Dot(tone: .muted, size: .sm, color: Palette.line) }
+                            }
+                            .frame(width: 14)
                             Text(o.label).font(.subheadline.weight(on ? .semibold : .regular)).foregroundStyle(on ? Palette.ink : Palette.inkFaint)
                         }
                         QuestionThread(qa: event.qa, option: i)
@@ -2860,12 +2875,16 @@ struct DoneCard: View {
         return many.isEmpty ? (event.chosen.map { [$0] } ?? []) : many
     }
 
-    /// The first sentence of a summary as plain text, for a one-line preview (web/Chat.tsx `headline`).
+    /// The first sentence of a summary as plain text, for a one-line preview (web/headline.ts `headline`).
     static func headline(_ md: String) -> String {
         let line = md.split(separator: "\n").lazy.map { l in
-            String(l).replacingOccurrences(of: #"^[#>*\-\s]+"#, with: "", options: .regularExpression)
+            String(l).replacingOccurrences(of: #"^[#>*+\-\s]+"#, with: "", options: .regularExpression)
+                // A numbered list mark ("1. Fixed it.") is not the first sentence (web/headline.ts).
+                .replacingOccurrences(of: #"^\d{1,9}[.)]\s+"#, with: "", options: .regularExpression)
                 .replacingOccurrences(of: #"\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
-                .replacingOccurrences(of: #"[*_`]"#, with: "", options: .regularExpression)
+                // `_`/`__` only as emphasis: an underscore inside a name (`parse_date`) stays (web/headline.ts `noMarks`).
+                .replacingOccurrences(of: #"(^|[^\p{L}\p{N}_])(__?)(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}_])"#, with: "$1$3", options: .regularExpression)
+                .replacingOccurrences(of: #"[*`]"#, with: "", options: .regularExpression)
                 .trimmingCharacters(in: .whitespaces)
         }.first { !$0.isEmpty } ?? ""
         if let r = line.range(of: #"^.+?[.!?](?=\s|$)"#, options: .regularExpression) { return String(line[r]) }
@@ -2903,8 +2922,11 @@ struct DoneCard: View {
                     ForEach(Array(steps.enumerated()), id: \.offset) { i, c in
                         let on = picked.contains(i)
                         HStack(spacing: 8) {
-                            Image(systemName: on ? "checkmark" : "circle.fill").font(.system(size: on ? 11 : 5, weight: .bold))
-                                .frame(width: 14).foregroundStyle(on ? Palette.ink : Palette.line)
+                            Group {
+                                if on { Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(Palette.ink) }
+                                else { Dot(tone: .muted, size: .sm, color: Palette.line) }
+                            }
+                            .frame(width: 14)
                             Text(c.label + (c.kind == "new" ? " · " + tr("new chat") : c.kind == "remind" ? " · " + tr("reminder") : ""))
                                 .font(.subheadline.weight(on ? .semibold : .regular)).foregroundStyle(on ? Palette.ink : Palette.inkFaint)
                         }
@@ -2961,10 +2983,11 @@ enum Media {
     }
 
     /// Video and image paths written in a message ("Video: /Users/…/ui-walkthroughs/…/walkthrough.mp4", also file:// links).
-    /// Only the folders the Mac serves (~/ui-walkthroughs, ~/.taskdesk/uploads).
+    /// Only the folders the service serves (~/ui-walkthroughs, ~/.taskdesk/uploads), in a home on a Mac (/Users/<name>)
+    /// or on a Linux server (/home/<name>, /root), as server/routes/media.ts serves them.
     static func inText(_ text: String) -> [String] {
         guard text.contains("ui-walkthroughs") || text.contains(".taskdesk/uploads") else { return [] }
-        let re = /(?:file:\/\/)?(\/Users\/[^\/\s]+\/(?:ui-walkthroughs|\.taskdesk\/uploads)\/[^\s)\]"'`<>]+?\.(?i:mp4|webm|mov|png|jpe?g|gif|webp))(?=$|[\s)\]"'`<>.,;:!?])/
+        let re = /(?:file:\/\/)?((?:\/(?:Users|home)\/[^\/\s]+|\/root)\/(?:ui-walkthroughs|\.taskdesk\/uploads)\/[^\s)\]"'`<>]+?\.(?i:mp4|webm|mov|png|jpe?g|gif|webp))(?=$|[\s)\]"'`<>.,;:!?])/
         return unique(text.matches(of: re).map { String($0.1).removingPercentEncoding ?? String($0.1) })
     }
 }
@@ -3236,7 +3259,7 @@ struct MediaView: View {
                         VideoPlayer(player: player).aspectRatio(aspect, contentMode: .fit)
                             .overlay(alignment: .topTrailing) {
                                 Button { player.pause(); onOpen() } label: {
-                                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 13, weight: .semibold))
+                                    Image(systemName: "arrow.up.left.and.arrow.down.right").iconSize(.small, weight: .semibold)
                                         .foregroundStyle(.white).frame(width: 32, height: 32).background(.black.opacity(0.45), in: Circle())
                                 }
                                 .padding(8)
@@ -3251,6 +3274,7 @@ struct MediaView: View {
                         .onTapGesture { onOpen() }
                         .accessibilityAddTraits(.isButton)
                         .accessibilityHint(tr("Opens the image full screen"))
+                        .accessibilityIdentifier("media-image")
                 } else {
                     Palette.surfaceHover.aspectRatio(aspect, contentMode: .fit).overlay { if failed { Image(systemName: "photo").foregroundStyle(Palette.inkFaint) } }.shimmer(!failed)
                 }
@@ -3498,10 +3522,8 @@ struct QueuedBar: View {
                     .font(.caption2).foregroundStyle(Palette.inkFaint)
             }
             if let sendNow {
-                Button(tr("Send now"), action: sendNow)
-                    .font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Palette.surfaceStrong, in: Capsule())
+                Button(action: sendNow) { CapsuleLabel(tr("Send now"), small: true) }
+                    .buttonStyle(PressableStyle())
                     .accessibilityHint(tr("Stops the agent's current step and sends this now"))
             }
             if let edit {
@@ -3645,8 +3667,9 @@ private extension TaskChat {
         rewindTarget = ChatRewindTarget(messages: Array(events.filter { ChatHistory.checkpoint(task, $0) }.reversed()))
     }
 
-    func restoreDraft(_ text: String?) {
-        if let text {
+    func restoreDraft(_ message: String?) {
+        if let message {
+            let text = takeBack(message, eventId: "")
             Drafts.restore(taskId, text)
             if draft.isEmpty { draft = text }
             else if !draft.contains(text) { draft = text + "\n\n" + draft }
@@ -3675,7 +3698,12 @@ private extension TaskChat {
                 if let eventId { result = try await api.historyAction(taskId, "fork", ["eventId": eventId]) }
                 else { result = try await api.historyAction(taskId, "side") }
                 guard current == store.pairing else { return }
-                if let text = result.text { Drafts.set(result.newTaskId, text) }
+                if let text = result.text {
+                    // The new chat takes the files out of its draft when it opens (ChatModel).
+                    let back = QueuedEdit.restore(text, events: events, eventId: eventId ?? "")
+                    Drafts.set(result.newTaskId, back.text + back.files)
+                    QuoteDrafts.set(result.newTaskId, back.quote)
+                }
                 let data = try await api.send("/api/tasks/\(API.pathPart(result.newTaskId))")
                 guard current == store.pairing else { return }
                 store.add(try JSONDecoder().decode(TaskItem.self, from: data))

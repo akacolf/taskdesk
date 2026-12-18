@@ -117,19 +117,48 @@ test('"No reply yet" conversations go to the top, newest reminder first', () => 
 
 test("send keys: one per attempt, kept after a lost answer, new after an answer or a changed text", async () => {
   const { attemptKey, endAttempt, isNetworkError } = await import("./sendlater.ts");
-  const a = attemptKey("reply:t1", "hello");
-  assert.equal(attemptKey("reply:t1", "hello"), a, "a retry after no answer sends the same key: the service returns the same send");
-  assert.notEqual(attemptKey("reply:t2", "hello"), a, "another conversation has its own");
-  const b = attemptKey("reply:t1", "hello, edited");
+  const reply = { kind: "reply" as const, body: { text: "hello" } };
+  const edited = { ...reply, body: { text: "hello, edited" } };
+  const a = attemptKey("reply:t1", reply);
+  assert.equal(attemptKey("reply:t1", reply), a, "a retry after no answer sends the same key: the service returns the same send");
+  assert.notEqual(attemptKey("reply:t2", reply), a, "another conversation has its own");
+  const b = attemptKey("reply:t1", edited);
   assert.notEqual(b, a, "a changed text is a new attempt");
   endAttempt("reply:t1");
-  assert.notEqual(attemptKey("reply:t1", "hello, edited"), b, "after an answer the next Send is a new attempt");
+  assert.notEqual(attemptKey("reply:t1", edited), b, "after an answer the next Send is a new attempt");
   // Only a lost answer keeps the key; an error the service gave ends it.
   assert.equal(isNetworkError(new TypeError("Failed to fetch")), true);
   assert.equal(isNetworkError(new DOMException("timed out", "TimeoutError")), true);
   assert.equal(isNetworkError(new Error("HTTP 502")), true, "a proxy's bare 502: the service may have it");
   assert.equal(isNetworkError(new Error("The conversation is gone.")), false);
   assert.equal(isNetworkError(new Error("HTTP 400")), false);
+});
+
+test("a late answer for one mail leaves the next mail's retry key alone", async () => {
+  const { attemptKey, endAttempt } = await import("./sendlater.ts");
+  const first = attemptKey("compose", { kind: "compose", body: { text: "First mail" } });
+  const secondMail = { kind: "compose" as const, body: { text: "Second mail" } };
+  const second = attemptKey("compose", secondMail);
+  endAttempt("compose", first);
+  assert.equal(attemptKey("compose", secondMail), second);
+  endAttempt("compose", second);
+  assert.notEqual(attemptKey("compose", secondMail), second);
+  endAttempt("compose");
+});
+
+test("a send retry key identifies its account, schedule and reminder as well as its text", async () => {
+  const { attemptKey, endAttempt } = await import("./sendlater.ts");
+  const scope = "compose:options";
+  const send = { kind: "compose" as const, source: "mail-a", body: { text: "Hello" } };
+  const first = attemptKey(scope, send);
+  assert.equal(attemptKey(scope, { ...send, body: { ...send.body } }), first);
+  const otherAccount = attemptKey(scope, { ...send, source: "mail-b" });
+  assert.notEqual(otherAccount, first);
+  const scheduled = attemptKey(scope, { ...send, source: "mail-b", sendAt: 600_000 });
+  assert.notEqual(scheduled, otherAccount);
+  const withReminder = attemptKey(scope, { ...send, source: "mail-b", sendAt: 600_000, remind: { after: DAY } });
+  assert.notEqual(withReminder, scheduled);
+  endAttempt(scope, withReminder);
 });
 
 test("givenBackText: a send's text back in the reply box keeps what is there now", () => {
@@ -153,4 +182,20 @@ test("Undo while the send is in flight cancels at once, retries once after the s
   assert.deepEqual(await run(["no", "ok"], true), { r: "undone", calls: 2 });
   assert.deepEqual(await run(["no", "no"], true), { r: "No such send", calls: 2 });
   assert.deepEqual(await run(["no"], false), { r: "undone", calls: 1 });
+});
+
+test("Undo needs a confirmed cancellation when the send response is lost", async () => {
+  let calls = 0;
+  const offline = async () => {
+    calls++;
+    throw new TypeError("Failed to fetch");
+  };
+  await assert.rejects(cancelInFlight(offline, Promise.reject(new TypeError("Failed to fetch"))), /Failed to fetch/);
+  assert.equal(calls, 2);
+
+  calls = 0;
+  await cancelInFlight(async () => {
+    if (++calls === 1) throw new Error("No such send");
+  }, Promise.reject(new Error("HTTP 504")));
+  assert.equal(calls, 2);
 });

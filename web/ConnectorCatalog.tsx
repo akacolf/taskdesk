@@ -1,13 +1,13 @@
 // The common services with one Connect button each (web/connectorCatalog.ts), on the Connectors page (⇧M on a
 // shared server) and on Connectors per folder (⇧M on a Mac). The page decides what Connect does (`onConnect`): on a
 // shared server a sign-in runs right there in a small window, and a key, an own OAuth app or an account goes to a
-// Taskdesk task that does it for the person (`byAgent`); on a computer on its own a short task does every one.
+// Dreamshift task that does it for the person (`byAgent`); on a computer on its own a short task does every one.
 // How it went shows under the service's own row (`rowNote`), with "Let an agent do it" when it failed.
 import { useState, type ReactNode, type RefObject } from "react";
 import { CATALOG, CATALOG_GROUPS, HOW_TEXT, connectedAs, entryOf, logoOf, type CatalogEntry, type CatalogGroup } from "./connectorCatalog.ts";
 import { rankBy, terms } from "./search.ts";
 import { I } from "./icons.tsx";
-import { Button, Kbd, SearchField, SearchEmpty, Highlight } from "./ui.tsx";
+import { Count, Button, Kbd, SearchField, SearchEmpty, Highlight } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { useT } from "./i18n.ts";
 
@@ -140,7 +140,7 @@ export function ConnectorCatalog({
         <div className={`cc-note ${rowNote.ok ? "ok" : "bad"}`} role="status">
           <span>{rowNote.text}</span>
           {rowNote.agent && (
-            <Button size="sm" onClick={rowNote.agent} tip={tr("A Taskdesk chat connects it for you")}>
+            <Button size="sm" onClick={rowNote.agent} tip={tr("A Dreamshift chat connects it for you")}>
               {tr("Let an agent do it")}
             </Button>
           )}
@@ -187,7 +187,7 @@ export function ConnectorCatalog({
             <Button key={c.value} variant="ghost" size="sm" className={`cc-cat ${group === c.value ? "on" : ""}`} aria-pressed={group === c.value} onClick={() => setGroup(c.value as typeof group)}>
               <Ico />
               <span>{c.label}</span>
-              <span className="cc-cat-n">{c.n}</span>
+              <Count>{c.n}</Count>
             </Button>
           );
         })}
@@ -197,7 +197,7 @@ export function ConnectorCatalog({
         .map(([title, l]) => (
           <div className="mgroup" key={title}>
             <div className="cc-group">
-              {title} <span className="cc-n">{l.length}</span>
+              {title} <Count>{l.length}</Count>
             </div>
             {l.map(row)}
           </div>

@@ -123,9 +123,43 @@ test('a second person on the same server cannot connect the same Telegram bot', 
   tg.telegramUnlink('alice');
 });
 
+test('Disconnect drops open link codes: an old code lets nobody in on the next bot', async () => {
+  assert.equal((await tg.setToken(null, TOKEN)).state, 'connected');
+  const old = tg.telegramLink(null);
+  tg.telegramUnlink(null);
+  assert.equal((await tg.setToken(null, TOKEN)).state, 'connected');
+  // An account let in by hand asks for help right after it: updates are handled in order, so once that answer is
+  // sent, the old code was tried before it. (A new code would replace the old one, so no second code here.)
+  tg.setTelegramAllow(null, ['3003']);
+  const helps = () => calls.filter((c) => c.method === 'sendMessage' && /Write or speak to me/.test(String(c.body.text))).length;
+  const before = helps();
+  queue.push(msg(1001, `/start ${old.code}`), msg(3003, '/help'));
+  await until('the help after the old code is answered', () => helps() > before, 3000);
+  assert.deepEqual(tg.telegramStatus(null).allow, ['3003']);
+  tg.telegramUnlink(null);
+});
+
 test('Telegram HTML: formatting kept, everything else escaped', () => {
   assert.equal(tg.toTelegram('**bold** and `a<b>` & [site](https://example.com)'), '<b>bold</b> and <code>a&lt;b&gt;</code> &amp; <a href="https://example.com">site</a>');
   assert.equal(tg.toTelegram('```js\nif (a < b) {}\n```'), '<pre>if (a &lt; b) {}</pre>');
+});
+
+test('Telegram HTML: a link whose address has brackets links the whole address', () => {
+  assert.equal(tg.toTelegram('[Foo](https://en.wikipedia.org/wiki/Foo_(bar))'), '<a href="https://en.wikipedia.org/wiki/Foo_(bar)">Foo</a>');
+  assert.equal(tg.toTelegram('see [docs](https://example.com/a_(b)_c) (old)'), 'see <a href="https://example.com/a_(b)_c">docs</a> (old)');
+  assert.equal(tg.toTelegram('([site](https://example.com))'), '(<a href="https://example.com">site</a>)');
+});
+
+test('Telegram HTML: no mark rule runs inside an address, a link\'s or a bare one', () => {
+  assert.equal(tg.toTelegram('Fixed in [__init__.py](https://example.com/pkg/__init__.py), **done**'), 'Fixed in <a href="https://example.com/pkg/__init__.py"><b>init</b>.py</a>, <b>done</b>');
+  assert.equal(tg.toTelegram('Open https://example.com/pkg/__init__.py now'), 'Open https://example.com/pkg/__init__.py now');
+  assert.equal(tg.toTelegram('See https://example.com/~~a~~/*b*/c.'), 'See https://example.com/~~a~~/*b*/c.');
+  assert.equal(tg.toTelegram('**https://example.com/a_b_c**'), '<b>https://example.com/a_b_c</b>');
+  assert.equal(tg.toTelegram('(see https://example.com/x_(y)_z)'), '(see https://example.com/x_(y)_z)');
+});
+
+test('Telegram HTML: a star with a space next to it stays a star (a glob, a product); *word* is still bold', () => {
+  assert.equal(tg.toTelegram('Add *.log and *.tmp, wait 5 * 60 * 1000 ms, *done*'), 'Add *.log and *.tmp, wait 5 * 60 * 1000 ms, <b>done</b>');
 });
 
 test('Telegram HTML: a command keeps its first word, on a card and in a one-line ``` span', () => {
@@ -145,6 +179,66 @@ test('chunks: a code block cut in two stays a code block in both parts', () => {
   assert.ok(parts[1].startsWith('```sh\n'));
   // Nothing lost: the numbers in order, once each.
   assert.equal(parts.join('\n').replace(/```(sh)?/g, '').match(/\d+/g)!.length, 1300);
+});
+
+// The code lines of all parts, in order, without the fence lines the cut adds.
+const codeLinesOf = (parts: string[]) => parts.flatMap((p) => p.split('\n')).filter((l) => !/^```\w*$/.test(l));
+
+test('chunks: a code block cut in two keeps the indent of its first line in the next part', () => {
+  // 150 indented lines (about 2,000 characters): a limit of 1000 cuts inside the block, on a line start.
+  const code = ['def f():', ...Array.from({ length: 150 }, (_, i) => `    x${i + 1} = ${i + 1}`)];
+  const parts = ch.chunks('```python\n' + code.join('\n') + '\n```', 1000);
+  assert.ok(parts.length > 1);
+  for (const p of parts.slice(1)) assert.match(p, /^```python\n {4}x\d+ = \d+\n/, JSON.stringify(p.slice(0, 40)));
+  // Nothing lost or changed: the code lines of all parts, in order, are the original lines.
+  assert.deepEqual(codeLinesOf(parts), code);
+});
+
+test('chunks: a YAML block keeps its nesting across a cut', () => {
+  const code = Array.from({ length: 40 }, (_, i) => [`  - name: item${i}`, `    value: ${i}`, '    tags:', `      - t${i}`]).flat();
+  const parts = ch.chunks('```yaml\n' + code.join('\n') + '\n```', 400);
+  assert.ok(parts.length > 2);
+  assert.deepEqual(codeLinesOf(parts), code);
+});
+
+test('chunks: a cut inside one long code line (at a space) starts the next part without that space', () => {
+  const parts = ch.chunks('```sh\n' + 'word '.repeat(400) + '\n```', 500);
+  assert.ok(parts.length > 2);
+  for (const p of parts.slice(1)) assert.match(p, /^```sh\nword/, JSON.stringify(p.slice(0, 20)));
+});
+
+test('chunks: a code block under a list item (its fence indented), cut in two, is a code block in every part', () => {
+  const code = Array.from({ length: 60 }, (_, i) => `   echo "step ${i}: ${'x'.repeat(30)}"`);
+  const parts = ch.chunks(`1. Run this:\n   \`\`\`bash\n${code.join('\n')}\n   \`\`\`\n2. Then open the app.`, 1000);
+  assert.ok(parts.length > 1);
+  for (const p of parts) assert.ok(tg.toTelegram(p).includes('<pre>') && !tg.toTelegram(p).includes('```'), JSON.stringify(p.slice(0, 40)));
+});
+
+test('chunks: text outside a code block is cut as before, no part starts or ends with a space or a line break', () => {
+  const prose = Array.from({ length: 30 }, (_, i) => `Paragraph ${i} ` + 'word '.repeat(30)).join('\n\n');
+  const parts = ch.chunks(prose, 500);
+  assert.ok(parts.length > 3);
+  for (const p of parts) assert.equal(p, p.trim());
+});
+
+test('chunks: at any limit the parts end, are never a bare fence and (with room for a line) keep every code line', () => {
+  const code = ['def f(x):', '    if x:', '        return [', ...Array.from({ length: 12 }, (_, i) => `            ${i},`), '        ]', '    return None'];
+  const texts = [
+    '```python\n' + code.join('\n') + '\n```',
+    'Intro text here.\n\n```python\n' + code.join('\n') + '\n```\n\nDone.',
+    '```python\n' + code.join('\n') + '\n    ', // cut off inside the block: no closing fence, ends in an indent-only line
+  ];
+  const known = new Set(code);
+  for (const text of texts) {
+    // From 20 up: below that the opening fence line alone is over half of the limit (real limits start at 1,900).
+    for (let max = 20; max <= 220; max++) {
+      const parts = ch.chunks(text, max);
+      assert.ok(parts.length > 0, `max ${max}`);
+      for (const p of parts) assert.ok(p.trim() && !/^```\w*$/.test(p), `max ${max}: ${JSON.stringify(p)}`);
+      // A line of at most 25 characters always has a line end in the last half of 60 or more: no cut inside a line.
+      if (max >= 60) assert.deepEqual(codeLinesOf(parts).filter((l) => known.has(l)), code, `max ${max}`);
+    }
+  }
 });
 
 test('chunks: a long unspaced code fence info string terminates without looping', () => {

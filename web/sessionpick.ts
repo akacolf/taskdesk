@@ -50,7 +50,9 @@ export function ago(at: number, now = Date.now()): string {
   // Rounded hours can reach 24 before midnight. Show only completed hours while it is still today.
   if (d === 0) return t('{n} h ago', { n: Math.floor((now - at) / 3600_000) });
   if (d < 14) return d === 1 ? t('yesterday') : t('{n} days ago', { n: d });
-  return new Date(at).toLocaleDateString(uiLocale(), { day: 'numeric', month: 'short' });
+  // Another year's date names its year, as agoText does: "5 Jan" seen in a later year would read as a recent session.
+  const year = new Date(at).getFullYear() !== new Date(now).getFullYear();
+  return new Date(at).toLocaleDateString(uiLocale(), { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) });
 }
 
 /** The folder's last part, for the row (the whole path is its tooltip). */

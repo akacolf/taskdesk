@@ -1,10 +1,10 @@
 import Combine
 import SwiftUI
 
-/// A reply sent from this phone that the chat from Taskdesk does not show yet: it shows at once, marked "Sending…".
+/// A reply sent from this phone that the chat from Dreamshift does not show yet: it shows at once, marked "Sending…".
 struct ChatOutgoing: Identifiable, Equatable {
     let event: ChatEvent
-    /// Replies from the person in the chat when this one was sent; one more means Taskdesk has it.
+    /// Replies from the person in the chat when this one was sent; one more means Dreamshift has it.
     let before: Int
     var accepted = false
     var id: String { event.id }
@@ -41,7 +41,7 @@ struct ChatDerived: Equatable {
     var noOpenAsks = true
     /// The one open question card (the newest; the server keeps one open).
     var focusedAsk: ChatEvent?
-    /// An open merge, split, move or Mac card: the "Taskdesk suggests" bar.
+    /// An open merge, split, move or Mac card: the "Dreamshift suggests" bar.
     var dockProposal: ChatEvent?
     /// The open done card.
     var dockDone: ChatEvent?
@@ -60,7 +60,7 @@ struct ChatDerived: Equatable {
     var replyCount = 0
     /// The task's prompt as the first message while the server's chat has none of the person yet.
     var firstMessage: ChatEvent?
-    /// This task's voice messages that the chat from Taskdesk does not show yet, by their chat event's id.
+    /// This task's voice messages that the chat from Dreamshift does not show yet, by their chat event's id.
     var myVoice: [VoiceOutbox.Item] = []
     var voiceItems: [String: VoiceOutbox.Item] = [:]
     /// The last message, answer or card is the agent's text (the small Archive under it).
@@ -85,13 +85,13 @@ final class ChatModel: ObservableObject {
     let taskId: String
     let store: Store
     @Published private(set) var events: [ChatEvent]
-    /// The chat from Taskdesk is in (until then the saved copy or the loading look shows).
+    /// The chat from Dreamshift is in (until then the saved copy or the loading look shows).
     @Published private(set) var loaded = false
     @Published var error: String?
     /// The chat could not load yet (no events from the server or the cache): an error with Try again (#1322).
     @Published private(set) var loadError: String?
     @Published var outbox: [ChatOutgoing] = [] { didSet { if outbox != oldValue { derive() } } }
-    /// Cards the person replied to on this phone: they leave the dock at once, before Taskdesk confirms.
+    /// Cards the person replied to on this phone: they leave the dock at once, before Dreamshift confirms.
     @Published var repliedCards: Set<String> = [] { didSet { if repliedCards != oldValue { derive() } } }
     /// Decision stacks closed on this phone while `stack-close` is in flight: they leave the dock at once and roll back on refusal.
     @Published var closedStacks: [String: String] = [:] { didSet { if closedStacks != oldValue { derive() } } }
@@ -166,6 +166,8 @@ final class ChatModel: ObservableObject {
         linkAction = OpenURLAction { url in box.handler?(url) ?? .systemAction }
         live = AgentText.of(taskId)
         quote = QuoteDrafts.get(taskId)
+        // A fork's draft lists the message's files (TaskDetailView `branch`): they show as tiles.
+        draftBox.text = files.restore(draftBox.text, api: store.api)
         #if DEBUG
         if let t = UserDefaults.standard.string(forKey: "demoStreaming"), !t.isEmpty { AgentText.demo(taskId, t) }
         #endif
@@ -206,6 +208,7 @@ final class ChatModel: ObservableObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.storeDirty = false
+            if self.store.task(self.taskId) != nil || self.store.bot(self.taskId)?.isFixed != true { self.idleBot = nil }
             let s = self.snapshot()
             let k = self.key()
             guard s != self.seen || k != self.deriveKey else { return }
@@ -232,15 +235,28 @@ final class ChatModel: ObservableObject {
         }
     }
 
+    // Idle fixed Bots are omitted from the chat list. Keep their details with this screen so
+    // a list refresh neither drops the title nor makes a hidden chat appear in Chats.
+    private var idleBot: TaskItem?
+    var chatTask: TaskItem? { store.task(taskId) ?? idleBot }
+
+    func loadIdleBot() async {
+        guard seen.bot?.isFixed == true, store.task(taskId) == nil, let api = store.api,
+              let item = try? await api.task(taskId), !Task.isCancelled,
+              store.pairing == api.pairing, store.task(taskId) == nil else { return }
+        idleBot = item
+        storeWillChange()
+    }
+
     private func snapshot() -> ChatStoreView {
-        ChatStoreView(task: store.task(taskId), me: store.me, offline: store.offline, people: store.people, places: store.places,
+        ChatStoreView(task: chatTask, me: store.me, offline: store.offline, people: store.people, places: store.places,
                       browser: store.hasBrowser, bot: store.bot(taskId), flash: store.flash, sharedInto: store.sharedInto,
                       paired: store.pairing != nil, tabs: ChatHistory.tabs(store.task(taskId), store.tasks),
                       fullContext: store.personal?.fullContext == true, starting: store.isStarting(taskId))
     }
 
     private func key() -> DeriveKey {
-        let t = store.task(taskId)
+        let t = chatTask
         return DeriveKey(me: store.me?.person, multiplayer: store.multiplayer, people: store.multiplayer ? store.people : [:],
                          prompt: t?.prompt, createdAt: t?.createdAt, updatedAt: t?.createdAt == nil ? t?.updatedAt : nil, owner: t?.owner,
                          steps: store.me?.chatSteps, live: Self.live(t), liveSince: Self.live(t) ? t?.turnStartedAt : nil)
@@ -460,7 +476,7 @@ final class ChatModel: ObservableObject {
         }
     }
 
-    /// A sent reply leaves the outbox when the chat from Taskdesk shows it.
+    /// A sent reply leaves the outbox when the chat from Dreamshift shows it.
     private func settleOutbox() {
         guard !outbox.isEmpty else { return }
         let n = events.filter { $0.kind == "user" && $0.by != "orchestrator" && $0.by != "system" }.count
@@ -479,16 +495,16 @@ final class ChatModel: ObservableObject {
         let events = Stacks.applyingPendingPicks(Stacks.applyingClosed(self.events, closed: closedStacks), pending: pendingPicks)
         let me = store.me?.person
         let multiplayer = store.multiplayer
-        let task = store.task(taskId)
+        let task = chatTask
         var out = ChatDerived()
 
-        // This task's voice messages that the chat from Taskdesk does not show yet.
+        // This task's voice messages that the chat from Dreamshift does not show yet.
         let shownVoice = Set(events.compactMap { $0.voice?.id })
         let myVoice = VoiceOutbox.shared.items(for: taskId).filter { $0.voiceId.map { !shownVoice.contains($0) } ?? true }
         out.myVoice = myVoice
         out.voiceItems = Dictionary(myVoice.map { ($0.event.id, $0) }, uniquingKeysWith: { a, _ in a })
 
-        // The open question cards a voice message on its way answers (web/dock.ts `voiceAnswered`): Taskdesk marks the
+        // The open question cards a voice message on its way answers (web/dock.ts `voiceAnswered`): Dreamshift marks the
         // card only when the transcript is ready, so until then it already counts as answered and moves into the chat.
         var voiceAnswered: Set<String> = []
         if let last = events.lastIndex(where: { $0.kind == "user" && $0.explain != true && $0.by != "system" && $0.by != "orchestrator" && $0.voice?.state == "pending" }) {
@@ -514,7 +530,12 @@ final class ChatModel: ObservableObject {
                 if !after { out.dockDone = d }
             }
         }
-        if dockAsks.isEmpty { out.dockStack = Stacks.openStack(events) }
+        if dockAsks.isEmpty {
+            out.dockStack = Stacks.openStack(events)
+            if out.dockStack == nil, out.dockProposal == nil, out.dockDone == nil {
+                out.dockStack = Stacks.monitorStack(events)
+            }
+        }
         if !dockAsks.isEmpty {
             out.dockIds = Set(dockAsks.map(\.id) + [out.dockProposal?.id].compactMap { $0 })
         } else if let st = out.dockStack {
@@ -562,7 +583,7 @@ final class ChatModel: ObservableObject {
             }
             if let n = note {
                 let clean = n.components(separatedBy: "\n\n").filter { b in
-                    // Taskdesk's own line (server routes/tasks.ts), in its older wording ("tasks") too.
+                    // Dreamshift's own line (server routes/tasks.ts), in its older wording ("tasks") too.
                     let s = b.trimmingCharacters(in: .whitespaces)
                     return !(s.hasPrefix("(Started as their own chats") || s.hasPrefix("(Started as their own tasks"))
                 }
@@ -604,7 +625,7 @@ final class ChatModel: ObservableObject {
             if e.kind == "tool", e.quiet == true { continue }
             // A thought that still runs is the working line ("Thinking"), not a second row labelled "Thought".
             if ToolSteps.isLiveThought(e) { continue }
-            // Status lines and Taskdesk's messages in the person's place show as notes (NoteRow.swift), like on the web.
+            // Status lines and Dreamshift's messages in the person's place show as notes (NoteRow.swift), like on the web.
             guard !pinned.contains(e.id) else { continue }
             // Someone else's Bot takeover offer: not even folded (the activity row says what happened).
             if e.kind == "ask", !shownToMe(e) { continue }
@@ -668,7 +689,7 @@ final class ChatModel: ObservableObject {
         out.turnFiles = TurnFold.turnFiles(rows, shown: foldedRows, live: isLive, liveSince: task?.turnStartedAt)
 
         out.replyCount = events.filter { $0.kind == "user" && $0.by != "orchestrator" && $0.by != "system" }.count
-        out.lastIsAssistant = events.last(where: { ["user", "ask", "done", "assistant"].contains($0.kind) })?.kind == "assistant"
+        out.lastIsAssistant = events.last(where: { ($0.kind == "user" && $0.by != "orchestrator" && $0.by != "system") || ["ask", "done", "assistant"].contains($0.kind) })?.kind == "assistant"
         out.turnStarting = events.last(where: { ["user", "assistant", "ask", "done", "tool"].contains($0.kind) }).map { $0.kind == "user" } ?? true
         out.sentAfterCard = out.openCardId.map { CardFold.sentAfter(events, card: $0) } ?? 0
         out.replies = Cites.repliesTo(events)

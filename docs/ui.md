@@ -1,6 +1,6 @@
 # UI rules (web, desktop app, phone apps)
 
-Taskdesk uses one look everywhere: shadcn's components (Radix + Tailwind v4, in `web/components/ui/`) on our own
+Dreamshift uses one look everywhere: shadcn's components (Radix + Tailwind v4, in `web/components/ui/`) on our own
 tokens, with Geist. The tokens (colors, type, radii, spacing, layers) come from `design/tokens.json`; the shared
 React parts are in `web/ui.tsx`; the gallery `#/design` shows all of them. The iPhone (`ios/Taskdesk/Theme.swift`) and
 Android (`android/…/Theme.kt`) apps use the same tokens and button kinds. Where things are and how to build new UI:
@@ -75,7 +75,8 @@ Android (`android/…/Theme.kt`) apps use the same tokens and button kinds. Wher
      and scale from 95 %) for what opens over the page, the same as the shadcn overlays. Going: a short fade.
    - Hover and press change colour only. `prefers-reduced-motion` stops all of it. Determinate progress stays a
      `Progress` bar (`PartProgress` on the iPhone, `Progress` on Android). Lint: `spinner`, `loading-static` (web,
-     iPhone, Android, the desktop app's pages).
+     iPhone, Android, the desktop app's pages). A skeleton names itself for VoiceOver with
+     `.accessibilityLabel(Text(tr("Loading…")))`: that label is read, not shown, so the lint leaves it alone.
 8. **Keycaps.** `<Kbd>`: on the Mac the modifiers are drawn glyphs (⇧ ⌘ ⌥ ⌃ ↵ ⌫ ⇥ and the arrows,
    `web/ui/keycap.ts`), elsewhere the words ("Ctrl+Shift+K"). Never a raw `<kbd>`.
    Use `<Button kbd="E">` to keep the shortcut out of the accessible name. For other controls, use `<Kbd hint>`
@@ -94,9 +95,14 @@ The gallery at `#/design` shows the set. Keep the shared cases in `web/ui/parts.
 - A **Badge** holds a short state word. Use neutral, outline, ok, bad, warn or now, 22 high or 18 in tight spaces. A **Count** holds a number, 16 high and at least 16 wide. Use neutral or strong ink in lists, filters, headers and the sidebar. Preserve the alert colour for overdue to-dos. Use the same part at 14 on provider logos and at 20 for step numbers (web `StepNumber`). Centre the digits between cap height and baseline, clear inherited tracking, and let multiple digits widen the circle into a pill. Keep the platform's red notification badge on iOS tabs, Android's Material navigation bar and the macOS Dock.
 - A **Chip** selects a filter or performs a small action. Use a capsule with an outline when off and ink fill when selected. The two heights are 26/22 on web and 32/28 on phones.
 - Use the platform's own icons. The three sizes for inline text, rows and toolbars are 12/16/20 px on web, caption/body/title3 with Dynamic Type on iOS and 16/20/24 dp on Android. Web icon buttons are 30 px or 24 px for inline actions. Keep 44 pt hit areas on iOS and Material's 48 dp on Android (40 dp for dense toolbars).
+- Phone chat status icons and Bot avatars share a 32 px / pt / dp square in the Chats and Bots lists and the open chat header (status symbols add a small inset to match the Bot face's margin). Use `--phone-chat-icon` on web, `ChatIcon.size` on iOS and `IconSize.chat` on Android. Navigation bars, tab bars, toolbars and Settings lists keep all icons in the same bar at one uniform optical size (20 px on web with 26 px for the padded Bot face, native SF Symbols on iOS with 32 pt for the padded Bot face, `IconSize.bar` = 24 dp on Android). Keep inline marks and unrelated controls at their usual sizes.
 - Centre a symbol on its text. For wrapping labels use **IconRow** with `wrap` on web or **IconLabel** on phones so it stays on the first line. Keep accessible names for standalone marks and icon buttons. Hide decorative icons from screen readers.
 
 ## Design lint
+
+The small element checks catch text glyphs used as icons (`icon-text`), off-scale symbols and compressed Android
+icon buttons (`icon-size`), hand-positioned icons (`icon-offset`) and custom phone dots or filter chips (`part-raw`).
+Use `Count` and `StatusMark` on web instead of writing their CSS classes directly. Use `Kbd` for keyboard labels.
 
 `pnpm design:check` (CI, job "Typecheck, test, build") reads web, iOS and Android and fails on new raw colors,
 font sizes, radii, z-index values, fixed inline styles, inline `<svg>` outside `web/icons.tsx`, own dialogs,

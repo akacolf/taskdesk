@@ -9,7 +9,7 @@
 // `AppServerMapper` is pure (one JSON-RPC message in, events out): the live turn uses it, and so does the reattach
 // after a restart, which reads the relay's lines again from the start (runner.ts codexReattach).
 //
-// The process is the one the SDK would start (codexas.ts on a shared server, codexlocal.ts with Taskdesk's hooks,
+// The process is the one the SDK would start (codexas.ts on a shared server, codexlocal.ts with Dreamshift's hooks,
 // codexlaunch.ts on another place, else the CLI), started by the caller (`spawn`). The turn's config goes in
 // `thread/start` / `thread/resume` as JSON (not as `--config` arguments that every local user can read).
 // Before `turn/start` is accepted nothing happened yet: a process that does not start, does not answer `initialize`,
@@ -19,6 +19,8 @@ import type { ChildProcess } from 'node:child_process';
 import readline from 'node:readline';
 import type { ThreadEvent, ThreadItem } from '@openai/codex-sdk';
 import { sessionHookTrust } from './codexhooks.ts';
+import { type CodexAuth, isTokenRefresh, loginParams, tokenRefreshAnswer } from './codexauth.ts';
+import { recordRawEvent } from './engines/rawrecord.ts';
 
 /** The agent's text as it is written (one piece of an `agent_message` item). */
 export type AgentTextDelta = { type: 'agent_message.delta'; item_id: string; delta: string };
@@ -33,7 +35,7 @@ export type CodexTurnEvent = ThreadEvent | AgentTextDelta | ReasoningDelta | Use
 export type CodexTransport = 'appserver' | 'sdk';
 export const codexTransport = (env: NodeJS.ProcessEnv = process.env): CodexTransport => (env.TASKDESK_CODEX_TRANSPORT === 'sdk' ? 'sdk' : 'appserver');
 
-/** The oldest Codex whose app-server Taskdesk tried (protocol v2 with item deltas, `optOutNotificationMethods`). */
+/** The oldest Codex whose app-server Dreamshift tried (protocol v2 with item deltas, `optOutNotificationMethods`). */
 export const APP_SERVER_MIN = [0, 174, 0] as const;
 
 /** The CLI's version from its `initialize` answer (`userAgent`: "<client>/0.177.1 (…)"); null when it names none. */
@@ -163,6 +165,7 @@ export class AppServerMapper {
   }
 
   feed(m: Rpc): CodexTurnEvent[] {
+    recordRawEvent('codex', m);
     if (m.method === undefined) {
       // A response (to thread/start, thread/resume or turn/start): the ids the turn works with.
       const thread = (m.result?.thread as { id?: unknown } | undefined)?.id;
@@ -251,11 +254,11 @@ function hookEntries(result: Record<string, unknown> | undefined): { key?: strin
   return data.flatMap((d) => (Array.isArray(d.hooks) ? (d.hooks as { key?: string; currentHash?: string; trustStatus?: string }[]) : []));
 }
 
-/** The answer to a request the app-server sends (an approval, an MCP form, a token refresh): Taskdesk runs Codex with
+/** The answer to a request the app-server sends (an approval, an MCP form, a token refresh): Dreamshift runs Codex with
  *  approval `never` and full access, so none should come; any that does is refused, never left waiting. */
 export function serverRequestAnswer(m: Rpc): Rpc | null {
   if (m.method === undefined || m.id === undefined) return null;
-  return { id: m.id, error: { code: -32601, message: `Taskdesk does not answer ${m.method} here.` } };
+  return { id: m.id, error: { code: -32601, message: `Dreamshift does not answer ${m.method} here.` } };
 }
 
 export type CodexSteerResult =
@@ -280,6 +283,11 @@ export type AppServerTurnOptions = {
   onTurnReady?: (turnId: string | null) => void;
   /** Called after a turn completes cleanly: return `{ input }` to run the next queued turn on the same live process. */
   nextTurn?: () => Promise<{ input: string } | null>;
+  /** A teammate's turn on a shared ChatGPT sign-in (codextokens.ts): Codex gets the owner's access token through its
+   *  external sign-in and asks here for a new one; its own home holds no copy of the login. */
+  auth?: CodexAuth;
+  /** The thread's sandbox: a turn has full access (the default); a one-shot (the orchestrator) only reads. */
+  sandbox?: 'read-only' | 'danger-full-access';
 };
 
 /** The Codex CLI's process for one turn (or consecutive queued turns on the same thread), started with `app-server --listen stdio://`. */
@@ -435,6 +443,12 @@ async function* run(spawnChild: AppServerSpawn, opts: AppServerTurnOptions, inpu
     pending.clear();
   };
 
+  /** Codex answers `account/login/start` at once; whether it took the token comes after, as `account/login/completed`. */
+  const refusedLogin = (m: Rpc) => {
+    const p = m.params as { success?: unknown; error?: unknown } | undefined;
+    if (m.method === 'account/login/completed' && p?.success === false) throw new Error(`Codex did not take the shared sign-in: ${typeof p.error === 'string' ? p.error : 'no reason given'}`);
+  };
+
   /** Waits for the answer to request `id`, mapping (and handing back) what comes meanwhile. */
   const answer = async function* (id: number, ms: number, before: string): AsyncGenerator<CodexTurnEvent, Rpc> {
     const deadline = Date.now() + ms;
@@ -443,6 +457,11 @@ async function* run(spawnChild: AppServerSpawn, opts: AppServerTurnOptions, inpu
       if (m === 'abort') throw new Error('aborted');
       if (m === 'timeout') throw new AppServerUnavailable(`Codex app-server did not answer ${before} in time`);
       if (m === 'end') throw new AppServerUnavailable(spawnError ? `Codex app-server did not start: ${(spawnError as Error).message}` : `Codex app-server ended before ${before}: ${stderr.trim().slice(-500)}`);
+      if (opts.auth && isTokenRefresh(m)) {
+        void tokenRefreshAnswer(m, opts.auth).then(write);
+        continue;
+      }
+      if (opts.auth) refusedLogin(m);
       const reply = serverRequestAnswer(m);
       if (reply) {
         write(reply);
@@ -471,15 +490,23 @@ async function* run(spawnChild: AppServerSpawn, opts: AppServerTurnOptions, inpu
   try {
     if (signal?.aborted) throw new Error('aborted');
     const init = yield* answer(request('initialize', {
-      clientInfo: { name: 'taskdesk', title: 'Taskdesk', version: '1' },
-      capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: OPT_OUT },
+      clientInfo: { name: 'taskdesk', title: 'Dreamshift', version: '1' },
+      // External sign-in (a shared login, opts.auth) is an experimental method of the app-server.
+      capabilities: { experimentalApi: !!opts.auth, requestAttestation: false, optOutNotificationMethods: OPT_OUT },
     }), opts.startMs ?? 60_000, 'initialize');
     if (init.error) throw new AppServerUnavailable(`Codex app-server refused initialize: ${init.error.message ?? ''}`);
     const version = appServerVersion(init.result?.userAgent);
     if (!version || !versionAtLeast(version, APP_SERVER_MIN)) throw new AppServerUnavailable(`Codex ${version?.join('.') ?? '(unknown version)'} is older than ${APP_SERVER_MIN.join('.')}`);
     write({ method: 'initialized' });
+    if (opts.auth) {
+      // The owner's current token (renewed first when it is about to expire); a failure is the turn's: the sign-in is gone.
+      const tokens = await opts.auth.tokens(signal);
+      const login = yield* answer(request('account/login/start', loginParams(tokens)), 60_000, 'account/login/start');
+      if (login.error?.code === -32601) throw new AppServerUnavailable('Codex app-server has no external sign-in');
+      if (login.error) throw new Error(`Codex did not take the shared sign-in: ${login.error.message ?? ''}`);
+    }
     // Hooks (codexhooks.ts): the app-server runs only trusted ones and has no flag that trusts them all, as exec has.
-    // Taskdesk's own (the turn's config) are trusted by their hash; so are those of the person and the repository that
+    // Dreamshift's own (the turn's config) are trusted by their hash; so are those of the person and the repository that
     // Codex lists for the folder, as exec's flag trusted them.
     const hooks = opts.config.hooks && typeof opts.config.hooks === 'object' ? (opts.config.hooks as Parameters<typeof sessionHookTrust>[0]) : null;
     const own = hooks ? sessionHookTrust(hooks) : [];
@@ -496,7 +523,7 @@ async function* run(spawnChild: AppServerSpawn, opts: AppServerTurnOptions, inpu
       ...(opts.model ? { model: opts.model } : {}),
       cwd: opts.cwd,
       approvalPolicy: 'never',
-      sandbox: 'danger-full-access',
+      sandbox: opts.sandbox ?? 'danger-full-access',
       config,
     };
     const resumed = !!opts.threadId;
@@ -509,12 +536,12 @@ async function* run(spawnChild: AppServerSpawn, opts: AppServerTurnOptions, inpu
     }
     yield* mapper.feed(t);
     if (own.length) {
-      // Taskdesk's hooks check a Bot's level: a turn without them would run unchecked. The thread must list each one as
+      // Dreamshift's hooks check a Bot's level: a turn without them would run unchecked. The thread must list each one as
       // trusted, else the turn runs through exec (its flag trusts them).
       const listed = yield* answer(request('hooks/list', { threadId: mapper.threadId }), 60_000, 'hooks/list');
       const trusted = new Set(hookEntries(listed.result).filter((h) => h.trustStatus === 'trusted').map((h) => h.key));
       const missing = own.filter((h) => !trusted.has(h.key));
-      if (listed.error || missing.length) throw new AppServerUnavailable(`Codex app-server did not trust Taskdesk's hooks (${listed.error?.message ?? missing.map((h) => h.key).join(', ')})`);
+      if (listed.error || missing.length) throw new AppServerUnavailable(`Codex app-server did not trust Dreamshift's hooks (${listed.error?.message ?? missing.map((h) => h.key).join(', ')})`);
     }
     let currentInput: string | null = input;
     let firstTurn = true;
@@ -561,6 +588,11 @@ async function* run(spawnChild: AppServerSpawn, opts: AppServerTurnOptions, inpu
           await Promise.race([exited, new Promise((r) => setTimeout(r, 1000))]);
           throw new Error(failText());
         }
+        if (opts.auth && isTokenRefresh(m)) {
+          void tokenRefreshAnswer(m, opts.auth).then(write);
+          continue;
+        }
+        if (opts.auth) refusedLogin(m);
         const reply = serverRequestAnswer(m);
         if (reply) {
           write(reply);

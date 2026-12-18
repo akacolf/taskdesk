@@ -188,3 +188,17 @@ test('restore detects a same-size edit made within the index timestamp', () => {
   assert.deepEqual(restore.filesChanged, ['a.txt']);
   assert.equal(fs.readFileSync(file, 'utf8'), 'one\ntwo\n');
 });
+
+test('restore: a gone task folder stays scoped and never widens to the whole checkout', () => {
+  const dir = repo();
+  const src = path.join(dir, 'src');
+  const snap = parseSnapshot(sh(snapshotScript(src, 'gone', 1)))!;
+  fs.rmSync(src, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'my edit\n');
+  const preview = parseRestore(sh(restoreScript(snap.top, snap.commit, true, src)));
+  assert.equal(preview.canRewind, true);
+  assert.deepEqual((preview.filesChanged ?? []).filter((f) => !f.startsWith('src')), []);
+  sh(restoreScript(snap.top, snap.commit, false, src));
+  assert.equal(fs.readFileSync(path.join(src, 'b.ts'), 'utf8'), 'export const b = 1;\n');
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'my edit\n');
+});

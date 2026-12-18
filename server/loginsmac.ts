@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import { slugOf } from './onepass.ts';
 import { type Sealed, SEALED_V, aadFor, open, seal } from './sealed.ts';
 import { cardLine, loginLine, secretLine, sourceOf } from './macprompt.ts';
+import { homeData } from './datahome.ts';
 
 /** A sealed connector's approval on this Mac (docs/security-model.md "Connector sign-ins: the device mints the access
  *  token"): the same code as the desktop app's (electron/connmint.cjs). */
@@ -34,13 +35,13 @@ export const _setMintFetch = (f: typeof fetch) => void (minter = connmint.create
 
 /** The signed helper of a release (install.sh fetches it: TaskdeskLogins.app, whose keychain group binds the key to
  *  it; docs/logins.md "Bound to the signed helper"), else the one built on this Mac. */
-export const signedHelperPath = () => path.join(os.homedir(), '.taskdesk', 'bin', 'TaskdeskLogins.app', 'Contents', 'MacOS', 'taskdesk-logins');
+export const signedHelperPath = () => path.join(homeData(), 'bin', 'TaskdeskLogins.app', 'Contents', 'MacOS', 'taskdesk-logins');
 export const loginsHelperPath = () => {
   if (process.env.TASKDESK_LOGINS_HELPER) return process.env.TASKDESK_LOGINS_HELPER;
   const signed = signedHelperPath();
-  return fs.existsSync(signed) ? signed : path.join(os.homedir(), '.taskdesk', 'bin', 'taskdesk-logins');
+  return fs.existsSync(signed) ? signed : path.join(homeData(), 'bin', 'taskdesk-logins');
 };
-export const loginsKeyFile = () => process.env.TASKDESK_LOGINS_KEY_FILE || path.join(os.homedir(), '.taskdesk', 'logins-key.json');
+export const loginsKeyFile = () => process.env.TASKDESK_LOGINS_KEY_FILE || path.join(homeData(), 'logins-key.json');
 export const hasLoginsHelper = () => fs.existsSync(loginsHelperPath());
 /** Whether the helper here carries the keychain group (the signed bundle of a release: a new key is bound to it), as
  *  its `pubkey` says; the hello then names `logins-bind`. Read once per connection (`refreshBind`). */
@@ -172,7 +173,7 @@ export function askText(a: LoginsAsk): { title: string; info: string } {
   const source = sourceOf([...Object.entries(a.vaultNames).map(([slug, name]) => ({ name, manager: a.managers?.[slug] })), ...(a.mint ? [{ name: a.mint.name }] : [])]);
   if (a.kind === 'card') return cardLine({ sites: a.sites, amount: a.amount, card: a.items.map((i) => i.title).join(', '), taskTitle: a.taskTitle, submit: a.submit, source });
   // A connector's sign-in or a key (connseal.ts, `taskdesk secret get`): no site, nothing typed into a page.
-  if (a.mint?.reveal) return { title: `Taskdesk: hand the ${a.mint.name} back to the server?`, info: `Every chat can then use it without asking.\n${[a.reason, source].filter(Boolean).join(' · ')}` };
+  if (a.mint?.reveal) return { title: `Dreamshift: hand the ${a.mint.name} back to the server?`, info: `Every chat can then use it without asking.\n${[a.reason, source].filter(Boolean).join(' · ')}` };
   if (a.kind === 'secret') {
     const base = secretLine({ sites: a.sites, taskTitle: a.taskTitle, minutes: a.minutes, source });
     return a.mint ? { title: base.title, info: `${base.info}\nThis computer refreshes the sign-in itself; the server gets only an access token that ends within an hour.` } : base;
@@ -309,7 +310,7 @@ export async function shareHere(m: Record<string, unknown>, phoneKey: string): P
   if (!hasLoginsHelper()) return { ok: false, error: 'The Touch ID helper is missing on this computer.' };
   const names = req.vaults.map((v) => `• ${v.name}`).join('\n');
   const input = JSON.stringify({
-    title: 'Taskdesk: give your phone these vaults?',
+    title: 'Dreamshift: give your phone these vaults?',
     info: `Your phone is linked with this computer. These vaults are only on this computer so far:\n\n${names}\n\nWith Touch ID your phone gets its own copy: it shows them, opens them with Face ID and approves their logins too. Nothing is readable on the server.`,
     person: req.person,
     purpose: 'keep',

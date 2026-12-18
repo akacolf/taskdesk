@@ -25,6 +25,9 @@ const OLD_DIR = path.join(HOME, '.config', OLD)
 const OLD_CACHE = path.join(HOME, '.cache', OLD)
 const OLD_LINK = path.join(HOME, 'Source', OLD)
 const OLD_BIN = path.join(HOME, '.local', 'bin', OLD)
+/** The links this file makes are named taskdesk: they lead to the kit's file of that name (a shim of dreamshift since
+ *  the next rename, cliname.mjs, which also adds ~/.local/bin/dreamshift beside them). */
+const TD_BIN = path.join(KIT, 'bin', 'taskdesk')
 const MAC = process.platform === 'darwin'
 /** The keys are in the Keychain: macOS, unless TASKDESK_KIT_SECRETS=file picks the file store (tests), as in secrets.mjs.
  *  With the file store `security` never runs and the old services' Keychain items stay as they are (the kit reads none
@@ -46,7 +49,10 @@ const exists = p => {
 /** ~/.config/claude-kit as our compat link to today's folder (not an old folder of its own). */
 const isCompatDir = (p = OLD_DIR) => {
   try {
-    return fs.lstatSync(p).isSymbolicLink() && path.resolve(path.dirname(p), fs.readlinkSync(p)) === path.resolve(CONFIG_DIR)
+    if (!fs.lstatSync(p).isSymbolicLink()) return false
+    if (path.resolve(path.dirname(p), fs.readlinkSync(p)) === path.resolve(CONFIG_DIR)) return true
+    // After the Dreamshift move it points at ~/.config/taskdesk, itself a link to ~/.config/dreamshift: same folder.
+    return fs.realpathSync(p) === fs.realpathSync(CONFIG_DIR)
   } catch {
     return false
   }
@@ -307,13 +313,13 @@ function migrateLinks(kitDir, done) {
   try {
     if (fs.lstatSync(own).isSymbolicLink() && fs.readlinkSync(own).endsWith(`/bin/${OLD}`)) {
       fs.unlinkSync(own)
-      fs.symlinkSync(BIN, own)
-      done.push(`${own} → ${BIN}`)
+      fs.symlinkSync(TD_BIN, own)
+      done.push(`${own} → ${TD_BIN}`)
     }
   } catch {}
   if (exists(OLD_BIN) && fs.lstatSync(OLD_BIN).isSymbolicLink()) {
     const own = path.join(path.dirname(OLD_BIN), 'taskdesk')
-    if (!exists(own)) fs.symlinkSync(BIN, own)
+    if (!exists(own)) fs.symlinkSync(TD_BIN, own)
     fs.unlinkSync(OLD_BIN)
     done.push(`${OLD_BIN} removed (the command is taskdesk)`)
   }

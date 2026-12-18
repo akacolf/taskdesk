@@ -1,7 +1,7 @@
 // Codex on the person's own computer (the "my computer" place, macplace.ts; codexAwayFor in runner.ts): the SDK starts
 // codexlaunch.ts, the broker (codexbroker.ts) starts that computer's own `codex` through the channel (macagent.ts ↔
 // macchannel.ts) in the folder there, with the turn's token as the first line of its stdin (the channel passes no
-// TASKDESK_* env), and its Taskdesk tools go through that computer's service and the channel back to the server.
+// TASKDESK_* env), and its Dreamshift tools go through that computer's service and the channel back to the server.
 import { test, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { until } from "./testuntil.ts";
@@ -42,7 +42,6 @@ fs.writeFileSync(
       {
         id: "ann",
         name: "Ann",
-        logins: ["ann@example.com"],
         linuxUser: "td-ann",
         admin: true,
         git: { name: "ann", email: "ann@example.com" },
@@ -146,7 +145,7 @@ const calls: { task: string; connector: string; body: unknown }[] = [];
 mc.setWhois(async () => ({
   node: { id: "nMac", name: "anns-mac" },
   os: "macOS",
-  login: "ann@example.com",
+  login: "ann@taskdesk.invalid",
 }));
 const { markSocketConn } = await import("./routes/router.ts");
 const server = http.createServer((_q, r) => r.end());
@@ -188,7 +187,7 @@ test("pair the computer", async () => {
   );
 });
 
-test("Codex on the computer runs there, its token on stdin only, its Taskdesk tools through the channel", async () => {
+test("Codex on the computer runs there, its token on stdin only, its Dreamshift tools through the channel", async () => {
   const t = store.createTask({
     prompt: "fix it",
     cwd,

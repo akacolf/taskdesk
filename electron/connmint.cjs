@@ -14,6 +14,7 @@
 'use strict';
 
 const { createECDH } = require('node:crypto');
+const { retryToken, failureText } = require('./tokenretry.cjs');
 
 /** The AAD of a vault item's field (server/pwstore.ts fieldAad). */
 function fieldAad(person, vault, item, field) {
@@ -21,20 +22,20 @@ function fieldAad(person, vault, item, field) {
   return Buffer.from(`taskdesk-pw/v1\n${person}\n${vault}\n${item}\n${field}`, 'utf8');
 }
 
-/** A Taskdesk vault token (`tdv_…`, server/pwstore.ts tokenOf): its person, vault, private key and public key. */
+/** A Dreamshift vault token (`tdv_…`, server/pwstore.ts tokenOf): its person, vault, private key and public key. */
 function vaultKey(token) {
   const s = String(token ?? '').trim();
-  if (!s.startsWith('tdv_')) throw new Error('Not a Taskdesk vault token.');
+  if (!s.startsWith('tdv_')) throw new Error('Not a Dreamshift vault token.');
   let c;
   try {
     c = JSON.parse(Buffer.from(s.slice(4), 'base64url').toString('utf8'));
   } catch {
-    throw new Error('Not a Taskdesk vault token.');
+    throw new Error('Not a Dreamshift vault token.');
   }
-  if (!c || typeof c.p !== 'string' || typeof c.v !== 'string' || typeof c.k !== 'string') throw new Error('Not a Taskdesk vault token.');
+  if (!c || typeof c.p !== 'string' || typeof c.v !== 'string' || typeof c.k !== 'string') throw new Error('Not a Dreamshift vault token.');
   let priv = Buffer.from(c.k, 'base64url');
   if (priv.length >= 28 && priv.length < 32) priv = Buffer.concat([Buffer.alloc(32 - priv.length), priv]);
-  if (priv.length !== 32) throw new Error('Not a Taskdesk vault token.');
+  if (priv.length !== 32) throw new Error('Not a Dreamshift vault token.');
   const e = createECDH('prime256v1');
   e.setPrivateKey(priv);
   return { person: c.p, vault: c.v, priv, publicKey: e.getPublicKey().toString('base64') };
@@ -139,19 +140,26 @@ function withMintPart(held) {
  * Refreshes at the provider: { accessToken, expiresAt, scope?, refreshToken? } (refreshToken only when the provider
  * sent a new one). A static sign-in hands over its token as it is.
  */
-async function refresh(mint, { fetch: f = fetch, now = Date.now() } = {}) {
+async function refresh(mint, { fetch: f = fetch, now = Date.now(), sleep } = {}) {
   if (mint.kind === 'static') return { accessToken: mint.accessToken, expiresAt: Number(mint.expiresAt) > now ? Number(mint.expiresAt) : now + 24 * 3600_000 };
   const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: mint.refreshToken, client_id: mint.clientId });
   if (mint.clientSecret) body.set('client_secret', mint.clientSecret);
   if (mint.scope) body.set('scope', mint.scope);
   if (mint.resource) body.set('resource', mint.resource);
-  const r = await f(httpsUrl(mint.tokenUrl), { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: body.toString(), signal: AbortSignal.timeout(20_000) });
-  const t = await r.json().catch(() => ({}));
-  if (!r.ok || typeof t.access_token !== 'string' || !t.access_token) {
+  const url = httpsUrl(mint.tokenUrl);
+  // A provider's own blip (a 5xx, `internal_failure`, no answer) is tried again first (tokenretry.cjs).
+  const got = await retryToken(async () => {
+    const r = await f(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: body.toString(), signal: AbortSignal.timeout(20_000) });
+    const t = await r.json().catch(() => ({}));
+    if (r.ok && typeof t.access_token === 'string' && t.access_token) return { ok: true, t };
+    return { ok: false, status: r.status, error: typeof t.error === 'string' ? t.error : undefined, retryAfter: r.headers?.get?.('retry-after') ?? undefined };
+  }, sleep ? { sleep } : {});
+  if (!got.ok) {
     // The provider's own words, never the request (it holds the refresh token).
-    const why = typeof t.error === 'string' ? t.error.slice(0, 60) : `${r.status}`;
-    throw new Error(why === 'invalid_grant' ? 'The provider no longer accepts this sign-in (invalid_grant): sign the connector in again (Settings › Connectors).' : `The provider refused the refresh (${why}).`);
+    const why = got.network ? 'no answer' : typeof got.error === 'string' ? got.error.slice(0, 60) : `${got.status}`;
+    throw new Error(failureText(got.kind, why));
   }
+  const t = got.t;
   const life = Number(t.expires_in) > 0 ? Math.min(Number(t.expires_in), 24 * 3600) : 3600;
   return { accessToken: t.access_token, expiresAt: now + life * 1000, ...(typeof t.scope === 'string' ? { scope: t.scope.slice(0, 4000) } : {}), ...(typeof t.refresh_token === 'string' && t.refresh_token && t.refresh_token !== mint.refreshToken ? { refreshToken: t.refresh_token } : {}) };
 }

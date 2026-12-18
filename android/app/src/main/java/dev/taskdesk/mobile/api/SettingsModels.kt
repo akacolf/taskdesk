@@ -102,9 +102,9 @@ import kotlinx.serialization.Serializable
 
 /** Settings › Team (GET /api/people-admin): who is on this server and how far adding the last person got. */
 /** `invited`: added here and not joined yet (no sign-in, no device); `setup`: root is still at it ("account", "gateway",
- *  "invite"); `invite`: their invite link while it is valid (Taskdesk network servers). */
+ *  "invite"); `invite`: their invite link while it is valid. */
 @Serializable data class AdminPerson(
-    val id: String = "", val name: String = "", val admin: Boolean = false, val login: String = "",
+    val id: String = "", val name: String = "", val admin: Boolean = false,
     val invited: Boolean = false, val setup: String? = null, val invite: AdminInvite? = null,
 )
 /** An invite link and when it ends (ms). */
@@ -115,7 +115,10 @@ import kotlinx.serialization.Serializable
     val name: String? = null, val code: String? = null, val message: String? = null,
 )
 /** `me`: the admin who looks (no role change or Remove on their own row). */
-@Serializable data class PeopleAdmin(val people: List<AdminPerson> = emptyList(), val mesh: Boolean = false, val status: AddStatus = AddStatus(), val me: String? = null)
+/** `solo`: a server for one person (no people.json): its person is the only row, and `commands` make it a team server
+ *  (run once over SSH by an admin; server/addperson.ts soloToTeamCommands). */
+@Serializable data class PeopleAdmin(val people: List<AdminPerson> = emptyList(), val mesh: Boolean = false, val status: AddStatus = AddStatus(), val me: String? = null, val solo: SoloTeam? = null)
+@Serializable data class SoloTeam(val commands: List<String> = emptyList())
 /** POST /api/people-admin/:id {admin} and DELETE /api/people-admin/:id (the fields the page uses). */
 @Serializable data class PersonRole(val id: String = "", val admin: Boolean = false)
 @Serializable data class PersonRemoved(val id: String = "", val name: String = "", val rid: String? = null, val note: String? = null)

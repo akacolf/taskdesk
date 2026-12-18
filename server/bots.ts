@@ -6,6 +6,7 @@ import type { ChatEvent, Task } from './store.ts';
 import { costOf, paidOf, paidPerUse, tokensOfRow, type LedgerRow, type UsageRow } from './usagelog.ts';
 import { botDirOf, slugOf } from '../web/botdir.ts';
 import { instantOf, wallOf } from '../web/wallclock.ts';
+import { clip } from '../web/imagerefs.ts';
 
 /** Optional AI usage limit (provider-agnostic across all AI engines; off by default).
  *  `subscription`: percentage of the owner's weekly subscription capacity (`1..100`).
@@ -38,11 +39,86 @@ export function aiLimitState(limit: AiLimit | null | undefined, usage: { subPct:
   return limit.usd <= 0 ? 'ok' : usage.paidUsd >= limit.usd ? 'over' : usage.paidUsd >= limit.usd * 0.8 ? 'near' : 'ok';
 }
 
-/** Actual pay-per-use $ spend (OpenRouter, API keys, metered calls) of the Bot and its workers; subscription calls = $0. */
-export function paidSpentOf(ids: Set<string>, rows: UsageRow[]): number {
+/** Actual pay-per-use $ spend (OpenRouter, API keys, metered calls) of the Bot and its workers; subscription calls = $0.
+ *  `rows` may also be the per-task sums of `sumsByTask` (one pass for many Bots). */
+export function paidSpentOf(ids: Set<string>, rows: UsageRow[] | Map<string, number>): number {
+  return Math.round(sumOf(ids, rows, paidOf) * 100) / 100;
+}
+
+/** `value` of the rows, summed per task: read once, then asked for every Bot. */
+export function sumsByTask(rows: UsageRow[], value: (r: UsageRow) => number): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const r of rows) if (r.task) m.set(r.task, (m.get(r.task) ?? 0) + value(r));
+  return m;
+}
+
+function sumOf(ids: Set<string>, rows: UsageRow[] | Map<string, number>, value: (r: UsageRow) => number): number {
   let c = 0;
-  for (const r of rows) if (r.task && ids.has(r.task)) c += paidOf(r);
-  return Math.round(c * 100) / 100;
+  if (rows instanceof Map) for (const id of ids) c += rows.get(id) ?? 0;
+  else for (const r of rows) if (r.task && ids.has(r.task)) c += value(r);
+  return c;
+}
+
+type Use = { cost: number; tok: number };
+/** One owner's subscription use of a week, per provider in all and per task: read once, then asked for every Bot
+ *  (`subscriptionPctFrom`). Walking every row for every Bot made the Bots list take seconds. */
+export type SubLedger = { owner: Map<string, Use>; byTask: Map<string, Map<string, Use>> };
+
+export function subLedgerOf(rows: LedgerRow[], owner?: string | null): SubLedger {
+  const sl: SubLedger = { owner: new Map(), byTask: new Map() };
+  const add = (m: Map<string, Use>, k: string, cost: number, tok: number) => {
+    const u = m.get(k) ?? (m.set(k, { cost: 0, tok: 0 }), m.get(k)!);
+    u.cost += cost;
+    u.tok += tok;
+  };
+  for (const r of rows) {
+    if (owner && r.p && r.p !== owner) continue;
+    let key: string;
+    let cost = 0;
+    let tok: number;
+    if ('antigravityTokens' in r) {
+      key = 'antigravity';
+      tok = r.antigravityTokens;
+    } else {
+      if (paidPerUse(r) || (r.v && LOCAL_PROVIDERS.has(r.v))) continue;
+      key = r.v || 'claude';
+      cost = costOf(r);
+      tok = tokensOfRow(r);
+    }
+    add(sl.owner, key, cost, tok);
+    if (r.task) add(sl.byTask.get(r.task) ?? (sl.byTask.set(r.task, new Map()), sl.byTask.get(r.task)!), key, cost, tok);
+  }
+  return sl;
+}
+
+/** Percentage of the owner's weekly subscription capacity used by the Bot and its workers (`ids`) across all
+ *  subscription providers, from the owner's `subLedgerOf`. */
+export function subscriptionPctFrom(ids: Set<string>, sl: SubLedger, planPct?: Partial<Record<string, number>>): number {
+  const bot = new Map<string, Use>();
+  for (const id of ids)
+    for (const [k, u] of sl.byTask.get(id) ?? []) {
+      const b = bot.get(k) ?? (bot.set(k, { cost: 0, tok: 0 }), bot.get(k)!);
+      b.cost += u.cost;
+      b.tok += u.tok;
+    }
+  let maxPct = 0;
+  for (const [k, b] of bot) {
+    if (b.cost <= 0 && b.tok <= 0) continue;
+    const o = sl.owner.get(k) ?? { cost: 0, tok: 0 };
+    const live = planPct?.[k];
+    let pct: number;
+    if (typeof live === 'number' && Number.isFinite(live) && live >= 0) {
+      // Cost when both have one; tokens when the Bot's model has no list price (cost 0) but the owner's rows do.
+      const share = o.cost > 0 && b.cost > 0 ? Math.min(1, b.cost / o.cost) : o.tok > 0 ? Math.min(1, b.tok / o.tok) : 0;
+      pct = live * share;
+    } else if (b.cost > 0) {
+      pct = (b.cost / WEEKLY_SUBSCRIPTION_FALLBACK_USD) * 100;
+    } else {
+      pct = (b.tok / WEEKLY_SUBSCRIPTION_FALLBACK_TOKENS) * 100;
+    }
+    if (pct > maxPct) maxPct = pct;
+  }
+  return Math.round(maxPct * 10) / 10;
 }
 
 /** Percentage of the owner's weekly subscription capacity used by the Bot and its workers across all subscription providers. */
@@ -51,45 +127,7 @@ export function subscriptionPctOf(
   rows: LedgerRow[],
   opts?: { owner?: string | null; planPct?: Partial<Record<string, number>> },
 ): number {
-  const byProvider = new Map<string, { botCost: number; ownerCost: number; botTok: number; ownerTok: number }>();
-  const get = (k: string) => byProvider.get(k) ?? (byProvider.set(k, { botCost: 0, ownerCost: 0, botTok: 0, ownerTok: 0 }), byProvider.get(k)!);
-  for (const r of rows) {
-    if (opts?.owner && r.p && r.p !== opts.owner) continue;
-    const isBot = !!r.task && ids.has(r.task);
-    if ('antigravityTokens' in r) {
-      const b = get('antigravity');
-      b.ownerTok += r.antigravityTokens;
-      if (isBot) b.botTok += r.antigravityTokens;
-      continue;
-    }
-    if (paidPerUse(r) || (r.v && LOCAL_PROVIDERS.has(r.v))) continue;
-    const key = r.v || 'claude';
-    const b = get(key);
-    const cost = costOf(r);
-    const tok = tokensOfRow(r);
-    b.ownerCost += cost;
-    b.ownerTok += tok;
-    if (isBot) {
-      b.botCost += cost;
-      b.botTok += tok;
-    }
-  }
-  let maxPct = 0;
-  for (const [k, b] of byProvider) {
-    if (b.botCost <= 0 && b.botTok <= 0) continue;
-    const live = opts?.planPct?.[k];
-    let pct: number;
-    if (typeof live === 'number' && Number.isFinite(live) && live >= 0) {
-      const share = b.ownerCost > 0 ? Math.min(1, b.botCost / b.ownerCost) : b.ownerTok > 0 ? Math.min(1, b.botTok / b.ownerTok) : 0;
-      pct = live * share;
-    } else if (b.botCost > 0) {
-      pct = (b.botCost / WEEKLY_SUBSCRIPTION_FALLBACK_USD) * 100;
-    } else {
-      pct = (b.botTok / WEEKLY_SUBSCRIPTION_FALLBACK_TOKENS) * 100;
-    }
-    if (pct > maxPct) maxPct = pct;
-  }
-  return Math.round(maxPct * 10) / 10;
+  return subscriptionPctFrom(ids, subLedgerOf(rows, opts?.owner), opts?.planPct);
 }
 
 /** What the Bot may do without asking (everything above it becomes a card). */
@@ -146,6 +184,19 @@ export function automaticFace(_topic = '', _existing: string[] = []) {
 
 export { slugOf };
 
+/** The Bot once these people left it: its manager is the owner again when theirs left, and with nobody else on the team
+ *  there is nobody else to ask. */
+export function withoutPeople(b: Bot, gone: (id: string) => boolean): Bot {
+  const team = (b.team ?? []).filter((p) => !gone(p));
+  const bot: Bot = { ...b, team };
+  if (!team.length) {
+    delete bot.team;
+    delete bot.notify;
+  }
+  if (bot.manager && !team.includes(bot.manager)) delete bot.manager;
+  return bot;
+}
+
 /** Whether an agent's change would raise a Bot's budget. A new Bot starts with no budget. */
 export function raisesBudget(prev: Pick<Bot, 'budget'> | null | undefined, next: Pick<Bot, 'budget'>): boolean {
   return next.budget > (prev?.budget ?? 0);
@@ -156,7 +207,8 @@ export function raisesBudget(prev: Pick<Bot, 'budget'> | null | undefined, next:
  * an error text for bad input. `metric` is the agent's status line; `off: true` is handled by the caller.
  */
 export function botFrom(body: Record<string, unknown>, prev: Bot | null | undefined, taskId: string, now = Date.now(), existingFaces: string[] = []): Bot | { error: string } {
-  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : undefined);
+  // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+  const str = (v: unknown, max: number) => (typeof v === 'string' ? clip(v.trim(), max) : undefined);
   const name = str(body.name, 40) ?? prev?.name;
   if (!name) return { error: 'Give the Bot a name.' };
   const job = str(body.job, 600) ?? prev?.job;
@@ -278,10 +330,8 @@ export function familyOf(taskId: string, tasks: Pick<Task, 'id' | 'parentTaskId'
 }
 
 /** Dollars of AI use of the Bot and its workers in `rows` (list-price equivalent): shown, never capped. */
-export function spentOf(ids: Set<string>, rows: UsageRow[]): number {
-  let c = 0;
-  for (const r of rows) if (r.task && ids.has(r.task)) c += costOf(r);
-  return Math.round(c * 100) / 100;
+export function spentOf(ids: Set<string>, rows: UsageRow[] | Map<string, number>): number {
+  return Math.round(sumOf(ids, rows, costOf) * 100) / 100;
 }
 
 export type BudgetState = 'ok' | 'near' | 'over';
@@ -289,7 +339,7 @@ export const budgetState = (budget: number, spent: number): BudgetState => (budg
 
 const PR = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
 /** Pull requests the Bot named in the last week (its messages, done cards and links): its "shipped" count. */
-export function shippedOf(events: ChatEvent[], since: number): string[] {
+export function shippedOf(events: readonly ChatEvent[], since: number): string[] {
   const seen = new Set<string>();
   for (const e of events) {
     if (e.at < since || e.hidden) continue;
@@ -327,7 +377,7 @@ export type BotStats = {
   pending?: Task['pending'];
   working: boolean;
   status: Task['status'];
-  /** Set on the fixed Bots of Taskdesk: the personal assistant (`whatsapp`: the chat task of channels.ts, run from a
+  /** Set on the fixed Bots of Dreamshift: the personal assistant (`whatsapp`: the chat task of channels.ts, run from a
    *  messenger) and the Inbox manager (`inbox`: server/inboxmanager.ts). */
   channel?: 'whatsapp' | 'inbox';
   wa?: AssistantInfo;
@@ -430,7 +480,25 @@ export function assistantStats(
   };
 }
 
-export function statsOf(t: Task, events: ChatEvent[], aiCost: number, now = Date.now(), tz?: string | null, aiUsage: { subPct: number; paidUsd: number } = { subPct: 0, paidUsd: 0 }): BotStats {
+/** Why a Bot stopped on an error or a wait (`pending === 'limit'`), matching `web/rowstatus.ts`. */
+export function stuckReason(
+  t: Pick<Task, 'pending' | 'updatedAt' | 'limitNoModel' | 'limitRemoved' | 'limitLogin' | 'limitFailed'>,
+): { why: string; since: number } | null {
+  if (t.pending === 'error') return { why: 'error', since: t.updatedAt };
+  if (t.pending !== 'limit') return null;
+  const why = t.limitFailed
+    ? 'turn failed'
+    : t.limitNoModel || t.limitRemoved
+      ? 'no model'
+      : t.limitLogin
+        ? 'login expired'
+        : 'usage limit';
+  return { why, since: t.updatedAt };
+}
+
+/** `events`: the Bot's chat, or the count of PRs it shipped in the last 7 days when the caller keeps that count
+ *  (routes/bots.ts: reading every Bot's whole chat on each list build stalled the server). */
+export function statsOf(t: Task, events: readonly ChatEvent[] | number, aiCost: number, now = Date.now(), tz?: string | null, aiUsage: { subPct: number; paidUsd: number } = { subPct: 0, paidUsd: 0 }): BotStats {
   const bot = t.bot!;
   const jobs = t.workflow?.jobs ?? [];
   const runs = jobs.map((j) => j.lastRunAt ?? 0).filter(Boolean);
@@ -441,11 +509,10 @@ export function statsOf(t: Task, events: ChatEvent[], aiCost: number, now = Date
   // Paused after failed runs (countFailure in runner.ts) is stuck; a routine the person paused by hand is not.
   const paused = jobs.find((j) => j.paused && (j.failures ?? 0) >= 3);
   const stuck =
-    t.pending === 'error' ? { why: 'error', since: t.updatedAt }
-    : t.pending === 'limit' ? { why: 'usage limit', since: t.updatedAt }
-    : limitState === 'over' ? { why: 'AI usage limit reached', since: t.updatedAt }
+    stuckReason(t)
+    ?? (limitState === 'over' ? { why: 'AI usage limit reached', since: t.updatedAt }
     : paused ? { why: 'paused after failed runs', since: paused.paused! }
-    : null;
+    : null);
   return {
     id: t.id,
     title: t.title,
@@ -457,7 +524,7 @@ export function statsOf(t: Task, events: ChatEvent[], aiCost: number, now = Date
     aiSubPct: aiUsage.subPct,
     aiPaid: aiUsage.paidUsd,
     aiLimitState: limitState,
-    shipped: shippedOf(events, now - 7 * 86_400_000).length,
+    shipped: typeof events === 'number' ? events : shippedOf(events, now - 7 * 86_400_000).length,
     tally: jobs.reduce((a, j) => ({ checks: a.checks + (j.tally?.checks ?? 0), runs: a.runs + (j.tally?.runs ?? 0), quiet: a.quiet + (j.tally?.quiet ?? 0) }), { checks: 0, runs: 0, quiet: 0 }),
     lastWake: runs.length ? Math.max(...runs) : null,
     nextWake: next.length ? Math.min(...next) : null,
@@ -482,7 +549,7 @@ export function botNote(t: Pick<Task, 'id' | 'title'> & { bot: Bot }, n: string,
   const teamNote = crew
     ? `\n\nYour team: ${crew.join(', ')}. Your thread works like a group chat: each of them may write in it, and a message from anyone but ${names!.owner} starts with who wrote it. Answer the person who asked, by name, and keep the others in the loop when it concerns them; input of one is not a decision of the others when they disagree: say so and ask the manager. ${b.notify === 'team' ? `When you need someone, your card goes to everyone on the team: the first answer counts.` : `Your manager is ${names!.manager}: your cards go to ${names!.manager}'s Needs you, so address them to ${names!.manager}; ask the others only by name in your message.`}`
     : '';
-  return `[Taskdesk: you are the Bot "${botTitle(b)}", a standing agent of ${n} with a job that does not end. This is one wake-up: a fresh, short session (not the Bot's chat).
+  return `[Dreamshift: you are the Bot "${botTitle(b)}", a standing agent of ${n} with a job that does not end. This is one wake-up: a fresh, short session (not the Bot's chat).
 
 Your job: ${b.job}${companyLine(b.company)}${unitNote}
 
@@ -490,7 +557,7 @@ Your job: ${b.job}${companyLine(b.company)}${unitNote}
 2. Call \`mcp__taskdesk__run_input\`: what woke you (the gate's output), your company budget left this month, cards still open for ${n}, and your work list.
 3. Work toward the outcome. Your level is ${b.level} (${LEVELS[b.level]}): ${levelRule(b.level)} Standing approvals of ${n} in bot.md (e.g. an email text ${n} approved once) count as approved; follow them exactly. Anything else above your level: one ask_user card with your recommendation first. Big or parallel work you may split over several wake-ups: keep its details in threads.md. ${workRule(t.id, n)} Money: your budget is for real company spend (domains, mailboxes, tools), not your AI use. A payment within what is left this month you may start (card_fill still asks ${n} on the phone); above it, a card first. Record every payment at once: POST /api/tasks/${t.id}/bot {"spend": {"usd": <dollars>, "what": "<what, from whom>"}}.
 4. Before you end: add one line to journal.md (\`YYYY-MM-DD HH:MM · what you did · result\`), update threads.md and your work list, put real lessons (corrections from ${n}, facts you had to find out) into memory.md (short, no logs; keep it under about 3 KB: merge and drop old lines), and set your status line with the \`api\` tool: POST /api/tasks/${t.id}/bot {"metric": "<state of your outcome in a few words>"}.
-Cards (ask_user) and report_done land in the Bot's thread; ${n}'s answer to your card comes back to this session.${connectors ? ` Connectors in this wake-up: ${connectors.length ? connectors.join(', ') : 'none'} (plus Taskdesk's tools); when you need another one, call \`schedule\` again with the same cron and prompt and add it to \`connectors\`.` : ''}${teamNote}]\n\n`;
+Cards (ask_user) and report_done land in the Bot's thread; ${n}'s answer to your card comes back to this session.${connectors ? ` Connectors in this wake-up: ${connectors.length ? connectors.join(', ') : 'none'} (plus Dreamshift's tools); when you need another one, call \`schedule\` again with the same cron and prompt and add it to \`connectors\`.` : ''}${teamNote}]\n\n`;
 }
 
 /** How a Bot keeps its work list (web/worklist.ts): in every wake-up and in its chat. */

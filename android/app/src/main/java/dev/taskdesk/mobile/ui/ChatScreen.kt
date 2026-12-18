@@ -95,6 +95,7 @@ import dev.taskdesk.mobile.ChatLinks
 import dev.taskdesk.mobile.ChatScroll
 import dev.taskdesk.mobile.Cites
 import dev.taskdesk.mobile.Drafts
+import dev.taskdesk.mobile.FileNames
 import dev.taskdesk.mobile.Media
 import dev.taskdesk.mobile.PlanRules
 import dev.taskdesk.mobile.Priority
@@ -193,7 +194,7 @@ class TaskActions(
 
 /** The reply box's side: send (text, files, a voice message) and dictation. */
 class ReplyActions(
-    val send: (text: String, askId: String?, files: List<android.net.Uri>, voice: ByteArray?, failed: (String) -> Unit) -> Unit,
+    val send: (text: String, askId: String?, files: List<android.net.Uri>, voice: ByteArray?, failed: (String, List<android.net.Uri>) -> Unit) -> Unit,
     val dictate: (ByteArray, (String) -> Unit) -> Unit,
 )
 
@@ -304,11 +305,17 @@ fun ChatScreen(
     val toolRuns = remember(rowsAll) { ToolGroups.runs(rowsAll) }
     val rows = remember(rowsAll, toolRuns) { ToolGroups.collapse(rowsAll, toolRuns) }
     val archiveUnder = if (task == null) null else Cards.replyArchive(events, dock, task.busy, task.status)
+    val archiveLabel = when {
+        task?.bot != null && task.channel == null -> tr("Back to Bots")
+        task?.hasWorkflow == true -> tr("Back to Scheduled")
+        else -> tr("Archive##verb")
+    }
     // The person's "Steps in the chat" (TurnFold.kt, web/turnfold.ts): finished turns fold into one line "Worked for
     // 2m 3s", or steps leave the chat. A turn that still runs never folds.
     val live = task != null && (task.busy || task.status == "working")
     val stepsMode = TurnFold.Mode.of(chatSteps) ?: TurnFold.Mode.FOLD
     val shown = remember(rows, toolRuns, stepsMode, live, taskTurnStartedAt) { TurnFold.shown(rows, toolRuns, stepsMode, live, taskTurnStartedAt) }
+    val archiveInline = archiveUnder != null && (shown.lastOrNull() as? TurnFold.Shown.One)?.e?.id == archiveUnder
     val turnFiles = remember(rows, toolRuns, shown, live, taskTurnStartedAt) { TurnFold.turnFiles(rows, toolRuns, shown, live, taskTurnStartedAt) }
     var openTurns by remember(taskId) { mutableStateOf(emptySet<String>()) }
     var loadedFolds by remember(taskId) { mutableStateOf<Map<String, List<ChatEvent>>>(emptyMap()) }
@@ -317,7 +324,9 @@ fun ChatScreen(
     // One scroll state per chat, never kept from another task or an earlier visit: a chat always opens at its bottom.
     val list = remember(taskId) { LazyListState() }
     // The draft and its quote are kept per task on this phone (Drafts.kt): leaving the task or the app keeps them.
-    var draft by remember(taskId) { mutableStateOf(if (taskId != null) Drafts.get(ctx, taskId) else "") }
+    // A fork's draft lists the message's files (Store `branch`): they show as tiles.
+    val opened = remember(taskId) { Attachments.restore(if (taskId != null) Drafts.get(ctx, taskId) else "") }
+    var draft by remember(taskId) { mutableStateOf(opened.first) }
     LaunchedEffect(taskId, draft) { if (taskId != null) Drafts.set(ctx, taskId, draft) }
     var menu by remember { mutableStateOf(false) }
     var details by remember(boxId) { mutableStateOf(false) }
@@ -353,7 +362,7 @@ fun ChatScreen(
         limitOffers = loader(t.provider, away)
     }
     var showLinks by remember { mutableStateOf(false) }
-    var files by remember(taskId) { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    var files by remember(taskId) { mutableStateOf(opened.second.map(FileNames::serverUri)) }
     val speaker = rememberMessageSpeaker()
     var pendingReacts by remember(taskId) { mutableStateOf<Map<String, List<Reactions.Pending>>>(emptyMap()) }
     var editingQueued by remember(taskId) { mutableStateOf(emptySet<String>()) }
@@ -491,6 +500,14 @@ fun ChatScreen(
             }
         }
     }
+    /** A message on its way back into the reply box: its files become tiles and its quote shows above the box. Returns its text. */
+    fun takeBack(raw: String, eventId: String): String {
+        val back = QueuedEdit.restore(raw, events, eventId)
+        if (back.quote != null) setQuote(back.quote, back.sourceId)
+        val (text, sent) = Attachments.restore(back.text + back.files, files.count { isImageUri(ctx, it) })
+        files = files + sent.map(FileNames::serverUri)
+        return text
+    }
     fun editQueuedMessage(e: ChatEvent) {
         if (offline || taskId == null || e.id in editingQueued) return
         editingQueued = editingQueued + e.id
@@ -498,10 +515,9 @@ fun ChatScreen(
             editingQueued = editingQueued - e.id
             if (ok) {
                 cancelled = cancelled + e.id
-                val restored = QueuedEdit.restore(e.text.orEmpty(), events, e.id)
-                if (restored.quote != null) setQuote(restored.quote, restored.sourceId)
-                if (restored.text.isNotEmpty()) {
-                    draft = if (draft.isBlank()) restored.text else restored.text + "\n\n" + draft
+                val text = takeBack(e.text.orEmpty(), e.id)
+                if (text.isNotEmpty()) {
+                    draft = if (draft.isBlank()) text else text + "\n\n" + draft
                 }
                 focusAsk++
             }
@@ -551,10 +567,10 @@ fun ChatScreen(
             cards.explain, cards.remindOption, cards.remindStep, cards.run, cards.next, cards.todo,
             { dev.taskdesk.mobile.KeyHints.tapped(ctx, "archive"); cards.archive() },
             { url -> if (PreviewTap.of(url, taskPages) == PreviewTap.Result.Other) cards.openUrl(url) else chatLinks.openUri(url) },
-            cards.openBrowser, cards.answer, cards.stackPick, cards.stackUndo, cards.stackAsk, cards.stackClose, cards.tick, cards.openApproval,
+            cards.openBrowser, cards.answer, cards.stackPick, cards.stackUndo, cards.stackAsk, cards.stackFlush, cards.stackClose, cards.tick, cards.openApproval,
         )
     }
-    val total = shown.size + (if (dockCard != null) 1 else 0)
+    val total = shown.size + (if (dockCard != null) 1 else 0) + (if (archiveUnder != null && !archiveInline) 1 else 0)
     var follow by remember(taskId) { mutableStateOf(true) }
     var leftAt by remember(taskId) { mutableStateOf<Int?>(null) }
     val dragged by list.interactionSource.collectIsDraggedAsState()
@@ -589,7 +605,7 @@ fun ChatScreen(
     }
     val handleNoticeAction: (dev.taskdesk.mobile.gen.Action) -> Unit = { a ->
         when (a.key) {
-            dev.taskdesk.mobile.gen.ActionKey.RETRY -> if (!a.arg.isNullOrEmpty()) reply.send(a.arg, null, emptyList(), null) {}
+            dev.taskdesk.mobile.gen.ActionKey.RETRY -> if (!a.arg.isNullOrEmpty()) reply.send(a.arg, null, emptyList(), null) { _, _ -> }
             dev.taskdesk.mobile.gen.ActionKey.SWITCH_ACCOUNT -> onAccounts?.invoke(false)
             dev.taskdesk.mobile.gen.ActionKey.SIGN_IN -> onAccounts?.invoke(true)
             dev.taskdesk.mobile.gen.ActionKey.MOVE -> {
@@ -615,7 +631,8 @@ fun ChatScreen(
             lastRowId = lastRowId, me = me, nameOf = nameOf, picks = picks, answers = answers, doneAnswers = doneAnswers,
             toolRuns = toolRuns, activeNoticeIds = activeNoticeIds, cites = cites, replies = replies,
             pendingReacts = pendingReacts, canReact = canReact, speakingId = speaker.speakingId,
-            voiceBusy = voiceBusy, sendingNow = sendingNow, editingQueued = editingQueued, archiveUnder = archiveUnder,
+            voiceBusy = voiceBusy, sendingNow = sendingNow, editingQueued = editingQueued,
+            archiveUnder = if (archiveInline) archiveUnder else null, archiveLabel = archiveLabel,
             hasBotSheet = botSheet != null, openTask = openTask, copyStepInput = copyStepInput,
             onFork = branch, onRewind = { rewind = it },
             onQuote = { q, rid -> showQuoted(q, replyId = rid) },
@@ -736,14 +753,8 @@ fun ChatScreen(
                         }
                     },
                     files = files,
-                    onFiles = { next ->
-                        val added = if (next.size > files.size) next.drop(files.size) else emptyList()
-                        var n = files.count { isImageUri(ctx, it) }
-                        var updated = draft
-                        added.forEach { u -> if (isImageUri(ctx, u)) updated = Attachments.insertRef(updated, ++n) }
-                        draft = updated
-                        files = next
-                    },
+                    // An added image only goes into the attachments, never as "[image #n]" into the text.
+                    onFiles = { next -> files = next },
                     onFolderRef = if (previewApi != null && !offline && task?.incognito != true) ({ folderRefFromAt = false; folderRef = true }) else null,
                     onInsertRef = { n -> draft = Attachments.insertRef(draft, n) },
                     onRemoveImage = { n -> draft = Attachments.dropRef(draft, n) },
@@ -758,17 +769,22 @@ fun ChatScreen(
                             if (localCmd != null) { pick(localCmd); return@send }
                         }
                         val text = Quotes.withQuote(draft.trim(), quote)
-                        reply.send(text, dock.ask?.id, files, null) { back ->
+                        val sentFiles = files
+                        // A send can fail immediately when offline. Clear before the callback can restore the draft.
+                        draft = ""
+                        files = emptyList()
+                        setQuote(null)
+                        reply.send(text, dock.ask?.id, sentFiles, null) { back, backFiles ->
+                            files = backFiles + files.filter { it !in backFiles }
                             val (q, rest) = Quotes.split(back)
                             if (q != null && quoteWho == null) setQuote(q)
                             val b = if (q != null) rest.trim() else back
                             draft = Drafts.merge(b, draft)
                             if (taskId != null) Drafts.restore(ctx, taskId, b)
                         }
-                        draft = ""; files = emptyList(); setQuote(null)
                     },
                     onVoice = { wav ->
-                        reply.send(Quotes.withQuote("", quote).trim(), dock.ask?.id, emptyList(), wav) {}
+                        reply.send(Quotes.withQuote("", quote).trim(), dock.ask?.id, emptyList(), wav) { _, _ -> }
                         setQuote(null)
                     },
                     onDictate = { wav ->
@@ -903,6 +919,11 @@ fun ChatScreen(
                             }
                         }
                     }
+                    if (archiveUnder != null && !archiveInline) {
+                        item(key = "reply-archive") {
+                            TextButton(onClick = actions.archive) { Text(archiveLabel) }
+                        }
+                    }
                     if (showLimitCard && task != null && onAccounts != null) {
                         item(key = "limit") {
                             val login = task.limitLogin == true
@@ -941,7 +962,7 @@ fun ChatScreen(
                                 MediaList(Media.of(c))
                                 when (c.kind) {
                                     "done" -> OpenDoneCard(c, openCards)
-                                    "stack" -> StackDockCard(c, StackActions(openCards.stackPick, openCards.stackUndo, openCards.openUrl, openCards.stackAsk, openCards.stackClose))
+                                    "stack" -> StackDockCard(c, StackActions(openCards.stackPick, openCards.stackUndo, openCards.openUrl, openCards.stackAsk, openCards.stackFlush, openCards.stackClose))
                                     else -> OpenAskCard(c, openCards, if (canRun) { index ->
                                         val cmd = c.commands.orEmpty()[index]
                                         terminal = mapOf("kind" to "secret", "askId" to c.id, "index" to index, "command" to cmd.command)
@@ -990,7 +1011,7 @@ fun ChatScreen(
         rewind = rewind,
         onDismissRewind = { rewind = null },
         onRewound = { text ->
-            if (text != null) { draft = Drafts.merge(text, draft); focusAsk++ }
+            if (text != null) { draft = Drafts.merge(takeBack(text, ""), draft); focusAsk++ }
             rewind = null
             onRetryLoad()
         },
@@ -1125,8 +1146,10 @@ private fun ChatTopBar(
                         BotFace(
                             face = bot?.bot?.face ?: task.bot?.face ?: dev.taskdesk.mobile.BotRules.DEFAULT_FACE,
                             state = bot?.let { BotAvatarState.from(it) } ?: BotAvatarState.from(dev.taskdesk.mobile.RowStatus.mark(dev.taskdesk.mobile.RowStatus.input(task, ViewRule.viewOf(task)))),
-                            size = 28.dp,
+                            size = IconSize.chat,
                         )
+                    } else if (task != null) {
+                        ChatStatusMark(dev.taskdesk.mobile.RowStatus.mark(dev.taskdesk.mobile.RowStatus.input(task, ViewRule.viewOf(task))))
                     }
                     Column {
                         Text(task?.title ?: "", maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium.copy(lineHeight = 20.sp))
@@ -1423,6 +1446,7 @@ private fun ChatEventItem(
     sendingNow: Set<String>,
     editingQueued: Set<String>,
     archiveUnder: String?,
+    archiveLabel: String,
     hasBotSheet: Boolean,
     openTask: ((String) -> Unit)?,
     copyStepInput: (suspend (ChatEvent) -> String)?,
@@ -1472,7 +1496,10 @@ private fun ChatEventItem(
                         jobId.isNullOrEmpty() -> null
                         jobId == "inbox" -> tr("Inbox")
                         jobId == "setup" -> tr("Setup")
-                        else -> task?.workflow?.jobs?.firstOrNull { it.id == jobId }?.prompt?.lineSequence()?.firstOrNull()?.trim()?.take(48)
+                        else -> task?.workflow?.jobs?.firstOrNull { it.id == jobId }?.let { job ->
+                            job.title?.takeIf { it.isNotBlank() }?.let { JobNames.tidy(it) }
+                                ?: JobNames.fromPrompt(job.prompt.orEmpty(), 80).ifEmpty { null }
+                        }
                     }
                 },
                 onOpenSchedule = if (task?.workflow != null && hasBotSheet) onOpenSchedule else null,
@@ -1521,7 +1548,7 @@ private fun ChatEventItem(
             )
         }
     }
-    if (e.id == archiveUnder) TextButton(onClick = onArchive) { Text(tr("Archive##verb")) }
+    if (e.id == archiveUnder) TextButton(onClick = onArchive) { Text(archiveLabel) }
 }
 
 @Composable
@@ -1700,7 +1727,7 @@ private fun NewMessagesPill(text: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(Icons.Filled.KeyboardArrowDown, null, tint = p.onInk, modifier = Modifier.size(16.dp))
+        Icon(Icons.Filled.KeyboardArrowDown, null, tint = p.onInk, modifier = Modifier.size(IconSize.inline))
         Text(text, color = p.onInk, style = MaterialTheme.typography.labelMedium)
     }
 }

@@ -23,18 +23,24 @@ enum CameraAccess {
 }
 
 /// A live camera view that reports every QR code it reads (AVFoundation, no extra library). `onCode` runs on the main
-/// thread; the same code is reported again only after it left the picture for a moment.
+/// thread; the same code is reported again only after it left the picture for a moment. `onSeen` (optional) gets every
+/// camera frame's code (nil: none), after `onCode`: to tell a code that stays in the picture from one that came back.
 struct QRScanner: UIViewRepresentable {
     var onCode: (String) -> Void
+    var onSeen: ((String?) -> Void)? = nil
 
     func makeUIView(context: Context) -> ScannerView {
         let v = ScannerView()
         v.onCode = onCode
+        v.onSeen = onSeen
         v.start()
         return v
     }
 
-    func updateUIView(_ v: ScannerView, context: Context) { v.onCode = onCode }
+    func updateUIView(_ v: ScannerView, context: Context) {
+        v.onCode = onCode
+        v.onSeen = onSeen
+    }
 
     static func dismantleUIView(_ v: ScannerView, coordinator: ()) { v.stop() }
 
@@ -45,6 +51,7 @@ struct QRScanner: UIViewRepresentable {
         private let queue = DispatchQueue(label: "dev.taskdesk.qr")
         private var last: String?
         var onCode: ((String) -> Void)?
+        var onSeen: ((String?) -> Void)?
 
         func start() {
             preview.session = session
@@ -74,7 +81,10 @@ struct QRScanner: UIViewRepresentable {
 
         func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {
             let code = objects.compactMap { ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }.first
-            defer { last = code }
+            defer {
+                last = code
+                onSeen?(code)
+            }
             guard let code, code != last else { return }
             onCode?(code)
         }

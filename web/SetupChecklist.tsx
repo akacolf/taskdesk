@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type SetupAction, type SetupChecklist as Checklist, type SetupItemView } from "./api.ts";
 import { StarTick } from "./StarPrompt.tsx";
 import { I } from "./icons.tsx";
-import { Button, Progress, SkeletonRows, StatusMark } from "./ui.tsx";
+import { Button, Progress, Skeleton, SkeletonRows, StatusMark } from "./ui.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 import { SETUP_ITEMS_EVENT, forDevice, progress, progressLine, railGroups, stateLine, withBrowser } from "./setupItems.ts";
 import { clientOs } from "./device.ts";
@@ -133,11 +133,13 @@ export function SetupRail({ onOpenSection, onTerminal, flash }: {
             {i.state !== "todo" && <p className={i.by === "agent" ? "agent" : ""}>{stateLine(i)}</p>}
             {i.state === "todo" && (
               <>
-                <ol className="sc-steps">
-                  {i.manual.steps.map((st) => (
-                    <li key={st}>{tr(st)}</li>
-                  ))}
-                </ol>
+                {i.manual.steps.length > 0 && (
+                  <ol className="sc-steps">
+                    {i.manual.steps.map((st) => (
+                      <li key={st}>{tr(st)}</li>
+                    ))}
+                  </ol>
+                )}
                 <div className="sc-actions">
                   {i.manual.terminal && (
                     <Button variant="primary" size="sm" onClick={() => onTerminal(i.manual.terminal as "github", star)}>
@@ -146,7 +148,16 @@ export function SetupRail({ onOpenSection, onTerminal, flash }: {
                   )}
                   {i.manual.terminal === "github" && <StarTick on={star} onChange={setStar} />}
                   {i.manual.open && !i.manual.terminal && (
-                    <Button size="sm" onClick={() => !onOpenSection(i.manual.open!) && flash(tr("{title}: follow the steps above.", { title: tr(i.title) }))}>
+                    // An item without steps (the phone app) is walked through on the page its button opens: the main action.
+                    <Button
+                      size="sm"
+                      variant={i.manual.steps.length ? undefined : "primary"}
+                      tip={i.manual.open === "add-phone" ? tr("Opens Settings › Environments › Add phone: get the app, then scan the code") : undefined}
+                      onClick={() =>
+                        !onOpenSection(i.manual.open!) &&
+                        flash(i.manual.steps.length ? tr("{title}: follow the steps above.", { title: tr(i.title) }) : tr("{title}: ask the agent in this chat.", { title: tr(i.title) }))
+                      }
+                    >
                       {tr(i.manual.label)}
                     </Button>
                   )}
@@ -178,7 +189,8 @@ export function SetupRail({ onOpenSection, onTerminal, flash }: {
           </span>
         </h3>
         <div className="sc-count">
-          {progressLine(p)}
+          {/* No "0 of 0 done" before the checklist is known: the count shimmers with the list below. */}
+          {data === null ? <Skeleton className="sk-meta sk-w-3" /> : progressLine(p)}
         </div>
         <Progress className="sc-bar" tone="ok" size="sm" value={p.total ? (100 * p.done) / p.total : 0} label={tr("Setup progress")} />
       </div>

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-bothandover-'));
 const data = path.join(dir, 'data');
@@ -440,12 +441,12 @@ test('the recipient’s own agent may take an offer for them; the moved task run
   store.addEvent(bobs.id, { kind: 'user', text: 'Ann asks you to take it', by: 'person', person: 'ann', mode: 'continue' });
   assert.equal((await take(agentOf('bob', bobs.id), t.id)).status, 403, 'a turn a teammate’s message started');
   store.addEvent(bobs.id, { kind: 'user', text: 'reminder', by: 'system', mode: 'continue' });
-  assert.equal((await take(agentOf('bob', bobs.id), t.id)).status, 403, 'a turn Taskdesk started');
+  assert.equal((await take(agentOf('bob', bobs.id), t.id)).status, 403, 'a turn Dreamshift started');
   store.addEvent(bobs.id, { kind: 'user', text: 'Continue where you stopped.', by: 'system', mode: 'continue', resume: true });
   assert.equal((await take(agentOf('bob', bobs.id), t.id)).status, 403, 'a resume note does not hide the reminder that started the turn');
   store.addEvent(bobs.id, { kind: 'user', text: 'take Ann’s task', by: 'person', person: 'bob', mode: 'continue' });
   // A provider switch after a usage limit only resumes bob's turn: his message still started it.
-  store.addEvent(bobs.id, { kind: 'user', text: 'Claude ran out of quota. Taskdesk moved this chat to Codex. Continue where you stopped.', by: 'system', mode: 'continue', resume: true });
+  store.addEvent(bobs.id, { kind: 'user', text: 'Claude ran out of quota. Dreamshift moved this chat to Codex. Continue where you stopped.', by: 'system', mode: 'continue', resume: true });
   const r = await take(agentOf('bob', bobs.id), t.id);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const now = store.getTask(t.id)!;
@@ -453,6 +454,25 @@ test('the recipient’s own agent may take an offer for them; the moved task run
   assert.equal(now.remindThen ?? null, null, 'the old owner’s follow-up never runs as bob');
   assert.equal(now.status, 'input', 'an archived task comes back to Needs you');
   assert.equal(now.remindAt, null);
+});
+
+test('a resume note emitted by an archive undo keeps the recipient’s turn for the takeover', async () => {
+  const t = store.createTask({ prompt: 'check the release', cwd: path.join(dir, 'home', 'td-ann', 'Source'), model: 'opus', owner: 'ann' });
+  assert.equal((await offerTask(ctx('ann'), t.id, 'bob')).status, 200);
+  const bobs = store.createTask({ prompt: 'take it', cwd: dir, model: 'opus', owner: 'bob' });
+  store.addEvent(bobs.id, { kind: 'user', text: 'take Ann’s task', by: 'person', person: 'bob', mode: 'continue' });
+  store.updateTask(bobs.id, { status: 'archived' });
+  const restored = await callApi(ctx('bob'), 'POST', `/api/tasks/${bobs.id}/restore`, { status: 'input', pending: 'reply', resume: true });
+  assert.equal(restored.status, 200);
+  const note = await until('archive-undo resume note', () =>
+    store.getEvents(bobs.id).find((e) => e.kind === 'user' && e.by === 'system' && /archived this chat by mistake/.test(e.text)),
+  );
+  assert.ok(note.kind === 'user' && note.resume === true);
+  // An automatic place-move continuation by the orchestrator also leaves the person's message as the turn's start.
+  store.addEvent(bobs.id, { kind: 'user', text: 'You are now on another computer. Continue the task where you stopped.', by: 'orchestrator', mode: 'continue', resume: true });
+  const r = await take(agentOf('bob', bobs.id), t.id);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(store.getTask(t.id)!.owner, 'bob');
 });
 
 test('the recipient may bring an offered task back from Archive and Reminders; others may not', async () => {
@@ -556,4 +576,43 @@ test('handover routeQuestions: owner moves questions to new owner; keep preserve
   assert.deepEqual(moved2.bot!.team, ['ann']);
   assert.equal(needsPerson(moved2, 'ann'), true);
   assert.equal(needsPerson(moved2, 'bob'), false);
+});
+
+test('changing a Bot’s team or manager updates the followers of the tasks it already started (#3211)', async () => {
+  const t = bot();
+  const child = store.createTask({ prompt: 'c', cwd: t.cwd, model: 'opus', owner: 'ann', createdBy: { kind: 'agent', taskId: t.id } });
+  const grandchild = store.createTask({ prompt: 'g', cwd: t.cwd, model: 'opus', owner: 'ann', createdBy: { kind: 'agent', taskId: child.id } });
+  try {
+    assert.deepEqual(child.followers, ['bob']);
+    assert.deepEqual(grandchild.followers, ['bob']);
+    assert.equal(needsPerson(child, 'bob'), true);
+
+    // Bob leaves, cid joins as manager and on the team.
+    let r = await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/bot`, { team: ['cid'], manager: 'cid' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(store.getTask(child.id)!.followers, ['cid']);
+    assert.deepEqual(store.getTask(grandchild.id)!.followers, ['cid']);
+    assert.equal(needsPerson(store.getTask(child.id)!, 'bob'), false);
+    assert.equal(needsPerson(store.getTask(child.id)!, 'cid'), true);
+
+    // The manager changes back to bob while cid stays on the team.
+    r = await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/bot`, { team: ['cid', 'bob'], manager: 'bob' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(store.getTask(child.id)!.followers, ['bob', 'cid']);
+    assert.deepEqual(store.getTask(grandchild.id)!.followers, ['bob', 'cid']);
+
+    // The manager is removed (back to the owner managing): only the team stays.
+    r = await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/bot`, { team: ['cid'], manager: 'ann' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(store.getTask(child.id)!.followers, ['cid']);
+    assert.deepEqual(store.getTask(grandchild.id)!.followers, ['cid']);
+
+    // The Bot ends: the tasks it started follow no one from it any more.
+    r = await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/bot`, { off: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(store.getTask(child.id)!.followers, undefined);
+    assert.equal(store.getTask(grandchild.id)!.followers, undefined);
+  } finally {
+    for (const id of [grandchild.id, child.id, t.id]) store.deleteTask(id);
+  }
 });

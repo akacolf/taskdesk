@@ -47,6 +47,10 @@ struct TaskListView: View {
     @State private var tab: MainTab = .tasks
     @ObservedObject private var push = Push.shared
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var botBlinking = false
     /// Where the person was is opened again once per launch (LastOpen), not each time this view comes back.
     private static var reopenTried = false
     @State private var section: Section4 = .input
@@ -172,6 +176,7 @@ struct TaskListView: View {
     private var hiddenSections: Set<SideRow> { SideHide.read(hiddenSectionsRaw) }
     private func sideShown(_ row: SideRow) -> Bool { SideHide.isShown(hiddenSections, row) }
     private var showBotsTab: Bool { botsOn }
+    private var animateBotsTab: Bool { showBotsTab && !reduceMotion && scenePhase == .active }
     @State private var showInboxChannels = false
     private var showInboxTab: Bool { store.inboxOn && store.pairing?.isDemo == false }
     private var showTodosTab: Bool { sideShown(.todos) }
@@ -231,8 +236,7 @@ struct TaskListView: View {
 
     private var rootTabs: some View {
         // The tab bar's own taps go through this binding (a tab switched in code does not): only they tick.
-        // Tab icons stay outlined, also the picked one (iOS fills SF Symbols in a tab bar by itself; the Bots icon is drawn
-        // and never filled, so the bar looked mixed): `.symbolVariants(.none)` on each tab's label.
+        // Keep the SF Symbols outlined even when selected. The Bots mascot supplies its own colors.
         TabView(selection: Binding(get: { tab }, set: { t in if t != tab { Haptics.selection() }; tab = t })) {
             tasksPage
                 .tabItem { Label(tr("Chats"), systemImage: "bubble.left").environment(\.symbolVariants, .none) }
@@ -241,14 +245,18 @@ struct TaskListView: View {
             // Bots (docs/bots.md): the folder tree of the Bots, only while Bots are on for the person and not hidden on this device.
             if showBotsTab {
                 NavigationStack { botsPage }
-                    .tabItem { Label { Text(tr("Bots")) } icon: { BotTabIcon.image } }
+                    .tabItem {
+                        Label { Text(tr("Bots")) } icon: {
+                            BotTabIcon.image(for: colorScheme, blinking: animateBotsTab && botBlinking)
+                        }
+                    }
                     .tag(MainTab.bots)
             }
             // To-dos: one stable NavigationStack and tab tag so loading `store.issueList` never swaps tab controllers
             // under iPhone Duo's side strip (the root swaps between IssuesView and the plain list for older servers).
             if showTodosTab {
                 NavigationStack {
-                    if store.issueList != nil {
+                    if store.issueList != nil || (!store.issuesUnsupported && !store.issuesLoaded && !store.offline) {
                         IssuesView(openTask: { id in tab = .tasks; openFromTodo(id) })
                     } else {
                         todosList
@@ -269,6 +277,20 @@ struct TaskListView: View {
                 .tabItem { Label(tr("Settings"), systemImage: "gearshape").environment(\.symbolVariants, .none) }
                 .badge(store.brokenLogins > 0 ? Text("!") : nil)
                 .tag(MainTab.settings)
+        }
+        .task(id: animateBotsTab) {
+            botBlinking = false
+            guard animateBotsTab else { return }
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(4.5))
+                    botBlinking = true
+                    try await Task.sleep(for: .milliseconds(150))
+                    botBlinking = false
+                } catch {
+                    return
+                }
+            }
         }
         // A priority task that needs me while I look elsewhere: a banner at the top, on every tab.
         // Below it, a voice recording whose box is not on screen (another task, the list, New task closed): it goes on,
@@ -736,11 +758,28 @@ struct TaskListView: View {
     }
 
     @ViewBuilder private var rows: some View {
-        // Transition banner while the pairing is over Tailscale; remove with the Tailscale code (TAS-298).
-        if let text = ServerInfo.tailscaleNotice(tailscale: store.pairing?.overTailscale == true) {
-            TailscaleNote(text: text)
-                .id("list-top-note")
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
+        if let sys = store.shownSystem {
+            let fixTask = store.tasks.first { $0.systemFix == true && $0.status != "archived" }
+            let canFix = fixTask != nil || !store.multiplayer || store.me?.admin == true
+            SystemNoticeBanner(
+                sys: sys,
+                fixTask: fixTask,
+                fixing: store.fixingSystem,
+                onFix: canFix ? {
+                    if let t = fixTask { open(t.id) }
+                    else { Task { if let t = await store.fixSystem() { open(t.id) } } }
+                } : nil,
+                onHide: sys.canHide ? { withAnimation(.snappy) { store.hideSystemNotice() } } : nil
+            )
+            .id("list-system-notice")
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+        if let note = store.shownMeshNotice {
+            MeshNoticeBanner(note: note, onClose: { withAnimation(.snappy) { store.closeMeshNotice() } })
+                .id("list-mesh-notice")
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
         }
@@ -799,7 +838,8 @@ struct TaskListView: View {
 
     @ViewBuilder private var listRows: some View {
         if section == .archived && isSearching {
-            if store.archiveSearchResults.isEmpty && store.archiveSearchLoading {
+            let archiveSearching = store.archiveSearchLoading || (store.archiveSearchQuery != searchQuery && !store.archiveSearchFailed && !store.offline)
+            if archiveSearching && (store.archiveSearchResults.isEmpty || store.archiveSearchQuery != searchQuery) {
                 ForEach(0 ..< 4, id: \.self) { i in
                     TaskRowSkeleton(index: i)
                         .listRowBackground(Palette.surface)
@@ -814,7 +854,8 @@ struct TaskListView: View {
                 }
             }
         } else {
-        if list.isEmpty && store.loaded && !store.updating {
+        let archiveLoadingFirst = section == .archived && !isSearching && store.archived.isEmpty && (store.archiveLoading || (!store.archiveStarted && !store.archiveFailed && !store.offline))
+        if list.isEmpty && store.loaded && !store.updating && !archiveLoadingFirst {
             if isSearching {
                 SearchEmptyView(query: searchQuery, things: tr("chats")) { searchText = "" }
             } else {
@@ -823,9 +864,9 @@ struct TaskListView: View {
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
         }
-        // First load (no list from the server yet, also while the app retries): shadow rows in the shape of task cards.
-        if list.isEmpty && !store.fetched && (store.updating || store.error == nil) {
-            ForEach(0 ..< 6, id: \.self) { i in
+        // First load (no list from the server yet, also while the app retries, or Archive's first page): shadow rows.
+        if (list.isEmpty && !store.fetched && (store.updating || store.error == nil)) || archiveLoadingFirst {
+            ForEach(0 ..< (archiveLoadingFirst ? 5 : 6), id: \.self) { i in
                 TaskRowSkeleton(index: i)
                     .listRowBackground(Palette.surface)
                     .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 14))
@@ -955,7 +996,6 @@ struct TaskListView: View {
     /// The first row the list shows (what a tile page scrolls to when it opens), in the order of `rows`; nil while
     /// there is none (shadow rows, an empty page).
     private var topRow: String? {
-        if ServerInfo.tailscaleNotice(tailscale: store.pairing?.overTailscale == true) != nil { return "list-top-note" }
         if store.shadowing { return nil }
         if let t = offers.first { return t.id }
         if let t = pins.first { return t.id }
@@ -1030,7 +1070,7 @@ struct TaskListView: View {
                     Text(name).font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink)
                         .lineLimit(1).minimumScaleFactor(0.8)
                     // Something on that page needs the person (a scheduled task with an open card).
-                    if dot { Circle().fill(Palette.ink).frame(width: 6, height: 6) }
+                    if dot { Dot(tone: .accent, size: .sm) }
                 }
                 // The count sits under the name, so a big number never crowds the label. At 0 it hides but keeps
                 // its line, so the three tiles stay aligned.
@@ -1105,6 +1145,10 @@ struct TaskListView: View {
     @ViewBuilder private var todoRows: some View {
         let all = store.todoEntries.filter { !ticked.contains($0.id) }
         let rows = all.filter { todoFilter == "all" || $0.group == todoFilter }
+        if all.isEmpty && !store.loaded && !store.offline {
+            SkeletonRows(count: 4, leading: .check)
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+        }
         TodoGroupChips(filter: $todoFilter)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             .listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -1135,7 +1179,7 @@ struct TaskListView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).rotationEffect(.degrees(folded ? 0 : 90))
                         Text(tr(b).uppercased(with: L10n.shared.locale)).font(.caption.weight(.semibold))
-                        if folded { Text("\(inB.count)").font(.caption) }
+                        if folded { Count(inB.count) }
                         Spacer()
                     }
                     .foregroundStyle(b == "Overdue" || b == "Urgent" ? Palette.danger : Palette.inkFaint)
@@ -1718,10 +1762,8 @@ struct TaskRow: View, Equatable {
         HStack(alignment: .center, spacing: 12) {
             if offerFrom != nil {
                 StatusMark(.handover)
-            } else if let bot = task.bot {
-                BotFaceView(face: bot.face ?? BotGlyph.defaultFace, size: 24, state: BotAvatarState.from(mark: RowStatus.mark(task.rowInput)))
             } else {
-                RowMark(mark: RowStatus.mark(task.rowInput))
+                ChatMark(task: task)
             }
             if let owner { OwnerBadge(person: owner, showName: false) }
             if priority {
@@ -1764,11 +1806,13 @@ struct RunTime: View {
 
 /// Three green dots on one clock for the list and the chat.
 struct WorkWave: View {
+    var dotSize: CGFloat = 5
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        WorkWaveDots(reduceMotion: reduceMotion)
-            .frame(width: 21, height: 8)
+        let step = dotSize + 3
+        WorkWaveDots(dotSize: dotSize, reduceMotion: reduceMotion)
+            .frame(width: step * 2 + dotSize, height: dotSize + 3)
             .offset(y: -1.5)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -1776,14 +1820,15 @@ struct WorkWave: View {
 }
 
 private struct WorkWaveDots: UIViewRepresentable {
+    let dotSize: CGFloat
     let reduceMotion: Bool
 
-    func makeUIView(context: Context) -> WaveView { WaveView(frame: .zero) }
+    func makeUIView(context: Context) -> WaveView { WaveView(dotSize: dotSize) }
 
     func updateUIView(_ view: WaveView, context: Context) {
         let style: UIUserInterfaceStyle = context.environment.colorScheme == .dark ? .dark : .light
         let color = UIColor(Palette.live).resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
-        view.update(color: color.cgColor, reduceMotion: reduceMotion)
+        view.update(color: color.cgColor, dotSize: dotSize, reduceMotion: reduceMotion)
     }
 
     final class WaveView: UIView {
@@ -1794,23 +1839,29 @@ private struct WorkWaveDots: UIViewRepresentable {
 
         override class var layerClass: AnyClass { CAReplicatorLayer.self }
 
-        override init(frame: CGRect) {
-            super.init(frame: frame)
+        init(dotSize: CGFloat) {
+            super.init(frame: .zero)
             guard let replicator = layer as? CAReplicatorLayer else { return }
             replicator.instanceCount = 3
-            replicator.instanceTransform = CATransform3DMakeTranslation(8, 0, 0)
             replicator.instanceDelay = 0.2
-            dot.frame = CGRect(x: 0, y: 3, width: 5, height: 5)
-            dot.cornerRadius = 2.5
             dot.opacity = 0.65
             replicator.addSublayer(dot)
+            applyDotSize(dotSize)
         }
 
         required init?(coder: NSCoder) { return nil }
 
-        func update(color: CGColor, reduceMotion: Bool) {
+        private func applyDotSize(_ dotSize: CGFloat) {
+            guard let replicator = layer as? CAReplicatorLayer else { return }
+            replicator.instanceTransform = CATransform3DMakeTranslation(dotSize + 3, 0, 0)
+            dot.frame = CGRect(x: 0, y: 3, width: dotSize, height: dotSize)
+            dot.cornerRadius = dotSize / 2
+        }
+
+        func update(color: CGColor, dotSize: CGFloat, reduceMotion: Bool) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
+            applyDotSize(dotSize)
             dot.backgroundColor = color
             CATransaction.commit()
             self.reduceMotion = reduceMotion
@@ -1854,11 +1905,18 @@ private struct WorkWaveDots: UIViewRepresentable {
     }
 }
 
-/// The status icon at the start of a task row (web/rowstatus.ts `rowMark`): the shared StatusMark set (Parts.swift).
-struct RowMark: View {
-    let mark: RowStatus.Mark
+/// Both the list and the open chat use the same Bot avatar or status symbol.
+struct ChatMark: View {
+    let task: TaskItem
 
-    var body: some View { StatusMark(RowMark.kind(mark)) }
+    var body: some View {
+        let mark = RowStatus.mark(task.rowInput)
+        if let bot = task.bot {
+            BotFaceView(face: bot.face ?? BotGlyph.defaultFace, size: ChatIcon.size, state: BotAvatarState.from(mark: mark))
+        } else {
+            StatusMark(Self.kind(mark))
+        }
+    }
 
     static func kind(_ mark: RowStatus.Mark) -> StatusKind {
         switch mark {
@@ -1932,16 +1990,8 @@ struct PriorityHeadsUp: View {
             }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                Button(action: later) {
-                    Text(tr("Later")).font(.subheadline.weight(.medium)).foregroundStyle(Palette.inkMuted)
-                        .padding(.horizontal, 14).frame(height: 32)
-                        .background(Palette.surfaceStrong, in: Capsule())
-                }
-                Button(action: open) {
-                    Text(tr("Open")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.onInk)
-                        .padding(.horizontal, 16).frame(height: 32)
-                        .background(Palette.ink, in: Capsule())
-                }
+                Button(action: later) { CapsuleLabel(tr("Later"), small: true) }
+                Button(action: open) { CapsuleLabel(tr("Open"), primary: true, small: true) }
             }
             .buttonStyle(PressableStyle())
         }
@@ -2035,31 +2085,20 @@ struct TaskRowSkeleton: View {
     }
 }
 
-/// A loading Bot row: the shape of `BotRow` (20pt face, status dot + name, metric line, level · spend, chevron).
+/// A loading Bot row: the shape of `BotRow` (round Bot face and name).
 struct BotRowSkeleton: View {
     let index: Int
     private static let names: [CGFloat] = [0.52, 0.66, 0.44, 0.60]
-    private static let subs: [CGFloat] = [0.78, 0.64, 0.72, 0.56]
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.surfaceStrong).frame(width: 20, height: 20)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Palette.surfaceStrong).frame(width: 7, height: 7)
-                    GeometryReader { g in
-                        RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.surfaceStrong)
-                            .frame(width: g.size.width * Self.names[index % Self.names.count], height: 14)
-                    }
-                    .frame(height: 14)
-                }
-                GeometryReader { g in
-                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Palette.surfaceStrong)
-                        .frame(width: g.size.width * Self.subs[index % Self.subs.count], height: 12)
-                }
-                .frame(height: 12)
-                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Palette.surfaceStrong).frame(width: 112, height: 10)
+        HStack(alignment: .center, spacing: 12) {
+            RoundedRectangle(cornerRadius: ChatIcon.size / 2, style: .continuous).fill(Palette.surfaceStrong)
+                .frame(width: ChatIcon.size, height: ChatIcon.size)
+            GeometryReader { g in
+                RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.surfaceStrong)
+                    .frame(width: g.size.width * Self.names[index % Self.names.count], height: 14)
             }
+            .frame(height: 14)
         }
         .padding(.vertical, 2)
         .shimmer()
@@ -2091,22 +2130,15 @@ struct SectionChips: View {
     @ViewBuilder private var chips: some View {
         ForEach(sections) { s in
             let on = s == section
-            Button { if s != section { Haptics.selection() }; withAnimation(.snappy) { section = s } } label: {
+            Chip(on: on, action: { if s != section { Haptics.selection() }; withAnimation(.snappy) { section = s } }) {
                 HStack(spacing: 6) {
                     Text(label(s))
                     if attention(s) {
-                        Circle().fill(on ? Palette.onInk : Palette.ink).frame(width: 7, height: 7)
-                            .accessibilityLabel(tr("needs you"))
+                        Dot(tone: .accent, size: .sm, label: tr("needs you"), color: on ? Palette.onInk : nil)
                     }
                 }
-                .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 12).frame(height: 32)
-                    .background(on ? Palette.ink : Palette.surface, in: Capsule())
-                    .overlay(Capsule().strokeBorder(on ? .clear : Palette.line, lineWidth: 1))
-                    .foregroundStyle(on ? Palette.onInk : Palette.inkMuted)
-                    .fixedSize()
+                .fixedSize()
             }
-            .buttonStyle(PressableStyle())
             .id(s)
         }
     }
@@ -2130,7 +2162,7 @@ struct FlashBar: View {
             if flash.next != nil {
                 Button { next() } label: {
                     HStack(spacing: 4) { Text(tr("Next##step")); Image(systemName: "arrow.right").font(.caption.weight(.bold)) }
-                        .font((compact ? Font.footnote : .subheadline).weight(.semibold)).foregroundStyle(Color(red: 0.11, green: 0.1, blue: 0.09))
+                        .font((compact ? Font.footnote : .subheadline).weight(.semibold)).foregroundStyle(Palette.pillBg)
                         .padding(.horizontal, compact ? 9 : 12).padding(.vertical, compact ? 3 : 5).background(Capsule().fill(.white))
                 }
                 .buttonStyle(.plain).accessibilityLabel(tr("Next chat that needs you"))
@@ -2138,7 +2170,7 @@ struct FlashBar: View {
         }
         .foregroundStyle(.white)
         .padding(.horizontal, compact ? 12 : 16).padding(.vertical, compact ? 4 : 11)
-        .background(Capsule().fill(Color(red: 0.11, green: 0.1, blue: 0.09)))
+        .background(Capsule().fill(Palette.pillBg))
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
         .accessibilityElement(children: .contain)
@@ -2155,18 +2187,15 @@ struct SafariView: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: SFSafariViewController, context: Context) {}
 }
 
-/// One Bot in the list: round Bot face with on-Bot status, name, status line (its metric, else its state), and spend.
+/// One Bot in the list, like the desktop sidebar: round Bot face with on-Bot status and name.
 struct BotRow: View {
     let b: BotStats
     var searchQuery = ""
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            BotFaceView(face: b.bot.face, size: 28, state: BotAvatarState.from(bot: b))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(b.bot.name, highlighting: searchQuery).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-                Text((b.isFixed && b.stuck != nil) ? b.stateText : b.bot.metric?.text ?? b.stateText).font(.footnote).foregroundStyle(Palette.inkMuted).lineLimit(1)
-                Text(b.isAssistant ? tr("In WhatsApp") : b.isInboxManager ? tr("In your Inbox · {n} waiting", ["n": b.ib?.waiting ?? 0]) : "\(b.levelText) · \(b.spendText)").font(.caption).foregroundStyle(Palette.inkFaint).lineLimit(1)
-            }
+        let name = b.bot.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        HStack(alignment: .center, spacing: 12) {
+            BotFaceView(face: b.bot.face, size: ChatIcon.size, state: BotAvatarState.from(bot: b))
+            Text(name.isEmpty ? b.title : name, highlighting: searchQuery).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
@@ -2204,25 +2233,35 @@ struct RobotMark: View {
     }
 }
 
-/// The Bots tab's icon: the same Lucide robot as the Bot rows (SF Symbols has none; "cpu" looked like a chip). Drawn once
-/// into a template image so the tab bar tints it like its other icons.
-enum BotTabIcon {
-    @MainActor static let image: Image = {
-        let view = Canvas { ctx, size in
-            let k = min(size.width, size.height) / 24
-            var p = Path()
-            p.move(to: CGPoint(x: 12 * k, y: 8 * k)); p.addLine(to: CGPoint(x: 12 * k, y: 4 * k)); p.addLine(to: CGPoint(x: 8 * k, y: 4 * k))
-            p.addRoundedRect(in: CGRect(x: 4 * k, y: 8 * k, width: 16 * k, height: 12 * k), cornerSize: CGSize(width: 2 * k, height: 2 * k))
-            for (x1, y1, x2, y2) in [(2.0, 14.0, 4.0, 14.0), (20.0, 14.0, 22.0, 14.0), (15.0, 13.0, 15.0, 15.0), (9.0, 13.0, 9.0, 15.0)] {
-                p.move(to: CGPoint(x: x1 * k, y: y1 * k)); p.addLine(to: CGPoint(x: x2 * k, y: y2 * k))
-            }
-            ctx.stroke(p, with: .color(.black), style: StrokeStyle(lineWidth: 1.9 * k, lineCap: .round, lineJoin: .round))
-        }.frame(width: 26, height: 26)
-        let r = ImageRenderer(content: view)
-        r.scale = 3
-        guard let ui = r.uiImage else { return Image(systemName: "face.smiling") }
-        return Image(uiImage: ui.withRenderingMode(.alwaysTemplate))
-    }()
+/// A native tab item takes an image, so render the mascot's two blink frames once per appearance.
+/// The 64-unit canvas draws the head at ~77.5%, so 32 pt gives ~24.8 pt optical size matching the system tab symbols.
+@MainActor private enum BotTabIcon {
+    private static let light = Frames(scheme: .light)
+    private static let dark = Frames(scheme: .dark)
+
+    static func image(for scheme: ColorScheme, blinking: Bool) -> Image {
+        let frames = scheme == .dark ? dark : light
+        return blinking ? frames.closed : frames.open
+    }
+
+    private struct Frames {
+        let open: Image
+        let closed: Image
+
+        @MainActor init(scheme: ColorScheme) {
+            open = Self.render(scheme: scheme, blinking: false)
+            closed = Self.render(scheme: scheme, blinking: true)
+        }
+
+        @MainActor private static func render(scheme: ColorScheme, blinking: Bool) -> Image {
+            let face = BotFaceView(face: BotGlyph.defaultFace, size: ChatIcon.size, blinking: blinking)
+                .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: face)
+            renderer.scale = 3
+            guard let icon = renderer.uiImage else { return Image(systemName: "face.smiling") }
+            return Image(uiImage: icon.withRenderingMode(.alwaysOriginal)).renderingMode(.original)
+        }
+    }
 }
 
 /// The views as a segmented control (Active · Later · Archive · Flows), as in iOS: "Share to…"'s (SharePicker.swift). The
@@ -2491,5 +2530,102 @@ struct ArchiveSearchMore: View {
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 .onAppear { Task { await store.searchArchive(query, first: false) } }
         }
+    }
+}
+
+/// Server health warning banner above the list (matches web/App.tsx `SystemLine`).
+/// Hides until the next calendar day via `onHide`; "Disk full: cannot save" never hides (`onHide == nil`).
+/// The admins' Dreamshift network notice on top of the list (ServerInfo.meshNotice, the web's banner): why the
+/// server has no network yet, with the command as a copy line, or once that it switched and devices pair again.
+private struct MeshNoticeBanner: View {
+    let note: ServerInfo.MeshNotice
+    let onClose: () -> Void
+
+    var body: some View {
+        let tint = note.command != nil ? Palette.warn : Palette.info
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(note.title).font(.footnote.weight(.semibold)).foregroundStyle(tint)
+                Text(note.text).font(.caption).foregroundStyle(Palette.inkMuted)
+                if let cmd = note.command { Markdown(text: "`\(cmd)`").padding(.top, 2) }
+            }
+            Spacer(minLength: 4)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.inkMuted)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(note.command != nil ? tr("Not now") : tr("Close"))
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(Palette.infoSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+private struct SystemNoticeBanner: View {
+    let sys: SystemStatus
+    let fixTask: TaskItem?
+    let fixing: Bool
+    let onFix: (() -> Void)?
+    let onHide: (() -> Void)?
+
+    private static func gb(_ bytes: Double) -> String {
+        let g = bytes / 1_073_741_824
+        return g >= 100 ? String(format: "%.0f GB", g) : String(format: "%.1f GB", g)
+    }
+
+    private var title: String {
+        [
+            !(sys.saveError ?? "").isEmpty ? tr("Disk full: cannot save") : sys.low ? tr("Disk almost full") : nil,
+            sys.memLow ? tr("Memory almost full") : nil,
+            sys.cpuHigh ? tr("CPU busy for a minute") : nil,
+        ].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var meta: String {
+        let diskBad = sys.low || !(sys.saveError ?? "").isEmpty
+        return [
+            diskBad ? tr("{free} free of {total}", ["free": Self.gb(sys.free), "total": Self.gb(sys.total)]) : nil,
+            sys.memLow ? tr("{used} of {total} used", ["used": Self.gb(sys.memUsed), "total": Self.gb(sys.memTotal)]) : nil,
+            sys.cpuHigh ? tr("CPU {n}% over the last minute", ["n": Int(sys.cpuAvg.rounded())]) : nil,
+            fixTask.map { $0.status == "working" ? tr("An agent is on it") : tr("An agent waits for you") },
+        ].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Palette.danger)
+                if !meta.isEmpty {
+                    Text(meta).font(.caption).foregroundStyle(Palette.danger.opacity(0.85))
+                }
+            }
+            Spacer(minLength: 4)
+            if let onFix {
+                Button(action: onFix) {
+                    Text(fixTask != nil ? tr("Open") : fixing ? tr("Starting…") : tr("Fix it"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Palette.danger)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Palette.danger, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(fixing)
+            }
+            if let onHide {
+                Button(action: onHide) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Palette.danger.opacity(0.8))
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tr("Hide until tomorrow"))
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(Palette.dangerSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }

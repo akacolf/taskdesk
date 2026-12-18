@@ -64,24 +64,6 @@ class ServerInfoTest {
     }
 
     @Test
-    fun connectionCases() {
-        for (c in cases["connection"]!!.jsonArray) {
-            val o = c.jsonObject
-            assertEquals(str(o["name"]), str(o["out"]), ServerInfo.connectionWord(o["in"]!!.jsonPrimitive.booleanOrNull!!))
-        }
-    }
-
-    @Test
-    fun tailscaleNoticeCases() {
-        val list = cases["tailscaleNotice"]!!.jsonArray
-        assertTrue(list.size >= 2)
-        for (c in list) {
-            val o = c.jsonObject
-            assertEquals(str(o["name"]), str(o["out"]), ServerInfo.tailscaleNotice(o["in"]!!.jsonPrimitive.booleanOrNull!!))
-        }
-    }
-
-    @Test
     fun versionCases() {
         for (c in cases["appVersion"]!!.jsonArray) {
             val o = c.jsonObject
@@ -92,6 +74,18 @@ class ServerInfoTest {
             val o = c.jsonObject
             val i = o["in"]!!.jsonObject
             assertEquals(str(o["name"]), str(o["out"]), ServerInfo.serverVersion(str(i["version"]), str(i["commit"])))
+        }
+    }
+
+    @Test
+    fun meshNoticeCases() {
+        val list = cases["meshNotice"]!!.jsonArray
+        assertTrue(list.size >= 6)
+        for (c in list) {
+            val o = c.jsonObject
+            val facts = obj(o["in"])?.let { dev.taskdesk.mobile.api.MeshSwitchFacts(state = str(it["state"]), reason = str(it["reason"])) }
+            val want = obj(o["out"])?.let { ServerInfo.MeshNotice(str(it["title"])!!, str(it["text"])!!, str(it["command"])) }
+            assertEquals(str(o["name"]), want, ServerInfo.meshNotice(facts))
         }
     }
 

@@ -132,6 +132,14 @@ test('Mac: ~/.local/bin/cua-driver is pointed again only when it is a dangling l
   assert.equal(c.linkAction(link, { target: '/Applications/CuaDriver.app.evil/x', targetExists: true, app, paths: P }), 'leave');
 });
 
+test('permissions: Cua Driver\'s two switches from its status JSON', () => {
+  assert.deepEqual(c.parsePermissions('{"accessibility": true, "screen_recording": true, "daemon_running": true}'), { accessibility: true, screenRecording: true });
+  assert.deepEqual(c.parsePermissions('{"accessibility": true, "screen_recording": false}'), { accessibility: true, screenRecording: false });
+  assert.deepEqual(c.parsePermissions('{"accessibility": "yes"}'), { accessibility: false, screenRecording: false }, 'only a real true counts');
+  assert.deepEqual(c.parsePermissions('error: unknown command'), { accessibility: false, screenRecording: false });
+  assert.deepEqual(c.parsePermissions(undefined), { accessibility: false, screenRecording: false });
+});
+
 test('consent: only an explicit yes to computer use', () => {
   assert.equal(c.consented({ features: { computerUse: true } }), true);
   assert.equal(c.consented({ features: { computerUse: false } }), false);
@@ -359,7 +367,7 @@ test('Mac: macOS refuses the update (App Management): one try, then 30 days of q
     fs.renameSync = rename;
   }
   w.tick(31 * DAY);
-  assert.deepEqual(await w.keeper.check(), { did: 'updated', version: '0.73.0' }, 'after 30 days (Taskdesk allowed meanwhile): the update goes through');
+  assert.deepEqual(await w.keeper.check(), { did: 'updated', version: '0.73.0' }, 'after 30 days (Dreamshift allowed meanwhile): the update goes through');
 });
 
 test('Mac: an update cut off halfway is undone at the next check (the old app comes back first)', { skip: POSIX_ONLY }, async () => {
@@ -542,4 +550,64 @@ test('updates once a day to a newer release; TASKDESK_CUA_UPDATE=0 keeps the ins
 test('Linux: nothing is installed', async () => {
   const k = c.createKeeper({ platform: 'linux', env: { PATH: '' }, stateFile: '/nonexistent/x.json', fetchImpl: async () => assert.fail('no network'), run: async () => assert.fail('nothing runs') });
   assert.deepEqual(await k.check(), { did: 'nothing' });
+});
+
+test('onYes: a missing driver is checked as soon as the person says yes, never before, never twice at once, and skips during failed backoff', async () => {
+  let yes = false;
+  let consentCalls = 0;
+  let checks = 0;
+  let there = false;
+  let clock = NOW;
+  const stateFile = path.join(os.tmpdir(), `td-cua-yes-${process.pid}.json`);
+  fs.rmSync(stateFile, { force: true });
+  const k = c.createKeeper({ platform: 'mac', env: {}, stateFile, now: () => clock, exists: () => there, consent: async () => { consentCalls++; return yes; }, skip: async () => { checks++; return 'test: stop here'; }, fetchImpl: async () => assert.fail('no network'), run: async () => assert.fail('nothing runs') });
+  assert.equal(await k.onYes(), false, 'no yes: nothing runs');
+  assert.equal(checks, 0);
+  yes = true;
+  const [a, b] = await Promise.all([k.onYes(), k.onYes()]);
+  assert.deepEqual([a, b].sort(), [false, true], 'one check at a time');
+  assert.equal(checks, 1);
+  // Failed install backoff: onYes does not poll consent() until the next day.
+  fs.writeFileSync(stateFile, JSON.stringify({ checked: clock, failed: true }));
+  const before = consentCalls;
+  assert.equal(await k.onYes(), false, 'failed backoff: skipped without polling consent');
+  assert.equal(consentCalls, before);
+  clock += DAY;
+  assert.equal(await k.onYes(), true, 'next day: checks again');
+  assert.equal(checks, 2);
+  there = true;
+  assert.equal(await k.onYes(), false, 'installed: nothing to do');
+  assert.equal(checks, 2);
+  fs.rmSync(stateFile, { force: true });
+});
+
+test('request: waits for an in-flight non-request check instead of joining it', async () => {
+  let releaseFirst;
+  const firstInFlight = new Promise((r) => (releaseFirst = r));
+  const w = world();
+  let skipCount = 0;
+  const k = c.createKeeper({
+    platform: 'windows',
+    arch: 'x64',
+    env: w.env,
+    stateFile: path.join(w.dir, 'req.json'),
+    now: () => NOW,
+    exists: () => false,
+    consent: async () => false, // non-request check skips; request() bypasses consent
+    skip: async () => {
+      skipCount++;
+      if (skipCount === 1) await firstInFlight;
+      return null;
+    },
+    fetchImpl: async () => ({ ok: false, status: 503 }),
+    run: async () => ({ code: 1, out: '' }),
+  });
+  const bg = k.check(); // background non-request check
+  const req = k.request(); // explicit tour request arrives while bg is in flight
+  releaseFirst();
+  assert.equal((await bg).skipped, 'no yes to computer use yet');
+  const r = await req;
+  assert.equal(r.did, 'failed', 'request ran its own check after bg finished');
+  assert.match(r.error, /HTTP 503/);
+  assert.equal(skipCount, 2);
 });

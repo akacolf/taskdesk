@@ -46,7 +46,7 @@ enum SetupFlow {
     struct Ctx: Codable, Equatable {
         /// This app can set a server up (the server phase is shown).
         var app: Bool
-        /// The app is on a Taskdesk server: the server phase is done.
+        /// The app is on a Dreamshift server: the server phase is done.
         var onServer: Bool
         /// "Only on this computer" exists (never on a phone).
         var canLocal: Bool
@@ -66,7 +66,7 @@ enum SetupFlow {
         var `where`: String?
         /// S2b: "install" or "invite".
         var ownServer: String?
-        /// S2: a hosting company Taskdesk rents at (`rent`), or "other".
+        /// S2: a hosting company Dreamshift rents at (`rent`), or "other".
         var host: String?
         /// S3: "Create the server by hand instead".
         var byHand: Bool?
@@ -128,7 +128,7 @@ enum SetupFlow {
             Edge(to: .ownServer, when: { _, a in a.`where` == "existing" }),
             Edge(to: .practice, when: { c, a in a.`where` == "local" && c.canLocal }),
         ]),
-        ScreenDef(id: .ownServer, code: "S2b", phase: .server, title: "Is Taskdesk already on your server?", primary: "Continue", shown: serverShown, next: [ // i18n-ignore: a key of tr
+        ScreenDef(id: .ownServer, code: "S2b", phase: .server, title: "Is Dreamshift already on your server?", primary: "Continue", shown: serverShown, next: [ // i18n-ignore: a key of tr
             Edge(to: .command, when: { _, a in (a.ownServer ?? "install") == "install" }),
             Edge(to: .invite, when: { _, a in a.ownServer == "invite" }),
         ]),
@@ -181,10 +181,10 @@ enum SetupFlow {
         ScreenDef(id: .computer, code: "P5", phase: .extras, title: "Let agents use apps on this computer?", primary: "Continue", shown: { c, _ in c.computer }, next: [ // i18n-ignore: a key of tr
             Edge(to: .access),
         ]),
-        ScreenDef(id: .access, code: "P6", phase: .extras, title: "Allow two macOS permissions", primary: "Continue", optional: true, shown: { c, a in c.mac && c.computer && !c.onServer && a.computerUse != false }, next: [ // i18n-ignore: a key of tr
+        ScreenDef(id: .access, code: "P6", phase: .extras, title: "Allow two macOS permissions", primary: "Continue", optional: true, shown: { c, a in c.mac && c.computer && a.computerUse != false }, next: [ // i18n-ignore: a key of tr
             Edge(to: .intro),
         ]),
-        ScreenDef(id: .intro, code: "P7", phase: .start, title: "Now let’s make Taskdesk yours", primary: "Start setup with my agent", next: [ // i18n-ignore: a key of tr
+        ScreenDef(id: .intro, code: "P7", phase: .start, title: "Now let’s make Dreamshift yours", primary: "Start setup with my agent", next: [ // i18n-ignore: a key of tr
             Edge(to: nil),
         ]),
     ]
@@ -208,9 +208,9 @@ enum SetupFlow {
     /// The phone apps after they joined their server (the tour P1…P7).
     static let phoneOnServer = Ctx(app: true, onServer: true, canLocal: false, computer: false, mac: false, bring: false, keys: false)
 
-    /// The hosting companies Taskdesk rents a server at with the person's API key (electron/cloudcreate.cjs), S2's list.
+    /// The hosting companies Dreamshift rents a server at with the person's API key (electron/cloudcreate.cjs), S2's list.
     static let rent = ["hetzner", "digitalocean", "vultr", "linode"]
-    /// Hostinger: Taskdesk sets up a VPS bought there with its API key (a link on its S7).
+    /// Hostinger: Dreamshift sets up a VPS bought there with its API key (a link on its S7).
     static let keySetup = ["hostinger"]
 
     /// S2's recommended hosting company for a time zone: Hetzner in Europe, DigitalOcean everywhere else.
@@ -375,7 +375,7 @@ struct SetupPhaseBar: View {
                         .fill(p.state == .todo ? Palette.line : Palette.ink)
                         .frame(height: 3)
                     HStack(spacing: 3) {
-                        if p.state == .done { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)) }
+                        if p.state == .done { Image(systemName: "checkmark").font(.caption2.weight(.bold)) }
                         Text(tr(p.label)).font(.caption2.weight(p.state == .now ? .semibold : .regular)).lineLimit(1)
                     }
                     .foregroundStyle(p.state == .todo ? Palette.inkFaint : Palette.ink)
@@ -432,9 +432,7 @@ struct SetupChoiceRow: View {
                     HStack(spacing: 6) {
                         Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
                         if !badge.isEmpty {
-                            Text(badge).font(.caption2.weight(.semibold)).foregroundStyle(Palette.live)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .overlay(Capsule().strokeBorder(Palette.live.opacity(0.5)))
+                            Badge(badge, tone: .outline, size: .sm)
                         }
                     }
                     if !subtitle.isEmpty {

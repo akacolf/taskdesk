@@ -87,6 +87,14 @@ class DockTest {
         assertNull(Cards.replyArchive(events, dock, true, "input"))
         assertNull(Cards.replyArchive(events, dock, false, "working"))
         assertNull(Cards.replyArchive(events + user("more"), dock, false, "input"))
+        // A quiet scheduled run (system prompt + hidden quiet line) after an earlier reply keeps Back to Bots / Archive visible.
+        val afterQuiet = events + listOf(
+            user("[scheduled run]", by = "system"),
+            said("Quiet: nothing new").copy(hidden = "cancelled"),
+        )
+        assertEquals(s.id, Cards.replyArchive(afterQuiet, Cards.dockOf(afterQuiet, true), false, "input"))
+        val afterOrch = events + user("Continue", by = "orchestrator")
+        assertEquals(s.id, Cards.replyArchive(afterOrch, Cards.dockOf(afterOrch, true), false, "input"))
         // A reply that asks something ("Which demo do you mean?") still gets Archive: the person may just end the task.
         val asking = listOf(user("Try the demo"), said("Which demo do you mean?"))
         assertEquals(asking[1].id, Cards.replyArchive(asking, Cards.dockOf(asking, true), false, "input"))
@@ -187,9 +195,20 @@ class DockTest {
         assertEquals(emptySet<String>(), Cards.voiceAnswered(listOf(a, user("", explain = true, voice = "pending"))))
     }
 
+    @Test fun noMarks() {
+        // A past question card's folded line: names keep their underscores, an issue number its #.
+        assertEquals("Rename user_id in #4512?", Cards.noMarks("**Rename** `user_id` in #4512?"))
+        assertEquals("Ship it\nnow", Cards.noMarks("## Ship _it_\n> now"))
+    }
+
     @Test fun firstSentence() {
         assertEquals("Removed the old demo tasks.", Cards.firstSentence("**Removed the old demo tasks.** Then more."))
         assertEquals("No dot here", Cards.firstSentence("No dot here\nsecond line"))
+        assertEquals("Fixed the parse_date helper in date_utils.ts.", Cards.firstSentence("Fixed the `parse_date` helper in date_utils.ts. 3 tests fixed."))
+        assertEquals("Done, all tests pass.", Cards.firstSentence("_Done_, **all** tests __pass__."))
+        assertEquals("Fixed the login bug.", Cards.firstSentence("1. Fixed the login bug.\n2. Added tests."))
+        assertEquals("step one done.", Cards.firstSentence("- 2. step one done. Then more."))
+        assertEquals("2026 was the year.", Cards.firstSentence("2026 was the year. More."))
     }
 
     /** Every case of web/cardfold.cases.json (the test resources include web/): the open card folds to one line once
@@ -214,6 +233,15 @@ class DockTest {
         }
         assertEquals("Done · Shipped the fix.", Cards.foldLineText(ChatEvent("d", kind = "done", summary = "**Shipped** the fix.\n\nMore text.")))
         assertEquals("Which region?", Cards.foldLineText(ask("Which `region`?")))
-        assertEquals("Taskdesk suggests · Merge with X?", Cards.foldLineText(ask("Merge with X?", proposal = Proposal("merge"))))
+        assertEquals("Dreamshift suggests · Merge with X?", Cards.foldLineText(ask("Merge with X?", proposal = Proposal("merge"))))
+    }
+
+    /** The folded line keeps the underscores of names and a # or > inside the text, like the web (dock.test.ts). */
+    @Test fun foldLineKeepsNames() {
+        assertEquals("Done · Fixed the parse_date helper in date_utils.ts.", Cards.foldLineText(ChatEvent("d", kind = "done", summary = "Fixed the `parse_date` helper in date_utils.ts.\n\n3 tests fixed.")))
+        assertEquals("Should I rename user_id to account_id in MAX_RETRIES?", Cards.foldLineText(ask("Should I rename `user_id` to `account_id` in MAX_RETRIES?")))
+        assertEquals("#4512 is merged: close it if a > b?", Cards.foldLineText(ask("#4512 is merged: close it if a > b?")))
+        assertEquals("Done · Shipped the fix", Cards.foldLineText(ChatEvent("d", kind = "done", summary = "## _Shipped_ the __fix__\n\nMore text.")))
+        assertEquals("Sign in again?", Cards.foldLineText(ask("> **Sign in** again?")))
     }
 }

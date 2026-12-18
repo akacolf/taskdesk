@@ -193,7 +193,7 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
   const searching = terms(botQuery).length > 0;
   const showAssistant = pa && matches([pa.bot.name, pa.bot.job, pa.bot.metric?.text, "WhatsApp"], botQuery);
   const showManager = im && matches([im.bot.name, im.bot.job, im.bot.metric?.text, tr("Inbox")], botQuery);
-  // Taskdesk's fixed Bots (the assistant, the Inbox manager) lead the Personal group.
+  // Dreamshift's fixed Bots (the assistant, the Inbox manager) lead the Personal group.
   const fixed = (showAssistant || showManager) && (
     <>
       {showAssistant && <AssistantCard b={pa} onOpen={() => onOpen(pa.id)} onSettings={onAssistant} query={botQuery} />}
@@ -544,7 +544,7 @@ export function BotTiles({ b, now, onSettings }: { b: BotStats; now: number; onS
       <div className="bot-tiles" data-testid="bot-tiles">
         {tile(tr("Inbox manager"), <span className={b.stuck ? "bad" : ""}>{!ib.on ? tr("Off") : b.working ? tr("Working now") : tr("On")}</span>, ib.waiting ? tr("{n} conversations wait for its next round", { n: ib.waiting }) : tr("nothing waits; it looks again after every sync"))}
         {tile(tr("Looked at · 7 days"), `${ib.looked}`, tr("{n} archived by your rules", { n: ib.archived }) + (ib.lastAt ? ` · ${tr("last {when}", { when: agoText(ib.lastAt, now) })}` : ""))}
-        {tile(tr("Drafts ready"), `${ib.drafts}`, tr("{n} need you", { n: ib.needs }))}
+        {tile(tr("Drafts ready"), `${ib.drafts}`, tr(ib.needs === 1 ? "{n} needs you" : "{n} need you", { n: ib.needs }))}
         {tile(tr("AI use · this week"), money(b.aiCost), tr("information only"))}
         <IconButton size="sm" className="bot-tiles-gear" onClick={onSettings} label={tr("Inbox › Channels and style")} tip={tr("Inbox › Channels and style")}>
           <I.gear />

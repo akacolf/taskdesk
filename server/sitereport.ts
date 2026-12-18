@@ -1,9 +1,9 @@
-// Site reports to the Taskdesk team (docs/hard-sites.md): a person ticked "Report to Taskdesk" on a blocked-site card
+// Site reports to the Dreamshift team (docs/hard-sites.md): a person ticked "Report to Dreamshift" on a blocked-site card
 // (siteblock.ts) and picked an option there. Nothing leaves without that click, never an agent's call.
 //
 // What leaves (schema taskdesk.site-report/1): the site's registrable domain, the kind of block (whose bot check), the
-// exit it came through (the server's own address, a proxy or VPN, the residential IP), whether the site is on Taskdesk's list
-// already, the Taskdesk version, and `server`: an HMAC of the site with this install's own random key, so the receiver
+// exit it came through (the server's own address, a proxy or VPN, the residential IP), whether the site is on Dreamshift's list
+// already, the Dreamshift version, and `server`: an HMAC of the site with this install's own random key, so the receiver
 // counts different servers per site without being able to link one server's reports across sites. No address path,
 // page, account, name or IP of anyone (the receiver keeps no request addresses either: site-reports/README.md).
 //
@@ -16,6 +16,7 @@ import path from 'node:path';
 import { appVersion } from './bugreport.ts';
 import { hardSiteOf } from './hardsites.ts';
 import type { BlockExit, BlockHow } from './siteblock.ts';
+import { homeData } from './datahome.ts';
 
 export const SITE_SCHEMA = 'taskdesk.site-report/1';
 export const DEFAULT_SITE_REPORT_URL = 'https://site-reports.taskdesk.dev/v1/report';
@@ -37,7 +38,7 @@ export function siteReportUrl(env: NodeJS.ProcessEnv = process.env): string | nu
   return /^https:\/\//.test(v) || /^http:\/\/127\.0\.0\.1[:/]/.test(v) ? v : null;
 }
 
-const file = (env: NodeJS.ProcessEnv) => path.join(env.TASKDESK_DATA ?? path.join(process.env.HOME ?? '/tmp', '.taskdesk'), 'site-reports.json');
+const file = (env: NodeJS.ProcessEnv) => path.join(env.TASKDESK_DATA ?? homeData(process.env.HOME ?? '/tmp'), 'site-reports.json');
 
 function load(env: NodeJS.ProcessEnv): State {
   try {

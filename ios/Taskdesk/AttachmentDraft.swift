@@ -10,15 +10,19 @@ final class AttachmentDraft: ObservableObject {
     struct Item: Identifiable {
         let id = UUID()
         var name: String
-        var size: Int
+        /// Unknown for a file that came back with its message (`restore`).
+        var size: Int?
         var thumbnail: UIImage?
         var path: String?
         var error: String?
+        /// A picture that came back with its message: it counts as one before its thumbnail loads.
+        var sentImage = false
+        var isImage: Bool { thumbnail != nil || sentImage }
     }
 
     @Published private(set) var items: [Item] = []
-    /// Called with the 1-based image number when an image is added or removed (composer `[image #n]` chips).
-    var onImageAdded: ((Int) -> Void)?
+    /// Called with the 1-based image number when an image is removed, so `[image #n]` labels typed by hand
+    /// renumber. Adding an image never puts a label into the text on the phones: it only goes into the attachments.
     var onImageRemoved: ((Int) -> Void)?
     var uploading: Bool { items.contains { $0.path == nil && $0.error == nil } }
     var ready: [Item] { items.filter { $0.path != nil } }
@@ -27,7 +31,7 @@ final class AttachmentDraft: ObservableObject {
     /// 1-based image index among attached image items, nil for non-images.
     func imageNumber(of id: UUID) -> Int? {
         var n = 0
-        for it in items where it.thumbnail != nil {
+        for it in items where it.isImage {
             n += 1
             if it.id == id { return n }
         }
@@ -39,7 +43,7 @@ final class AttachmentDraft: ObservableObject {
         var imgIndex = 0
         var list: [String] = []
         for it in items {
-            let isImg = it.thumbnail != nil
+            let isImg = it.isImage
             if isImg { imgIndex += 1 }
             guard let path = it.path else { continue }
             list.append(isImg ? "- \(path) (image #\(imgIndex))" : "- \(path)")
@@ -54,17 +58,52 @@ final class AttachmentDraft: ObservableObject {
         return compose(text)
     }
 
+    /// Puts a message's files back into the list (Fork, Rewind, Edit of a queued message): they are on the server already,
+    /// so nothing uploads again. Returns the message's text, its "[image #n]" labels renumbered to the place each
+    /// picture now has in the list.
+    func restore(_ message: String, api: API?) -> String {
+        let m = Attachments.split(message)
+        guard !m.files.isEmpty else { return message }
+        var number = items.filter(\.isImage).count
+        var renumbered: [Int: Int] = [:]
+        for path in m.files {
+            let old = m.refs.first { $0.value == path }?.key
+            let image = old != nil || (Media.isMedia(path) && !Media.isVideo(path))
+            let item = Item(name: (path as NSString).lastPathComponent, size: nil, path: path, sentImage: image)
+            items.append(item)
+            guard image else { continue }
+            number += 1
+            if let old { renumbered[old] = number }
+            guard let api else { continue }
+            Task {
+                let img = await MediaCache.image(path, api: api)
+                if let i = items.firstIndex(where: { $0.id == item.id }) { items[i].thumbnail = img?.preparingThumbnail(of: CGSize(width: 96, height: 96)) }
+            }
+        }
+        return m.body.replacing(#/\[image #(\d+)\]/#) { l in Int(l.1).flatMap { renumbered[$0] }.map { "[image #\($0)]" } ?? String(l.0) }
+    }
+
     func remove(_ id: UUID) {
         let imgNum = imageNumber(of: id)
         items.removeAll { $0.id == id }
         if let imgNum { onImageRemoved?(imgNum) }
     }
     func clear() { items = [] }
+    /// Takes these files out of the box at once when a message goes (the chat already shows it); the box's text was
+    /// sent with their `[image #n]` labels, so the labels are not touched. `putBack` returns them when sending failed.
+    func take(_ ids: [UUID]) -> [Item] {
+        let taken = items.filter { ids.contains($0.id) }
+        items.removeAll { ids.contains($0.id) }
+        return taken
+    }
+    func putBack(_ taken: [Item]) {
+        let back = taken.filter { t in !items.contains { $0.id == t.id } }
+        items = back + items
+    }
 
     func add(_ data: Data, name: String, thumbnail: UIImage?, api: API?) {
         let item = Item(name: name, size: data.count, thumbnail: thumbnail)
         items.append(item)
-        if thumbnail != nil, let n = imageNumber(of: item.id) { onImageAdded?(n) }
         upload(item.id, data, api: api)
     }
 
@@ -246,7 +285,7 @@ struct AttachmentChips: View {
                 if let t = it.thumbnail {
                     Image(uiImage: t).resizable().scaledToFill()
                 } else {
-                    Image(systemName: "doc").font(.system(size: 14)).foregroundStyle(Palette.inkMuted)
+                    Image(systemName: "doc").iconSize(.regular).foregroundStyle(Palette.inkMuted)
                 }
             }
             .frame(width: 32, height: 32)
@@ -262,13 +301,13 @@ struct AttachmentChips: View {
                 Group {
                     if let e = it.error { Text(e).foregroundStyle(Palette.danger) }
                     else if it.path == nil { Text(tr("Uploading…")).foregroundStyle(Palette.inkFaint) }
-                    else { Text(ByteCountFormatter.string(fromByteCount: Int64(it.size), countStyle: .file)).foregroundStyle(Palette.inkFaint) }
+                    else if let size = it.size { Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)).foregroundStyle(Palette.inkFaint) }
                 }
                 .font(.caption).lineLimit(1)
             }
             .frame(maxWidth: 140, alignment: .leading)
             Button { withAnimation(.snappy) { files.remove(it.id) } } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.inkMuted)
+                Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(Palette.inkMuted)
                     .frame(width: 20, height: 20).background(Palette.surfaceStrong, in: Circle())
                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }

@@ -1,8 +1,8 @@
-// Network-only share links for the Taskdesk network (#1240):
-// Publishes a local TCP port on the server (127.0.0.1:<port>) behind Taskdesk's authenticated network surface on its
+// Network-only share links for the Dreamshift network (#1240):
+// Publishes a local TCP port on the server (127.0.0.1:<port>) behind Dreamshift's authenticated network surface on its
 // own per-share origin (`<id>.share.localhost:<port>` / `<id>.share.<meshname>`, with deep link
 // `taskdesk://netshare/<id>`; the older `taskdesk://share/<id>` is still read, and never collides with the iPhone share
-// extension's `taskdesk://share?id=…`, which has no id in its path). Giving each share its own origin keeps untrusted page scripts isolated from Taskdesk's
+// extension's `taskdesk://share?id=…`, which has no id in its path). Giving each share its own origin keeps untrusted page scripts isolated from Dreamshift's
 // `/api` and `/ws` and lets apps that expect to live at `/` (Vite, HMR, root redirects) work unchanged.
 // Only devices on the server's network with an allowed person's identity can open it; unauthenticated or outside
 // callers never reach it.
@@ -15,6 +15,7 @@ import { personHome } from './authz.ts';
 import { getPerson } from './people.ts';
 import { DATA_DIR } from './store.ts';
 import { setAside } from './setaside.ts';
+import { LINK_SCHEME, canonicalLink } from '../web/deeplink.ts';
 
 export const SHARE_PREFIX = '/s/';
 const SHARE_ID_RE = /^[a-f0-9]{12,32}$/;
@@ -28,9 +29,10 @@ export type MeshShare = {
   /** Empty = owner only; otherwise the named people on this server who may also open the link. */
   people: string[];
   task?: string;
-  /** The same page on the server's tailnet (`https://<host>.ts.net:<port>`), when the server also runs Tailscale: a
-   *  device on Tailscale opens that instead of the sandboxed `/s/<id>/` (dev servers, devservers.ts). */
-  tailnet?: string;
+  /** Dev server name from `.taskdesk/launch.json` when managed by devservers.ts. */
+  devServer?: string;
+  /** True while the backing dev server is paused (e.g. after archive): refuses proxying and returns 502 not_listening. */
+  paused?: boolean;
   createdAt: number;
 };
 
@@ -46,7 +48,7 @@ const HOP_BY_HOP = new Set([
 ]);
 
 const STRIP_CREDENTIALS = new Set([
-  // Never forward Taskdesk identity / auth credentials to an upstream local dev server.
+  // Never forward Dreamshift identity / auth credentials to an upstream local dev server.
   'authorization',
   'cookie',
 ]);
@@ -82,7 +84,7 @@ function save(list: MeshShare[]) {
   fs.renameSync(tmp, FILE());
 }
 
-/** Ports allowed to be shared: non-privileged TCP ports (1024..65535), never Taskdesk's own ports. */
+/** Ports allowed to be shared: non-privileged TCP ports (1024..65535), never Dreamshift's own ports. */
 export function validSharePort(port: unknown, blocked: number[] = []): port is number {
   const n = typeof port === 'number' ? port : Number(port);
   if (!Number.isInteger(n) || n < 1024 || n > 65535) return false;
@@ -104,7 +106,7 @@ export function canManageShare(share: MeshShare, person: string | null | undefin
 
 export const sharePath = (id: string) => `${SHARE_PREFIX}${id}/`;
 /** The share's link in every app (web/netlinks.ts `shareLink`): the desktop and phone apps open it in their preview. */
-export const shareDeepLink = (id: string) => `taskdesk://netshare/${id}`;
+export const shareDeepLink = (id: string) => `${LINK_SCHEME}://netshare/${id}`; // still taskdesk:// (web/deeplink.ts LINK_SCHEME)
 
 /** Parses `/s/<id>` or `/s/<id>/rest...` into `{ id, rest }`, or null. */
 export function parseSharePath(pathname: string): { id: string; rest: string } | null {
@@ -119,7 +121,7 @@ export function parseSharePath(pathname: string): { id: string; rest: string } |
 
 /**
  * Extracts the share id from a per-share Host header (`<id>.share.localhost` or `<id>.share.<meshName>`).
- * Returns null for Taskdesk's own hosts or any other hostname.
+ * Returns null for Dreamshift's own hosts or any other hostname.
  */
 export function parseShareHost(rawHost: string, mesh: string | null = null): string | null {
   const host = String(rawHost || '').trim().toLowerCase().replace(/:\d+$/, '');
@@ -141,7 +143,7 @@ export const SHARE_HEADER = 'x-taskdesk-share';
 /**
  * The share a request of a per-share origin is for: its Host (`<id>.share.localhost`, `<id>.share.<meshName>`), or
  * SHARE_HEADER from the desktop app's network proxy. The server's network node answers only its own names
- * (`tailscale serve` has no wildcard), so the proxy sends such a request to the server's own name with the header;
+ * (its `serve` has no wildcard), so the proxy sends such a request to the server's own name with the header;
  * it is routed exactly like the Host form, and the share's access check is the same.
  */
 export function shareIdOf(rawHost: string, header: string | string[] | undefined, mesh: string | null = null): string | null {
@@ -153,7 +155,7 @@ export function shareIdOf(rawHost: string, header: string | string[] | undefined
 
 /**
  * Builds the isolated per-share origin URL (`http://<id>.share.localhost:<port>` or `http://<id>.share.<mesh>`)
- * for a request arriving on `rawHost`, or null when the host does not support share subdomains (e.g. `*.ts.net`).
+ * for a request arriving on `rawHost`, or null when the host does not support share subdomains (any other name).
  */
 export function shareOriginUrl(id: string, rawHost: string | undefined, mesh: string | null = null): string | null {
   if (!SHARE_ID_RE.test(id) || !rawHost) return null;
@@ -161,7 +163,7 @@ export function shareOriginUrl(id: string, rawHost: string | undefined, mesh: st
   const m = /^([^:]+)(?::(\d+))?$/.exec(trimmed);
   if (!m) return null;
   const [, host, port] = m;
-  if (host === '127.0.0.1' || host === 'localhost' || host === 'taskdesk.localhost') {
+  if (host === '127.0.0.1' || host === 'localhost' || host === 'taskdesk.localhost' || host === 'dreamshift.localhost') {
     return `http://${id}.share.localhost${port ? `:${port}` : ''}`;
   }
   if (mesh && host === mesh.toLowerCase()) {
@@ -170,10 +172,10 @@ export function shareOriginUrl(id: string, rawHost: string | undefined, mesh: st
   return null;
 }
 
-/** Parses `taskdesk://netshare/<id>` (or the older `taskdesk://share/<id>`) and returns the share id, or null. */
+/** Parses `taskdesk://netshare/<id>` (or the older `taskdesk://share/<id>`; either under dreamshift:// too) and returns the share id, or null. */
 export function parseShareDeepLink(raw: string): string | null {
   try {
-    const u = new URL(raw.trim());
+    const u = new URL(canonicalLink(raw.trim()));
     if (u.protocol !== 'taskdesk:' || (u.hostname !== 'netshare' && u.hostname !== 'share')) return null;
     const id = u.pathname.replace(/^\/+/, '').split('/')[0] || '';
     return SHARE_ID_RE.test(id) ? id : null;
@@ -265,19 +267,25 @@ export function getShare(id: string): MeshShare | undefined {
   return load().find((s) => s.id === id);
 }
 
+/** Deterministic share ID for a task's named dev server so its link stays identical across restarts, port changes, and archive/reopen. */
+export function devShareId(owner: string, taskId: string, name: string): string {
+  return crypto.createHash('sha256').update(`dev\0${owner}\0${taskId}\0${name}`).digest('hex').slice(0, 16);
+}
+
 export function createShare(opts: {
+  id?: string;
   port: number;
   label?: string;
   owner: string;
   people?: string[];
   task?: string;
-  tailnet?: string;
+  devServer?: string;
   blockedPorts?: number[];
   multi?: boolean;
   now?: number;
 }): MeshShare {
   if (!validSharePort(opts.port, opts.blockedPorts ?? [])) {
-    throw new Error(`Invalid share port: ${opts.port} (must be 1024–65535 and not a Taskdesk service port).`);
+    throw new Error(`Invalid share port: ${opts.port} (must be 1024–65535 and not a Dreamshift service port).`);
   }
   if (opts.multi) {
     if (!opts.owner) throw new Error('Forbidden: sign in to share a port.');
@@ -287,33 +295,68 @@ export function createShare(opts: {
   }
   const cleanPeople = [...new Set((opts.people ?? []).map((p) => String(p).trim()).filter((p) => p && p !== opts.owner))];
   const label = String(opts.label ?? '').trim().slice(0, 120) || `Port ${opts.port}`;
-  const tailnet = opts.tailnet && /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(:\d+)?\/?$/i.test(opts.tailnet) ? opts.tailnet.replace(/\/$/, '') : undefined;
   const list = load();
-  // Reuse an existing share by the same owner on the same port (updating label/people) to avoid duplicate links.
-  const existing = list.find((s) => s.owner === opts.owner && s.port === opts.port);
+  const wantedId = opts.id && SHARE_ID_RE.test(opts.id) ? opts.id : null;
+  // Dev servers match by deterministic ID (updating port in place if autoPort changes); manual shares reuse (owner, port).
+  const existing = wantedId
+    ? list.find((s) => s.id === wantedId && s.owner === opts.owner)
+    : list.find((s) => s.owner === opts.owner && s.port === opts.port && !s.devServer);
   if (existing) {
     const updated: MeshShare = {
       ...existing,
+      port: opts.port,
       label,
       people: cleanPeople,
       ...(opts.task ? { task: opts.task } : {}),
-      ...(tailnet ? { tailnet } : {}),
+      ...(opts.devServer ? { devServer: opts.devServer } : {}),
     };
+    delete updated.paused;
     save(list.map((s) => (s.id === existing.id ? updated : s)));
     return updated;
   }
   const share: MeshShare = {
-    id: crypto.randomBytes(8).toString('hex'),
+    id: wantedId ?? crypto.randomBytes(8).toString('hex'),
     port: opts.port,
     label,
     owner: opts.owner,
     people: cleanPeople,
     ...(opts.task ? { task: opts.task } : {}),
-    ...(tailnet ? { tailnet } : {}),
+    ...(opts.devServer ? { devServer: opts.devServer } : {}),
     createdAt: opts.now ?? Date.now(),
   };
   save([...list, share]);
   return share;
+}
+
+/** Marks a share paused (e.g. dev server stopped or chat archived) so its URL stays valid for restart without proxying to another process on the port. */
+export function pauseShare(id: string): boolean {
+  const list = load();
+  const found = list.find((s) => s.id === id);
+  if (!found) return false;
+  if (found.paused) return true;
+  save(list.map((s) => (s.id === id ? { ...s, paused: true } : s)));
+  return true;
+}
+
+/** Sends a structured 404 for a missing/expired share link (HTML empty state for browsers, plain text for API/CLI, always tagged with x-taskdesk-share-error: not_found). */
+export function sendShareNotFound(req: http.IncomingMessage, res: http.ServerResponse) {
+  const accept = String(req.headers.accept ?? '');
+  const base = { 'cache-control': 'no-store', 'x-taskdesk-share-error': 'not_found' };
+  if (accept.includes('text/html')) {
+    res
+      .writeHead(404, { ...base, 'content-type': 'text/html; charset=utf-8' })
+      .end(
+        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+          '<title>Preview link ended</title><style>' +
+          ':root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#fff;color:#111}' +
+          '@media(prefers-color-scheme:dark){body{background:#111;color:#eee}p{color:#999}}' +
+          'main{max-width:340px;padding:24px;text-align:center}h1{margin:0 0 8px;font-size:15px;font-weight:600}p{margin:0;color:#666;font-size:13px}' +
+          '</style><main data-dreamshift-share-error="not_found"><h1>This preview link is no longer active</h1></main>' +
+          '<script>try{if(parent!==window)parent.postMessage({type:"dreamshift:share-not-found"},"*")}catch{}</script>',
+      );
+    return;
+  }
+  res.writeHead(404, { ...base, 'content-type': 'text/plain; charset=utf-8' }).end('Share link not found.');
 }
 
 export function deleteShare(id: string, person: string | null | undefined, multi: boolean, admin = false): 'deleted' | 'forbidden' | 'not_found' {
@@ -325,7 +368,7 @@ export function deleteShare(id: string, person: string | null | undefined, multi
   return 'deleted';
 }
 
-/** Builds clean upstream headers, stripping hop-by-hop and Taskdesk credential/identity headers. */
+/** Builds clean upstream headers, stripping hop-by-hop and Dreamshift credential/identity headers. */
 export function forwardHeaders(
   inHeaders: http.IncomingHttpHeaders,
   port: number,
@@ -371,7 +414,7 @@ export function shareUpstreamError(port: number, err: unknown): { status: number
  * - `prefix: false` (default on `<id>.share.*` origins): forwards paths directly at `/`.
  * - `prefix: true` (fallback `/s/<id>/`): rewrites root-relative redirects under `/s/<id>/`.
  * - `sandbox: true` (same-origin fallback on hosts without share subdomains): applies a strict CSP sandbox without
- *   `allow-same-origin` so scripts run in an opaque origin and cannot access Taskdesk's API or WebSocket.
+ *   `allow-same-origin` so scripts run in an opaque origin and cannot access Dreamshift's API or WebSocket.
  */
 export function proxyShare(
   req: http.IncomingMessage,
@@ -381,6 +424,10 @@ export function proxyShare(
   search = '',
   opts: { prefix?: boolean; sandbox?: boolean; multi?: boolean } = {},
 ) {
+  if (share.paused) {
+    res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-taskdesk-share-error': 'not_listening' }).end(`Nothing is listening on port ${share.port}.`);
+    return;
+  }
   if (opts.multi) {
     const owned = checkPortOwnership(share.port, share.owner, true, { requireListening: true });
     if (owned === 'forbidden') {
@@ -410,7 +457,7 @@ export function proxyShare(
         headers.location = `${SHARE_PREFIX}${share.id}${headers.location}`;
       }
       if (opts.sandbox) {
-        // Same-origin fallback: isolate in an opaque origin so the page can never reach Taskdesk's /api or /ws.
+        // Same-origin fallback: isolate in an opaque origin so the page can never reach Dreamshift's /api or /ws.
         headers['content-security-policy'] = 'sandbox allow-forms allow-scripts';
       }
       headers['cache-control'] = headers['cache-control'] ?? 'no-store';
@@ -460,6 +507,10 @@ export function proxyShareUpgrade(
   share: MeshShare,
   opts: { multi?: boolean } = {},
 ) {
+  if (share.paused) {
+    socket.end('HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+    return;
+  }
   if (opts.multi) {
     const owned = checkPortOwnership(share.port, share.owner, true, { requireListening: true });
     if (owned === 'forbidden') {
@@ -491,26 +542,17 @@ export function proxyShareUpgrade(
   up.on('close', () => socket.destroy());
 }
 
-/** Where `/s/<id>/<rest>` sends a device that reached the server on its tailnet name (`*.ts.net`): the share's own
- *  tailnet address (kept by devservers.ts), or null (another host, or a share without one: the sandboxed fallback). */
-export function shareTailnetRedirect(share: MeshShare, rawHost: string | undefined, rest: string, search = ''): string | null {
-  if (!share.tailnet || !rawHost) return null;
-  const host = rawHost.trim().toLowerCase().replace(/:\d+$/, '');
-  if (!host.endsWith('.ts.net')) return null;
-  return `${share.tailnet}${rest.startsWith('/') ? rest : `/${rest}`}${search}`;
-}
-
 /**
  * A share in the phone app's preview, through the phone listener (mobile.ts): the app's loader (iOS `taskdesk-share://`,
  * Android `https://<id>.share.taskdesk.invalid`) gives each share an origin of its own and asks for `/s/<id>/<page>`
- * with the phone's bearer token. The page is served at its root (no prefix, no sandbox: it never runs on Taskdesk's
+ * with the phone's bearer token. The page is served at its root (no prefix, no sandbox: it never runs on Dreamshift's
  * origin), only to the people who may open the share.
  */
 export function servePhoneShare(req: http.IncomingMessage, res: http.ServerResponse, url: URL, person: string | null, multi: boolean) {
   const parsed = parseSharePath(url.pathname);
   const share = parsed ? getShare(parsed.id) : undefined;
   if (!parsed || !share) {
-    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Share link not found.');
+    sendShareNotFound(req, res);
     return;
   }
   if (!canAccessShare(share, person, multi)) {

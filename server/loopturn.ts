@@ -1,4 +1,4 @@
-// The parts of a loop-engine turn (agentloop.ts) that know Taskdesk's providers: where to call (address, key, headers),
+// The parts of a loop-engine turn (agentloop.ts) that know Dreamshift's providers: where to call (address, key, headers),
 // the model's context window, tool names the API accepts, and the session's own prompt. Used by runLoopTurn in
 // runner.ts. Tests: agentloop.test.ts.
 import { createHash } from 'node:crypto';
@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { KINDS, type Provider } from './providers.ts';
 import { dayOf } from '../web/inboxcalendar.ts';
+import { homeData } from './datahome.ts';
 
 /** A function name chat completions accept (^[a-zA-Z0-9_-]{1,64}$) for an MCP tool, unique per server and tool. */
 export function loopFunctionName(server: string, tool: string): string {
@@ -21,7 +22,7 @@ export function loopFunctionName(server: string, tool: string): string {
 export function loopEndpoint(p: Provider, key: string | null): { baseUrl: string; apiKey: string | null; headers: Record<string, string> } {
   const baseUrl = (p.baseUrl ?? KINDS[p.kind].baseUrl ?? '').replace(/\/+$/, '');
   const headers: Record<string, string> = {};
-  if (p.kind === 'openrouter') Object.assign(headers, { 'HTTP-Referer': 'https://taskdesk.dev', 'X-Title': 'Taskdesk' });
+  if (p.kind === 'openrouter') Object.assign(headers, { 'HTTP-Referer': 'https://dreamshift.dev', 'X-Title': 'Dreamshift' });
   if (p.kind === 'anthropic' && key) headers['x-api-key'] = key;
   return { baseUrl, apiKey: key, headers };
 }
@@ -96,12 +97,12 @@ export async function loopWindow(p: Provider, model: string, key: string | null,
  *  date where the person is (`tz`, their Settings `timeZone`), else this computer's own date, never the UTC date. */
 export function loopIntro(cwd: string, person: string, tz?: string | null, now = Date.now()): string {
   const today = dayOf(now, tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
-  return `You are an autonomous agent that works for ${person} in Taskdesk, on this computer, in the folder ${cwd}. Work with the tools until the work is done: read before you change, change only what the work needs, check your work (run the tests or the command), then say in a few sentences what you did. Today is ${today}.\n`;
+  return `You are an autonomous agent that works for ${person} in Dreamshift, on this computer, in the folder ${cwd}. Work with the tools until the work is done: read before you change, change only what the work needs, check your work (run the tests or the command), then say in a few sentences what you did. Today is ${today}.\n`;
 }
 
 export const LOOP_NOTE = `
-## In this session (Taskdesk agent loop)
-Your own tools: Bash (a shell command in the chat's folder; each call is a new shell), Read, Write, Edit (exact text replacement; Read first), Glob, Grep, and TodoWrite (update the live step list next to the chat). The Taskdesk tools above are functions named mcp__taskdesk__<tool> (mcp__taskdesk__ask_user, mcp__taskdesk__report_done, …). The task's connectors are functions named mcp__<connector>__<tool>; when a connector's tools are not in your list, mcp__connectors__call_tool reaches them (\`server\`, \`tool\`, \`arguments\`; without \`tool\` it lists them). Skills, subagents and web search do not exist here: skip what you do not have and say so in your summary.
+## In this session (Dreamshift agent loop)
+Your own tools: Bash (a shell command in the chat's folder; each call is a new shell), Read, Write, Edit (exact text replacement; Read first), Glob, Grep, and TodoWrite (update the live step list next to the chat). The Dreamshift tools above are functions named mcp__taskdesk__<tool> (mcp__taskdesk__ask_user, mcp__taskdesk__report_done, …). The task's connectors are functions named mcp__<connector>__<tool>; when a connector's tools are not in your list, mcp__connectors__call_tool reaches them (\`server\`, \`tool\`, \`arguments\`; without \`tool\` it lists them). Skills, subagents and web search do not exist here: skip what you do not have and say so in your summary.
 `;
 
 /** At most this many characters of instructions files in the loop's system prompt (about 18k tokens): the person's
@@ -178,7 +179,7 @@ function withImports(file: string, depth = 0, seen = new Set<string>()): string 
 }
 
 const capped = (file: string, text: string, max: number) =>
-  text.length <= max ? text : `${text.slice(0, max)}\n\n[Taskdesk: cut after ${max} of ${text.length} characters. Read ${file} for the rest when the task needs it.]`;
+  text.length <= max ? text : `${text.slice(0, max)}\n\n[Dreamshift: cut after ${max} of ${text.length} characters. Read ${file} for the rest when the task needs it.]`;
 
 /**
  * The instructions Claude Code would load for a session in `cwd`: the person's `~/.claude/CLAUDE.md`, then each
@@ -187,7 +188,7 @@ const capped = (file: string, text: string, max: number) =>
  */
 export function loopInstructions(cwd: string, home = os.homedir()): string {
   const parts: string[] = [];
-  for (const own of [path.join(home, '.taskdesk', 'AGENTS.md'), path.join(home, '.claude', 'CLAUDE.md')]) {
+  for (const own of [path.join(homeData(home), 'AGENTS.md'), path.join(home, '.claude', 'CLAUDE.md')]) {
     const mine = withImports(own).trim();
     if (mine) {
       parts.push(`Contents of ${own} (the person's own instructions for all projects):\n\n${capped(own, mine, INSTRUCTIONS_MAX.person)}`);

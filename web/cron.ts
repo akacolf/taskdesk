@@ -28,7 +28,8 @@ export function cronText(cron: string, brief = false) {
   const clock = (hh: number, mm = 0) => `${hh}:${String(mm).padStart(2, '0')}`;
   const and = (xs: string[]) => (xs.length < 2 ? xs.join('') : xs.length === 2 ? t('{a} and {b}', { a: xs[0], b: xs[1] }) : t('{a} and {b}', { a: xs.slice(0, -1).join(', '), b: xs[xs.length - 1] }));
   const dayName = (d: number, style: 'long' | 'short') => new Intl.DateTimeFormat(uiLocale(), { weekday: style, timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, 7 + (d % 7))));
-  const ordinal = (n: number) => ((uiLocale() ?? 'en').startsWith('de') ? `${n}.` : `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10 > 3 ? 0 : n % 10]}`);
+  // The ordinal is its own text, as in repeat.ts: German "1.", French "1er", Spanish "1", English "1st".
+  const ordinal = (n: number) => t(n === 1 ? '{n}st##1' : `{n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')}`, { n });
   const monthDay = (m: number, d: number) => new Intl.DateTimeFormat(uiLocale(), { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, m - 1, d)));
   const wd = dow === '*' ? null : list(dow);
   if (dow !== '*' && !wd) return cron;
@@ -49,12 +50,16 @@ export function cronText(cron: string, brief = false) {
     const dd = list(dom);
     if (dow !== '*' || !m || m.length !== 1 || !hs || h.includes('-') || !dd || dd.length !== 1 || dom.includes('-')) return cron;
     const at = and(hs.map((x) => clock(x, m[0])));
-    if (mon === '*') return t('Monthly on the {day} at {times}', { day: ordinal(dd[0]), times: at });
+    // A day a month never has (31 April, 30 February) never runs there, so the words name a date only when every month
+    // the cron names has it; February counts with 29 days (a leap year), so "Monthly on the 29th" and Feb 29 keep theirs.
+    // Else the cron line stays: "Monthly on the 31st" would hide that 5 months a year are skipped (#4914).
+    const has = (month: number) => month >= 1 && month <= 12 && dd[0] >= 1 && dd[0] <= new Date(Date.UTC(2024, month, 0)).getUTCDate();
+    if (mon === '*') return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].every(has) ? t('Monthly on the {day} at {times}', { day: ordinal(dd[0]), times: at }) : cron;
     const every = step(mon, 12);
-    if (every && !dom.includes(',')) return t('Every {n} months on the {day} at {times}', { n: every, day: ordinal(dd[0]), times: at });
+    // A step starts at January, as server/cronzone.ts reads it: */3 is January, April, July and October.
+    if (every && !dom.includes(',')) return Array.from({ length: 12 / every }, (_, i) => 1 + i * every).every(has) ? t('Every {n} months on the {day} at {times}', { n: every, day: ordinal(dd[0]), times: at }) : cron;
     const mm = list(mon);
-    // A day the month never has (31 April, 30 February) never runs: no date that Date would roll over into the next month.
-    if (mm?.length === 1 && !mon.includes('-') && mm[0] >= 1 && mm[0] <= 12 && dd[0] >= 1 && dd[0] <= new Date(Date.UTC(2024, mm[0], 0)).getUTCDate()) return t('Every year on {date} at {times}', { date: monthDay(mm[0], dd[0]), times: at });
+    if (mm?.length === 1 && !mon.includes('-') && has(mm[0])) return t('Every year on {date} at {times}', { date: monthDay(mm[0], dd[0]), times: at });
     return cron;
   }
   if (h === '*') {
@@ -92,6 +97,7 @@ export function nextRunText(at: number, now = Date.now()) {
   if (left < 3600_000) return t('in {n} min', { n: Math.floor(left / 60_000) });
   const d = new Date(at);
   const time = d.toLocaleTimeString(uiLocale() ?? [], { hour: '2-digit', minute: '2-digit', hour12: false });
-  if (left < 12 * 3600_000) return t('at {time}', { time });
+  // The time alone only for today's run: at 23:00, tomorrow's 09:00 would read as today's (already past).
+  if (d.toDateString() === new Date(now).toDateString()) return t('at {time}', { time });
   return `${d.toLocaleDateString(uiLocale() ?? [], { weekday: 'short', day: 'numeric', month: 'short' })} ${time}`;
 }
