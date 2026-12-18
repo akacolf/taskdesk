@@ -9,6 +9,8 @@ const updater = require('./updater.cjs');
 if (process.platform === 'win32' && updater.handleSquirrelEvent(app)) return;
 // If that hook was cancelled before the shortcuts were written, create them on this start (#1474).
 if (process.platform === 'win32') updater.repairMissingShortcuts(app);
+// Installed apps keeps the icon the first install wrote: an install from before the rename gets Dreamshift's (#5202).
+if (process.platform === 'win32') updater.refreshInstalledIcon(require('node:path').join(__dirname, '..', 'assets', 'Dreamshift.ico'));
 // TASKDESK_* and DREAMSHIFT_* hold the same values before the desktop modules read them (the product is being renamed;
 // envalias.cjs, a copy of kit/lib/envalias.cjs, says which value wins). The service it starts gets both. After the
 // installer hooks above, which must load nothing else.
