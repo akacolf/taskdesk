@@ -53,7 +53,8 @@ const validHttpUrl = (u: string): boolean => {
 export function parseLaunch(text: string): { configs: DevConfig[]; errors: string[] } {
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    // A byte order mark (Windows editors save one) is not part of the JSON: JSON.parse refuses it.
+    raw = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch (e) {
     return { configs: [], errors: [`launch.json is not valid JSON: ${(e as Error).message}`] };
   }

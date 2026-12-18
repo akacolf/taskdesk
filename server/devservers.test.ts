@@ -23,6 +23,12 @@ test('parseLaunch reads the configurations', () => {
   assert.equal(r.configs[1].autoPort, true);
 });
 
+test('parseLaunch reads a launch.json saved with a byte order mark', () => {
+  const r = parseLaunch('\uFEFF' + JSON.stringify({ configurations: [{ name: 'web', runtimeExecutable: 'npm', runtimeArgs: ['run', 'dev'], port: 5774 }] }));
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.configs[0]?.name, 'web');
+});
+
 test('parseLaunch skips bad entries with a reason', () => {
   const r = parseLaunch(JSON.stringify({
     configurations: [
