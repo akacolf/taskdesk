@@ -632,8 +632,12 @@ struct ApprovalButton: View {
             .onChange(of: approval.expired) { _, now in if now != nil { showing = false } }
     }
 
+    /// "09:00" today, else with its day ("tomorrow 09:00", "Wed 17 Dec 09:00"): a request may stay valid for days, and
+    /// "Valid until 09:00" for tomorrow morning read as already over (web/approval.ts clock). In the app's language.
     private func clock(_ ms: Double) -> String {
-        Date(timeIntervalSince1970: ms / 1000).formatted(date: .omitted, time: .shortened)
+        let d = Date(timeIntervalSince1970: ms / 1000)
+        guard Calendar.current.isDateInToday(d) else { return RemindTime.text(ms) }
+        return d.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))
     }
 
     @ViewBuilder private func content(gone: Bool) -> some View {
