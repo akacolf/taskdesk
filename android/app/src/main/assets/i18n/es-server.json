@@ -124,6 +124,7 @@
   "Gate set for {job}": "Gate configurado para {job}",
   "GitHub Copilot's agent with your Copilot plan (start copilot and type /login).": "El agente de GitHub Copilot con tu plan de Copilot (inicia copilot y escribe /login).",
   "Google Antigravity agent (Gemini): sign in with your Google account and its Google AI plan (Pro or Ultra for Gemini 4 Neon).": "Agente Google Antigravity (Gemini): inicia sesión con tu cuenta de Google y su plan de Google AI (Pro o Ultra para Gemini 4 Neon).",
+  "A coding agent that speaks the Agent Client Protocol (Kiro, OpenCode, Cursor, Gemini CLI, GitHub Copilot, Grok Build, Pi, goose, Qwen Code, …), signed in with its own account.": "Un agente de programación que habla el Agent Client Protocol (Kiro, OpenCode, Cursor, Gemini CLI, GitHub Copilot, Grok Build, Pi, goose, Qwen Code, …), con la sesión iniciada en su propia cuenta.",
   "Google's Gemini CLI: sign in with your Google account or a Gemini API key.": "Gemini CLI de Google: inicia sesión con tu cuenta de Google o una clave API de Gemini.",
   "Handover to {name} taken back": "Entrega a {name} retirada",
   "Headscale made no key.": "Headscale no ha generado ninguna clave.",
