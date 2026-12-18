@@ -1192,11 +1192,19 @@ struct BotStats: Codable, Identifiable, Equatable {
         if let n = nextWake { return tr("Next wake-up {when}", ["when": BotStats.when(n)]) }
         return tr("Idle")
     }
-    static func when(_ ms: Double) -> String {
+    /// "09:30" today, "Tue 09:30" within six days (before or after), else the date ("24 Dec 09:30", with the year in
+    /// another year): a monthly job's next run three weeks on is never "Tue 09:30", which reads as this coming
+    /// Tuesday. Same rule as Android's BotRules.whenText.
+    static func when(_ ms: Double) -> String { when(ms, now: Date()) }
+    static func when(_ ms: Double, now: Date) -> String {
         let d = Date(timeIntervalSince1970: ms / 1000)
+        let cal = Calendar.current
+        let days = abs(cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: d)).day ?? 0)
         let f = DateFormatter()
         f.locale = L10n.shared.locale
-        f.dateFormat = Calendar.current.isDateInToday(d) ? "HH:mm" : "EEE HH:mm"
+        if days == 0 { f.dateFormat = "HH:mm" }
+        else if days < 7 { f.dateFormat = "EEE HH:mm" }
+        else { f.setLocalizedDateFormatFromTemplate(cal.component(.year, from: d) != cal.component(.year, from: now) ? "dMMMyyyyHHmm" : "dMMMHHmm") }
         return f.string(from: d)
     }
 }

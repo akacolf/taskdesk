@@ -51,6 +51,11 @@ class BotsTodosTest {
         val now = 1_800_000_000_000L
         assertEquals("08:00", BotRules.whenText((now / 86_400_000 * 86_400_000 + 8 * 3_600_000L).toDouble(), now, ZoneOffset.UTC))
         assertTrue(BotRules.whenText((now + 2 * 86_400_000L).toDouble(), now, ZoneOffset.UTC).matches(Regex("[A-Z][a-z]{2} \\d\\d:\\d\\d")))
+        // Weeks away (a monthly job's next run, a last run long ago): the date, not a weekday that reads as this week's.
+        val noon = 1_797_595_200_000L // Fri 18 Dec 2026 12:00 UTC
+        assertEquals("8 Jan 2027 09:00", BotRules.whenText((noon + 21 * 86_400_000L - 3 * 3_600_000L).toDouble(), noon, ZoneOffset.UTC))
+        assertEquals("27 Nov 09:00", BotRules.whenText((noon - 21 * 86_400_000L - 3 * 3_600_000L).toDouble(), noon, ZoneOffset.UTC))
+        assertEquals("Tue 09:00", BotRules.whenText((noon + 4 * 86_400_000L - 3 * 3_600_000L).toDouble(), noon, ZoneOffset.UTC))
     }
 
     @Test fun botEdit() {
