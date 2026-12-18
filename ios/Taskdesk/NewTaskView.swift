@@ -683,7 +683,7 @@ struct SettingsView: View {
                 HStack {
                     Label(tr(e.key), systemImage: e.icon)
                     Spacer()
-                    if store.brokenLogins > 0 { Badge(tr("{n} need you", ["n": store.brokenLogins]), tone: .bad, size: .sm) }
+                    if store.brokenLogins > 0 { Badge(store.brokenLogins == 1 ? tr("1 needs you") : tr("{n} need you", ["n": store.brokenLogins]), tone: .bad, size: .sm) }
                 }
             }
         case "connector-github":
@@ -694,7 +694,7 @@ struct SettingsView: View {
                 HStack {
                     Label(tr(e.key), systemImage: e.icon)
                     Spacer()
-                    if keysNeed > 0 { Badge(tr("{n} need you", ["n": keysNeed]), tone: .bad, size: .sm) }
+                    if keysNeed > 0 { Badge(keysNeed == 1 ? tr("1 needs you") : tr("{n} need you", ["n": keysNeed]), tone: .bad, size: .sm) }
                 }
             }
         case "mac":

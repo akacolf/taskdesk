@@ -245,7 +245,7 @@ export function serverCommands(servers: Servers, t: (k: string, v?: Record<strin
       .filter(({ s }) => !s.current)
       .map(({ s, i }) => ({
         id: `server:${s.id}`,
-        label: s.needs ? t("Switch to {server} ({n} need you)", { server: s.name, n: s.needs }) : t("Switch to {server}", { server: s.name }),
+        label: s.needs ? t(s.needs === 1 ? "Switch to {server} ({n} needs you)" : "Switch to {server} ({n} need you)", { server: s.name, n: s.needs }) : t("Switch to {server}", { server: s.name }),
         group: "Servers",
         keys: serverKeyLabel(i + 1) || undefined,
         hint: s.host && s.host !== s.name ? s.host : undefined,

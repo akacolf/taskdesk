@@ -26,6 +26,7 @@ const DE = {
   Server: 'Server',
   'Add Server…': 'Server hinzufügen …',
   '{n} need you': '{n} brauchen dich',
+  '1 needs you': '1 braucht dich',
   // Notifications from the other saved servers (watch.cjs)
   'Has a question': 'Hat eine Frage',
   'Is done': 'Ist fertig',
@@ -448,6 +449,7 @@ const ES = {
   "Server": "Servidor",
   "Add Server…": "Añadir servidor…",
   "{n} need you": "{n} te necesitan",
+  "1 needs you": "1 te necesita",
   "Has a question": "Tiene una pregunta",
   "Is done": "Ha terminado",
   "Hit a usage limit": "Ha alcanzado un límite de uso",
@@ -821,6 +823,7 @@ const FR = {
   "Server": "Serveur",
   "Add Server…": "Ajouter un serveur…",
   "{n} need you": "{n} vous attendent",
+  "1 needs you": "1 vous attend",
   "Has a question": "A une question",
   "Is done": "Est terminé",
   "Hit a usage limit": "A atteint une limite d’utilisation",

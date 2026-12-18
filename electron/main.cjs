@@ -2386,7 +2386,7 @@ function serverMenu() {
     label: L('Server'),
     submenu: [
       ...withNeeds(saved).list.map((s, i) => ({
-        label: `${s.host && s.host !== s.name ? `${s.name} (${s.host})` : s.name}${s.needs ? ` · ${L('{n} need you', { n: s.needs })}` : ''}`,
+        label: `${s.host && s.host !== s.name ? `${s.name} (${s.host})` : s.name}${s.needs ? ` · ${s.needs === 1 ? L('1 needs you') : L('{n} need you', { n: s.needs })}` : ''}`,
         type: 'radio',
         checked: s.current,
         ...(i < 9 ? { accelerator: platform.accel(`Cmd+Alt+${i + 1}`) } : {}),
