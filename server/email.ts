@@ -10,6 +10,7 @@
 // mail seen) and secret.json (the password and the servers), 0600 in a 0700 folder. Routes: routes/channels.ts.
 import path from 'node:path';
 import dns from 'node:dns/promises';
+import { getDomain, getPublicSuffix } from 'tldts';
 import { internalAddress } from './netaddr.ts';
 import { quoteHeadAt } from '../kit/lib/quotehead.mjs';
 import { ImapFlow } from 'imapflow';
@@ -51,8 +52,18 @@ const ADDRESS = /^[^\s@<>"]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 export const isAddress = (a: unknown): a is string => typeof a === 'string' && ADDRESS.test(a.trim());
 const lower = (a: string) => a.trim().toLowerCase();
 const domainOf = (a: string) => lower(a).split('@')[1] ?? '';
-/** The last two labels of a host name (imap.example.org → example.org). */
-const baseDomain = (h: string) => h.toLowerCase().split('.').slice(-2).join('.');
+/** The registrable domain of a host name (imap.example.org → example.org, imap.example.co.uk → example.co.uk), never a
+ *  public suffix: the last two labels of imap.example.co.uk are co.uk, and every server under co.uk would then count as
+ *  the provider's own. A host with none (an IP address, a suffix itself) stays whole. */
+const baseDomain = (h: string) => getDomain(h.toLowerCase(), { allowPrivateDomains: true }) ?? h.toLowerCase();
+/** A public suffix itself (co.uk, com.au, github.io): no one provider's domain. */
+const isSuffix = (d: string) => getPublicSuffix(d, { allowPrivateDomains: true }) === d;
+/** The saved domains whose headers count, without a public suffix: a setup before this check saved co.uk for an IMAP
+ *  server under it; that one is its server's own domain again. */
+function trustedOf(sec: Secret): string[] {
+  const own = (sec.authserv ?? []).filter((d) => !isSuffix(d));
+  return own.length || !sec.authserv?.length ? own : [baseDomain(sec.imap.host)].filter((d) => !isSuffix(d));
+}
 
 /** The servers of the common providers, so the person types only the address and the app password. */
 const PRESETS: { domains: RegExp; imap: string; smtp: Server; authserv: string[] }[] = [
@@ -79,7 +90,8 @@ export function serversFor(address: string, body: Record<string, unknown> = {}):
     const sp = num(body.smtpPort, 465);
     // Another provider: its own Authentication-Results headers carry its domain (as given, a known provider's
     // when the IMAP server is one of theirs, e.g. a Google Workspace domain on imap.gmail.com, else the IMAP server's).
-    const given = typeof body.authserv === 'string' && /^[a-z0-9.-]{3,253}$/i.test(body.authserv.trim()) ? body.authserv.trim().toLowerCase() : '';
+    const typed = typeof body.authserv === 'string' && /^[a-z0-9.-]{3,253}$/i.test(body.authserv.trim()) ? body.authserv.trim().toLowerCase() : '';
+    const given = typed && !isSuffix(typed) ? typed : '';
     const known = PRESETS.find((x) => x.imap === host(body.imapHost).toLowerCase());
     const authserv = given ? [given] : known ? known.authserv : [baseDomain(host(body.imapHost))];
     return { imap: { host: host(body.imapHost), port: num(body.imapPort, 993), secure: num(body.imapPort, 993) !== 143 }, smtp: { host: host(body.smtpHost), port: sp, secure: sp === 465 }, authserv };
@@ -268,7 +280,7 @@ export function senderVerified(headers: string[], from: string, trusted: string[
   for (const raw of headers) {
     const [id, ...clauses] = noComments(raw).split(';').map((c) => c.trim());
     const authserv = id.split(' ')[0];
-    if (!trusted.some((t) => under(authserv, t))) continue;
+    if (!trusted.some((t) => !isSuffix(t) && under(authserv, t))) continue;
     if (!clauses.some((c) => /^(dmarc|dkim|spf)\b/.test(c))) continue;
     for (const c of clauses) {
       // The whole value up to the next space (a quoted one without its quotes), its domain after the last "@": a value
@@ -521,7 +533,7 @@ function allowed(person: string | null, mail: ParsedMail, from: string, text: st
   if (from === cfg.address) return 'no';
   const results = ([] as unknown[]).concat(mail.headers.get('authentication-results') ?? []).filter((x): x is string => typeof x === 'string');
   const sec = files.secret(person);
-  if (!senderVerified(results, from, sec?.authserv ?? (sec ? serversFor(cfg.address ?? '', {}).authserv : []))) return 'no';
+  if (!senderVerified(results, from, sec?.authserv ? trustedOf(sec) : sec ? serversFor(cfg.address ?? '', {}).authserv : [])) return 'no';
   const name = mail.from?.value[0]?.name ?? '';
   if (cfg.allow.includes(from)) {
     if (name && cfg.names?.[from] !== name) files.write(person, { names: { ...cfg.names, [from]: name } });
