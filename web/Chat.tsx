@@ -54,6 +54,7 @@ import { useModels } from "./Models.tsx";
 import { providerOf } from "./provideraccount.ts";
 import { creditBalance, isCreditOffer, limitOffers } from "./defaultModel.ts";
 import { Md, ago, duration, kTok, tildify } from "./md.tsx";
+import { dayMonth } from "./ago.ts";
 import { MacCmd, NotRun, SiteLoginRequests } from "./Mac.tsx";
 import { HANDOVER_EVENT, handoverShown, proposalShown } from "./takeover.ts";
 import { stickToEnd } from "./stickend.ts";
@@ -1008,11 +1009,11 @@ const ACT_ICON: Record<ActIcon, () => ReactNode> = {
   priority: () => <span className="prio-zap" aria-hidden="true"><I.zap /></span>,
 };
 
-/** "14:05" today, else "21 Nov, 14:05". */
+/** "14:05" today, else "21 Nov, 14:05" ("21 Nov 2025, 14:05" in another year). */
 function actTime(at: number): string {
   const d = new Date(at);
   const t = d.toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" });
-  return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString(uiLocale(), { day: "numeric", month: "short" })}, ${t}`;
+  return d.toDateString() === new Date().toDateString() ? t : `${dayMonth(at, Date.now())}, ${t}`;
 }
 
 /** Something done to the task without a message (a split, a merge, a reminder, …): one quiet line, icon + text + time. */
