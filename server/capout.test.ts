@@ -80,7 +80,9 @@ test('runCapped: at the timeout the whole group gets SIGTERM first, also a child
   const started = Date.now();
   // The background sleep keeps stdout open: only ending the whole process group ends the run. The trap shows the
   // shell got SIGTERM (git cleans up its index.lock on it), not a SIGKILL.
-  const r = await runCapped('sh', ['-c', 'trap "echo term; exit 0" TERM; sleep 30 & echo started; wait'], { timeoutMs: 300, cap: 1024 });
+  // 3 s for the shell to start and set its trap: a SIGTERM before that ends it without "term" (sh alone takes about
+  // 0.8 s to start on a busy Mac, so 300 ms ended it before it had printed anything).
+  const r = await runCapped('sh', ['-c', 'trap "echo term; exit 0" TERM; sleep 30 & echo started; wait'], { timeoutMs: 3_000, cap: 1024 });
   assert.equal(r.timedOut, true);
   assert.equal(r.out, 'started\nterm\n');
   assert.ok(Date.now() - started < 10_000, 'the run ended at the timeout');
