@@ -97,6 +97,13 @@ test("the next run keeps its day when it is on another day, also late in the eve
   assert.match(nextRunText(tomorrow, evening), /09:00$/);
 });
 
+test("a next run in another year names its year (a yearly job)", () => {
+  const now = new Date(2026, 11, 18, 10, 0, 0).getTime();
+  assert.match(nextRunText(new Date(2027, 11, 17, 9, 0, 0).getTime(), now), /2027/);
+  assert.doesNotMatch(nextRunText(new Date(2026, 11, 24, 9, 0, 0).getTime(), now), /2026/);
+  assert.match(nextRunText(new Date(2027, 0, 5, 9, 0, 0).getTime(), now), /2027/);
+});
+
 test("the day of the month is written the language's own way", () => {
   const cases: [Lang, [string, string][]][] = [
     ["es", [["0 9 1 * *", "Cada mes el 1 a las 9:00"], ["0 9 22 */3 *", "Cada 3 meses el 22 a las 9:00"], ["0 9 5 * *", "Cada mes el 5 a las 9:00"]]],

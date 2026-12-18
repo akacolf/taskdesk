@@ -64,7 +64,7 @@ import { I } from "./icons.tsx";
 import { ROW_WORD_TEXT, rowKind, rowMark, rowMarkText, rowWord } from "./rowstatus.ts";
 import { BotFace, followBotPointer, startBotRowHover, stopBotPointer, stopBotRowHover, type BotAlert } from "./BotFace.tsx";
 import { ago, duration, folderName } from "./md.tsx";
-import { agoText } from "./ago.ts";
+import { agoText, dayMonth } from "./ago.ts";
 import { ServerSecurity } from "./ServerSecurity.tsx";
 import { splitIssueKey } from "./issuekey.ts";
 import { cronText, nextRunText, Panel, schedTitle } from "./Panel.tsx";
@@ -356,7 +356,8 @@ function runAtShort(at: number, now: number) {
   const time = d.toLocaleTimeString(uiLocale() ?? [], { hour: "2-digit", minute: "2-digit", hour12: false });
   if (d.toDateString() === new Date(now).toDateString()) return time;
   if (left < 6 * 86400_000) return `${d.toLocaleDateString(uiLocale() ?? [], { weekday: "short" })} ${time}`;
-  return d.toLocaleDateString(uiLocale() ?? [], { day: "numeric", month: "short" });
+  // Another year's run names its year: a yearly job's next run is "17 Dec 2027", never "17 Dec" (yesterday).
+  return dayMonth(at, now);
 }
 /** One word for a row's state (the sidebar's status dot, chip or edge bar). */
 /** How long a working task's turn has run (like T3 Code's timer): ticks once a second, only on rows that work. */

@@ -58,6 +58,8 @@ object RemindTimes {
             days == 1L -> tr("tomorrow {time}", "time" to time)
             days in 2..6 -> t.format(DateTimeFormatter.ofPattern("EEE", loc)) + " $time"
             // The app's German locale is Locale.GERMANY (de-DE), never equal to Locale.GERMAN (de): ask the language.
+            // Another year's day names its year: a yearly job's next run is "17 Dec 2027", never "17 Dec" (yesterday).
+            t.year != n.year -> t.format(DateTimeFormatter.ofPattern(if (lang == Lang.DE) "d. MMM yyyy" else "d MMM yyyy", loc)) + " $time"
             else -> t.format(DateTimeFormatter.ofPattern(if (lang == Lang.DE) "d. MMM" else "d MMM", loc)) + " $time"
         }
     }

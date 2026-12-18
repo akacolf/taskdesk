@@ -59,6 +59,9 @@ class RemindTimesTest {
         assertEquals("tomorrow 9:00", RemindTimes.text(ms(2026, 12, 5, 9), now, zone))
         assertEquals("Mon 9:00", RemindTimes.text(ms(2026, 12, 7, 9), now, zone))
         assertEquals("24 Dec 9:00", RemindTimes.text(ms(2026, 12, 24, 9), now, zone))
+        // Another year's day names its year (a yearly job's next run).
+        assertEquals("3 Dec 2027 9:00", RemindTimes.text(ms(2027, 12, 3, 9), now, zone))
+        assertEquals("3. Dez. 2027 9:00", RemindTimes.text(ms(2027, 12, 3, 9), now, zone, Lang.DE))
     }
 
     @Test fun germanDate() {

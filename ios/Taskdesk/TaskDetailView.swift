@@ -3476,7 +3476,10 @@ enum RemindTime {
         let time = d.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(locale))
         if cal.isDateInToday(d) { return tr("today {time}", ["time": time]) }
         if cal.isDateInTomorrow(d) { return tr("tomorrow {time}", ["time": time]) }
-        return d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute().locale(locale))
+        // Another year's day names its year: a yearly job's next run is "Fri 17 Dec 2027", never "Fri 17 Dec" (yesterday).
+        var style = Date.FormatStyle.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()
+        if cal.component(.year, from: d) != cal.component(.year, from: Date()) { style = style.year() }
+        return d.formatted(style.locale(locale))
     }
 
     /// The tag on an agent's remind button: its time, or what the agent wrote.

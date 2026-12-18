@@ -44,7 +44,9 @@ export const whenText = (ms: number, nowMs = Date.now(), tr: Tr = plain, locale?
   if (sameDay(d, now)) return tr('today {time}', { time: timeStr });
   if (sameDay(d, addDays(now, 1))) return tr('tomorrow {time}', { time: timeStr });
   if (ms >= nowMs && ms - nowMs < 6 * DAY) return `${new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(d)} ${timeStr}`;
-  return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(d);
+  // Another year's day names its year: "Fri, Dec 17, 2027", never "Fri, Dec 17" (a day just behind).
+  const year = d.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {};
+  return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', ...year, hour: 'numeric', minute: '2-digit' }).format(d);
 };
 
 // ── Autocomplete (like Superhuman): "2d" → "In 2 days"; "2" → in 2 hours, 2 days, 2 weeks, … and 2 PM / 2 AM;

@@ -369,3 +369,10 @@ test('whenText: a past day names its date, not just the weekday', () => {
   assert.equal(whenText(d(2026, 6, 18, 9), now, undefined, 'en-US'), 'Thu 9:00 AM');
   assert.equal(whenText(d(2026, 6, 15, 9), now, undefined, 'en-US'), 'today 9:00 AM');
 });
+
+test('whenText: a day in another year names its year', () => {
+  const now = d(2026, 12, 18, 12);
+  assert.equal(whenText(d(2027, 12, 17, 9), now, undefined, 'en-US'), 'Fri, Dec 17, 2027, 9:00 AM');
+  assert.equal(whenText(d(2025, 12, 17, 9), now, undefined, 'en-US'), 'Wed, Dec 17, 2025, 9:00 AM');
+  assert.equal(whenText(d(2026, 12, 28, 9), now, undefined, 'en-US'), 'Mon, Dec 28, 9:00 AM');
+});
