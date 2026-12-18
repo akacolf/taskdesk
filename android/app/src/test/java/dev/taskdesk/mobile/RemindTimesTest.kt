@@ -60,4 +60,15 @@ class RemindTimesTest {
         assertEquals("Mon 9:00", RemindTimes.text(ms(2026, 12, 7, 9), now, zone))
         assertEquals("24 Dec 9:00", RemindTimes.text(ms(2026, 12, 24, 9), now, zone))
     }
+
+    @Test fun germanDate() {
+        // German writes the day with a dot ("24. Dez."), as the chat's own reminder line does.
+        val now = ms(2026, 12, 4, 15, 30)
+        I18n.lang = Lang.DE
+        try {
+            assertEquals("24. Dez. 9:00", RemindTimes.text(ms(2026, 12, 24, 9), now, zone))
+        } finally {
+            I18n.lang = Lang.EN
+        }
+    }
 }

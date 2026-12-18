@@ -52,7 +52,8 @@ object RemindTimes {
             days == 0L -> time
             days == 1L -> tr("tomorrow {time}", "time" to time)
             days in 2..6 -> t.format(DateTimeFormatter.ofPattern("EEE", loc)) + " $time"
-            else -> t.format(DateTimeFormatter.ofPattern(if (loc == Locale.GERMAN) "d. MMM" else "d MMM", loc)) + " $time"
+            // The app's German locale is Locale.GERMANY (de-DE), never equal to Locale.GERMAN (de): ask the language.
+            else -> t.format(DateTimeFormatter.ofPattern(if (I18n.lang == Lang.DE) "d. MMM" else "d MMM", loc)) + " $time"
         }
     }
 
