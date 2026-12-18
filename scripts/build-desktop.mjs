@@ -444,7 +444,9 @@ if (args.includes('--linux')) {
     process.exit(1);
   }
   const L = await import('./desktop-linux.mjs');
-  const icon = path.join(root, 'assets', 'Taskdesk.png');
+  // Dreamshift's icon, as on Windows (WIN_ICON): the AppImage's own icon and the packages' menu icon are what the system
+  // shows; only the window's own icon follows the in-app reveal (#5174).
+  const icon = path.join(root, 'assets', 'Dreamshift.png');
   const built = [];
   try {
     built.push(await L.appImage({ app: out, outRoot, icon }));
