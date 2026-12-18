@@ -1,11 +1,11 @@
 // The residential IP: a residential or ISP proxy (IPRoyal recommended) as the server browser's "careful" exit, so the sites of
 // hardsites.ts see a residential internet address instead of a datacenter, and agents act at a person's pace there
 // (careful.ts). An admin sets it up in the app (Settings › Agent browser › Residential IP): paste the proxy's address with its
-// login, Taskdesk checks it and puts our whole recommended list on it; each site can be taken off again, or every site
+// login, Dreamshift checks it and puts our whole recommended list on it; each site can be taken off again, or every site
 // sent through it ("Every site"). The login lives only in `<data>/browser/home-ip.json` (service only, 600) and in the
 // local proxy (browserproxy.ts); nothing shows it again.
 //
-// A server whose own settings already name a careful exit (TASKDESK_BROWSER_EXITS, e.g. Taskdesk Cloud's dedicated
+// A server whose own settings already name a careful exit (TASKDESK_BROWSER_EXITS, e.g. Dreamshift Cloud's dedicated
 // ISP proxy, or `browser-exit.sh forward`) counts as set up: no login field, the same site list. Either way the
 // recommended list goes on once per list version (`seeded`), never a site the admin took off (`off`).
 import tls from 'node:tls';
@@ -32,9 +32,9 @@ export function parseUpstream(input: string): string | null {
 const shownHost = (up: string) => up.replace(/^[a-z0-9]+:\/\//i, '').replace(/^[^@]*@/, '');
 
 export type HomeIpStatus = {
-  /** a residential IP exists (then Taskdesk never warns about the hard sites) */
+  /** a residential IP exists (then Dreamshift never warns about the hard sites) */
   set: boolean;
-  /** app: set up here; server: the server's own settings (an admin's env file, Taskdesk Cloud) */
+  /** app: set up here; server: the server's own settings (an admin's env file, Dreamshift Cloud) */
   source: 'app' | 'server' | null;
   /** host:port of the proxy, never the login */
   host: string | null;
@@ -156,7 +156,7 @@ export function waitingForHomeIp(): { task: string; event: string; kind: string;
     for (const e of askEvents(t.id)) {
       if (e.kind !== 'ask') continue;
       const p = (e as { proposal?: { kind: string; host?: string; setup?: boolean; told?: boolean } }).proposal;
-      if (!p || (p.kind !== 'risky-login' && p.kind !== 'hard-site' && p.kind !== 'site-blocked') || p.told) continue;
+      if (!p || (p.kind !== 'risky-login' && p.kind !== 'hard-site' && p.kind !== 'site-blocked') || p.told || (p.kind === 'site-blocked' && !normalSite(p.host ?? ''))) continue;
       const open = !e.answered && !e.closed;
       if (p.setup || (open && p.kind === 'risky-login')) out.push({ task: t.id, event: e.id, kind: p.kind, host: p.host ?? '', open });
     }

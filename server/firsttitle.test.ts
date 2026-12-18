@@ -14,7 +14,7 @@ test('promptTitle: the cut at 80 never splits an emoji (a lone surrogate failed 
 });
 
 test('promptTitle: strips [image #n] chips and attached-files blocks', () => {
-  assert.equal(promptTitle('[image #1] [image #2] Zwei Bugs in Taskdesk'), 'Zwei Bugs in Taskdesk');
+  assert.equal(promptTitle('[image #1] [image #2] Zwei Bugs in Dreamshift'), 'Zwei Bugs in Dreamshift');
   assert.equal(promptTitle('[image #1] [image #2]Please make medium default'), 'Please make medium default');
   assert.equal(promptTitle('[image #1]\n\nFix the title bug\n\nAttached files (open them with the Read tool):\n- /tmp/a.png (image #1)'), 'Fix the title bug');
   assert.equal(promptTitle('Check [image\u00A0#1] for details'), 'Check for details');
@@ -83,4 +83,18 @@ test('briefTitlePrompt: the task cut at 6000 never ends in half an emoji (strict
   const p = briefTitlePrompt('Alex', `${'a'.repeat(5999)}😀 and more`);
   assert.ok(p.includes(`${'a'.repeat(5999)}\n`), 'the emoji is left out whole');
   assert.doesNotMatch(p, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+});
+
+test('cleanTitle: a quoted word at the end keeps both quotes; quotes around the whole title or a stray one go', () => {
+  assert.equal(cleanTitle('Title: Explain "git rebase"'), 'Explain "git rebase"');
+  assert.equal(cleanTitle("Title: Rename the 'Inbox'"), "Rename the 'Inbox'");
+  assert.equal(cleanTitle('Title: Review Q3 “budget”'), 'Review Q3 “budget”');
+  assert.equal(cleanTitle('Title: Compare "git" and "svn"'), 'Compare "git" and "svn"');
+  assert.equal(cleanTitle('Title: „Login reparieren“'), 'Login reparieren');
+  assert.equal(cleanTitle('Title: "Fix login".'), 'Fix login');
+  assert.equal(cleanTitle('Title: "Fix login'), 'Fix login');
+  assert.equal(cleanTitle("Title: Don't break the build"), "Don't break the build");
+  assert.equal(parseBriefTitle('Title: X\nSummary: Asks what the setting "Smart order" does').brief, 'Asks what the setting "Smart order" does');
+  assert.equal(parseBriefTitle('Title: X\nSummary: Asks what the setting "Smart order"').brief, 'Asks what the setting "Smart order"');
+  assert.equal(parseBriefTitle('Title: X\nSummary: "Fix the login."').brief, 'Fix the login.');
 });

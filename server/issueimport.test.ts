@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+process.env.TZ = 'UTC'; // the server runs in UTC; a person below is in India
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-issueimport-'));
 process.env.TASKDESK_DATA = path.join(dir, 'data');
 process.env.HOME = dir;
@@ -13,8 +14,9 @@ process.env.LINEAR_API_KEY = 'lin_test';
 fs.mkdirSync(path.join(dir, 'data'), { recursive: true });
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-const { importLinear, fromGithub, priorityFromLabels, parseCsv, fromCsv, csvDate, dayFirstDates, csvStatus, csvPriority, importCsv, previewCsv, keyFrom } = await import('./issueimport.ts');
+const { importLinear, fromGithub, missingGithubIssues, priorityFromLabels, parseCsv, fromCsv, listCell, csvDate, dayFirstDates, csvStatus, csvPriority, importCsv, previewCsv, keyFrom } = await import('./issueimport.ts');
 const issues = await import('./issues.ts');
+const { saveSettings } = await import('./settings.ts');
 
 const node = (n: number) => ({
   id: `lin-${n}`,
@@ -95,6 +97,22 @@ test('Linear again: an issue deleted or archived there is asked with the archive
   mock.restoreAll();
 });
 
+test('a Linear refresh only closes issues from the teams picked for this run', async (t) => {
+  const teamIssue = (key: string) => ({ ...node(1), id: `team-${key}`, identifier: `${key}-1`, team: { key, name: key } });
+  const rows = [teamIssue('ENG'), teamIssue('MKT')];
+  const { fromLinear } = await import('./issueimport.ts');
+  issues.importIssues(null, rows.map((r) => fromLinear(r, () => null)));
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: { body: string }) => {
+    const { variables } = JSON.parse(init.body);
+    if (!variables.ids) return Response.json({ data: { issues: { nodes: [], pageInfo: { hasNextPage: false } } } });
+    assert.deepEqual(variables.teams, ['ENG']);
+    // Every requested id comes back done: only the picked team's may change here.
+    return Response.json({ data: { issues: { nodes: rows.map((r) => ({ ...r, state: { type: 'completed', name: 'Done' } })) } } });
+  });
+  assert.equal((await importLinear(null, 'k', ['ENG'])).updated, 1);
+  assert.equal(issues.findIssue(null, 'MKT-1')!.status, 'backlog');
+});
+
 test('a run again follows only what changed there (followsOutside)', () => {
   assert.equal(issues.followsOutside('todo', 'done', 'todo'), true);
   assert.equal(issues.followsOutside('todo', 'todo', 'progress'), false, 'unchanged there: ours stays');
@@ -119,15 +137,58 @@ test('GitHub issues: status, priority from labels, colors, the number kept, peop
   assert.equal(keyFrom('42'), 'IMP');
 });
 
+test('GitHub: changing the case of the owner and repository keeps the same to-do', () => {
+  const row = (repo: string) => fromGithub(repo, {
+    number: 17, title: 'Launch', state: 'open', labels: [], assignees: [],
+    url: `https://github.com/${repo}/issues/17`, created: '2026-03-01T00:00:00Z',
+  }, () => null);
+  assert.equal(issues.importIssues(null, [row('Acme/Orbiter')]).added, 1);
+  const again = issues.importIssues(null, [row('acme/ORBITER'), row('other/Orbiter')]);
+  assert.deepEqual([again.added, again.skipped], [1, 1]);
+  assert.ok(issues.listIssues(null).issues.some((i) => i.ext?.github === 'Acme/Orbiter#17'));
+});
+
+test('GitHub: check for closures only in selected repositories, regardless of case', () => {
+  const previous = ['Acme/Orbiter#17', 'Acme/Orbiter#18', 'other/Orbiter#18'];
+  assert.deepEqual(missingGithubIssues(['acme/ORBITER'], ['acme/ORBITER#17'], previous), ['Acme/Orbiter#18']);
+});
+
+test('GitHub repositories with the same first letters keep separate groups on later imports too', () => {
+  const row = (repo: string, number: number) => fromGithub(repo, {
+    number, title: repo, state: 'open', labels: [], assignees: [],
+    url: `https://github.com/${repo}/issues/${number}`, created: '2026-03-01T00:00:00Z',
+  }, () => null);
+  const server = row('acme/api-server', 1);
+  const client = row('acme/api-client', 1);
+  assert.deepEqual(issues.importIssues(null, [server, client]).groups, ['api-server', 'api-client']);
+  const again = issues.importIssues(null, [client, row('acme/api-client', 2)]);
+  assert.deepEqual([again.added, again.skipped, again.groups], [1, 1, ['api-client']]);
+  const { issues: items, groups } = issues.listIssues(null);
+  const api = items.filter((i) => i.ext?.github?.startsWith('acme/api-'));
+  assert.deepEqual(api.map((i) => groups.find((g) => g.id === i.group)?.name), ['api-server', 'api-client', 'api-client']);
+  assert.equal(new Set(api.map((i) => i.key)).size, 3);
+});
+
 test('CSV: separators, quotes, the columns of Jira, Asana and Trello, dates and words', () => {
   assert.deepEqual(parseCsv('a;b\n"x;1";"say ""hi"""\n'), [['a', 'b'], ['x;1', 'say "hi"']]);
+  // A comma inside a quoted header name is no separator: the ;-file and the tab file are read by theirs.
+  assert.deepEqual(parseCsv('Name;"Due date, local";"Tags, list"\nShip it;2026-12-20;"a, b"\n'), [['Name', 'Due date, local', 'Tags, list'], ['Ship it', '2026-12-20', 'a, b']]);
+  assert.deepEqual(parseCsv('"Title, short"\tStatus\nA, B\tDone\n'), [['Title, short', 'Status'], ['A, B', 'Done']]);
   assert.deepEqual(parseCsv('\uFEFFa,b\r\n1,"two\nlines"\r\n\r\n'), [['a', 'b'], ['1', 'two\nlines']]);
   // One column: no separator in the header, so a comma or semicolon in a title is part of it.
   assert.deepEqual(parseCsv('Title\nBuy milk, eggs and bread\nCall Anna; ask about Friday\n"Quoted, too"\n'), [['Title'], ['Buy milk, eggs and bread'], ['Call Anna; ask about Friday'], ['Quoted, too']]);
   assert.deepEqual(fromCsv(parseCsv('Title\nBuy milk, eggs and bread\n'), 'shopping.csv').items.map((i) => i.text), ['Buy milk, eggs and bread']);
+  const leadingBlankLines = parseCsv('\uFEFF \r\n\r\nTitle;Description\r\nBuy milk, eggs and bread;For Friday\r\n');
+  assert.deepEqual(fromCsv(leadingBlankLines, 'shopping.csv').items.map((i) => i.text), ['Buy milk, eggs and bread'], 'leading blank lines do not hide the CSV header');
   assert.deepEqual(['2026-12-16', '16/Dec/26 10:00 AM', '12/16/2026', '16.12.2026', 'Dec 16, 2026', 'soon'].map((d) => csvDate(d)), ['2026-12-16', '2026-12-16', '2026-12-16', '2026-12-16', '2026-12-16', null]);
   // Day first (UK, Europe, India): a column decides it by a first number over 12, as a spreadsheet does.
   assert.equal(csvDate('16/12/2026', true), '2026-12-16');
+  assert.deepEqual(
+    ['2027-02-29', '04/31/2027', '31.04.2027', '30/Feb/27', '1900-02-29'].map((d) => csvDate(d)),
+    [null, null, null, null, null],
+  );
+  assert.equal(csvDate('29/Feb/28'), '2028-02-29');
+  assert.equal(csvDate('2000-02-29'), '2000-02-29');
   assert.equal(dayFirstDates(['', '05/01/2026', '16/12/2026']), true);
   assert.equal(dayFirstDates(['05/01/2026', '12/16/2026']), false, 'US');
   assert.equal(dayFirstDates(['05/01/2026', '06/02/2026']), false, 'nothing tells: US, as before');
@@ -149,7 +210,7 @@ test('CSV: separators, quotes, the columns of Jira, Asana and Trello, dates and 
   const trello = fromCsv(parseCsv('Card ID,Card Name,Card Description,Labels,List Name,Closed,Due Date\nc1,Plan the trip,,travel,To Do,false,\n'), 'my-board.csv');
   assert.deepEqual([trello.items[0].status, trello.items[0].group.name], ['backlog', 'my board']);
   assert.equal(fromCsv(parseCsv('foo,bar\n1,2\n'), 'x.csv').items.length, 0, 'no title column: nothing');
-  // ClickUp: Due Date and Date Created are Unix milliseconds (noon UTC here, the same day in every time zone).
+  // ClickUp: Due Date and Date Created are Unix milliseconds (noon UTC, read here in the server's zone).
   assert.deepEqual(['1797422400000', '1797422400', '12345678901'].map((d) => csvDate(d)), ['2026-12-16', '2026-12-16', null]);
   const clickup = fromCsv(parseCsv('Task ID,Task Name,Status,Due Date,Due Date Text,Date Created,Date Created Text\n86abc,Write report,to do,1797422400000,12/16/2026,1795262400000,11/21/2026\n'), 'clickup.csv');
   assert.deepEqual([clickup.items[0].due, new Date(clickup.items[0].at).toISOString().slice(0, 10)], ['2026-12-16', '2026-11-21']);
@@ -165,6 +226,30 @@ test('CSV import: closed rows are not added, the same file again adds nothing, a
   assert.equal(r.updated, 1);
   assert.equal(issues.listIssues(null).issues.find((i) => i.text === 'Test it')!.status, 'done');
   assert.throws(() => importCsv(null, 'a,b\n1,2\n', 'x.csv'), /title column/);
+});
+
+test('CSV import: a ClickUp date is the day the person set, also on a server in another time zone', () => {
+  // ClickUp keeps a due date without a time at 4:00 where the person set it: 16 Dec in India is 22:30 UTC on the 15th.
+  const due = Date.parse('2026-12-15T22:30:00Z');
+  assert.equal(csvDate(String(due)), '2026-12-15', "no zone known: the server's day, as before");
+  assert.equal(csvDate(String(due), false, 'Asia/Kolkata'), '2026-12-16');
+  saveSettings({ timeZone: 'Asia/Kolkata' }, null);
+  const csv = `Task ID,Task Name,Status,Due Date,Due Date Text\n86xyz,Pay the rent,to do,${due},12/16/2026\n`;
+  assert.equal(previewCsv(csv, 'clickup.csv', null).sample[0].due, '2026-12-16', 'the preview');
+  importCsv(null, csv, 'clickup.csv');
+  assert.equal(issues.listIssues(null).issues.find((i) => i.text === 'Pay the rent')!.due, '2026-12-16', 'the to-do');
+});
+
+test('CSV import: ClickUp writes Assignees and Tags as [a,b]: the brackets are not part of a tag or a name', () => {
+  assert.deepEqual(['[bug, urgent]', ' [Ada Lovelace] ', '[]', 'bug, urgent', '[WIP] docs', '['].map(listCell), ['bug, urgent', 'Ada Lovelace', '', 'bug, urgent', '[WIP] docs', '[']);
+  const csv = 'Task ID,Task Name,Assignees,Tags,Status\n86abc,Write report,"[Ada Lovelace,Bob Marsh]","[bug, urgent]",to do\n86abd,Nobody has this,[],[],to do\n86abe,One of each,[Bob Marsh],[docs],to do\n';
+  // On a shared server a name matches the person; alone, anyone named is "me".
+  const people: Record<string, string> = { 'ada lovelace': 'ada', 'bob marsh': 'bob' };
+  const shared = (cell: string) => cell.split(/[,;]/).map((x) => people[x.trim().toLowerCase()]).find(Boolean) ?? null;
+  const rows = (personOf?: (cell: string) => string | null) => fromCsv(parseCsv(csv), 'clickup.csv', personOf).items.map((i) => [i.labels, i.assignee, i.status]);
+  assert.deepEqual(rows(shared), [[['bug', 'urgent'], 'ada', 'todo'], [[], null, 'backlog'], [['docs'], 'bob', 'todo']]);
+  // Nobody assigned ("[]") is nobody alone too: the to-do waits in the backlog, it is not mine.
+  assert.deepEqual(rows(), [[['bug', 'urgent'], 'me', 'todo'], [[], null, 'backlog'], [['docs'], 'me', 'todo']]);
 });
 
 test('GitHub: the repository picker lists every page, not only the first 100', async () => {

@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type CsvPreview, type IssueGroup, type IssueImportResult, type IssueList } from "./api.ts";
 import { I } from "./icons.tsx";
-import { Button, Empty, Highlight, SearchEmpty, SearchField, Segmented, Select, Skeleton, SkeletonRows } from "./ui.tsx";
+import { Badge, Button, Dot, Empty, Highlight, SearchEmpty, SearchField, Segmented, Select, Skeleton, SkeletonRows } from "./ui.tsx";
 import { filterBy } from "./search.ts";
 import { Input } from "./components/ui/input.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
@@ -21,6 +21,7 @@ import { agoText } from "./ago.ts";
 import { isMultiplayer } from "./team.ts";
 import { SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
 import { useT } from "./i18n.ts";
+import { csvText } from "./csvtext.ts";
 import "./css/todo-settings.css";
 
 type Source = "linear" | "github" | "csv";
@@ -198,7 +199,7 @@ function GroupsBlock({ data, error, onReload, flash }: { data: IssueList | null;
         <div key={g.id} className="tds-group">
           {/* design-lint: allow a settings row that opens in place, like the section rows */}
           <button type="button" className="mrow set-row tds-group-head" aria-expanded={open === g.id} onClick={() => setOpen(open === g.id ? null : g.id)}>
-            <span className="tds-dot" style={{ background: g.color }} aria-hidden="true" />
+            <Dot color={g.color} />
             <span className="set-label">
               <span className="set-label-text">{g.name}</span>
               <span className="tds-meta">
@@ -206,7 +207,7 @@ function GroupsBlock({ data, error, onReload, flash }: { data: IssueList | null;
                 {multi && ` · ${g.shared ? tr("shared") : tr("only you")}`}
               </span>
             </span>
-            <span className="tds-count">{tr("{n} open", { n: openOf(g) })}</span>
+            <Badge size="sm">{tr("{n} open", { n: openOf(g) })}</Badge>
             <I.chevronDown />
           </button>
           {open === g.id && (
@@ -515,7 +516,9 @@ function CsvImport({ onDone, flash }: { onDone: () => void; flash: Flash }) {
   const pick = (f: File | undefined) => {
     if (!f) return;
     if (f.size > 8 * 1024 * 1024) return flash(tr("The file is larger than 8 MB."));
-    f.text().then((text) => {
+    // Not f.text(): that is always UTF-8, and Excel on Windows saves a CSV in Windows-1252 (csvtext.ts).
+    f.arrayBuffer().then((buf) => {
+      const text = csvText(new Uint8Array(buf));
       setFile({ name: f.name, text });
       setPreview(null);
       api.previewCsv(text, f.name).then(setPreview, (e: Error) => (setFile(null), flash(e.message)));
@@ -531,7 +534,7 @@ function CsvImport({ onDone, flash }: { onDone: () => void; flash: Flash }) {
   };
   return (
     <>
-      <SetGroup foot={tr("An export of Jira, Asana, Trello, ClickUp, Notion, Linear or any table with a title column. Taskdesk finds the columns itself and shows them first.")}>
+      <SetGroup foot={tr("An export of Jira, Asana, Trello, ClickUp, Notion, Linear or any table with a title column. Dreamshift finds the columns itself and shows them first.")}>
         <SetRow label={file ? file.name : tr("CSV file")} status={preview ? tr("{open} open of {rows} rows, into {groups}.", { open: preview.open, rows: preview.rows, groups: preview.groups.join(", ") || "—" }) : file ? tr("Reading the file…") : undefined}>
           <label className="tds-file">
             <input type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" onChange={(e) => (pick(e.target.files?.[0]), (e.target.value = ""))} />

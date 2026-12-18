@@ -5,12 +5,12 @@
 // model of your main provider. Server side: server/routes/speech.ts; pure rules: web/speech.ts.
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type SpeechCloudId, type SpeechPrefs, type SpeechStatus, type SpeechTestResult } from "./api.ts";
-import { micErrorHere, Recorder } from "./voice.ts";
+import { micErrorHere, micProblem, Recorder } from "./voice.ts";
 import { langLocale, useLang, useT } from "./i18n.ts";
 import { SetAdvanced, SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
 import { VoiceShortcuts } from "./VoiceShortcuts.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
-import { Badge, Button, Dialog, IconButton, InfoTip, Notice, Select, SkeletonRows, Switch, type SelectOption, SearchField, SearchEmpty, Highlight } from "./ui.tsx";
+import { Dot, Badge, Button, Dialog, IconButton, InfoTip, Notice, Select, SkeletonRows, Switch, type SelectOption, SearchField, SearchEmpty, Highlight } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
 import { Embedded } from "./surface.tsx";
@@ -43,14 +43,21 @@ const CLOUD_ICON: Record<SpeechCloudId, () => React.ReactNode> = {
 
 /** The desktop app's calls for this computer (electron/preload.cjs): Apple Speech on a Mac, the microphone order. */
 type AppleOnMac = { available: boolean; why: "mac-only" | "needs-macos-26" | "not-in-build" | null; locales: string[]; on: boolean };
-type DesktopVoice = { appleSpeech?: () => Promise<AppleOnMac>; setAppleSpeech?: (on: boolean) => Promise<boolean>; appleSpeechTest?: (wav: ArrayBuffer) => Promise<SpeechTestResult>; setMics?: (order: string[]) => Promise<boolean> };
+type DesktopVoice = {
+  appleSpeech?: () => Promise<AppleOnMac>;
+  setAppleSpeech?: (on: boolean) => Promise<boolean>;
+  appleSpeechTest?: (wav: ArrayBuffer) => Promise<SpeechTestResult>;
+  setMics?: (order: string[]) => Promise<boolean>;
+  askPermission?: (kind: string) => Promise<boolean>;
+  permissions?: () => Promise<{ microphone?: boolean | null } | null>;
+};
 const desktop = (window as Window & { taskdeskApp?: DesktopVoice }).taskdeskApp;
 const APPLE = "Apple Speech"; // i18n-ignore (a product name)
 
 export function VoicePage({ flash, server, top }: { flash: (text: string) => void; server: boolean; /** the voice on/off switch, on top of the first block */ top?: ReactNode }) {
   const tr = useT();
   const [s, setS] = useState<SpeechStatus | null>(null);
-  // Apple Speech on the Mac the desktop app runs on, while Taskdesk runs on a server (a Mac's own service offers it
+  // Apple Speech on the Mac the desktop app runs on, while Dreamshift runs on a server (a Mac's own service offers it
   // itself, `s.apple`). Its choice is this Mac's own; every other device keeps the server's.
   const [mac, setMac] = useState<AppleOnMac | null>(null);
   const [askKey, setAskKey] = useState<SpeechCloudId | null>(null);
@@ -399,7 +406,7 @@ function LiveTextRow() {
   return (
     <SetRow
       label={tr("Live text")}
-      tip={tr("While you speak, this browser shows a quick preview; the final text from Taskdesk replaces it. Only where the browser recognizes speech on this computer. This device only.")}
+      tip={tr("While you speak, this browser shows a quick preview; the final text from Dreamshift replaces it. Only where the browser recognizes speech on this computer. This device only.")}
       status={state}
     >
       <Select ariaLabel={tr("Live text")} className="live-text-lang" value={lang} options={options} onChange={pick} />
@@ -505,7 +512,9 @@ function Microphones() {
     try {
       const st = await navigator.mediaDevices.getUserMedia({ audio: true });
       st.getTracks().forEach((t) => t.stop());
-    } catch {}
+    } catch (e) {
+      if (micProblem(e) === "blocked") await desktop?.askPermission?.("microphone").catch(() => {});
+    }
     void refresh();
   };
   return (
@@ -687,7 +696,7 @@ function KeyDialog({ cloud, url, picking = false, onClose, onDone }: { cloud: Sp
         }}
       >
         <h2>{cloud.hasKey ? tr("Change {name} key", { name: cloud.label }) : tr("Add {name} key", { name: cloud.label })}</h2>
-        <p className="dialog-lede">{picking ? tr("{name} needs your API key. Taskdesk tries it with one second of quiet audio and switches to {name} only when {name} takes it.", { name: cloud.label }) : tr("Taskdesk tries the key with one second of quiet audio and saves it only when {name} takes it.", { name: cloud.label })}</p>
+        <p className="dialog-lede">{picking ? tr("{name} needs your API key. Dreamshift tries it with one second of quiet audio and switches to {name} only when {name} takes it.", { name: cloud.label }) : tr("Dreamshift tries the key with one second of quiet audio and saves it only when {name} takes it.", { name: cloud.label })}</p>
         <KeyPageLink id={cloud.id} name={cloud.label} />
         <Input
           className="set-input speech-key-input"
@@ -742,12 +751,20 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
   }, [state]);
   const [result, setResult] = useState<SpeechTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorBlocked, setErrorBlocked] = useState(false);
   const rec = useRef<Recorder | null>(null);
   useEffect(() => () => rec.current?.cancel(), []);
+  useEffect(() => {
+    if (!errorBlocked || !desktop?.permissions) return;
+    const check = () => void desktop.permissions?.().then((p) => { if (p?.microphone) { setError(null); setErrorBlocked(false); } }, () => {});
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [errorBlocked]);
   const start = async () => {
     if (rec.current) return;
     setResult(null);
     setError(null);
+    setErrorBlocked(false);
     setLevels([]);
     const r = new Recorder((l) => setLevels((x) => [...x.slice(-71), l]));
     // Before the mic opens: leaving the page cancels it then too.
@@ -756,6 +773,7 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
       await r.start();
     } catch (e) {
       rec.current = null;
+      setErrorBlocked(micProblem(e) === "blocked");
       return setError(micErrorHere(e, tr));
     }
     setStarted(Date.now());
@@ -795,7 +813,7 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
       >
         {state === "recording" ? (
           <span className="speech-test-rec" role="status" aria-label={tr("Recording")}>
-            <span className="voice-dot" />
+            <Dot tone="bad" />
             <span className="speech-test-clock">{Math.floor((now - started) / 1000)} s</span>
             <Bars levels={levels} />
             <Button size="sm" onClick={() => void stop()}>
@@ -808,7 +826,16 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
           </Button>
         )}
       </SetRow>
-      {error && <p className="speech-test-out speech-test-error">{error}</p>}
+      {error && (
+        <div className="speech-test-out speech-test-error" role="alert">
+          <span>{error}</span>
+          {errorBlocked && !!desktop?.askPermission && (
+            <Button size="sm" onClick={() => void desktop.askPermission?.("microphone")}>
+              {tr("Open Settings")}
+            </Button>
+          )}
+        </div>
+      )}
       {result && (
         <div className="speech-test-out">
           <p className="speech-test-text">{result.text || result.raw || tr("(no text)")}</p>
@@ -846,7 +873,7 @@ function Languages({ s, save }: { s: SpeechStatus; save: (patch: Partial<SpeechP
   const sub =
     mine.length === 1
       ? tr("Always transcribed as {lang}. Add a language if you also speak another one.", { lang: nameOf(mine[0]) })
-      : tr("Taskdesk detects which of these languages you speak.");
+      : tr("Dreamshift detects which of these languages you speak.");
   return (
     <div className="speech-langs">
       <SetRow label={tr("Languages")} sub={sub}>

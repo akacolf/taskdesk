@@ -33,12 +33,12 @@ const chartNames: Record<Chart, (tr: ReturnType<typeof useT>) => string> = {
 };
 
 const formatValue = (value: number, unit: string) => {
-  const number = value.toLocaleString(undefined, { maximumSignificantDigits: 8 });
+  const number = value.toLocaleString(uiLocale(), { maximumSignificantDigits: 8 });
   if (value === 1 && /^(runs|jobs|tests|builds|metrics)$/.test(unit)) return number + " " + unit.slice(0, -1);
   return unit === "%" ? number + unit : [number, unit].filter(Boolean).join(" ");
 };
 
-const shortDate = (at: number) => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const shortDate = (at: number) => new Date(at).toLocaleDateString(uiLocale(), { day: "numeric", month: "short" });
 
 function Trend({ goal, compact = false }: { goal: Goal; compact?: boolean }) {
   const tr = useT();
@@ -68,7 +68,7 @@ function Trend({ goal, compact = false }: { goal: Goal; compact?: boolean }) {
   const lastAt = data.at(-1)!.at;
   const showTimes = new Date(firstAt).toDateString() === new Date(lastAt).toDateString() && firstAt !== lastAt;
   const dateLabel = (at: number) => showTimes
-    ? new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    ? new Date(at).toLocaleTimeString(uiLocale(), { hour: "numeric", minute: "2-digit" })
     : shortDate(at);
   const duration = lastAt - firstAt;
   const timePosition = (at: number) => duration > 0 ? (at - firstAt) / duration : 0.5;
@@ -158,7 +158,7 @@ function Trend({ goal, compact = false }: { goal: Goal; compact?: boolean }) {
               fill={ink}
             >
               <title>
-                {new Date(r.at).toLocaleString()} · {r.value} {goal.unit}
+                {new Date(r.at).toLocaleString(uiLocale())} · {r.value} {goal.unit}
               </title>
             </rect>
           ),
@@ -194,7 +194,7 @@ function Trend({ goal, compact = false }: { goal: Goal; compact?: boolean }) {
                 fill={ink}
               >
                 <title>
-                  {new Date(r.at).toLocaleString()} · {r.value} {goal.unit}
+                  {new Date(r.at).toLocaleString(uiLocale())} · {r.value} {goal.unit}
                 </title>
               </circle>
             ),
@@ -214,7 +214,8 @@ const hasGoalValue = (goal: Goal) => goal.readings.some((reading) => reading.val
 const BOT_GRAPH_EVENT = "taskdesk:bot-graph";
 
 export function useChatGraph(task: Task) {
-  const available = task.channel ? [] : metrics(task.bot).filter(hasGoalReadings);
+  // Every Bot with goals gets the chart, the fixed ones (Inbox manager, assistant chat) too.
+  const available = metrics(task.bot).filter(hasGoalReadings);
   const preference = `bot-graph:${task.id}`;
   const readChoice = () => {
     try {
@@ -347,13 +348,10 @@ export function GoalDetailChart({ goal }: { goal: Goal }) {
     : <div className="goal-head"><Trend goal={goal} /></div>;
 }
 
-export function ChatGraph({ task, graph }: { task: Task; graph: ReturnType<typeof useChatGraph> }) {
+export function ChatGraph({ task, graph, onOpen }: { task: Task; graph: ReturnType<typeof useChatGraph>; onOpen?: (goalId: string) => void }) {
   const tr = useT();
   const { available, goal, hidden, choose, toggle } = graph;
-  const chartId = useId();
-  const [expandedGoal, setExpandedGoal] = useState<string>();
   if (!goal || hidden) return null;
-  const expanded = expandedGoal === goal.id;
   return (
     <div className="bot-chat-graph">
       <div className="bot-chat-graph-inner">
@@ -362,16 +360,10 @@ export function ChatGraph({ task, graph }: { task: Task; graph: ReturnType<typeo
             options={available.map((item) => ({ value: item.id, label: item.metric }))} />
         )}
         <div className="bot-chat-graph-tile">
-          <GoalTile task={task} goal={goal} expanded={expanded} controls={expanded ? chartId : undefined}
-            onOpen={() => setExpandedGoal(expanded ? undefined : goal.id)} />
+          <GoalTile task={task} goal={goal} onOpen={() => onOpen?.(goal.id)} />
           <IconButton className="bot-chat-graph-hide" size="sm" label={tr("Hide graph")} tip={tr("Hide graph · Restore from More actions")}
             onClick={toggle}><I.close /></IconButton>
         </div>
-        {expanded && (
-          <Card id={chartId} className="bot-chat-graph-detail">
-            <GoalDetailChart key={goal.id} goal={goal} />
-          </Card>
-        )}
       </div>
     </div>
   );

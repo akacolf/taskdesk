@@ -130,7 +130,7 @@ private fun shownTile(t: ChatMenu.Tile, b: BotStats): String = when (t.label) {
 /** Bots.state in the app's language. */
 private fun botState(b: BotStats, now: Double = System.currentTimeMillis().toDouble()): String = when {
     b.needsYou -> tr("Needs you")
-    b.stuck != null -> tr("Stuck: {why}", "why" to b.stuck.why)
+    b.stuck != null -> tr("Stuck: {why}", "why" to tr(b.stuck.why))
     b.working -> tr("Working")
     b.nextWake != null && b.nextWake > now -> tr("Next wake {when}", "when" to shownWhen(b.nextWake.toLong()))
     else -> tr("Idle")
@@ -148,7 +148,7 @@ private fun shownWhen(at: Long, now: Long = System.currentTimeMillis(), zone: Zo
         days == 0L -> time
         days == 1L -> tr("tomorrow {time}", "time" to time)
         days in 2..6 -> t.format(java.time.format.DateTimeFormatter.ofPattern("EEE", loc)) + " $time"
-        else -> t.format(java.time.format.DateTimeFormatter.ofPattern("d. MMM", loc)) + " $time"
+        else -> t.format(java.time.format.DateTimeFormatter.ofPattern(if (dev.taskdesk.mobile.I18n.lang == dev.taskdesk.mobile.Lang.DE) "d. MMM" else "d MMM", loc)) + " $time"
     }
 }
 

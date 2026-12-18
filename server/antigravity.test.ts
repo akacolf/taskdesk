@@ -1,12 +1,12 @@
 // antigravity.ts: the ACP client against a fake `agy acp` (a node script), the update → chat event mapping with the
 // message shapes agy 1.5 sends, the permission answer, `agy models` parsing, and the stdio → HTTP bridge for the
-// taskdesk MCP server against a fake Taskdesk endpoint.
+// taskdesk MCP server against a fake Dreamshift endpoint.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { until } from './testuntil.ts';
-import { Acp, BRIDGE, Updates, agySupportsSteer, isAcpSteerDeclined, allowPermission, guardedPermission, isReadOnlyPermission, permissionCall, readOnlyPermission, rejectPermission, bridgeServer, parseModels, parseUsage, toolEvent, type AcpPromptResult, type ToolEv } from './antigravity.ts';
+import { Acp, BRIDGE, Updates, agySupportsSteer, isAcpSteerDeclined, allowPermission, guardedPermission, isReadOnlyPermission, permissionCall, readOnlyPermission, rejectPermission, bridgeServer, parseAgyWarning, parseModels, parseUsage, toolEvent, type AcpPromptResult, type ToolEv } from './antigravity.ts';
 
 test('parseModels reads the id and label lines of agy models', () => {
   const out = 'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n';
@@ -172,7 +172,7 @@ test('Acp: requests, updates, agent requests, errors and the exit of the agent',
   await assert.rejects(acp.request('initialize', {}), /Antigravity ended/);
 });
 
-test('the bridge forwards MCP lines to the Taskdesk endpoint with the token, and answers errors itself', async () => {
+test('the bridge forwards MCP lines to the Dreamshift endpoint with the token, and answers errors itself', async () => {
   const seen: { headers: http.IncomingHttpHeaders; body: string }[] = [];
   const server = http.createServer((req, res) => {
     let body = '';
@@ -215,7 +215,7 @@ test('the bridge forwards MCP lines to the Taskdesk endpoint with the token, and
   }
   const byId = Object.fromEntries(lines.map((l) => [String(l.id), l]));
   assert.equal((byId['1'].result as { echo: string }).echo, 'tools/list');
-  assert.match((byId['2'].error as { message: string }).message, /Taskdesk: HTTP 403/);
+  assert.match((byId['2'].error as { message: string }).message, /Dreamshift: HTTP 403/);
   assert.equal(lines.length, 2);
 });
 
@@ -246,7 +246,7 @@ test('the bridge answers an interrupted response once without replaying the tool
   child.stdout.setEncoding('utf8').on('data', (d) => (out += d));
   child.stdin.write('{"jsonrpc":"2.0","id":0,"method":"broken"}\n');
   await until('an error for the interrupted response', () => out.includes('\n'), 3000);
-  assert.deepEqual(JSON.parse(out), { jsonrpc: '2.0', id: 0, error: { code: -32000, message: 'Taskdesk: aborted' } });
+  assert.deepEqual(JSON.parse(out), { jsonrpc: '2.0', id: 0, error: { code: -32000, message: 'Dreamshift: aborted' } });
   child.stdin.write('{"jsonrpc":"2.0","method":"broken"}\n');
   child.stdin.end('{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n');
   assert.equal(await exited, 0);
@@ -294,7 +294,7 @@ test('Acp.adopt: a reattach waits for the answer to the prompt an earlier client
   assert.equal(u.held, 'hello world');
 });
 
-test('the bridge waits for Taskdesk while it restarts: a refused connection and a 503 are tried again', async () => {
+test('the bridge waits for Dreamshift while it restarts: a refused connection and a 503 are tried again', async () => {
   // A free port with nothing on it yet.
   const probe = http.createServer();
   await new Promise<void>((r) => probe.listen(0, '127.0.0.1', () => r()));
@@ -306,7 +306,7 @@ test('the bridge waits for Taskdesk while it restarts: a refused connection and 
   child.stdout!.on('data', (d) => (out += d));
   child.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`);
   child.stdin!.end();
-  // Taskdesk comes back after 1.5 s, answers 503 once, then the call.
+  // Dreamshift comes back after 1.5 s, answers 503 once, then the call.
   await new Promise((r) => setTimeout(r, 1500));
   let calls = 0;
   const server = http.createServer((req, res) => {
@@ -455,4 +455,91 @@ test('Updates tracks active tools and fires onStepBoundary when the last tool fi
   u.on({ sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed' });
   assert.equal(u.busy, false);
   assert.equal(boundaries, 1);
+});
+
+test('agyStartFailure: only the start failure on the last line counts', async () => {
+  const { agyStartFailure } = await import('./antigravity.ts');
+  assert.equal(
+    agyStartFailure('⚠ agent executor error: generating and executing: serializing trajectory: maxMessageTokens must be positive, got 0'),
+    'agent executor error: generating and executing: serializing trajectory: maxMessageTokens must be positive, got 0',
+  );
+  assert.ok(agyStartFailure('Some text.\n⚠ agent executor error: x: maxMessageTokens must be positive, got 0'));
+  assert.equal(agyStartFailure('⚠ agent executor error: building toolbox: tool "x" advertises an invalid parameter schema'), null);
+  assert.equal(agyStartFailure('The log said maxMessageTokens must be positive, got 0.'), null);
+  assert.equal(agyStartFailure(undefined), null);
+});
+
+test('parseAgyWarning classifies Antigravity API, executor, quota and verification warnings and leaves ordinary text alone', () => {
+  const badArg = '⚠ INVALID_ARGUMENT (code 400): * GenerateContentRequest.tools[0].function_declarations[476].parameters.properties[values].items: missing field.';
+  assert.deepEqual(parseAgyWarning(badArg), {
+    before: '',
+    message: badArg.slice(2),
+    kind: 'error',
+  });
+
+  const notFound = '⚠ NOT_FOUND (code 404): Requested entity was not found.';
+  assert.deepEqual(parseAgyWarning(notFound), {
+    before: '',
+    message: notFound.slice(2),
+    kind: 'error',
+  });
+
+  const multiLine = '⚠ agent executor error: building toolbox: tool "mcp_canva_import" advertises an invalid parameter schema\n- at \'/properties/url/pattern\': invalid or unsupported Perl syntax: `(?!`';
+  assert.deepEqual(parseAgyWarning(multiLine), {
+    before: '',
+    message: multiLine.slice(2),
+    kind: 'error',
+  });
+
+  const trajectory = '⚠ agent executor error: generating and executing: serializing trajectory: maxMessageTokens must be positive, got 0';
+  assert.deepEqual(parseAgyWarning(trajectory), {
+    before: '',
+    message: trajectory.slice(2),
+    kind: 'error',
+  });
+
+  const quota = 'I checked the file.\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h55m16s.';
+  assert.deepEqual(parseAgyWarning(quota), {
+    before: 'I checked the file.',
+    message: 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h55m16s.',
+    kind: 'limit',
+  });
+
+  assert.deepEqual(parseAgyWarning('⚠ Verification Required'), {
+    before: '',
+    message: 'Verification Required',
+    kind: 'verification',
+  });
+
+  assert.deepEqual(parseAgyWarning('⚠ UNAUTHENTICATED (code 401): Credentials expired.'), {
+    before: '',
+    message: 'UNAUTHENTICATED (code 401): Credentials expired.',
+    kind: 'signed_out',
+  });
+
+  // Ordinary assistant messages — even ones using the warning sign — are not mistaken for agy failures.
+  assert.equal(parseAgyWarning('⚠ Please review the migration before deploying.'), null);
+  assert.equal(parseAgyWarning('Done! No issues found.'), null);
+  assert.equal(parseAgyWarning(''), null);
+});
+
+test('Updates.replaceHeld strips a trailing warning before flush without emitting an empty assistant message', () => {
+  const seen: string[] = [];
+  const u = new Updates({ text: (t) => seen.push(t), tool: () => {}, context: () => {} });
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ INVALID_ARGUMENT (code 400): bad schema' } });
+  const w = parseAgyWarning(u.held);
+  assert.equal(w?.kind, 'error');
+  u.replaceHeld(w!.before);
+  u.flush();
+  assert.deepEqual(seen, []);
+  assert.equal(u.last, '');
+
+  // When real text preceded the warning, only the real text flushes.
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Checked the diff.\n⚠ NOT_FOUND (code 404): missing' } });
+  const w2 = parseAgyWarning(u.held);
+  assert.equal(w2?.kind, 'error');
+  u.replaceHeld(w2!.before);
+  u.flush();
+  assert.deepEqual(seen, ['Checked the diff.']);
+  assert.equal(u.last, 'Checked the diff.');
 });

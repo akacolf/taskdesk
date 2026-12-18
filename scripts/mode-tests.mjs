@@ -278,13 +278,18 @@ export function planTestBatches(files, { read, root = ROOT, cpus, env, size } = 
   ]
 }
 
+// The node arguments of one batch. --test-force-exit relies on server/testenv.ts making each file's report writes
+// blocking, else the end of a report can be lost (#4865); scripts/mode-tests.test.mjs runs these arguments.
+export const testRunArgs = (files, concurrency) =>
+  ['--import', './server/testenv.ts', '--test', `--test-concurrency=${concurrency}`, '--test-timeout=120000', '--test-force-exit', ...files]
+
 export function runTestFiles(files, { root = ROOT } = {}) {
   if (!files.length) return 0
   const started = Date.now()
   for (const batch of planTestBatches(files, { root })) {
     const r = spawnSync(
       process.execPath,
-      ['--import', './server/testenv.ts', '--test', `--test-concurrency=${batch.concurrency}`, '--test-timeout=120000', '--test-force-exit', ...batch.files],
+      testRunArgs(batch.files, batch.concurrency),
       { cwd: root, stdio: 'inherit', env: { ...process.env, TASKDESK_KIT_SECRETS: 'file' } },
     )
     if ((r.status ?? 1) !== 0) return r.status ?? 1

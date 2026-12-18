@@ -1,4 +1,4 @@
-// Bug reports to the Taskdesk team: masking, the technical trail, building, sending and the offer card.
+// Bug reports to the Dreamshift team: masking, the technical trail, building, sending and the offer card.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,7 +17,7 @@ const { saveSettings, getSettings } = await import('./settings.ts');
 
 const ok = (status = 200, body: unknown = { ok: true }) => async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-test('mask: secrets, emails, phones, IPs, homes, tailnet hosts and known words', () => {
+test('mask: secrets, emails, phones, IPs, homes, old *.ts.net hosts and known words', () => {
   // Fake values, put together at run time so secret scanners do not flag the test itself.
   const fake = ['sk', 'ant', 'api03', 'AbCdEf12345' + '67890abcdef1234'].join('-');
   const text = `ANTHROPIC_API_KEY=${fake} mail anna@example.com call +49 6221 1234567 from 192.0.2.10 in /home/td-alice/repo on box.tail1234.ts.net by Alice Example token: ${'abcdef'}123456`;  // private-scan: allow fake test values for the masking
@@ -156,7 +156,7 @@ test('buildReport: parts can be left out; preview hides the image bytes', () => 
 });
 
 test('buildReport: the phone\'s performance lines go after its errors, marked, only with errors', () => {
-  const perf = ['day 2026-12-10T00:00:00Z – 2026-12-11T00:00:00Z: scroll hitches 4.2 ms/s, no hangs', 'hang 2026-12-11T08:00:00Z 1200 ms: Taskdesk +0x1a2b < SwiftUI +0x99', ...Array.from({ length: 8 }, (_, i) => `hang ${i}`)];
+  const perf = ['day 2026-12-10T00:00:00Z – 2026-12-11T00:00:00Z: scroll hitches 4.2 ms/s, no hangs', 'hang 2026-12-11T08:00:00Z 1200 ms: Dreamshift +0x1a2b < SwiftUI +0x99', ...Array.from({ length: 8 }, (_, i) => `hang ${i}`)];
   const r = br.buildReport({ person: null, text: 'Slow', clientErrors: ['GET /api/tasks: offline'], clientPerf: perf });
   const client = r.errors?.client ?? [];
   assert.equal(client.at(-7), 'GET /api/tasks: offline');
@@ -295,7 +295,7 @@ test('issueOf: the report as a GitHub issue, and the prefilled new-issue address
   const r = { kind: 'bug', text: 'The card did not close.\nSecond line.', summary: 'TypeError: x', app: { version: '0.5.0', commit: 'abc', mode: 'server' }, system: { os: 'linux', release: '6.8', arch: 'x64', node: 'v22' }, client: { platform: 'web' }, task: { steps: ['10:00 message', '10:01 tool Bash'], error: 'boom' }, errors: { service: ['line 1'] } };
   const i = br.issueOf(r);
   assert.equal(i.title, 'The card did not close.');
-  for (const part of ['### What happened', 'Second line.', '### Error', 'TypeError: x', '- Taskdesk 0.5.0 (abc), server', '- linux 6.8 x64, Node v22', '- Client: web', '10:01 tool Bash', 'Last error: boom', '### Error lines', 'line 1'])
+  for (const part of ['### What happened', 'Second line.', '### Error', 'TypeError: x', '- Dreamshift 0.5.0 (abc), server', '- linux 6.8 x64, Node v22', '- Client: web', '10:01 tool Bash', 'Last error: boom', '### Error lines', 'line 1'])
     assert.ok(i.body.includes(part), part);
   assert.equal(br.issueOf({ kind: 'idea', text: '' , summary: '' }).title, 'Idea');
   const url = br.prefilledIssueUrl('taskdeskdev/taskdesk', i);

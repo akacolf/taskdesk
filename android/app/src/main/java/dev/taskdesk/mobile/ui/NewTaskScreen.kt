@@ -143,7 +143,7 @@ fun NewTaskScreen(
     // New task's recording lives in Recordings, not here: leaving this screen never ends it (the RecordingPill shows it).
     ShowsRecordingBox(dev.taskdesk.mobile.RecordOwner.NEW_TASK)
     val rec = Recordings.of(dev.taskdesk.mobile.RecordOwner.NEW_TASK)
-    // "auto": Taskdesk picks the folder from the task, or makes a new one. The default for every new task.
+    // "auto": Dreamshift picks the folder from the task, or makes a new one. The default for every new task.
     var cwd by rememberSaveable { mutableStateOf(NewTask.AUTO) }
     var place by rememberSaveable { mutableStateOf<String?>(null) }
     // Developer off: what is sent, whatever was picked before the switch went off.
@@ -205,14 +205,8 @@ fun NewTaskScreen(
                     label = { Text(tr("What should the agent do?")) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
                 )
-                val addFiles: (List<Uri>) -> Unit = { next ->
-                    val added = if (next.size > files.size) next.drop(files.size) else emptyList()
-                    var n = files.count { isImageUri(ctx, it) }
-                    var updated = prompt
-                    added.forEach { u -> if (isImageUri(ctx, u)) updated = dev.taskdesk.mobile.Attachments.insertRef(updated, ++n) }
-                    prompt = updated
-                    files = next
-                }
+                // An added image only goes into the attachments, never as "[image #n]" into the text.
+                val addFiles: (List<Uri>) -> Unit = { next -> files = next }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AttachButton(files, addFiles, enabled = !offline, onFolderRef = if (api != null && !offline && !(incognito && incognitoOn && project == null)) ({ folderRefFromAt = false; folderRef = true }) else null)
                     if (voiceOn) MicButton(!offline && !sending && Recordings.owner.mayStart(dev.taskdesk.mobile.RecordOwner.NEW_TASK), false) { Recordings.start(ctx, dev.taskdesk.mobile.RecordOwner.NEW_TASK) }
@@ -309,7 +303,7 @@ fun NewTaskScreen(
                 }
                 val projectCwd = activeProject?.cwd?.takeIf { it.isNotBlank() }
                 if (cwd == NewTask.AUTO) Text(
-                    if (projectCwd != null) tr("Starts in the project's folder: {path}", "path" to projectCwd) else tr("Taskdesk picks the folder from the chat, or makes a new one."),
+                    if (projectCwd != null) tr("Starts in the project's folder: {path}", "path" to projectCwd) else tr("Dreamshift picks the folder from the chat, or makes a new one."),
                     style = MaterialTheme.typography.bodySmall, color = p.inkFaint,
                 ) else Text(cwd, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                 if (places.isNotEmpty()) Picker(tr("Runs on"), places.map { it.id to it.name }, place ?: "") { place = it }
@@ -398,7 +392,7 @@ private fun ModelField(model: String, traits: Map<String, JsonPrimitive>, models
             singleLine = true,
             label = { Text(tr("Model")) },
             leadingIcon = when {
-                model == "auto" -> ({ Icon(Icons.Filled.Refresh, null, tint = p.ink, modifier = Modifier.size(20.dp)) })
+                model == "auto" -> ({ Icon(Icons.Filled.Refresh, null, tint = p.ink, modifier = Modifier.size(IconSize.row)) })
                 provider != null -> ({ ProviderLogo(ModelRows.logoKey(ModelRows.Provider(provider.id, provider.name, provider.kind, provider.ready, provider.agent)), 20) })
                 else -> null
             },
@@ -411,7 +405,7 @@ private fun ModelField(model: String, traits: Map<String, JsonPrimitive>, models
 }
 
 /** What New task starts: `model` "" (the default), "auto", or provider + NUL + model; `traits` the model's options;
- *  `cwd` "auto" lets Taskdesk pick the folder. An incognito task has no folder, place or model of its own. */
+ *  `cwd` "auto" lets Dreamshift pick the folder. An incognito task has no folder, place or model of its own. */
 data class NewTask(
     val prompt: String,
     val cwd: String,

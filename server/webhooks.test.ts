@@ -147,6 +147,16 @@ describe('payload parsing & untrusted framing', () => {
     assert.equal(webhooks.parseWebhookPayload('{"text":"ok"}', 'application/xml').ok, false);
   });
 
+  test('takes a body that starts with a byte order mark', () => {
+    // What PowerShell 5.1 writes with `Out-File -Encoding utf8`, sent with `curl --data-binary @body.json`.
+    const payload = { text: 'Build failed', title: 'CI' };
+    const bom = '\uFEFF';
+    assert.deepEqual(webhooks.parseWebhookPayload(bom + JSON.stringify(payload)), { ok: true, payload });
+    assert.deepEqual(webhooks.parseWebhookPayload(`${bom}text=Build+failed&title=CI`, 'application/x-www-form-urlencoded'), { ok: true, payload });
+    assert.deepEqual(webhooks.parseWebhookPayload(`${bom}Build failed`, 'text/plain'), { ok: true, payload: { text: 'Build failed' } });
+    assert.deepEqual(webhooks.parseWebhookPayload(`${bom}not json`), { ok: false, error: 'Invalid JSON body.' });
+  });
+
   test('takes a form with the same fields as the JSON body', () => {
     const form = new URLSearchParams({ title: 'New  signup', text: 'Ann <ann@example.com> wants a demo & a call', folder: '~/code/app', source: 'site form' });
     const r = webhooks.parseWebhookPayload(form.toString(), 'application/x-www-form-urlencoded; charset=UTF-8');
@@ -498,14 +508,14 @@ describe('HTTP trigger & management routes', () => {
   });
 });
 
-test('webhook base: a tailnet or Taskdesk network name is never offered as public', () => {
+test('webhook base: a Dreamshift network name is never offered as public', () => {
   const pick = routes.pickWebhookBase;
   const mesh = { name: 'taskdesk.mesh.internal', control: 'https://192-0-2-7.sslip.io' };
   // A real public name (a reverse proxy) wins over private ones.
-  assert.deepEqual(pick({ server: true, publicHosts: ['srv.tailxxxx.ts.net', 'taskdesk.example.com'], requestHost: 'srv.tailxxxx.ts.net', rawHost: null, mesh }), { url: 'https://taskdesk.example.com', public: true });
-  // Only a tailnet name: shown, but marked private.
-  assert.deepEqual(pick({ server: true, publicHosts: ['srv.tailxxxx.ts.net'], requestHost: 'srv.tailxxxx.ts.net', rawHost: null }), { url: 'https://srv.tailxxxx.ts.net', public: false });
-  // The Taskdesk network: its name and its control host (Headscale holds 443) are private.
+  assert.deepEqual(pick({ server: true, publicHosts: ['taskdesk.mesh.internal', 'taskdesk.example.com'], requestHost: 'taskdesk.mesh.internal', rawHost: null, mesh }), { url: 'https://taskdesk.example.com', public: true });
+  // Only a private address: shown, but marked private.
+  assert.deepEqual(pick({ server: true, publicHosts: ['100.64.0.9'], requestHost: '100.64.0.9', rawHost: null }), { url: 'https://100.64.0.9', public: false });
+  // The Dreamshift network: its name and its control host (Headscale holds 443) are private.
   assert.equal(pick({ server: true, publicHosts: ['taskdesk.mesh.internal', '192-0-2-7.sslip.io'], requestHost: 'taskdesk.mesh.internal', rawHost: null, mesh }).public, false);
   assert.equal(pick({ server: true, publicHosts: [], requestHost: '100.64.0.5', rawHost: null }).public, false);
   assert.deepEqual(pick({ server: false, publicHosts: [], requestHost: null, rawHost: '127.0.0.1:5270' }), { url: 'http://127.0.0.1:5270', public: false });

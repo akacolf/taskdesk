@@ -56,7 +56,7 @@ concurrency:
 
 jobs:
   point:
-    if: github.repository == 'taskdeskdev/taskdesk'
+    if: contains(fromJSON('["taskdeskdev/taskdesk","dreamshiftdev/dreamshift"]'), github.repository)
     name: Put ${{ inputs.tag }} on ${{ inputs.channel }}
     runs-on: ubuntu-24.04
     environment: desktop-release # the signing key of the package repositories (stable)
@@ -229,12 +229,13 @@ jobs:
           SITE_DISPATCH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
         run: |
           v='${{ needs.point.outputs.version }}'
-          # The website (repository taskdeskdev/website; a fork sets the variable SITE_URL to its own and SITE_REPO to
-          # its repository) checks every 10 minutes for new repodata on the release desktop, but GitHub runs such
-          # schedules late or not at all for hours. With the secret WEBSITE_DISPATCH_TOKEN (a fine-grained token with
-          # Contents: read and write on the website repository only) the job asks for its deploy right away, and again
-          # every 10 minutes while it waits; without it, it only waits.
-          site_repo='${{ vars.SITE_REPO || 'taskdeskdev/website' }}'
+          # The website (repository taskdeskdev/website, dreamshiftdev/website once both repositories moved to the
+          # organization dreamshiftdev: picked by this repository's owner, so it works before and after the move; a fork
+          # sets the variable SITE_URL to its own and SITE_REPO to its repository) checks every 10 minutes for new
+          # repodata on the release desktop, but GitHub runs such schedules late or not at all for hours. With the secret
+          # WEBSITE_DISPATCH_TOKEN (a fine-grained token with Contents: read and write on the website repository only)
+          # the job asks for its deploy right away, and again every 10 minutes while it waits; without it, it only waits.
+          site_repo='${{ vars.SITE_REPO || (github.repository_owner == 'dreamshiftdev' && 'dreamshiftdev/website' || 'taskdeskdev/website') }}'
           dispatch() {
             [ -n "$SITE_DISPATCH_TOKEN" ] || return 0
             curl -fsS -X POST -H "Authorization: Bearer $SITE_DISPATCH_TOKEN" -H 'Accept: application/vnd.github+json' \

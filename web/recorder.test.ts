@@ -166,8 +166,13 @@ test('a microphone that does not start shows its problem in that box', async () 
   failNext = Object.assign(new Error('x'), { name: 'NotAllowedError' });
   await recorder.start('a', { fallback: () => {}, micError: () => 'blocked' });
   assert.equal(recorder.errorOf('a'), 'blocked');
+  assert.equal(recorder.errorProblemOf('a'), 'blocked');
   assert.equal(recorder.errorOf('b'), null);
+  assert.equal(recorder.errorProblemOf('b'), null);
   assert.equal(recorder.active(), null);
+  recorder.clearError('a');
+  assert.equal(recorder.errorOf('a'), null);
+  assert.equal(recorder.errorProblemOf('a'), null);
 });
 
 test('levels and live text reach the views of the recording box', async () => {

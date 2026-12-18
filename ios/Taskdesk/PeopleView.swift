@@ -2,12 +2,14 @@ import SwiftUI
 
 /// Settings › Team, admins of a shared server only, as the web's (web/People.tsx): who is on this server, adding a
 /// person, their invite link, their role and removing them. Add person (top right) opens one row at the top of the
-/// list: name, on a Tailscale server their login, Member or Admin, Add. The service cannot create Linux users, so Add
-/// leaves a request a root unit carries out in seconds, without a restart (server/addperson.ts); the new person shows at
-/// once with the step root is at, then (Taskdesk network) Copy invite link with the time it is still valid, and New link
-/// once it ran out. "Invited" stands for the role until they joined. GET/POST /api/people-admin, admins only, never
+/// list: name, Member or Admin, Add (on a server without the Dreamshift network it says to set that up first: people join
+/// it with a code). The service cannot create Linux users, so Add leaves a request a root unit carries out in seconds,
+/// without a restart (server/addperson.ts); the new person shows at once with the step root is at, then Copy invite link
+/// with the time it is still valid, and New link once it ran out. "Invited" stands for the role until they joined. GET/POST /api/people-admin, admins only, never
 /// agents. Each other person's row has a ⋯ menu: New invite link (while invited, POST /api/people-admin/:id/invite),
 /// Make admin / Make member (POST /api/people-admin/:id) and Remove from server… (DELETE, confirmed inside the list).
+/// A server for one person (no people.json; the answer has `solo`): the person alone, no Add person, and how an admin
+/// makes it a team server: the commands the server gives, as copy lines (`soloGuide`, the web's text in web/People.tsx).
 
 struct PeopleAdmin: Decodable, Equatable {
     struct Invite: Decodable, Equatable { var code: String; var expires: Double }
@@ -15,12 +17,11 @@ struct PeopleAdmin: Decodable, Equatable {
         var id: String
         var name: String
         var admin: Bool
-        var login: String
         /// Added here and not joined yet (no sign-in, no device).
         var invited: Bool?
         /// Root is still at it: "account", "gateway" or "invite".
         var setup: String?
-        /// Their invite link while it is valid (Taskdesk network servers).
+        /// Their invite link while it is valid.
         var invite: Invite?
     }
     struct Status: Decodable, Equatable {
@@ -39,6 +40,17 @@ struct PeopleAdmin: Decodable, Equatable {
     var status: Status
     /// The admin who looks: no role change or Remove on their own row.
     var me: String?
+    /// A server for one person: the commands that make it a team server (run once over SSH; server/addperson.ts).
+    struct Solo: Decodable, Equatable { var commands: [String] }
+    var solo: Solo?
+
+    /// The guide of a server for one person as markdown, each command a copy line of its own (web/People.tsx soloGuide).
+    static func soloGuide(_ commands: [String]) -> String {
+        ([tr("Only you use this server. To work on it as a team, an admin runs these once on the server over SSH:")]
+            + commands.map { "`\($0)`" }
+            + [tr("Your chats, settings and Claude accounts stay yours. Your agents then run as a Linux user of their own: the second line copies your repos there. Set up connectors and sign-ins again (Settings › Connectors, or `taskdesk export-to` from your computer) and connect your phone again (Settings › Environments › Add › Add phone). Then add people here.")])
+            .joined(separator: "\n\n")
+    }
 }
 private struct PersonAdded: Decodable { var rid: String }
 private struct PersonRemoved: Decodable { var note: String? }
@@ -46,9 +58,8 @@ private struct PersonRemoved: Decodable { var note: String? }
 extension API {
     func peopleAdmin() async throws -> PeopleAdmin { try JSONDecoder().decode(PeopleAdmin.self, from: await send("/api/people-admin", timeout: 20)) }
     /// The request id root carries out.
-    func addPerson(name: String, login: String?, admin: Bool) async throws -> String {
-        var b: [String: Any] = ["name": name, "admin": admin]
-        if let login { b["login"] = login }
+    func addPerson(name: String, admin: Bool) async throws -> String {
+        let b: [String: Any] = ["name": name, "admin": admin]
         return try JSONDecoder().decode(PersonAdded.self, from: await send("/api/people-admin", method: "POST", body: b, timeout: 30)).rid
     }
     /// A person's role (POST /api/people-admin/:id); never your own, never the last admin (the server refuses both).
@@ -71,7 +82,6 @@ struct PeopleView: View {
     @State private var error: String?
     @State private var adding = false
     @State private var name = ""
-    @State private var login = ""
     @State private var admin = false
     @State private var sending = false
     @State private var confirming: String?
@@ -91,7 +101,8 @@ struct PeopleView: View {
                 Text(tr("Everyone who can sign in to this server. Each person has their own chats, keys and connectors."))
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
-            if let data, !data.status.installed {
+            if let solo = data?.solo { Section { Markdown(text: PeopleAdmin.soloGuide(solo.commands)) } }
+            if let data, data.solo == nil, !data.status.installed {
                 Section { Text(tr("This server cannot add people from the app yet. An admin runs scripts/install-server.sh once, with TASKDESK_MULTIPLAYER=1.")).foregroundStyle(.orange) }
             }
             if let data, data.status.state == "failed", data.status.kind != "remove" {
@@ -134,11 +145,14 @@ struct PeopleView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button(tr("Add person")) {
-                    adding.toggle()
-                    nameFocused = adding
+                // A server for one person adds nobody until it is a team server (the guide above says how).
+                if data?.solo == nil {
+                    Button(tr("Add person")) {
+                        adding.toggle()
+                        nameFocused = adding
+                    }
+                    .disabled(data?.status.installed != true)
                 }
-                .disabled(data?.status.installed != true)
             }
         }
         .task { await load() }
@@ -149,13 +163,13 @@ struct PeopleView: View {
         }
     }
 
-    /// The add row: name, the login on a Tailscale server, Member or Admin, Add.
+    /// The add row: name, Member or Admin, Add. Without the Dreamshift network on the server nobody can join: it says so.
     @ViewBuilder private func addRow(mesh: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField(tr("Name"), text: Binding(get: { name }, set: { name = String($0.prefix(40)) }))
                 .autocorrectionDisabled().disabled(sending).focused($nameFocused)
             if !mesh {
-                TextField(tr("Tailscale login"), text: $login).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(sending)
+                Text(tr("Set up the Dreamshift network on this server first: people join it with a code.")).font(.caption).foregroundStyle(.orange)
             }
             HStack {
                 Picker(tr("Role"), selection: $admin) {
@@ -175,7 +189,7 @@ struct PeopleView: View {
     @ViewBuilder private func personRow(_ p: PeopleAdmin.Person, mesh: Bool, isSelf: Bool, lastAdmin: Bool) -> some View {
         let live = p.invite.flatMap { $0.expires / 1000 > now.timeIntervalSince1970 ? $0 : nil }
         HStack(spacing: 8) {
-            Text(mesh || p.login.isEmpty ? p.name : "\(p.name) · \(p.login)").lineLimit(1)
+            Text(p.name).lineLimit(1)
             Spacer()
             if let step = p.setup {
                 Text(tr(Self.steps[step] ?? "Creating account…")).font(.subheadline).foregroundStyle(.secondary).shimmer() // i18n-ignore
@@ -208,7 +222,6 @@ struct PeopleView: View {
     private func closeAdd() {
         adding = false
         name = ""
-        login = ""
         admin = false
     }
 
@@ -258,7 +271,7 @@ struct PeopleView: View {
 
     private var canAdd: Bool {
         guard let data else { return false }
-        return data.status.installed && !name.trimmingCharacters(in: .whitespaces).isEmpty && (data.mesh || !login.trimmingCharacters(in: .whitespaces).isEmpty) && !sending
+        return data.status.installed && !name.trimmingCharacters(in: .whitespaces).isEmpty && data.mesh && !sending
     }
 
     private func load() async {
@@ -281,12 +294,12 @@ struct PeopleView: View {
     }
 
     private func add() async {
-        guard let api = store.api, let data else { return }
+        guard let api = store.api, data != nil else { return }
         error = nil
         sending = true
         defer { sending = false }
         do {
-            _ = try await api.addPerson(name: name.trimmingCharacters(in: .whitespaces), login: data.mesh ? nil : login.trimmingCharacters(in: .whitespaces), admin: admin)
+            _ = try await api.addPerson(name: name.trimmingCharacters(in: .whitespaces), admin: admin)
             closeAdd()
             await load()
         } catch {

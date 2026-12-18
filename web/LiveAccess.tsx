@@ -8,7 +8,7 @@ import { api, type LiveAccess } from "./api.ts";
 import { Button } from "./ui/parts.tsx";
 import { Notice } from "./ui.tsx";
 import { SetGroup, SetRow } from "./Settings.tsx";
-import { useT } from "./i18n.ts";
+import { uiLocale, useT } from "./i18n.ts";
 import { keyAway } from "./surface.tsx";
 import { isTyping } from "./typing.ts";
 import { endTarget, liveLine, liveName, ofKind, type LiveKind } from "./liveaccess.ts";
@@ -47,7 +47,7 @@ export async function endLive(a: LiveAccess): Promise<void> {
   set(r.live);
 }
 
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const clock = (ms: number) => new Date(ms).toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" });
 
 /** One kind's block on its page; nothing while none of that kind is live. */
 export function LiveAccesses({ kind }: { kind: LiveKind }) {

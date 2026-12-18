@@ -1,20 +1,25 @@
-// Taskdesk service: HTTP API, WebSocket updates, terminals. Listens on 127.0.0.1 only.
-// Server mode: still 127.0.0.1 only; `tailscale serve` in front forwards the tailnet name, which
-// TASKDESK_PUBLIC_HOSTS adds to the Host and Origin checks (routes/router.ts).
-// TASKDESK_SOCKET: also listen on this unix socket (for `tailscale serve` to a socket); the host checks there use X-Forwarded-Host.
+// Dreamshift service: HTTP API, WebSocket updates, terminals. Listens on 127.0.0.1 only.
+// Server mode: still 127.0.0.1 only; the Dreamshift network's node (mesh.ts) in front forwards the server's name on
+// the network, which TASKDESK_PUBLIC_HOSTS adds to the Host and Origin checks (routes/router.ts).
+// TASKDESK_SOCKET: also listen on this unix socket (the mesh node's serve forwards to it); the host checks there use X-Forwarded-Host.
 // TASKDESK_ADMIN_SOCKET: one more unix socket (0600) for the service's own scripts (doctor, smoke tests, cutover):
-// there, and only there, X-Taskdesk-Person (a person id) or Tailscale-User-Login names the person a request acts as.
+// there, and only there, X-Taskdesk-Person (a person id) or a Dreamshift network login in Tailscale-User-Login names the
+// person a request acts as.
 // A connection an agent opens (localcaller.ts unixCallerOf) is the agent's on both sockets, never a person's.
 // The API itself is in routes/: one module per topic, each registers its handlers on the router.
 //
 // Multiplayer (people.json, see people.ts): every request of a person must come over the unix socket with the
-// Tailscale login (identity.ts); anything else gets 403. Only /mcp stays on 127.0.0.1, with a token per task (authz.ts).
+// Dreamshift network login (identity.ts); anything else gets 403. Only /mcp stays on 127.0.0.1, with a token per task (authz.ts).
 // What a person may do to a task is in authz.ts.
-// First: on a Mac without Apple's Command Line Tools, no module may reach /usr/bin/git (its install dialog).
+// First: TASKDESK_* and DREAMSHIFT_* hold the same values before any module reads them (envalias.ts).
+import './envalias.ts';
+// Then: on a Mac without Apple's Command Line Tools, no module may reach /usr/bin/git (its install dialog).
 import { startPreviewWatch } from './previewwatch.ts';
 import { AVATAR_PATH, serveAvatar } from './avatars.ts';
 import './cltshim.ts';
 import { startOpenModelRefresh } from './openmodels.ts';
+import { startCodexFresh } from './codexfresh.ts';
+import { perPerson } from './providers.ts';
 import { toWire } from './publictask.ts';
 import { toItem, type ItemEvent } from '../shared/items/chatitem.ts';
 import { handleMacUpgrade, macStatusOf } from './macchannel.ts';
@@ -33,7 +38,7 @@ import { WebSocketServer } from 'ws';
 import { recover, startTimers, handleMcp, drain, nameJobs, careSweep } from './runner.ts';
 import { startGithubRefresh } from './github.ts';
 import { handleVaultMcp } from './vaultmcp.ts';
-import { handleEngineMcp } from './enginemcp.ts';
+import { engineSafeAnswer, handleEngineMcp } from './enginemcp.ts';
 import { runMigrations } from './migrate.ts';
 import { DATA_DIR, broadcast, getEvents, getTask, indexPrs, listTasks, onChange, ownerOnlyTask } from './store.ts';
 import { hiddenRow } from '../shared/items/hiddenrows.ts';
@@ -42,6 +47,7 @@ import { attachTerminal, isPersonTerminal } from './terminal.ts';
 import { isRevealPath, startMobile } from './mobile.ts';
 import { startSigninReturn } from './signinreturn.ts';
 import { notifyPerson, notifyTodo, startPush } from './push.ts';
+import { startMeshWatch } from './meshwatch.ts';
 import { startWhatsApp } from './whatsapp.ts';
 import { notifyChat, startChannels } from './channels.ts';
 import { startAwake } from './awake.ts';
@@ -58,7 +64,7 @@ import { getPerson, isMultiplayer, listPeople, onPersonRemoved, personByLogin } 
 import { asPerson } from './settings.ts';
 import { MCP_TOKEN_HEADER, can, canAttachTerminal, isAdmin, mcpAllowed, visibleTo } from './authz.ts';
 import { isLocalBrowserPath, localBrowserAccess, serveLocalBrowser } from './localbrowser.ts';
-import { SHARE_HEADER, SHARE_PREFIX, canAccessShare, getShare, parseSharePath, shareIdOf, proxyShare, proxyShareUpgrade, shareOriginUrl, shareTailnetRedirect } from './meshshare.ts';
+import { SHARE_HEADER, SHARE_PREFIX, canAccessShare, getShare, parseSharePath, shareIdOf, proxyShare, proxyShareUpgrade, sendShareNotFound, shareOriginUrl } from './meshshare.ts';
 import { DEMO, DIST, Router, allowedHost, allowedOrigin, failed, json, markSocketConn, meshName, readBody, requestHost, requestUrl, viaSocket } from './routes/router.ts';
 import { serveMedia, sendMedia } from './routes/media.ts';
 import { MAIL_IMG, serveMailImage } from './mailimg.ts';
@@ -93,6 +99,7 @@ import * as passwordRoutes from './routes/passwords.ts';
 import * as todosRoutes from './routes/todos.ts';
 import * as soundRoutes from './routes/sounds.ts';
 import * as inboxRoutes from './routes/inbox.ts';
+import { guardTick } from './securityguard.ts';
 import * as inboxSendRoutes from './routes/inboxsend.ts';
 import * as snippetRoutes from './routes/snippets.ts';
 import * as issuesRoutes from './routes/issues.ts';
@@ -107,7 +114,7 @@ import * as botRoutes from './routes/bots.ts';
 import * as setupRoutes from './routes/setup.ts';
 import * as updateRoutes from './routes/update.ts';
 import * as meshRoutes from './routes/mesh.ts';
-import { meshConfig, notAPersonText } from './mesh.ts';
+import { allMeshNodes, meshConfig, notAPersonText } from './mesh.ts';
 import * as publishRoutes from './routes/publish.ts';
 import * as memoryRoutes from './routes/memory.ts';
 import * as careRoutes from './routes/care.ts';
@@ -184,10 +191,10 @@ function oneHeader(req: http.IncomingMessage, name: string): string | null {
 }
 
 /** Who sent a request. The admin socket (only the service's user and root can connect): the person named in
- *  X-Taskdesk-Person, else in Tailscale-User-Login (multiplayer), the local person otherwise. But a process of the
- *  service's own user that Taskdesk started or that carries a task (an agent on a single-user server, which runs as
+ *  X-Taskdesk-Person, else by the Dreamshift network login in Tailscale-User-Login (multiplayer), the local person otherwise. But a process of the
+ *  service's own user that Dreamshift started or that carries a task (an agent on a single-user server, which runs as
  *  that user) is an agent there too, like on the TCP port (localcaller.ts unixCallerOf): never a person. Everywhere
- *  else: identity.ts, where X-Taskdesk-Person is never read and the Tailscale login only on the serve socket. */
+ *  else: identity.ts, where X-Taskdesk-Person is never read and the login header only on the serve socket. */
 function ctxOf(req: http.IncomingMessage, opts: { allowLocal?: boolean } = {}): Ctx | 'forbidden' {
   if (viaAdmin(req)) {
     const peer = unixCallerKnown(req.socket);
@@ -217,7 +224,7 @@ const MIME: Record<string, string> = {
 
 // While `vite build` rewrites dist/ (pnpm watch, install.sh), index.html is gone for a moment: a short page that
 // tries again, never a blank window.
-const BUILDING_PAGE = `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="1"><title>Taskdesk</title>
+const BUILDING_PAGE = `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="1"><title>Dreamshift</title>
 <meta name="color-scheme" content="light dark"><style>body{background:#ffffff;color:#52525b}@media (prefers-color-scheme:dark){body{background:#09090b;color:#a1a1aa}}</style>
 <body style="font:14px -apple-system,sans-serif;display:grid;place-items:center;height:100vh;margin:0">Loading the new version…</body>`;
 
@@ -269,7 +276,7 @@ const onRequest: http.RequestListener = (req, res) => {
     return;
   }
   // Incoming webhooks (routes/webhooks.ts): authenticated by per-person secret token so external tools can trigger
-  // tasks over Tailscale Funnel or a reverse proxy where Tailscale-User-Login is absent. Off by default.
+  // tasks through a reverse proxy, where no person's login comes along. Off by default.
   if (url.pathname === '/webhook' || url.pathname.startsWith(WEBHOOK_PREFIX)) {
     void webhookRoutes.handleIncomingWebhook(req, res, url).catch(() => res.headersSent || json(res, 500, { error: 'Webhook failed.' }));
     return;
@@ -287,12 +294,12 @@ const onRequest: http.RequestListener = (req, res) => {
       if (url.pathname.startsWith('/api/')) json(res, 403, { error: 'Forbidden: requests that start on this server do not act as a person. Use the admin socket or a task token.' });
       else {
         res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
-        res.end('Forbidden: open Taskdesk from your own device, not from the server itself.');
+        res.end('Forbidden: open Dreamshift from your own device, not from the server itself.');
       }
       return;
     }
-    // Multiplayer: not over the socket of `tailscale serve`, or a login that is not in people.json.
-    // On the Taskdesk network the way in is an invite link, not a Tailscale login (notAPersonText).
+    // Multiplayer: not over the mesh node's serve socket, or a login that is not a person of people.json.
+    // The way in is an invite link to the Dreamshift network (notAPersonText).
     if (url.pathname.startsWith('/api/')) json(res, 403, { error: notAPersonText(true, !!meshConfig()) });
     else {
       res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
@@ -300,13 +307,13 @@ const onRequest: http.RequestListener = (req, res) => {
     }
     return;
   }
-  // Per-share origin (`<id>.share.localhost` / `<id>.share.<meshname>`, #1240): isolated from Taskdesk's own origin
+  // Per-share origin (`<id>.share.localhost` / `<id>.share.<meshname>`, #1240): isolated from Dreamshift's own origin
   // so shared page scripts can never call `/api` or open `/ws`. Routes every path directly to the shared port.
   const shareHostId = shareIdOf(requestHost(req), req.headers[SHARE_HEADER], meshName());
   if (shareHostId) {
     const share = getShare(shareHostId);
     if (!share) {
-      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Share link not found.');
+      sendShareNotFound(req, res);
       return;
     }
     if (!canAccessShare(share, ctx.person, isMultiplayer())) {
@@ -317,7 +324,7 @@ const onRequest: http.RequestListener = (req, res) => {
     return;
   }
   if (url.pathname.startsWith(MAIL_IMG)) {
-    // A mail's remote image through Taskdesk (mailimg.ts): an <img> in the mail frame cannot send the x-taskdesk
+    // A mail's remote image through Dreamshift (mailimg.ts): an <img> in the mail frame cannot send the x-taskdesk
     // header, so the Host check and the signature made for this person are the key.
     if (!allowedHost(req)) {
       res.writeHead(403).end();
@@ -341,10 +348,10 @@ const onRequest: http.RequestListener = (req, res) => {
     return;
   }
   if (url.pathname.startsWith(SHARE_PREFIX)) {
-    // Network-only share links (meshshare.ts, #1240): served only over Taskdesk's authenticated surface to the
+    // Network-only share links (meshshare.ts, #1240): served only over Dreamshift's authenticated surface to the
     // link's owner or named people on this server; never exposed publicly. Redirects to the isolated per-share
     // origin (`<id>.share.*`) whenever the host supports it, or sandboxes in an opaque origin as fallback so
-    // shared page scripts can never act on Taskdesk's own origin.
+    // shared page scripts can never act on Dreamshift's own origin.
     if (!allowedHost(req)) {
       res.writeHead(403).end();
       return;
@@ -352,7 +359,7 @@ const onRequest: http.RequestListener = (req, res) => {
     const parsed = parseSharePath(url.pathname);
     const share = parsed ? getShare(parsed.id) : undefined;
     if (!parsed || !share) {
-      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Share link not found.');
+      sendShareNotFound(req, res);
       return;
     }
     if (!canAccessShare(share, ctx.person, isMultiplayer())) {
@@ -362,13 +369,6 @@ const onRequest: http.RequestListener = (req, res) => {
     const isolated = shareOriginUrl(share.id, forwardedHost(req), meshName());
     if (isolated) {
       res.writeHead(302, { location: `${isolated}${parsed.rest}${url.search}`, 'cache-control': 'no-store' }).end();
-      return;
-    }
-    // A device on Tailscale (a *.ts.net host has no per-share origins): the page's own tailnet address, when the
-    // server put it there too (a dev server, devservers.ts), so pages that load from `/` work; else the sandbox below.
-    const tailnetTo = shareTailnetRedirect(share, forwardedHost(req), parsed.rest, url.search);
-    if (tailnetTo) {
-      res.writeHead(302, { location: tailnetTo, 'cache-control': 'no-store' }).end();
       return;
     }
     proxyShare(req, res, share, parsed.rest, url.search, { prefix: true, sandbox: true, multi: isMultiplayer() });
@@ -389,7 +389,7 @@ const onRequest: http.RequestListener = (req, res) => {
   if (url.pathname.startsWith('/oauth/cb/') || url.pathname.startsWith('/oauth/google/')) {
     // A connector's sign-in comes back here as a browser redirect (routes/connectors.ts), or a Google account's
     // sign-in page (googlesignin.ts, a ticket from the API): no x-taskdesk header possible, so only the Host check;
-    // the person is the one signed in through Tailscale.
+    // the person is the one the Dreamshift network names.
     if (!allowedHost(req)) {
       res.writeHead(403);
       res.end('Forbidden');
@@ -408,7 +408,7 @@ const onRequest: http.RequestListener = (req, res) => {
     void handleChromeBridgePair(req, res, ctx).catch(() => res.headersSent || res.writeHead(500).end());
     return;
   }
-  // The person's own connector gateway for their computer (gatewayroute.ts): over the Taskdesk network the desktop
+  // The person's own connector gateway for their computer (gatewayroute.ts): over the Dreamshift network the desktop
   // app's proxy reaches only this port. Bearer key, no x-taskdesk header (Claude Code calls it); the Host check stops
   // DNS rebinding, and only the caller's own gateway.
   if (url.pathname.startsWith('/gateway/') && isServer()) {
@@ -442,7 +442,7 @@ const onRequest: http.RequestListener = (req, res) => {
   serveStatic(req, res, url.pathname);
 };
 
-/** The Taskdesk tools (ask_user, report_done, …) for Codex tasks, as an MCP server over HTTP. Same guard as the API,
+/** The Dreamshift tools (ask_user, report_done, …) for Codex tasks, as an MCP server over HTTP. Same guard as the API,
  *  but on the 127.0.0.1 port only: never over a unix socket (that is the proxy in front or the admin's scripts, not
  *  a task). Multiplayer: every local user can reach that port, so the request must carry its task's token
  *  (authz.ts mcpTokenFor, header MCP_TOKEN_HEADER). */
@@ -450,14 +450,15 @@ const onRequest: http.RequestListener = (req, res) => {
  *  Null: only notifications (HTTP 202). Also what an agent on the person's computer sends over the channel. */
 async function dispatchMcp(taskId: string, connector: string, body: unknown, vault = false): Promise<unknown> {
   const batch = Array.isArray(body) ? (body as Parameters<typeof handleMcp>[1][]) : [body as Parameters<typeof handleMcp>[1]];
-  const out = (await Promise.all(batch.map((m) => (vault ? handleVaultMcp(taskId, connector, m) : connector ? handleEngineMcp(taskId, connector, m) : handleMcp(taskId, m))))).filter((r) => r !== null);
+  // engineSafeAnswer: a tool schema Gemini refuses would fail every turn of an Antigravity task (enginemcp.ts).
+  const out = (await Promise.all(batch.map(async (m) => engineSafeAnswer(m, await (vault ? handleVaultMcp(taskId, connector, m) : connector ? handleEngineMcp(taskId, connector, m) : handleMcp(taskId, m)))))).filter((r) => r !== null);
   return out.length ? (Array.isArray(body) ? out : out[0]) : null;
 }
 setMcpDispatch((taskId, connector, body) => dispatchMcp(taskId, connector, body));
 
 /**
  * On the person's computer: an agent of a task that runs here for the server (Antigravity, an ACP agent; runner.ts
- * acpTurn on the "my computer" place) reaches its Taskdesk tools through this computer's service, which passes the
+ * acpTurn on the "my computer" place) reaches its Dreamshift tools through this computer's service, which passes the
  * message over the channel (macagent.ts serverMcp); the server checks the task's owner and token. Loopback only.
  */
 function handleServerMcpRequest(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
@@ -482,7 +483,7 @@ function handleServerMcpRequest(req: http.IncomingMessage, res: http.ServerRespo
     .then(async (body) => {
       const r = await serverMcp(taskId, connector, String(req.headers[MCP_TOKEN_HEADER]), body);
       // 504, not 502: the bridge repeats a 502, and the server may have run the call before the channel went down.
-      if (!r) return json(res, 504, { error: 'The connection to the Taskdesk server dropped during this call; it may have run.' });
+      if (!r) return json(res, 504, { error: 'The connection to the Dreamshift server dropped during this call; it may have run.' });
       if (r.busy === true) return json(res, 429, { error: r.error });
       if (r.forbidden === true) return json(res, 403, { error: r.error });
       if (typeof r.error === 'string') return json(res, 500, { error: r.error });
@@ -560,7 +561,7 @@ const ownerOf =(taskId: string) => getTask(taskId)?.owner;
  *  opens it (GET /api/tasks/<id>). */
 const sentCommands = new Map<string, unknown>();
 /** Whether a new or changed event is a row the chat leaves out (shared/items/hiddenrows.ts), as the event lists do.
- *  Only Taskdesk's own messages need the event before them, so only those read the chat. */
+ *  Only Dreamshift's own messages need the event before them, so only those read the chat. */
 function liveHidden(taskId: string | undefined, ev: ItemEvent): boolean {
   const t = taskId ? getTask(taskId) : undefined;
   const limitBanner = t?.pending === 'limit' && t.status === 'input';
@@ -653,7 +654,7 @@ const onUpgrade = (req: http.IncomingMessage, socket: import('node:stream').Dupl
 };
 
 function upgradeAs(ctx: Ctx, req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer, url: URL) {
-  // Per-share origin WebSocket upgrades (`<id>.share.*`): route strictly to the shared port, never Taskdesk's `/ws`.
+  // Per-share origin WebSocket upgrades (`<id>.share.*`): route strictly to the shared port, never Dreamshift's `/ws`.
   const shareHostId = shareIdOf(requestHost(req), req.headers[SHARE_HEADER], meshName());
   if (shareHostId) {
     const share = getShare(shareHostId);
@@ -669,7 +670,7 @@ function upgradeAs(ctx: Ctx, req: http.IncomingMessage, socket: import('node:str
     return;
   }
   const origin = req.headers.origin ?? '';
-  // The person's Chrome extension connects here (server mode; authenticated via Tailscale ctx + 0600 per-person token).
+  // The person's Chrome extension connects here (server mode, through the desktop app's relay on the Dreamshift network; chromebridge.ts).
   // Checked before allowedOrigin because Chrome extensions send Origin: chrome-extension://<id>.
   if (url.pathname === '/chromebridge') {
     if (!isServer()) {
@@ -773,11 +774,11 @@ if (!isServer() && !DEMO) await startCleanup();
 // A busy port: one clear line and exit 1 instead of a raw stack trace.
 server.once('error', (e: NodeJS.ErrnoException) => {
   if (e.code !== 'EADDRINUSE') throw e;
-  console.error(`Port ${PORT} is in use (another Taskdesk running?). Set TASKDESK_PORT to another port.`);
+  console.error(`Port ${PORT} is in use (another Dreamshift running?). Set TASKDESK_PORT to another port.`);
   process.exit(1);
 });
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Taskdesk on http://127.0.0.1:${PORT}`);
+  console.log(`Dreamshift on http://127.0.0.1:${PORT}`);
   // What 1Password's op left behind in an earlier run of the service (op daemon, dbus-daemon; issue #249).
   if (isServer() && !DEMO) {
     const n = endOpStrays();
@@ -788,7 +789,11 @@ server.listen(PORT, '127.0.0.1', () => {
   // Sessions that resume now wait for the server browser (browserReady in runner.ts), so they keep their browser tools.
   if (isServer() && !DEMO) planBrowsers();
   recover();
+  // Before the timers: a reminder that came due while the service was off fires in their first tick and must notify.
+  if (!DEMO) startPush();
   startTimers();
+  // A new device on a person's Dreamshift network is told to them on all their devices (meshwatch.ts).
+  if (!DEMO && meshConfig()) startMeshWatch({ nodes: allMeshNodes, file: path.join(DATA_DIR, 'mesh-seen.json'), notify: (p, t, b) => notifyPerson(p, t, b, null), broadcast });
   // Open previews reload when the agent writes their file again (server/previewwatch.ts).
   startPreviewWatch();
   // An offer made before the takeover card existed gets its card now (handover.ts syncOfferCard; a no-op otherwise).
@@ -798,6 +803,12 @@ server.listen(PORT, '127.0.0.1', () => {
   // Older tasks' PR links for the search (Task.prs, web/prs.ts), once, in the background.
   setTimeout(() => void indexPrs().catch((e) => console.error('[prs] index failed', e)), 30_000);
   inboxRoutes.startInboxTimer();
+  // Server Security's bot wakes only when the hourly scan found something new (securityguard.ts guardTick).
+  if (isServer() && !DEMO) {
+    const tick = () => void guardTick((id, text) => sendToTask(id, text, 'continue', 'system', undefined, { origin: { kind: 'automation', jobId: 'server-security' } })).catch((e) => console.error(`[server-security] ${(e as Error).message}`));
+    setTimeout(tick, 120_000).unref();
+    setInterval(tick, 5 * 60_000).unref();
+  }
   // Model prices for Settings › AI cost, fetched again every 12 hours (prices.ts).
   startPrices(DATA_DIR);
   startPlanPrices(DATA_DIR);
@@ -805,6 +816,7 @@ server.listen(PORT, '127.0.0.1', () => {
   if (!DEMO) setTimeout(() => void speechFirstRun().catch((e) => console.error('[speech] first run failed', e)), 60_000).unref();
   startReportTimers();
   startOpenModelRefresh();
+  if (!DEMO && perPerson()) startCodexFresh(); // own Codex logins renewed before a shared copy would (codexfresh.ts)
   // Every person's nightly care task (retro.ts; new people too, so it checks again every hour).
   // Care (care.ts): stuck Bots go into their owner's failure log, checked every hour too.
   const retro = () => { try { ensureRetro(); } catch (e) { console.error('retro:', e); } try { careSweep(); } catch (e) { console.error('care:', e); } };
@@ -817,10 +829,9 @@ server.listen(PORT, '127.0.0.1', () => {
     requestRelogin(a, (taskId, text) => sendToTask(taskId, text, 'continue', 'system'), { force, person });
   onAccountRejected((a, person) => relogin(a, person));
   setReloginStarter(relogin);
-  // The server's own sign-in address on its Taskdesk network's public name (signinreturn.ts), when mesh.sh set it up.
+  // The server's own sign-in address on its Dreamshift network's public name (signinreturn.ts), when mesh.sh set it up.
   if (isServer() && !DEMO) startSigninReturn();
   startMobile(api, sendMedia, (req, socket, head, url, ctx) => browserWss.handleUpgrade(req, socket, head, (ws) => handleLiveView(ws, url, ctx)));
-  if (!DEMO) startPush();
   // WhatsApp chats (whatsapp.ts): the links saved before connect again. Off with TASKDESK_WHATSAPP=off.
   if (!DEMO && process.env.TASKDESK_WHATSAPP !== 'off') startWhatsApp(isMultiplayer() ? listPeople().map((p) => p.id) : [null]);
   // The assistant chat on every messenger (channels.ts): the other adapters connect again too.
@@ -851,7 +862,7 @@ server.listen(PORT, '127.0.0.1', () => {
     if (isServer()) startComputerKeys();
   }
   startAwake();
-  // Mac mode: the channel to the Taskdesk server, when one is set (macagent.ts).
+  // Mac mode: the channel to the Dreamshift server, when one is set (macagent.ts).
   if (!isServer() && !DEMO) startMacAgent();
   if (!DEMO) startSystem(); // the demo keeps its made-up numbers
   // Server mode: each person's paired computer, while online, gets its own history (the page's "Your computer").
@@ -916,8 +927,8 @@ function afterPeer(req: http.IncomingMessage, go: () => void) {
 /** The unix sockets this process listens on: the server and the socket file it bound (device + inode). */
 const boundSockets = new Map<string, { admin: boolean; server: http.Server | null; id: SocketId | null }>();
 
-/** TASKDESK_SOCKET: the same service on a unix socket too (0600), for a proxy on this machine (tailscale serve).
- *  `admin`: TASKDESK_ADMIN_SOCKET (X-Taskdesk-Person instead of the Tailscale login; Host as on the TCP port).
+/** TASKDESK_SOCKET: the same service on a unix socket too (0600), for a proxy on this machine (the mesh node's serve).
+ *  `admin`: TASKDESK_ADMIN_SOCKET (X-Taskdesk-Person instead of the login header; Host as on the TCP port).
  *  Never takes a socket over: a socket file someone still accepts on stays (false, logged); only a dead one goes
  *  (unixsocket.ts). Processes started for agents and terminals get neither variable (env.ts). */
 async function listenSocket(file: string, admin = false): Promise<boolean> {
@@ -961,7 +972,7 @@ async function listenSocket(file: string, admin = false): Promise<boolean> {
         const st = statOrNull(file);
         entry.server = sock;
         entry.id = st ? socketIdOf(st) : null;
-        console.log(`Taskdesk on ${file}${admin ? ' (admin)' : ''}`);
+        console.log(`Dreamshift on ${file}${admin ? ' (admin)' : ''}`);
         resolve(true);
       });
     } finally {

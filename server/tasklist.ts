@@ -1,10 +1,11 @@
 // The task list as the apps load it (GET /api/tasks on the web and the phone listener). A server's list grew to
 // several MB: hundreds of archived tasks, and per task fields only the open task needs (its session's slash
-// commands, connectors, subagents). Over Tailscale or mobile data that was the seconds before the phone app showed
+// commands, connectors, subagents). Over the Dreamshift network or mobile data that was the seconds before the phone app showed
 // anything, every 4 s again. So a list is slim (no session details), the archive comes in pages as the person scrolls,
 // and the answer is gzipped with an ETag, so an unchanged list costs one small 304. Pure, tested in tasklist.test.ts.
 
 import type { Task } from './store.ts';
+import { clip } from '../web/imagerefs.ts';
 import { viewFor } from '../web/view.ts';
 import { HEAVY } from '../web/tasksync.ts';
 import { matches as searchMatches } from '../web/search.ts';
@@ -21,11 +22,38 @@ export function slimTask<T extends Partial<Task>>(t: T): T {
   if (t.status === 'archived') {
     for (const k of ['prompt', 'brief'] as const) {
       const v = out[k];
-      if (typeof v === 'string' && v.length > ARCHIVED_TEXT) out[k] = v.slice(0, ARCHIVED_TEXT);
+      if (typeof v === 'string' && v.length > ARCHIVED_TEXT) out[k] = clip(v, ARCHIVED_TEXT);
     }
   }
   return out as T;
 }
+
+/** Fields of a task the iPhone app never reads (its TaskItem decodes none of them): `?for=phone` leaves them out.
+ *  The phone loads the whole list again whenever any task changes, every few seconds while agents work, and decodes
+ *  and merges it each time; on a server with a thousand chats these and full prompts were about half of it. */
+export const PHONE_SKIP = [
+  'sessionId', 'lastUuid', 'account', 'accountPin', 'prs', 'costUsd', 'contextUsed', 'contextUsedAt', 'reportedContext',
+  'lastMode', 'sessionProvider', 'sessionPlace', 'freshCards', 'freshRun', 'freshSince', 'createdBy', 'chrome', 'queue',
+  'providerRetryAt', 'limitFrom', 'limitSignedOut', 'autoTurns', 'googleVerificationAt', 'heavyWait', 'macWait', 'resumeAt',
+  'endedRemindThen',
+] as const;
+
+/** How long a new task keeps its whole prompt in the phone's list: the chat shows it as the first message until the
+ *  server's chat has it (the app uses it for 10 minutes). */
+export const PHONE_FULL_PROMPT = 15 * 60_000;
+
+/** A task for the phone's list (`?for=phone`): slim, without the fields it never reads, and an older task's prompt
+ *  cut like an archived one's (the app searches titles and folders only). */
+export function phoneTask<T extends Partial<Task>>(t: T, now = Date.now()): T {
+  const out: Record<string, unknown> = slimTask(t);
+  for (const k of PHONE_SKIP) delete out[k];
+  const p = out.prompt;
+  if (typeof p === 'string' && p.length > ARCHIVED_TEXT && now - (t.createdAt ?? 0) > PHONE_FULL_PROMPT) out.prompt = clip(p, ARCHIVED_TEXT);
+  return out as T;
+}
+
+/** `?for=phone`: the iPhone app's list (`phoneTask`). Other apps and agents get the list as before. */
+export const forPhone = (url: URL) => url.searchParams.get('for') === 'phone';
 
 /** `?archived=none`: the list without the archive (the apps load it in pages, `archivePage`). Without it the whole
  *  list as before (older apps, agents). */

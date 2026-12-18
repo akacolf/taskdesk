@@ -12,7 +12,7 @@ import dev.taskdesk.mobile.api.Proposal
 data class Dock(
     /** The open question card: at most one (the newest). */
     val ask: ChatEvent? = null,
-    /** An open merge/split/move/Mac proposal ("Taskdesk suggests"), only when no question is open. */
+    /** An open merge/split/move/Mac proposal ("Dreamshift suggests"), only when no question is open. */
     val proposal: ChatEvent? = null,
     /** The open done card, only when nothing else is open. */
     val done: ChatEvent? = null,
@@ -72,7 +72,7 @@ object Cards {
 
     /** The open cards. `live`: the task is not archived (an archived task has none, but a takeover card offered to me,
      *  web/dock.ts). `me`: the viewer's person id
-     *  (null on a single-user Taskdesk): a takeover offer for someone else is never this person's card. */
+     *  (null on a single-user Dreamshift): a takeover offer for someone else is never this person's card. */
     fun dockOf(events: List<ChatEvent>, live: Boolean, me: String? = null): Dock {
         if (!live) return Dock(proposal = events.lastOrNull { askIsOpen(it) && it.proposal?.kind == "takeover" && me != null && proposalShown(it.proposal, me) })
         val byVoice = voiceAnswered(events)
@@ -80,7 +80,9 @@ object Cards {
         open.lastOrNull { it.proposal == null }?.let { return Dock(ask = it) }
         Stacks.openStack(events)?.let { return Dock(stack = it) }
         open.lastOrNull { it.proposal != null && proposalShown(it.proposal, me) }?.let { return Dock(proposal = it) }
-        return Dock(done = openDoneOf(events))
+        openDoneOf(events)?.let { return Dock(done = it) }
+        Stacks.monitorStack(events)?.let { return Dock(stack = it) }
+        return Dock()
     }
 
     /** What the toast says after a proposal's option (`reply`: the option's reply): a takeover's yes or no, else "Sent". */
@@ -195,7 +197,7 @@ object Cards {
                     if (t == r || t.startsWith("$r\n\n")) note = t.substring(r.length)
                 }
                 if (note != null) {
-                    // Taskdesk's own line (server routes/tasks.ts), in its older wording ("tasks") too.
+                    // Dreamshift's own line (server routes/tasks.ts), in its older wording ("tasks") too.
                     note = note.split("\n\n").filter { b -> b.trim().let { !it.startsWith("(Started as their own chats") && !it.startsWith("(Started as their own tasks") } }.joinToString("\n\n").trim()
                     out[w.id] = DoneAnswer(e.id, note)
                 }
@@ -210,7 +212,10 @@ object Cards {
         // Whenever the agent is idle and no card is open, whatever the turn ended with (also a question or an error).
         if (busy || status != "input") return null
         if (dock.card != null || events.any { it.kind == "ask" && it.answered != true && it.closed == null && it.hidden == null }) return null
-        val last = events.lastOrNull { it.hidden == null && it.kind in setOf("user", "ask", "done", "assistant") }
+        val last = events.lastOrNull {
+            it.hidden == null &&
+                ((it.kind == "user" && it.by != "system" && it.by != "orchestrator") || it.kind in setOf("ask", "done", "assistant"))
+        }
         return if (last?.kind == "assistant") last.id else null
     }
 
@@ -233,21 +238,34 @@ object Cards {
         return sent > 0 || fold == cardId
     }
 
+    /** Text without Markdown marks, line by line: `_` only as emphasis, `#`/`>` only where they start a heading or a
+     *  quote, so `parse_date`, "#4512" and "a > b" keep theirs (web/headline.ts `noMarks`, as `foldLineText`). */
+    fun noMarks(text: String): String =
+        text.lineSequence().joinToString("\n") { it.replace(LINE_MARK, "").replace(EMPHASIS, "$1$3").replace(Regex("[*`]"), "") }
+
     /** What the folded line of the open card says (web/dock.ts `foldLineText`). */
     fun foldLineText(card: ChatEvent): String {
-        fun first(t: String?) = t.orEmpty().replace(Regex("[*`_#>]"), "").lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        // `_` only as emphasis, `#`/`>` only where they start a heading or a quote: `parse_date`, "#4512" and "a > b" stay.
+        fun first(t: String?) = t.orEmpty().lineSequence().map { it.replace(LINE_MARK, "").replace(EMPHASIS, "$1$3").replace(Regex("[*`]"), "").trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
         return when {
             card.kind == "done" -> "Done · " + first(card.summary)
             card.kind == "stack" -> "Decisions · " + first(card.title)
-            card.proposal?.kind == "risky-login" || card.proposal?.kind == "hard-site" || card.proposal?.kind == "site-blocked" -> "Taskdesk warns · " + first(card.question)
-            card.proposal != null -> "Taskdesk suggests · " + first(card.question)
+            card.proposal?.kind == "risky-login" || card.proposal?.kind == "hard-site" || card.proposal?.kind == "site-blocked" -> "Dreamshift warns · " + first(card.question)
+            card.proposal != null -> "Dreamshift suggests · " + first(card.question)
             else -> first(card.question)
         }
     }
 
+    private val EMPHASIS = Regex("""(^|[^\p{L}\p{N}_])(__?)(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}_])""")
+    private val LIST_MARK = Regex("""^[>+\-\s]*(?:\d{1,9}[.)]\s+)?""")
+    private val LINE_MARK = Regex("""^\s*(?:>\s*|#{1,6}(?:\s+|$))*""")
+
     /** The first sentence of a done card's summary: what an older done card folds to. */
     fun firstSentence(text: String): String {
-        val t = text.trim().replace(Regex("[*_`#]"), "").lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim()
+        // `_`/`__` only as emphasis: an underscore inside a name (`parse_date`) stays (web/headline.ts `noMarks`).
+        val t = text.trim().replace(EMPHASIS, "$1$3").replace(Regex("[*`#]"), "").lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim()
+            // A list or quote mark ("- ", "1. ") is not the first sentence (web/headline.ts).
+            .replace(LIST_MARK, "")
         val m = Regex("""^(.+?[.!?])(\s|$)""").find(t)
         return m?.groupValues?.get(1) ?: t
     }

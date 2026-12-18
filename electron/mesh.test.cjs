@@ -72,6 +72,11 @@ test('the helper\'s first line and its errors', () => {
   assert.match(m.errorText('2026/12/07 10:00:00 meshclient: up: invalid key: authkey expired\n', 1), /expired/);
   assert.match(m.errorText('listen tcp 127.0.0.1:31000: bind: address already in use', 1), /port/);
   assert.match(m.errorText('', 2), /exit 2/);
+  assert.equal(
+    m.errorText('meshclient: joining the mesh timed out: no answer from example.com on port 443 within 15 s: a firewall, VPN or proxy on this network may block it: tsnet.Up: context deadline exceeded', 1),
+    'This computer cannot reach the server’s network: no answer from example.com on port 443 within 15 s: a firewall, VPN or proxy on this network may block it.',
+  );
+  assert.match(m.errorText('meshclient: joining the mesh: tsnet.Up: context deadline exceeded', 1), /cannot reach the server’s network in time/);
 });
 
 /** A fake helper process: records stdin, answers what the test says. */
@@ -115,7 +120,7 @@ test('start: an exit before the first line rejects with the helper\'s reason', a
     setImmediate(() => c.emit('exit', 1));
   });
   await assert.rejects(m.start({ bin: '/x', control: 'https://c', target: 't:80', state, port: 1, key: 'k', spawnImpl: f.spawnImpl }), /expired/);
-  await assert.rejects(m.start({ bin: null, control: 'https://c', target: 't:80', state, port: 1 }), /no Taskdesk network helper/);
+  await assert.rejects(m.start({ bin: null, control: 'https://c', target: 't:80', state, port: 1 }), /no Dreamshift network helper/);
   const slow = fakeSpawn(() => {});
   await assert.rejects(m.start({ bin: '/x', control: 'https://c', target: 't:80', state, port: 1, timeoutMs: 20, spawnImpl: slow.spawnImpl }), /in time/);
   fs.rmSync(state, { recursive: true, force: true });
@@ -326,7 +331,8 @@ test('shareOrigin, parseShareUrl and per-share withSecret scoping (#1240)', () =
   const id = '0123456789abcdef';
   const shareUrl = m.shareOrigin('http://127.0.0.1:23456', id);
   assert.equal(shareUrl, `http://${id}.share.localhost:23456`);
-  assert.equal(m.shareOrigin('https://box.tailxxxx.ts.net', id), null);
+  assert.equal(m.shareOrigin('http://dreamshift.localhost:23456', id), `http://${id}.share.localhost:23456`, 'the new name of the local host name too');
+  assert.equal(m.shareOrigin('https://taskdesk.example.com', id), null);
   assert.equal(m.shareOrigin('http://127.0.0.1:23456', 'bad!id'), null);
 
   assert.equal(m.parseShareUrl(`taskdesk://share/${id}`, 'http://127.0.0.1:23456'), id);
@@ -334,7 +340,7 @@ test('shareOrigin, parseShareUrl and per-share withSecret scoping (#1240)', () =
   assert.equal(m.parseShareUrl(`http://127.0.0.1:23456/s/${id}/`, 'http://127.0.0.1:23456'), id);
   assert.equal(m.parseShareUrl(`http://${id}.share.localhost:9999/`, 'http://127.0.0.1:23456'), null);
 
-  // Share window's webRequest hook sends X-Taskdesk-Net ONLY to the share's own origin, never to Taskdesk's main origin.
+  // Share window's webRequest hook sends X-Taskdesk-Net ONLY to the share's own origin, never to Dreamshift's main origin.
   const secret = 's'.repeat(64);
   assert.equal(m.withSecret({}, `${shareUrl}/index.html`, shareUrl, secret)[m.HEADER], secret);
   assert.equal(m.withSecret({}, 'http://127.0.0.1:23456/api/tasks', shareUrl, secret)[m.HEADER], undefined);
@@ -350,10 +356,10 @@ test('the deep link taskdesk://netshare/<id>; the preview session sends the secr
   const h = { Accept: '*/*' };
   assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:23456/app`, base, secret)[m.HEADER], secret);
   assert.equal(m.withShareSecret(h, `ws://${id}.share.localhost:23456/hmr`, base, secret)[m.HEADER], secret);
-  assert.equal(m.withShareSecret(h, `${base}/api/tasks`, base, secret)[m.HEADER], undefined, 'never Taskdesk itself');
+  assert.equal(m.withShareSecret(h, `${base}/api/tasks`, base, secret)[m.HEADER], undefined, 'never Dreamshift itself');
   assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:9999/`, base, secret)[m.HEADER], undefined, 'another port');
   assert.equal(m.withShareSecret(h, 'https://claude.ai/', base, secret)[m.HEADER], undefined);
-  assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:23456/`, 'https://box.tailxxxx.ts.net', secret)[m.HEADER], undefined, 'not on the proxy');
+  assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:23456/`, 'https://taskdesk.example.com', secret)[m.HEADER], undefined, 'not on the proxy');
   assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:23456/`, base, undefined), h);
 });
 
@@ -367,7 +373,7 @@ test('a share window stays on its share: its own origin or /s/<id>/, every other
   assert.equal(m.staysInShare('https://login.example/', local, id), false);
   assert.equal(m.staysInShare(`${local}/`, local, id), false);
   // Without a share origin (a server reached over https): the server's /s/<id>/ only.
-  const remote = 'https://box.tailxxxx.ts.net';
+  const remote = 'https://taskdesk.example.com';
   assert.equal(m.staysInShare(`${remote}/s/${id}/`, remote, id), true);
   assert.equal(m.staysInShare(`${remote}/s/${id}/sub/page`, remote, id), true);
   assert.equal(m.staysInShare(`${remote}/s/ffffff0123456789/`, remote, id), false);
@@ -375,19 +381,4 @@ test('a share window stays on its share: its own origin or /s/<id>/, every other
   assert.equal(m.staysInShare(`${remote}/s/${id}x/`, remote, id), false);
   assert.equal(m.staysInShare('javascript:alert(1)', remote, id), false);
   assert.equal(m.staysInShare('not a url', remote, id), false);
-  // Where the share redirected (its tailnet address): links on that site stay; the server's own origin never counts.
-  const tailnet = 'https://box.tailxxxx.ts.net:3000';
-  assert.equal(m.staysInShare(`${tailnet}/other`, remote, id, `${tailnet}/`), true);
-  assert.equal(m.staysInShare('https://login.example/', remote, id, `${tailnet}/`), false);
-  assert.equal(m.staysInShare(`${remote}/api/tasks`, remote, id, `${remote}/s/${id}/`), false);
-});
-
-test("a share's redirect may go only to the same server's tailnet address", () => {
-  const base = 'https://srv.tailXXXX.ts.net';
-  assert.equal(m.shareTailnetHop('https://srv.tailXXXX.ts.net:8443/x', base), true);
-  assert.equal(m.shareTailnetHop('https://srv.tailXXXX.ts.net/x', base), false, 'the same origin is no hop');
-  assert.equal(m.shareTailnetHop('http://srv.tailXXXX.ts.net:8443/', base), false, 'only https');
-  assert.equal(m.shareTailnetHop('https://evil.example.com/', base), false);
-  assert.equal(m.shareTailnetHop('https://srv.example.com:8443/', 'https://srv.example.com'), false, 'only a ts.net server');
-  assert.equal(m.shareTailnetHop('not a url', base), false);
 });

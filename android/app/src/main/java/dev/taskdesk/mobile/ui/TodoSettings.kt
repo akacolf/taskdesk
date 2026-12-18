@@ -58,6 +58,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.taskdesk.mobile.CsvText
 import dev.taskdesk.mobile.FileNames
 import dev.taskdesk.mobile.IssueRules
 import dev.taskdesk.mobile.SettingsTree
@@ -158,7 +159,7 @@ private fun TwoLineRow(title: String, sub: String? = null, enabled: Boolean = tr
             if (!sub.isNullOrEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
         }
         trailing()
-        if (onClick != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.padding(start = 4.dp).size(20.dp))
+        if (onClick != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.padding(start = 4.dp).size(IconSize.row))
     }
 }
 
@@ -268,7 +269,7 @@ private fun GroupsBlock(call: SettingsCall, data: IssueList?, multi: Boolean, of
         val meta = if (multi) "${g.key} · ${if (g.shared) tr("shared") else tr("only you")}" else g.key
         TwoLineRow(
             g.name, meta, enabled = !offline, onClick = { open = g.id },
-            lead = { Box(Modifier.size(12.dp).background(colorOf(g.color), CircleShape)) },
+            lead = { Dot(colorOf(g.color)) },
         ) { Text(tr("{n} open", "n" to openOf(g)), style = MaterialTheme.typography.bodySmall, color = p.inkFaint) }
     }
     fun add() {
@@ -577,7 +578,7 @@ private fun CsvImport(call: SettingsCall, offline: Boolean, ran: (Note) -> Unit,
                 runCatching {
                     val size = ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
                     if (size > 8L * 1024 * 1024) null
-                    else ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.takeIf { it.size <= 8 * 1024 * 1024 }?.toString(Charsets.UTF_8)
+                    else ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.takeIf { it.size <= 8 * 1024 * 1024 }?.let(CsvText::decode) // Excel on Windows saves Windows-1252
                 }.getOrNull()
             }
             if (text == null) { onNote(Note(false, tr("The file is larger than 8 MB."))); return@launch }
@@ -603,7 +604,7 @@ private fun CsvImport(call: SettingsCall, offline: Boolean, ran: (Note) -> Unit,
     ) {
         OutlinedButton(onClick = { pick.launch(types) }, enabled = !offline && !busy) { Text(if (f != null) tr("Other file") else tr("Choose a CSV file")) }
     }
-    Hint(tr("An export of Jira, Asana, Trello, ClickUp, Notion, Linear or any table with a title column. Taskdesk finds the columns itself and shows them first."))
+    Hint(tr("An export of Jira, Asana, Trello, ClickUp, Notion, Linear or any table with a title column. Dreamshift finds the columns itself and shows them first."))
     if (pv == null || f == null) return
     if (pv.columns["title"].isNullOrEmpty()) {
         Hint(tr("No title column found: the first row needs a header like Summary, Title, Name, Task name or Card name."))

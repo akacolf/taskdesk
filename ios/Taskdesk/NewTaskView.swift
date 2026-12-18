@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct NewTaskView: View {
     /// New task in a project (Projects.swift): the head says so and the task goes into it (`projectId`); the project's
@@ -14,7 +15,7 @@ struct NewTaskView: View {
     /// Idempotency-Key), so a try whose answer was lost never becomes a second task (#984).
     @State private var kept: (id: String, text: String)?
     @State private var folders: [Folder] = []
-    /// "auto": Taskdesk picks the folder from the task, or makes a new one. The default for every new task.
+    /// "auto": Dreamshift picks the folder from the task, or makes a new one. The default for every new task.
     @State private var cwd = "auto"
     @State private var place = ""
     /// Incognito: the agent runs in an empty box and knows nothing of the person. No folder, no place.
@@ -237,19 +238,14 @@ struct NewTaskView: View {
                 } footer: {
                     if cwd == "auto", let f = activeProject?.cwd, !f.isEmpty {
                         Text(tr("Default working folder: {folder}", ["folder": f]))
-                    } else if cwd == "auto" { Text(tr("Taskdesk picks the folder from the chat, or makes a new one.")) }
+                    } else if cwd == "auto" { Text(tr("Dreamshift picks the folder from the chat, or makes a new one.")) }
                 }
                 }
                 if !incognito && store.developer { Section { modelField } }
                 if store.places.count > 1 && !incognito && store.developer {
                     Section {
                         Picker(tr("Runs on"), selection: $place) {
-                            ForEach(store.places) { p in
-                                VStack(alignment: .leading) {
-                                    Text(p.name)
-                                    Text(p.subtitle).font(.caption).foregroundStyle(.secondary)
-                                }.tag(p.id)
-                            }
+                            ForEach(store.places) { p in PlaceRowLabel(place: p).tag(p.id) }
                         }
                         .pickerStyle(.navigationLink)
                     } header: { Text(tr("Place")) } footer: {
@@ -313,7 +309,6 @@ struct NewTaskView: View {
             .onChange(of: store.shared) { _, _ in takeShared() }
             // A dictated text that is ready goes into the box while New task shows (DictationJobs).
             .onAppear {
-                files.onImageAdded = { n in prompt = ImageRefRules.insertRef(prompt, n) }
                 files.onImageRemoved = { n in prompt = ImageRefRules.dropRef(prompt, n) }
                 DictationJobs.shared.show(DictationJobs.newTask) { said in prompt = LiveSpeech.join(prompt, said) }
                 VoiceRecorder.shared.show(DictationJobs.newTask)
@@ -447,7 +442,7 @@ struct NewTaskView: View {
     /// A voice task that did not start: Send tries it again (same task id, so it never starts twice), Delete drops it.
     private func unsentRow(_ it: VoiceOutbox.Item) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "waveform").font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.info)
+            Image(systemName: "waveform").font(.caption.weight(.bold)).foregroundStyle(Palette.info)
                 .frame(width: 26, height: 26).background(Palette.info.opacity(0.14), in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 Text(it.typed.isEmpty ? tr("Voice message · {time}", ["time": VoiceBubble.clock(it.seconds)]) : it.typed).lineLimit(1)
@@ -467,7 +462,7 @@ struct NewTaskView: View {
         }
     }
 
-    /// The task as the list shows it until Taskdesk has it.
+    /// The task as the list shows it until Dreamshift has it.
     private func pendingTask(id: String, text: String, voice: Bool, cwd: String, place: String, incognito: Bool) -> TaskItem {
         let now = Date().timeIntervalSince1970 * 1000
         let cleaned = text.replacing(#/\[image[ \u{00A0}]#\d+\]/#, with: " ")
@@ -572,6 +567,8 @@ struct SettingsView: View {
     @State private var showDemoAccounts = UserDefaults.standard.string(forKey: "demoAccounts") != nil
     /// Settings › Environments (the map). `-demoEnvironments 1` opens it (screenshots).
     @State private var showEnvironments = UserDefaults.standard.bool(forKey: "demoEnvironments")
+    /// `-demoPage logins|keys|computer|passwords` (simulator shots of the settings lists): opens that page at once.
+    @State private var demoPage = UserDefaults.standard.string(forKey: "demoPage")
     /// Settings › Notifications. `-demoNotifications 1` opens it (screenshots).
     @State private var showNotifications = UserDefaults.standard.bool(forKey: "demoNotifications")
     /// Server mode: the computer's state for the Your computer row (the page itself is MacView).
@@ -603,7 +600,7 @@ struct SettingsView: View {
 
     private var content: some View {
         // The same tree as the web's Settings (web/settings.cases.json, SettingsTree.swift): the profile on top, then
-        // the groups Preferences, AI agents, Connections and Taskdesk with their sections in order.
+        // the groups Preferences, AI agents, Connections and Dreamshift with their sections in order.
         Form {
             Section {
                 NavigationLink { ProfileView() } label: { profileRow }
@@ -628,6 +625,14 @@ struct SettingsView: View {
         .navigationDestination(isPresented: $showDemoAccounts) { AIModelsView() }
         .navigationDestination(isPresented: $showEnvironments) { DevicesView() }
         .navigationDestination(isPresented: $showNotifications) { NotificationsView() }
+        .navigationDestination(isPresented: Binding(get: { demoPage != nil }, set: { if !$0 { demoPage = nil } })) {
+            switch demoPage {
+            case "keys": SecretsView()
+            case "computer": MacView()
+            case "passwords": VaultView()
+            default: LoginsView()
+            }
+        }
         .navigationBarTitleDisplayMode(inTab ? .large : .inline)
         .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button(tr("Done")) { dismiss() } } } }
     }
@@ -645,10 +650,11 @@ struct SettingsView: View {
         case "passwords": return store.showProtected || (store.pairing != nil && !isDemo)
         // The pages below talk to the server; the demo has none of their calls.
         case "memory", "webhooks", "chats": return store.pairing != nil && !isDemo
-        // The server browser; on a single computer only its Taskdesk Chrome (its agents use that computer's own Chrome).
+        // The server browser; on a single computer only its Dreamshift Chrome (its agents use that computer's own Chrome).
         case "browser": return store.pairing != nil && !isDemo
-        // Admins of a shared server only (GET/POST /api/people-admin refuse everyone else).
-        case "people": return store.multiplayer && store.me?.admin == true && !isDemo
+        // Admins of a shared server (GET/POST /api/people-admin refuse everyone else), and the one person of a server for
+        // one person, who sees there how it becomes a team server (caps.team; an older server: admins of a shared one).
+        case "people": return (store.multiplayer ? store.me?.admin == true : store.me?.caps?.team == true) && !isDemo
         // To-dos: the person's style, groups and imports live on the server (the demo shows style and groups).
         case "todos": return store.pairing != nil
         // Keys on a keyboard: only while one is connected (PhoneKeys.swift).
@@ -678,7 +684,7 @@ struct SettingsView: View {
                 HStack {
                     Label(tr(e.key), systemImage: e.icon)
                     Spacer()
-                    if store.brokenLogins > 0 { Text(tr("{n} need you", ["n": store.brokenLogins])).font(.caption.weight(.semibold)).foregroundStyle(.red) }
+                    if store.brokenLogins > 0 { Badge(store.brokenLogins == 1 ? tr("1 needs you") : tr("{n} need you", ["n": store.brokenLogins]), tone: .bad, size: .sm) }
                 }
             }
         case "connector-github":
@@ -689,7 +695,7 @@ struct SettingsView: View {
                 HStack {
                     Label(tr(e.key), systemImage: e.icon)
                     Spacer()
-                    if keysNeed > 0 { Text(tr("{n} need you", ["n": keysNeed])).font(.caption.weight(.semibold)).foregroundStyle(.red) }
+                    if keysNeed > 0 { Badge(keysNeed == 1 ? tr("1 needs you") : tr("{n} need you", ["n": keysNeed]), tone: .bad, size: .sm) }
                 }
             }
         case "mac":
@@ -723,7 +729,7 @@ struct SettingsView: View {
                     Label(tr(e.key), systemImage: e.icon)
                     Spacer()
                     if apps.contains(where: \.warn) {
-                        Text(tr("Needs you")).font(.caption.weight(.semibold)).foregroundStyle(.red)
+                        Badge(tr("Needs you"), tone: .bad, size: .sm)
                     } else if linked > 0 {
                         Text(tr("{n} linked", ["n": linked])).font(.caption).foregroundStyle(.secondary)
                     } else if let f = facts, !f.on("assistant") {
@@ -836,11 +842,19 @@ struct ProfileView: View {
 /// then one switch per kind that reaches it. The web's Settings › Notifications has the browser's own switches in the same place
 /// (web/settings.cases.json).
 struct NotificationsView: View {
+    @EnvironmentObject var store: Store
     @ObservedObject private var push = Push.shared
     @State private var testResult: String?
-    @State private var soundOn = PushSound.load().on
-    @State private var soundPick = PushSound.load().pick
+    @State private var soundOn = PushSound.loadFull().on
+    @State private var soundPick = PushSound.loadFull().pick
+    @State private var soundFile = PushSound.loadFull().file
+    @State private var sharedSounds: [SharedSound] = []
+    @State private var pickingSound = false
+    @State private var soundBusy = false
+    @State private var soundNote: String?
     private typealias N = SettingsTree.Notifications
+
+    private var pickedShared: SharedSound? { sharedSounds.first { $0.id == soundPick } }
 
     var body: some View {
         Form {
@@ -862,30 +876,39 @@ struct NotificationsView: View {
                 }
             } header: { Text(tr(N.notifications)) } footer: {
                 Text(testResult ?? (push.buildHasNoPush
-                    ? tr("This build of the app has no push notifications (it was built without a paid Apple developer team). Everything else works: open the app to see what needs you. For push, build it with a paid team and give Taskdesk an Apple push key (docs/iphone.md).")
+                    ? tr("This build of the app has no push notifications (it was built without a paid Apple developer team). Everything else works: open the app to see what needs you. For push, build it with a paid team and give Dreamshift an Apple push key (docs/iphone.md).")
                     : push.serverReady == false && push.enabled
-                    ? tr("Taskdesk cannot reach this phone: it has no Apple push key for this app and its push relay is off or not reachable. Its admin adds a key with scripts/push-key.sh or leaves TASKDESK_PUSH_RELAY on (docs/iphone.md). Open the app to see what needs you.")
-                    : push.enabled ? tr("A tap opens the chat or the request.") : tr("Off: Taskdesk sends this {device} no notifications. Requests for your computer and protected accounts still wait in the app.", ["device": Device.name])))
+                    ? tr("Dreamshift cannot reach this phone: it has no Apple push key for this app and its push relay is off or not reachable. Its admin adds a key with scripts/push-key.sh or leaves TASKDESK_PUSH_RELAY on (docs/iphone.md). Open the app to see what needs you.")
+                    : push.enabled ? tr("A tap opens the chat or the request.") : tr("Off: Dreamshift sends this {device} no notifications. Requests for your computer and protected accounts still wait in the app.", ["device": Device.name])))
             }
             if push.enabled && push.permission != .denied && !push.buildHasNoPush {
                 // Sound when a task needs you, like the web's switch and Sound picker (PushSound.swift): picking plays it.
                 Section {
                     Toggle(tr(N.sound), isOn: Binding(get: { soundOn }, set: { on in
                         soundOn = on
-                        PushSound.save(on: on, pick: soundPick)
+                        PushSound.save(on: on, pick: soundPick, sharedFile: soundFile)
                     }))
                     .tint(Palette.live)
                     if soundOn {
-                        Picker(tr("Sound"), selection: Binding(get: { soundPick }, set: { id in
-                            soundPick = id
-                            PushSound.save(on: soundOn, pick: id)
-                            PushSound.preview(id)
-                        })) {
-                            ForEach(PushSound.builtins + [PushSound.system], id: \.self) { id in Text(PushSound.name(id)).tag(id) }
+                        Picker(tr("Sound"), selection: Binding(get: { soundPick }, set: { id in pickSound(id) })) {
+                            ForEach(PushSound.builtins, id: \.self) { id in Text(PushSound.name(id)).tag(id) }
+                            ForEach(sharedSounds) { s in Text(s.name).tag(s.id) }
+                            Text(PushSound.name(PushSound.system)).tag(PushSound.system)
+                        }
+                        .disabled(soundBusy)
+                        if store.api != nil && !(store.pairing?.isDemo ?? false) {
+                            Button(tr("Add a sound…")) { pickingSound = true }
+                                .disabled(soundBusy)
+                            if let cur = pickedShared, cur.removable == true {
+                                Button(tr("Remove this sound for everyone"), role: .destructive) {
+                                    Task { await removeSound(cur) }
+                                }
+                                .disabled(soundBusy)
+                            }
                         }
                     }
                 } footer: {
-                    Text(tr("Plays on a chat's notification, also while the app is open. System sound: this device's own. This device only."))
+                    Text(soundNote ?? tr("Plays on a chat's notification, also while the app is open. System sound: this device's own. This device only."))
                 }
                 Section {
                     ForEach(Push.kinds) { k in
@@ -904,7 +927,99 @@ struct NotificationsView: View {
         }
         .navigationTitle(tr(SettingsTree.entry("notifications").key))
         .navigationBarTitleDisplayMode(.inline)
-        .task { await push.refreshPermission() }
+        .task {
+            await push.refreshPermission()
+            await loadSharedSounds()
+        }
+        .fileImporter(isPresented: $pickingSound, allowedContentTypes: [.audio]) { result in
+            if case .success(let url) = result { Task { await uploadSound(url) } }
+        }
+    }
+
+    @MainActor private func loadSharedSounds() async {
+        guard let api = store.api, store.pairing?.isDemo != true else { return }
+        if let list = try? await api.sounds() {
+            sharedSounds = list
+            if PushSound.isShared(soundPick) && !list.contains(where: { $0.id == soundPick }) {
+                SharedSounds.remove(soundPick)
+                soundPick = PushSound.fallback
+                soundFile = nil
+                PushSound.save(on: soundOn, pick: soundPick)
+            }
+        }
+    }
+
+    @MainActor private func pickSound(_ id: String) {
+        soundNote = nil
+        if !PushSound.isShared(id) {
+            soundPick = id
+            soundFile = nil
+            PushSound.save(on: soundOn, pick: id)
+            PushSound.preview(id)
+            return
+        }
+        guard let api = store.api else { return }
+        soundPick = id
+        soundBusy = true
+        Task {
+            defer { soundBusy = false }
+            do {
+                let file = try await SharedSounds.ensure(id, api: api)
+                soundFile = file
+                PushSound.save(on: soundOn, pick: id, sharedFile: file)
+                PushSound.preview(id, sharedFile: file)
+            } catch {
+                soundNote = error.localizedDescription
+            }
+        }
+    }
+
+    @MainActor private func uploadSound(_ url: URL) async {
+        guard let api = store.api else { return }
+        soundNote = nil
+        soundBusy = true
+        defer { soundBusy = false }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            if data.count > SharedSounds.maxBytes {
+                soundNote = tr("That file is {size} KB; a sound can be at most {max} KB.", [
+                    "size": String(Int((Double(data.count) / 1000.0).rounded())),
+                    "max": String(SharedSounds.maxBytes / 1000),
+                ])
+                return
+            }
+            let added = try await api.addSound(data, name: url.lastPathComponent)
+            let file = try SharedSounds.save(id: added.id, bytes: data)
+            sharedSounds.append(added)
+            soundPick = added.id
+            soundFile = file
+            PushSound.save(on: soundOn, pick: added.id, sharedFile: file)
+            PushSound.preview(added.id, sharedFile: file)
+            soundNote = tr("“{name}” plays when a chat needs you, and everyone on this Dreamshift can pick it now.", ["name": added.name])
+        } catch {
+            soundNote = error.localizedDescription
+        }
+    }
+
+    @MainActor private func removeSound(_ sound: SharedSound) async {
+        guard let api = store.api else { return }
+        soundNote = nil
+        soundBusy = true
+        defer { soundBusy = false }
+        do {
+            try await api.removeSound(sound.id)
+            SharedSounds.remove(sound.id)
+            sharedSounds.removeAll { $0.id == sound.id }
+            if soundPick == sound.id {
+                soundPick = PushSound.fallback
+                soundFile = nil
+                PushSound.save(on: soundOn, pick: soundPick)
+            }
+        } catch {
+            soundNote = error.localizedDescription
+        }
     }
 
     /// Only what needs saying next to the switch (nil: all fine).
@@ -916,7 +1031,7 @@ struct NotificationsView: View {
             if !push.enabled { return nil }
             if push.buildHasNoPush { return tr("Not in this build") }
             if let p = push.problem { return tr("No push: {problem}", ["problem": p]) }
-            if push.serverReady == false { return tr("Taskdesk has no push key") }
+            if push.serverReady == false { return tr("Dreamshift has no push key") }
             return nil
         }
     }
@@ -945,6 +1060,8 @@ struct AppView: View {
                 Picker(tr(A.language), selection: Binding(get: { l10n.lang }, set: { l in Task { await setLanguage(l) } })) {
                     Text("English").tag(Lang.en) // i18n-ignore: a language's own name, the same in every language
                     Text("Deutsch").tag(Lang.de) // i18n-ignore
+                    Text("Español").tag(Lang.es) // i18n-ignore
+                    Text("Français").tag(Lang.fr) // i18n-ignore
                 }
                 Picker(tr(A.appearance), selection: Binding<AppTheme>(get: { AppTheme(rawValue: appThemeRaw) ?? .system }, set: { appThemeRaw = $0.rawValue })) {
                     Text(tr("System")).tag(AppTheme.system)
@@ -1229,7 +1346,7 @@ struct VoiceView: View {
                     if !onDevice && speech.recommend { SpeechRecommend(speech: speech, pick: useGemini).font(.footnote).foregroundStyle(.secondary) }
                 } else {
                     Picker(tr(V.transcribeWith), selection: $speechToText) {
-                        Text(Host.isServer ? tr("Taskdesk (server)") : tr("Taskdesk (your computer)")).tag(SpeechToText.taskdesk)
+                        Text(Host.isServer ? tr("Dreamshift (server)") : tr("Dreamshift (your computer)")).tag(SpeechToText.taskdesk)
                         Text(SpeechToText.deviceAvailable ? tr("This {device} (Apple, on device)", ["device": Device.name]) : tr("This {device} · Needs iOS 26", ["device": Device.name])).tag(SpeechToText.device)
                     }
                     .disabled(!SpeechToText.deviceAvailable)
@@ -1276,7 +1393,7 @@ struct VoiceView: View {
 
     /// The footer: what each row does, and the scope.
     private var note: String {
-        let s = tr("Voice input: the mic in the reply box and in New chat. On all your devices.") + " " + tr("Speech service: who makes the final text. On this {device}, Apple's speech to text makes it and Taskdesk gets only the text; voice messages are always transcribed by Taskdesk. Live text: a quick preview in this language while you speak. This device only.", ["device": Device.name])
+        let s = tr("Voice input: the mic in the reply box and in New chat. On all your devices.") + " " + tr("Speech service: who makes the final text. On this {device}, Apple's speech to text makes it and Dreamshift gets only the text; voice messages are always transcribed by Dreamshift. Live text: a quick preview in this language while you speak. This device only.", ["device": Device.name])
         return SpeechToText.deviceAvailable ? s : s + " " + tr("Needs iOS 26.")
     }
 
@@ -1297,5 +1414,5 @@ struct VoiceView: View {
 
 /// The privacy policy's address (the same page as Android's ui/Privacy.kt and the website's privacy.html).
 enum Privacy {
-    static let url = URL(string: "https://taskdesk.dev/privacy.html")!
+    static let url = URL(string: "https://dreamshift.dev/privacy.html")!
 }

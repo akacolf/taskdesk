@@ -32,6 +32,17 @@ test("recipientsLine: first names, me last, like Superhuman", () => {
   assert.equal(firstName({ name: "", email: "support@example.com" }), "Support");
 });
 
+test("recipientsLine: a title or degree is no first name, as in a snippet's {first_name}", () => {
+  const to = "Dr. Jane Doe <j@example.com>, Prof. Dr. Max Muster <m@example.com>, \"Lee, Ann, PhD\" <a@example.com>";
+  assert.equal(recipientsLine(to, undefined, [], "Me"), "Jane, Max & Ann");
+  assert.equal(firstName({ name: "Jane Doe, PhD", email: "j@example.com" }), "Jane");
+  assert.equal(firstName({ name: "Mr John Smith", email: "js@example.com" }), "John");
+  // the rest reads as before
+  assert.equal(firstName({ name: "Doe, Jane", email: "j@example.com" }), "Jane");
+  assert.equal(firstName({ name: "Jane (Sales)", email: "j@example.com" }), "Jane");
+  assert.equal(firstName({ name: "", email: "noreply@example.com" }), "Noreply");
+});
+
 test("trimText folds the tail after the sign-off and drops cid lines", () => {
   const t = "Guten Morgen,\n\nbitte prüfen.\n\nViele Grüße\n\n*Jakob*Founding Engineer, Example GmbH\nStraße 1\n[cid:image007.png@01DD]";
   assert.deepEqual(trimText(t), { body: "Guten Morgen,\n\nbitte prüfen.\n\nViele Grüße", rest: "*Jakob*Founding Engineer, Example GmbH\nStraße 1" });
@@ -106,7 +117,7 @@ test("styledHtml tells newsletters from plain mail", () => {
   assert.equal(styledHtml("<div dir=ltr>Hi<br>there</div>"), false);
 });
 
-test("proxyCss: remote url()s through Taskdesk, unknown ones emptied; matchLabels: every word, any order", () => {
+test("proxyCss: remote url()s through Dreamshift, unknown ones emptied; matchLabels: every word, any order", () => {
   const via = (u: string) => (u === "https://example.com/a.png" ? "/mailimg/s/a" : null);
   assert.equal(proxyCss(`div{background:url('https://example.com/a.png') no-repeat}`, via), `div{background:url("/mailimg/s/a") no-repeat}`);
   assert.equal(proxyCss(`background-image: url( "http://tracker.example/p.gif" )`, via), "background-image: none");

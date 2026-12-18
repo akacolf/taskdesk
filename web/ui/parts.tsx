@@ -89,19 +89,19 @@ export function Notice({ tone = "neutral", inline = false, action, onClose, clos
 
 /** A status dot: `tone` says the state (ok, wait, bad, info, warn, prio, muted, accent), `pulse` that it runs right
  *  now. With `label` screen readers read it (and `tip` shows on hover); without, it is decoration next to words. */
-export function Dot({ tone = "muted", size = "md", pulse = false, label, tip, className }: { tone?: DotTone; size?: "sm" | "md"; pulse?: boolean; label?: string; tip?: string; className?: string }) {
-  return <span className={dotClass(tone, size, pulse, className)} {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })} data-tip={tip} />;
+export function Dot({ tone = "muted", size = "md", pulse = false, label, tip, color, className }: { color?: string; tone?: DotTone; size?: "sm" | "md"; pulse?: boolean; label?: string; tip?: string; className?: string }) {
+  return <span className={dotClass(tone, size, pulse, className)} style={color ? { background: color } : undefined} {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })} data-tip={tip} />;
 }
 
 /** Counts and numbered steps share the same digit box. A completed step can show a check in its place. */
-export function Count({ n, tone = "neutral", size = "md", label, tip, className, children, ...aria }: {
+export function Count({ n, tone = "neutral", size = "md", label, tip, title, className, children, ...rest }: HTMLAttributes<HTMLSpanElement> & {
   n?: number | string; tone?: CountTone; size?: "compact" | "md" | "step"; label?: string; tip?: string;
-  className?: string; children?: ReactNode; "aria-hidden"?: boolean;
+  className?: string; children?: ReactNode;
 }) {
   const value = children ?? n;
   const text = typeof value === "number" || typeof value === "string";
   return (
-    <span className={countClass(tone, cn(size !== "md" && `count-${size}`, className))} aria-label={label} role={label ? "img" : undefined} data-tip={tip} data-digit={text && /^\d$/.test(String(value)) ? value : undefined} {...aria}>
+    <span {...rest} title={title} className={countClass(tone, cn(size !== "md" && `count-${size}`, className))} aria-label={label} role={label ? "img" : undefined} data-tip={tip} data-digit={text && /^\d$/.test(String(value)) ? value : undefined}>
       {text ? <span className="count-value">{value}</span> : value}
     </span>
   );

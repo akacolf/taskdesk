@@ -14,6 +14,7 @@ import { can, personHome } from '../authz.ts';
 import { getPerson, isMultiplayer, listPeople } from '../people.ts';
 import { voiceAudio, voiceOf, voiceTask } from '../voice.ts';
 import type { CardQuestion } from '../cardqa.ts';
+import { homeData } from '../datahome.ts';
 
 const UPLOAD_LIMIT = 50 * 1024 * 1024;
 
@@ -73,7 +74,7 @@ const MEDIA_MIME: Record<string, string> = { '.mp4': 'video/mp4', '.webm': 'vide
 /** The file types a card shows and a messenger sends. */
 export const MEDIA_TYPES = Object.keys(MEDIA_MIME);
 /** Where an agent puts card media in its home: the folders the `media` field of its tools names (tools.ts). */
-export const homeMediaRoots = (home: string) => [path.join(home, 'ui-walkthroughs'), path.join(home, '.taskdesk', 'uploads')];
+export const homeMediaRoots = (home: string) => [path.join(home, 'ui-walkthroughs'), path.join(homeData(home), 'uploads')];
 
 /** Multiplayer: the agents run as each person's own user, so their videos and images are in that person's home. Both
  *  people see all tasks, so the media of both play for both. */

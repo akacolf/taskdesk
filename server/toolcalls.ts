@@ -4,8 +4,8 @@
 // their own. Persisted per task under <DATA_DIR>/toolcalls/<taskId>.jsonl so they survive service restarts.
 // Tested in toolcalls.test.ts.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { homeData } from './datahome.ts';
 
 export type ToolCall = { at: number; name: string; args: string; failed: boolean };
 
@@ -18,13 +18,13 @@ const SAFE_ID = /^[\w.-]{1,128}$/;
 
 /** Keys and tokens that must never be persisted to disk or shown in transcripts. */
 const SECRET_PATTERNS = /\b(sk-ant-[\w-]+|sk-or-[\w-]+|sk-[\w-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[\w]{20,}|xox[baprs]-[\w-]+|AIza[0-9A-Za-z_-]{30,})|(\bBearer\s+)[\w.~+/=-]{8,}/g;
-const SECRET_KEYS = /^(password|passwd|secret|token|apikey|api_key|authorization|cookie|credential|privatekey|private_key)$/i;
+const SECRET_KEYS = /^(?:.*[_-])?(?:password|passwd|secret|token|api[-_]?key|authorization|cookie|credential|private[-_]?key)$/i;
 
 const calls = new Map<string, ToolCall[]>();
 const lineCounts = new Map<string, number>();
 
 function toolCallsDir(): string {
-  const dataDir = process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk');
+  const dataDir = process.env.TASKDESK_DATA ?? homeData();
   return path.join(dataDir, 'toolcalls');
 }
 
@@ -37,14 +37,19 @@ function scrubString(s: string): string {
   return s.replace(SECRET_PATTERNS, (_m, _key, bearer) => (bearer ? `${bearer}[hidden]` : '[hidden]'));
 }
 
-function scrubValue(v: unknown, depth = 0): unknown {
-  if (depth > 4) return v;
+function scrubValue(v: unknown, seen = new WeakSet<object>()): unknown {
   if (typeof v === 'string') return scrubString(v);
-  if (Array.isArray(v)) return v.map((x) => scrubValue(x, depth + 1));
+  if (Array.isArray(v)) {
+    if (seen.has(v)) return '[hidden]';
+    seen.add(v);
+    return v.map((x) => scrubValue(x, seen));
+  }
   if (v && typeof v === 'object') {
+    if (seen.has(v)) return '[hidden]';
+    seen.add(v);
     const out: Record<string, unknown> = {};
     for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-      out[k] = SECRET_KEYS.test(k) ? '[hidden]' : scrubValue(val, depth + 1);
+      out[k] = SECRET_KEYS.test(k) ? '[hidden]' : scrubValue(val, seen);
     }
     return out;
   }

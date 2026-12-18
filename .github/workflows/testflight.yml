@@ -45,7 +45,7 @@ jobs:
     # Push and by hand: always build. The hourly run: only when the newest commit on master that touches the app has
     # no ios-b tag on it or after it, no TestFlight run is waiting or running, and no run of a commit with that change
     # ever got a runner (a real failure needs a fix or a run by hand, not a new try every hour).
-    if: github.repository == 'taskdeskdev/taskdesk'
+    if: contains(fromJSON('["taskdeskdev/taskdesk","dreamshiftdev/dreamshift"]'), github.repository)
     runs-on: ubuntu-24.04
     permissions:
       contents: read

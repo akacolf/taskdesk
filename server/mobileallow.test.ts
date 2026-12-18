@@ -59,6 +59,8 @@ test('the phone may set its own Working chip and language', () => {
   assert.equal(ok('POST', '/api/settings/language'), true);
   assert.equal(ok('POST', '/api/settings/name'), true);
   assert.equal(ok('POST', '/api/settings/names-in-app-language'), true);
+  assert.equal(ok('POST', '/api/settings/brand-revealed'), true);
+  assert.equal(ok('GET', '/api/settings/brand-revealed'), false);
   assert.equal(ok('GET', '/api/settings/name'), false);
   assert.equal(ok('POST', '/api/settings'), false);
   assert.equal(ok('POST', '/api/settings/other'), false);
@@ -227,6 +229,22 @@ test('the phone may compact a task (the iPhone\'s Compact session)', () => {
   assert.equal(ok('POST', '/api/tasks/abc12345/compact'), true);
 });
 
+test('the phone reads, adds, plays and removes shared notification sounds (Settings › Notifications)', async () => {
+  const { bodyLimitOf } = await import('./mobile.ts');
+  for (const [m, p] of [
+    ['GET', '/api/sounds'],
+    ['POST', '/api/sounds'],
+    ['GET', '/api/sounds/s-abc123'],
+    ['DELETE', '/api/sounds/s-abc123'],
+  ] as const) assert.equal(ok(m, p), true, `${m} ${p}`);
+  for (const [m, p] of [
+    ['DELETE', '/api/sounds'],
+    ['POST', '/api/sounds/s-abc123'],
+    ['GET', '/api/sounds/s-abc123/extra'],
+  ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
+  assert.ok(bodyLimitOf('/api/sounds') > 1_000_000);
+});
+
 test('the phone reads, adds and changes issues, manages groups and imports (Settings › To-dos), edits tags, deletes and restores', () => {
   assert.equal(ok('GET', '/api/issues'), true);
   assert.equal(ok('POST', '/api/issues'), true);
@@ -356,7 +374,7 @@ test('Settings parity: the phone reads and changes what the web shows on AI prov
   assert.equal(ok('POST', '/api/chromebridge/open-store'), true);
   assert.equal(ok('GET', '/api/chromebridge/open-store'), false);
   assert.equal(ok('POST', '/api/chromebridge/open-store/x'), false);
-  // Agent browser › Taskdesk Chrome: state, sites, cookie names, open, send, share; never its settings.
+  // Agent browser › Dreamshift Chrome: state, sites, cookie names, open, send, share; never its settings.
   assert.equal(ok('GET', '/api/macbrowser'), true);
   assert.equal(ok('GET', '/api/macbrowser/sites'), true);
   assert.equal(ok('GET', '/api/macbrowser/preview'), true);
@@ -499,10 +517,11 @@ test('Settings › Maintenance parity: the phone reads every device version and 
   assert.equal(ok('POST', '/api/update-channel'), false);
 });
 
-test('Settings › Environments: Load (read only) and the pairing link (GET only); the rest of /api/system and /api/mobile stays off', () => {
+test('Settings › Environments: Load and system health notice (and admin fix); all of /api/mobile (phones add phones through the Dreamshift network) stays off', () => {
+  assert.equal(allowed('GET', ['api', 'system']), true);
+  assert.equal(allowed('POST', ['api', 'system', 'fix']), true);
   assert.equal(allowed('GET', ['api', 'system', 'history']), true);
-  assert.equal(allowed('GET', ['api', 'mobile', 'pair']), true);
-  for (const [m, p] of [['POST', 'system/history'], ['GET', 'system'], ['POST', 'system/fix'], ['GET', 'system/history/x'], ['POST', 'mobile/pair'], ['POST', 'mobile/token'], ['GET', 'mobile/token'], ['GET', 'mobile/pair/x']] as const) {
+  for (const [m, p] of [['POST', 'system'], ['POST', 'system/history'], ['GET', 'system/fix'], ['GET', 'system/history/x'], ['GET', 'mobile/pair'], ['POST', 'mobile/pair'], ['POST', 'mobile/token'], ['GET', 'mobile/token'], ['GET', 'mobile/pair/x']] as const) {
     assert.equal(allowed(m, ['api', ...p.split('/')]), false, `${m} ${p}`);
   }
 });
@@ -628,4 +647,11 @@ test('chat details are read-only, schedule editing excludes gates, and only a ta
   assert.equal(ok('GET', '/api/folders/sub'), true);
   assert.equal(ok('POST', '/api/folders/sub'), false);
   assert.equal(ok('GET', '/api/folders/sub/extra'), false);
+});
+
+test('Settings › Keybindings on the phone reads and changes the person’s shortcuts', () => {
+  assert.equal(ok('GET', '/api/keybindings'), true);
+  assert.equal(ok('POST', '/api/keybindings'), true);
+  assert.equal(ok('DELETE', '/api/keybindings'), false);
+  assert.equal(ok('GET', '/api/keybindings/extra'), false);
 });

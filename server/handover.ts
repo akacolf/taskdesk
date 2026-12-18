@@ -1,4 +1,4 @@
-// Hand a task or Bot over on a shared Taskdesk. Two clicks of two people: the owner offers it and only the recipient's
+// Hand a task or Bot over on a shared Dreamshift. Two clicks of two people: the owner offers it and only the recipient's
 // own click takes it. Then it runs as their Linux user with their accounts, connectors and logins; the old owner's
 // approvals end and scheduled jobs pause for review. Never an agent: a text an agent reads must not transfer ownership.
 import fs from 'node:fs';
@@ -35,15 +35,16 @@ function recipientsTurn(ctx: Ctx, to: string): boolean {
   if (a.kind !== 'agent' || a.person !== to) return false;
   const caller = getTask(a.taskId);
   if (!caller || caller.owner !== to || caller.channel) return false;
-  // The message that started the caller's current turn: its newest message that is not hidden. Taskdesk's own resume
-  // note after a limit, sign-in or provider switch gives no new work: the message before it started that turn.
-  const last = getEvents(caller.id).findLast((e) => e.kind === 'user' && !e.hidden && !(e.by === 'system' && e.resume));
+  // The message that started the caller's current turn: its newest message that is not hidden. Dreamshift's own resume
+  // note after a limit, sign-in, provider switch, restart, computer move or close gives no new work: the message
+  // before it started that turn.
+  const last = getEvents(caller.id).findLast((e) => e.kind === 'user' && !e.hidden && !(e.by !== 'person' && e.resume));
   return !!last && last.kind === 'user' && last.by === 'person' && (last.person ?? caller.owner) === to;
 }
 
 /** The owner offers the task to `to` (any server person; for a Bot, someone on its team), or takes the offer back. */
 export function handoverOffer(ctx: Ctx, task: Task, to: string, routeQuestions?: 'owner' | 'keep'): { offered: string | null } | Fail {
-  if (!isMultiplayer() || !task.owner) return fail(400, 'Only a chat on a shared Taskdesk can be handed over.');
+  if (!isMultiplayer() || !task.owner) return fail(400, 'Only a chat on a shared Dreamshift can be handed over.');
   if (!byHand(ctx)) return fail(403, 'Only a person’s own click can hand a chat over, never an agent.');
   if (ctx.person !== task.owner && !(task.bot && isAdmin(ctx))) return fail(403, 'Only the chat\'s owner can hand it over.');
   if (task.incognito || task.channel) return fail(400, 'This chat cannot be handed over.');
@@ -59,7 +60,7 @@ export function handoverOffer(ctx: Ctx, task: Task, to: string, routeQuestions?:
   }
   if (task.ownerOffer?.taken && !task.bot) return fail(409, 'The recipient accepted this handover; it will move when the current turn ends.');
   const p = getPerson(to);
-  if (!p) return fail(400, `No person "${to}" on this Taskdesk.`);
+  if (!p) return fail(400, `No person "${to}" on this Dreamshift.`);
   if (task.bot && !task.bot.team?.includes(to)) return fail(400, `Put ${p.name} on its team first: they take the Bot over from there.`);
   if (task.ownerOffer?.to === to && task.ownerOffer.routeQuestions === routeQuestions) return { offered: to };
   updateTask(task.id, { ownerOffer: { to, from: task.owner, at: Date.now(), ...(routeQuestions ? { routeQuestions } : {}) } });
@@ -264,6 +265,8 @@ function moveTask(task: Task, from: string, to: string, ctx: Ctx | null): string
     // A reminder's follow-up was written by or for the old owner: it would start a turn as the new owner unseen. The
     // reminder itself stays (the task only comes back to Needs input).
     remindThen: null,
+    endedJobs: null,
+    endedRemindThen: null,
     ...(jobs?.length ? { workflow: { jobs: jobs.map((j) => (j.paused ? j : { ...j, paused: at })) } } : {}),
     ...(archived ? { status: 'input' as const, pending: 'reply' as const, remindAt: null } : {}),
   });

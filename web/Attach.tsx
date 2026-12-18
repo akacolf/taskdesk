@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { startFiles } from './newdraft.ts';
 import { api, type Upload } from './api.ts';
 import { I } from './icons.tsx';
 import { useT } from './i18n.ts';
@@ -97,7 +98,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
     return before;
   }, []);
 
-  /** An element picked without a screenshot (out of view, or a page Taskdesk cannot take a picture of): a chip only. */
+  /** An element picked without a screenshot (out of view, or a page Dreamshift cannot take a picture of): a chip only. */
   const addPick = useCallback((pick: Picked) => {
     const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setItems((list) => [...list, { key, name: pick.selector, size: 0, pick, pickOnly: true }]);
@@ -208,8 +209,10 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
    *  back with its text (`restore`). Call it before `clear`. */
   const settledFiles = () => {
     const live = items.filter((it) => !it.error && !it.pickOnly);
-    const pending = live.map((it) => Promise.resolve(it.upload ?? uploads.current.get(it.key) ?? null));
-    return Promise.all(pending).then((got) => live.flatMap((it, i) => (got[i] ? [{ path: got[i]!.path, image: !!it.preview }] : [])));
+    return startFiles(live.map(async (it) => {
+      const file = await (it.upload ?? uploads.current.get(it.key));
+      return file ? { path: file.path, image: !!it.preview } : null;
+    }));
   };
 
   const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files');

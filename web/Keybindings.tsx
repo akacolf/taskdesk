@@ -15,6 +15,7 @@ import {
   KEY_GROUPS,
   changeable,
   customKeys,
+  keysHere,
   keysOf,
   onKeysChange,
   reassignKeys,
@@ -39,18 +40,21 @@ function useCustomKeys(): CustomKeys {
 }
 
 const keysLabel = (keys: string[]) => keys.join("   or   ");
+const inElectron = navigator.userAgent.includes("Electron");
 
 /** Saves a whole new map: the changed ids one by one (the server keeps each person's map), the page follows at once. */
 async function saveMap(next: CustomKeys, was: CustomKeys) {
   setCustomKeys(next);
-  const ids = new Set([...Object.keys(next), ...Object.keys(was)]);
-  for (const id of ids) {
-    if (next[id] === was[id]) continue;
-    await api.setKeybinding(id, Object.prototype.hasOwnProperty.call(next, id) ? next[id] : null);
+  // One call for every key that changed: the server would ask again at a step in between (a key two actions share for
+  // a moment), but this page already asked before it took a key over.
+  const changes: Record<string, string | null> = {};
+  for (const id of new Set([...Object.keys(next), ...Object.keys(was)])) {
+    if (next[id] !== was[id]) changes[id] = Object.prototype.hasOwnProperty.call(next, id) ? next[id] : null;
   }
+  if (Object.keys(changes).length) await api.changeKeybindings(changes);
 }
 
-type Pending = { action: KeyAction; keys: string; taken: KeyAction[] };
+type Pending = { action: KeyAction; keys: string; reset: boolean; taken: KeyAction[] };
 
 export function KeybindingsPage({ shown, flash, hints }: { shown: (a: KeyAction) => boolean; flash: (text: string) => void; hints?: ReactNode }) {
   const tr = useT();
@@ -65,7 +69,7 @@ export function KeybindingsPage({ shown, flash, hints }: { shown: (a: KeyAction)
   const label = (a: KeyAction) =>
     tr(a.label, a.params ? Object.fromEntries(Object.entries(a.params).map(([k, v]) => [k, tr(v === "linkTarget" ? linkTarget() : here())])) : undefined);
   const hit = (a: KeyAction) => {
-    const keys = keysOf(a, map).join(" ");
+    const keys = keysHere(a, inElectron, map).join(" ");
     return matches([label(a), a.label, a.note, a.note && tr(a.note), tr(a.group), keys, keyText(keys), a.fixed], q);
   };
   const rows = useMemo(() => KEYMAP.filter((a) => shown(a) && hit(a)), [map, q, shown]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -149,7 +153,7 @@ export function KeybindingsPage({ shown, flash, hints }: { shown: (a: KeyAction)
         </span>
       );
     }
-    const keys = keysOf(a, map);
+    const keys = keysHere(a, inElectron, map);
     const mine = Object.prototype.hasOwnProperty.call(map, a.id);
     const recording = rec === a.id;
     return (
@@ -175,7 +179,7 @@ export function KeybindingsPage({ shown, flash, hints }: { shown: (a: KeyAction)
 
   return (
     <>
-      <SetTitle title={tr("Keybindings")} info={tr("Click a key to change it. Your keys apply on every computer and browser you use Taskdesk on. Agents can change them for you too: ask in any chat.")}>
+      <SetTitle title={tr("Keybindings")} info={tr("Click a key to change it. Your keys apply on every computer and browser you use Dreamshift on. Agents can change them for you too: ask in any chat.")}>
         {changed > 0 && (
           <Button size="sm" variant="outline" onClick={() => void resetAll()}>
             {tr("Reset all")}
@@ -205,8 +209,8 @@ export function KeybindingsPage({ shown, flash, hints }: { shown: (a: KeyAction)
                 {ask?.action.id === a.id && (
                   <div className="kb-ask" role="alert">
                     <I.warn aria-hidden />
-                    <span>{tr("{keys} is used by {names}.", { keys: keyText(ask.keys), names: ask.taken.map(label).join(", ") })}</span>
-                    <Button size="sm" variant="primary" onClick={() => (setAsk(null), void apply(ask.action, ask.keys, ask.taken))}>
+                    <span>{tr("{keys} is used by {names}.", { keys: ask.reset ? ask.keys : keyText(ask.keys), names: ask.taken.map(label).join(", ") })}</span>
+                    <Button size="sm" variant="primary" onClick={() => (setAsk(null), void apply(ask.action, ask.reset ? null : ask.keys, ask.taken))}>
                       {tr("Use it here")}
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => setAsk(null)}>

@@ -33,6 +33,10 @@ test('a note round-trips, and Claude Code notes (type at the top or under metada
   assert.deepEqual([meta.name, meta.description, meta.type, meta.updated, meta.source, body], ['a-b', 'Say: "hi"', 'user', '2026-12-07', 'task:x', 'Body'])
   assert.equal(parseNote('---\nname: x\ndescription: d\ntype: reference\n---\nB').meta.type, 'reference')
   assert.equal(parseNote('no frontmatter').body, 'no frontmatter')
+  // a note saved by an editor that puts a byte order mark first still has its frontmatter
+  const bom = parseNote('\uFEFF---\nname: b\ndescription: coffee fan\nmetadata:\n  type: user\n---\nlikes coffee')
+  assert.deepEqual([bom.meta.name, bom.meta.description, bom.meta.type, bom.body], ['b', 'coffee fan', 'user', 'likes coffee'])
+  assert.equal(parseNote('\uFEFFno frontmatter').body, 'no frontmatter')
   assert.equal(slugOf('Größe & Über: Test!'), 'grosse-uber-test')
   assert.equal(slugOf('Æsop Søren Akıncı Łukasz Þór Đakovo Œuvre'), 'aesop-soren-akinci-lukasz-thor-dakovo-oeuvre')
   assert.equal(slugOf('STRAẞE'), 'strasse')
@@ -91,6 +95,14 @@ test('the name memory is refused: on a case-insensitive disk (a Mac) memory.md i
   assert.throws(() => store.forget('memory'), /Not a note name/)
 })
 
+test('save: a new description of a note reaches its index line, so agents do not get the old one; its title stays', () => {
+  const { store } = fresh()
+  store.save({ name: 'staging-db', title: 'Staging database', type: 'reference', description: 'Staging database runs on port 5432 of db1', body: 'db1:5432' })
+  store.save({ name: 'staging-db', type: 'reference', description: 'Staging database moved to port 6543 of db2', body: 'db2:6543' })
+  assert.equal(store.indexText(), '- [Staging database](staging-db.md) — Staging database moved to port 6543 of db2\n')
+  assert.match(store.brief().text, /port 6543 of db2/)
+})
+
 test('save: a description or name with no Latin letters (Bengali, Japanese) gets a stable note- name', () => {
   const { store } = fresh()
   const bn = { type: 'user', description: 'ছোট উত্তর পছন্দ করে', body: 'Short replies.' }
@@ -133,6 +145,24 @@ test('save: text in another script with Latin words or digits never replaces a d
   assert.match(k, /^2-[0-9a-f]{8}$/)
   assert.ok(store.notes().every((n) => n.name.length <= 60))
   assert.match(store.indexText(), /^- \[東京 office\]\(office-[0-9a-f]{8}\.md\)/m, 'the index keeps the words')
+})
+
+test('save: a description that starts like another note\'s (the same first 60 characters) never replaces that note', () => {
+  const { store } = fresh()
+  const ctx = 'When working in the taskdesk repository on anything under server/routes, '
+  const a = { type: 'user', description: `${ctx}run pnpm typecheck before every commit`, body: 'Run pnpm typecheck.' }
+  const b = { type: 'user', description: `${ctx}add a test for every new endpoint`, body: 'Every endpoint gets a test.' }
+  const ra = store.save(a)
+  const rb = store.save(b)
+  assert.equal(ra.name, slugOf(a.description), 'the first note keeps the plain name')
+  assert.equal(rb.created, true)
+  assert.match(rb.name, /^when-working-.*-[0-9a-f]{8}$/)
+  assert.ok(rb.name.length <= 60)
+  assert.equal(store.get(ra.name).body, a.body, 'the first note is still there')
+  assert.ok(store.indexText().includes(`[${[...b.description].slice(0, 80).join('')}](${rb.name}.md)`), 'the index shows the words, not the hash')
+  for (const [note, name] of [[a, ra.name], [b, rb.name]]) assert.deepEqual(store.save({ ...note, body: 'New text.' }), { name, created: false, updated: true }, 'the same description updates its own note')
+  store.forget(ra.name)
+  assert.equal(store.save(b).name, rb.name, 'also when the plain name is free again')
 })
 
 test('similarity reads words of every script, so near duplicates in Bengali or Japanese are found', () => {
@@ -543,4 +573,48 @@ test('import: Codex and Antigravity titles in other scripts keep separate notes 
   }
   assert.equal(importOthers({ home, store, env: {}, now: t0 }).imported.length, 4)
   assert.match(store.indexText(), /^- \[東京 office\]\(antigravity-office-[0-9a-f]{8}\.md\)/m)
+})
+
+test('import: a changed Codex scope or Claude Code description reaches the index line, its title stays', () => {
+  const { home, store } = fresh()
+  const t0 = Date.parse('2026-12-01T00:00:00Z')
+  const put = (p, text, t) => {
+    fs.mkdirSync(path.dirname(p), { recursive: true })
+    fs.writeFileSync(p, text)
+    fs.utimesSync(p, new Date(t), new Date(t))
+  }
+  const codex = path.join(home, '.codex', 'memories_v2', 'MEMORY.md')
+  const taskGroup = (scope) => `# Task Group: Billing deploys\nscope: ${scope}\n## Reusable knowledge\n- ${scope}\n`
+  put(codex, taskGroup('Billing deploys go through Jenkins'), t0)
+
+  const claude = path.join(home, '.claude', 'projects', '-home-a-Source', 'memory')
+  const claudeNote = (desc) => `---\nname: office\ndescription: ${desc}\nmetadata:\n  type: user\n---\n${desc}\n`
+  put(path.join(claude, 'office.md'), claudeNote('Office is in Berlin'), t0)
+  put(path.join(claude, 'MEMORY.md'), '- [Team office](office.md) — Office is in Berlin\n', t0)
+
+  importOthers({ home, store, env: {}, now: t0 + 1 })
+  importClaude({ home, store, now: t0 + 1 })
+  assert.match(store.indexText(), /^- \[Codex billing deploys\]\(codex-billing-deploys\.md\) — Billing deploys go through Jenkins$/m)
+  assert.match(store.indexText(), /^- \[Team office\]\(office\.md\) — Office is in Berlin$/m)
+
+  put(codex, taskGroup('Billing deploys go through GitHub Actions'), t0 + 10_000)
+  put(path.join(claude, 'office.md'), claudeNote('Office moved to Hamburg'), t0 + 10_000)
+  importOthers({ home, store, env: {}, now: t0 + 20_000 })
+  importClaude({ home, store, now: t0 + 20_000 })
+  assert.match(store.indexText(), /^- \[Codex billing deploys\]\(codex-billing-deploys\.md\) — Billing deploys go through GitHub Actions$/m)
+  assert.match(store.indexText(), /^- \[Team office\]\(office\.md\) — Office moved to Hamburg$/m)
+})
+
+test("a note's YAML forms read as YAML means them: '' in single quotes, block values, a value that goes on", () => {
+  const note = (desc) => `---\nname: x\ndescription: ${desc}\nmetadata:\n  type: feedback\n---\nBody`
+  assert.equal(parseNote(note("'Don''t push to main'")).meta.description, "Don't push to main")
+  assert.equal(parseNote(note('>-\n  Folded text\n  continues here')).meta.description, 'Folded text continues here')
+  assert.equal(parseNote(note('|\n  line one\n  line two\n')).meta.description, 'line one\nline two')
+  assert.equal(parseNote(note('Long text\n  that goes on')).meta.description, 'Long text that goes on')
+  // The type under metadata still reads after a block value; the body is untouched.
+  const p = parseNote(note('>-\n  Folded text'))
+  assert.deepEqual([p.meta.type, p.body], ['feedback', 'Body'])
+  // Written back, the note keeps the plain apostrophe.
+  const back = renderNote({ ...parseNote(note("'Don''t push to main'")).meta, updated: '2026-12-18' }, 'Body')
+  assert.equal(parseNote(back).meta.description, "Don't push to main")
 })

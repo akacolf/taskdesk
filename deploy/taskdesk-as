@@ -16,8 +16,8 @@
 # person  a td-* user listed in /etc/taskdesk/people.allow. People also listed in /etc/taskdesk/people.sudo (general
 #         sudo, add-person.sh --sudo) run without the unit sandbox; everyone else is sandboxed (see run= below).
 # mode    claude = ~/.local/bin/claude, agy = /usr/local/bin/agy (the pinned Antigravity CLI, scripts/install-agy.sh),
-#         codex = /usr/local/bin/codex (the Codex CLI of Taskdesk's lockfile, scripts/install-codex.sh),
-#         kit = /opt/taskdesk/kit/bin/taskdesk, git = /usr/bin/git, pty = /bin/bash -l,
+#         codex = /usr/local/bin/codex (the Codex CLI of Dreamshift's lockfile, scripts/install-codex.sh),
+#         kit = /opt/taskdesk/kit/bin/dreamshift, git = /usr/bin/git, pty = /bin/bash -l,
 #         dev = /bin/bash -l for a dev server (server/devservers.ts): its unit (td-dev-*) runs on its own, like the
 #         relay's (no --wait/--pipe, stdin /dev/null, output to the journal, read back with `logs`), and keeps running
 #         when this process or the service ends; `stop <unit>` ends it.
@@ -256,7 +256,7 @@ mode_exe() {
     claude) if [ -e "$home/.local/bin/claude" ] || [ -L "$home/.local/bin/claude" ]; then exe=$home/.local/bin/claude; else exe=/usr/local/bin/claude; fi ;;
     agy)    exe=/usr/local/bin/agy ;;
     codex)  exe=/usr/local/bin/codex ;;
-    kit)    exe=/opt/taskdesk/kit/bin/taskdesk ;;
+    kit)    exe=/opt/taskdesk/kit/bin/dreamshift ;; # the command (its old name bin/taskdesk is a shim, kit/lib/cliname.mjs)
     git)    exe=/usr/bin/git ;;
     pty)    exe=/bin/bash ;;
     dev)    exe=/bin/bash ;;
@@ -324,7 +324,7 @@ case "$mode" in incognito|incognito-put) incognito=1 ;; esac
 
 valid_unit "$unit" || die "invalid unit: $unit"
 
-cwd=$home secrets=0 term=xterm-256color box='' relay=0 tmpkey='' account='' shared_from='' engine=claude
+cwd=$home secrets=0 term=xterm-256color box='' relay=0 tmpkey='' account='' shared_from='' no_copy=0 engine=claude
 [ "$incognito" = 1 ] && cwd=/home/user
 envs=()
 seen_dashdash=0
@@ -387,6 +387,11 @@ while [ $# -gt 0 ]; do
       case "$mode" in codex|agy|acp-*) ;; *) die "--shared-from is for the modes codex, agy and acp-*" ;; esac
       valid_person "$shared_from" && grep -qxF -- "$shared_from" "$ALLOW" || die "shared-from person not allowed: $shared_from"
       ;;
+    --no-copy)
+      shift
+      [ "$mode" = codex ] || die "--no-copy is for the mode codex"
+      no_copy=1
+      ;;
     --relay)
       shift
       case "$mode" in claude|codex|agy|acp-*) ;; *) die "--relay is for the modes claude, codex, agy and acp-* (relay-modes) (relay-acp)" ;; esac
@@ -410,6 +415,7 @@ done
 [ "$seen_dashdash" = 1 ] || die "missing -- before argv"
 [ "$incognito" = 1 ] || [ -d "$cwd" ] || die "--cwd does not exist: $cwd"
 [ -z "$account" ] || [ "$mode" != incognito ] || [ "$engine" = agy ] || die "--account in the mode incognito is for --engine agy"
+[ "$no_copy" = 0 ] || { [[ $account == shared-* ]] && [ -z "$shared_from" ]; } || die "--no-copy needs a shared Codex --account without --shared-from"
 
 # Secrets on a terminal would be echoed back into the terminal output: only accept them on a pipe or file.
 if [ "$secrets" -gt 0 ] && [ -t 0 ]; then die "--secrets needs stdin that is not a terminal"; fi
@@ -444,7 +450,7 @@ case "$mode" in agy|acp-*) agent_secrets=1 ;; esac
 # own (one per box, so boxes cannot see or signal each other), the system's programs, the internet. Nothing of the
 # person and nothing of this server: /home, /root, /opt, /srv, /var, /run, /usr/local and /etc are empty but for a
 # list of system files; passwd, group, hosts and hostname are the box's own; other users' processes are hidden;
-# localhost (Taskdesk, the connector gateway), the private ranges and the tailnet cannot be reached (the DNS stub
+# localhost (Dreamshift, the connector gateway), the private ranges and the Dreamshift network cannot be reached (the DNS stub
 # can). Also for people with general sudo. The person only says whose Claude Code version runs in it (a root-owned
 # copy; the person's own file is never mounted, its path would show in the box).
 if [ "$incognito" = 1 ]; then
@@ -600,8 +606,8 @@ if [ -e "$SUDO_LIST" ]; then
   done <"$SUDO_LIST"
 fi
 
-# No BindsTo=taskdesk.service: with it, a stop or restart of Taskdesk stopped every task unit before Taskdesk itself
-# got SIGTERM, so it could not let an agent finish its tool call. Taskdesk ends its units itself (stop, drain on
+# No BindsTo=taskdesk.service: with it, a stop or restart of Dreamshift stopped every task unit before Dreamshift itself
+# got SIGTERM, so it could not let an agent finish its tool call. Dreamshift ends its units itself (stop, drain on
 # SIGTERM) and stops a unit left from a crash before it resumes that task.
 run=(systemd-run --quiet --collect --wait --pipe --expand-environment=no
   "--unit=$unit" "--uid=$person" "--gid=$person" "--working-directory=$cwd"
@@ -723,16 +729,26 @@ child=("$exe")
 child+=("$@")
 # Codex wants its folder to exist: the person's own process makes it.
 # shellcheck disable=SC2016  # expanded inside the unit, not here
-if [ -n "$account" ] && { [ "$mode" = codex ] || { [ "$mode" = pty ] && [[ $account != antigravity-* ]]; }; }; then
+# A teammate's Codex on a shared sign-in (codex-nocopy): the server hands the owner's tokens over the app-server, so no
+# copy of the owner's auth.json may stay in the shared folder (a copy's refresh token, once used, signs the owner out).
+# With --no-copy (brokered starts only, never racing a concurrent --shared-from exec turn), the person's own process
+# removes an old copy at each start before Codex runs.
+if [ "$no_copy" = 1 ] && [ -n "$account" ] && [ "$mode" = codex ] && [[ $account == shared-* ]] && [ -z "$shared_from" ]; then
+  child=(/bin/sh -c '/bin/mkdir -p -m 0700 -- "$CODEX_HOME" && /bin/rm -f -- "$CODEX_HOME/auth.json" && exec "$@"' codex-home "${child[@]}")
+elif [ -n "$account" ] && { [ "$mode" = codex ] || { [ "$mode" = pty ] && [[ $account != antigravity-* ]]; }; }; then
   child=(/bin/sh -c '/bin/mkdir -p -m 0700 -- "$CODEX_HOME" && exec "$@"' codex-home "${child[@]}")
 fi
 # The agent's tools keep the person's git, GitHub, SSH and npm settings: links into the real home, made by the
 # person's own process inside the private home (never by root). Antigravity and an ACP shared sign-in both use it.
+# pnpm keeps its store under the real home too (PNPM_HOME, pnpm's default there): with the account's home as HOME its
+# store path differs from the one in a checkout's node_modules, and `pnpm install` then asks "The modules directory …
+# will be removed and reinstalled from scratch. Proceed?" in the agent's terminal, which nobody answers: the turn hung
+# for hours.
 # shellcheck disable=SC2016  # expanded inside the unit, not here
 if { [ "$mode" = agy ] || [[ $mode == acp-* ]]; } && [ -n "$agy_home" ]; then
   child=(/bin/sh -c 'for f in .gitconfig .git-credentials .ssh .npmrc .netrc .docker .config/gh .config/git; do
       [ -e "$TASKDESK_REAL_HOME/$f" ] && [ ! -e "$HOME/$f" ] && [ ! -L "$HOME/$f" ] && { /bin/mkdir -p -m 0700 -- "$(dirname -- "$HOME/$f")"; /bin/ln -s -- "$TASKDESK_REAL_HOME/$f" "$HOME/$f"; }
-    done; exec "$@"' agy-home "${child[@]}")
+    done; PNPM_HOME="$TASKDESK_REAL_HOME/.local/share/pnpm"; export PNPM_HOME; exec "$@"' agy-home "${child[@]}")
 fi
 
 if [ "$secrets" -gt 0 ]; then

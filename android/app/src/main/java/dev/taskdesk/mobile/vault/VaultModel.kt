@@ -441,7 +441,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
                 val nonce = Crypto.nonce()
                 val b = json.parseToJsonElement(a.call("/api/vault/mac/pair/begin", "POST", mapOf("commit" to Crypto.pairCommit(key, nonce)), long = true)).jsonObject
                 val macNonce = b["macNonce"]?.jsonPrimitive?.contentOrNull
-                if ((b["ok"] as? JsonPrimitive)?.booleanOrNull != true || macNonce == null) throw IllegalStateException(b["error"]?.jsonPrimitive?.contentOrNull ?: tr("The computer did not answer. Update Taskdesk on the computer."))
+                if ((b["ok"] as? JsonPrimitive)?.booleanOrNull != true || macNonce == null) throw IllegalStateException(b["error"]?.jsonPrimitive?.contentOrNull ?: tr("The computer did not answer. Update Dreamshift on the computer."))
                 val loginsKey = b["loginsKey"]?.jsonPrimitive?.contentOrNull
                 pairedLoginsKey = null
                 val code = Crypto.pairCode(key, loginsKey, nonce, macNonce)
@@ -532,7 +532,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
                     signed == null -> Note(true, tr("Stopped here."))
                     else -> {
                         val why = o["error"]?.jsonPrimitive?.contentOrNull ?: tr("no answer")
-                        Note(false, if (ComputerCheck.hasGuard(computerPlatform)) tr("Stopped here, but your computer did not take it ({error}). On the computer: Taskdesk ⇧D › Computer guard › Forget the phone. Turning it on again here also replaces it.", "error" to why) else tr("Stopped here, but your computer did not take it ({error}). Linking this phone again replaces it.", "error" to why))
+                        Note(false, if (ComputerCheck.hasGuard(computerPlatform)) tr("Stopped here, but your computer did not take it ({error}). On the computer: Dreamshift ⇧D › Computer guard › Forget the phone. Turning it on again here also replaces it.", "error" to why) else tr("Stopped here, but your computer did not take it ({error}). Linking this phone again replaces it.", "error" to why))
                     }
                 }
             } catch (_: Cancelled) {
@@ -621,12 +621,12 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
      *  second, read-only token the server keeps. */
     suspend fun addVault(name: String, token: String, free: Boolean, readOnly: String): Note {
         val a = api ?: throw IllegalStateException(tr("Not paired."))
-        val logins = page.value?.logins ?: throw IllegalStateException(tr("No website logins on this Taskdesk."))
+        val logins = page.value?.logins ?: throw IllegalStateException(tr("No website logins on this Dreamshift."))
         val mine = LoginsKey.existing() ?: throw IllegalStateException(tr("Set up website logins on this phone first."))
         val t = token.trim()
         val slug = Slug.of(name)
         val sealed = Crypto.seal(t, mine, SealPurpose.KEEP, logins.person, slug)
-        // Its token stays here for reading and changes: never handed to Taskdesk (the free tier sends a read-only one).
+        // Its token stays here for reading and changes: never handed to Dreamshift (the free tier sends a read-only one).
         ItemVaults.add(app, logins.person, listOf(slug))
         val body = mutableMapOf<String, Any?>("name" to name, "account" to accountOf(t), "tier" to if (free) "free" else "item", "sealed" to sealed.toMap())
         if (free) body["token"] = readOnly.trim()
@@ -647,8 +647,8 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         o["signInAddress"]?.jsonPrimitive?.contentOrNull.orEmpty()
     }.getOrDefault("")
 
-    /** Unpair this phone from Taskdesk: every protected secret and key goes (the Mac guard key too). */
-    // Taskdesk's own vaults (vault/Passwords.kt, docs/passwords.md "On the phone")
+    /** Unpair this phone from Dreamshift: every protected secret and key goes (the Mac guard key too). */
+    // Dreamshift's own vaults (vault/Passwords.kt, docs/passwords.md "On the phone")
 
     /** The vaults and their items again (the Passwords pages, and the copy autofill fills from). */
     fun loadPasswords(quiet: Boolean = true) {
@@ -661,7 +661,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         if (busy.value != null) return
         busy.value = "pw:" + v.slug
         scope.launch {
-            try { Passwords.unlock(listOf(v.slug), tr("Open {name}", "name" to v.name), tr("Taskdesk passwords on this phone")) }
+            try { Passwords.unlock(listOf(v.slug), tr("Open {name}", "name" to v.name), tr("Dreamshift passwords on this phone")) }
             catch (_: Cancelled) {}
             catch (e: Exception) { note.value = Note(false, e.message ?: tr("Failed.")) }
             finally { busy.value = null }
@@ -714,7 +714,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
             try {
                 val person = Passwords.list.value?.person ?: throw IllegalStateException(tr("The vaults are not loaded yet."))
                 val key = Passwords.key(v.slug) ?: throw IllegalStateException(tr("Open the vault first."))
-                if (to.level != "free" || v.level != "free") Auth.confirm(tr("Move {name} to {vault}", "name" to item.title, "vault" to to.name), tr("Taskdesk passwords on this phone"))
+                if (to.level != "free" || v.level != "free") Auth.confirm(tr("Move {name} to {vault}", "name" to item.title, "vault" to to.name), tr("Dreamshift passwords on this phone"))
                 val plain = item.fields.mapValues { (f, sealed) -> PwKeys.openField(key, v.publicKey, item.id, f, sealed) }
                 val id = PwSave.newId()
                 a.call("/api/vault/passwords/item", "POST", PwEdit.moveBody(to.slug, id, item, plain) { f, p -> PwKeys.sealField(to.publicKey, person, to.slug, id, f, p).toMap() })
@@ -794,7 +794,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         busy.value = "pwdropvault:" + v.slug
         scope.launch {
             try {
-                Auth.confirm(tr("Delete {name} and every item in it", "name" to v.name), tr("Taskdesk passwords on this phone"))
+                Auth.confirm(tr("Delete {name} and every item in it", "name" to v.name), tr("Dreamshift passwords on this phone"))
                 a.call("/api/passwords/delete-vault", "POST", mapOf("slug" to v.slug))
                 Passwords.lock()
                 runCatching { Passwords.refresh(app, a) }
@@ -828,7 +828,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         busy.value = "pwdrop:" + v.slug
         scope.launch {
             try {
-                Auth.confirm(tr("Delete {name} for good", "name" to item.title.ifEmpty { tr("this item") }), tr("Taskdesk passwords on this phone"))
+                Auth.confirm(tr("Delete {name} for good", "name" to item.title.ifEmpty { tr("this item") }), tr("Dreamshift passwords on this phone"))
                 a.call("/api/vault/passwords/delete", "POST", mapOf("vault" to v.slug, "id" to item.id, "archive" to false))
                 runCatching { Passwords.refresh(app, a) }
                 note.value = Note(true, tr("{name} deleted.", "name" to item.title.ifEmpty { tr("The item") }))
@@ -885,5 +885,5 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
 /** What "I'm closing my computer" started, in the words of the iPhone's Your computer page (MacView.swift `closing`). */
 fun closingText(moving: Int, working: Int): String =
     if (moving == 0) tr("No chat runs on your computer: close it whenever you like.")
-    else if (working > 0) (if (moving == 1) tr("Moving 1 chat to the server: working ones finish their step, push and go on there (up to a minute).") else tr("Moving {n} chats to the server: working ones finish their step, push and go on there (up to a minute).", "n" to moving))
+    else if (working > 0) (if (moving == 1) tr("Moving 1 chat to the server: the working one finishes its step, pushes and goes on there (up to a minute).") else tr("Moving {n} chats to the server: working ones finish their step, push and go on there (up to a minute).", "n" to moving))
     else if (moving == 1) tr("Moving 1 chat to the server.") else tr("Moving {n} chats to the server.", "n" to moving)

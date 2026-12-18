@@ -66,6 +66,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import dev.taskdesk.mobile.FileNames
+import dev.taskdesk.mobile.Media
 import dev.taskdesk.mobile.Recorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -137,6 +139,7 @@ fun FileChips(
     if (files.isEmpty()) return
     val p = LocalPalette.current
     val ctx = LocalContext.current
+    val media = LocalMedia.current
     val imageNums = remember(files) {
         var n = 0
         files.map { u -> if (isImageUri(ctx, u)) ++n else null }
@@ -145,8 +148,13 @@ fun FileChips(
         files.forEachIndexed { idx, u ->
             val label = remember(u) { displayName(ctx, u) }
             val imgNum = imageNums[idx]
+            val sent = remember(u) { FileNames.serverPath(u) }
             val thumb by produceState<ImageBitmap?>(null, u) {
-                value = withContext(Dispatchers.IO) { dev.taskdesk.mobile.FileNames.thumbnail(ctx, u, 96)?.asImageBitmap() }
+                value = when {
+                    sent == null -> withContext(Dispatchers.IO) { FileNames.thumbnail(ctx, u, 96)?.asImageBitmap() }
+                    Media.isImage(sent) -> media.image(sent)
+                    else -> null
+                }
             }
             Row(
                 Modifier.background(p.surfaceStrong, RoundedCornerShape(8.dp)).padding(start = if (thumb != null) 4.dp else 10.dp),
@@ -172,7 +180,7 @@ fun FileChips(
                 IconButton(onClick = {
                     onFiles(files - u)
                     if (imgNum != null) onRemoveImage?.invoke(imgNum)
-                }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.Close, tr("Remove"), Modifier.size(16.dp)) }
+                }) { Icon(Icons.Filled.Close, tr("Remove"), Modifier.size(IconSize.inline)) }
             }
         }
     }
@@ -180,7 +188,7 @@ fun FileChips(
 
 /**
  * The mic: a tap starts a recording; the bar then has Cancel, Text (dictation into the box) and Send (a voice message
- * that Taskdesk transcribes after it was sent, like WhatsApp). Asks for the mic permission on the first tap.
+ * that Dreamshift transcribes after it was sent, like WhatsApp). Asks for the mic permission on the first tap.
  */
 @Composable
 fun MicButton(enabled: Boolean, recording: Boolean, onStart: () -> Unit) {
@@ -195,7 +203,7 @@ fun MicButton(enabled: Boolean, recording: Boolean, onStart: () -> Unit) {
 @Composable
 fun RecordingBar(recorder: Recorder, level: Float, onCancel: () -> Unit, onText: (ByteArray) -> Unit, onSend: (ByteArray) -> Unit, live: String = "", started: Long = remember { System.currentTimeMillis() }) {
     val p = LocalPalette.current
-    // The live preview (Settings › Voice › Live text): the last words, the final text comes from Taskdesk.
+    // The live preview (Settings › Voice › Live text): the last words, the final text comes from Dreamshift.
     if (live.isNotBlank()) Text(
         if (live.length > 160) "…" + live.takeLast(160).substringAfter(" ") else live, style = MaterialTheme.typography.bodyMedium, color = p.inkMuted, maxLines = 3, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
@@ -203,7 +211,7 @@ fun RecordingBar(recorder: Recorder, level: Float, onCancel: () -> Unit, onText:
     val secs = recordSeconds(started)
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { recorder.cancel(); onCancel() }) { Icon(Icons.Filled.Close, tr("Cancel")) }
-        Box(Modifier.size(10.dp).background(p.danger, CircleShape))
+        Dot(DotTone.bad)
         Text("%d:%02d".format(secs / 60, secs % 60), color = p.ink, modifier = Modifier.padding(horizontal = 8.dp))
         // The loudness of the last moment.
         Box(Modifier.weight(1f).height(6.dp).background(p.surfaceStrong, RoundedCornerShape(3.dp))) {
@@ -298,7 +306,7 @@ fun RecordingPill(title: (String) -> String, modifier: Modifier = Modifier, onOp
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = { Recordings.cancel() }) { Icon(Icons.Filled.Close, tr("Delete recording")) }
-        Box(Modifier.size(10.dp).background(p.danger, CircleShape))
+        Dot(DotTone.bad)
         Text("%d:%02d".format(secs / 60, secs % 60), color = p.ink, modifier = Modifier.padding(horizontal = 8.dp))
         Text(title(box), color = p.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 4.dp))
         if (send != null && box != dev.taskdesk.mobile.RecordOwner.NEW_TASK) IconButton(onClick = { Recordings.stop()?.let { send(box, it) } }) {

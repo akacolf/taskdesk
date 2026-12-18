@@ -3,13 +3,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DE } from './i18n/de.ts';
-import { END, PHONE_WHY_KEYS, PHASES, PHONE, SCREENS, WORDS, allContexts, back, begin, canBack, casesJson, company, decode, encode, flowMarkdown, forward, isShown, jump, menuTourContext, phaseStates, recommendedHost, walk, type Ctx, type ScreenId } from './setupflow.ts';
+import { END, PHONE_WHY_KEYS, PHASES, PHONE, SCREENS, WORDS, allContexts, back, begin, canBack, casesJson, company, decode, encode, finishLater, flowMarkdown, forward, isShown, jump, menuTourContext, phaseStates, recommendedHost, walk, type Ctx, type ScreenId } from './setupflow.ts';
 
 const desktopMac: Ctx = { app: true, onServer: false, canLocal: true, computer: true, mac: true, bring: true, keys: true };
 const windowsStart: Ctx = { app: true, onServer: false, canLocal: false, computer: false, mac: false, bring: false, keys: true };
 const browserServer: Ctx = { app: false, onServer: true, canLocal: false, computer: false, mac: false, bring: true, keys: true };
 
 const all = allContexts().flatMap((c) => walk(c).map((w) => ({ c, ...w })));
+
+test('hosted setup configures the person and their accounts before the app tour', () => {
+  const c = { ...browserServer, hosted: true };
+  let f = begin(c);
+  assert.equal(f.at, 'hello');
+  for (const [at, patch] of [['model', { dev: true }], ['github', {}], ['bring', {}], ['practice', {}], ['intro', {}]] as const) {
+    f = forward(f, c, patch).flow;
+    assert.equal(f.at, at);
+  }
+  assert.equal(back(f).at, 'practice');
+  const phone = { ...PHONE, onServer: true, hosted: true };
+  assert.equal(forward(begin(phone, 'model'), phone).flow.at, 'intro');
+});
 
 test('every screen is reachable in some context', () => {
   const seen = new Set(all.flatMap((w) => w.path));
@@ -141,6 +154,16 @@ test('where it starts: a server at P0, the desktop app at S1, a browser on a com
   assert.equal(begin(windowsStart, 'nope').at, 'where');
 });
 
+test('Finish later never starts an agent: the warning in the server phase, then it only closes setup', () => {
+  for (const c of allContexts()) {
+    for (const s of SCREENS) {
+      const want = s.id === 'where' ? undefined : s.phase !== 'server' ? 'none' : c.canLocal ? 'warn' : undefined;
+      assert.equal(finishLater(s.id, c), want, s.id);
+    }
+    assert.equal(finishLater(END, c), undefined);
+  }
+});
+
 test('the phase bar: Server ticked on a server, no server phase in a browser, "This computer" when only here', () => {
   const onServer = { ...desktopMac, onServer: true };
   const st = phaseStates(begin(onServer), onServer);
@@ -227,11 +250,15 @@ test('S2 recommends Hetzner in Europe and DigitalOcean elsewhere', () => {
   assert.equal(recommendedHost(undefined), 'digitalocean');
 });
 
-test('Welcome tour from the menu asks for Mac permissions only on a local Mac service', () => {
+test('Welcome tour from the menu asks for Mac permissions in the Mac app, also on a server', () => {
+  // `mac`: the Mac app that reads Cua Driver on the Mac itself (canAllowMac); on a server an older one passes false.
   for (const onServer of [true, false]) {
     const ctx = menuTourContext(true, onServer);
     const question = begin(ctx, 'computer');
-    assert.equal(forward(question, ctx, { computerUse: true }).flow.at, onServer ? 'intro' : 'access');
+    assert.equal(forward(question, ctx, { computerUse: true }).flow.at, 'access');
     assert.equal(forward(question, ctx, { computerUse: false }).flow.at, 'intro');
   }
+  // The Windows or Linux app on a server (no macOS permissions): the yes goes on to the launch screen.
+  const pc: Ctx = { app: false, onServer: true, canLocal: false, computer: true, mac: false, bring: true, keys: true };
+  assert.equal(forward(begin(pc, 'computer'), pc, { computerUse: true }).flow.at, 'intro');
 });

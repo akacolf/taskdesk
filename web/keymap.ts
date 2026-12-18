@@ -165,6 +165,14 @@ export function keysOf(a: KeyAction, map: CustomKeys = custom): string[] {
   return a.keys;
 }
 
+/** The keys an action shows where the page runs: in a browser tab its defaults without the desktop app's own (keymap.data.ts
+ *  `desktop`). The person's own keys show as they set them. */
+export function keysHere(a: KeyAction, electron: boolean, map: CustomKeys = custom): string[] {
+  const keys = keysOf(a, map);
+  if (electron || !a.desktop || Object.prototype.hasOwnProperty.call(map, a.id)) return keys;
+  return keys.filter((k) => !a.desktop!.includes(k));
+}
+
 /** Keys as an action shows them: its own keys, or the person's key for the same default where that text names one
  *  (the ⌘K palette, the menu: "⌘K" shows "⌘J" once the palette has ⌘J). Prefers an action that works everywhere. */
 export function shownKeys(defaultText: string, map: CustomKeys = custom): string {
@@ -215,11 +223,29 @@ export function withKeys(a: KeyAction, keys: string | null, map: CustomKeys = cu
 
 /** Settings asks again if a new action would lose a key. An action that no longer clashes keeps all its keys. */
 export function reassignKeys(a: KeyAction, keys: string | null, map: CustomKeys, confirmed: KeyAction[] = [], list: KeyAction[] = KEYMAP) {
-  const taken = keys ? clashes(a, keys, map, list) : [];
+  const reset = keys === null;
+  const byKey = reset ? a.keys.map((k) => [k, clashes(a, k, map, list)] as const) : [];
+  const clashing = byKey.filter(([, bs]) => bs.length > 0);
+  const taken = reset
+    ? [...new Map(clashing.flatMap(([, bs]) => bs).map((b) => [b.id, b])).values()]
+    : keys ? clashes(a, keys, map, list) : [];
   const agreed = new Set(confirmed.map((b) => b.id));
-  if (keys && taken.some((b) => !agreed.has(b.id))) return { ask: { action: a, keys, taken } };
+  if ((reset ? clashing.length > 0 : !!keys) && taken.some((b) => !agreed.has(b.id))) {
+    // Reset answers with the clashing default keys for the prompt, and `reset` so a phone or agent keeps `keys: null`
+    // when it answers (`ask.keys` is text to show, not a key assignment).
+    const shown = reset ? clashing.map(([k]) => normKeys(k) ?? k).join(' or ') : keys!;
+    return { ask: { action: a, keys: shown, reset, taken } };
+  }
 
   let next = withKeys(a, keys, map);
+  if (reset) {
+    const qs = a.keys.map((k) => parseSeq(k)).filter((q): q is Seq => !!q);
+    for (const b of taken) {
+      const keep = keysOf(b, map).find((k) => qs.every((q) => !keyClashes(q, k)));
+      next = withKeys(b, keep ?? '', next);
+    }
+    return { next };
+  }
   const q = keys && parseSeq(keys);
   if (q) {
     for (const b of taken) {

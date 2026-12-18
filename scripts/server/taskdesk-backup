@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# taskdesk-backup: restic backups of a Taskdesk server to any restic repository (an S3-compatible bucket, SFTP, a
+# taskdesk-backup: restic backups of a Dreamshift server to any restic repository (an S3-compatible bucket, SFTP, a
 # local disk). Installed by scripts/server/backup.sh to /usr/local/sbin/taskdesk-backup; taskdesk-backup.timer runs
 # `taskdesk-backup run` daily.
 # Settings: /etc/taskdesk/backup.env (root 0600). Password: /etc/taskdesk/restic.pass (root 0600; keep a copy outside
@@ -32,11 +32,27 @@ repo_exists() { restic cat config --no-lock >/dev/null 2>&1; }
 # restic's errors (its stderr in $1) are all files that were gone by the time it read them, and there is one.
 gone_only() { awk '/^error: / { if (/: no such file or directory$/) gone = 1; else other = 1 } END { exit !(gone && !other) }' "$1"; }
 
+# A server folder under its Dreamshift name once /srv, /etc or /opt/taskdesk moved: the old name is then root's link to
+# the new folder (docs/dreamshift-paths.md), and give_back skips links. ROOT: TASKDESK_STATE_ROOT for tests.
+named() {  # named PATH [ROOT]
+  local p="$1" r="${2:-}" d old new
+  for d in srv etc opt; do
+    old="$r/$d/taskdesk" new="$r/$d/dreamshift"
+    case "$p" in
+      "$old" | "$old"/*)
+        if [ -L "$old" ] && [ -d "$new" ] && [ "$(readlink -f -- "$old")" = "$(readlink -f -- "$new")" ]; then p="$new${p#"$old"}"; fi ;;
+    esac
+  done
+  printf '%s\n' "$p"
+}
+
 # restic gives files back with the numeric user and group ids they had on the old server. People made here in another
 # order (or on another image) have other ids, so one person's home would belong to someone else. A restore to / gives
 # each restored tree the ids its owner has here: a home folder goes to the user of its name, the service's folders to
 # the service user. The old ids are the restored folder's own owner; only files that had them change (chown --from),
-# without following links. A home whose user is not here is locked to root. TASKDESK_STATE_ROOT: for tests.
+# without following links. A person's Antigravity and shared sign-ins (/var/lib/taskdesk-accounts/td-<name>/<account>,
+# deploy/taskdesk-as) sit in a folder of root's, so each account folder is given back on its own. A home whose user is
+# not here is locked to root, and so are the accounts folders of people not here. TASKDESK_STATE_ROOT: for tests.
 give_back() {  # give_back USER PATH [-R]
   local u="$1" path="$2" uid gid old_uid old_gid
   shift 2
@@ -56,23 +72,36 @@ give_back() {  # give_back USER PATH [-R]
   fi
 }
 owners_here() {
-  local root="${TASKDESK_STATE_ROOT:-}" home u
+  local root="${TASKDESK_STATE_ROOT:-}" home u acc a
   for home in "$root"/home/*; do
     [ -d "$home" ] && [ ! -L "$home" ] || continue
     u="${home##*/}"
     if id -u "$u" >/dev/null 2>&1; then
       give_back "$u" "$home" -R
-      [ "${u#td-}" = "$u" ] || give_back "$u" "$root/var/lib/taskdesk-accounts/${u#td-}" -R
     elif [ "$(stat -c %u "$home")" != 0 ]; then
       chown -h root:root "$home"
       chmod 0700 "$home"
       echo "taskdesk-backup: there is no user $u here: $home is locked to root. Add that person (scripts/add-person.sh), then restore again." >&2
     fi
   done
+  # Also the accounts folders of people whose home is gone (userdel -r keeps them).
+  if [ -d "$root/var/lib/taskdesk-accounts" ] && [ ! -L "$root/var/lib/taskdesk-accounts" ]; then
+    for acc in "$root"/var/lib/taskdesk-accounts/*; do
+      u="${acc##*/}"
+      [[ $u == td-* ]] && [ -d "$acc" ] && [ ! -L "$acc" ] || continue
+      if id -u "$u" >/dev/null 2>&1; then
+        for a in "$acc"/*; do give_back "$u" "$a" -R; done
+      else
+        chown -h root:root "$acc"
+        chmod 0700 "$acc"
+        echo "taskdesk-backup: there is no user $u here: $acc is locked to root." >&2
+      fi
+    done
+  fi
   if id -u taskdesk >/dev/null 2>&1; then
-    give_back taskdesk "$root/srv/taskdesk"
-    give_back taskdesk "$root/srv/taskdesk/data" -R
-    give_back taskdesk "$root$SECRETS_DIR" -R
+    give_back taskdesk "$(named "$root/srv/taskdesk" "$root")"
+    give_back taskdesk "$(named "$root/srv/taskdesk/data" "$root")" -R
+    give_back taskdesk "$(named "$root$SECRETS_DIR" "$root")" -R
   elif [ -d "$root/srv/taskdesk/data" ]; then
     echo "taskdesk-backup: there is no user taskdesk here: run scripts/install-server.sh, then restore again." >&2
   fi
@@ -133,12 +162,17 @@ case "$cmd" in
     else
       set -- /srv/taskdesk/data /etc/taskdesk /home
       [ -d "$SECRETS_DIR" ] && set -- "$@" "$SECRETS_DIR"
-      # State outside those folders, where the server has it: the Taskdesk network (Headscale's database, keys and
+      # State outside those folders, where the server has it: the Dreamshift network (Headscale's database, keys and
       # certificates, the server's own node) and the other Antigravity sign-ins. TASKDESK_STATE_ROOT: for tests.
       for dir in /var/lib/headscale /var/lib/taskdesk-mesh /var/lib/taskdesk-accounts; do
         [ -d "${TASKDESK_STATE_ROOT:-}$dir" ] && set -- "$@" "${TASKDESK_STATE_ROOT:-}$dir"
       done
     fi
+    # A path that is a link (/etc/taskdesk after the Dreamshift move) goes in as the folder it leads to: restic would
+    # keep only the link.
+    args=()
+    for p in "$@"; do if [ -L "$p" ]; then args+=("$(readlink -f -- "$p")"); else args+=("$p"); fi; done
+    set -- "${args[@]}"
     # Headscale's database is written while it runs: a copy of the file could be torn. Its consistent dump goes into
     # $HS_DUMP and is backed up instead of the live file (excluded below); restore puts it back.
     net_failed=0
@@ -179,7 +213,7 @@ case "$cmd" in
       restic prune $prune_args || echo "taskdesk-backup: prune failed (the backup itself is fine)" >&2
     fi
     if [ "$net_failed" = 1 ]; then
-      echo "taskdesk-backup: everything else is backed up, but not the Taskdesk network's database (see above)" >&2
+      echo "taskdesk-backup: everything else is backed up, but not the Dreamshift network's database (see above)" >&2
       exit 1
     fi
     ;;

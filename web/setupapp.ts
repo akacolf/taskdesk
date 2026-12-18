@@ -32,7 +32,7 @@ export type SetupModel = {
   joining?: boolean;
   /** false: a setup from a taskdesk://setup link; the app never joins it by itself, Connect waits for a click. */
   trusted?: boolean;
-  /** The server Taskdesk rented for it. */
+  /** The server Dreamshift rented for it. */
   made?: { provider: string; providerName: string; name: string; ip: string; price: string } | null;
   providers?: SetupProvider[];
   prompt?: string;
@@ -67,6 +67,8 @@ export type CreateView = {
   confirmForget?: boolean;
   creating?: boolean;
 };
+/** The QR code's state: waiting for the phone, the join dialog open, joining, or the code ran out. */
+export type PhoneJoin = { link: string; until: number; state: 'waiting' | 'asking' | 'joining' | 'expired'; error: string };
 export type CreateAction = 'provider' | 'next' | 'region' | 'tier' | 'vps' | 'key' | 'reload' | 'create' | 'forget' | 'unforget' | 'back' | 'cancel';
 export type SetupApp = {
   joinServer?: (code: string) => Promise<{ ok: boolean; error?: string }>;
@@ -75,6 +77,10 @@ export type SetupApp = {
   onServerSetup?: (cb: (m: SetupModel) => void) => () => void;
   serverSetupJoin?: () => Promise<boolean>;
   serverSetupForget?: () => Promise<boolean>;
+  /** "Connect from my phone" (electron/phonejoin.cjs): a QR code the phone app scans; it sends this computer an invite. */
+  phoneJoinStart?: () => Promise<PhoneJoin | null>;
+  phoneJoinStop?: () => Promise<unknown>;
+  onPhoneJoin?: (cb: (v: PhoneJoin | null) => void) => () => void;
   /** Back to the server the app was on (a wizard opened with cancel=1, File › Set Up a New Server…). */
   leaveSetup?: () => Promise<unknown>;
   createServerStart?: (preset: { provider?: string; size?: string }) => Promise<CreateView>;
@@ -84,9 +90,9 @@ export type SetupApp = {
   createServerAct?: (action: CreateAction, params?: Record<string, string>) => Promise<CreateView | 'leave'>;
   createServerToken?: (token: string) => Promise<CreateView>;
   createServerOpenUrl?: (which: 'token' | 'buy' | 'console') => Promise<unknown>;
-  /** Taskdesk Cloud, the hosted version: offered only on the edge channel (electron/cloudsignin.cjs `available`). */
+  /** Dreamshift Cloud, the hosted version: offered only on the edge channel (electron/cloudsignin.cjs `available`). */
   cloudAvailable?: () => Promise<boolean>;
-  /** The desktop app's "Sign in to Taskdesk" page for Taskdesk Cloud (leaves this page). */
+  /** The desktop app's "Sign in to Dreamshift" page for Dreamshift Cloud (leaves this page). */
   openCloud?: () => Promise<boolean>;
 };
 

@@ -42,7 +42,7 @@ const runner = await import('./runner.ts');
 const placement = await import('./placement.ts');
 const { asPerson, saveSettings } = await import('./settings.ts');
 
-mc.setWhois(async () => ({ node: { id: 'nMac', name: 'anns-mac' }, os: 'macOS', login: 'ann@example.com' }));
+mc.setWhois(async () => ({ node: { id: 'nMac', name: 'anns-mac' }, os: 'macOS', login: 'ann@taskdesk.invalid' }));
 const { markSocketConn } = await import('./routes/router.ts');
 const server = http.createServer((_q, r) => r.end());
 server.on('connection', markSocketConn);
@@ -123,7 +123,7 @@ test("the person's task limit on the computer (macTasks): full at 1, room again 
     asPerson('ann', () => saveSettings({ macTasks: 1 }));
     const t = newTask();
     await say(t.id, t.prompt);
-    assert.match(store.getTask(t.id)!.placeWait!.reason, /1 of 1 chats already work on your computer/);
+    assert.match(store.getTask(t.id)!.placeWait!.reason, /1 of 1 chat already works on your computer/);
     asPerson('ann', () => saveSettings({ macTasks: 2 }));
     await runner.retryPlaceWaits();
     await until('started on the computer', () => store.getTask(t.id)?.place === 'my-mac');
@@ -132,7 +132,7 @@ test("the person's task limit on the computer (macTasks): full at 1, room again 
     asPerson('ann', () => saveSettings({ macTasks: 1 }));
     const t2 = newTask('Second waiting task');
     await say(t2.id, t2.prompt);
-    assert.match(store.getTask(t2.id)!.placeWait!.reason, /\d+ of 1 chats already work on your computer/);
+    assert.match(store.getTask(t2.id)!.placeWait!.reason, /\d+ of 1 chat already works? on your computer/);
     asPerson('ann', () => saveSettings({ macTasks: null }));
     await runner.retryPlaceWaits();
     await until('started on the computer with no limit', () => store.getTask(t2.id)?.place === 'my-mac');
@@ -162,7 +162,7 @@ test('two tasks starting together share one Mac slot; stopping the first frees i
     const first = say(a.id, a.prompt);
     await until('first folder check', () => checking);
     await say(b.id, b.prompt);
-    assert.match(store.getTask(b.id)?.placeWait?.reason ?? '', /1 of 1 chats/);
+    assert.match(store.getTask(b.id)?.placeWait?.reason ?? '', /1 of 1 chat already works/);
     assert.equal(store.getTask(b.id)?.place, undefined);
     runner.stop(a.id);
     await runner.retryPlaceWaits();
@@ -308,6 +308,29 @@ test('Start now starts a waiting task on the server; Stop drops the wait', async
   assert.ok(store.getTask(b.id)?.placeWait);
   runner.stop(b.id);
   assert.equal(store.getTask(b.id)?.placeWait ?? null, null);
+});
+
+test('Stop keeps the messages of a turn that waits for room: Queued, each on its own, for the next turn', async () => {
+  agent.stopMacAgent();
+  await until('offline', () => !mc.macConnected('ann'));
+  const t = newTask();
+  await say(t.id, 'Use the dark blue');
+  await say(t.id, 'and keep the old logo');
+  assert.ok(store.getTask(t.id)?.placeWait, 'waiting for room');
+  runner.stop(t.id);
+  assert.equal(store.getTask(t.id)?.placeWait ?? null, null);
+  assert.deepEqual(store.getTask(t.id)?.unread?.map((m) => m.text), ['Use the dark blue', 'and keep the old logo']);
+  const bubbles = () => store.getEvents(t.id).flatMap((e) => (e.kind === 'user' && !e.hidden ? [e] : []));
+  assert.ok(bubbles().every((e) => e.queued), 'both show Queued');
+  // Cancel on one leaves the other.
+  await runner.cancelQueued(t.id, bubbles()[0].id);
+  assert.deepEqual(store.getTask(t.id)?.unread?.map((m) => m.text), ['and keep the old logo']);
+  // The next message (Resume sends "Continue.") takes it along, first. No model is connected here, so that turn gives
+  // both back, in the order it would have read them.
+  await say(t.id, 'Continue.');
+  assert.equal(runner.startHeld(t.id), true);
+  await until('the next turn took both', () => store.getTask(t.id)?.unread?.map((m) => m.text).join('|') === 'and keep the old logo|Continue.');
+  runner.stop(t.id);
 });
 
 test('waiting too long: it starts on the server', async () => {

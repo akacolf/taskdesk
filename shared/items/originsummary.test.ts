@@ -17,3 +17,14 @@ test('errorSummary: every errorCase of originsummary.cases.json (the phone apps 
   assert.ok(errorCases.length >= 7);
   for (const c of errorCases) assert.equal(errorSummary(c.text), c.summary, JSON.stringify(c.text));
 });
+
+test('jobNameFromPrompt and tidyJobTitle: every jobNameCase and jobTitleCase (the phone apps run the same)', async () => {
+  const { jobNameFromPrompt, tidyJobTitle } = await import('./originsummary.ts');
+  const all = JSON.parse(readFileSync(new URL('./originsummary.cases.json', import.meta.url), 'utf8')) as {
+    jobNameCases: { prompt: string; name: string }[];
+    jobTitleCases: { title: string; tidy: string }[];
+  };
+  assert.ok(all.jobNameCases.length >= 5 && all.jobTitleCases.length >= 4);
+  for (const c of all.jobNameCases) assert.equal(jobNameFromPrompt(c.prompt), c.name, JSON.stringify(c.prompt));
+  for (const c of all.jobTitleCases) assert.equal(tidyJobTitle(c.title), c.tidy, JSON.stringify(c.title));
+});

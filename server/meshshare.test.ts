@@ -16,6 +16,7 @@ const {
   checkPortOwnership,
   createShare,
   deleteShare,
+  devShareId,
   forwardHeaders,
   getShare,
   listShares,
@@ -23,10 +24,11 @@ const {
   parseShareDeepLink,
   parseShareHost,
   parseSharePath,
+  pauseShare,
   proxyShare,
   resetShareCache,
+  sendShareNotFound,
   servePhoneShare,
-  shareTailnetRedirect,
   shareDeepLink,
   shareIdOf,
   shareOriginUrl,
@@ -51,7 +53,7 @@ test('the shares live in the test data folder, never in the default ~/.taskdesk'
   assert.ok(fs.existsSync(path.join(dataDir, 'mesh-shares.json')));
 });
 
-test('port validation rejects privileged and blocked Taskdesk ports', () => {
+test('port validation rejects privileged and blocked Dreamshift ports', () => {
   assert.equal(validSharePort(5173, [5270, 5272]), true);
   assert.equal(validSharePort(80, [5270]), false);
   assert.equal(validSharePort(5270, [5270, 5272]), false);
@@ -84,14 +86,16 @@ test('share path, per-share host, origin URL and deep link parsing', () => {
 
   assert.equal(shareOriginUrl(id, '127.0.0.1:5270', null), `http://${id}.share.localhost:5270`);
   assert.equal(shareOriginUrl(id, 'localhost:23456', null), `http://${id}.share.localhost:23456`);
+  assert.equal(shareOriginUrl(id, 'taskdesk.localhost:5270', null), `http://${id}.share.localhost:5270`);
+  assert.equal(shareOriginUrl(id, 'dreamshift.localhost:5270', null), `http://${id}.share.localhost:5270`);
   assert.equal(shareOriginUrl(id, 'taskdesk.mesh.internal', 'taskdesk.mesh.internal'), `http://${id}.share.taskdesk.mesh.internal`);
-  assert.equal(shareOriginUrl(id, 'box.tailxxxx.ts.net', null), null);
+  assert.equal(shareOriginUrl(id, 'box.example.com', null), null);
 
   assert.equal(parseShareDeepLink(shareDeepLink(id)), id);
   assert.equal(parseShareDeepLink('taskdesk://join?control=https://example.com'), null);
   assert.equal(sharePath(id), `/s/${id}/`);
 
-  // Share origins are never allowed as Taskdesk's own Origin for /ws or /api.
+  // Share origins are never allowed as Dreamshift's own Origin for /ws or /api.
   assert.equal(originAllowed(`http://${id}.share.localhost:5270`, [], null), false);
   assert.equal(originAllowed(`http://${id}.share.taskdesk.mesh.internal`, ['taskdesk.mesh.internal'], 'taskdesk.mesh.internal'), false);
 });
@@ -137,7 +141,7 @@ test('multiplayer port ownership parses /proc/net/tcp and blocks ports owned by 
   assert.equal(checkPortOwnership(5173, 'alice', false, { ownerUid: null, uids: [0] }), 'ok');
 });
 
-test('forwardHeaders strips Taskdesk credentials, forwarded headers, and hop-by-hop headers', () => {
+test('forwardHeaders strips Dreamshift credentials, forwarded headers, and hop-by-hop headers', () => {
   const h = forwardHeaders(
     {
       authorization: 'Bearer secret',
@@ -219,7 +223,7 @@ test('proxyShare forwards on isolated origin without prefix and sandboxes same-o
     });
     assert.equal(rIso.status, 200);
     assert.equal(rIso.body, 'hello /api/tasks?x=1');
-    assert.equal(seen.auth, undefined, 'Taskdesk authorization header must not leak upstream');
+    assert.equal(seen.auth, undefined, 'Dreamshift authorization header must not leak upstream');
     assert.equal(rIso.headers['content-security-policy'], undefined);
 
     const rIsoRedir = await reqWithHost('/redir', { host: `${share.id}.share.localhost:${frontPort}` });
@@ -248,16 +252,11 @@ test('deep link: taskdesk://netshare/<id>, the older taskdesk://share/<id> still
   assert.equal(shareDeepLink(id), `taskdesk://netshare/${id}`);
   assert.equal(parseShareDeepLink(`taskdesk://share/${id}`), id);
   assert.equal(parseShareDeepLink('taskdesk://share?id=7D9F3A2E-1C4B-4E8A-9F00-123456789ABC'), null);
-});
-
-test('tailnet address: kept only when it is a tailnet https address; /s/ on a ts.net host goes there', () => {
-  const good = createShare({ port: 5173, owner: 'td-alice', tailnet: 'https://box.tailxxxx.ts.net:5173/' });
-  assert.equal(good.tailnet, 'https://box.tailxxxx.ts.net:5173');
-  assert.equal(shareTailnetRedirect(good, 'box.tailxxxx.ts.net', '/a', '?b=1'), 'https://box.tailxxxx.ts.net:5173/a?b=1');
-  assert.equal(shareTailnetRedirect(good, 'taskdesk.mesh.internal', '/'), null);
-  const bad = createShare({ port: 5174, owner: 'td-alice', tailnet: 'https://example.com/' });
-  assert.equal(bad.tailnet, undefined);
-  assert.equal(shareTailnetRedirect(bad, 'box.tailxxxx.ts.net', '/'), null);
+  // The new name's links are the same links (web/deeplink.ts); made links stay taskdesk:// for now.
+  assert.equal(parseShareDeepLink(`dreamshift://netshare/${id}`), id);
+  assert.equal(parseShareDeepLink(`DreamShift://share/${id}`), id);
+  assert.equal(parseShareDeepLink('dreamshift://share?id=7D9F3A2E-1C4B-4E8A-9F00-123456789ABC'), null);
+  assert.ok(shareDeepLink(id).startsWith('taskdesk://netshare/'));
 });
 
 test('servePhoneShare: the page at its root for the people who may open it, 404 and 403 otherwise', async () => {
@@ -382,5 +381,56 @@ test('proxyShare reports closed ports with x-taskdesk-share-error: not_listening
     assert.equal(await res.text(), `Nothing is listening on port ${deadPort}.`);
   } finally {
     front.close();
+  }
+});
+
+test('paused shares refuse proxying even when another server listens on the port, and resume on createShare', async () => {
+  const upstream = http.createServer((_req, res) => res.writeHead(200).end('other-app'));
+  await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+  const upPort = (upstream.address() as { port: number }).port;
+  const id = devShareId('alice', 'task1', 'web');
+  const share = createShare({ id, port: upPort, label: 'web', owner: 'alice', task: 'task1', devServer: 'web' });
+  assert.equal(share.id, id);
+  assert.equal(pauseShare(id), true);
+  assert.equal(getShare(id)?.paused, true);
+
+  const front = http.createServer((req, res) => proxyShare(req, res, getShare(id)!, '/', '', { prefix: false }));
+  await new Promise<void>((r) => front.listen(0, '127.0.0.1', r));
+  try {
+    const frontPort = (front.address() as { port: number }).port;
+    const pausedRes = await fetch(`http://127.0.0.1:${frontPort}/`);
+    assert.equal(pausedRes.status, 502);
+    assert.equal(pausedRes.headers.get('x-taskdesk-share-error'), 'not_listening');
+
+    // Restarting clears paused and updates port in place under the same ID.
+    const resumed = createShare({ id, port: upPort, label: 'web', owner: 'alice', task: 'task1', devServer: 'web' });
+    assert.equal(resumed.id, id);
+    assert.equal(resumed.paused, undefined);
+    const liveRes = await fetch(`http://127.0.0.1:${frontPort}/`);
+    assert.equal(liveRes.status, 200);
+    assert.equal(await liveRes.text(), 'other-app');
+  } finally {
+    front.close();
+    upstream.close();
+  }
+});
+
+test('sendShareNotFound tags 404 with x-taskdesk-share-error: not_found and returns HTML for browsers', async () => {
+  const srv = http.createServer((req, res) => sendShareNotFound(req, res));
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const port = (srv.address() as { port: number }).port;
+    const plain = await fetch(`http://127.0.0.1:${port}/`, { headers: { accept: 'text/plain' } });
+    assert.equal(plain.status, 404);
+    assert.equal(plain.headers.get('x-taskdesk-share-error'), 'not_found');
+    assert.equal(await plain.text(), 'Share link not found.');
+
+    const html = await fetch(`http://127.0.0.1:${port}/`, { headers: { accept: 'text/html,application/xhtml+xml' } });
+    assert.equal(html.status, 404);
+    assert.equal(html.headers.get('x-taskdesk-share-error'), 'not_found');
+    assert.match(html.headers.get('content-type') ?? '', /text\/html/);
+    assert.match(await html.text(), /data-dreamshift-share-error="not_found"/);
+  } finally {
+    srv.close();
   }
 });
