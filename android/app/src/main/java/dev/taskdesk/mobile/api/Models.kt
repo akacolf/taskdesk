@@ -832,7 +832,7 @@ data class ChatEvent(
 
 @Serializable data class BotTrackingPreview(val firstCheck: Long, val timeZone: String) {
     fun firstCheckText(): String {
-        val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+        val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale)
         format.timeZone = java.util.TimeZone.getTimeZone(timeZone)
         return format.format(java.util.Date(firstCheck)) + " · " + timeZone
     }

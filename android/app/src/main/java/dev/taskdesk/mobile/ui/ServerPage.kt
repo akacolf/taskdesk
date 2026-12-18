@@ -322,7 +322,7 @@ internal fun LazyListScope.updatesBlock(up: ServerUpdates, offline: Boolean, fal
     if (u.installed && u.auto != false && u.state != "failed") item { Plain(tr("Updates itself")) }
     if (u.state == "waiting") item { InfoRow(tr("Why it waits"), waitLine(u)) }
     if (u.state == "failed" && !u.message.isNullOrEmpty()) item { Plain(u.message) }
-    u.checkedAt?.let { at -> item { InfoRow(tr("Last check"), DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at.toLong()))) } }
+    u.checkedAt?.let { at -> item { InfoRow(tr("Last check"), DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(at.toLong()))) } }
     if (u.installed && up.canAsk) item {
         SettingsRow(
             if (u.state == "waiting") tr("Update now, chats resume") else tr("Update now"),
@@ -375,7 +375,7 @@ internal fun LazyListScope.updateSettingsBlock(up: ServerUpdates, offline: Boole
         item { InfoRow(tr("Automatic updates"), (if (u.auto == false) tr("Paused") else tr("Automatic")) + " · " + ServerInfo.channelName(u.channel)) }
     }
     if (v?.commit != null) {
-        item { InfoRow(tr("Running"), (ServerInfo.serverVersion(v.version, v.commit) ?: v.commit.take(7)) + (v.at?.let { " · " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it.toLong())) } ?: "")) }
+        item { InfoRow(tr("Running"), (ServerInfo.serverVersion(v.version, v.commit) ?: v.commit.take(7)) + (v.at?.let { " · " + DateFormat.getDateInstance(DateFormat.MEDIUM, dev.taskdesk.mobile.I18n.locale).format(Date(it.toLong())) } ?: "")) }
         item { appVersionLabel(androidx.compose.ui.platform.LocalContext.current)?.let { a -> InfoRow(tr("This app"), a) } }
         // When the person can switch the channel above, no second display-only Channel row (#1325).
         if (!canSwitch && u?.installed != true) item { InfoRow(tr("Channel"), ServerInfo.channelName(u?.channel ?: v.channel)) }
@@ -697,6 +697,6 @@ internal data class MeshJoinCode(val kind: String, val code: String, val expires
 
 private fun waitLine(u: ServerUpdate): String {
     var s = u.working?.let { if (it == 1) tr("1 chat works") else tr("{n} chats work", "n" to it) } ?: tr("Waits for no chat working")
-    u.waitUntil?.let { s += ", " + tr("by {time} at the latest", "time" to DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it.toLong()))) }
+    u.waitUntil?.let { s += ", " + tr("by {time} at the latest", "time" to DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(it.toLong()))) }
     return s
 }

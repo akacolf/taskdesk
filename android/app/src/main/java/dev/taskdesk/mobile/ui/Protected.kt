@@ -96,7 +96,7 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
-private fun clock(ms: Double) = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ms.toLong()))
+private fun clock(ms: Double) = DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(ms.toLong()))
 private fun left(until: Double?, now: Long): String? {
     until ?: return null
     val s = ((until - now) / 1000).toLong().coerceAtLeast(0)

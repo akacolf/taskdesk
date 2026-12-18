@@ -422,7 +422,7 @@ internal fun TaskdeskChromeRows(call: SettingsCall, offline: Boolean) {
             val until = share?.until
             val text = when {
                 share == null -> ""
-                share.on && until != null -> tr("On until {time}", "time" to java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(until.toLong())))
+                share.on && until != null -> tr("On until {time}", "time" to java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(java.util.Date(until.toLong())))
                 else -> share.error ?: tr("Off")
             }
             Text(text, style = MaterialTheme.typography.bodySmall, color = if (share?.error != null && !on) p.danger else p.inkMuted, modifier = Modifier.weight(1f).padding(start = 12.dp))
