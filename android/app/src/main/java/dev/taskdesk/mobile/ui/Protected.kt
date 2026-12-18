@@ -96,7 +96,7 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
-private fun clock(ms: Double) = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ms.toLong()))
+private fun clock(ms: Double) = DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(ms.toLong()))
 private fun left(until: Double?, now: Long): String? {
     until ?: return null
     val s = ((until - now) / 1000).toLong().coerceAtLeast(0)
@@ -222,7 +222,7 @@ fun ProtectedScreen(vm: VaultModel, isServer: Boolean = false, offline: Boolean 
         item {
             SettingsRow(
                 tr(dev.taskdesk.mobile.SettingsTree.rowKey(dev.taskdesk.mobile.SettingsTree.Passwords.KEYS)),
-                value = if (keysNeed > 0) tr("{n} need you", "n" to keysNeed) else tr("Keys for programs and connectors"),
+                value = if (keysNeed == 1) tr("1 needs you") else if (keysNeed > 0) tr("{n} need you", "n" to keysNeed) else tr("Keys for programs and connectors"),
             ) { keys = true }
         }
         if (pg == null) { if (error == null) item { SkeletonRows(4, leading = SkeletonLeading.ICON, trailing = SkeletonTrailing.CHEVRON) }; return@Page }

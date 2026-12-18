@@ -356,7 +356,7 @@
   "This page is on your Dreamshift server. Open it in the desktop app or in a browser on the server's network.": "Esta página está en tu servidor de Dreamshift. Ábrela en la app de escritorio o en un navegador de la red del servidor.",
   "Not a Dreamshift network invite link.": "No es un enlace de invitación de la red de Dreamshift.",
   "Cannot connect to the Dreamshift network: {error}": "No se puede conectar a la red de Dreamshift: {error}",
-  "{error} Invite links work once and for 30 minutes: make a new one in Settings › Environments › Dreamshift network › Add a phone.": "{error} Los enlaces de invitación funcionan una vez y durante 30 minutos: crea uno nuevo en Ajustes › Entornos › Red de Dreamshift › Añadir un móvil.",
+  "{error} Invite links work once and for 30 minutes: make a new one in Settings › Environments › Add › Add phone.": "{error} Los enlaces de invitación funcionan una vez y durante 30 minutos: crea uno nuevo en Ajustes › Entornos › Añadir › Añadir móvil.",
   "Could not connect": "No se pudo conectar",
   "The phone's language": "El idioma del móvil",
   "Open Dreamshift › Settings › Passwords and keys and set up website logins first.": "Abre Dreamshift › Ajustes › Contraseñas y claves y configura primero los inicios de sesión de sitios web.",
@@ -579,5 +579,13 @@
   "The local browser in the phone app can only load pages, not send forms.": "El navegador local en la app del móvil solo puede cargar páginas, no enviar formularios.",
   "Sidebar": "Barra lateral",
   "These switches control which sections appear on this device.": "Estos interruptores controlan qué secciones aparecen en este dispositivo.",
-  "Choose a picture…": "Elegir una imagen…"
+  "Choose a picture…": "Elegir una imagen…",
+  "This server now uses the Dreamshift network": "Este servidor ahora usa la red de Dreamshift",
+  "Pair your phone and other computers again: Settings › Environments › Add": "Vuelve a vincular tu teléfono y otros ordenadores: Ajustes › Entornos › Añadir",
+  "No Dreamshift network on this server": "Sin red de Dreamshift en este servidor",
+  "{reason}. Run this command on the server, then pair your phone and other computers again: Settings › Environments › Add": "{reason}. Ejecuta este comando en el servidor y luego vuelve a vincular tu teléfono y otros ordenadores: Ajustes › Entornos › Añadir",
+  "Port 443 is already used by another program": "El puerto 443 ya lo usa otro programa",
+  "The server has no public IPv4 address": "El servidor no tiene una dirección IPv4 pública",
+  "Port 443 is blocked from outside by a firewall in front of the server": "El puerto 443 está bloqueado desde fuera por un cortafuegos delante del servidor",
+  "The server could not set up the Dreamshift network": "El servidor no pudo configurar la red de Dreamshift"
 }

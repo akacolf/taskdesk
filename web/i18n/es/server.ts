@@ -608,4 +608,6 @@ export const ES_SERVER: Record<string, string> = {
   "Reply": "Responder",
   "This notification is out of date.": "Esta notificación está desactualizada.",
   "Dreamshift was away. Your messages from more than 24 hours ago did not run: send them again if you still need them.": "Dreamshift estuvo ausente. Tus mensajes de hace más de 24 horas no se ejecutaron: vuelve a enviarlos si aún los necesitas.",
+  "New device on your Dreamshift network": "Nuevo dispositivo en tu red Dreamshift",
+  "{name} joined your Dreamshift network. Not yours? Remove it in Settings › Environments.": "{name} se unió a tu red Dreamshift. ¿No es tuyo? Quítalo en Ajustes › Entornos.",
 };

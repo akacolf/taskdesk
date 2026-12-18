@@ -370,6 +370,9 @@ test('renameDevice: person can rename their own mesh device; removing clears the
   assert.deepEqual(await renameDevice(alice, '2', '  Work MacBook  '), { ok: true, name: 'Work MacBook' });
   assert.equal(customDeviceName(alice, '2'), 'Work MacBook');
   assert.equal(customDeviceName(bob, '2'), null);
+  // A name cut at 80 keeps a whole emoji: half a surrogate is invalid text for the apps.
+  assert.deepEqual(await renameDevice(alice, '2', `${'a'.repeat(79)}📅`), { ok: true, name: 'a'.repeat(79) });
+  assert.equal(customDeviceName(alice, '2'), 'a'.repeat(79));
   assert.equal(await removeDevice(alice, '2'), true);
   assert.equal(customDeviceName(alice, '2'), null, 'removing the device forgets its custom name');
 });
@@ -381,4 +384,63 @@ test('DELETE /api/mesh/devices/:id also forgets a paired computer', async () => 
   const { callApi } = await import('./tools.ts');
   assert.equal((await callApi(alice, 'DELETE', '/api/mesh/devices/2')).status, 200);
   assert.deepEqual((await import('./macchannel.ts')).macStatus('alice').macs, []);
+});
+
+test('POST /api/mesh/join {claim}: the desktop code goes sealed to the relay for the computer, never back; agents and phone codes refused', async () => {
+  const { calls } = fakeHeadscale();
+  const http = await import('node:http');
+  const { Readable } = await import('node:stream');
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const setupClaim = require('../electron/setupclaim.cjs');
+  const phoneJoin = require('../electron/phonejoin.cjs');
+  const { Router } = await import('./routes/router.ts');
+  const { register } = await import('./routes/mesh.ts');
+  // A local relay: keeps the newest PUT per id.
+  const kept = new Map<string, string>();
+  const relay = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      const id = String(req.url).split('/s/')[1];
+      if (req.method === 'PUT') kept.set(id, JSON.parse(b).sealed);
+      const s = kept.get(id);
+      res.writeHead(req.method === 'GET' && !s ? 404 : 200, { 'content-type': 'application/json' });
+      res.end(req.method === 'GET' && s ? JSON.stringify({ sealed: s, at: 1 }) : '{}');
+    });
+  });
+  await new Promise<void>((r) => relay.listen(0, '127.0.0.1', () => r()));
+  const relayUrl = `http://127.0.0.1:${(relay.address() as { port: number }).port}/v1`;
+  process.env.TASKDESK_SETUP_RELAY = relayUrl;
+  const router = new Router();
+  register(router);
+  const call = async (body: unknown, ctx: unknown = alice) => {
+    const req = Object.assign(Readable.from([JSON.stringify(body ?? {})]), { method: 'POST', url: '/api/mesh/join', headers: { 'content-type': 'application/json' }, socket: { remoteAddress: '127.0.0.1' } });
+    let status = 0;
+    let out = '';
+    const res = { writeHead: (s: number) => void (status = s), setHeader: () => {}, end: (c?: string) => void (c && (out += c)) };
+    await router.handle(ctx as never, req as never, res as never, new URL('http://127.0.0.1/api/mesh/join'));
+    return { status, body: out ? JSON.parse(out) : null };
+  };
+  try {
+    const pair = await phoneJoin.makePair();
+    const { token } = pair;
+    const r = await call({ kind: 'desktop', claim: token, key: pair.pub });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.sent, true);
+    assert.equal(r.body.code, undefined, 'the invite link never goes back to the phone');
+    assert.ok(calls.some((c) => c[0] === 'preauthkeys' && c[1] === 'create'));
+    // The computer that showed the QR code opens it.
+    const got = await new Promise<{ code: string; host: string }>((resolve) => phoneJoin.createPairWatch({ ...pair, relay: relayUrl, intervalMs: 5, onInvite: resolve }).start());
+    assert.match(got.code, /^taskdesk:\/\/join\?control=https%3A%2F%2Fmesh\.example\.com&/);
+    assert.equal(got.host, 'mesh.example.com');
+    // Refused: an agent, a phone code for a claim, a claim that is not one, a claim without the computer's key.
+    assert.equal((await call({ kind: 'desktop', claim: await setupClaim.makeToken(), key: pair.pub }, aliceAgent)).status, 403);
+    assert.equal((await call({ kind: 'phone', claim: token, key: pair.pub })).status, 400);
+    assert.equal((await call({ kind: 'desktop', claim: 'tdc1_nope', key: pair.pub })).status, 400);
+    assert.equal((await call({ kind: 'desktop', claim: token })).status, 400);
+  } finally {
+    delete process.env.TASKDESK_SETUP_RELAY;
+    relay.close();
+  }
 });

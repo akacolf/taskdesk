@@ -430,3 +430,8 @@ test('all collapsed info labels have matching web and phone translations', () =>
     }
   }
 });
+
+test('a hit limit says so instead of "Update needs attention"', () => {
+  const item = toItem({ id: 'l1', at: 1, kind: 'status', text: "You've hit your 5-hour limit · resets 6pm (Europe/Berlin) Switch the account or provider (⇧A) to go on.", action: { key: 'switchAccount' } }) as { summaryKey?: string };
+  assert.equal(item.summaryKey, 'Usage limit reached');
+});

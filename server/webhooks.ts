@@ -319,6 +319,7 @@ export function parseWebhookPayload(
   ev: WebhookEvent | null = null,
 ): { ok: true; payload: WebhookPayload } | { ok: false; error: string } {
   const ct = contentType.split(';')[0].trim().toLowerCase();
+  raw = raw.replace(/^\uFEFF/, ''); // a file saved on Windows may start with a byte order mark: JSON.parse refuses it
   if (ct === 'text/plain') {
     const text = raw.trim();
     if (!text) return { ok: false, error: 'Webhook text is required.' };

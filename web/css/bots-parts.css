@@ -256,6 +256,7 @@
 }
 .face-glyphs button > svg.rim { width: 56px; height: 56px; }
 .seg button > svg.rim { width: 28px; height: 28px; flex: none; }
+.phone .pt-icon > svg.rim { width: 26px; height: 26px; } /* design-lint: allow match optical size of 20px tab bar icons */
 .phone .srow-face, .phone .bot-line-open .bot-face, .phone .title-face,
 .phone .srow-face > svg.rim, .phone .bot-line-open .bot-face > svg.rim, .phone .title-face > svg.rim {
   width: var(--phone-chat-icon); height: var(--phone-chat-icon); flex: none;

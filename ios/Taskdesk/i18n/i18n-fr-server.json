@@ -596,5 +596,7 @@
   "no model": "aucun modèle",
   "login expired": "connexion expirée",
   "AI usage limit reached": "limite d’utilisation de l’IA atteinte",
-  "paused after failed runs": "en pause après des exécutions échouées"
+  "paused after failed runs": "en pause après des exécutions échouées",
+  "New device on your Dreamshift network": "Nouvel appareil sur votre réseau Dreamshift",
+  "{name} joined your Dreamshift network. Not yours? Remove it in Settings › Environments.": "{name} a rejoint votre réseau Dreamshift. Pas à vous ? Supprimez-le dans Paramètres › Environnements."
 }

@@ -300,17 +300,21 @@ if (platform === 'win32') {
   }
 }
 
+// Every icon Windows itself shows (the exe, so the shortcuts, the taskbar pin and notifications; the setup; Apps &
+// features) is Dreamshift's. Only the window's own icon follows the in-app reveal (electron/brand.cjs, win.setIcon).
+const WIN_ICON = path.join(root, 'assets', 'Dreamshift.ico');
+
 // 2b. Windows: our icon and name in the executable (Explorer, the taskbar, Task Manager), instead of Electron's.
 if (platform === 'win32') {
   const { rcedit } = await import('rcedit');
   await rcedit(path.join(out, exeName), {
-    icon: path.join(root, 'assets', 'Taskdesk.ico'),
+    icon: WIN_ICON,
     'file-version': version,
     'product-version': version,
     'version-string': {
       // The name a person reads (Explorer, the taskbar, Task Manager, and Squirrel's shortcut and Start menu folder:
       // "Dreamshift.lnk" under Programs\Dreamshift). The exe, Squirrel's id and its folder keep the name taskdesk
-      // (electron/updater.cjs legacyShortcuts replaces an older install's Taskdesk.lnk on its first update).
+      // (electron/updater.cjs legacyShortcuts and replaceLegacyShortcuts replace an older install's Taskdesk.lnk).
       ProductName: 'Dreamshift',
       FileDescription: 'Dreamshift',
       CompanyName: 'Dreamshift',
@@ -408,11 +412,11 @@ if (args.includes('--installer')) {
     authors: 'Dreamshift',
     description: 'Dreamshift: background Claude Code agents',
     setupExe: 'TaskdeskSetup.exe',
-    setupIcon: path.join(root, 'assets', 'Taskdesk.ico'),
+    setupIcon: WIN_ICON,
     // The window while Squirrel installs: our pulsing dot instead of Squirrel's own animation (scripts/windows-setup/install-gif.py).
     loadingGif: path.join(root, 'assets', 'windows-install.gif'),
     // Apps & features shows this icon; Squirrel fetches it at install time (an https address, no file).
-    iconUrl: 'https://raw.githubusercontent.com/taskdeskdev/taskdesk/master/assets/Taskdesk.ico',
+    iconUrl: 'https://raw.githubusercontent.com/taskdeskdev/taskdesk/master/assets/Dreamshift.ico',
     noMsi: true,
     noDelta: true, // every update is the full package: simpler, and no older package needed at build time
   });
@@ -421,7 +425,7 @@ if (args.includes('--installer')) {
   const squirrelSetup = path.join(outRoot, 'SquirrelSetup.exe');
   fs.renameSync(path.join(installer, 'TaskdeskSetup.exe'), squirrelSetup);
   try {
-    buildSetup({ out: path.join(installer, 'TaskdeskSetup.exe'), squirrelSetup, version, icon: path.join(root, 'assets', 'Taskdesk.ico') });
+    buildSetup({ out: path.join(installer, 'TaskdeskSetup.exe'), squirrelSetup, version, icon: WIN_ICON });
     if (signer) signer.sign([path.join(installer, 'TaskdeskSetup.exe')]);
   } catch (err) {
     console.error(`The setup starter failed: ${err.message}`);

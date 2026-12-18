@@ -234,7 +234,7 @@ fun OpenAskCard(card: ChatEvent, a: CardActions, runSecret: ((Int) -> Unit)? = n
             }
         }
         card.approval?.takeIf { it.done == null }?.let { ap ->
-            val clock = { ms: Double -> java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(ms.toLong())) }
+            val clock = { ms: Double -> java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(java.util.Date(ms.toLong())) }
             if (ap.gone()) Text(tr("The request expired at {time}. Pick New request below for a fresh one.", "time" to clock(ap.expires ?: ap.expired ?: 0.0)), style = MaterialTheme.typography.bodySmall, color = p.warn)
             else {
                 Button(onClick = { a.openApproval(card) }) { Text(ap.label?.let { tr("Approve: {label}", "label" to it) } ?: tr("Open the approval page")) }
@@ -463,7 +463,7 @@ fun PastAskCard(e: ChatEvent, answer: Cards.Answer?, openUrl: (String) -> Unit =
         Modifier.fillMaxWidth().border(0.5.dp, p.line, RoundedCornerShape(12.dp)).clickable { open = !open }.padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (open) Markdown(e.question.orEmpty()) else Text(e.question.orEmpty().replace(Regex("[*_`#]"), ""), color = p.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (open) Markdown(e.question.orEmpty()) else Text(Cards.noMarks(e.question.orEmpty()), color = p.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (open) {
             e.context?.takeIf { it.isNotBlank() }?.let { Markdown(it, muted = true, card = true) }
             QuestionThread(e.qa, null)

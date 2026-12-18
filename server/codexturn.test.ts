@@ -210,6 +210,54 @@ test('appServerThread: a request from the app-server gets a refusal', async () =
   assert.equal(answer?.error?.code, -32601);
 });
 
+test('appServerThread: a shared sign-in logs in with the owner\'s token and answers Codex\'s token request', async () => {
+  const f = fake('plain', { FAKE_ASK: 'account/chatgptAuthTokens/refresh' });
+  let refreshed = 0;
+  const auth = {
+    tokens: async () => ({ accessToken: 'tok-1', chatgptAccountId: 'acct-1', chatgptPlanType: 'plus' }),
+    refresh: async () => (refreshed++, { accessToken: 'tok-2', chatgptAccountId: 'acct-1', chatgptPlanType: null }),
+  };
+  const { error } = await collect((await appServerThread(f.spawnChild, { ...opts, auth }).runStreamed('hi')).events);
+  assert.equal(error, null);
+  const sent = f.sent();
+  assert.equal(sent[0].params.capabilities.experimentalApi, true, 'external sign-in is an experimental method');
+  assert.deepEqual(sent.filter((m) => m.method).map((m) => m.method).slice(0, 3), ['initialize', 'initialized', 'account/login/start']);
+  assert.deepEqual(sent.find((m) => m.method === 'account/login/start').params, { type: 'chatgptAuthTokens', accessToken: 'tok-1', chatgptAccountId: 'acct-1', chatgptPlanType: 'plus' });
+  await until('the token request is answered', () => f.sent().some((m) => m.id === 'ask-1'), 5000);
+  assert.deepEqual(f.sent().find((m) => m.id === 'ask-1').result, { accessToken: 'tok-2', chatgptAccountId: 'acct-1' });
+  assert.equal(refreshed, 1);
+});
+
+test('appServerThread: a shared sign-in that Codex refuses, or that is gone, fails the turn before it starts', async () => {
+  const auth = { tokens: async () => ({ accessToken: 't', chatgptAccountId: 'a', chatgptPlanType: null }), refresh: async () => { throw new Error('gone'); } };
+  const refused = await collect((await appServerThread(fake('plain', { FAKE_LOGIN: 'refuse' }).spawnChild, { ...opts, auth }).runStreamed('hi')).events);
+  assert.match(String(refused.error), /did not take the shared sign-in/);
+  assert.ok(!(refused.error instanceof AppServerUnavailable), 'no fallback to a copy');
+  const failed = await collect((await appServerThread(fake('plain', { FAKE_LOGIN: 'fail' }).spawnChild, { ...opts, auth }).runStreamed('hi')).events);
+  assert.match(String(failed.error), /did not take the shared sign-in: token is not valid/, 'taken first, refused after');
+  assert.ok(!(failed.error instanceof AppServerUnavailable));
+  const goneAuth = { ...auth, tokens: async () => { throw new Error('The shared Codex sign-in has no valid login'); } };
+  const gone2 = await collect((await appServerThread(fake('plain').spawnChild, { ...opts, auth: goneAuth }).runStreamed('hi')).events);
+  assert.match(String(gone2.error), /no valid login/);
+});
+
+test('appServerThread: a one-shot only reads (sandbox read-only); a turn has full access', async () => {
+  const one = fake('plain');
+  await collect((await appServerThread(one.spawnChild, { ...opts, sandbox: 'read-only' }).runStreamed('hi')).events);
+  assert.equal(one.sent().find((m) => m.method === 'thread/start' || m.method === 'thread/resume').params.sandbox, 'read-only');
+  const turn = fake('plain');
+  await collect((await appServerThread(turn.spawnChild, opts).runStreamed('hi')).events);
+  assert.equal(turn.sent().find((m) => m.method === 'thread/start' || m.method === 'thread/resume').params.sandbox, 'danger-full-access');
+});
+
+test('appServerThread: without a shared sign-in no external login and a token request is refused', async () => {
+  const f = fake('plain', { FAKE_ASK: 'account/chatgptAuthTokens/refresh' });
+  const { error } = await collect((await appServerThread(f.spawnChild, opts).runStreamed('hi')).events);
+  assert.equal(error, null);
+  assert.ok(!f.sent().some((m) => m.method === 'account/login/start'));
+  assert.equal(f.sent().find((m) => m.id === 'ask-1')?.error?.code, -32601);
+});
+
 test('appServerThread: no app-server, an old one or one that cannot start is AppServerUnavailable before the turn', async () => {
   const missing = appServerThread(() => spawn('/nonexistent/codex', ['app-server'], { stdio: ['pipe', 'pipe', 'pipe'] }), opts);
   const a = await collect((await missing.runStreamed('hi')).events);

@@ -58,6 +58,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.taskdesk.mobile.CsvText
 import dev.taskdesk.mobile.FileNames
 import dev.taskdesk.mobile.IssueRules
 import dev.taskdesk.mobile.SettingsTree
@@ -577,7 +578,7 @@ private fun CsvImport(call: SettingsCall, offline: Boolean, ran: (Note) -> Unit,
                 runCatching {
                     val size = ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
                     if (size > 8L * 1024 * 1024) null
-                    else ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.takeIf { it.size <= 8 * 1024 * 1024 }?.toString(Charsets.UTF_8)
+                    else ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.takeIf { it.size <= 8 * 1024 * 1024 }?.let(CsvText::decode) // Excel on Windows saves Windows-1252
                 }.getOrNull()
             }
             if (text == null) { onNote(Note(false, tr("The file is larger than 8 MB."))); return@launch }

@@ -70,6 +70,7 @@ export const DE_UNDO: Record<string, string> = {
   'Starred Dreamshift on GitHub': 'Dreamshift auf GitHub mit Stern markiert',
   'Unstar it on GitHub.': 'Entferne den Stern auf GitHub.',
   'Closed the GitHub star prompt': 'GitHub-Stern-Hinweis geschlossen',
+  'Closed the Dreamshift network notice': 'Hinweis zum Dreamshift-Netzwerk geschlossen',
   'It is not shown again.': 'Er wird nicht mehr angezeigt.',
 
   // Places and providers

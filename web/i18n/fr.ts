@@ -299,6 +299,7 @@ export const FR_CORE: Record<string, string> = {
   'Scheduled: edit schedule': 'Planifiées : modifier la planification',
   'Scheduled: delete schedule': 'Planifiées : supprimer la planification',
   'Back to Scheduled': 'Retour dans Planifiées',
+  'Send this chat back to Bots; its wake-ups go on · E': 'Renvoyer cette discussion aux Bots ; ses routines continuent · E',
   'Send this chat back to Scheduled; its runs go on · E': 'Renvoyer cette discussion dans Planifiées ; ses exécutions continuent · E',
   // To-dos page: whose to-dos (web/issues.ts WHO)
   'Mine': 'Les miennes',

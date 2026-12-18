@@ -23,7 +23,7 @@ const PARTIAL_MS = 650; // how often the live text updates while the person spea
 const TICK_MS = 100; // how often a finished piece or a pause is looked for (dictsegments.cjs)
 const SHOW_AFTER_MS = 200; // the bar shows after this; a shortcut (⌥ + L, fn + ←) cancels before it appears
 const END_WAIT_MS = 250; // after release: wait at most this long for the last audio chunk
-const CONFIG = path.join(os.homedir(), '.taskdesk', 'dictation.json');
+const CONFIG = path.join(require('./dreamshift-paths.cjs').homeDataDir(os.homedir()), 'dictation.json');
 
 /** The dictation bar's sentence when the microphone does not start (the overlay's getUserMedia error name): what to do,
  *  never the browser's own text ("Requested device not found"). The page's voice messages say the same (web/voice.ts). */

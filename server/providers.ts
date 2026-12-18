@@ -33,6 +33,7 @@ import { exhaustedUntil, tierModels, type TierModel } from './fallback.ts';
 import { openModel } from './openmodels.ts';
 import { displayName, learnNames } from './modelnames.ts';
 import { claudeOptions, codexOptions, type OptionDescriptor } from '../web/modeloptions.ts';
+import { clip } from '../web/imagerefs.ts';
 import { kitBin, kitCommandLine, kitDir, kitLink } from './kitcmd.ts';
 import { AGENTS, agentSpec, learnedOptions, sessionModels, sessionOptions, type AcpSession, type AcpAgentSpec } from './acpagents.ts';
 import { acpBin, acpLoginCommand, authMethodsOf, learnedAll, mayProbe, notInstalled, probe } from './acpprobe.ts';
@@ -393,7 +394,7 @@ export function addProvider(input: { kind: string; name?: string; baseUrl?: stri
     id,
     kind,
     // Subscription accounts (Codex, Antigravity) never get custom/numbered names: they are identified by email.
-    name: kind === 'codex' || kind === 'antigravity' ? label : (input.name ?? '').trim().slice(0, 40) || (id === base ? label : `${label} ${id.split('-').pop()}`),
+    name: kind === 'codex' || kind === 'antigravity' ? label : clip((input.name ?? '').trim(), 40) || (id === base ? label : `${label} ${id.split('-').pop()}`),
     ...(spec ? { agent: spec.id } : {}),
     ...(baseUrl ? { baseUrl } : {}),
     ...(key ? { key } : {}),
@@ -563,7 +564,7 @@ export function storeKeyFor(person: string | null | undefined, name: string, val
 }
 
 /** Multiplayer: the key of this person (null person = nobody's). Elsewhere: readKey. */
-const perPerson = () => isServer() && isMultiplayer();
+export const perPerson = () => isServer() && isMultiplayer();
 export function readKeyFor(name: string | undefined, person?: string | null): string | null {
   if (!perPerson()) return readKey(name);
   return name && person && KEY_NAME.test(name) ? serverSecret(person, name) : null;
@@ -901,7 +902,7 @@ function codexRpc(bin: string, person: string | null | undefined, method: string
 }
 
 /** Match replies by id, since the local identity can arrive before the network limits. */
-function codexRequests(bin: string, person: string | null | undefined, methods: string[], timeout: number, account?: string): Promise<unknown[]> {
+function codexRequests(bin: string, person: string | null | undefined, methods: string[], timeout: number, account?: string, params: Record<string, unknown>[] = []): Promise<unknown[]> {
   const results = new Array<unknown>(methods.length);
   const pending = new Set(methods.map((_, index) => index + 2));
   return new Promise((resolve) => {
@@ -942,7 +943,7 @@ function codexRequests(bin: string, person: string | null | undefined, methods: 
           if (msg.error) return done();
           child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n`);
           methods.forEach((method, index) => {
-            child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id: index + 2, method, params: {} })}\n`);
+            child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id: index + 2, method, params: params[index] ?? {} })}\n`);
           });
         } else if (typeof msg.id === 'number' && pending.delete(msg.id)) {
           results[msg.id - 2] = msg.error ? null : msg.result;
@@ -952,6 +953,52 @@ function codexRequests(bin: string, person: string | null | undefined, methods: 
     });
     child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'taskdesk', version: '0.1.0' }, capabilities: {} } })}\n`);
   });
+}
+
+/** The access token of `person`'s own Codex ChatGPT login (its `auth.json`, read as them), for the token broker
+ *  (codextokens.ts): the token, the ChatGPT account id, the plan and the token's expiry (ms, from the JWT). Null when
+ *  there is none (no file, an API key login, no access token). The token only goes back to the broker in memory:
+ *  never log it or put it into an event. */
+export async function readCodexTokens(person: string, account?: string): Promise<{ accessToken: string; chatgptAccountId: string; chatgptPlanType: string | null; exp: number | null } | null> {
+  if (!perPerson()) return null;
+  const script = `
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const os = require('node:os');
+    const claims = (jwt) => { try { return JSON.parse(Buffer.from(String(jwt).split('.')[1], 'base64url').toString('utf8')); } catch { return {}; } };
+    let out = null;
+    try {
+      const d = JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json'), 'utf8'));
+      const t = d && d.auth_mode !== 'apikey' ? d.tokens : null;
+      if (t && typeof t.access_token === 'string' && t.access_token) {
+        const a = claims(t.access_token);
+        const auth = claims(t.id_token)['https://api.openai.com/auth'] || a['https://api.openai.com/auth'] || {};
+        const id = typeof t.account_id === 'string' && t.account_id ? t.account_id : auth.chatgpt_account_id;
+        if (typeof id === 'string' && id) out = { accessToken: t.access_token, chatgptAccountId: id, chatgptPlanType: typeof auth.chatgpt_plan_type === 'string' ? auth.chatgpt_plan_type : null, exp: typeof a.exp === 'number' ? a.exp * 1000 : null };
+      }
+    } catch {}
+    process.stdout.write('\\n@@codex-tokens@@' + JSON.stringify(out) + '\\n');
+  `;
+  const r = await cliRun('pty', null, ['-c', 'exec node -e ' + shq(script)], person, 10_000, undefined, account);
+  const at = r.out.lastIndexOf('@@codex-tokens@@');
+  if (!r.ok || at < 0) return null;
+  try {
+    const line = r.out.slice(at + '@@codex-tokens@@'.length).split(/\r?\n/, 1)[0];
+    const v = JSON.parse(line) as { accessToken?: unknown; chatgptAccountId?: unknown; chatgptPlanType?: unknown; exp?: unknown } | null;
+    if (!v || typeof v.accessToken !== 'string' || typeof v.chatgptAccountId !== 'string') return null;
+    return { accessToken: v.accessToken, chatgptAccountId: v.chatgptAccountId, chatgptPlanType: typeof v.chatgptPlanType === 'string' ? v.chatgptPlanType : null, exp: typeof v.exp === 'number' ? v.exp : null };
+  } catch {
+    return null;
+  }
+}
+
+/** Has Codex renew the person's own ChatGPT login now (`account/read` with `refreshToken`: Codex's normal refresh-token
+ *  flow, written to that login's auth.json). True when Codex answered with an account. codexfresh.ts calls it. */
+export async function renewCodexLogin(person: string | null | undefined, account?: string): Promise<boolean> {
+  const bin = codexCli();
+  if (!bin) return false;
+  const [r] = await codexRequests(bin, person, ['account/read'], 30_000, account, [{ refreshToken: true }]);
+  return !!(r && typeof r === 'object' && (r as { account?: unknown }).account);
 }
 
 /** One model of Codex's `model/list` (app-server protocol v2 `Model`, Codex 0.174): the fields Dreamshift reads. */
@@ -1287,6 +1334,57 @@ export function googlePlanCached(person: string | null | undefined, account?: st
   const c = googlePlans.get(`${person ?? ''}\0${account ?? ''}`);
   if (!c || (!c.pending && Date.now() - c.at >= 6 * 3_600_000)) void googleAccountPlan(person, account);
   return c?.plan?.name ?? undefined;
+}
+
+/**
+ * Plain facts about a Codex or Antigravity login file at the moment a turn found it signed out (authevents.ts, the
+ * sign-in log): whether it is there, its size and change time, Codex's `last_refresh`, Antigravity's expiry and whether
+ * a refresh token is present. Never a token value. Runs as the person (shared server) in the account's own home.
+ * Empty when it cannot be read (another place, no person, a shared sign-in).
+ */
+export async function loginFileFacts(p: { id: string; kind: string }, person: string | null | undefined): Promise<Record<string, string | number | boolean | null>> {
+  if (p.kind !== 'codex' && p.kind !== 'antigravity') return {};
+  const account = accountOf(p);
+  const script = `
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const os = require('node:os');
+    const kind = ${JSON.stringify(p.kind)};
+    const file = kind === 'codex'
+      ? path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json')
+      : path.join(process.env.TASKDESK_AGY_HOME || os.homedir(), '.gemini/antigravity-cli/antigravity-oauth-token');
+    const out = { file: kind === 'codex' ? 'auth.json' : 'antigravity-oauth-token' };
+    try {
+      const st = fs.statSync(file);
+      out.exists = true; out.size = st.size; out.mtime = st.mtimeMs;
+      const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (kind === 'codex') {
+        out.lastRefresh = typeof d.last_refresh === 'string' ? Date.parse(d.last_refresh) || null : null;
+        out.hasRefreshToken = !!(d.tokens && d.tokens.refresh_token);
+        out.apiKey = !!d.OPENAI_API_KEY;
+        out.authMode = typeof d.auth_mode === 'string' ? d.auth_mode : (d.tokens ? 'chatgpt' : (d.OPENAI_API_KEY ? 'apikey' : null));
+      } else {
+        const t = d.token && typeof d.token === 'object' ? d.token : d;
+        const exp = t.expiry || t.expiry_date || t.expires_at || t.expiresAt;
+        out.expiry = typeof exp === 'number' ? exp : (typeof exp === 'string' ? Date.parse(exp) || null : null);
+        out.hasRefreshToken = !!(t.refresh_token || t.refreshToken);
+        out.keys = Object.keys(t).sort().join(',');
+      }
+    } catch (e) { out.exists = out.exists || false; out.error = String(e && e.code || e && e.name || 'unreadable'); }
+    process.stdout.write(JSON.stringify(out));
+  `;
+  const r = perPerson()
+    ? await cliRun('pty', null, ['-c', 'exec node -e ' + shq(script)], person, 4000, undefined, account)
+    : p.kind === 'antigravity' && account
+      ? { ok: false, out: '' }
+      : await run(process.execPath, ['-e', script], 4000, p.kind === 'codex' ? codexAccountEnv(account) : undefined);
+  if (!r.ok) return {};
+  try {
+    const facts = JSON.parse(r.out.slice(r.out.indexOf('{'))) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(facts).filter(([, v]) => v === null || ['string', 'number', 'boolean'].includes(typeof v))) as Record<string, string | number | boolean | null>;
+  } catch {
+    return {};
+  }
 }
 
 export async function googleAccountEmail(person: string | null | undefined, account?: string): Promise<string | undefined> {

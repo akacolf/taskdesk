@@ -147,6 +147,16 @@ describe('payload parsing & untrusted framing', () => {
     assert.equal(webhooks.parseWebhookPayload('{"text":"ok"}', 'application/xml').ok, false);
   });
 
+  test('takes a body that starts with a byte order mark', () => {
+    // What PowerShell 5.1 writes with `Out-File -Encoding utf8`, sent with `curl --data-binary @body.json`.
+    const payload = { text: 'Build failed', title: 'CI' };
+    const bom = '\uFEFF';
+    assert.deepEqual(webhooks.parseWebhookPayload(bom + JSON.stringify(payload)), { ok: true, payload });
+    assert.deepEqual(webhooks.parseWebhookPayload(`${bom}text=Build+failed&title=CI`, 'application/x-www-form-urlencoded'), { ok: true, payload });
+    assert.deepEqual(webhooks.parseWebhookPayload(`${bom}Build failed`, 'text/plain'), { ok: true, payload: { text: 'Build failed' } });
+    assert.deepEqual(webhooks.parseWebhookPayload(`${bom}not json`), { ok: false, error: 'Invalid JSON body.' });
+  });
+
   test('takes a form with the same fields as the JSON body', () => {
     const form = new URLSearchParams({ title: 'New  signup', text: 'Ann <ann@example.com> wants a demo & a call', folder: '~/code/app', source: 'site form' });
     const r = webhooks.parseWebhookPayload(form.toString(), 'application/x-www-form-urlencoded; charset=UTF-8');

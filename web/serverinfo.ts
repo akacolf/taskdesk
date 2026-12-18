@@ -64,3 +64,33 @@ export function serverVersionLabel(version: string | null | undefined, commit: s
   if (!version) return c || null;
   return c ? `${version} · ${c}` : version;
 }
+
+/** The one command that sets the Dreamshift network up on a server (docs/mesh.md); web/Environments.tsx names it too. */
+export const MESH_COMMAND = "sudo /opt/taskdesk-deploy/scripts/server/mesh.sh";
+
+/** GET /api/me `meshSwitch` (server/meshswitch.ts): admins only. */
+export type MeshSwitchFacts = { state?: string; reason?: string; at?: number };
+export type MeshNotice = { title: string; text: string; command: string | null };
+
+/**
+ * The admins' notice at the top of the app about the server's automatic switch to the Dreamshift network
+ * (scripts/server/mesh-auto.sh): why it is still missing, with the command to run, or, once, that it switched and the
+ * phones and computers pair again. Null: nothing to show.
+ */
+export function meshNotice(s: MeshSwitchFacts | null | undefined): MeshNotice | null {
+  if (s?.state === "switched") return { title: tr("This server now uses the Dreamshift network"), text: tr("Pair your phone and other computers again: Settings › Environments › Add"), command: null };
+  if (s?.state !== "failed") return null;
+  const reason =
+    s.reason === "port443"
+      ? tr("Port 443 is already used by another program")
+      : s.reason === "noip"
+        ? tr("The server has no public IPv4 address")
+        : s.reason === "firewall"
+          ? tr("Port 443 is blocked from outside by a firewall in front of the server")
+          : tr("The server could not set up the Dreamshift network");
+  return {
+    title: tr("No Dreamshift network on this server"),
+    text: tr("{reason}. Run this command on the server, then pair your phone and other computers again: Settings › Environments › Add", { reason }),
+    command: MESH_COMMAND,
+  };
+}

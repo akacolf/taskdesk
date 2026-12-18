@@ -202,10 +202,7 @@ export async function search(person: string | null, q: string): Promise<{ q: str
           const sq = s.channel === 'slack' ? slackQuery(q) : gmailQuery(q);
           if (!sq) return [];
           const r = await searchInCode(person, s, sq);
-          if (!r.ok) {
-            errors.push({ source: s.id, error: r.error ?? 'failed' });
-            return [];
-          }
+          if (!r.ok) errors.push({ source: s.id, error: r.error ?? 'failed' });
           const hits: RemoteHit[] = [];
           for (const h of r.hits ?? []) {
             const thread = byExt.get(`${s.id}|${h.ext}`);

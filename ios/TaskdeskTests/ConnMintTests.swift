@@ -76,7 +76,7 @@ final class ConnMintTests: XCTestCase {
             let resp: [String: Any] = counter.n == 1
                 ? ["access_token": "AT-1", "expires_in": 3600, "refresh_token": "RT-2"]
                 : ["access_token": "AT-2", "expires_in": 1800]
-            return (try JSONSerialization.data(withJSONObject: resp), 200)
+            return (try JSONSerialization.data(withJSONObject: resp), 200, nil)
         }
 
         let res = try await ConnMint.mintFromAsk(person: "alice", mint: mint, vaultToken: v.token, fetch: fetch, now: 1_000_000)
@@ -122,7 +122,7 @@ final class ConnMintTests: XCTestCase {
         let fetch: ConnMint.Fetch = { req in
             seen.body = String(data: req.httpBody ?? Data(), encoding: .utf8) ?? ""
             seen.url = req.url?.absoluteString ?? ""
-            return (try JSONSerialization.data(withJSONObject: ["access_token": "AT-1", "expires_in": 3600]), 200)
+            return (try JSONSerialization.data(withJSONObject: ["access_token": "AT-1", "expires_in": 3600]), 200, nil)
         }
         let res = try await ConnMint.mintFromAsk(person: "alice", mint: mint, vaultToken: v.token, fetch: fetch, now: 1_000_000)
         XCTAssertEqual((res.answer["minted"] as? [String: Any])?["accessToken"] as? String, "AT-1")
@@ -187,5 +187,65 @@ final class ConnMintTests: XCTestCase {
         let rev = try await ConnMint.mintFromAsk(person: "alice", mint: revealMint, vaultToken: oldV.token, now: 1_000_000)
         XCTAssertNil(rev.held)
         XCTAssertTrue((rev.answer["revealed"] as? String)?.contains("STATIC-1") == true)
+    }
+
+    // MARK: - When a refresh is tried again (TokenRetry.swift, shared/oauth/tokenretry.cases.json)
+
+    func testTokenRetrySharedCases() throws {
+        let url = try XCTUnwrap(Bundle(for: ConnMintTests.self).url(forResource: "tokenretry.cases", withExtension: "json"))
+        let cases = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        for c in try XCTUnwrap(cases["failure"] as? [[String: Any]]) {
+            let i = try XCTUnwrap(c["in"] as? [String: Any])
+            let f = TokenRetry.Failure(status: (i["status"] as? NSNumber)?.intValue, error: i["error"] as? String, network: i["network"] as? Bool ?? false)
+            XCTAssertEqual(TokenRetry.kind(f).rawValue, c["kind"] as? String, c["name"] as? String ?? "")
+        }
+        for c in try XCTUnwrap(cases["wait"] as? [[String: Any]]) {
+            let got = TokenRetry.wait(tries: (c["tries"] as? NSNumber)?.intValue ?? 0, retryAfter: c["retryAfter"] as? String, elapsedMs: (c["elapsedMs"] as? NSNumber)?.doubleValue ?? 0)
+            XCTAssertEqual(got, (c["ms"] as? NSNumber)?.doubleValue, c["name"] as? String ?? "")
+        }
+        for c in try XCTUnwrap(cases["text"] as? [[String: Any]]) {
+            let kind = try XCTUnwrap(TokenRetry.Kind(rawValue: c["kind"] as? String ?? ""))
+            XCTAssertEqual(TokenRetry.text(kind, why: c["why"] as? String ?? ""), c["text"] as? String)
+        }
+    }
+
+    private let googleMint: [String: Any] = ["kind": "oauth", "tokenUrl": "https://oauth2.example.com/token", "clientId": "cid", "refreshToken": "RT-1"]
+
+    func testProviderBlipIsTriedAgain() async throws {
+        final class Calls: @unchecked Sendable { var n = 0; var slept: [Double] = [] }
+        let calls = Calls()
+        let fetch: ConnMint.Fetch = { _ in
+            calls.n += 1
+            if calls.n == 1 { return (try JSONSerialization.data(withJSONObject: ["error": "internal_failure"]), 500, nil) }
+            return (try JSONSerialization.data(withJSONObject: ["access_token": "AT-1", "expires_in": 3600]), 200, nil)
+        }
+        let got = try await ConnMint.refresh(googleMint, fetch: fetch, now: 1000, sleep: { calls.slept.append($0) })
+        XCTAssertEqual(got.accessToken, "AT-1")
+        XCTAssertEqual(calls.n, 2)
+        XCTAssertEqual(calls.slept, [500])
+    }
+
+    func testLastingOutageAndRefusals() async throws {
+        final class Calls: @unchecked Sendable { var n = 0 }
+        func failing(_ status: Int, _ error: String) -> (Calls, ConnMint.Fetch) {
+            let c = Calls()
+            return (c, { _ in c.n += 1; return (try JSONSerialization.data(withJSONObject: ["error": error]), status, nil) })
+        }
+        let (down, downFetch) = failing(503, "temporarily_unavailable")
+        do {
+            _ = try await ConnMint.refresh(googleMint, fetch: downFetch, sleep: { _ in })
+            XCTFail("an outage must fail")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "The provider had a temporary problem (temporarily_unavailable). Try again in a moment.")
+        }
+        XCTAssertEqual(down.n, 3)
+        let (gone, goneFetch) = failing(400, "invalid_grant")
+        do {
+            _ = try await ConnMint.refresh(googleMint, fetch: goneFetch, sleep: { _ in })
+            XCTFail("an ended sign-in must fail")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("sign the connector in again"))
+        }
+        XCTAssertEqual(gone.n, 1)
     }
 }

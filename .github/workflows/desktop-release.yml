@@ -54,6 +54,10 @@ on:
       - 'electron/**'
       - 'assets/Taskdesk.ico'
       - 'assets/Taskdesk.png'
+      - 'assets/Taskdesk.icns'
+      - 'assets/Dreamshift.ico'
+      - 'assets/Dreamshift.png'
+      - 'assets/Dreamshift.icns'
       - 'assets/windows-install.gif'
       - 'scripts/build-desktop.mjs'
       - 'scripts/desktop-linux.mjs'
@@ -96,7 +100,7 @@ concurrency:
 jobs:
   decide:
     # Publishes to the maintainers' repository only, never from a fork.
-    if: github.repository == 'taskdeskdev/taskdesk'
+    if: contains(fromJSON('["taskdeskdev/taskdesk","dreamshiftdev/dreamshift"]'), github.repository)
     name: Changed since the newest release?
     runs-on: ${{ vars.RUNNERS != 'github' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'depot-ubuntu-24.04' || 'ubuntu-24.04' }}
     timeout-minutes: 10

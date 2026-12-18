@@ -18,9 +18,9 @@ const updateProgress = {
 // to have it elsewhere; ONLY_ON names each one with the reason, and preload.test.cjs fails on any other difference.
 const ONLY_ON = {
   // The first-start screen "Allow Dreamshift on this Mac": macOS' own privacy permissions (Accessibility, Microphone).
-  // Windows and Linux have no such per-app permissions.
+  // askPermission also opens Windows' Microphone privacy pane (ms-settings:privacy-microphone); Linux has no standard URI.
   permissions: ['darwin'],
-  askPermission: ['darwin'],
+  askPermission: ['darwin', 'win32'],
   // Copy the claude.ai sign-in of a Chrome profile into the preview (chrome-session.cjs): it reads only macOS Chrome's
   // profile folder and its Keychain key. Chrome on Windows binds its cookies to Chrome itself (app-bound encryption),
   // so the copy cannot work there; Linux Chrome keeps its key elsewhere (the desktop's keyring), not read yet.
@@ -70,6 +70,11 @@ const calls = {
   // The first-start permissions screen: Dreamshift's own macOS permissions, and ask for one (prompt or System Settings pane).
   permissions: () => ipcRenderer.invoke('permissions:status'),
   askPermission: (kind) => ipcRenderer.invoke('permissions:ask', String(kind)),
+  // Cua Driver on this computer for that screen when the service is a server: its state, its install now, its own guide.
+  // On every platform; only a Mac answers (its two switches are macOS privacy permissions); non-Macs answer null/false.
+  cuaStatus: () => ipcRenderer.invoke('cua:status'),
+  cuaInstall: () => ipcRenderer.invoke('cua:install'),
+  cuaGrant: () => ipcRenderer.invoke('cua:grant'),
   // Update Now (⇧U, ⌘K): the newest Dreamshift for this computer. Answers 'restarting', 'downloading', 'latest', 'error',
   // 'off' (Windows, Linux), 'notice' (a Linux .deb/.rpm: it opened the download) or true/false (Mac). The Mac runs its
   // update job; Windows and the Linux AppImage update themselves from GitHub Releases (updater.cjs).
@@ -118,6 +123,15 @@ const calls = {
     return () => ipcRenderer.removeListener('setup:state', on);
   },
   serverSetupJoin: () => ipcRenderer.invoke('setup:join'),
+  // The invite screen's "Connect from my phone": a QR code for the phone app to scan ({link, until, state, error}), stop
+  // it, and follow it ('phonejoin:state': waiting, asking, joining, expired; null once stopped).
+  phoneJoinStart: () => ipcRenderer.invoke('phonejoin:start'),
+  phoneJoinStop: () => ipcRenderer.invoke('phonejoin:stop'),
+  onPhoneJoin: (cb) => {
+    const on = (_e, m) => cb(m);
+    ipcRenderer.on('phonejoin:state', on);
+    return () => ipcRenderer.removeListener('phonejoin:state', on);
+  },
   serverSetupForget: () => ipcRenderer.invoke('setup:forget'),
   // The wizard opened with cancel=1 (where.html?at=…&cancel=1): Cancel/Back on its first screen goes back to the server.
   leaveSetup: () => ipcRenderer.invoke('setup:leave'),

@@ -58,7 +58,7 @@ concurrency:
 
 jobs:
   plan:
-    if: github.repository == 'taskdeskdev/taskdesk'
+    if: contains(fromJSON('["taskdeskdev/taskdesk","dreamshiftdev/dreamshift"]'), github.repository)
     name: Plan
     runs-on: ubuntu-24.04
     timeout-minutes: 10

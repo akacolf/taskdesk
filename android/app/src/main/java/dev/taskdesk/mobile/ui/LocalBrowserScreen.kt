@@ -523,6 +523,11 @@ private fun shareResponse(api: Api?, address: String, method: String, headers: M
     return try {
         api.shareFile(path, m, ask).use { resp ->
             resp.headers("Set-Cookie").forEach { cookies.setCookie(address, it) }
+            val shareErr = resp.header("x-taskdesk-share-error")
+            if (mainFrame && (shareErr == "not_found" || shareErr == "not_listening")) {
+                val reason = if (shareErr == "not_found") tr("This preview link is no longer active") else tr("This page's server is not running")
+                return@use page(resp.code, reason, "")
+            }
             val body = resp.body?.bytes() ?: ByteArray(0)
             if (resp.code in 300..399 && resp.code != 304) {
                 val next = Previews.redirectPage(resp.header("Location").orEmpty(), address)

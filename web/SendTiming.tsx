@@ -141,7 +141,15 @@ async function undoHeld(id: string) {
  * Send feels instant. On failure before the send is held, restores the compose and rejects.
  */
 export async function sendTimed(o: { kind: "reply" | "compose"; thread?: string; source?: string; body: OutBody; sendAt?: number; remind?: Remind | null; what: string; snapshot?: Snapshot; key?: string; scope?: string }): Promise<{ item: OutItem; thread?: InboxThread }> {
-  const key = o.key ?? (o.scope ? attemptKey(o.scope, JSON.stringify(o.body)) : newKey());
+  const request = {
+    kind: o.kind,
+    ...(o.thread ? { thread: o.thread } : {}),
+    ...(o.source ? { source: o.source } : {}),
+    body: o.body,
+    ...(o.sendAt ? { sendAt: o.sendAt } : {}),
+    ...(o.remind ? { remind: o.remind } : {}),
+  };
+  const key = o.key ?? (o.scope ? attemptKey(o.scope, request) : newKey());
   const entry: SnapEntry = { snap: o.snapshot, kind: o.kind, thread: o.thread, source: o.source, body: o.body };
   snaps.set(key, entry);
   let step: UndoStep | null = null;
@@ -152,7 +160,7 @@ export async function sendTimed(o: { kind: "reply" | "compose"; thread?: string;
     else recordCant(o.what, t("It went out already."));
     show({ id: key, what: o.what, step, sendAt: optimisticAt });
   }
-  const req = api.inboxOutSend({ key, kind: o.kind, ...(o.thread ? { thread: o.thread } : {}), ...(o.source ? { source: o.source } : {}), body: o.body, ...(o.sendAt ? { sendAt: o.sendAt } : {}), tz: localZone(), ...(o.remind ? { remind: o.remind } : {}) });
+  const req = api.inboxOutSend({ key, ...request, tz: localZone() });
   inflight.set(key, req);
   let r: { item: OutItem; thread?: InboxThread };
   try {

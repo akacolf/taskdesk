@@ -604,3 +604,17 @@ test('import: a changed Codex scope or Claude Code description reaches the index
   assert.match(store.indexText(), /^- \[Codex billing deploys\]\(codex-billing-deploys\.md\) — Billing deploys go through GitHub Actions$/m)
   assert.match(store.indexText(), /^- \[Team office\]\(office\.md\) — Office moved to Hamburg$/m)
 })
+
+test("a note's YAML forms read as YAML means them: '' in single quotes, block values, a value that goes on", () => {
+  const note = (desc) => `---\nname: x\ndescription: ${desc}\nmetadata:\n  type: feedback\n---\nBody`
+  assert.equal(parseNote(note("'Don''t push to main'")).meta.description, "Don't push to main")
+  assert.equal(parseNote(note('>-\n  Folded text\n  continues here')).meta.description, 'Folded text continues here')
+  assert.equal(parseNote(note('|\n  line one\n  line two\n')).meta.description, 'line one\nline two')
+  assert.equal(parseNote(note('Long text\n  that goes on')).meta.description, 'Long text that goes on')
+  // The type under metadata still reads after a block value; the body is untouched.
+  const p = parseNote(note('>-\n  Folded text'))
+  assert.deepEqual([p.meta.type, p.body], ['feedback', 'Body'])
+  // Written back, the note keeps the plain apostrophe.
+  const back = renderNote({ ...parseNote(note("'Don''t push to main'")).meta, updated: '2026-12-18' }, 'Body')
+  assert.equal(parseNote(back).meta.description, "Don't push to main")
+})

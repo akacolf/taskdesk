@@ -265,6 +265,35 @@ test('a custom speech address on a shared server: public only', async () => {
   await assert.rejects(checkCustomHost('https://nowhere.invalid/v1', true, async () => []), /not found/);
 });
 
+test('a custom speech address on a shared server connects only where its checked lookup says (no DNS rebinding)', async () => {
+  const { pinnedFetch } = await import('./cloud.ts');
+  const http = await import('node:http');
+  const got: string[] = [];
+  const srv = http.createServer((q, r) => {
+    let b = '';
+    q.on('data', (c) => (b += c)).on('end', () => (got.push(b), r.end('{"text":"hi"}')));
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const url = `http://localhost:${(srv.address() as { port: number }).port}/v1/audio/transcriptions`;
+  const form = () => {
+    const body = new FormData();
+    body.set('model', 'whisper-1');
+    return { method: 'POST', body };
+  };
+  try {
+    // The name now answers an internal address: refused before any byte goes there.
+    await assert.rejects(pinnedFetch(url, form(), AbortSignal.timeout(5000)), /internal address/);
+    assert.equal(got.length, 0);
+    // A lookup that allows it: the form arrives whole.
+    const pass = ((_h: string, o: { all?: boolean }, cb: (...a: unknown[]) => void) => (o.all ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(null, '127.0.0.1', 4))) as never;
+    const res = await pinnedFetch(url, form(), AbortSignal.timeout(5000), pass);
+    assert.deepEqual(await res.json(), { text: 'hi' });
+    assert.match(got[0], /whisper-1/);
+  } finally {
+    srv.close();
+  }
+});
+
 test('languagesOf / spokenLanguage: none picked = the app language; one = fixed; several = detect', async () => {
   const { languagesOf, spokenLanguage } = await import('./prefs.ts');
   assert.deepEqual(languagesOf({ languages: [] }, 'de'), ['de']);

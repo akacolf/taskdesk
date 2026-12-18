@@ -66,7 +66,7 @@ private enum class Cam { Asking, Granted, Denied, None }
 /**
  * Add server (Settings › Environments, the list's switcher; the first pairing is the setup wizard's J1, setup/ServerWizard.kt): any Dreamshift code works here, a server's setup
  * code or a computer's join code (the phone joins and asks for its own token, Store.join), a phone code from Settings ›
- * Environments › Dreamshift network; an old taskdesk://pair link says how to get a phone code (`Pairing.OLD_CODE`, shown as
+ * Environments › Add › Add phone; an old taskdesk://pair link says how to get a phone code (`Pairing.OLD_CODE`, shown as
  * `joinError`). This screen asks for the camera and scans right away; "Type the code instead" is the fallback below (the server's address and the short code shown under the QR code,
  * [TypeCode], or the pasted link), opened by itself when the camera is denied or missing. The phone's own camera app still opens such a link here too. `adding`: "Add server" (Settings › Environments,
  * the list's switcher): a pairing adds the server and switches to it.
@@ -116,7 +116,7 @@ fun PairScreen(onPair: (String) -> Boolean, onBack: (() -> Unit)? = null, joinin
         }
         Text(if (adding) tr("Add server") else tr("Connect to Dreamshift"), style = MaterialTheme.typography.headlineSmall, color = p.ink)
         Text(
-            tr("Scan any Dreamshift code: your server's setup code, a computer code or a phone code from Settings › Environments › Dreamshift network."),
+            tr("Scan any Dreamshift code: your server's setup code, a computer code or a phone code from Settings › Environments › Add."),
             color = p.inkMuted,
         )
         if (joinError != null) Text(joinError, color = MaterialTheme.colorScheme.error)

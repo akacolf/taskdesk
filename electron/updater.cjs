@@ -14,6 +14,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { homeDataDir } = require('./dreamshift-paths.cjs');
 
 const REPO = 'taskdeskdev/taskdesk';
 const TAG = /^desktop-v(\d+)\.(\d+)\.(\d+)$/;
@@ -43,9 +44,10 @@ function channelOf(text) {
   return CHANNELS.includes(c) ? c : null;
 }
 
-/** The channel file of this person: <TASKDESK_DATA or ~/.taskdesk>/update-channel (server/serverupdate.ts). */
+/** The channel file of this person: <TASKDESK_DATA or ~/.dreamshift (~/.taskdesk before the move)>/update-channel
+ *  (server/serverupdate.ts). */
 function channelFile(env = process.env, home = require('node:os').homedir()) {
-  return env.TASKDESK_UPDATE_CHANNEL_FILE || path.join(env.TASKDESK_DATA || path.join(home, '.taskdesk'), 'update-channel');
+  return env.TASKDESK_UPDATE_CHANNEL_FILE || path.join(env.TASKDESK_DATA || homeDataDir(home), 'update-channel');
 }
 
 /**
@@ -259,24 +261,25 @@ function squirrelEvent(argv) {
 }
 
 /**
- * Whether `dir` (or one folder in it) holds a Dreamshift shortcut; symlinks are not followed. Installs from before the
- * rename (Taskdesk → Dreamshift) have "Taskdesk.lnk" until their first update makes the new ones (legacyShortcuts).
+ * Whether `dir` (or one folder in it) holds a Dreamshift shortcut; symlinks are not followed. A "Taskdesk.lnk" from
+ * before the rename does not count: an install that only has those gets the Dreamshift ones (repairMissingShortcuts).
  */
-function hasTaskdeskShortcut(dir, fsx = fs, depth = 1) {
+function hasDreamshiftShortcut(dir, fsx = fs, depth = 1) {
   let entries;
   try {
     entries = fsx.readdirSync(dir, { withFileTypes: true });
   } catch {
     return false;
   }
-  return entries.some((e) => /^(?:Dreamshift|Taskdesk).*\.lnk$/i.test(e.name) || (depth > 0 && e.isDirectory() && !e.isSymbolicLink() && hasTaskdeskShortcut(path.join(dir, e.name), fsx, depth - 1)));
+  return entries.some((e) => /^Dreamshift.*\.lnk$/i.test(e.name) || (depth > 0 && e.isDirectory() && !e.isSymbolicLink() && hasDreamshiftShortcut(path.join(dir, e.name), fsx, depth - 1)));
 }
 
 /**
  * The shortcuts Squirrel made before the rename to Dreamshift: their name came from the exe's ProductName and
  * CompanyName, "Taskdesk" (Desktop\Taskdesk.lnk, Start Menu\Programs\Taskdesk\Taskdesk.lnk). The first update to a
  * Dreamshift build makes "Dreamshift.lnk" next to them (--createShortcut), then these go, so nobody has the app twice.
- * Only those exact files; the Start menu folder only when it is empty then. A taskbar pin stays (it still starts the
+ * Squirrel ends that hook after 15 seconds, sometimes before they went: a normal start finishes it
+ * (repairMissingShortcuts, replaceLegacyShortcuts). Only those exact files; the Start menu folder only when it is empty then. A taskbar pin stays (it still starts the
  * app). Remove this after 2027-06-30, once every install has updated past the rename.
  */
 function legacyShortcuts(env = process.env, desktop = null) {
@@ -305,9 +308,47 @@ function removeLegacyShortcuts(app, env = process.env, fsx = fs) {
 }
 
 /**
+ * An install from before the rename whose update hook ended before it was done still has Taskdesk.lnk: in the Start
+ * menu and on the desktop, each one without a Dreamshift shortcut next to it gets one, and once Update.exe made them
+ * the Taskdesk ones go (removeLegacyShortcuts). Nothing happens when no Taskdesk.lnk is left, so it runs at every start
+ * (two file checks). Returns true when it started Update.exe. Never touches a taskbar pin. Remove with legacyShortcuts.
+ */
+function replaceLegacyShortcuts(app, { update, exe, env, fsx, spawnFn }) {
+  let desktop = null;
+  try {
+    desktop = app.getPath('desktop');
+  } catch {}
+  const programs = path.join(env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  const has = (f) => {
+    try {
+      return fsx.existsSync(f);
+    } catch {
+      return false;
+    }
+  };
+  const oldStart = has(path.join(programs, 'Taskdesk', 'Taskdesk.lnk'));
+  const oldDesktop = !!desktop && has(path.join(desktop, 'Taskdesk.lnk'));
+  if (!oldStart && !oldDesktop) return false;
+  const locations = [];
+  if (oldStart && !hasDreamshiftShortcut(programs, fsx)) locations.push('StartMenu');
+  if (oldDesktop && !hasDreamshiftShortcut(desktop, fsx, 0)) locations.push('Desktop');
+  if (!locations.length) {
+    removeLegacyShortcuts(app, env, fsx);
+    return false;
+  }
+  const child = spawnFn(update, [`--createShortcut=${exe}`, `--shortcut-locations=${locations.join(',')}`], { detached: true, stdio: 'ignore', windowsHide: true });
+  child.on('error', () => {});
+  child.on('close', (code) => {
+    if (code === 0) removeLegacyShortcuts(app, env, fsx);
+  });
+  return true;
+}
+
+/**
  * Squirrel cancels `--squirrel-install` after 15 seconds, sometimes before `--createShortcut` finished (#1474).
  * The first start after an install creates missing shortcuts; a later start a missing Start menu shortcut once
- * per version (one the person deleted stays deleted). Never throws.
+ * per version (one the person deleted stays deleted). Shortcuts from before the rename are replaced first
+ * (replaceLegacyShortcuts). Never throws.
  */
 function repairMissingShortcuts(app, { argv = process.argv, execPath = process.execPath, env = process.env, fsx = fs, exists = fs.existsSync, spawnFn = spawn } = {}) {
   try {
@@ -321,15 +362,16 @@ function repairMissingShortcuts(app, { argv = process.argv, execPath = process.e
     try {
       seen = fsx.readFileSync(marker, 'utf8').trim();
     } catch {}
-    const startMenu = hasTaskdeskShortcut(path.join(env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), fsx);
+    const replaced = replaceLegacyShortcuts(app, { update, exe, env, fsx, spawnFn });
+    const startMenu = hasDreamshiftShortcut(path.join(env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), fsx);
     const first = argv.includes('--squirrel-firstrun');
-    const repair = first ? !startMenu || !hasTaskdeskShortcut(app.getPath('desktop'), fsx) : seen !== version && !startMenu;
+    const repair = !replaced && (first ? !startMenu || !hasDreamshiftShortcut(app.getPath('desktop'), fsx) : seen !== version && !startMenu);
     if (seen !== version) {
       fsx.mkdirSync(path.dirname(marker), { recursive: true });
       fsx.writeFileSync(marker, `${version}\n`);
     }
     if (repair) spawnFn(update, [`--createShortcut=${exe}`, '--shortcut-locations=StartMenu,Desktop'], { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {});
-    return repair;
+    return replaced || repair;
   } catch {
     return false;
   }
@@ -520,7 +562,7 @@ function windowsIdentity(execPath = process.execPath, exists = fs.existsSync) {
  * Squirrel ends an uninstall hook after a few seconds, so a hidden PowerShell of its own asks and cleans up: it waits
  * for that Update.exe (`parentPid`, at most 2 min) before it deletes anything. Null when the folder is not Squirrel's.
  */
-function uninstallCleanup({ execPath = process.execPath, exists = fs.existsSync, settings = null, homeFiles = [], homeDir = null, parentPid = process.ppid, tmp = require('node:os').tmpdir() } = {}) {
+function uninstallCleanup({ execPath = process.execPath, exists = fs.existsSync, settings = null, homeFiles = [], homeDir = null, homeLink = null, parentPid = process.ppid, tmp = require('node:os').tmpdir() } = {}) {
   const update = updateExe(execPath);
   const root = path.dirname(update);
   if (path.basename(root).toLowerCase() !== 'taskdesk' || !exists(update)) return null;
@@ -561,6 +603,8 @@ function uninstallCleanup({ execPath = process.execPath, exists = fs.existsSync,
       `  Remove-Item -LiteralPath ${q(settings)} -Recurse -Force -ErrorAction SilentlyContinue`,
       ...homeFiles.map((f) => `  Remove-Item -LiteralPath ${q(f)} -Recurse -Force -ErrorAction SilentlyContinue`),
       ...(homeDir ? [`  if ((Test-Path -LiteralPath ${q(homeDir)}) -and -not (Get-ChildItem -LiteralPath ${q(homeDir)} -Force)) { Remove-Item -LiteralPath ${q(homeDir)} -Force -ErrorAction SilentlyContinue }`] : []),
+      // The old name's junction once its folder is gone: only the junction itself, never what it leads to.
+      ...(homeLink ? [`  $l = Get-Item -LiteralPath ${q(homeLink)} -Force -ErrorAction SilentlyContinue; if ($l -and $l.LinkType -eq 'Junction' -and -not (Test-Path -LiteralPath ${q(homeDir || homeLink)})) { [IO.Directory]::Delete(${q(homeLink)}) }`] : []),
       '}',
     );
   }
@@ -587,10 +631,12 @@ function uninstallCleanup({ execPath = process.execPath, exists = fs.existsSync,
   return { file: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', launcher], root, script, scriptPath, launcher };
 }
 
-/** The app's own files in `%USERPROFILE%\.taskdesk` on Windows (no service runs there), for "delete my settings". */
-function windowsHomeFiles(home = require('node:os').homedir()) {
-  const dir = path.join(home, '.taskdesk');
-  return { dir, files: ['update-channel', 'dictation.json', 'chrome-extension'].map((f) => path.join(dir, f)) };
+/** The app's own files in `%USERPROFILE%\.dreamshift` (`.taskdesk` before the move) on Windows (no service runs there),
+ *  for "delete my settings". `link`: the old name, a junction to `dir` once moved (electron/dreamshift-paths.cjs). */
+function windowsHomeFiles(home = require('node:os').homedir(), fsx = fs) {
+  const dir = homeDataDir(home, fsx);
+  const old = path.join(home, '.taskdesk');
+  return { dir, link: dir === old ? null : old, files: ['update-channel', 'dictation.json', 'chrome-extension'].map((f) => path.join(dir, f)) };
 }
 
 /**
@@ -658,7 +704,7 @@ function handleSquirrelEvent(app, argv = process.argv) {
     }
     try {
       const h = windowsHomeFiles();
-      const c = uninstallCleanup({ settings: app.getPath('userData'), homeFiles: h.files, homeDir: h.dir });
+      const c = uninstallCleanup({ settings: app.getPath('userData'), homeFiles: h.files, homeDir: h.dir, homeLink: h.link });
       if (!c) {
         note(`no cleanup: ${updateExe()} is not Squirrel's taskdesk folder or missing`);
         done();

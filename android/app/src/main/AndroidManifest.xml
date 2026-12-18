@@ -63,7 +63,7 @@
                 <data android:scheme="taskdesk" android:host="pair" />
                 <data android:scheme="dreamshift" />
             </intent-filter>
-            <!-- An invite link of the Dreamshift network (Settings › Environments › Dreamshift network › Add a phone, docs/mesh.md). -->
+            <!-- An invite link of the Dreamshift network (Settings › Environments › Add › Add phone, docs/mesh.md). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

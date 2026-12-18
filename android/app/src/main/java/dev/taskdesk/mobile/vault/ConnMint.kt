@@ -40,7 +40,10 @@ data class LoginMint(
     val reveal: Boolean? = null,
 )
 
-typealias MintFetch = suspend (url: String, form: Map<String, String>) -> Pair<Int, String>
+/** One answer of the token endpoint: its status, its body and its Retry-After (TokenRetry). */
+data class MintAnswer(val status: Int, val text: String, val retryAfter: String? = null)
+
+typealias MintFetch = suspend (url: String, form: Map<String, String>) -> MintAnswer
 
 /**
  * The phone's half of a sealed connector's approval (docs/security-model.md "Connector sign-ins: the device mints the
@@ -75,7 +78,7 @@ object ConnMint {
         withContext(Dispatchers.IO) {
             val body = FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()
             val req = Request.Builder().url(url).header("Accept", "application/json").post(body).build()
-            http.newCall(req).execute().use { r -> r.code to (r.body?.string().orEmpty()) }
+            http.newCall(req).execute().use { r -> MintAnswer(r.code, r.body?.string().orEmpty(), r.header("Retry-After")) }
         }
     }
 
@@ -183,7 +186,12 @@ object ConnMint {
     }
 
     /** Refreshes at the provider; a static sign-in hands over its token as it is. */
-    suspend fun refresh(mint: JsonObject, fetch: MintFetch = defaultFetch, now: Long = System.currentTimeMillis()): RefreshResult {
+    suspend fun refresh(
+        mint: JsonObject,
+        fetch: MintFetch = defaultFetch,
+        now: Long = System.currentTimeMillis(),
+        sleep: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    ): RefreshResult {
         if (str(mint, "kind") == "static") {
             val tok = str(mint, "accessToken").orEmpty()
             val exp = (mint["expiresAt"] as? JsonPrimitive)?.doubleOrNull?.toLong() ?: 0L
@@ -201,16 +209,23 @@ object ConnMint {
         str(mint, "scope")?.takeIf { it.isNotEmpty() }?.let { form["scope"] = it }
         str(mint, "resource")?.takeIf { it.isNotEmpty() }?.let { form["resource"] = it }
 
-        val (status, text) = fetch(url, form)
-        val j = runCatching { json.parseToJsonElement(text).jsonObject }.getOrDefault(JsonObject(emptyMap()))
-        val access = str(j, "access_token")
-        if (status !in 200..299 || access.isNullOrEmpty()) {
-            val why = str(j, "error")?.take(60) ?: status.toString()
-            if (why == "invalid_grant") {
-                throw IllegalStateException(tr("The provider no longer accepts this sign-in (invalid_grant): sign the connector in again (Settings › Connectors)."))
-            }
-            throw IllegalStateException(tr("The provider refused the refresh ({why}).", "why" to why))
+        // A provider's own blip (a 5xx, `internal_failure`, no answer) is tried again first (TokenRetry).
+        val got = TokenRetry.run(sleep = sleep) {
+            val a = fetch(url, form)
+            val o = runCatching { json.parseToJsonElement(a.text).jsonObject }.getOrDefault(JsonObject(emptyMap()))
+            if (a.status in 200..299 && !str(o, "access_token").isNullOrEmpty()) TokenRetry.Outcome.Ok(o)
+            else TokenRetry.Outcome.Failed(TokenRetry.Failure(status = a.status, error = str(o, "error"), retryAfter = a.retryAfter))
         }
+        val j = when (got) {
+            is TokenRetry.Outcome.Ok -> got.value
+            is TokenRetry.Outcome.Failed -> {
+                // The provider's own words, never the request (it holds the refresh token).
+                val f = got.failure
+                val why = if (f.network) "no answer" else f.error?.take(60) ?: (f.status ?: 0).toString()
+                throw IllegalStateException(TokenRetry.text(got.kind, why))
+            }
+        }
+        val access = str(j, "access_token").orEmpty()
         val rawLife = (j["expires_in"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
         val lifeSec = if (rawLife > 0) minOf(rawLife, 24.0 * 3600.0).toLong() else 3600L
         val scope = str(j, "scope")?.take(4000)

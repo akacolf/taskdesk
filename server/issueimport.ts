@@ -280,6 +280,14 @@ async function personByGithub(person: Person | undefined): Promise<(login: strin
   return (l) => people.find((p) => githubLogin(p)?.toLowerCase() === l.toLowerCase())?.id ?? null;
 }
 
+/** Previously imported issues missing from the selected repositories' open lists. */
+export function missingGithubIssues(repos: string[], current: string[], previous: string[]): string[] {
+  // GitHub ignores case in both owner and repository names. Keep the original spelling for the lookup.
+  const selected = new Set(repos.map((repo) => repo.toLowerCase()));
+  const open = new Set(current.map((id) => id.toLowerCase()));
+  return previous.filter((id) => !open.has(id.toLowerCase()) && selected.has(id.split('#')[0].toLowerCase()));
+}
+
 export async function importGithub(personId: string | null, repos: string[]): Promise<ImportResult> {
   const person = personId && isMultiplayer() ? getPerson(personId) : undefined;
   const list = repos.filter((r) => REPO.test(r));
@@ -292,11 +300,8 @@ export async function importGithub(personId: string | null, repos: string[]): Pr
     items.push(...lines<GithubIssue>(out).map((g) => fromGithub(repo, g, personOf)));
   }
   // Imported before, still open here, no longer open there: ask each one's state (closed, or gone: left as it is).
-  const open = new Set(items.map((x) => x.ext.github));
-  const gone = openImported(personId, 'github')
-    .map((e) => e.github!)
-    .filter((id) => !open.has(id) && list.includes(id.split('#')[0]))
-    .slice(0, 200);
+  const previous = openImported(personId, 'github').map((e) => e.github!);
+  const gone = missingGithubIssues(list, items.map((x) => x.ext.github!), previous).slice(0, 200);
   for (const id of gone) {
     const [repo, n] = id.split('#');
     try {
@@ -408,7 +413,12 @@ export function csvPriority(s: string): number {
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const pad = (n: number) => String(n).padStart(2, '0');
-const ymd = (y: number, m: number, d: number) => (m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y < 100 ? 2000 + y : y}-${pad(m)}-${pad(d)}` : null);
+function ymd(y: number, m: number, d: number): string | null {
+  if (m < 1 || m > 12 || d < 1) return null;
+  const year = y < 100 ? 2000 + y : y;
+  const lastDay = new Date(Date.UTC(year, m, 0)).getUTCDate();
+  return d <= lastDay ? `${year}-${pad(m)}-${pad(d)}` : null;
+}
 
 const SLASH_DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/;
 
@@ -464,6 +474,14 @@ function personByCell(): (cell: string) => string | null {
   };
 }
 
+/** A cell that lists several values, without the square brackets ClickUp puts around the whole list: its Assignees
+ *  are "[Ada Lovelace,Bob Marsh]", its Tags "[bug,urgent]", an empty list "[]". Only a pair around the whole cell
+ *  goes, so a single label that has brackets inside ("[WIP] docs") stays as it is. */
+export const listCell = (cell: string): string => {
+  const c = cell.trim();
+  return c.startsWith('[') && c.endsWith(']') ? c.slice(1, -1) : c;
+};
+
 /** The rows of a CSV file as ours. `name`: the file's name, the group when the file names no project; `tz`: the
  *  person's time zone, for Unix times (csvDate). */
 export function fromCsv(rows: string[][], name: string, personOf: (cell: string) => string | null = personByCell(), tz?: string | null): { items: ImportedIssue[]; columns: Partial<Record<CsvField, string>> } {
@@ -487,9 +505,9 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
     const completed = cell(r, 'completed');
     let status = csvStatus(cell(r, 'status'));
     if (completed && !/^(false|no|0)$/i.test(completed) && status !== 'canceled') status = 'done';
-    const assignee = personOf(cell(r, 'assignee'));
+    const assignee = personOf(listCell(cell(r, 'assignee')));
     if (status === 'todo' && !assignee) status = 'backlog';
-    const labels = [...new Set((col.labels ?? []).flatMap((i) => (r[i] ?? '').split(/[,;|]/).map((l) => l.trim().slice(0, 30)).filter(Boolean)))];
+    const labels = [...new Set((col.labels ?? []).flatMap((i) => listCell(r[i] ?? '').split(/[,;|]/).map((l) => l.trim().slice(0, 30)).filter(Boolean)))];
     const due = csvDate(cell(r, 'due'), dueDayFirst, tz);
     const created = csvDate(cell(r, 'created'), createdDayFirst, tz);
     const notes = cell(r, 'notes');

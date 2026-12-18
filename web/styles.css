@@ -1795,10 +1795,8 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
   .phone .phone-tabs { display: grid; grid-template-columns: repeat(5, 1fr); align-items: end; flex: none; padding: 4px 4px env(safe-area-inset-bottom); min-height: 56px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 0.5px solid var(--line); }
   .phone .phone-tabs > button { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 50px; justify-content: center; border: 0; background: none; font: inherit; font-size: var(--fs-2xs); font-weight: 500; color: var(--ink-faint); padding: 0; }
   .phone .phone-tabs > button.on { color: var(--ink); font-weight: 600; }
-  .phone .pt-icon { position: relative; display: grid; place-items: center; height: var(--phone-chat-icon); }
+  .phone .pt-icon { position: relative; display: grid; place-items: center; height: 26px; }
   .phone .pt-icon svg { width: 20px; height: 20px; }
-  .phone .pt-chat > svg { width: var(--phone-chat-icon); height: var(--phone-chat-icon); }
-  .phone .pt-chat .pt-badge { left: 70%; top: -2px; }
   .phone .pt-badge { position: absolute; left: 14px; top: -5px; background: var(--danger); color: var(--on-action); }
   .phone .pt-dot { position: absolute; right: -4px; top: -1px; width: 9px; height: 9px; border-radius: 50%; background: var(--danger); }
   .phone .phone-tabs > .pt-new { align-self: center; }

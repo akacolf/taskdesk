@@ -2,8 +2,9 @@ import SwiftUI
 import UIKit
 
 /// v0.6.0 brand & rebrand reveal rules (shared with web/brand.ts and Android BrandReveal.kt via web/brand.cases.json).
-/// Existing users updating from Taskdesk keep the primary Taskdesk icon until the one-time reveal finishes, then switch
-/// to the Dreamshift Obsidian Corona alternate icon (`DreamshiftIcon`). Fresh installs start directly as Dreamshift.
+/// The primary app icon is Dreamshift (the App Store takes its icon from the build). Existing users updating from
+/// Taskdesk still see the one-time in-app reveal. `DreamshiftIcon` stays as an identical alternate so phones that
+/// already switched to it keep it without iOS's "You have changed the icon" alert.
 enum Brand: String, Equatable, Decodable {
     case taskdesk
     case dreamshift
@@ -39,7 +40,6 @@ enum BrandRules {
 /// Switches the home screen app icon on iOS via UIApplication.setAlternateIconName and persists completion locally.
 @MainActor
 enum BrandIcon {
-    static let alternateName = "DreamshiftIcon"
     static let revealedKey = "taskdesk.brandRevealed"
     static let freshKey = "taskdesk.brandFreshInstall"
 
@@ -53,12 +53,9 @@ enum BrandIcon {
         set { UserDefaults.standard.set(newValue, forKey: freshKey) }
     }
 
-    /// Switches to the Dreamshift Obsidian Corona alternate app icon once the reveal completes.
-    static func switchToDreamshift() {
-        let app = UIApplication.shared
-        guard app.supportsAlternateIcons, app.alternateIconName != alternateName else { return }
-        app.setAlternateIconName(alternateName) { _ in }
-    }
+    /// Nothing to switch any more: the primary icon is Dreamshift, and a phone on the `DreamshiftIcon` alternate
+    /// already shows the same picture. Kept so the reveal's completion reads the same on every platform.
+    static func switchToDreamshift() {}
 
     static func debugOverride() -> BrandOverride? {
         #if DEBUG

@@ -189,3 +189,31 @@ test('an app server that ignores the stop is killed hard; one that never started
   await stopAppServer(missing, 5000);
   assert.ok(Date.now() - t < 1000, 'no wait for a process that never ran');
 });
+
+test('a shared sign-in: compacting logs in with the owner\'s token first and answers Codex\'s token request', async () => {
+  // Refuses the thread until the external login came; asks for a new token in the compact turn and ends it once answered.
+  const script = `
+    const lines = require('node:readline').createInterface({ input: process.stdin });
+    const reply = (value) => console.log(JSON.stringify(value));
+    let token = null, experimental = false;
+    lines.on('line', (line) => {
+      const m = JSON.parse(line);
+      if (m.method === 'initialize') { experimental = !!(m.params.capabilities && m.params.capabilities.experimentalApi); return reply({ id: m.id, result: {} }); }
+      if (m.method === 'account/login/start') { token = experimental ? m.params.accessToken : null; return reply(token ? { id: m.id, result: {} } : { id: m.id, error: { code: -32600 } }); }
+      if (m.method === 'thread/resume') return reply(token ? { id: m.id, result: {} } : { id: m.id, error: { code: -32001, message: 'not signed in' } });
+      if (m.method === 'thread/compact/start') {
+        reply({ id: m.id, result: {} });
+        reply({ method: 'turn/started', params: { threadId: m.params.threadId, turn: { id: 'c' } } });
+        return reply({ id: 'r1', method: 'account/chatgptAuthTokens/refresh', params: { reason: 'unauthorized' } });
+      }
+      if (m.id === 'r1' && m.result) {
+        reply({ method: 'thread/tokenUsage/updated', params: { threadId: 'thread', tokenUsage: { last: { totalTokens: m.result.accessToken === 'new' ? 9 : 1 }, modelContextWindow: 100 } } });
+        reply({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'c', status: 'completed' } } });
+      }
+    });
+  `;
+  const child = () => spawn(process.execPath, ['-e', script], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const auth = { tokens: async () => ({ accessToken: 'old', chatgptAccountId: 'a', chatgptPlanType: null }), refresh: async () => ({ accessToken: 'new', chatgptAccountId: 'a', chatgptPlanType: null }) };
+  assert.deepEqual(await compactCodexThread(child(), 'thread', new AbortController().signal, auth), { usage: { used: 9, capacity: 100 } });
+  assert.equal(await compactCodexThread(child(), 'thread', new AbortController().signal), undefined, 'without the shared sign-in Codex cannot compact');
+});

@@ -24,6 +24,7 @@ import { TOOLS_DIR, cleanEnv } from './env.ts';
 import { resolveClaude } from './claudebin.ts';
 import { desktopService } from './mode.ts';
 import { cltPresent } from '../kit/lib/cltshim.mjs';
+import { homeData } from './datahome.ts';
 
 export type InstallId = 'claude' | 'gh' | 'cua' | 'clt';
 export const INSTALL_IDS: InstallId[] = ['claude', 'gh', 'cua', 'clt'];
@@ -321,7 +322,7 @@ const steps: Record<InstallId, (kit: string) => Promise<void>> = {
   cua: async (kit) => {
     if (desktopService() && process.platform === 'darwin') {
       // The Mac app installs it (its pinned, checked release); never a second installer next to it.
-      await installCuaViaApp({ dir: path.join(home(), '.taskdesk') });
+      await installCuaViaApp({ dir: homeData(home()) });
       if (!cuaPath()) throw new Error('Cua Driver is not where it should be after the install. Try again; computer use stays off until then.');
     } else {
       const code = await runScript(CUA_INSTALL, { timeoutMs: 10 * 60_000 });

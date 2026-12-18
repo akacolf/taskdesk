@@ -38,7 +38,7 @@ import java.util.Date
 import java.util.TimeZone
 
 private const val OUTBOX = "/api/inbox/outbox"
-private fun stamp(ms: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ms))
+private fun stamp(ms: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(ms))
 private suspend inline fun <reified T> Api.readInbox(path: String): T = json.decodeFromString(call(path))
 
 @Composable

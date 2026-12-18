@@ -216,14 +216,19 @@ enum OriginHelpers {
     }
 }
 
-/// Automation-sent message: folded bubble with "Automation" + job name, first line as summary, tap opens full text, "Open schedule" link.
+/// Automation-sent message: one quiet line "Automation · <job name>" like the other origin rows; tap opens the
+/// whole prompt and an "Open schedule" link.
 struct AutomationRow: View {
     let event: ChatEvent
     var jobName: String? = nil
     var onOpenSchedule: (() -> Void)? = nil
     @State private var open = false
 
-    private var firstLine: String { Self.summary(event.text ?? "") }
+    private var name: String {
+        if let jobName, !jobName.isEmpty { return jobName }
+        let s = Self.summary(event.text ?? "")
+        return s.isEmpty ? (event.text ?? "") : s
+    }
 
     /// The one-line summary (shared/items/originsummary.ts, the same cases): the first line that is not blank; a
     /// prompt that opens with Dreamshift's bracketed header ("[Dreamshift Inbox: a round of 10 conversations…] Work…")
@@ -250,39 +255,68 @@ struct AutomationRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(tr("Automation")).font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
-                if let jobName, !jobName.isEmpty {
-                    Text(jobName).font(.caption).foregroundStyle(Palette.inkMuted).lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                if let onOpenSchedule {
-                    Button(tr("Open schedule"), action: onOpenSchedule)
-                        .font(.caption.weight(.medium))
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Palette.info)
-                }
-            }
             Button { withAnimation(.snappy) { open.toggle() } } label: {
                 HStack(spacing: 6) {
-                    Text(firstLine).font(.body).foregroundStyle(Palette.inkMuted).lineLimit(1)
-                    Spacer(minLength: 4)
+                    Image(systemName: "clock").font(.footnote).foregroundStyle(Palette.inkFaint)
+                    (Text(tr("Automation")).foregroundStyle(Palette.inkMuted) + Text(" · " + name).foregroundStyle(Palette.inkFaint))
+                        .font(.body)
+                        .lineLimit(open ? nil : 1)
+                        .multilineTextAlignment(.leading)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Palette.inkFaint)
                         .rotationEffect(.degrees(open ? 90 : 0))
+                    Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if open {
-                Divider()
-                Markdown(text: event.text ?? "").font(.body)
+                VStack(alignment: .leading, spacing: 6) {
+                    Markdown(text: event.text ?? "").font(.body)
+                    if let onOpenSchedule {
+                        Button(tr("Open schedule"), action: onOpenSchedule)
+                            .font(.footnote)
+                            .underline()
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Palette.inkMuted)
+                    }
+                }
+                .padding(.leading, 20)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Palette.line, lineWidth: 1))
+    }
+}
+
+/// A scheduled job's short name (shared/items/originsummary.ts jobNameFromPrompt / tidyJobTitle, the same cases).
+enum JobNames {
+    /// The prompt's first sentence, without its final period and, when long, without a trailing "(…)", cut at a word
+    /// (at most `max` characters, "…" when cut).
+    static func fromPrompt(_ prompt: String, max: Int = 48) -> String {
+        let flat = prompt.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        var first = flat
+        if let r = flat.range(of: #"[.!?:] "#, options: .regularExpression) { first = String(flat[..<flat.index(after: r.lowerBound)]) }
+        var name = first.replacingOccurrences(of: #"[.!?:]+$"#, with: "", options: .regularExpression)
+        if name.count > 40 {
+            let short = name.replacingOccurrences(of: #"\s*\([^)]*\)$"#, with: "", options: .regularExpression)
+            if !short.isEmpty { name = short }
+        }
+        if name.count <= max { return name }
+        let head = String(name.prefix(max - 1))
+        let cut = head.replacingOccurrences(of: #"\s+\S*$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"[\s,;:(–—-]+$"#, with: "", options: .regularExpression)
+        return (cut.isEmpty ? head : cut) + "…"
+    }
+
+    /// A stored title for display: one cut mid-way loses its unclosed "(…" and a trailing comma.
+    static func tidy(_ title: String) -> String {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var fixed = t
+        if let open = t.range(of: "(", options: .backwards), open.lowerBound > t.startIndex, !t[open.lowerBound...].contains(")") {
+            fixed = String(t[..<open.lowerBound])
+        }
+        let out = fixed.replacingOccurrences(of: #"[\s,;:–—-]+$"#, with: "", options: .regularExpression)
+        return out.isEmpty ? t : out
     }
 }
 

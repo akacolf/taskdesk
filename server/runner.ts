@@ -60,7 +60,7 @@ import { isPriority } from '../web/priority.ts';
 import { getPerson, isMultiplayer, type Person } from './people.ts';
 import { CONFIG_DIR, chainParent, placeConfigDir, sessionGrepScript, uuidNeedle } from './sessionfile.ts';
 import { BARE_EXIT, stderrTail, withStderrTail, type StderrTail } from './stderrtail.ts';
-import { claudeSpawnerFor, engineRelay, freeUnit, wrapperHasAcpRelay, runAs, stopRunAs, tmpKeyForTask, unitForTask, withRefusal, wrapperHasEngineRelay, wrapperHasRelay, wrapperHasSharedFrom, wrapperRefusal, type RelayStart } from './runas.ts';
+import { claudeSpawnerFor, engineRelay, freeUnit, wrapperHasAcpRelay, wrapperHasCodexNoCopy, runAs, stopRunAs, tmpKeyForTask, unitForTask, withRefusal, wrapperHasEngineRelay, wrapperHasRelay, wrapperHasSharedFrom, wrapperRefusal, type RelayStart } from './runas.ts';
 import type { RelayChild } from './relaychild.ts';
 import { ownerName, taskdeskTools } from './tools.ts';
 import { toolCallsOf } from './toolcalls.ts';
@@ -83,6 +83,10 @@ import { checkWatches, COMMAND_TIMEOUT_MS, seenConnectors, WATCH_POLL_MS, type C
 import { MCP_TOKEN_HEADER, issuedMcpToken, mcpTokenFor, openTurnMcpToken, personHome, requiresMcpToken, restoreMcpToken } from './authz.ts';
 import { openMcpForward } from './mcpforward.ts';
 import { openCodexBroker, type BrokerChild } from './codexbroker.ts';
+import { recordAuthEvent } from './authevents.ts';
+import { freshBeforeCopy } from './codexfresh.ts';
+import { sharedCodexAuthFrom } from './codextokens.ts';
+import { type CodexAuth, isTokenRefresh, tokenRefreshAnswer } from './codexauth.ts';
 import { afterTurnHandover } from './handover.ts';
 import { taskVaults } from './vaultmcp.ts';
 import { accountProblemHit, accountReadyFor, claudeRoomFor, accountWorked, checkCappedAccounts, claudeConfigured, claudeLogin, hasClaudeAccount, loginFor, placeClaudeToken, sharedLogin, placeGhToken, serverAccountReady, serverLimitHit, serverTokenRejected } from './accounts.ts';
@@ -116,7 +120,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { Acp, Updates, GOOGLE_VERIFICATION, agyLoginArgs, agyBin, agyStartFailure, agySupportsSteer, isAcpSteerDeclined, allowPermission, guardedPermission, googleModels, bridgeServer, BRIDGE, readOnlyPermission, parseAgyWarning, type AcpChild, type AcpPromptResult } from './antigravity.ts';
 import { agentSpec, wrapperMode, antigravityModel, fullAccessCalls, lowReasoningCalls, modelCall, readOnlyCalls, resumeWay, sessionModels, traitCalls, withConfig, withInstructions, type AcpAgentSpec, type AcpCall, type AcpSession } from './acpagents.ts';
 import { acpSpawn, remember } from './acpprobe.ts';
-import { type Provider, KINDS, LOOP_KINDS, accountOf, accountsOf as providerAccountsOf, baseIdOf, cachedProviderSubPcts, knownAccountEmails, orderedAccountsOf, agentKeyEnv, cannotRunText, claudeCannotRun, refusedModel, codexAccountEnv, agyRun, needsKey, providerStatus, providerModels, loginCommandsOf, signedInQuiet, tierModelsFor, claudeEnv, claudeSettings, codexBin, codexCli, credentialToUse, elsewhereProblem, engineOf, getProvider, runsElsewhere, listProviders, ownerSession, portableSession, readKey, readKeyFor, readSharedKeyFor } from './providers.ts';
+import { type Provider, KINDS, loginFileFacts, LOOP_KINDS, accountOf, accountsOf as providerAccountsOf, baseIdOf, cachedProviderSubPcts, knownAccountEmails, orderedAccountsOf, agentKeyEnv, cannotRunText, claudeCannotRun, refusedModel, codexAccountEnv, agyRun, needsKey, providerStatus, providerModels, loginCommandsOf, signedInQuiet, tierModelsFor, claudeEnv, claudeSettings, codexBin, codexCli, credentialToUse, elsewhereProblem, engineOf, getProvider, runsElsewhere, listProviders, ownerSession, portableSession, readKey, readKeyFor, readSharedKeyFor } from './providers.ts';
 import { blocksReloginProvider, codexReloginTargets, reloginRunner, requestCodexRelogin } from './relogin.ts';
 import { LimitBook, firstLive, replacementsFor, byRoom, cappedUntil, exhaustedUntil, limitMarkOf, limitNote, moveUpTarget, walkOrder, quotaText, resetsIn, roomOf, signedOutError } from './fallback.ts';
 import { autoSwitchOf, looksReady, providersInOrder, smallAskProvider, subscriptionOf, subscriptionsFor } from './modelready.ts';
@@ -3271,7 +3275,7 @@ function codexEnv(useServiceKey: boolean, task: Task) {
   return env;
 }
 
-type CodexAccount = { owner: Person | null; key: string | null; sharedFrom?: string; account?: string };
+type CodexAccount = { owner: Person | null; key: string | null; sharedFrom?: string; account?: string; noCopy?: boolean };
 
 // Exec and the app server need the same Codex home to see the same threads.
 function codexAccount(task: Task, p: Provider): CodexAccount {
@@ -3288,6 +3292,24 @@ type CodexTurnHome = { account?: string };
 
 function codexTurnHome({ account, sharedFrom }: CodexAccount): CodexTurnHome {
   return { account: sharedFrom ? ['shared', sharedFrom, account].filter(Boolean).join('-') : account };
+}
+
+/** A teammate's Codex on a shared ChatGPT sign-in without a copy (codextokens.ts): it runs in the teammate's folder
+ *  `shared-<source>[-<account>]` (the wrapper removes an old copy there at each start, `wrapperHasCodexNoCopy`) and takes
+ *  the owner's token through Codex's external sign-in (`auth`). Null for an own login, an API key, an incognito task, a
+ *  task on another place (that machine's own Codex and sign-in) and an older wrapper: then the copy path, kept young by
+ *  codexfresh.ts. */
+function codexBrokered(task: Task, provider: Provider, selected: CodexAccount): { selected: CodexAccount; auth: CodexAuth } | null {
+  if (!selected.sharedFrom || !selected.owner || selected.key || task.incognito) return null;
+  if (codexTransport() !== 'appserver') return null;
+  const where = placeOf(task);
+  if (isRemote(where) || isMacPlace(where) || !wrapperHasCodexNoCopy()) return null;
+  const ownerId = selected.owner.id;
+  const from = selected.sharedFrom;
+  const auth = sharedCodexAuthFrom(provider, from, () => sharedLinux(provider, ownerId) === from);
+  const folder = codexTurnHome(selected).account;
+  if (!auth || !folder) return null;
+  return { selected: { owner: selected.owner, key: null, account: folder, noCopy: true }, auth };
 }
 
 /** How the Codex CLI starts for a task: the program (codexas.ts as the owner on a shared server, codexlaunch.ts on
@@ -3317,6 +3339,7 @@ function codexLaunch(task: Task, p: Provider, extra: Record<string, unknown> = {
     // Under the relay: the turn outlives a restart of the service (detach, codexReattach).
     if (relay) env.TASKDESK_CODEX_RELAY = '1';
     if (sharedFrom) env.TASKDESK_CODEX_SHARED_FROM = sharedFrom;
+    if (selected.noCopy) env.TASKDESK_CODEX_NO_COPY = '1';
   } else if (!task.incognito && extra.mcp_servers && requiresMcpToken()) {
     env.TASKDESK_MCP_TOKEN = mcpTokenFor(task.id);
   }
@@ -3342,6 +3365,43 @@ function codexClient(task: Task, p: Provider, extra: Record<string, unknown> = {
     config: l.config as never,
   });
   return { client, metered: l.metered, launch: l };
+}
+
+/** Other turns running right now on the same provider (and account) for the same person: two processes that renew one
+ *  rotating refresh token at once sign each other out, so the sign-in log notes how many there were. */
+function turnsOnSameLogin(task: Task): number {
+  let n = 0;
+  for (const id of running.keys()) {
+    if (id === task.id) continue;
+    const t = getTask(id);
+    if (t && t.provider === task.provider && (t.owner ?? null) === (task.owner ?? null)) n++;
+  }
+  return n;
+}
+
+/** The sign-in log's row for a turn that found Codex, Antigravity or an ACP agent signed out (authevents.ts), with the
+ *  login file's plain facts read in the background (never a token). */
+function noteSignedOut(task: Task, reason: string) {
+  const p = getProvider(task.provider);
+  const kind = p.kind === 'codex' ? 'codex' : p.kind === 'antigravity' ? 'antigravity' : 'acp';
+  const owner = task.owner ?? null;
+  const base = { provider: kind, account: p.id, person: owner, kind: 'signed_out', reason, task: task.id } as const;
+  try {
+    // Never in the way of the turn's end: a removed place or owner throws in these lookups.
+    const shared = p.kind === 'codex' ? !!codexAccount(task, p).sharedFrom : !!owner && !!sharedLinux(p, owner);
+    const place = placeOf(task);
+    const where = isMacPlace(place) ? 'computer' : isRemote(place) ? 'remote' : 'here';
+    const detail = { shared, place: where, incognito: !!task.incognito };
+    const row = { ...base, concurrent: turnsOnSameLogin(task) };
+    // The login file read here is the owner's own one on this server: not the one a shared, remote or incognito turn used.
+    if (shared || where !== 'here' || task.incognito) return void recordAuthEvent({ ...row, detail });
+    void loginFileFacts(p, owner).then(
+      (facts) => recordAuthEvent({ ...row, detail: { ...detail, ...facts } }),
+      () => recordAuthEvent({ ...row, detail }),
+    );
+  } catch (e) {
+    recordAuthEvent({ ...base, detail: { lookup: (e as Error).message } });
+  }
 }
 
 /** A person's own Codex ChatGPT sign-in ran out: their "Codex re-login" task signs it in again (relogin.ts). Not for an
@@ -3508,6 +3568,8 @@ async function codexTurn(task: Task, run: Run, provider: Provider, message: stri
   // person's own Codex already loads (codexConnectors; listed once per session, codexServerNames).
   // Another place (an SSH machine, the person's computer): that machine's own Codex runs the turn (codexAwayFor).
   const away = await codexAwayFor(task, 'turn');
+  // A shared sign-in on the app-server: no copy, the owner's token through the token broker (codextokens.ts).
+  const brokered = !away ? codexBrokered(task, provider, selected) : null;
   let broker: Awaited<ReturnType<typeof openCodexBroker>> | undefined;
   try {
   // A Bot's level is checked by Dreamshift's hooks, which run only where this service is (codexhooks.ts).
@@ -3565,6 +3627,8 @@ async function codexTurn(task: Task, run: Run, provider: Provider, message: stri
       taskdesk: away ? codexBridge(away, away.url(), 20) : { url: `http://127.0.0.1:${PORT}/mcp/${task.id}`, http_headers: headers, ...auth, tool_timeout_sec: 3600, startup_timeout_sec: 20, default_tools_approval_mode: 'approve' },
     },
   }, run.unit, relayed, selected, broker);
+  // The app-server's own launch for a brokered sign-in: the teammate's folder, no --shared-from copy.
+  const asLaunch = brokered ? codexLaunch(task, provider, launch.config, run.unit, relayed, brokered.selected) : launch;
   const opts: ThreadOptions = {
     model: task.model || undefined,
     workingDirectory: incog ? INCOGNITO_HOME : (away?.cwd ?? task.cwd),
@@ -3582,6 +3646,8 @@ async function codexTurn(task: Task, run: Run, provider: Provider, message: stri
   // (appServerDown), for a while: those run `codex exec` through the SDK with next-turn queueing.
   const where = `${launch.bin ?? 'sdk'}|${placeOf(task).id}|${task.owner ?? ''}|${selected.account ?? ''}`;
   let viaAppServer = codexTransport() === 'appserver' && !metered && !incog && !launch.env.OPENAI_API_KEY && !!launch.bin && !appServerDown(where);
+  // The copy of a shared sign-in must never be the one that renews it (codexfresh.ts); a brokered app-server turn makes no copy.
+  if (selected.sharedFrom && !away && (!brokered || !viaAppServer)) await freshBeforeCopy(provider, selected.sharedFrom);
   if (run.abort.signal.aborted) throw new Error('stopped');
   openForTurn(viaAppServer);
   if (shared && !task.sessionId && !incog) message = `<developer_instructions>\n${instructions}\n</developer_instructions>\n\n${message}`;
@@ -3593,13 +3659,14 @@ async function codexTurn(task: Task, run: Run, provider: Provider, message: stri
     let seenInitialUserMsg = false;
     let steerer: ReturnType<typeof createSteerController> | null = null;
     const as = viaAppServer
-      ? appServerThread(() => spawn(launch.bin!, ['app-server', '--listen', 'stdio://'], { env: launch.env, stdio: ['pipe', 'pipe', 'pipe'] }), {
+      ? appServerThread(() => spawn(asLaunch.bin!, ['app-server', '--listen', 'stdio://'], { env: asLaunch.env, stdio: ['pipe', 'pipe', 'pipe'] }), {
+          ...(brokered ? { auth: brokered.auth } : {}),
           threadId: task.sessionId,
           model: task.model || undefined,
           cwd: opts.workingDirectory!,
           // What the SDK puts into `--config` arguments, here as the thread's config (JSON-RPC, not argv).
           config: {
-            ...launch.config,
+            ...asLaunch.config,
             ...(provider.baseUrl ? { openai_base_url: provider.baseUrl } : {}),
             'sandbox_workspace_write.network_access': true,
             web_search: 'live',
@@ -3613,6 +3680,7 @@ async function codexTurn(task: Task, run: Run, provider: Provider, message: stri
             if (steerer) await steerer.betweenTurns();
             activeTools.clear();
             seenInitialUserMsg = false;
+            if (brokered && selected.owner && sharedLinux(provider, selected.owner.id) !== selected.sharedFrom) return null;
             const latest = canReuseProcess(task, run, provider, false);
             if (!latest) return null;
             const next = await prepareReuseTurn(latest, run, provider);
@@ -3637,7 +3705,7 @@ async function codexTurn(task: Task, run: Run, provider: Provider, message: stri
     // reattach reads the relay from the start and skips them.
     let lines = 0;
     // Before its first event the CLI may not run yet (nothing to let go): such a turn drains the old way.
-    if (relayed) run.engine = { snap: () => (seen ? { kind: 'codex', lines: as ? as.lines : lines, metered, home, ...(as ? { proto: 'appserver' as const } : {}) } : null) };
+    if (relayed) run.engine = { snap: () => (seen ? { kind: 'codex', lines: as ? as.lines : lines, metered, home, ...(as ? { proto: 'appserver' as const } : {}), ...(as && brokered ? { from: selected.sharedFrom } : {}) } : null) };
     try {
       const { events } = await thread.runStreamed(message, { signal: run.abort.signal });
       for await (const e of events) {
@@ -3676,6 +3744,8 @@ async function codexTurn(task: Task, run: Run, provider: Provider, message: stri
         viaAppServer = false;
         closeToNextTurn();
         if (shared && !away) await stopRunAs(run.unit).catch(() => {});
+        // exec copies the shared sign-in (--shared-from): renew the owner's first, as for any copy (codexfresh.ts).
+        if (brokered && selected.sharedFrom) await freshBeforeCopy(provider, selected.sharedFrom);
         continue;
       }
       const failure = codexExitFailure(run.outcome, exit, provider, ownerName(task));
@@ -3702,6 +3772,13 @@ function endEngineTurn(task: Task, run: Run) {
 }
 
 async function codexAppServer(task: Task, provider: Provider, operation = 'context', selected = codexAccount(task, provider)) {
+  // A shared sign-in: no copy (codexBrokered). Only compacting calls the model; compactCodex hands it the token.
+  if (selected.sharedFrom) {
+    const brokered = codexBrokered(task, provider, selected);
+    const where = placeOf(task);
+    if (brokered) selected = brokered.selected;
+    else if (!isRemote(where) && !isMacPlace(where)) await freshBeforeCopy(provider, selected.sharedFrom);
+  }
   const args = ['app-server', '--listen', 'stdio://', '-c', 'mcp_servers={}'];
   if (provider.baseUrl) args.push('-c', `openai_base_url=${JSON.stringify(provider.baseUrl)}`);
   if (task.model) args.push('-c', `model=${JSON.stringify(task.model)}`);
@@ -3724,12 +3801,12 @@ async function codexProcess(task: Task, provider: Provider, args: string[], oper
   // A task owner on a shared server runs the root-owned CLI through the wrapper (codexCli), not the vendored copy.
   const bin = isMultiplayer() && task.owner ? codexCli() : codexBin();
   if (!bin) return;
-  const { owner, key, account, sharedFrom } = selected;
+  const { owner, key, account, sharedFrom, noCopy } = selected;
   const credentials: Record<string, string> = key ? { CODEX_API_KEY: key } : {};
   // Incognito: in the task's box, where its threads are (incognito.ts).
   if (owner && task.incognito) return runAs(owner, 'incognito', args, { cwd: INCOGNITO_HOME, unit: unitForTask(`${operation}-${task.id}`), secrets: credentials, box: boxFor(task.id), engine: 'codex' });
   return owner
-    ? runAs(owner, 'codex', args, { cwd: task.cwd, unit: unitForTask(`${operation}-${task.id}`), secrets: credentials, tmp: tmpKeyForTask(task.id), account, sharedFrom })
+    ? runAs(owner, 'codex', args, { cwd: task.cwd, unit: unitForTask(`${operation}-${task.id}`), secrets: credentials, tmp: tmpKeyForTask(task.id), account, sharedFrom, ...(noCopy ? { noCopy: true } : {}) })
     : spawn(bin, args, { cwd: task.cwd, env: { ...codexEnv(!key, task), ...codexAccountEnv(account), ...credentials }, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
@@ -3848,8 +3925,9 @@ async function compactCodex(task: Task, run: Run, provider: Provider, instructio
     return;
   }
   const selected = codexAccount(task, provider);
-  const child = await codexAppServer(task, provider, 'compact', selected);
-  const result = child && await compactCodexThread(child, current.sessionId, run.abort.signal);
+  const brokered = codexBrokered(task, provider, selected);
+  const child = await codexAppServer(task, provider, 'compact', brokered?.selected ?? selected);
+  const result = child && await compactCodexThread(child, current.sessionId, run.abort.signal, brokered?.auth);
   if (run.abort.signal.aborted) return;
   if (!result) {
     run.outcome.error = 'Codex could not compact this conversation.';
@@ -3931,6 +4009,9 @@ function replayCodexOutcome(outcome: TurnOutcome, e: CodexTurnEvent) {
  */
 async function codexReattach(task: Task, run: Run, provider: Provider, snap: RelaySnap) {
   const eng = snap.engine as Extract<EngineSnap, { kind: 'codex' }>;
+  // The owner's token only while the grant still holds (an admin may have taken it back during the restart or turn).
+  const owner = eng.from && isMultiplayer() ? taskOwner(task) : null;
+  const auth = eng.from && owner && sharedLinux(provider, owner.id) === eng.from ? sharedCodexAuthFrom(provider, eng.from, () => sharedLinux(provider, owner.id) === eng.from) : null;
   // Queued messages restored by reattach() sit in inbox.items; move them to inbox.late before closing so Send now finds them.
   run.inbox.late.unshift(...run.inbox.held.splice(0), ...run.inbox.takeUnsent());
   run.inbox.close();
@@ -3945,6 +4026,13 @@ async function codexReattach(task: Task, run: Run, provider: Provider, snap: Rel
     run.relay = child;
     const ended = new Promise<number | null>((r) => child.once('exit', (code: number | null) => r(code)));
     child.on('error', (e: Error) => console.error(`[${task.id}] codex reattach: ${e.message}`));
+    // Async token-refresh answers may resolve after stdin has ended; swallow pipe errors as codexturn.ts does.
+    child.stdin.on('error', () => {});
+    const writeChild = (msg: object) => {
+      if (!child.gone && !child.detached && !child.stdin.destroyed && child.stdin.writable && !child.stdin.writableEnded) {
+        child.stdin.write(`${JSON.stringify(msg)}\n`);
+      }
+    };
     const toolEvents = run.toolEvents ?? new Map<string, string>();
     run.toolEvents = toolEvents;
     let lines = 0;
@@ -3970,9 +4058,14 @@ async function codexReattach(task: Task, run: Run, provider: Provider, snap: Rel
             continue;
           }
           const fresh = lines > eng.lines;
-          // A request of the app-server (none should come): refused, as the live turn does; once only.
+          // A shared sign-in's token request (codextokens.ts): the owner's new token, as the live turn answers it.
+          if (fresh && auth && isTokenRefresh(m)) {
+            void tokenRefreshAnswer(m, auth).then(writeChild);
+            continue;
+          }
+          // Any other request of the app-server (none should come): refused, as the live turn does; once only.
           const reply = fresh ? serverRequestAnswer(m) : null;
-          if (reply) child.stdin.write(`${JSON.stringify(reply)}\n`);
+          if (reply) writeChild(reply);
           for (const e of mapper.feed(m)) {
             if (fresh) handleCodexEvent(task.id, provider, e, run.outcome, toolEvents, codexChangeCounts(task, run), live);
             else replayCodexOutcome(run.outcome, e);
@@ -5323,9 +5416,10 @@ function closeWhenSettled(run: Run) {
   if (run.idle && run.inbox.unread.size === 0 && run.live.size === 0) run.inbox.close();
 }
 
-/** The Claude login of the turn failed (expired, revoked, signed out): no turn of this session can work until it is fixed. */
+/** The Claude login of the turn failed (expired, revoked, signed out): no turn of this session can work until it is fixed.
+ *  Only with an error: without one the same words ("Not logged in to GitHub here") are the agent's answer. */
 function claudeLoginFailed(p: Provider, outcome: Pick<TurnOutcome, 'error' | 'lastText'>): boolean {
-  return p.kind === 'claude' && [outcome.error, outcome.lastText].some((t) => t && /^(API Error|Invalid API key|Not logged in|OAuth|Failed to authenticate)/i.test(t.trim()) && AUTH_ERROR.test(t));
+  return p.kind === 'claude' && !!outcome.error && [outcome.error, outcome.lastText].some((t) => t && /^(API Error|Invalid API key|Not logged in|OAuth|Failed to authenticate)/i.test(t.trim()) && AUTH_ERROR.test(t));
 }
 
 /** How long an idle session may keep a message from before a restart unacknowledged before it counts as lost. Claude
@@ -5878,6 +5972,7 @@ async function settleTurn(taskId: string, run: Run) {
   // Another provider's sign-in expired (Antigravity, Codex): like a quota hit, the task (also a bot's scheduled run)
   // moves on to the next ready provider, Claude first, instead of stopping with an error until the owner signs in.
   if (!outcome.limit && !outcome.aborted && getProvider(task.provider).kind !== 'claude' && signedOutError(outcome.error)) {
+    noteSignedOut(task, outcome.error!);
     outcome.limit = { text: outcome.error!, resetsAt: null, signedOut: true };
     outcome.error = null;
     codexRelogin(task);
@@ -6376,7 +6471,37 @@ async function oneShot(task: Task, o: { system: string; prompt: string; readFile
   if (engineOf(p) === 'loop') return loopOneShot(o.model ? { ...task, model: o.model } : task, p, o);
   if (engineOf(p) === 'codex') {
     const model = (o.model ?? (await fastModel()) ?? task.model) || undefined;
-    const thread = codexClient(task, p, {}, `td-judge-${randomUUID().replace(/-/g, '').slice(0, 16)}`).client.startThread({ model, workingDirectory: task.incognito ? INCOGNITO_HOME : task.cwd, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never' });
+    const unit = `td-judge-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const selected = codexAccount(task, p);
+    // A shared sign-in: the app-server with the owner's token (codextokens.ts), read-only, never a copy.
+    const brokered = codexBrokered(task, p, selected);
+    const brokerLaunch = brokered ? codexLaunch(task, p, {}, unit, false, brokered.selected) : null;
+    let execUnit = unit;
+    if (brokered && brokerLaunch?.bin) {
+      const as = appServerThread(() => spawn(brokerLaunch.bin!, ['app-server', '--listen', 'stdio://'], { env: brokerLaunch.env, stdio: ['pipe', 'pipe', 'pipe'] }), {
+        auth: brokered.auth,
+        model,
+        cwd: task.cwd,
+        config: { ...brokerLaunch.config, ...(p.baseUrl ? { openai_base_url: p.baseUrl } : {}), mcp_servers: {} },
+        sandbox: 'read-only',
+      });
+      try {
+        let text = '';
+        const { events } = await as.runStreamed(`${o.system}\n\n${o.prompt}`, { signal: o.abort?.signal });
+        for await (const e of events) {
+          if (e.type === 'item.completed' && e.item.type === 'agent_message') text = e.item.text;
+          if (e.type === 'turn.failed') throw new Error(e.error.message);
+          if (e.type === 'error') throw new Error(e.message);
+        }
+        return text;
+      } catch (e) {
+        // An app-server that cannot run it: exec below with a fresh unit, on a copy kept young (codexfresh.ts).
+        if (!(e instanceof AppServerUnavailable) || as.started) throw e;
+        execUnit = `td-judge-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+        if (selected.sharedFrom) await freshBeforeCopy(p, selected.sharedFrom);
+      }
+    } else if (selected.sharedFrom) await freshBeforeCopy(p, selected.sharedFrom);
+    const thread = codexClient(task, p, {}, execUnit, false, selected).client.startThread({ model, workingDirectory: task.incognito ? INCOGNITO_HOME : task.cwd, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never' });
     const r = await thread.run(`${o.system}\n\n${o.prompt}`, { signal: o.abort?.signal });
     return r.finalResponse;
   }
@@ -7583,7 +7708,7 @@ type RunSnap = {
 /** A Codex or agy turn under the relay, for the reattach: Codex's lines the service handled; agy's session, the id of
  *  its prompt request, the next request id, the text not in the chat yet, and its connectors. */
 type EngineSnap =
-  | { kind: 'codex'; lines: number; metered?: boolean; home?: CodexTurnHome; /** The turn runs on the app-server (codexturn.ts): its lines are JSON-RPC. */ proto?: 'appserver' }
+  | { kind: 'codex'; lines: number; metered?: boolean; home?: CodexTurnHome; /** The turn runs on the app-server (codexturn.ts): its lines are JSON-RPC. */ proto?: 'appserver'; /** A shared sign-in's source (Linux user) the token broker serves (codextokens.ts). */ from?: string }
   | { kind: 'antigravity' | 'acp'; sessionId: string; promptId?: number; steeredPromptIds?: number[]; nextId: number; text: string; servers: string[]; compactBefore?: number; /** An ACP agent's id (acp kind); unset: agy */ agent?: string };
 type RelaySnap = Omit<NonNullable<Task['relay']>, 'run' | 'engine'> & { run: RunSnap; engine?: EngineSnap };
 

@@ -5,7 +5,7 @@
 // model of your main provider. Server side: server/routes/speech.ts; pure rules: web/speech.ts.
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type SpeechCloudId, type SpeechPrefs, type SpeechStatus, type SpeechTestResult } from "./api.ts";
-import { micErrorHere, Recorder } from "./voice.ts";
+import { micErrorHere, micProblem, Recorder } from "./voice.ts";
 import { langLocale, useLang, useT } from "./i18n.ts";
 import { SetAdvanced, SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
 import { VoiceShortcuts } from "./VoiceShortcuts.tsx";
@@ -43,7 +43,14 @@ const CLOUD_ICON: Record<SpeechCloudId, () => React.ReactNode> = {
 
 /** The desktop app's calls for this computer (electron/preload.cjs): Apple Speech on a Mac, the microphone order. */
 type AppleOnMac = { available: boolean; why: "mac-only" | "needs-macos-26" | "not-in-build" | null; locales: string[]; on: boolean };
-type DesktopVoice = { appleSpeech?: () => Promise<AppleOnMac>; setAppleSpeech?: (on: boolean) => Promise<boolean>; appleSpeechTest?: (wav: ArrayBuffer) => Promise<SpeechTestResult>; setMics?: (order: string[]) => Promise<boolean> };
+type DesktopVoice = {
+  appleSpeech?: () => Promise<AppleOnMac>;
+  setAppleSpeech?: (on: boolean) => Promise<boolean>;
+  appleSpeechTest?: (wav: ArrayBuffer) => Promise<SpeechTestResult>;
+  setMics?: (order: string[]) => Promise<boolean>;
+  askPermission?: (kind: string) => Promise<boolean>;
+  permissions?: () => Promise<{ microphone?: boolean | null } | null>;
+};
 const desktop = (window as Window & { taskdeskApp?: DesktopVoice }).taskdeskApp;
 const APPLE = "Apple Speech"; // i18n-ignore (a product name)
 
@@ -505,7 +512,9 @@ function Microphones() {
     try {
       const st = await navigator.mediaDevices.getUserMedia({ audio: true });
       st.getTracks().forEach((t) => t.stop());
-    } catch {}
+    } catch (e) {
+      if (micProblem(e) === "blocked") await desktop?.askPermission?.("microphone").catch(() => {});
+    }
     void refresh();
   };
   return (
@@ -742,12 +751,20 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
   }, [state]);
   const [result, setResult] = useState<SpeechTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorBlocked, setErrorBlocked] = useState(false);
   const rec = useRef<Recorder | null>(null);
   useEffect(() => () => rec.current?.cancel(), []);
+  useEffect(() => {
+    if (!errorBlocked || !desktop?.permissions) return;
+    const check = () => void desktop.permissions?.().then((p) => { if (p?.microphone) { setError(null); setErrorBlocked(false); } }, () => {});
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [errorBlocked]);
   const start = async () => {
     if (rec.current) return;
     setResult(null);
     setError(null);
+    setErrorBlocked(false);
     setLevels([]);
     const r = new Recorder((l) => setLevels((x) => [...x.slice(-71), l]));
     // Before the mic opens: leaving the page cancels it then too.
@@ -756,6 +773,7 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
       await r.start();
     } catch (e) {
       rec.current = null;
+      setErrorBlocked(micProblem(e) === "blocked");
       return setError(micErrorHere(e, tr));
     }
     setStarted(Date.now());
@@ -808,7 +826,16 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
           </Button>
         )}
       </SetRow>
-      {error && <p className="speech-test-out speech-test-error">{error}</p>}
+      {error && (
+        <div className="speech-test-out speech-test-error" role="alert">
+          <span>{error}</span>
+          {errorBlocked && !!desktop?.askPermission && (
+            <Button size="sm" onClick={() => void desktop.askPermission?.("microphone")}>
+              {tr("Open Settings")}
+            </Button>
+          )}
+        </div>
+      )}
       {result && (
         <div className="speech-test-out">
           <p className="speech-test-text">{result.text || result.raw || tr("(no text)")}</p>

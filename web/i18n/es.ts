@@ -307,6 +307,7 @@ export const ES_CORE: Record<string, string> = {
   "A new chat with Repeat on · ⇧⌘E on New chat": "Un chat nuevo con Repetir activado · ⇧⌘E en Nuevo chat",
   "Nothing scheduled. Start a chat with Repeat on, or ask a chat to do something again and again.": "Nada programado. Inicia un chat con Repetir activado o pide a un chat que haga algo una y otra vez.",
   "Open its chat · ↵": "Abrir su chat · ↵",
+  "Send this chat back to Bots; its wake-ups go on · E": "Devolver este chat a Bots; sus rutinas continúan · E",
   "Send this chat back to Scheduled; its runs go on · E": "Devolver este chat a Programado; sus ejecuciones continúan · E",
   "From a chat’s done card. Ticking it here ticks it there too.": "Procede de la tarjeta de finalización de un chat. Marcarlo aquí también lo marca allí.",
   "Waiting for its next run": "Esperando su próxima ejecución",

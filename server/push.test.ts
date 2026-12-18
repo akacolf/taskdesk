@@ -54,6 +54,14 @@ test('message: the open question, or why the task waits', () => {
   assert.equal(message({ ...(task as object), pending: 'limit' } as never, []).body, 'Usage limit');
 });
 
+test('message: names, numbers and arrows keep their _, # and >; only Markdown marks go', () => {
+  const task = { ...base, id: 't', title: 'Fix login', owner: undefined };
+  const ask = message(task as never, [{ id: 'e', at: 1, kind: 'ask', question: 'Rename `user_id` in MAX_RETRIES, as #4512 says (a > b)?', options: [], links: [], commands: [] }] as never);
+  assert.equal(ask.body, 'Rename user_id in MAX_RETRIES, as #4512 says (a > b)?');
+  const done = message({ ...task, pending: 'done' } as never, [{ id: 'd', at: 1, kind: 'done', summary: '## _Shipped_ the `parse_date` fix\n> **Sign in** again' }] as never);
+  assert.equal(done.body, 'Done: Shipped the parse_date fix Sign in again');
+});
+
 test('devices: one entry per token, each person gets only theirs', () => {
   const tok = (c: string) => c.repeat(64);
   registerDevice({ token: tok('a'), name: 'iPhone' }, 'ann');
@@ -67,6 +75,13 @@ test('devices: one entry per token, each person gets only theirs', () => {
   assert.equal(devicesFor({ owner: 'ann' }, [{ token: tok('c'), env: 'development', person: null, at: 0 }]).length, 1); // single-user
   removeDevice(tok('b'));
   assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.TASKDESK_DATA!, 'push-devices.json'), 'utf8')).length, 1);
+});
+
+test('a device name cut at 80 keeps a whole emoji', () => {
+  const tok = 'e'.repeat(64);
+  const d = registerDevice({ token: tok, name: `${'a'.repeat(79)}📅` }, 'ann');
+  assert.equal(d.name, 'a'.repeat(79));
+  removeDevice(tok);
 });
 
 test('the phone’s own switch: a muted device gets nothing, and turning it on again (the next registration) brings it back', () => {

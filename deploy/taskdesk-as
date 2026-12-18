@@ -324,7 +324,7 @@ case "$mode" in incognito|incognito-put) incognito=1 ;; esac
 
 valid_unit "$unit" || die "invalid unit: $unit"
 
-cwd=$home secrets=0 term=xterm-256color box='' relay=0 tmpkey='' account='' shared_from='' engine=claude
+cwd=$home secrets=0 term=xterm-256color box='' relay=0 tmpkey='' account='' shared_from='' no_copy=0 engine=claude
 [ "$incognito" = 1 ] && cwd=/home/user
 envs=()
 seen_dashdash=0
@@ -387,6 +387,11 @@ while [ $# -gt 0 ]; do
       case "$mode" in codex|agy|acp-*) ;; *) die "--shared-from is for the modes codex, agy and acp-*" ;; esac
       valid_person "$shared_from" && grep -qxF -- "$shared_from" "$ALLOW" || die "shared-from person not allowed: $shared_from"
       ;;
+    --no-copy)
+      shift
+      [ "$mode" = codex ] || die "--no-copy is for the mode codex"
+      no_copy=1
+      ;;
     --relay)
       shift
       case "$mode" in claude|codex|agy|acp-*) ;; *) die "--relay is for the modes claude, codex, agy and acp-* (relay-modes) (relay-acp)" ;; esac
@@ -410,6 +415,7 @@ done
 [ "$seen_dashdash" = 1 ] || die "missing -- before argv"
 [ "$incognito" = 1 ] || [ -d "$cwd" ] || die "--cwd does not exist: $cwd"
 [ -z "$account" ] || [ "$mode" != incognito ] || [ "$engine" = agy ] || die "--account in the mode incognito is for --engine agy"
+[ "$no_copy" = 0 ] || { [[ $account == shared-* ]] && [ -z "$shared_from" ]; } || die "--no-copy needs a shared Codex --account without --shared-from"
 
 # Secrets on a terminal would be echoed back into the terminal output: only accept them on a pipe or file.
 if [ "$secrets" -gt 0 ] && [ -t 0 ]; then die "--secrets needs stdin that is not a terminal"; fi
@@ -723,7 +729,13 @@ child=("$exe")
 child+=("$@")
 # Codex wants its folder to exist: the person's own process makes it.
 # shellcheck disable=SC2016  # expanded inside the unit, not here
-if [ -n "$account" ] && { [ "$mode" = codex ] || { [ "$mode" = pty ] && [[ $account != antigravity-* ]]; }; }; then
+# A teammate's Codex on a shared sign-in (codex-nocopy): the server hands the owner's tokens over the app-server, so no
+# copy of the owner's auth.json may stay in the shared folder (a copy's refresh token, once used, signs the owner out).
+# With --no-copy (brokered starts only, never racing a concurrent --shared-from exec turn), the person's own process
+# removes an old copy at each start before Codex runs.
+if [ "$no_copy" = 1 ] && [ -n "$account" ] && [ "$mode" = codex ] && [[ $account == shared-* ]] && [ -z "$shared_from" ]; then
+  child=(/bin/sh -c '/bin/mkdir -p -m 0700 -- "$CODEX_HOME" && /bin/rm -f -- "$CODEX_HOME/auth.json" && exec "$@"' codex-home "${child[@]}")
+elif [ -n "$account" ] && { [ "$mode" = codex ] || { [ "$mode" = pty ] && [[ $account != antigravity-* ]]; }; }; then
   child=(/bin/sh -c '/bin/mkdir -p -m 0700 -- "$CODEX_HOME" && exec "$@"' codex-home "${child[@]}")
 fi
 # The agent's tools keep the person's git, GitHub, SSH and npm settings: links into the real home, made by the

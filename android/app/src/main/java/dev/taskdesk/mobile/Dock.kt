@@ -212,7 +212,10 @@ object Cards {
         // Whenever the agent is idle and no card is open, whatever the turn ended with (also a question or an error).
         if (busy || status != "input") return null
         if (dock.card != null || events.any { it.kind == "ask" && it.answered != true && it.closed == null && it.hidden == null }) return null
-        val last = events.lastOrNull { it.hidden == null && it.kind in setOf("user", "ask", "done", "assistant") }
+        val last = events.lastOrNull {
+            it.hidden == null &&
+                ((it.kind == "user" && it.by != "system" && it.by != "orchestrator") || it.kind in setOf("ask", "done", "assistant"))
+        }
         return if (last?.kind == "assistant") last.id else null
     }
 
@@ -235,6 +238,11 @@ object Cards {
         return sent > 0 || fold == cardId
     }
 
+    /** Text without Markdown marks, line by line: `_` only as emphasis, `#`/`>` only where they start a heading or a
+     *  quote, so `parse_date`, "#4512" and "a > b" keep theirs (web/headline.ts `noMarks`, as `foldLineText`). */
+    fun noMarks(text: String): String =
+        text.lineSequence().joinToString("\n") { it.replace(LINE_MARK, "").replace(EMPHASIS, "$1$3").replace(Regex("[*`]"), "") }
+
     /** What the folded line of the open card says (web/dock.ts `foldLineText`). */
     fun foldLineText(card: ChatEvent): String {
         // `_` only as emphasis, `#`/`>` only where they start a heading or a quote: `parse_date`, "#4512" and "a > b" stay.
@@ -249,12 +257,15 @@ object Cards {
     }
 
     private val EMPHASIS = Regex("""(^|[^\p{L}\p{N}_])(__?)(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}_])""")
+    private val LIST_MARK = Regex("""^[>+\-\s]*(?:\d{1,9}[.)]\s+)?""")
     private val LINE_MARK = Regex("""^\s*(?:>\s*|#{1,6}(?:\s+|$))*""")
 
     /** The first sentence of a done card's summary: what an older done card folds to. */
     fun firstSentence(text: String): String {
         // `_`/`__` only as emphasis: an underscore inside a name (`parse_date`) stays (web/headline.ts `noMarks`).
         val t = text.trim().replace(EMPHASIS, "$1$3").replace(Regex("[*`#]"), "").lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim()
+            // A list or quote mark ("- ", "1. ") is not the first sentence (web/headline.ts).
+            .replace(LIST_MARK, "")
         val m = Regex("""^(.+?[.!?])(\s|$)""").find(t)
         return m?.groupValues?.get(1) ?: t
     }

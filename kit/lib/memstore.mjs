@@ -87,11 +87,29 @@ export function parseNote(text) {
   if (!m) return { meta: {}, body: text.trim() }
   const meta = {}
   let block = null
-  for (const line of m[1].split(/\r?\n/)) {
+  let last = null // the top key whose plain value an indented line may go on
+  const lines = m[1].split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
     const top = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line)
     const sub = /^\s+([A-Za-z_][\w-]*):\s*(.*)$/.exec(line)
+    // A YAML block value (`description: >-` or `|` and its indented lines below): the lines are the value.
+    const scalar = top && /^([|>])[-+]?\d*[-+]?\s*$/.exec(top[2])
+    if (scalar) {
+      const own = []
+      while (i + 1 < lines.length && (/^\s+\S/.test(lines[i + 1]) || !lines[i + 1].trim())) own.push(lines[++i])
+      while (own.length && !own.at(-1).trim()) own.pop()
+      const indent = Math.min(...own.filter((l) => l.trim()).map((l) => /^\s*/.exec(l)[0].length))
+      const text = own.map((l) => l.slice(indent).trimEnd())
+      // `>` folds: lines join with a space, an empty line is a new line. `|` keeps the lines.
+      meta[top[1]] = scalar[1] === '|' ? text.join('\n') : text.join('\n').replace(/([^\n])\n(?=[^\n])/g, '$1 ').replace(/\n\n/g, '\n')
+      block = null
+      last = null
+      continue
+    }
     if (top) {
       const v = unquote(top[2])
+      last = v === '' || /^["']/.test(top[2].trim()) ? null : top[1]
       if (v === '') {
         block = top[1]
         meta[block] = meta[block] ?? {}
@@ -100,6 +118,8 @@ export function parseNote(text) {
         meta[top[1]] = v
       }
     } else if (sub && block) meta[block][sub[1]] = unquote(sub[2])
+    // A plain value that goes on on the next, indented line ("description: Long text\n  that goes on").
+    else if (!sub && last && /^\s+\S/.test(line)) meta[last] += ` ${line.trim()}`
   }
   const md = typeof meta.metadata === 'object' ? meta.metadata : {}
   return {
@@ -124,7 +144,9 @@ const unquote = (v) => {
       return JSON.parse(v)
     } catch {}
   }
-  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) return v.slice(1, -1).replace(/\\"/g, '"')
+  // YAML's single quotes write a quote inside as two: 'Don''t push to main'.
+  if (v.length > 1 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'")
+  if (v.length > 1 && v.startsWith('"') && v.endsWith('"')) return v.slice(1, -1).replace(/\\"/g, '"')
   return v
 }
 const yamlValue = (v) => (/^[\w./@~ -]*$/.test(v) && !/^\s|\s$/.test(v) && v !== '' ? v : JSON.stringify(v))

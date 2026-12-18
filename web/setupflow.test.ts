@@ -250,11 +250,15 @@ test('S2 recommends Hetzner in Europe and DigitalOcean elsewhere', () => {
   assert.equal(recommendedHost(undefined), 'digitalocean');
 });
 
-test('Welcome tour from the menu asks for Mac permissions only on a local Mac service', () => {
+test('Welcome tour from the menu asks for Mac permissions in the Mac app, also on a server', () => {
+  // `mac`: the Mac app that reads Cua Driver on the Mac itself (canAllowMac); on a server an older one passes false.
   for (const onServer of [true, false]) {
     const ctx = menuTourContext(true, onServer);
     const question = begin(ctx, 'computer');
-    assert.equal(forward(question, ctx, { computerUse: true }).flow.at, onServer ? 'intro' : 'access');
+    assert.equal(forward(question, ctx, { computerUse: true }).flow.at, 'access');
     assert.equal(forward(question, ctx, { computerUse: false }).flow.at, 'intro');
   }
+  // The Windows or Linux app on a server (no macOS permissions): the yes goes on to the launch screen.
+  const pc: Ctx = { app: false, onServer: true, canLocal: false, computer: true, mac: false, bring: true, keys: true };
+  assert.equal(forward(begin(pc, 'computer'), pc, { computerUse: true }).flow.at, 'intro');
 });

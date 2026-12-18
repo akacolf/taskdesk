@@ -12,6 +12,8 @@ final class ServerInfoTests: XCTestCase {
         var summary: [Summary]
         var appVersion: [AppVersion]
         var serverVersion: [ServerVersion]
+        var meshNotice: [MeshNoticeCase]
+        struct MeshNoticeCase: Decodable { var name: String; var `in`: MeshSwitchFacts?; var out: ServerInfo.MeshNotice? }
         struct AppVersion: Decodable { struct In: Decodable { var version: String?; var build: String? }; var name: String; var `in`: In; var out: String? }
         struct ServerVersion: Decodable { struct In: Decodable { var version: String?; var commit: String? }; var name: String; var `in`: In; var out: String? }
         struct Update: Decodable { var name: String; var `in`: Facts?; var out: ServerInfo.Label? }
@@ -44,6 +46,10 @@ final class ServerInfoTests: XCTestCase {
             let b = c.in.behind.map { VersionInfo.Behind(commits: $0.commits ?? 0, stale: $0.stale) }
             XCTAssertEqual(ServerInfo.summary(offline: c.in.offline ?? false, update: update(c.in.update), behind: b), c.out, c.name)
         }
+    }
+
+    func testMeshNoticeCases() throws {
+        for c in try cases().meshNotice { XCTAssertEqual(ServerInfo.meshNotice(c.in), c.out, c.name) }
     }
 
     func testVersionCases() throws {

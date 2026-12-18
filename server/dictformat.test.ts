@@ -74,3 +74,13 @@ test('applySnippets: a cue inside another snippet\'s text is left alone; several
   // Snippet text with $-patterns is inserted as written.
   assert.equal(applySnippets('price my price', [{ cue: 'my price', text: '$& $1' }]).text, 'price $& $1');
 });
+
+test('spokenMarks: a bracket or quote keeps the sentence end the person said around it', () => {
+  assert.equal(spokenMarks('We meet tomorrow open bracket maybe close bracket. Then we eat.'), 'We meet tomorrow (maybe). Then we eat.');
+  assert.equal(spokenMarks('Er sagte Anführungszeichen unten ja Anführungszeichen oben. Dann ging er.'), 'Er sagte „ja“. Dann ging er.');
+  assert.equal(spokenMarks('It was good. Open bracket really close bracket'), 'It was good. (really)');
+  // A comma whisper put around the marks still goes; one after the closing bracket is the person's.
+  assert.equal(spokenMarks('We meet tomorrow, open bracket, maybe, close bracket, then we eat.'), 'We meet tomorrow (maybe), then we eat.');
+  assert.equal(spokenMarks('Klammer auf. siehe oben. Klammer zu'), '(siehe oben)');
+  assert.equal(spokenMarks('Is it done question mark. Yes.'), 'Is it done? Yes.');
+});

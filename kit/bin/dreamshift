@@ -229,9 +229,12 @@ const [cmd, ...rest] = process.argv.slice(2)
 // command it starts, and not past a `--`.
 const wantsHelp = cmd !== 'run' && rest.slice(0, rest.includes('--') ? rest.indexOf('--') : undefined).some(a => a === '--help' || a === '-h')
 const flag = f => rest.includes(f)
+// A value comes after its option (`--pr 42`) or after `=` (`--pr=42`), as most commands take it; positional() leaves
+// both forms out.
 const opt = f => {
   const i = rest.indexOf(f)
-  return i >= 0 ? rest[i + 1] : undefined
+  if (i >= 0) return rest[i + 1]
+  return rest.find(a => a.startsWith(`${f}=`))?.slice(f.length + 1)
 }
 const positional = () => rest.filter((a, i) => !a.startsWith('--') && !rest[i - 1]?.match(/^--(name|profile|profile-dir|user|memory|person|port|redirect|finish|account|email|note|where|url|pr|repo|by|session|minutes|coordinator-dir|coordinator-port|usage-threshold|context-window|context-threshold|partner-name|partner-slack|partner-dm|partner-interval|at|signed-in-at|hash|service|remote|local|host|slug|client-id|client-secret-key|parts|dir)$/))
 

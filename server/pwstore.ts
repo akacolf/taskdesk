@@ -1043,7 +1043,7 @@ export async function copyConnected(person: string, from: unknown, to: unknown, 
   }
   const r = importItems(person, v.slug, items, `connected:${src.manager}`, false, token);
   const after = mustRead(person, v.slug);
-  after.from = { vault: src.slug, sync, at: Date.now(), count: items.length, ...(failed ? { error: `${failed} items could not be read` } : {}) };
+  after.from = { vault: src.slug, sync, at: Date.now(), count: items.length, ...(failed ? { error: failed === 1 ? '1 item could not be read' : `${failed} items could not be read` } : {}) };
   write(person, after);
   return { ...r, failed: r.failed + failed };
 }

@@ -98,7 +98,8 @@ export function Onboarding({
     if (!firstRun) return;
     api.sessionSources().then((r) => setHasSessions(rowsOf(r.sources).length > 0), () => setHasSessions(false));
   }, [firstRun]);
-  const mac = canAllowMac();
+  // The Mac app on a server only with its own Cua Driver calls (an older one leaves the permissions to the setup chat).
+  const mac = canAllowMac(server);
   // What holds for this window (web/setupflow.ts Ctx). The server phase only in the desktop app on its own computer
   // (not a server). ⌘K › Welcome tour: the computer-use question and the three things only.
   // The tour from the menu needs nothing of the setup info: it starts at once, also while /api/setup is slow or fails.
@@ -298,9 +299,16 @@ export function Onboarding({
     }
     if (at === 'model') record('model', ready ? 'done' : 'skip');
     else if (at === 'github') record('github', ghLogin ? 'done' : 'skip');
-    else if (at === 'access') record(at, 'done');
+    else if (at === 'access') {
+      record(at, 'done');
+      // Outside the server-tracked first run (⌘K › Welcome tour, or an older server), record() is a no-op: save here.
+      if (!firstRun || remote.current === false) {
+        void api.saveSettings({ features: { computerUse: true } }).catch(() => {});
+        void api.setupItem('cua', 'unskip').catch(() => {});
+      }
+    }
     go();
-  }, [at, who, suggestedName, uses, record, go, ready, ghLogin]);
+  }, [at, who, suggestedName, uses, record, go, ready, ghLogin, firstRun]);
   // The practice is over (or skipped): the flow picks the next setup screen.
   const practiced = useCallback(() => {
     if (firstRun) return next();
@@ -310,8 +318,9 @@ export function Onboarding({
   const skip = useCallback(() => {
     if (!at || at === END) return;
     for (const s of STEP_OF[at] ?? []) if (s !== 'use') record(s, 'skip');
+    if (at === 'access' && (!firstRun || remote.current === false)) void api.setupItem('cua', 'skip').catch(() => {});
     go();
-  }, [at, record, go]);
+  }, [at, record, go, firstRun]);
   // Computer use or not: saved at once (Settings › Your computer › Computer use), then on; a no leaves the permissions out.
   const [cu, setCu] = useState<boolean | null>(null);
   const pickComputer = useCallback(
@@ -321,7 +330,7 @@ export function Onboarding({
       record('computer', on ? 'done' : 'skip', on ? 'on' : undefined);
       const permissions = isShown('access', ctx, { ...flow.answers, computerUse: on });
       // A yes with the permissions screen next only answers the question (#1373): that screen turns it on. A no, or a
-      // yes without that screen (the desktop app on a server), is saved at once.
+      // yes without that screen (Windows or Linux on a server, or an older Mac app), is saved at once.
       if (!on || !permissions) void api.saveSettings({ features: { computerUse: on } }).catch(() => {});
       void api.setupItem('cua', on ? 'unskip' : 'decline').catch(() => {});
       if (on && !permissions && firstRun) record('access', 'skip');
@@ -344,10 +353,10 @@ export function Onboarding({
     if (!ctx || !firstRun) return null;
     const steps = ['hello', 'use', 'model', 'github'];
     if (ctx.computer) steps.push('computer');
-    if (ctx.mac && !server) steps.push('access');
+    if (ctx.mac) steps.push('access');
     steps.push('intro');
     return steps;
-  }, [ctx, firstRun, server]);
+  }, [ctx, firstRun]);
   useEffect(() => {
     if (!registered) return;
     let gone = false;
@@ -631,7 +640,7 @@ export function Onboarding({
 
       {at === 'access' && (
         <WizardScreen id={at} mascot={say} title={tr('Allow two macOS permissions')} lede={tr('macOS asks for two permissions for Cua Driver, the helper agents use for apps. Press Allow: a window walks you through both, and the tick turns on by itself.')} foot={foot}>
-          <AllowMac only="computer" />
+          <AllowMac only="computer" onServer={server} />
         </WizardScreen>
       )}
 

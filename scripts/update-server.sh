@@ -134,6 +134,16 @@ on_exit() {
 }
 trap on_exit EXIT
 
+# A server from before its Dreamshift network (it used Tailscale, gone since TAS-298) switches over by itself after a
+# run that ended well: scripts/server/mesh-auto.sh decides whether it is due (once, then after a new version or a day,
+# at once with Update now) and notes the result for the app's admins. It never fails the update.
+mesh_auto() {
+  [ -x "$ROOT/scripts/server/mesh-auto.sh" ] || return 0
+  local args=()
+  [ "${NOW:-0}" = 1 ] && args+=(--now)
+  "$ROOT/scripts/server/mesh-auto.sh" "${args[@]+"${args[@]}"}" 8>&- || echo "The Dreamshift network step stopped with an error (exit $?); the update itself is done."
+}
+
 # Requests from the app: plain words in the service's folder, read as text only (never followed as links), checked
 # against the allowed words, then removed.
 take() {  # take <name>: prints the word and removes the request
@@ -285,6 +295,7 @@ if [ "$(git_root rev-parse "$NEW")" = "$(git_root rev-parse HEAD)" ] && [ "$RETR
   "$ROOT/scripts/install-server.sh"
   rm -f "$STATE_DIR/failed-at"
   status updated "Installed $BEFORE." updated
+  mesh_auto
   exit 0
 fi
 if [ "$(git_root rev-parse "$NEW")" = "$(git_root rev-parse HEAD)" ] && [ "${FORCE:-0}" != 1 ]; then
@@ -293,6 +304,7 @@ if [ "$(git_root rev-parse "$NEW")" = "$(git_root rev-parse HEAD)" ] && [ "${FOR
     echo "Up to date ($BEFORE), but automatic updates are not set up yet: installing once to set them up."
     "$ROOT/scripts/install-server.sh"
     status current "Up to date. Automatic updates are set up."
+    mesh_auto
     exit 0
   fi
   if [ "$AUTO" = 1 ] && [ -n "$LIVE" ] && [ "$LIVE" != "$(git_root rev-parse HEAD)" ]; then
@@ -301,6 +313,7 @@ if [ "$(git_root rev-parse "$NEW")" = "$(git_root rev-parse HEAD)" ] && [ "${FOR
   fi
   status current "Up to date."
   [ "$AUTO" = 1 ] || echo "Already up to date ($BEFORE). FORCE=1 installs again anyway."
+  mesh_auto
   exit 0
 fi
 
@@ -348,3 +361,4 @@ status updating "Installing $AFTER."
 rm -f "$STATE_DIR/failed-at"
 if [ "$RESTARTS" = 1 ] && [ -d "$STATE_DIR" ]; then date +%s >"$STATE_DIR/restarted-at"; fi
 status updated "Updated $BEFORE → $AFTER." updated
+mesh_auto

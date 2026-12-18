@@ -412,11 +412,12 @@ export function allowed(method: string, parts: string[]): boolean {
   // The phone is the person's own (its bearer token), never an agent: mesh.ts refuses agents for both.
   // Shares: a link to the server's own page on another port opens by sharing that port first (web/netlinks.ts `port`).
   // Settings › Environments › Shared links: the list (GET /api/mesh/shares) and Stop (DELETE /api/mesh/shares/<id>).
+  // The admin's notice after the server switched to the network: closing it (POST /api/mesh/switch-seen, meshswitch.ts).
   // No /api/mobile here: a phone adds another phone only with the Dreamshift network's join code (POST /api/mesh/join).
   // System health notice (GET /api/system, POST /api/system/fix — routes/system.ts lets only an admin start a fix)
   // and Settings › Environments › Load (GET /api/system/history, read only).
   if (parts[1] === 'system') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && ((parts[2] === 'history' && method === 'GET') || (parts[2] === 'fix' && method === 'POST')));
-  if (parts[1] === 'mesh') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && parts[2] === 'shares' && method === 'GET') || (parts.length === 3 && (parts[2] === 'join' || parts[2] === 'shares') && method === 'POST') || (parts.length === 4 && (parts[2] === 'devices' || parts[2] === 'shares') && method === 'DELETE') || (parts.length === 5 && parts[2] === 'devices' && parts[4] === 'rename' && method === 'POST');
+  if (parts[1] === 'mesh') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && parts[2] === 'shares' && method === 'GET') || (parts.length === 3 && (parts[2] === 'join' || parts[2] === 'shares' || parts[2] === 'switch-seen') && method === 'POST') || (parts.length === 4 && (parts[2] === 'devices' || parts[2] === 'shares') && method === 'DELETE') || (parts.length === 5 && parts[2] === 'devices' && parts[4] === 'rename' && method === 'POST');
   // Settings › AI providers › Preferred AI model: the model new tasks start on, or Automatic (routes/accounts.ts).
   if (parts[1] === 'use' && parts.length === 2) return method === 'POST';
   // Settings › Passwords and keys: the person's own vaults as the web lists them (no secrets: those stay sealed), a

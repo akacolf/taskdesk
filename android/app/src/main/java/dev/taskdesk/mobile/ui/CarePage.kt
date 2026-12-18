@@ -286,7 +286,7 @@ private fun FailureRow(f: CareFailure, openTask: (String) -> Unit, openUrl: (Str
             // i18n-ignore: the kind is translated by CareRules, the rest is data
             Text("${CareRules.kindLabel(f.kind)} · ${f.title}${if (f.count > 1) " · ${f.count}×" else ""}", color = p.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(f.note?.let { tr("Found: {note}", "note" to it) } ?: f.text, style = MaterialTheme.typography.bodySmall, color = p.inkFaint, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(f.last.toLong())), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
+            Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(f.last.toLong())), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
         }
         val color = when (st.tone) { "ok" -> p.live; "now" -> p.info; "warn" -> p.danger; else -> p.inkFaint }
         val url = f.report?.url

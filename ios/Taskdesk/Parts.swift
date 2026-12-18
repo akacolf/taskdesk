@@ -154,7 +154,7 @@ enum StatusKind: String, CaseIterable {
     }
 }
 
-/// Chat and Bot icons keep the same footprint in lists, topic bars and tab items.
+/// Chat and Bot icons keep the same footprint in lists and topic bars (tab bars keep uniform bar icons).
 enum ChatIcon {
     static let size: CGFloat = 32
 }
@@ -191,6 +191,7 @@ struct StatusMark: View {
                 WorkWave(dotSize: size == .row ? 7 : 5)
             } else if size == .row {
                 Image(systemName: kind.symbol).resizable().scaledToFit().foregroundStyle(kind.color)
+                    .padding(ChatIcon.size * 0.1) // same optical size as a Bot face, which has its own margin
             } else {
                 Image(systemName: kind.symbol).font(.system(size == .inline ? .body : .footnote).weight(.regular)).foregroundStyle(kind.color)
             }

@@ -15,6 +15,7 @@ import { StarPrompt, StarTick } from "./StarPrompt.tsx";
 import { noteSent } from "./star.ts";
 import { KeyHint } from "./KeyHint.tsx";
 import { OFF_KEY as KEY_HINTS_OFF } from "./keyhints.ts";
+import { ComposingGate, composingNow, setComposingNow } from "./composing.tsx";
 import { cloneElement, Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { runNextNow, runJobNow, toggleAllJobs, toggleJob } from "./jobs.tsx";
 import {
@@ -102,7 +103,7 @@ import { forLists, linkTarget, mainOf, readSidePicks, shownSide, sideChatCounts,
 import { giveSideInput, setSideRoot, sideOwns } from "./chatowner.ts";
 import { SideTabs } from "./SideTabs.tsx";
 import { Peek } from "./Peek.tsx";
-import { RESYNC_MS, loadRetryMs, mergeLoaded, mergeSome } from "./tasksync.ts";
+import { RESYNC_MS, forkedTitle, loadRetryMs, mergeLoaded, mergeSome } from "./tasksync.ts";
 import { amAdmin, canDo, filterTasks, isMine, nextWho, isMultiplayer, myBot, myId, onlyText, personName, setMe, showRowOwner, teammateNote, type Me, type OwnerAction, type Who } from "./team.ts";
 import { HANDOVER_EVENT, OFFER_HEAD, handoverShown, offeredToMe, withOffers } from "./takeover.ts";
 import { Avatar } from "./Team.tsx";
@@ -227,7 +228,7 @@ const srvBeforeOf = (): ServerBefore | undefined => {
 };
 import { dockOf, withNote } from "./dock.ts";
 import { DOCK_KEY } from "./Dock.tsx";
-import { appVersionLabel, behindLabel, serverVersionLabel, updateLabel } from "./serverinfo.ts";
+import { appVersionLabel, behindLabel, meshNotice, serverVersionLabel, updateLabel } from "./serverinfo.ts";
 import { desktopReporter, deviceId, deviceRows, type SeenDevice } from "./devices.ts";
 import { clientOs, computerLabel, computerName } from "./device.ts";
 import { isTyping, inOverlay } from "./typing.ts";
@@ -1541,7 +1542,8 @@ export function App() {
   // The reply box shows only after ↵ (or R) and closes on esc; a send keeps it open for the next message, like a chat app,
   // except a reply that takes the task out of Needs you (`decided`): then it closes, so → (Next task) and the other keys
   // work at once without esc. While it is open no single-key shortcut runs.
-  const [composing, setComposing] = useState(false);
+  // The reply box open or closed: a store (composing.tsx), so opening it does not re-render the whole app.
+  const setComposing = setComposingNow;
   // The person clicked outside the open reply box: keys are shortcuts again (X stops, E archives), not text for the box.
   const leftComposer = useRef(false);
   useEffect(() => {
@@ -1569,10 +1571,10 @@ export function App() {
     leftComposer.current = true;
     setComposing(false);
   }, []);
-  // ⌘⇧M / ⌘⇧E while the reply box is folded: open it, then its model picker (ModelPicker.tsx handles them once open).
+  // ⌘⇧M / ⌘⇧E while the reply box is inactive: make it active, then open its model picker (ModelPicker.tsx handles them once open).
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (composing || !selected || !(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey || (e.code !== "KeyM" && e.code !== "KeyE")) return;
+      if (composingNow() || !selected || !(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey || (e.code !== "KeyM" && e.code !== "KeyE")) return;
       e.preventDefault();
       openComposer();
       const ev = e.code === "KeyE" ? OPEN_MODEL_EFFORT : OPEN_MODEL_PICKER;
@@ -1580,7 +1582,7 @@ export function App() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [composing, selected, openComposer]);
+  }, [selected, openComposer]);
   // A task just started from New task or a newly opened side chat opens with the reply box open and focused.
   useEffect(() => {
     if (selected && openOnSelect.current === selected) {
@@ -1710,8 +1712,6 @@ export function App() {
       window.removeEventListener("taskdesk:dictation-live", onLive);
     };
   }, [selected, openComposer]);
-  const composingRef = useRef(false);
-  composingRef.current = composing;
 
   const flashRef = useRef<(t: string, o?: { undo?: boolean; next?: string; open?: string }) => void>(() => {});
   const flash = useCallback((text: string, opts?: { undo?: boolean; next?: string; open?: string }) => {
@@ -2152,7 +2152,7 @@ export function App() {
       const t: Task = {
         ...from,
         id,
-        title: `${from.title} (fork)`.slice(0, 90),
+        title: forkedTitle(from.title),
         status: "input",
         pending: "reply",
         busy: false,
@@ -2214,7 +2214,7 @@ export function App() {
         if (a.lid === false) {
           say(a.working ? tr(a.working === 1 ? "Keep awake on: the computer stays awake while {n} chat works." : "Keep awake on: the computer stays awake while {n} chats work.", { n: a.working }) : tr("Keep awake on: the computer stays awake while a chat works."));
         } else {
-          say(a.working ? tr(a.working === 1 ? "Keep awake on: the computer stays awake while {n} chat work, lid closed too." : "Keep awake on: the computer stays awake while {n} chats work, lid closed too.", { n: a.working }) : tr("Keep awake on: the computer stays awake while a chat works, lid closed too."));
+          say(a.working ? tr(a.working === 1 ? "Keep awake on: the computer stays awake while {n} chat works, lid closed too." : "Keep awake on: the computer stays awake while {n} chats work, lid closed too.", { n: a.working }) : tr("Keep awake on: the computer stays awake while a chat works, lid closed too."));
         }
       })
       .catch((e) => {
@@ -2705,12 +2705,25 @@ export function App() {
   // Places are a Developer thing (features.ts); off, tasks run where Dreamshift puts them.
   const placesShown = devOn && (amAdmin() || otherPlaces !== 0);
   const caps: Caps = { ...srvCaps, multiplayer: mp, server, electron: inElectron, updater: updateReady || !!macUpdater() || srvUpdater };
+  // Settings › Team: an admin of a shared server, as before; on a server for one person that person (caps.team), who sees
+  // there how the server becomes a team server. Never on a computer's own install.
+  const teamShown = mp ? !!me?.admin : !!me && !me.multiplayer && caps.team === true;
   const [updateIn, setUpdateIn] = useState(UPDATE_IDLE_MS / 1000);
   // The desktop app downloaded its own new version in the background (Windows, the Mac app, the Linux AppImage): it is
   // applied when the app restarts. A quiet banner says so until the person restarts (⇧U) or closes it for this version
   // (#1180); Settings › Updates and system › Version keeps showing it.
   const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
   const [appUpdateClosed, setAppUpdateClosed] = useState<string | null>(() => sessionStorage.getItem(APP_UPDATE_CLOSED_KEY));
+  // The admins' notice about the server's automatic switch to the Dreamshift network (serverinfo.ts meshNotice, the
+  // same words on the phones): closing the "switched" one is kept per person on the server (it goes on every app); the
+  // missing-network one closes for this session only and comes back at the next start while the network is missing.
+  const [meshClosed, setMeshClosed] = useState(() => sessionStorage.getItem("td-mesh-notice-closed") === "1");
+  const meshNote = meshClosed ? null : meshNotice(me?.meshSwitch);
+  const closeMeshNote = () => {
+    if (me?.meshSwitch?.state === "switched") void api.meshSwitchSeen().then(() => window.dispatchEvent(new Event(ME_EVENT))).catch(() => {});
+    else sessionStorage.setItem("td-mesh-notice-closed", "1");
+    setMeshClosed(true);
+  };
   useEffect(() => {
     const d = desktopUpdater();
     if (!d?.onAppUpdate) return;
@@ -2730,7 +2743,7 @@ export function App() {
     let first: string | null = null;
     let ready = false;
     let tick: ReturnType<typeof setInterval> | null = null;
-    const quiet = () => !isTyping() && !composingRef.current;
+    const quiet = () => !isTyping() && !composingNow();
     const tryReload = () => {
       if (!ready || !quiet()) return;
       if (document.hidden || !document.hasFocus() || Date.now() - lastInput.current > UPDATE_IDLE_MS) location.reload();
@@ -2917,6 +2930,9 @@ export function App() {
           // My logins changed (server/logins.ts): the sidebar warning, and a notice when something newly broke.
           setBrokenLogins(Number(msg.broken) || 0);
           if (msg.notice) flashRef.current(serverText(`Login needs you: ${msg.notice} · ⇧M`));
+        } else if (msg.type === "device-joined") {
+          // A new device on my Dreamshift network (server/meshwatch.ts): told, so a join I did not make does not stay unseen.
+          if (typeof msg.notice === "string") flashRef.current(serverText(msg.notice));
         } else if (msg.type === "inbox") {
           // The Inbox changed (server/inbox.ts): the page and the sidebar's count read it again.
           window.dispatchEvent(new Event(INBOX_EVENT));
@@ -5767,7 +5783,7 @@ export function App() {
         label: tr("Connectors…"),
         group: "Dreamshift",
         keys: "⇧ M",
-        hint: accessNeeds.connectors ? tr("{n} need you", { n: accessNeeds.connectors }) : mp ? undefined : tr("Per folder"),
+        hint: accessNeeds.connectors ? tr(accessNeeds.connectors === 1 ? "{n} needs you" : "{n} need you", { n: accessNeeds.connectors }) : mp ? undefined : tr("Per folder"),
         run: () => setConnectors(true),
       },
       {
@@ -6238,7 +6254,7 @@ export function App() {
         label: tr("Add a person to this server…"),
         group: "Dreamshift",
         keys: undefined,
-        when: mp && !!me?.admin,
+        when: teamShown,
         hint: tr("Settings › Team: a new person gets their own chats, keys and connectors"),
         run: () => setSettings("people"),
       },
@@ -6527,7 +6543,7 @@ export function App() {
         id: `live-end-${a.id}`,
         label: tr("End now: {what}", { what: liveName(a, tr) }),
         group: "Dreamshift",
-        hint: liveLine(a, tr, (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })),
+        hint: liveLine(a, tr, (ms) => new Date(ms).toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" })),
         run: () => void endLive(a).then(() => flash(tr("Ended."))).catch((e) => flash((e as Error).message)),
       })),
       // "Steps in the chat" (Settings › App): one command per mode, the one in effect marked.
@@ -6620,6 +6636,7 @@ export function App() {
     events,
     denied,
     mp,
+    teamShown,
     who,
     macPage,
     brokenLogins,
@@ -6941,9 +6958,9 @@ export function App() {
           return;
         else if (sideOwns() && sideComposingRef.current)
           setSideComposing(false);
-        else if (composing && !sideOwns() && !document.activeElement?.closest(".term") && !window.dispatchEvent(new Event(DROP_QUOTE, { cancelable: true })))
+        else if (composingNow() && !sideOwns() && !document.activeElement?.closest(".term") && !window.dispatchEvent(new Event(DROP_QUOTE, { cancelable: true })))
           return; // the reply box's quote went; the box stays open (quote.ts)
-        else if (composing && !sideOwns() && !document.activeElement?.closest(".term"))
+        else if (composingNow() && !sideOwns() && !document.activeElement?.closest(".term"))
           setComposing(false);
         else if (isTyping() && !document.activeElement?.closest(".term"))
           (document.activeElement as HTMLElement).blur();
@@ -6985,7 +7002,7 @@ export function App() {
       // The side chat in the side panel has the input: the task keys act on it (`kt`), never on the main chat behind it.
       const sideKeys = sideOwns() && !!sideChatRef.current;
       const kt = sideKeys ? sideChatRef.current : task;
-      if (composing && !leftComposer.current && !sideKeys) {
+      if (composingNow() && !leftComposer.current && !sideKeys) {
         if (e.key.length === 1 || e.key === 'Enter') composerRef.current?.focus();
         return;
       }
@@ -7173,7 +7190,6 @@ export function App() {
     task,
     events,
     query,
-    composing,
     openComposer,
     move,
     switchTab,
@@ -7295,10 +7311,10 @@ export function App() {
       memory: {},
       // Listed also while the assistant is off: its switch sits on top of the page (a module goes with its domain).
       chats: chatApps.length ? { state: chatsWarn ? "Needs you" : chatsLinked ? tr("{n} linked", { n: chatsLinked }) : undefined, warn: chatsWarn } : assistantOn ? {} : { state: tr("Off") },
-      connectors: mp ? { id: "logins", keys: "⇧M", state: accessNeeds.connectors ? tr("{n} need you", { n: accessNeeds.connectors }) : undefined, warn: accessNeeds.connectors > 0 } : { keys: "⇧M" },
+      connectors: mp ? { id: "logins", keys: "⇧M", state: accessNeeds.connectors ? tr(accessNeeds.connectors === 1 ? "{n} needs you" : "{n} need you", { n: accessNeeds.connectors }) : undefined, warn: accessNeeds.connectors > 0 } : { keys: "⇧M" },
       // Website logins and the keys programs use are one section on every app: Keys is a page inside Passwords and
       // keys (the spec's `parent`), opened from the row under its switch. A key that needs you shows on the section's row.
-      passwords: { keys: "G P", ...pwEntry, ...(accessNeeds.secrets ? { state: tr("{n} need you", { n: accessNeeds.secrets }), warn: true } : {}) },
+      passwords: { keys: "G P", ...pwEntry, ...(accessNeeds.secrets ? { state: tr(accessNeeds.secrets === 1 ? "{n} needs you" : "{n} need you", { n: accessNeeds.secrets }), warn: true } : {}) },
       secrets: { keys: "G K" },
       // The browser agents use: on a server its live view, network exits and sites signed out after each task; on a computer the Dreamshift Chrome profile.
       browser: has("browser", caps) ? { keys: server ? undefined : "⇧B" } : false,
@@ -7308,7 +7324,7 @@ export function App() {
       // Where agents run, and how your devices reach Dreamshift: this device's servers, the Dreamshift network, the phone app.
       places: placesShown ? { keys: "⇧P" } : networkShown ? {} : false,
       usage: { keys: "⇧Y" },
-      people: mp && me?.admin ? {} : false,
+      people: teamShown ? {} : false,
     },
     {
       chats: chatApps,
@@ -7354,7 +7370,7 @@ export function App() {
   // Pages inside a section open from a row under its title (never tabs over the title): Load in Environments, Keys
   // in Passwords and keys, the phone app in Environments. Each page has a back link to its section (`parent`).
   const loadRow = <SubpageRow label={tr("Load")} status={server ? tr("Is this server big enough for its agents?") : tr("Is this computer big enough for its agents?")} keys="G L" onOpen={() => setSettings("load")} />;
-  const keysRow = <SubpageRow label={tr("Keys##api keys")} status={accessNeeds.secrets ? tr("{n} need you", { n: accessNeeds.secrets }) : tr("Keys for programs and connectors")} warn={accessNeeds.secrets > 0} keys="G K" onOpen={() => setSettings("secrets")} />;
+  const keysRow = <SubpageRow label={tr("Keys##api keys")} status={accessNeeds.secrets ? tr(accessNeeds.secrets === 1 ? "{n} needs you" : "{n} need you", { n: accessNeeds.secrets }) : tr("Keys for programs and connectors")} warn={accessNeeds.secrets > 0} keys="G K" onOpen={() => setSettings("secrets")} />;
   // A module's switch (web/features.ts) sits on top of its own domain: Inbox in App › Advanced, Developer tools in App,
   // Personal assistant in Messenger apps, Passwords in Passwords and keys, Computer use in Your computer.
   const featureSwitch = (id: Feature) => {
@@ -7989,7 +8005,9 @@ export function App() {
       : tr("Propose a measurable Bot goal, check its baseline, and start tracking once measured. Wait for my approval before optimizing. Goal: {goal}", { goal: text }),
     "continue", undefined, undefined, task ?? undefined,
   );
+  // The reply box opens and closes in ComposingGate (composing.tsx), not here: only the open chat re-renders.
   const chatEl = task ? (
+    <ComposingGate>
     <Chat
       stepsMode={stepsMode}
       key={task.id}
@@ -8005,7 +8023,7 @@ export function App() {
       info={info[task.id] ?? null}
       panelOpen={detailsShown || showDetailSheet}
       composerRef={composerRef}
-      composing={composing || phone}
+      composing={phone}
       onOpenComposer={openComposer}
       onCloseComposer={closeComposer}
       onLetGoComposer={letGoComposer}
@@ -8117,6 +8135,7 @@ export function App() {
       })()}
       onOpenTask={openLinkedTask}
     />
+    </ComposingGate>
   ) : null;
   // The side panel's Side chat tab (wide screens): one tab per side chat on top, the chat picked there below it. It is a
   // whole chat (messages, cards, its own reply box, voice) for the side task; the app's chat keys reach it while the
@@ -9414,7 +9433,7 @@ export function App() {
         {phone && (
           <nav className="phone-tabs" aria-label={tr("Environments")}>
             <button type="button" className={phoneTab === "tasks" ? "on" : ""} onClick={() => setPhoneTab("tasks")}>
-              <span className="pt-icon pt-chat">
+              <span className="pt-icon">
                 <I.message />
                 {byTab.input.length > 0 && <Count className="pt-badge">{byTab.input.length}</Count>}
               </span>
@@ -9430,7 +9449,7 @@ export function App() {
                 onPointerLeave={stopBotPointer}
                 onPointerCancel={stopBotPointer}
               >
-                <span className="pt-icon pt-chat">
+                <span className="pt-icon">
                   <BotFace face="g:smile" mascot rowHover />
                   {loaded && botsNeedCount > 0 && <Count className="pt-badge">{botsNeedCount}</Count>}
                 </span>
@@ -9886,6 +9905,33 @@ export function App() {
           <CloseX label={tr("Not now")} tip={tr("Not now · it is applied at the next start")} onClick={closeAppUpdate} />
         </div>
       )}
+      {meshNote && !updateReady && !(appUpdate && appUpdateClosed !== (appUpdate.version ?? "")) && (
+        <div className="update-banner app-update mesh-notice" role="status">
+          <Dot tone={meshNote.command ? "warn" : "info"} />
+          <span className="update-text">
+            <strong>{meshNote.title}</strong>
+            <span>{meshNote.text}</span>
+            {meshNote.command && (
+              <span className="mesh-notice-cmd">
+                <code className="mono">{meshNote.command.split('/').map((part, i) => <Fragment key={i}>{i ? <>/<wbr /></> : null}<span>{part}</span></Fragment>)}</code>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void navigator.clipboard.writeText(meshNote.command ?? "").then(() => flash(tr("Copied: run it once as root on the server")))}
+                  data-tip={tr("Copy “{command}”", { command: meshNote.command })}
+                >
+                  {tr("Copy")}
+                </Button>
+              </span>
+            )}
+          </span>
+          <CloseX
+            label={meshNote.command ? tr("Not now") : tr("Close")}
+            tip={meshNote.command ? tr("Not now · it shows again at the next start") : tr("Close · on all your devices")}
+            onClick={closeMeshNote}
+          />
+        </div>
+      )}
       {/* Last in the DOM on purpose: Electron applies drag regions in DOM order, not by z-index, so the
          sidebar's and the heads' drag strips (later in the page) would swallow these buttons' clicks. */}
       {!phone && (
@@ -10057,7 +10103,7 @@ function ServerUpdates({ s, onAsk, onNow, busy, desktop, onMatch }: { s: ServerU
       </SetRow>
       {s.state === "waiting" && (
         <SetRow label={tr("Why it waits")} tip={tr("The new version restarts the service. While chats work, restarts are bundled: at most one every 15 minutes. The chats resume after the restart")}>
-          {s.working ? tr(s.working === 1 ? "{n} chat working: it updates when they are done" : "{n} chats working: it updates when they are done", { n: s.working }) : tr("It updates when no chat works")}
+          {s.working ? tr(s.working === 1 ? "{n} chat working: it updates when it is done" : "{n} chats working: it updates when they are done", { n: s.working }) : tr("It updates when no chat works")}
           {s.waitUntil ? tr(", by {time} at the latest", { time: clockAt(s.waitUntil) }) : ""}
         </SetRow>
       )}

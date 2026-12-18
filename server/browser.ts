@@ -50,9 +50,10 @@ import { macConnected, macPasskeys, passkeyOnMac } from './macchannel.ts';
 import { type FillRequest, type FillResult, fillTab, pickTab } from './loginfill.ts';
 import { type CardRequest, type CardResult, fillCardTab } from './cardfill.ts';
 import { CARD_COOLDOWN_MS, CARD_HOLD_MS, cardHolds, droppedSites, loadSensitive, planWipe, SiteTrail, saveSensitive, sensitiveSiteOfUrl, storageHostsOnDisk, STORAGE_TYPES, wipeLog, wipeOffline, type WipeReason } from './sensitive.ts';
+import { homeData } from './datahome.ts';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const DATA_DIR = process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk');
+const DATA_DIR = process.env.TASKDESK_DATA ?? homeData();
 
 // ---------------------------------------------------------------------------------------------------------------
 // Chrome

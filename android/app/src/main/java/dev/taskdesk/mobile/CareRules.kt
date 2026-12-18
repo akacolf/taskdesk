@@ -254,7 +254,7 @@ object CareRules {
         if (s.state == "waiting") {
             val parts = mutableListOf<String>()
             s.working?.takeIf { it != 0 }?.let { parts += if (it == 1) tr("{n} chat working", "n" to it) else tr("{n} chats working", "n" to it) }
-            s.waitUntil?.takeIf { it != 0.0 }?.let { parts += tr("by {time} at the latest", "time" to DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it.toLong()))) }
+            s.waitUntil?.takeIf { it != 0.0 }?.let { parts += tr("by {time} at the latest", "time" to DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(it.toLong()))) }
             return UpdateFeed("server", "waiting", message = if (parts.isEmpty()) s.message else parts.joinToString(" · "))
         }
         if (s.state == "updating") return UpdateFeed("server", "installing", message = s.message)

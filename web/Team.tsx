@@ -18,7 +18,7 @@ import { buttonClass } from "./ui/classes.ts";
 import { useT } from './i18n.ts';
 
 /** A small round badge: the person's profile picture, else their initial in their colour. */
-export function Avatar({ person, size = 18, title }: { person: string | null | undefined; size?: number; title?: string }) {
+export function Avatar({ person, size = 18, title, name }: { person: string | null | undefined; size?: number; title?: string; name?: string }) {
   const tr = useT();
   const company = person === 'company';
   const pic = company ? undefined : personAvatar(person);
@@ -29,10 +29,10 @@ export function Avatar({ person, size = 18, title }: { person: string | null | u
     <span
       className={`avatar ${company ? 'company' : ''} ${showPic ? 'pic' : ''}`}
       style={{ width: size, height: size, fontSize: Math.round(size * 0.55), ...(company ? {} : { background: personColor(person) }) }}
-      title={title ?? (company ? tr('Company') : personName(person))}
+      title={title ?? (company ? tr('Company') : name ?? personName(person))}
       aria-hidden={!title}
     >
-      {company ? <I.server /> : showPic ? <img src={pic} alt="" width={size} height={size} draggable={false} onError={() => setBroken(pic!)} /> : initial(person)}
+      {company ? <I.server /> : showPic ? <img src={pic} alt="" width={size} height={size} draggable={false} onError={() => setBroken(pic!)} /> : name ? (name.trim()[0] ?? '?').toUpperCase() : initial(person)}
     </span>
   );
 }

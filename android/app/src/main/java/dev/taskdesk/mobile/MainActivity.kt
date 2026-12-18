@@ -274,6 +274,7 @@ class MainActivity : ComponentActivity() {
                 val projectsInfo by store.projects.collectAsState()
                 val systemStatus by store.system.collectAsState()
                 val systemHiddenDay by store.systemHiddenDay.collectAsState()
+                val meshNoticeClosed by store.meshNoticeClosed.collectAsState()
                 val fixingSystem by store.fixingSystem.collectAsState()
                 val foldedProjects by store.foldedProjects.collectAsState()
                 val archiveSearchResults by store.archiveSearchResults.collectAsState()
@@ -373,9 +374,9 @@ class MainActivity : ComponentActivity() {
                 // Chats · Bots · To-dos · Settings (the desktop sidebar's). The server browser is no tab: the Chats
                 // screen's globe, a card's sign-in button and Settings open its live view over everything (`liveUrl`).
                 val navTabs = listOfNotNull(
-                    NavTab(tr("Chats"), dev.taskdesk.mobile.ui.Glyphs.ChatTab, tab == Store.Tab.TASKS, needs, size = IconSize.chat) { store.setTab(Store.Tab.TASKS) },
+                    NavTab(tr("Chats"), dev.taskdesk.mobile.ui.Glyphs.ChatTab, tab == Store.Tab.TASKS, needs) { store.setTab(Store.Tab.TASKS) },
                     if (showBotsTab) NavTab(tr("Bots"), dev.taskdesk.mobile.ui.Glyphs.BotTab, tab == Store.Tab.BOTS,
-                        bots.count { it.needsYou && it.channel == null }, size = IconSize.chat) { store.setTab(Store.Tab.BOTS) } else null,
+                        bots.count { it.needsYou && it.channel == null }) { store.setTab(Store.Tab.BOTS) } else null,
                     // The plain list counts its open to-dos (the iPhone's badge); the board has none.
                     if (showTodosTab) NavTab(tr("To-dos"), dev.taskdesk.mobile.ui.Glyphs.TodosTab, tab == Store.Tab.TODOS || tab == Store.Tab.ISSUES,
                         if (issues != null) 0 else TodoRules.entries(todos.todos, tasks, me?.person).size) { store.setTab(todosTab) } else null,
@@ -461,6 +462,8 @@ class MainActivity : ComponentActivity() {
                         fixingSystem = fixingSystem,
                         onFixSystem = if (!Viewer.of(listMe).shared || me?.admin == true) store::fixSystem else null,
                         onHideSystem = store::hideSystemNotice,
+                        meshNotice = if (meshNoticeClosed) null else ServerInfo.meshNotice(me?.meshSwitch),
+                        onCloseMesh = store::closeMeshNotice,
                         // Two servers or more: the current one's name in the top bar, with the others to switch to.
                         servers = if (pick == null && servers.size >= 2) dev.taskdesk.mobile.ui.ServerChoice.of(servers, serverKey, onSwitch = { store.switchServer(it) }, onAdd = { store.addingServer.value = true }) else null,
                         projects = projectsInfo, foldedProjects = foldedProjects, onFoldProject = store::toggleProject, onSort = store::setListSort,
@@ -1214,8 +1217,8 @@ class MainActivity : ComponentActivity() {
 }
 
 /** A tab of the bottom bar (narrow) or the rail (wide); `badge`: the count of tasks that need me. */
-private class NavTab(val label: String, val icon: ImageVector, val selected: Boolean, val badge: Int = 0, val alert: Boolean = false, val size: androidx.compose.ui.unit.Dp = IconSize.bar, val go: () -> Unit) {
-    @Composable fun Icon() = BadgedBox(badge = { if (alert) Badge { Text("!") } else if (badge > 0) Badge { Text("$badge") } }) { Icon(icon, null, modifier = Modifier.size(size)) }
+private class NavTab(val label: String, val icon: ImageVector, val selected: Boolean, val badge: Int = 0, val alert: Boolean = false, val go: () -> Unit) {
+    @Composable fun Icon() = BadgedBox(badge = { if (alert) Badge { Text("!") } else if (badge > 0) Badge { Text("$badge") } }) { Icon(icon, null, modifier = Modifier.size(IconSize.bar)) }
 }
 
 /** Keep the editor in place while the person decides. Only a successful visit can dismiss it. */

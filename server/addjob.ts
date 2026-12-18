@@ -2,6 +2,7 @@
 // (POST /api/tasks with `repeat`, routes/tasks.ts) both go through `addJob`, so both keep the same rules.
 import { randomUUID } from 'node:crypto';
 import { isOneDateCron } from '../web/repeat.ts';
+import { clip } from '../web/imagerefs.ts';
 import { type By, activity } from './activity.ts';
 import { nameJobs } from './runner.ts';
 import { nextCron, personZone, timeLabel, zoneOrNull } from './cronzone.ts';
@@ -62,8 +63,9 @@ export function addJob(taskId: string, args: JobArgs) {
   const next = nextCron(cron, Date.now(), tz)!;
   const gate = args.gate?.trim() || undefined;
   const model = args.model?.trim() || undefined;
-  const title = args.title?.trim().slice(0, 48) || (old?.prompt === args.prompt ? old?.title : undefined);
-  const about = args.about?.replace(/\s+/g, ' ').trim().slice(0, 200) || old?.about;
+  // clip, not slice: half an emoji is invalid text for the phone apps' decoders.
+  const title = clip(args.title?.trim() ?? '', 48) || (old?.prompt === args.prompt ? old?.title : undefined);
+  const about = clip(args.about?.replace(/\s+/g, ' ').trim() ?? '', 200) || old?.about;
   const fresh = args.fresh !== false;
   const connectors = fresh && args.connectors ? args.connectors : null;
   // The same cron again: the same job (its id names its state file), resumed if it was paused.

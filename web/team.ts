@@ -7,7 +7,7 @@ import { t as tr } from './i18n.ts';
 
 /** `avatar`: the address of the person's profile picture (server/avatars.ts), when they have one; else the initial. */
 export type PersonInfo = { id: string; name: string; color?: string; admin: boolean; avatar?: string };
-export type Me = { person: string | null; name?: string; admin?: boolean; avatar?: string; multiplayer: boolean; people?: PersonInfo[]; workingChip?: boolean; brandRevealed?: boolean; /** Managed Dreamshift Cloud account management URL (e.g. https://app.taskdesk.dev). */ cloudUrl?: string };
+export type Me = { person: string | null; name?: string; admin?: boolean; avatar?: string; multiplayer: boolean; people?: PersonInfo[]; workingChip?: boolean; brandRevealed?: boolean; /** Managed Dreamshift Cloud account management URL (e.g. https://app.taskdesk.dev). */ cloudUrl?: string; /** Admins: the server's automatic switch to the Dreamshift network (server/meshswitch.ts, serverinfo.ts meshNotice). */ meshSwitch?: import('./serverinfo.ts').MeshSwitchFacts };
 
 const SINGLE: Me = { person: null, multiplayer: false };
 let me: Me = SINGLE;

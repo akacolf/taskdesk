@@ -91,7 +91,7 @@ export function macRoom(m: MacState, lim = LIMITS): string | null {
   const cpu = macCpu(m);
   if (cpu !== null && cpu >= lim.macCpuPct) return `your computer's CPU is ${Math.round(cpu)} % busy`;
   const max = m.maxTasks === undefined ? lim.macTasks : m.maxTasks;
-  if (max !== null && m.tasks >= max) return `${m.tasks} of ${max} chats already work on your computer`;
+  if (max !== null && m.tasks >= max) return `${m.tasks} of ${max} ${max === 1 ? 'chat' : 'chats'} already ${m.tasks === 1 ? 'works' : 'work'} on your computer`;
   return null;
 }
 

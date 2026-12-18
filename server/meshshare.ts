@@ -29,6 +29,10 @@ export type MeshShare = {
   /** Empty = owner only; otherwise the named people on this server who may also open the link. */
   people: string[];
   task?: string;
+  /** Dev server name from `.taskdesk/launch.json` when managed by devservers.ts. */
+  devServer?: string;
+  /** True while the backing dev server is paused (e.g. after archive): refuses proxying and returns 502 not_listening. */
+  paused?: boolean;
   createdAt: number;
 };
 
@@ -263,12 +267,19 @@ export function getShare(id: string): MeshShare | undefined {
   return load().find((s) => s.id === id);
 }
 
+/** Deterministic share ID for a task's named dev server so its link stays identical across restarts, port changes, and archive/reopen. */
+export function devShareId(owner: string, taskId: string, name: string): string {
+  return crypto.createHash('sha256').update(`dev\0${owner}\0${taskId}\0${name}`).digest('hex').slice(0, 16);
+}
+
 export function createShare(opts: {
+  id?: string;
   port: number;
   label?: string;
   owner: string;
   people?: string[];
   task?: string;
+  devServer?: string;
   blockedPorts?: number[];
   multi?: boolean;
   now?: number;
@@ -285,29 +296,67 @@ export function createShare(opts: {
   const cleanPeople = [...new Set((opts.people ?? []).map((p) => String(p).trim()).filter((p) => p && p !== opts.owner))];
   const label = String(opts.label ?? '').trim().slice(0, 120) || `Port ${opts.port}`;
   const list = load();
-  // Reuse an existing share by the same owner on the same port (updating label/people) to avoid duplicate links.
-  const existing = list.find((s) => s.owner === opts.owner && s.port === opts.port);
+  const wantedId = opts.id && SHARE_ID_RE.test(opts.id) ? opts.id : null;
+  // Dev servers match by deterministic ID (updating port in place if autoPort changes); manual shares reuse (owner, port).
+  const existing = wantedId
+    ? list.find((s) => s.id === wantedId && s.owner === opts.owner)
+    : list.find((s) => s.owner === opts.owner && s.port === opts.port && !s.devServer);
   if (existing) {
     const updated: MeshShare = {
       ...existing,
+      port: opts.port,
       label,
       people: cleanPeople,
       ...(opts.task ? { task: opts.task } : {}),
+      ...(opts.devServer ? { devServer: opts.devServer } : {}),
     };
+    delete updated.paused;
     save(list.map((s) => (s.id === existing.id ? updated : s)));
     return updated;
   }
   const share: MeshShare = {
-    id: crypto.randomBytes(8).toString('hex'),
+    id: wantedId ?? crypto.randomBytes(8).toString('hex'),
     port: opts.port,
     label,
     owner: opts.owner,
     people: cleanPeople,
     ...(opts.task ? { task: opts.task } : {}),
+    ...(opts.devServer ? { devServer: opts.devServer } : {}),
     createdAt: opts.now ?? Date.now(),
   };
   save([...list, share]);
   return share;
+}
+
+/** Marks a share paused (e.g. dev server stopped or chat archived) so its URL stays valid for restart without proxying to another process on the port. */
+export function pauseShare(id: string): boolean {
+  const list = load();
+  const found = list.find((s) => s.id === id);
+  if (!found) return false;
+  if (found.paused) return true;
+  save(list.map((s) => (s.id === id ? { ...s, paused: true } : s)));
+  return true;
+}
+
+/** Sends a structured 404 for a missing/expired share link (HTML empty state for browsers, plain text for API/CLI, always tagged with x-taskdesk-share-error: not_found). */
+export function sendShareNotFound(req: http.IncomingMessage, res: http.ServerResponse) {
+  const accept = String(req.headers.accept ?? '');
+  const base = { 'cache-control': 'no-store', 'x-taskdesk-share-error': 'not_found' };
+  if (accept.includes('text/html')) {
+    res
+      .writeHead(404, { ...base, 'content-type': 'text/html; charset=utf-8' })
+      .end(
+        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+          '<title>Preview link ended</title><style>' +
+          ':root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#fff;color:#111}' +
+          '@media(prefers-color-scheme:dark){body{background:#111;color:#eee}p{color:#999}}' +
+          'main{max-width:340px;padding:24px;text-align:center}h1{margin:0 0 8px;font-size:15px;font-weight:600}p{margin:0;color:#666;font-size:13px}' +
+          '</style><main data-dreamshift-share-error="not_found"><h1>This preview link is no longer active</h1></main>' +
+          '<script>try{if(parent!==window)parent.postMessage({type:"dreamshift:share-not-found"},"*")}catch{}</script>',
+      );
+    return;
+  }
+  res.writeHead(404, { ...base, 'content-type': 'text/plain; charset=utf-8' }).end('Share link not found.');
 }
 
 export function deleteShare(id: string, person: string | null | undefined, multi: boolean, admin = false): 'deleted' | 'forbidden' | 'not_found' {
@@ -375,6 +424,10 @@ export function proxyShare(
   search = '',
   opts: { prefix?: boolean; sandbox?: boolean; multi?: boolean } = {},
 ) {
+  if (share.paused) {
+    res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-taskdesk-share-error': 'not_listening' }).end(`Nothing is listening on port ${share.port}.`);
+    return;
+  }
   if (opts.multi) {
     const owned = checkPortOwnership(share.port, share.owner, true, { requireListening: true });
     if (owned === 'forbidden') {
@@ -454,6 +507,10 @@ export function proxyShareUpgrade(
   share: MeshShare,
   opts: { multi?: boolean } = {},
 ) {
+  if (share.paused) {
+    socket.end('HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+    return;
+  }
   if (opts.multi) {
     const owned = checkPortOwnership(share.port, share.owner, true, { requireListening: true });
     if (owned === 'forbidden') {
@@ -495,7 +552,7 @@ export function servePhoneShare(req: http.IncomingMessage, res: http.ServerRespo
   const parsed = parseSharePath(url.pathname);
   const share = parsed ? getShare(parsed.id) : undefined;
   if (!parsed || !share) {
-    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Share link not found.');
+    sendShareNotFound(req, res);
     return;
   }
   if (!canAccessShare(share, person, multi)) {

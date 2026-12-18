@@ -61,6 +61,7 @@ export const FR_UNDO: Record<string, string> = {
   "Starred Dreamshift on GitHub": "Étoile ajoutée à Dreamshift sur GitHub",
   "Unstar it on GitHub.": "Retirez l’étoile sur GitHub.",
   "Closed the GitHub star prompt": "Invitation à ajouter une étoile sur GitHub fermée",
+  "Closed the Dreamshift network notice": "Notification du réseau Dreamshift fermée",
   "It is not shown again.": "Elle ne s’affichera plus.",
   "Added a place": "Emplacement ajouté",
   "Removed a place": "Emplacement supprimé",

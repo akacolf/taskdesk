@@ -222,7 +222,7 @@ struct MemoryView: View {
 
     private func cleanUp(_ l: MemoryState.Lint) -> [String] {
         var out: [String] = []
-        if !l.duplicates.isEmpty { out.append(l.duplicates.count == 1 ? tr("{n} pair that look like duplicates", ["n": 1]) : tr("{n} pairs that look like duplicates", ["n": l.duplicates.count])) }
+        if !l.duplicates.isEmpty { out.append(l.duplicates.count == 1 ? tr("{n} pair that looks like duplicates", ["n": 1]) : tr("{n} pairs that look like duplicates", ["n": l.duplicates.count])) }
         if !l.tooLong.isEmpty { out.append(tr("{n} too long", ["n": l.tooLong.count])) }
         if !l.gonePaths.isEmpty { out.append(tr("{n} with a path that is gone", ["n": l.gonePaths.count])) }
         if let s = l.secrets, !s.isEmpty { out.append(tr("{n} with a secret", ["n": s.count])) }

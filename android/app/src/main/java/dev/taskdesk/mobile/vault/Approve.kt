@@ -31,7 +31,7 @@ data class Note(val ok: Boolean, val text: String, val retryable: Boolean = fals
  * when the person cancelled the prompt (nothing happened).
  */
 object Approve {
-    private fun time(minutesFromNow: Int) = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(System.currentTimeMillis() + minutesFromNow * 60_000L))
+    private fun time(minutesFromNow: Int) = DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(System.currentTimeMillis() + minutesFromNow * 60_000L))
     private fun obj(text: String): JsonObject = runCatching { json.parseToJsonElement(text).jsonObject }.getOrDefault(JsonObject(emptyMap()))
 
     // Protected connectors (server/vault.ts)

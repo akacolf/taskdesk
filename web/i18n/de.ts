@@ -300,6 +300,7 @@ export const DE_CORE: Record<string, string> = {
   'Scheduled: edit schedule': 'Geplant: Zeitplan ändern',
   'Scheduled: delete schedule': 'Geplant: Zeitplan löschen',
   'Back to Scheduled': 'Zurück in Geplant',
+  'Send this chat back to Bots; its wake-ups go on · E': 'Diesen Chat zurück zu den Bots; seine Routinen laufen weiter · E',
   'Send this chat back to Scheduled; its runs go on · E': 'Diesen Chat zurück in Geplant; seine Läufe gehen weiter · E',
   // To-dos page: whose to-dos (web/issues.ts WHO)
   'Mine': 'Meine',

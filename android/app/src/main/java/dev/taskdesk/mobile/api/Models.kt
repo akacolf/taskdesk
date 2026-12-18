@@ -431,6 +431,8 @@ data class ChatEvent(
 @Serializable data class MeshDevice(val id: String = "", val name: String = "", val ip: String? = null, val online: Boolean = false, val lastSeen: String? = null, val place: String? = null, val kind: String? = null, val self: Boolean? = null)
 /** POST /api/mesh/join: a one-time code (valid once, until `expires`). */
 @Serializable data class MeshJoin(val code: String = "", val expires: String = "")
+/** POST /api/mesh/join with a `claim` (server/phonejoin.ts): the code went to the computer, which asks its person. */
+@Serializable data class MeshClaimSent(val sent: Boolean = false, val control: String = "", val expires: String = "")
 /** Server health (GET /api/system, server/system.ts; web/api.ts SystemStatus). */
 @Serializable data class SystemStatus(
     val free: Double = 0.0,
@@ -495,13 +497,20 @@ data class ChatEvent(
     val namesInAppLanguage: Boolean? = null,
     /** v0.6.0 rebrand reveal completion (BrandReveal.kt). */
     val brandRevealed: Boolean? = null,
+    /** Admins: the server's automatic switch to the Dreamshift network (server/meshswitch.ts, ServerInfo.meshNotice). */
+    val meshSwitch: MeshSwitchFacts? = null,
 ) {
-    /** `dictation`: speech to text works on the server (whisper.cpp or a cloud key); false: no mic anywhere. */
-    @Serializable data class Caps(val bots: Boolean? = null, val dictation: Boolean? = null)
+    /** `dictation`: speech to text works on the server (whisper.cpp or a cloud key); false: no mic anywhere. `team`:
+     *  Settings › Team, a server's admins and the one person of a server for one person (null: an older server). */
+    @Serializable data class Caps(val bots: Boolean? = null, val dictation: Boolean? = null, val team: Boolean? = null)
 
     /** The mic shows: voice input is on and speech to text works on the server. null (an older server): yes, as before. */
     val micShown: Boolean get() = voice != false && caps?.dictation != false
 }
+
+/** GET /api/me `meshSwitch` (server/meshswitch.ts, admins only): `failed` with a `reason` (port443 | noip | firewall |
+ *  failed) while the server has no Dreamshift network, or `switched` once until the person closes it. */
+@Serializable data class MeshSwitchFacts(val state: String? = null, val reason: String? = null, val at: Double? = null)
 
 /** Settings › Profile › Profile picture (GET/POST /api/profile-picture): `mode` upload | initials; `url`: the uploaded picture. */
 @Serializable data class ProfilePicture(val mode: String = "initials", val url: String? = null)
@@ -832,7 +841,7 @@ data class ChatEvent(
 
 @Serializable data class BotTrackingPreview(val firstCheck: Long, val timeZone: String) {
     fun firstCheckText(): String {
-        val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+        val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale)
         format.timeZone = java.util.TimeZone.getTimeZone(timeZone)
         return format.format(java.util.Date(firstCheck)) + " · " + timeZone
     }
@@ -1181,8 +1190,10 @@ data class KeybindingAction(
 @Serializable
 data class KeybindingAsk(
     val id: String = "",
+    /** The clashing key(s) to show; a reset keeps its target in [reset] (`keys: null` on the retry). */
     val keys: String = "",
     val taken: List<String> = emptyList(),
+    val reset: Boolean = false,
 )
 
 @Serializable

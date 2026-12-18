@@ -17,17 +17,25 @@ process.env.TASKDESK_MOBILE = '0';
 process.env.TASKDESK_INBOX_SYNC = 'off';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 fs.mkdirSync(path.join(dir, 'kit', 'google'), { recursive: true });
-fs.writeFileSync(path.join(dir, 'kit', 'connectors.json'), JSON.stringify({ connectors: { 'google-demo': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } } } }));
+fs.writeFileSync(path.join(dir, 'kit', 'connectors.json'), JSON.stringify({ connectors: {
+  'slack-acme': { recipe: 'slack', type: 'stdio', env: { SLACK_MCP_XOXP_TOKEN: 'xoxp-test' } },
+  'google-demo': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } },
+} }));
 fs.writeFileSync(path.join(dir, 'kit', 'google', 'me@example.com.json'), JSON.stringify({ token: 'ya29.fake', expiry: '2999-01-01T00:00:00Z', refresh_token: 'r', client_id: 'c', token_uri: 'https://oauth2.googleapis.com/token' }));
 
 const enc = (t: string) => Buffer.from(t).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
 const head = (from: string) => [{ name: 'From', value: from }, { name: 'Subject', value: 'Old contract' }];
 const asked: string[] = [];
+let limited = '';
 const real = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const u = new URL(String(input instanceof Request ? input.url : input));
+  if (u.hostname === 'slack.com' && u.pathname.endsWith('/search.messages')) {
+    return Response.json({ ok: true, messages: { matches: [{ ts: '123.4', channel: { id: 'C1', name: 'sales' }, text: 'invoice' }] } });
+  }
   if (u.hostname !== 'gmail.googleapis.com') return real(input, init);
   asked.push(u.pathname + u.search);
+  if (limited && u.pathname.endsWith(limited)) return new Response('{}', { status: 429, headers: { 'retry-after': '120' } });
   const ok = (j: unknown) => new Response(JSON.stringify(j), { status: 200 });
   if (u.pathname.endsWith('/profile')) return ok({ emailAddress: 'me@example.com', historyId: '1' });
   if (u.pathname.endsWith('/threads')) return ok({ threads: [{ id: 'known1' }, { id: 'far1' }] });
@@ -113,4 +121,27 @@ test('search: list rows and whole threads agree on earlier senders, recipients a
     assert.equal(result.body.local.includes(id), expected, q);
     assert.equal(searchThreads([brief], q, now).length > 0, expected, q);
   }
+});
+
+test('search: a Gmail quota error leaves Slack available and a recovered search is cached', async () => {
+  const gmail = (await api('POST', '/api/inbox/sources', { channel: 'email', account: 'me@example.com', connector: 'google-demo' })).body.source;
+  const slack = (await api('POST', '/api/inbox/sources', { channel: 'slack', account: 'Acme', connector: 'slack-acme' })).body.source;
+  const search = async () => (await api('GET', '/api/inbox/search?q=invoice')).body;
+  const gmailHits = (r: { remote: { source: string; ext: string }[] }) => r.remote.filter((h) => h.source === gmail.id).map((h) => h.ext);
+  limited = '/threads';
+  const failed = await search();
+  assert.deepEqual(failed.remote.map((h: { source: string }) => h.source), [slack.id]);
+  assert.equal(failed.errors[0].source, gmail.id);
+
+  limited = '/threads/known1';
+  const interrupted = await search();
+  limited = '';
+  const recovered = await search();
+  assert.deepEqual(gmailHits(interrupted), ['far1']);
+  assert.deepEqual(gmailHits(recovered), ['known1', 'far1']);
+  const calls = asked.length;
+  assert.deepEqual(await search(), recovered);
+  assert.equal(asked.length, calls, 'a complete search is cached');
+  assert.equal(interrupted.errors[0]?.source, gmail.id);
+  assert.deepEqual(recovered.errors, []);
 });

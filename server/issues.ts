@@ -1021,7 +1021,7 @@ export type ImportedIssue = {
 };
 
 /** One key per outside issue, whatever the source. */
-export const extKey = (e: IssueExt | undefined): string | null => (e?.linear ? `linear:${e.linear}` : e?.github ? `github:${e.github}` : e?.csv ? `csv:${e.csv}` : null);
+export const extKey = (e: IssueExt | undefined): string | null => (e?.linear ? `linear:${e.linear}` : e?.github ? `github:${e.github.toLowerCase()}` : e?.csv ? `csv:${e.csv}` : null);
 const sourceName = (e: IssueExt) => (e.linear ? 'Linear' : e.github ? 'GitHub' : 'a CSV file');
 
 /** Should a run again move an imported issue to the status it has outside now? Only when it changed there since the

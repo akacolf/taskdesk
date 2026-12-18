@@ -406,7 +406,7 @@ export function setAwayMs(ms: number) {
 const BEAT_MS = 25_000;
 const SILENT_MS = 75_000;
 /** What the Mac told about itself (hello, then every minute): what it can do, its home folder, memory and load. */
-export type MacInfo = { caps: string[]; home: string | null; /** When its CPU, memory and disk numbers last came (hello, stats): the apps say how old they are. */ statsAt?: number; /** Its own install's update channel (hello, stats): a Mac's service, or the Windows and Linux desktop app. */ channel?: 'stable' | 'beta' | 'edge'; /** The step of an update of its own install that runs or just ended (computerupdate.ts; hello, stats, update-progress). */ update?: ComputerFeed | null; /** A newer version of its channel is out (true), or it is up to date (false); missing when it cannot say. */ available?: boolean; /** Its service's port and Node (an agent's tool bridges there, cap mcp-relay). */ port?: number; node?: string; guard?: { on: boolean; paired: boolean; phone?: string; mac: string; grants?: string[]; /** minutes one approval there lasts (0: one step) */ window?: number }; memTotalMb?: number; memAvailableMb?: number; cpus?: number; load?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; /** Claude Code there (claudefromcomputer.ts `claudeOfConfig`): installed, signed in
+export type MacInfo = { caps: string[]; home: string | null; /** Cua Driver installed on that Mac, with its two macOS switches (macagent.ts `cuaHere`); missing when it is not there. */ cua?: { accessibility: boolean; screenRecording: boolean }; /** When its CPU, memory and disk numbers last came (hello, stats): the apps say how old they are. */ statsAt?: number; /** Its own install's update channel (hello, stats): a Mac's service, or the Windows and Linux desktop app. */ channel?: 'stable' | 'beta' | 'edge'; /** The step of an update of its own install that runs or just ended (computerupdate.ts; hello, stats, update-progress). */ update?: ComputerFeed | null; /** A newer version of its channel is out (true), or it is up to date (false); missing when it cannot say. */ available?: boolean; /** Its service's port and Node (an agent's tool bridges there, cap mcp-relay). */ port?: number; node?: string; guard?: { on: boolean; paired: boolean; phone?: string; mac: string; grants?: string[]; /** minutes one approval there lasts (0: one step) */ window?: number }; memTotalMb?: number; memAvailableMb?: number; cpus?: number; load?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; /** Claude Code there (claudefromcomputer.ts `claudeOfConfig`): installed, signed in
  *  with a Claude account (its config names one; no secret is read), and that account's email. Sent with hello and stats. */ claude?: ClaudeThere; /** The agent commands
  *  installed there (and signed in, where a file tells it), of those the server named in `ready` (agentready.ts). */ agents?: AgentsThere; /** The loopback port of the desktop app's
  *  Chrome relay there on the Dreamshift network (electron/chromerelay.cjs), so the phone app can make a connect code
@@ -725,7 +725,8 @@ function markReady(conn: Conn) {
   rememberGuard(key, conn);
   if (g?.on && g.grants) grantSync(person, g.mac, g.grants);
   // `agents`: the commands a task's engine may start there; the computer says in its stats which it has (agentready.ts).
-  conn.ws.send(JSON.stringify({ t: 'ready', person, agents: computerBins() }));
+  // `cuaAllowed`: only after the person's explicit yes to computer use may the Mac probe Cua Driver (#1046).
+  conn.ws.send(JSON.stringify({ t: 'ready', person, agents: computerBins(), cuaAllowed: getSettings(person).features.computerUse === true }));
   guardHello(person, node.id);
   console.log(`[mac] ${conn.host} is connected${person ? ` (${person})` : ''}`);
   macReady(person, node.id);
@@ -749,7 +750,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
   ws.on('pong', heard);
   const ping = setInterval(() => {
     if (Date.now() - seen > SILENT_MS) return ws.terminate();
-    send({ t: 'ping' });
+    send({ t: 'ping', cuaAllowed: getSettings(person).features.computerUse === true });
   }, BEAT_MS);
   ws.on('message', (raw) => {
     heard();
@@ -763,6 +764,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
     if (m.t === 'hello' || m.t === 'stats') {
       const before = conn.info.caps?.join(',');
       conn.info = { ...conn.info, ...macInfo(m), ...(typeof (m as { memTotalMb?: unknown }).memTotalMb === 'number' ? { statsAt: Date.now() } : {}) };
+      if ('cua' in m && !cuaThereOf(m.cua)) delete conn.info.cua; // explicit null: Cua Driver gone or computer use off
       if (m.t === 'stats') rememberGuard(key, conn);
       // New caps on a live channel (a helper replaced without a service restart, macagent.ts capsHere): the apps read
       // the computer again, and what waits for a cap it now has is asked again (`onMacCaps`; not the ready hooks, which
@@ -1797,9 +1799,11 @@ async function runCard(taskId: string, askId: string, index: number, approver: s
   const task = getTask(taskId);
   if (!ask0 || !cmd || !task) return;
   setState(taskId, ask0, index, { state: 'running', by: approver });
-  const r = await runOnMac(task.owner ?? null, taskId, cmd, approver);
+  const owner = task.owner ?? null;
+  const r = await runOnMac(owner, taskId, cmd, approver);
   const ask = findAsk(taskId, askId);
-  const isOffline = r.exitCode === null && (r.offline || r.error === 'The computer is not connected.');
+  // Queued again only for the same owner: after a handover the approval was the old owner's (endTaskMacQueue).
+  const isOffline = r.exitCode === null && (r.offline || r.error === 'The computer is not connected.') && (getTask(taskId)?.owner ?? null) === owner;
   if (ask) setState(taskId, ask, index, isOffline ? { state: 'queued', by: approver } : null);
   if (isOffline) return;
   cardDone(taskId, cmd, r, { askId, index }, approver);
@@ -1838,6 +1842,23 @@ function cardDone(taskId: string, cmd: Command, r: MacResult, card: { askId: str
 }
 
 const tailOf = (r: MacResult) => (r.error ? `${r.output ? `${r.output.slice(-1500)}\n` : ''}${r.error}` : r.output.slice(-1500));
+
+/** The task is archived, deleted or handed over (taskapprovals.ts): the card commands approved for a computer that was
+ *  away do not run any more; a new owner's computer must never run what the old owner approved. */
+export function endTaskMacQueue(taskId: string): number {
+  let n = 0;
+  for (const e of getEvents(taskId)) {
+    if (e.kind !== 'ask') continue;
+    const state = (e as { mac?: MacState }).mac ?? {};
+    const keep = Object.fromEntries(Object.entries(state).filter(([, s]) => s.state !== 'queued'));
+    const dropped = Object.keys(state).length - Object.keys(keep).length;
+    // run_on_mac's card waits only for that run: it closes, so it does not wait for ever.
+    const ends = dropped && !e.answered && (e.macJob || e.proposal?.kind === 'mac');
+    if (dropped) patchEvent(taskId, e.id, { mac: keep, ...(ends ? { answered: true, closed: 'The approval ended with the handover or archive' } : {}) });
+    n += dropped;
+  }
+  return n;
+}
 
 /** After one of the person's Macs connects: run the commands approved for it while it was away (oldest first). */
 async function runQueued(person: string | null, macId?: string) {
@@ -1899,7 +1920,17 @@ function macInfo(m: Partial<Record<keyof MacInfo, unknown>>): Partial<MacInfo> {
   const ag = agentsThereOf(m.agents);
   if (ag) out.agents = ag;
   if (Number.isInteger(m.chromePort) && (m.chromePort as number) >= 1024 && (m.chromePort as number) <= 65535) out.chromePort = m.chromePort as number;
+  const cua = cuaThereOf(m.cua);
+  if (cua) out.cua = cua;
   return out;
+}
+
+/** Cua Driver on a Mac (macagent.ts `cuaHere`): installed, with its two macOS switches. Missing: not installed there, or a
+ *  Mac too old to say. */
+export function cuaThereOf(v: unknown): { accessibility: boolean; screenRecording: boolean } | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const o = v as { accessibility?: unknown; screenRecording?: unknown };
+  return { accessibility: o.accessibility === true, screenRecording: o.screenRecording === true };
 }
 
 /** The Chrome relay port the person's computer (`macId`, else the default one) said, or null: offline, no relay

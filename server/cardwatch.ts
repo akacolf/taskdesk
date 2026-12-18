@@ -386,6 +386,8 @@ export async function checkWatches(d: WatchDeps, now = Date.now()) {
         checkOne(d, t.id, ask)
           .then((note) => {
             if (!note) return;
+            const task = d.tasks().find((task) => task.id === t.id);
+            if (!task || task.status === 'archived') return;
             // The person or the agent may have answered it while the check ran.
             const cur = d.events(t.id).find((e) => e.id === ask.id);
             if (!cur || cur.kind !== 'ask' || cur.answered || cur.closed) return;

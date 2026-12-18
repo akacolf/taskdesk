@@ -67,7 +67,7 @@ test("room on the computer: the person's own task limit (macTasks) and no limit"
   const m = { paired: true, online: true, canSpawn: true, memAvailableMb: 20_000, tasks: 3 };
   assert.equal(macRoom({ ...m, maxTasks: 6 }), null, '3 of 6: room');
   assert.match(macRoom({ ...m, tasks: 6, maxTasks: 6 })!, /6 of 6 chats already work/);
-  assert.match(macRoom({ ...m, tasks: 1, maxTasks: 1 })!, /1 of 1 chats/);
+  assert.equal(macRoom({ ...m, tasks: 1, maxTasks: 1 }), "1 of 1 chat already works on your computer");
   assert.equal(macRoom({ ...m, tasks: 24, maxTasks: 25 }), null, 'higher limit: 24 of 25 is room');
   assert.match(macRoom({ ...m, tasks: 25, maxTasks: 25 })!, /25 of 25 chats already work/);
   // No task-count limit (null): any number of tasks has room, while CPU and memory guardrails still apply.

@@ -18,8 +18,9 @@ import { download, ensureSilero, installedPath, isReady, sileroPath } from './sp
 import { openaiUrl } from './speech/openaibase.ts';
 import { makeSpeechTextCorrector, removeSpeechFillerWords } from './speech/words.ts';
 import { AMBIGUOUS_MARKS, applySnippets, spokenMarks } from './dictformat.ts';
+import { homeData } from './datahome.ts';
 
-const MODELS = path.join(os.homedir(), '.taskdesk', 'models');
+const MODELS = path.join(homeData(), 'models');
 const MODEL = path.join(MODELS, 'ggml-large-v3-turbo-q5_0.bin');
 const VAD = path.join(MODELS, 'ggml-silero-v5.1.2.bin');
 const PORT = Number(process.env.TASKDESK_WHISPER_PORT) || 5279;
@@ -42,7 +43,7 @@ const BASE_VOCAB =
   'Dreamshift, Linear, Claude, Claude Code, Opus, Sonnet, Haiku, OpenAI, Whisper, PR, Pull Request, Merge, Staging, Deploy, Sentry, Slack, Electron, TypeScript, API, MCP, CLI, Repo, Branch, Commit, Preview, Bug, Default';
 function ownWords(): string[] {
   try {
-    const w = (JSON.parse(fs.readFileSync(path.join(os.homedir(), '.taskdesk', 'dictation.json'), 'utf8')) as { words?: unknown }).words;
+    const w = (JSON.parse(fs.readFileSync(path.join(homeData(), 'dictation.json'), 'utf8')) as { words?: unknown }).words;
     return Array.isArray(w) ? w.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()) : [];
   } catch {
     return [];

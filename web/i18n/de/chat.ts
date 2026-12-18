@@ -17,6 +17,8 @@ export const DE_CHAT: Record<string, string> = {
   "Trying again": "Erneuter Versuch",
   "Update needs attention": "Status erfordert Aufmerksamkeit",
   "Chat status updated": "Chatstatus aktualisiert",
+  "Usage limit reached": "Nutzungslimit erreicht",
+  "Sign-in needed": "Anmeldung nötig",
   "Chat activity": "Chataktivität",
   "Account switched": "Konto gewechselt",
   "Model changed": "Modell geändert",

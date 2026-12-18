@@ -31,8 +31,9 @@ import { userName } from './settings.ts';
 import { DEFAULT_SERVICE, findSecret } from './secrets.ts';
 import { APP_TOKEN_KEY, loadToken } from '../kit/lib/github.mjs';
 import { placeholders } from '../kit/lib/util.mjs';
+import { homeConfig, homeData } from './datahome.ts';
 
-const DATA_DIR = process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk');
+const DATA_DIR = process.env.TASKDESK_DATA ?? homeData();
 const CACHE_FILE = path.join(DATA_DIR, 'mcp-cache.json');
 const CACHE_TTL = 24 * 3600_000;
 const IDLE_MS = 15 * 60_000;
@@ -570,7 +571,7 @@ export type ProxyOpts = {
  * their kit is the person's own, not the one in this home.
  */
 let kitFile: { path: string; mtimeMs: number; connectors: Record<string, unknown> } | null = null;
-export function kitStamp(name: string, file = path.join(process.env.TASKDESK_KIT_HOME ?? path.join(os.homedir(), '.config', 'taskdesk'), 'connectors.json')): string {
+export function kitStamp(name: string, file = path.join(process.env.TASKDESK_KIT_HOME ?? homeConfig(), 'connectors.json')): string {
   if (name.includes('@')) return '';
   const base = name.split('#')[0];
   let mtimeMs: number;
@@ -604,7 +605,7 @@ export function kitStamp(name: string, file = path.join(process.env.TASKDESK_KIT
 
 /** The kit's entry text without rotating token/key timestamps: account or scope changes still bust the list cache,
  *  while an OAuth/GitHub token renewal reuses the cached tool catalog instead of creating duplicate entries. */
-function kitCacheStamp(name: string, file = path.join(process.env.TASKDESK_KIT_HOME ?? path.join(os.homedir(), '.config', 'taskdesk'), 'connectors.json')): string {
+function kitCacheStamp(name: string, file = path.join(process.env.TASKDESK_KIT_HOME ?? homeConfig(), 'connectors.json')): string {
   if (name.includes('@')) return '';
   const base = name.split('#')[0];
   let mtimeMs: number;

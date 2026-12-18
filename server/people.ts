@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './store.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export type PersonId = string;
 export type Person = {
@@ -167,7 +168,8 @@ export function reloadPeopleLive(): boolean {
 /** A name as people type it, made one form: Unicode NFKC, no invisible format characters (zero-width, direction
  *  marks), one line, at most 40 characters; '' when nothing is left. Pure. */
 export function cleanName(name: unknown): string {
-  const n = String(name ?? '').normalize('NFKC').replace(/\p{Cf}/gu, '').trim().slice(0, 40).trim();
+  // clip, not slice: half an emoji is invalid text for the phone apps' decoders.
+  const n = clip(String(name ?? '').normalize('NFKC').replace(/\p{Cf}/gu, '').trim(), 40).trim();
   return line(n) ? n : '';
 }
 /** How two names compare: the clean form, case folded. Pure. */

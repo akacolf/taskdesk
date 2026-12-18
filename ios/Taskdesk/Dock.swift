@@ -504,6 +504,7 @@ enum ArchiveWord {
     static func shown(_ label: String) -> String {
         switch label {
         case "Archive": return tr("Archive##verb")
+        case "Back to Bots": return tr("Back to Bots")
         // "Back to Workflows": the label before the page was named Scheduled (older servers' cards).
         case "Back to Scheduled", "Back to Workflows": return tr("Back to Scheduled")
         default: return label

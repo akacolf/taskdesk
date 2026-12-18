@@ -15,6 +15,8 @@ export const ES_CHAT: Record<string, string> = {
   "Trying again": "Volviendo a intentar",
   "Update needs attention": "El estado requiere atención",
   "Chat status updated": "Estado del chat actualizado",
+  "Usage limit reached": "Límite de uso alcanzado",
+  "Sign-in needed": "Inicio de sesión necesario",
   "Chat activity": "Actividad del chat",
   "Account switched": "Cuenta cambiada",
   "Model changed": "Modelo cambiado",

@@ -18,7 +18,8 @@ import { ProviderLogo } from './providerlogos.tsx';
 import { helpPrompt, setupAgentPrompt, troubleshootProgressPrompt } from './setupprompt.ts';
 import { isTyping } from './typing.ts';
 import { RENT, KEY_SETUP, company, recommendedHost, inEurope, type Answers, type Ctx, type Flow, type ScreenId } from './setupflow.ts';
-import { setupApp, type CreateView, type SetupModel, type SetupProvider } from './setupapp.ts';
+import { setupApp, type CreateView, type PhoneJoin, type SetupModel, type SetupProvider } from './setupapp.ts';
+import { QrCode } from './QrCode.tsx';
 import { DEMO_OPEN_URL, demoHere, tryKey } from './demolink.ts';
 
 /** S2: the hosting companies Dreamshift rents a server at (electron/cloudcreate.cjs), with one line each. */
@@ -100,6 +101,23 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
   const [code, setCode] = useState('');
   const [joinErr, setJoinErr] = useState('');
   const [joining, setJoining] = useState(false);
+  // "Connect from my phone", the invite screen's main way in: the desktop app's QR code (electron/phonejoin.cjs) shows
+  // while the screen does; the paste field below it stays for an invite link.
+  const [phone, setPhone] = useState<PhoneJoin | null>(null);
+  const phoneOk = !!app?.phoneJoinStart;
+  useEffect(() => {
+    if (at !== 'invite' || !app?.phoneJoinStart) return;
+    let live = true;
+    const off = app.onPhoneJoin?.((v) => live && setPhone(v));
+    void app.phoneJoinStart().then((v) => live && setPhone(v)).catch(() => {});
+    return () => {
+      live = false;
+      off?.();
+      setPhone(null);
+      void app.phoneJoinStop?.().catch(() => {});
+    };
+  }, [at, app]);
+  const newPhoneCode = useCallback(() => void app?.phoneJoinStart?.().then(setPhone).catch(() => {}), [app]);
   // The API key field: sent once to the desktop app, then emptied; never kept anywhere else.
   const [key, setKey] = useState('');
   const [sentKey, setSentKey] = useState(false);
@@ -1004,10 +1022,33 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
       },
     };
   } else if (at === 'invite') {
+    const expired = phone?.state === 'expired';
+    const paste = (
+      <>
+        <div className="tour-field">
+          <Label htmlFor="wz-invite">{tr('Invite link')}</Label>
+          <Input
+            id="wz-invite"
+            autoFocus={!phoneOk}
+            value={code}
+            onChange={(e) => {
+              setCode(e.target.value);
+              setJoinErr('');
+            }}
+            placeholder="taskdesk://join?…"
+            spellCheck={false}
+            autoComplete="off"
+            disabled={joining}
+          />
+        </div>
+        {joinErr && <p className="tm-note err">{joinErr}</p>}
+        <p className="tour-note">{tn('Get one on a device that uses your server: {path}.', { path: <b>{tr('Settings › Environments › Add › Add computer')}</b> })}</p>
+      </>
+    );
     screen = {
       mascot: tr('Welcome back!'),
       title: tr('Connect to your server'),
-      lede: tr('Paste the invite link from your server.'),
+      ...(phoneOk ? {} : { lede: tr('Paste the invite link from your server.') }),
       foot: { back: backFoot, primary: { label: joining ? tr('Connecting…') : tr('Connect'), onClick: joinNow, disabled: !code.trim() || joining || !app?.joinServer, busy: joining } },
       body: (
         <form
@@ -1017,26 +1058,44 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
             joinNow();
           }}
         >
-          <div className="tour-field">
-            <Label htmlFor="wz-invite">{tr('Invite link')}</Label>
-            <Input
-              id="wz-invite"
-              autoFocus
-              value={code}
-              onChange={(e) => {
-                setCode(e.target.value);
-                setJoinErr('');
-              }}
-              placeholder="taskdesk://join?…"
-              spellCheck={false}
-              autoComplete="off"
-              disabled={joining}
-            />
-          </div>
-          {joinErr && <p className="tm-note err">{joinErr}</p>}
-          <p className="tour-note">{tn('Where to find it: on a computer that already uses this server, open Settings › Environments › Dreamshift network › Add a computer. Or ask the person who set it up. On the server itself, {cmd} makes a new one.', { cmd: <code>sudo taskdesk-join</code> })}</p>
+          {phoneOk && (
+            <div className="tour-phone-join">
+              <h2 className="tour-sub">{tr('Connect from your phone')}</h2>
+              <div className="tour-phone-qr">
+                {expired ? (
+                  <div className="tour-phone-expired">
+                    <p className="tour-note">{tr('This code ran out.')}</p>
+                    <Button variant="outline" kbd="N" onClick={newPhoneCode}>{tr('Show a new code')}</Button>
+                  </div>
+                ) : (
+                  <QrCode text={phone?.link ?? null} alt={tr('QR code to connect this computer from your phone')} size={200} />
+                )}
+              </div>
+              <ol className="tour-steps">
+                <li>{tr('Open Dreamshift on your phone.')}</li>
+                <li>{tn('Go to {path}.', { path: <b>{tr('Settings › Environments › Add › Add computer')}</b> })}</li>
+                <li>{tr('Point the camera at this code.')}</li>
+              </ol>
+              {phone?.state === 'asking' ? (
+                <p className="tour-note">{tr('Your phone sent an invite. Confirm it in the dialog.')}</p>
+              ) : phone?.state === 'joining' ? (
+                <p className="tour-note"><Shimmer>{tr('Connecting to your server…')}</Shimmer></p>
+              ) : !expired ? (
+                <p className="tour-note"><Shimmer>{tr('Waiting for your phone…')}</Shimmer></p>
+              ) : null}
+              {phone?.error && <p className="tm-note err">{phone.error}</p>}
+              <p className="tour-note">{tr('Works once, for 5 minutes. Show it to no one.')}</p>
+              <span className="tour-or">{tr('or paste an invite link')}</span>
+            </div>
+          )}
+          {paste}
         </form>
       ),
+      keys: (e) => {
+        if (!plain(e) || isTyping(e)) return false;
+        if (e.key.toLowerCase() === 'n' && expired) return (e.preventDefault(), newPhoneCode(), true);
+        return false;
+      },
     };
   }
 

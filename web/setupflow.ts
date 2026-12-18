@@ -47,7 +47,8 @@ export type Ctx = {
   canLocal: boolean;
   /** The computer-use question shows: the desktop app (a Mac on its own service, or any desktop app on a server). */
   computer: boolean;
-  /** The macOS permissions screen can follow a yes (the Mac app on its own service). */
+  /** The macOS permissions screen can follow a yes: the Mac app on its own service, or on a server when the app reads,
+   *  installs and allows Cua Driver on the Mac itself (web/AllowMac.tsx `canAllowMac`). */
   mac: boolean;
   /** There is something to bring over from this computer (sessions found, or a server's import from it). */
   bring: boolean;
@@ -324,7 +325,7 @@ export const SCREENS: readonly ScreenDef[] = [
     title: 'Allow two macOS permissions', // i18n-ignore
     primary: 'Continue',
     optional: true,
-    shown: (c, a) => c.mac && c.computer && !c.onServer && a.computerUse !== false,
+    shown: (c, a) => c.mac && c.computer && a.computerUse !== false,
     next: [
       { to: 'practice', when: (c) => !!c.hosted && c.keys, via: 'Continue to the app tour' },
       { to: 'intro', via: 'Continue (or Skip: computer use stays off)' },
@@ -586,7 +587,7 @@ const SHOWN_DOC: Partial<Record<ScreenId, string>> = {
   github: 'when the person also uses Dreamshift for code (P1)',
   bring: 'when there is something to bring: sessions of Claude Code, Codex or Antigravity, or on a server this computer’s setup',
   computer: 'in the desktop app (a Mac on its own service, or any desktop app on a server)',
-  access: 'in the Mac app on its own service, after a yes on P5',
+  access: 'in the Mac app (on its own service, or on a server when the app reads Cua Driver on the Mac itself), after a yes on P5',
 };
 
 // ---- The phone apps (web/setupflow.cases.json): the iPhone and Android app run this same wizard, without what a phone

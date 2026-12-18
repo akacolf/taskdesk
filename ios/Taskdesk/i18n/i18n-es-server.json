@@ -594,5 +594,7 @@
   "no model": "sin modelo",
   "login expired": "sesión caducada",
   "AI usage limit reached": "límite de uso de IA alcanzado",
-  "paused after failed runs": "en pausa tras ejecuciones fallidas"
+  "paused after failed runs": "en pausa tras ejecuciones fallidas",
+  "New device on your Dreamshift network": "Nuevo dispositivo en tu red Dreamshift",
+  "{name} joined your Dreamshift network. Not yours? Remove it in Settings › Environments.": "{name} se unió a tu red Dreamshift. ¿No es tuyo? Quítalo en Ajustes › Entornos."
 }

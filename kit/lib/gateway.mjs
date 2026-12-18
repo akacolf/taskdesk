@@ -26,6 +26,9 @@ import { signinState } from './signin.mjs'
 import { defOf, exportCred } from './credseal.mjs'
 import { getSecret } from './secrets.mjs'
 import { APP_TOKEN_KEY, appTokenAt } from './github.mjs'
+import tokenretry from './tokenretry.cjs'
+
+const { retryToken, tokenFailure } = tokenretry
 
 export const DEFAULT_PORT = 7391
 export const TOKEN_NAME = GATEWAY_TOKEN
@@ -35,7 +38,7 @@ export const gatewayConfig = () => readJson(GATEWAY_FILE, null)
 /** The person this Linux user is (gateway.json), else null (no gateway set up for this user). */
 export const ownPerson = () => (validPerson(gatewayConfig()?.person) ? gatewayConfig().person : null)
 export const validPort = p => Number.isInteger(p) && p >= 1024 && p <= 65535
-/** TASKDESK_KIT_GATEWAY_PORT from gateway.env (what the template unit reads), so the CLI sees the same port. */
+/** TASKDESK_KIT_GATEWAY_PORT from gateway.env, read as this user (the template unit does not load it: systemd would read it as root). */
 export function envFilePort(file = path.join(CONFIG_DIR, 'gateway.env')) {
   try {
     return fs.readFileSync(file, 'utf8').match(/^\s*TASKDESK_KIT_GATEWAY_PORT\s*=\s*"?(\d+)"?\s*$/m)?.[1]
@@ -229,15 +232,22 @@ export function safeTokenEndpoint(u) {
   }
 }
 
-async function tokenRequest(endpoint, params, entry, f = fetch) {
+async function tokenRequest(endpoint, params, entry, f = fetch, { sleep } = {}) {
   if (!safeTokenEndpoint(endpoint)) throw new Error(`the token endpoint is not an https address (${String(endpoint).slice(0, 100)})`)
   const body = new URLSearchParams({ ...params, client_id: entry.clientId })
   const headers = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }
   if (entry.clientSecret) body.set('client_secret', entry.clientSecret)
-  const r = await f(endpoint, { method: 'POST', headers, body, signal: AbortSignal.timeout(20_000) })
-  const t = await r.json().catch(() => ({}))
-  if (!r.ok || !t.access_token) throw new Error(`token endpoint ${r.status}${t.error ? ` ${t.error}` : ''}`)
-  return t
+  const once = async () => {
+    const r = await f(endpoint, { method: 'POST', headers, body, signal: AbortSignal.timeout(20_000) })
+    const t = await r.json().catch(() => ({}))
+    if (r.ok && t.access_token) return { ok: true, t }
+    return { ok: false, status: r.status, error: typeof t.error === 'string' ? t.error : undefined, retryAfter: r.headers?.get?.('retry-after') ?? undefined }
+  }
+  // A refresh is tried again on the provider's own blip (tokenretry.cjs); a code is used once, so it is not.
+  const got = params.grant_type === 'refresh_token' ? await retryToken(once, sleep ? { sleep } : {}) : await once()
+  if (got.ok) return got.t
+  const why = got.network ? `no answer: ${got.why}` : `${got.status}${got.error ? ` ${got.error}` : ''}`
+  throw Object.assign(new Error(`token endpoint ${why}`), { kind: got.kind ?? tokenFailure(got) })
 }
 
 /** Keeps the last failure on the login (no token in it), so `gateway status` can show it until a login or renewal works. */
@@ -268,7 +278,7 @@ function ownClientSecret(c, secret) {
 
 const refreshing = new Map()
 /** A valid access token for this connector, refreshed here when it is (nearly) expired or `force`. */
-export function accessToken(store, name, c, { force = false, failedToken = null, f = fetch } = {}) {
+export function accessToken(store, name, c, { force = false, failedToken = null, f = fetch, sleep } = {}) {
   const e = loginOf(store, name, c)
   if (!e?.accessToken) return Promise.reject(new Error(`${name} has no login on the server: taskdesk gateway login ${name} --person ${store.name}`))
   if (!force && (!e.expiresAt || e.expiresAt - Date.now() > 60_000)) return Promise.resolve(e.accessToken)
@@ -292,13 +302,16 @@ export function accessToken(store, name, c, { force = false, failedToken = null,
       const m = now.tokenEndpoint ? { token_endpoint: now.tokenEndpoint, resource: now.resource && ownResource(now.resource, at) ? now.resource : at } : await authServer(at, f)
       // An own OAuth app's secret is read from the key store each time (a rotated one counts), never from a copy.
       const own = ownClientSecret(c, store.secret)
-      const t = await tokenRequest(m.token_endpoint, { grant_type: 'refresh_token', refresh_token: now.refreshToken, resource: m.resource }, own === undefined ? now : { ...now, clientSecret: own }, f)
+      const t = await tokenRequest(m.token_endpoint, { grant_type: 'refresh_token', refresh_token: now.refreshToken, resource: m.resource }, own === undefined ? now : { ...now, clientSecret: own }, f, { sleep })
       const { error: _e, errorAt: _a, ...clean } = now
       // A copy an older sign-in kept of the own app's secret goes.
       if (own !== undefined) delete clean.clientSecret
       store.saveLogin(name, { ...clean, accessToken: t.access_token, refreshToken: t.refresh_token ?? now.refreshToken, expiresAt: t.expires_in ? Date.now() + t.expires_in * 1000 : undefined, refreshedAt: Date.now() })
       return t.access_token
     } catch (err) {
+      // The provider's own trouble (still there after the retries): the login is fine, so it is not marked broken
+      // and nobody is sent to sign in again; the next call renews it.
+      if (err.kind === 'temporary') throw new Error(`${name}: the login could not be renewed just now (${err.message}): the provider had a temporary problem, try again in a moment`)
       noteError(store, name, `the login could not be renewed (${err.message})`)
       throw new Error(`${name}: the login could not be renewed (${err.message}): taskdesk gateway login ${name} --person ${store.name}`)
     }

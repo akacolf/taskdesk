@@ -198,7 +198,7 @@ fun BotSheet(
                                     Text(goal.metric, fontWeight = FontWeight.Medium, color = p.ink)
                                     val value = goal.latestValue
                                     if (value != null) {
-                                        val format = java.text.NumberFormat.getNumberInstance()
+                                        val format = java.text.NumberFormat.getNumberInstance(dev.taskdesk.mobile.I18n.locale)
                                         Text(format.format(value) + " / " + format.format(goal.target) + " " + goal.unit, color = p.inkMuted)
                                     } else {
                                         Text(tr("Measure the baseline before starting tracking."), color = p.inkMuted)
@@ -592,7 +592,7 @@ private fun BotAiLimitSection(
         current?.cap?.takeIf { it > 0 }?.let { cap ->
             val sub = current.mode == "subscription"
             val used = (if (sub) stats.aiSubPct else stats.aiPaid) ?: 0.0
-            val format = java.text.NumberFormat.getNumberInstance()
+            val format = java.text.NumberFormat.getNumberInstance(dev.taskdesk.mobile.I18n.locale)
             val summary = if (sub) format.format(used) + "% / " + format.format(cap) + "%"
                 else BotRules.money(used) + " / " + BotRules.money(cap)
             Fact(if (sub) tr("Weekly") else tr("Resets 1st"), summary)

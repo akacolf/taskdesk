@@ -594,5 +594,7 @@
   "no model": "kein Modell",
   "login expired": "Anmeldung abgelaufen",
   "AI usage limit reached": "KI-Nutzungslimit erreicht",
-  "paused after failed runs": "nach fehlgeschlagenen Läufen pausiert"
+  "paused after failed runs": "nach fehlgeschlagenen Läufen pausiert",
+  "New device on your Dreamshift network": "Neues Gerät in deinem Dreamshift-Netzwerk",
+  "{name} joined your Dreamshift network. Not yours? Remove it in Settings › Environments.": "{name} ist deinem Dreamshift-Netzwerk beigetreten. Nicht deins? Entferne es unter Einstellungen › Umgebungen."
 }

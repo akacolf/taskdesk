@@ -33,6 +33,7 @@ import { can, personHome } from './authz.ts';
 import type { Ctx } from './ctx.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { DATA_DIR, getEvents, getTask } from './store.ts';
+import { dataDirNames } from './datahome.ts';
 import { WIDGET_CSP, widgetDoc, type WidgetTheme } from '../web/widget.ts';
 
 export const LOCAL_BROWSER_PREFIX = '/local-browser/';
@@ -107,7 +108,7 @@ export function refuseSecret(name: string) {
 /** Folders too wide to share as a root: /, a home, the data folder. Their files are shown from their own folder. */
 export function tooWide(dir: string, homes: string[]): boolean {
   const d = path.resolve(dir);
-  return d === path.parse(d).root || homes.some((h) => path.resolve(h) === d) || d === path.resolve(DATA_DIR) || d.startsWith(path.resolve(DATA_DIR) + path.sep);
+  return d === path.parse(d).root || homes.some((h) => path.resolve(h) === d) || dataDirNames(DATA_DIR).some((r) => d === r || d.startsWith(r + path.sep));
 }
 
 let cache: LocalBrowserRoot[] | null = null;

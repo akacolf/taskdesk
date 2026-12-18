@@ -552,7 +552,7 @@ struct BotsBoardView: View {
         HStack(spacing: 8) {
             Button { Haptics.selection(); openBot(b.id) } label: {
                 HStack(spacing: 8) {
-                    BotRow(b: b)
+                    BotRow(b: b, searchQuery: query)
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.inkFaint)
                 }
                 .contentShape(Rectangle())

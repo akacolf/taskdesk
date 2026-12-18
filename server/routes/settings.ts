@@ -223,7 +223,7 @@ export function register(router: Router) {
     // use come back as `ask` (nothing saved) until `take` names them; {changes: {id: keys}} (the person's web Settings);
     // {reset: true}: all defaults.
     if (parts[1] === 'keybindings' && parts.length === 2 && (method === 'GET' || method === 'POST')) {
-      let ask: { id: string; keys: string; taken: string[]; note: string } | undefined;
+      let ask: { id: string; keys: string; taken: string[]; reset?: true; note: string } | undefined;
       if (method === 'POST') {
         const body = await readBody(req);
         let map = getSettings().keybindings;
@@ -255,7 +255,13 @@ export function register(router: Router) {
           const r = reassignKeys(a, keys, map, agreed);
           if (r.ask) {
             const shown = normKeys(r.ask.keys) ?? r.ask.keys;
-            ask = { id: a.id, keys: shown, taken: r.ask.taken.map((b) => b.id), note: `Not changed: ${shown} is used by ${r.ask.taken.map((b) => b.label).join(', ')}. Ask before taking it over, then send again with take: ${JSON.stringify(r.ask.taken.map((b) => b.id))} (they keep another key of theirs, or none).` };
+            ask = {
+              id: a.id,
+              keys: shown,
+              taken: r.ask.taken.map((b) => b.id),
+              ...(r.ask.reset ? { reset: true as const } : {}),
+              note: `Not changed: ${shown} is used by ${r.ask.taken.map((b) => b.label).join(', ')}. Ask before taking it over, then send again with ${r.ask.reset ? 'keys: null and take' : 'take'}: ${JSON.stringify(r.ask.taken.map((b) => b.id))} (they keep another key of theirs, or none).`,
+            };
           } else map = r.next ?? map;
         }
         if (!ask) saveSettings({ keybindings: map });

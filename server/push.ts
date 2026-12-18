@@ -15,6 +15,7 @@
 import { openCards, stackWaits } from './stack.ts';
 import { viewOf, type View, needsPerson, offeredTo, quietAway, type PeopleTask } from '../web/view.ts';
 import { isPriority } from '../web/priority.ts';
+import { noMarks } from '../web/headline.ts';
 import { serverTextIn } from '../web/i18n/server.ts';
 import { getSettings } from './settings.ts';
 import fs from 'node:fs';
@@ -180,7 +181,8 @@ export function registerDevice(input: { token?: unknown; env?: unknown; name?: u
   const token = fcm ? String(input.token ?? '') : String(input.token ?? '').toLowerCase();
   if (!validToken({ token, platform: fcm ? 'fcm' : undefined })) throw new Error('Bad device token');
   const env: ApnsEnv = input.env === 'production' ? 'production' : 'development';
-  const name = typeof input.name === 'string' ? input.name.slice(0, 80) : undefined;
+  // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+  const name = typeof input.name === 'string' ? clip(input.name, 80) : undefined;
   const off = kindsOf(input.off);
   const sid = sidOf(input.sid);
   const d: Device = { token, env, person, ...(name ? { name } : {}), at: Date.now(), ...(input.muted === true ? { muted: true } : {}), ...(off.length ? { off } : {}), ...(fcm ? { platform: 'fcm' as const } : {}), ...(more.bundle ? { bundle: more.bundle } : {}), ...(more.project ? { project: more.project } : {}), ...(more.key ? { key: more.key } : {}), ...(more.relay ? { relay: more.relay } : {}), ...(sid ? { sid } : {}), ...(input.badgeSum === true ? { badgeSum: true as const } : {}) };
@@ -291,13 +293,18 @@ const WHY: Record<string, string> = {
   reply: 'Waits for your reply',
 };
 
+/** Text without Markdown marks: `_` only as emphasis, so `user_id` keeps it (`noMarks`, as the open card's folded line),
+ *  and `#`/`>` only where they start a heading or a quote, so "#4512" and "a > b" keep theirs. A done or error text goes
+ *  through it before its prefix, while its heading still starts the line. */
+const plain = (t: string) => t.split('\n').map((l) => noMarks(l.replace(/^\s*(?:>\s*|#{1,6}(?:\s+|$))*/, ''))).join(' ');
+
 /** The text of a notification: the open question or the done summary, else why the task waits. */
 export function message(task: Task, events = getEvents(task.id)): { title: string; body: string } {
   const last = [...events].reverse().find((e) => (e.kind === 'ask' && !isTakeover(e)) || e.kind === 'done' || e.kind === 'error');
   let body = WHY[task.pending ?? ''] ?? 'Needs you';
   if (task.pending === 'ask' && last?.kind === 'ask') body = last.approval && !last.answered && !last.closed ? `${last.approval.label ?? last.question} waits for your passkey` : last.question;
-  else if (task.pending === 'done' && last?.kind === 'done') body = `Done: ${last.summary}`;
-  else if (task.pending === 'error' && last?.kind === 'error') body = `Error: ${last.text}`;
+  else if (task.pending === 'done' && last?.kind === 'done') body = `Done: ${plain(last.summary)}`;
+  else if (task.pending === 'error' && last?.kind === 'error') body = `Error: ${plain(last.text)}`;
   else if (task.asking && task.status === 'working') {
     // A card while the agent goes on working (a split proposal, a Mac command): its question.
     const open = [...events].reverse().find((e) => e.kind === 'ask' && !e.answered && !e.closed && !isTakeover(e));
@@ -310,7 +317,7 @@ export function message(task: Task, events = getEvents(task.id)): { title: strin
     const n = openCards(stack).length;
     body = `${n} decision${n === 1 ? '' : 's'} wait${n === 1 ? 's' : ''}: ${stack.title}`;
   }
-  body = body.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+  body = plain(body).replace(/\s+/g, ' ').trim();
   return { title: task.title || 'Dreamshift', body: body.length > 240 ? `${clip(body, 239)}…` : body };
 }
 
@@ -624,15 +631,19 @@ export async function retractTask(task: Task): Promise<number> {
   return sent;
 }
 
-/** A notification about the person, not a task (a broken login): to their phones only; a tap opens Logins. */
-export async function notifyPerson(person: string, title: string, body: string): Promise<number> {
+/** A notification about the person, not a task (a broken login; a new device on their network, meshwatch.ts, with
+ *  `open: null`): to their phones and browsers; a tap opens Logins (`open`), or just the app. */
+export async function notifyPerson(person: string | null, title: string, body: string, open: 'logins' | null = 'logins'): Promise<number> {
   title = inLang(person, title);
   body = inLang(person, body);
-  const web = notifyBrowsers((s) => s.person === person && wants(s, 'account'), { title, body, tag: 'logins' });
+  // A new device on the network (open: null) is a security alert: it goes also where the account kind is off (only a
+  // muted phone, Notifications off, gets nothing).
+  const ok = (s: Parameters<typeof wants>[0]) => (open === null ? !s.muted : wants(s, 'account'));
+  const web = notifyBrowsers((s) => s.person === person && ok(s), { title, body, tag: open ?? 'device' });
   if (!pushConfigured()) return web;
   let sent = await web;
-  for (const d of liveDevices().filter((x) => x.person === person && wants(x, 'account'))) {
-    if (await sendTo(d, { aps: { alert: { title, body }, sound: 'default' }, open: 'logins' }, 'logins')) sent++;
+  for (const d of liveDevices().filter((x) => x.person === person && ok(x))) {
+    if (await sendTo(d, { aps: { alert: { title, body }, sound: 'default' }, ...(open ? { open } : {}) }, open ?? 'device')) sent++;
   }
   return sent;
 }

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { KINDS, type Provider } from './providers.ts';
 import { dayOf } from '../web/inboxcalendar.ts';
+import { homeData } from './datahome.ts';
 
 /** A function name chat completions accept (^[a-zA-Z0-9_-]{1,64}$) for an MCP tool, unique per server and tool. */
 export function loopFunctionName(server: string, tool: string): string {
@@ -187,7 +188,7 @@ const capped = (file: string, text: string, max: number) =>
  */
 export function loopInstructions(cwd: string, home = os.homedir()): string {
   const parts: string[] = [];
-  for (const own of [path.join(home, '.taskdesk', 'AGENTS.md'), path.join(home, '.claude', 'CLAUDE.md')]) {
+  for (const own of [path.join(homeData(home), 'AGENTS.md'), path.join(home, '.claude', 'CLAUDE.md')]) {
     const mine = withImports(own).trim();
     if (mine) {
       parts.push(`Contents of ${own} (the person's own instructions for all projects):\n\n${capped(own, mine, INSTRUCTIONS_MAX.person)}`);

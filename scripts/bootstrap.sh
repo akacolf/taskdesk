@@ -6,7 +6,7 @@
 # or as the machine's cloud-init user data (deploy/cloud-init.yaml), so nobody has to be at the terminal. No account
 # anywhere is needed: the server runs its own private network, the Dreamshift network (docs/mesh.md), and you open it
 # with the desktop app and a one-time invite link (a computer's; a phone gets its own code there: Settings ›
-# Environments › Dreamshift network › Add a phone).
+# Environments › Add › Add phone).
 #
 # What it does (safe to run again; a second run updates):
 #  1. git, curl and jq; clones taskdeskdev/taskdesk (a partial clone) to /opt/taskdesk-deploy (TASKDESK_DEPLOY_DIR), on the newest

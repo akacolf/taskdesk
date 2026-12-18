@@ -16,6 +16,7 @@ import path from 'node:path';
 import { appVersion } from './bugreport.ts';
 import { hardSiteOf } from './hardsites.ts';
 import type { BlockExit, BlockHow } from './siteblock.ts';
+import { homeData } from './datahome.ts';
 
 export const SITE_SCHEMA = 'taskdesk.site-report/1';
 export const DEFAULT_SITE_REPORT_URL = 'https://site-reports.taskdesk.dev/v1/report';
@@ -37,7 +38,7 @@ export function siteReportUrl(env: NodeJS.ProcessEnv = process.env): string | nu
   return /^https:\/\//.test(v) || /^http:\/\/127\.0\.0\.1[:/]/.test(v) ? v : null;
 }
 
-const file = (env: NodeJS.ProcessEnv) => path.join(env.TASKDESK_DATA ?? path.join(process.env.HOME ?? '/tmp', '.taskdesk'), 'site-reports.json');
+const file = (env: NodeJS.ProcessEnv) => path.join(env.TASKDESK_DATA ?? homeData(process.env.HOME ?? '/tmp'), 'site-reports.json');
 
 function load(env: NodeJS.ProcessEnv): State {
   try {

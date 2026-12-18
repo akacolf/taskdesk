@@ -9,9 +9,10 @@ export function noMarks(text: string): string {
     .replace(/[*`]/g, "");
 }
 
-/** The first sentence of a summary as plain text, for a one-line preview. */
+/** The first sentence of a summary as plain text, for a one-line preview. A list mark ahead of it (`-`, `+`, `1.`, `2)`)
+ *  goes with the heading and quote marks: "1. Fixed the bug." reads "Fixed the bug.", not "1.". */
 export function headline(md: string): string {
-  const line = md.split("\n").map((l) => noMarks(l.replace(/^[#>*\-\s]+/, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")).trim()).find(Boolean) ?? "";
+  const line = md.split("\n").map((l) => noMarks(l.replace(/^[#>*+\-\s]+/, "").replace(/^\d{1,9}[.)]\s+/, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")).trim()).find(Boolean) ?? "";
   const m = /^(.+?[.!?])(\s|$)/.exec(line);
   return m ? m[1] : line;
 }

@@ -61,7 +61,7 @@
       "ShareLink"
     ],
     "decision": "Main interface review 2026-12-16, exc-share-secret / chat.share",
-    "review": "2026-12-17: the only watch-word hits were the share link builders (shareLink) taking the deep-link scheme from a constant (dreamshift:// alias); no share sheet or export changed on any client, so the difference still holds."
+    "review": "2026-12-18: the only watch-word hit was the join code's ShareLink (Send it to the computer) moving with the code from the Environments list into a sheet on iPhone; no share sheet or export was added or removed on any client, so the difference still holds."
   },
   "interface.approval.connector": {
     "on": [
@@ -195,7 +195,7 @@
       "PairPhone"
     ],
     "decision": "TAS-298 Tailscale removal 2026-12-17: ⇧I Phone app QR dialog stays computer-only for the Taskdesk network phone join code; phones add another phone in Settings › Environments › Taskdesk network",
-    "review": "2026-12-17: Tailscale pairing links removed (TAS-298). GET /api/mobile/pair now only returns the Dreamshift network phone join code for the computer's ⇧I QR dialog (or 409 without a server); phones add another phone via POST /api/mesh/join in Settings › Environments › Dreamshift network."
+    "review": "2026-12-17: Tailscale pairing links removed (TAS-298). GET /api/mobile/pair now only returns the Dreamshift network phone join code for the computer's ⇧I QR dialog (or 409 without a server); phones add another phone via POST /api/mesh/join in Settings › Environments › Add › Add phone."
   },
   "settings.places.disconnect-web": {
     "on": [
@@ -225,7 +225,7 @@
       "ActivityView"
     ],
     "decision": "Previously approved in settings.actions.json at 1d3cab0e2",
-    "review": "2026-12-17: the only watch-word hits were the share link builders (shareLink) taking the deep-link scheme from a constant (dreamshift:// alias); no share sheet or export changed on any client, so the difference still holds."
+    "review": "2026-12-18: the only watch-word hit was the join code's ShareLink (Send it to the computer) moving with the code from the Environments list into a sheet on iPhone; no share sheet or export was added or removed on any client, so the difference still holds."
   },
   "settings.places.leave-demo": {
     "on": [
@@ -240,7 +240,7 @@
       "leaveDemo"
     ],
     "decision": "Previously approved in settings.actions.json at 1d3cab0e2",
-    "review": "2026-12-17 (TAS-719): the rename Taskdesk → Dreamshift changes only the name in texts on every client (labels, prompts, notifications); which devices offer, sign or approve this, and how, is unchanged."
+    "review": "2026-12-17 (TAS-719): the rename Taskdesk → Dreamshift changes only the name in texts on every client (labels, prompts, notifications); which devices offer, sign or approve this, and how, is unchanged. 2026-12-18: the demo's leave text on the iPhone now names Settings › Environments › Add › Add phone instead of the removed Dreamshift network section; the demo still exists only in the phone apps."
   },
   "settings.care.update-computer": {
     "on": [
@@ -256,7 +256,7 @@
       "Load it now"
     ],
     "decision": "Previously approved in settings.actions.json at 1d3cab0e2",
-    "review": "2026-12-17: update:now now answers only the app's own page (fromTaskdesk). Update Now is still the computer action; the phone apps still update through their store. Spanish (#4242) and French (#4050) localizations only translate existing desktop update menu and dialog labels in electron/i18n.cjs; desktop restart/reload updates and store-based phone updates are unchanged. 2026-12-17 (TAS-719): the rename Taskdesk → Dreamshift changes only the name in texts on every client (labels, prompts, notifications); which devices offer, sign or approve this, and how, is unchanged. 2026-12-18: Server Security adds its own Maintenance block on every client; desktop/web Update Now and store-based phone updates are unchanged."
+    "review": "2026-12-17: update:now now answers only the app's own page (fromTaskdesk). Update Now is still the computer action; the phone apps still update through their store. Spanish (#4242) and French (#4050) localizations only translate existing desktop update menu and dialog labels in electron/i18n.cjs; desktop restart/reload updates and store-based phone updates are unchanged. 2026-12-17 (TAS-719): the rename Taskdesk → Dreamshift changes only the name in texts on every client (labels, prompts, notifications); which devices offer, sign or approve this, and how, is unchanged. 2026-12-18: Server Security adds its own Maintenance block on every client; desktop/web Update Now and store-based phone updates are unchanged. 2026-12-18: the desktop preload gains cuaStatus/cuaInstall/cuaGrant next to updateNow (the welcome tour's Cua Driver screen on a server); update:now and the store-based phone updates are unchanged."
   },
   "settings.notifications.system-sound": {
     "on": [

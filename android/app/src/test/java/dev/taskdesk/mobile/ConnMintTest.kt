@@ -6,18 +6,26 @@ import dev.taskdesk.mobile.secure.Sealed
 import dev.taskdesk.mobile.vault.ConnMint
 import dev.taskdesk.mobile.vault.LoginMint
 import dev.taskdesk.mobile.vault.LoginMintMoveTo
+import dev.taskdesk.mobile.vault.MintAnswer
 import dev.taskdesk.mobile.vault.MintFetch
+import dev.taskdesk.mobile.vault.TokenRetry
 import dev.taskdesk.mobile.vault.PwKeys
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.security.KeyPairGenerator
 import java.security.interfaces.ECPrivateKey
@@ -91,8 +99,8 @@ class ConnMintTest {
         val seenRts = mutableListOf<String>()
         val fetch: MintFetch = { _, form ->
             seenRts += form["refresh_token"].orEmpty()
-            if (seenRts.size == 1) 200 to """{"access_token":"AT-1","expires_in":3600,"refresh_token":"RT-2"}"""
-            else 200 to """{"access_token":"AT-2","expires_in":1800}"""
+            if (seenRts.size == 1) MintAnswer(200, """{"access_token":"AT-1","expires_in":3600,"refresh_token":"RT-2"}""")
+            else MintAnswer(200, """{"access_token":"AT-2","expires_in":1800}""")
         }
 
         val res = ConnMint.mintFromAsk("alice", mint, token, fetch = fetch, now = 1_000_000L)
@@ -156,7 +164,7 @@ class ConnMintTest {
         val fetch: MintFetch = { url, form ->
             seenUrl = url
             seenForm = form
-            200 to """{"access_token":"AT-1","expires_in":3600}"""
+            MintAnswer(200, """{"access_token":"AT-1","expires_in":3600}""")
         }
         val res = ConnMint.mintFromAsk("alice", mint, token, fetch = fetch, now = 1_000_000L)
         @Suppress("UNCHECKED_CAST")
@@ -217,5 +225,81 @@ class ConnMintTest {
         val rev = ConnMint.mintFromAsk("alice", revealMint, oldToken, now = 1_000_000L)
         assertNull(rev.held)
         assertTrue((rev.answer["revealed"] as String).contains("STATIC-1"))
+    }
+
+    // When a refresh is tried again (TokenRetry.kt): the cases of shared/oauth/tokenretry.cases.json, the same as
+    // kit/test/tokenretry.test.mjs and the iPhone's ConnMintTests.
+
+    private val retryCases = json.parseToJsonElement(javaClass.classLoader!!.getResource("tokenretry.cases.json")!!.readText()).jsonObject
+
+    @Test
+    fun tokenRetrySharedCases() {
+        for (c in retryCases["failure"]!!.jsonArray.map { it.jsonObject }) {
+            val i = c["in"]!!.jsonObject
+            val f = TokenRetry.Failure(
+                status = (i["status"] as? JsonPrimitive)?.intOrNull,
+                error = (i["error"] as? JsonPrimitive)?.contentOrNull,
+                network = (i["network"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            )
+            assertEquals(c["name"]!!.jsonPrimitive.content, c["kind"]!!.jsonPrimitive.content, TokenRetry.kind(f).id)
+        }
+        for (c in retryCases["wait"]!!.jsonArray.map { it.jsonObject }) {
+            val got = TokenRetry.wait(
+                c["tries"]!!.jsonPrimitive.intOrNull ?: 0,
+                (c["retryAfter"] as? JsonPrimitive)?.contentOrNull,
+                (c["elapsedMs"] as? JsonPrimitive)?.longOrNull ?: 0L,
+            )
+            assertEquals(c["name"]!!.jsonPrimitive.content, (c["ms"] as? JsonPrimitive)?.longOrNull, got)
+        }
+        for (c in retryCases["text"]!!.jsonArray.map { it.jsonObject }) {
+            val kind = TokenRetry.Kind.values().first { it.id == c["kind"]!!.jsonPrimitive.content }
+            assertEquals(c["text"]!!.jsonPrimitive.content, TokenRetry.text(kind, c["why"]!!.jsonPrimitive.content))
+        }
+    }
+
+    private val googleMint = JsonObject(
+        mapOf(
+            "kind" to JsonPrimitive("oauth"),
+            "tokenUrl" to JsonPrimitive("https://oauth2.example.com/token"),
+            "clientId" to JsonPrimitive("cid"),
+            "refreshToken" to JsonPrimitive("RT-1"),
+        ),
+    )
+
+    @Test
+    fun providerBlipIsTriedAgain() = runBlocking {
+        var calls = 0
+        val slept = mutableListOf<Long>()
+        val fetch: MintFetch = { _, _ ->
+            calls++
+            if (calls == 1) MintAnswer(500, """{"error":"internal_failure"}""")
+            else MintAnswer(200, """{"access_token":"AT-1","expires_in":3600}""")
+        }
+        val got = ConnMint.refresh(googleMint, fetch = fetch, now = 1000L, sleep = { slept += it })
+        assertEquals("AT-1", got.accessToken)
+        assertEquals(2, calls)
+        assertEquals(listOf(500L), slept)
+    }
+
+    @Test
+    fun lastingOutageAndRefusals() = runBlocking {
+        var calls = 0
+        val down: MintFetch = { _, _ -> calls++; MintAnswer(503, """{"error":"temporarily_unavailable"}""") }
+        try {
+            ConnMint.refresh(googleMint, fetch = down, sleep = {})
+            fail("an outage must fail")
+        } catch (e: IllegalStateException) {
+            assertEquals("The provider had a temporary problem (temporarily_unavailable). Try again in a moment.", e.message)
+        }
+        assertEquals(3, calls)
+        calls = 0
+        val gone: MintFetch = { _, _ -> calls++; MintAnswer(400, """{"error":"invalid_grant"}""") }
+        try {
+            ConnMint.refresh(googleMint, fetch = gone, sleep = {})
+            fail("an ended sign-in must fail")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!.contains("sign the connector in again"))
+        }
+        assertEquals(1, calls)
     }
 }

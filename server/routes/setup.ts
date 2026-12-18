@@ -129,7 +129,9 @@ async function detect(ctx: Ctx): Promise<Partial<Record<ItemId, Detected>>> {
     const mac = macStatus(person);
     out.mac = mac.online ? { ok: true, detail: 'Online' } : mac.macs.length || macGuardShown(person) ? { ok: true, detail: 'Paired, offline now' } : mac.pending ? { ok: false, detail: `${computerLabel(mac.pending)} waits for your OK (⇧D)` } : { ok: false };
     // Computer use on the person's computer (a yes in the tour comes back here as an open item the agent installs).
-    out.cua = serverCuaState({ allowed: getSettings(ctx.person ?? null).features.computerUse === true, computer: mac.macs.length > 0, cua: mac.macs.some((m) => m.online && !!m.info?.caps.includes('cua')) });
+    // A Mac reports Cua Driver and its two switches (info.cua); a ready one counts first.
+    const cuaMacs = mac.macs.flatMap((m) => (m.online && m.info?.cua ? [m.info.cua] : []));
+    out.cua = serverCuaState({ allowed: getSettings(ctx.person ?? null).features.computerUse === true, computer: mac.macs.length > 0, cua: mac.macs.some((m) => m.online && !!m.info?.caps.includes('cua')), mac: cuaMacs.find((c) => c.accessibility && c.screenRecording) ?? cuaMacs[0] ?? null });
   } else {
     out.chrome = s.chrome ? (s.connections.some((c) => /chrome-devtools/i.test(c)) ? { ok: true, detail: 'Chrome and its connector' } : { ok: false, detail: 'Connector not added (taskdesk add chrome-devtools)' }) : { ok: false, detail: 'Google Chrome is not installed' };
     // Cua Driver is not touched before the person's yes to computer use: running it (even its read-only status) makes
@@ -316,12 +318,14 @@ async function stepEffect(ctx: Ctx, step: StepId, action: StepAction, value: unk
     case 'computer':
     case 'access': {
       // 'computer' Skip is the tour's "Not now": computer use off, its checklist item declined, no permissions asked.
-      // Where the permissions screen follows (a Mac's own service), only that screen turns computer use on: its Skip
-      // installs nothing and starts nothing (#1373, computerEffect in onboarding.ts).
-      const permissions = !isServer() && stepsOf(loadTour(ctx.person)).includes('access');
-      const fx = computerEffect(step, action, { value, permissions, current: getSettings().features.computerUse });
+      // Where the permissions screen follows (the Mac app: on its own service, and on a server when the app reads Cua
+      // Driver on the Mac itself, so its list has 'access'), only that screen turns computer use on: its Skip installs
+      // nothing and starts nothing (#1373, computerEffect in onboarding.ts). The setting is the person's own (a server).
+      const permissions = stepsOf(loadTour(ctx.person)).includes('access');
+      const mine = ctx.person ?? null;
+      const fx = computerEffect(step, action, { value, permissions, current: getSettings(mine).features.computerUse });
       if (!fx) throw new Refused('value: "on" or "off".', 400);
-      if (fx.computerUse !== undefined) saveSettings({ features: featuresOf({ ...getSettings().features, computerUse: fx.computerUse }) });
+      if (fx.computerUse !== undefined) saveSettings({ features: featuresOf({ ...getSettings(mine).features, computerUse: fx.computerUse }) }, mine);
       if (fx.item) item('cua', fx.item);
       if (step === 'access') return value;
       return action === 'done' ? (computerOn(value) ? 'on' : 'off') : undefined;

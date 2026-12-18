@@ -4,6 +4,8 @@
 // macOS' own prompt.
 // Nothing blocks: the person may continue with some off; the setup checklist asks again for what is still open.
 // Cua Driver is installed by this screen's Install, never by the yes before it (#1373).
+// On a server (`onServer`) the service is not the person's Mac: the screen then reads, installs and allows Cua Driver
+// through the Mac app's own calls (cuaStatus, cuaInstall, cuaGrant in electron/preload.cjs), never the server's.
 import { useEffect, useRef, useState } from 'react';
 import { api, type CuaPermissions, type InstallItem } from './api.ts';
 import { useT } from './i18n.ts';
@@ -11,13 +13,24 @@ import { Button, Skeleton, StatusMark } from './ui.tsx';
 
 type Kind = 'accessibility' | 'inputMonitoring' | 'microphone';
 type Own = Record<Kind, boolean | null>;
-type App = { permissions?: () => Promise<Own | null>; askPermission?: (kind: string) => Promise<boolean> };
+/** Cua Driver on this Mac, as the Mac app reads it (electron/main.cjs 'cua:status'); `install`: its install started here. */
+type CuaHere = CuaPermissions & { install?: 'running' | 'done' | 'failed' | null; error?: string; canInstall?: boolean };
+type App = {
+  permissions?: () => Promise<Own | null>;
+  askPermission?: (kind: string) => Promise<boolean>;
+  cuaStatus?: () => Promise<CuaHere | null>;
+  cuaInstall?: () => Promise<'running' | 'present' | 'unavailable' | null>;
+  cuaGrant?: () => Promise<boolean>;
+};
 
 // Preview (`?preview=mac` in the address): the screen in any browser tab with sample Mac data, to see and click
 // through it without the Mac app. Nothing real is asked or read; without the switch nothing changes.
 const preview = typeof location !== 'undefined' && new URLSearchParams(location.search).get('preview') === 'mac';
 const sample: Own = { accessibility: true, inputMonitoring: null, microphone: false };
 let sampleCua: CuaPermissions = { installed: true, accessibility: true, screenRecording: false };
+// `?preview=mac&cua=missing`: the preview starts without Cua Driver, to click through Install too.
+if (preview && new URLSearchParams(location.search).get('cua') === 'missing') sampleCua = { installed: false, accessibility: false, screenRecording: false };
+let sampleInstall: CuaHere['install'] = null;
 const previewApp: App = {
   permissions: async () => ({ ...sample }),
   askPermission: async (kind) => {
@@ -25,14 +38,41 @@ const previewApp: App = {
     if (kind in sample) sample[kind as Kind] = true;
     return true;
   },
+  cuaStatus: async () => ({ ...sampleCua, install: sampleInstall, canInstall: true }),
+  cuaInstall: async () => {
+    if (sampleCua.installed) return 'present';
+    sampleInstall = 'running';
+    setTimeout(() => {
+      sampleCua = { installed: true, accessibility: false, screenRecording: false };
+      sampleInstall = 'done';
+    }, 4000);
+    return 'running';
+  },
+  cuaGrant: async () => {
+    sampleCua = { installed: true, accessibility: true, screenRecording: true };
+    return true;
+  },
 };
 const app = (): App | undefined => (preview ? previewApp : (window as Window & { taskdeskApp?: App }).taskdeskApp);
 const cuaState = (): Promise<CuaPermissions> => (preview ? Promise.resolve({ ...sampleCua }) : api.macPermissions());
+/** Cua Driver as the Mac app reads it on this Mac (the screen on a server); null when the app cannot say. */
+const cuaHere = async (): Promise<CuaHere | null> => (await app()?.cuaStatus?.().catch(() => null)) ?? null;
+const plain = (c: CuaHere): CuaPermissions => ({ installed: c.installed, accessibility: c.accessibility, screenRecording: c.screenRecording });
 // Cua Driver's switches: the desktop app's drag helper next to System Settings (askPermission('cua'), the panel with
-// CuaDriver.app to drag into the list); without it (no helper, Cua Driver not on this computer) Cua Driver's own guide.
-const cuaAllow = async (): Promise<CuaPermissions> => {
-  if (await app()?.askPermission?.('cua').catch(() => false)) return cuaState();
+// CuaDriver.app to drag into the list); without it (no helper, Cua Driver not on this computer) Cua Driver's own guide:
+// the service's on a Mac's own service, the Mac app's on a server.
+const cuaAllow = async (here: boolean): Promise<CuaPermissions> => {
+  if (await app()?.askPermission?.('cua').catch(() => false)) return here ? cuaHereOrThrow() : cuaState();
+  if (here) {
+    if (!(await app()?.cuaGrant?.().catch(() => false))) throw new Error('no guide'); // i18n-ignore (never shown: the caller says it)
+    return cuaHereOrThrow();
+  }
   return cuaGrant();
+};
+const cuaHereOrThrow = async (): Promise<CuaPermissions> => {
+  const c = await cuaHere();
+  if (!c) throw new Error('no state'); // i18n-ignore (never shown: the caller says it)
+  return plain(c);
 };
 const cuaGrant = (): Promise<CuaPermissions> => {
   if (!preview) return api.cuaGrant();
@@ -40,8 +80,10 @@ const cuaGrant = (): Promise<CuaPermissions> => {
   return Promise.resolve({ ...sampleCua });
 };
 
-/** True where this screen has something to show: the Mac app (its own permissions) on a Mac, or the preview. */
-export const canAllowMac = () => preview || (navigator.userAgent.includes('Electron') && navigator.userAgent.includes('Mac') && !!app()?.permissions);
+/** True where this screen has something to show: the Mac app (its own permissions) on a Mac, or the preview. On a server
+ *  (`onServer`) only a Mac app that reads Cua Driver on this Mac itself (cuaStatus): an older one keeps the setup chat. */
+export const canAllowMac = (onServer = false) =>
+  preview || (navigator.userAgent.includes('Electron') && navigator.userAgent.includes('Mac') && !!app()?.permissions && (!onServer || !!app()?.cuaStatus));
 
 type Row = { key: string; label: string; why: string; on: boolean | null; act?: () => void; actLabel?: string; note?: string; busy?: boolean; status?: string; error?: string };
 type InstallState = InstallItem['state'];
@@ -51,7 +93,9 @@ const installing = (state?: InstallState) => state === 'waiting' || state === 'r
 const installed = (state?: InstallState) => state === 'done' || state === 'present';
 
 /** `only="computer"`: just computer use (Cua Driver's two permissions), for the tour's yes to computer use. */
-export function AllowMac({ only }: { only?: 'computer' } = {}) {
+export function AllowMac({ only, onServer = false }: { only?: 'computer'; onServer?: boolean } = {}) {
+  // On a server Cua Driver is read, installed and allowed through the Mac app on this Mac, never the server.
+  const here = onServer && !!app()?.cuaStatus;
   const tr = useT();
   const [own, setOwn] = useState<Own | null>(null);
   const [cua, setCua] = useState<CuaPermissions | null | 'none'>(null);
@@ -72,10 +116,10 @@ export function AllowMac({ only }: { only?: 'computer' } = {}) {
       if (only !== 'computer') void app()?.permissions?.().then((o) => { if (!stopped) setOwn(o); }).catch(() => {});
       if (!action.current) {
         const before = revision.current;
-        const [permissions, progress] = await Promise.allSettled([
-          cuaState(),
-          preview ? undefined : api.installStatus(),
-        ]);
+        const mine = here ? await cuaHere() : null;
+        const [permissions, progress] = here
+          ? [mine ? { status: 'fulfilled' as const, value: plain(mine) } : { status: 'rejected' as const, reason: null }, { status: 'fulfilled' as const, value: { items: mine?.install ? [{ id: 'cua' as const, state: mine.install }] : [] } }]
+          : await Promise.allSettled([cuaState(), preview ? undefined : api.installStatus()]);
         // A read that began before a click cannot overwrite the result of that action.
         if (stopped) return;
         if (revision.current === before) {
@@ -91,7 +135,7 @@ export function AllowMac({ only }: { only?: 'computer' } = {}) {
     }
     void load();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [only]);
+  }, [only, here]);
 
   const ask = (kind: string) => void app()?.askPermission?.(kind).then(() => app()?.permissions?.()).then((o) => { if (o) setOwn(o); }).catch(() => {});
   async function actOnCua(isInstalled: boolean) {
@@ -102,28 +146,49 @@ export function AllowMac({ only }: { only?: 'computer' } = {}) {
     setPending(isInstalled ? 'allow' : 'install');
     setActionError(undefined);
     const report = (message: string) => setActionError({ message, installed: isInstalled });
-    let saved = preview;
+    let step: 'save' | 'allow' | 'install' = 'save';
     try {
-      if (!preview) {
-        await api.saveSettings({ features: { computerUse: true } });
-        saved = true;
-      }
-      if (controller.signal.aborted) return;
-      if (isInstalled) {
-        const permissions = await cuaAllow();
-        if (!controller.signal.aborted) setCua(permissions);
-      } else if (!preview) {
-        const status = await api.install(['cua']);
+      if (!isInstalled && here) {
+        step = 'install';
+        const r = await app()!.cuaInstall!();
         if (controller.signal.aborted) return;
-        const state = status.items.find((i) => i.id === 'cua')?.state;
-        setInstall({ state, checks: 0 });
-        if (!installing(state) && !installed(state) && state !== 'failed') {
-          report(status.running ? tr('Another installation is running. Try again when it finishes.') : tr('Could not start the Cua Driver install. Try again.'));
+        if (r !== 'running' && r !== 'present') {
+          report(tr('This Dreamshift app cannot install Cua Driver. The setup chat helps you install it.'));
+          return;
+        }
+        setInstall({ state: r, checks: 0 });
+        if (r === 'present') {
+          const refreshed = await cuaHere();
+          if (!controller.signal.aborted && refreshed) setCua(plain(refreshed));
+        }
+        if (!preview) {
+          step = 'save';
+          await api.saveSettings({ features: { computerUse: true } });
+        }
+      } else {
+        if (!preview) {
+          step = 'save';
+          await api.saveSettings({ features: { computerUse: true } });
+        }
+        if (controller.signal.aborted) return;
+        if (isInstalled) {
+          step = 'allow';
+          const permissions = await cuaAllow(here);
+          if (!controller.signal.aborted) setCua(permissions);
+        } else if (!preview) {
+          step = 'install';
+          const status = await api.install(['cua']);
+          if (controller.signal.aborted) return;
+          const state = status.items.find((i) => i.id === 'cua')?.state;
+          setInstall({ state, checks: 0 });
+          if (!installing(state) && !installed(state) && state !== 'failed') {
+            report(status.running ? tr('Another installation is running. Try again when it finishes.') : tr('Could not start the Cua Driver install. Try again.'));
+          }
         }
       }
     } catch {
       if (!controller.signal.aborted) {
-        report(!saved ? tr('Could not turn on computer use. Try again.') : isInstalled ? tr('Could not open the permission guide. Try again.') : tr('Could not start the Cua Driver install. Try again.'));
+        report(step === 'save' ? tr('Could not turn on computer use. Try again.') : step === 'allow' ? tr('Could not open the permission guide. Try again.') : tr('Could not start the Cua Driver install. Try again.'));
       }
     } finally {
       action.current = null;

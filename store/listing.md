@@ -48,7 +48,7 @@ Dreamshift is open source under the MIT license and works with Claude Code, Code
 No server yet? Tap "Try the demo" to see the app with sample chats. Nothing leaves your phone.
 ```
 
-**Screenshot captions:** store/shots.json (iPhone 6.9" 9 shots with the iPhone Duo slide, iPad 13" 8 shots, and the iPhone Duo series of 6 in its own App Store slot, which gives the "Made for iPhone Duo" badge).
+**Screenshot captions:** store/shots.json (iPhone 6.9" 10 shots with the hero card and the iPhone Duo slide, iPad 13" 9 shots, and the iPhone Duo series of 7 in its own App Store slot, which gives the "Made for iPhone Duo" badge).
 
 ## Google Play
 
@@ -86,4 +86,4 @@ Dreamshift is open source under the MIT license and works with Claude Code, Code
 No server yet? Tap "Try the demo" to see the app with sample chats. Nothing leaves your phone.
 ```
 
-**Phone screenshots:** 7, 1080 × 1920 (store/shots.json, `android`). **Feature graphic:** 1024 × 500 (`compose.py … feature`).
+**Phone screenshots:** 8, 1080 × 1920 (store/shots.json, `hero` + `android`). **Feature graphic:** 1024 × 500 (`compose.py … feature`).

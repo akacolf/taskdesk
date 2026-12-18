@@ -12,12 +12,13 @@
 // person's device). The key never goes into a log or a task event.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type { Ctx } from './ctx.ts';
 import { isMultiplayer } from './people.ts';
 import { prettyHost } from '../web/device.ts';
+import { clip } from '../web/imagerefs.ts';
 import { LINK_SCHEME } from '../web/deeplink.ts';
+import { homeData } from './datahome.ts';
 
 export const MESH_DOMAIN = 'taskdesk.invalid';
 /** The Headscale user of the single person of a server without people.json. */
@@ -36,8 +37,8 @@ export function meshConfig(env = process.env): { control: string; target: string
 export function notAPersonText(api: boolean, mesh: boolean): string {
   if (mesh)
     return api
-      ? 'Forbidden: this device is not on this server\'s Dreamshift network as one of its people. Connect to it with an invite link from Settings › Environments › Dreamshift network on a device that is in already.'
-      : 'Forbidden: open Dreamshift in the desktop app or the phone app after connecting to this server\'s Dreamshift network with an invite link from Settings › Environments › Dreamshift network on a device that is in already.';
+      ? 'Forbidden: this device is not on this server\'s Dreamshift network as one of its people. Connect to it with an invite link from Settings › Environments › Add on a device that is in already.'
+      : 'Forbidden: open Dreamshift in the desktop app or the phone app after connecting to this server\'s Dreamshift network with an invite link from Settings › Environments › Add on a device that is in already.';
   return 'Forbidden: this server has no Dreamshift network yet. An admin sets it up (scripts/server/mesh.sh, docs/mesh.md); then people join with an invite link.';
 }
 
@@ -98,7 +99,7 @@ export type JoinResult = { ok: true; code: string; control: string; target: stri
 export async function joinCode(ctx: Ctx, kind: 'desktop' | 'phone' = 'desktop', now = Date.now()): Promise<JoinResult> {
   const cfg = meshConfig();
   if (!cfg) return { ok: false, status: 409, error: 'The Dreamshift network is not set up on this server (scripts/server/mesh.sh).' };
-  if (byAgent(ctx)) return { ok: false, status: 403, error: 'Only the person can add a device: Settings › Environments › Dreamshift network.' };
+  if (byAgent(ctx)) return { ok: false, status: 403, error: 'Only the person can add a device: Settings › Environments › Add.' };
   const user = userFor(ctx);
   if (!user) return { ok: false, status: 403, error: 'Forbidden' };
   const id = await userId(user, true);
@@ -145,7 +146,7 @@ export async function peopleWithDevices(): Promise<Set<string>> {
 // their desktop keys is theirs by their own click (the code is the person's only, never an agent's), so the channel to
 // it is paired at once instead of asking again (macchannel.ts ownJoin). Kept 30 days, far past a key's 30 minutes.
 type KeyNote = { user: string; kind: 'desktop' | 'phone'; at: number };
-const KEYS_FILE = () => path.join(process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk'), 'mesh-keys.json');
+const KEYS_FILE = () => path.join(process.env.TASKDESK_DATA ?? homeData(), 'mesh-keys.json');
 const KEEP_MS = 30 * 24 * 3600_000;
 /** The desktop codes root made for a person's first device (scripts/server/mesh.sh --join: the code on the setup page
  *  of a new server, taskdesk-claim's fresh ones, `sudo taskdesk-join`). The service never writes it. Only root makes
@@ -245,6 +246,22 @@ export function deviceOnline(kind: DeviceKind, online: boolean, lastSeen: string
 }
 
 /** The person's own devices on the mesh. */
+/** Every device of every person on the network (no tagged nodes: the server's own), for the new-device alert
+ *  (meshwatch.ts): node id, name, the person it belongs to (null: the one owner of a single-user server). */
+export async function allMeshNodes(): Promise<{ id: string; name: string; person: string | null }[] | null> {
+  if (!meshConfig()) return null;
+  const nodes = ((await headscale(['nodes', 'list'])) as HsNode[] | null) ?? [];
+  const out: { id: string; name: string; person: string | null }[] = [];
+  for (const n of nodes) {
+    if ((n.tags ?? []).length) continue;
+    const id = personOfMeshLogin(n.user?.name ?? '');
+    if (!id) continue;
+    const person = !isMultiplayer() && id === SOLO_USER ? null : id;
+    out.push({ id: String(n.id), name: prettyHost(String(n.given_name ?? n.givenName ?? n.name ?? '')), person });
+  }
+  return out;
+}
+
 export async function meshDevices(ctx: Ctx): Promise<MeshDevice[]> {
   const user = userFor(ctx);
   if (!user || !meshConfig()) return [];
@@ -306,7 +323,8 @@ export function customDeviceName(ctx: Ctx, id: string): string | null {
 /** Gives one of the person's own mesh devices a custom display name. */
 export async function renameDevice(ctx: Ctx, id: string, name: string): Promise<{ ok: true; name: string } | { ok: false; status: number; error: string }> {
   if (byAgent(ctx)) return { ok: false, status: 403, error: 'Only the person can rename a device.' };
-  const clean = name.trim().slice(0, 80);
+  // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+  const clean = clip(name.trim(), 80);
   if (!clean) return { ok: false, status: 400, error: 'The name is empty.' };
   const user = userFor(ctx);
   if (!user || !/^\d+$/.test(id)) return { ok: false, status: 404, error: 'No such device of yours.' };

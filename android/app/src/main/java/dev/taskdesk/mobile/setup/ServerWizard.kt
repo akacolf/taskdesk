@@ -654,7 +654,7 @@ private fun InviteScreen(joining: Boolean, joinError: String?, onPair: (String) 
     var typing by rememberSaveable { mutableStateOf(false) }
     TextButton(onClick = { typing = !typing }, enabled = !joining) { Text(if (typing) tr("Hide") else tr("Type the code instead")) }
     if (typing) dev.taskdesk.mobile.ui.TypeCode(enabled = !joining, onPair = onPair)
-    Note(tr("Where to find it: on a computer that already uses this server, open Settings › Environments › Dreamshift network › Add a computer. Or ask the person who set it up. On the server itself, {cmd} makes a new one.", "cmd" to "sudo taskdesk-join"))
+    Note(tr("Where to find it: on a computer that already uses this server, open Settings › Environments › Add › Add computer. Or ask the person who set it up. On the server itself, {cmd} makes a new one.", "cmd" to "sudo taskdesk-join"))
     Primary(if (joining) tr("Connecting…") else tr(SetupFlow.screen("invite").primary), enabled = code.isNotBlank(), busy = joining) { connect(code) }
 }
 

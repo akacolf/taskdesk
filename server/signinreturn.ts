@@ -38,6 +38,7 @@ import { splitPem } from './pagesd.ts';
 import { gatewayCallback, gatewayRedirect, takeSignin } from './oauthcallback.ts';
 import { takeOpenRouterByState } from './openrouterlogin.ts';
 import { takePairCode } from './paircodes.ts';
+import { homeData } from './datahome.ts';
 
 export const DEFAULT_SIGNIN_PORT = 8444;
 export const DEFAULT_SIGNIN_CERT = '/var/lib/taskdesk-signin/cert.pem';
@@ -500,7 +501,7 @@ let active: { cfg: SigninConfig; l: SigninListener } | null = null;
 let configProblem: string | null = null;
 /** When something outside this machine first reached the address (kept in <data>/signin-return.json per address). */
 let reachedAt: number | null = null;
-const reachFile = () => path.join(process.env.TASKDESK_DATA || path.join(os.homedir(), '.taskdesk'), 'signin-return.json');
+const reachFile = () => path.join(process.env.TASKDESK_DATA || homeData(), 'signin-return.json');
 
 /** Starts the listener when this server has the Dreamshift network and mesh.sh set up its sign-in address. */
 export function startSigninReturn(env: NodeJS.ProcessEnv = process.env): void {

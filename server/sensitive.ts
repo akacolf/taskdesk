@@ -13,6 +13,7 @@ import path from 'node:path';
 import { siteHost } from './browserproxy.ts';
 import { bareHost, type Cookie } from './sitefilter.ts';
 import { setAside } from './setaside.ts';
+import { homeData } from './datahome.ts';
 
 /** The default list: each entry covers the host and all its subdomains. A server adds its own product's admin
  *  (for example app.example.com) to the list in its data file (POST /api/browser/sensitive, admins). */
@@ -74,7 +75,7 @@ export function sensitiveSiteOfUrl(url: string, sites: string[]): string | null 
 export type SensitiveConf = { sites: string[] };
 
 export function sensitiveFile(env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk'), 'browser', 'sensitive-sites.json');
+  return path.join(env.TASKDESK_DATA ?? homeData(), 'browser', 'sensitive-sites.json');
 }
 
 /** The list (the default when the file has none). Always on for every profile; an old `on` map in the file is ignored. */

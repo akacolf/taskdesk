@@ -233,6 +233,10 @@ test('computer use on a server: about the person\'s computer, back on the list a
   assert.deepEqual(serverCuaState({ allowed: true, computer: false, cua: false }), { ok: false, detail: 'Needs your computer: connect it to this server with the desktop app' });
   assert.deepEqual(serverCuaState({ allowed: true, computer: true, cua: false }), { ok: false, detail: 'Install and allow it on your computer' });
   assert.deepEqual(serverCuaState({ allowed: true, computer: true, cua: true }), { ok: true, detail: 'Ready on your computer' });
+  // A Mac reports Cua Driver with its two switches, not as a cap: ready only with both on.
+  assert.deepEqual(serverCuaState({ allowed: true, computer: true, cua: false, mac: { accessibility: true, screenRecording: true } }), { ok: true, detail: 'Ready on your computer' });
+  assert.deepEqual(serverCuaState({ allowed: true, computer: true, cua: false, mac: { accessibility: true, screenRecording: false } }), { ok: false, detail: 'Allow Accessibility and Screen Recording for Cua Driver on your computer' });
+  assert.deepEqual(serverCuaState({ allowed: false, computer: true, cua: false, mac: { accessibility: true, screenRecording: true } }), { ok: false, detail: 'Waiting for your yes to computer use' }, 'no yes, no tick');
   // A yes with Cua Driver not installed yet: an open item the setup agent offers, not gone.
   assert.equal(resolveOne('cua', serverCuaState({ allowed: true, computer: true, cua: false }), empty).state, 'todo');
 });

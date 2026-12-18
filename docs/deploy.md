@@ -72,8 +72,8 @@ App by default; for production, register your own app first and set it in Settin
 ([github-app.md](github-app.md)).
 
 A code is good for one device for 30 minutes. Every SSH login shows a fresh one until your first device is connected, and
-`sudo taskdesk-join` makes one any time. Your next devices: Settings › Environments › Dreamshift network in the app (C a computer, P a
-phone). Someone else connects as their own person:
+`sudo taskdesk-join` makes one any time. Your next devices: Settings › Environments › Add in the app (Add computer, C; Add phone,
+P). Someone else connects as their own person:
 `sudo /srv/taskdesk/app/scripts/add-person.sh <id>`, then `sudo taskdesk-join <id>`
 ([SETUP.md](../SETUP.md), "Several people"). An admin can also do this in the app: Settings › Team (their name) shows the
 invite link at the end; the ⋯ menu of a person's row there changes their role
@@ -117,7 +117,7 @@ The recommended way: no SSH at all. You watch the install live and connect from 
 3. At the end the invite link appears there. The desktop app asks once, naming the server's address and network name
    ("Connect to h.example.com?"); the website's page (`https://taskdesk.dev/setup/#tdc1_…`, the token only after `#`) shows
    it as text, a QR code and an "Open in the desktop app" link; the code is for a computer (a phone gets its own code
-   there afterwards: Settings › Environments › Dreamshift network › Add a phone). Until your first device is connected, the
+   there afterwards: Settings › Environments › Add › Add phone). Until your first device is connected, the
    server puts a fresh code there before the last one runs out (`taskdesk-claim.timer`, every 2 minutes).
 
 How it works and what it keeps:

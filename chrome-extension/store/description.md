@@ -40,6 +40,11 @@ You need a Dreamshift server to use this extension: https://github.com/taskdeskd
 - Privacy policy: https://dreamshift.dev/privacy.html#chrome-extension
 - Support: https://github.com/taskdeskdev/taskdesk/issues
 
+## Promo tiles
+
+- Small (440x280): `promo/promo-small-440x280.png`
+- Marquee (1400x560): `promo/promo-marquee-1400x560.png`
+
 ## Screenshots (1280x800)
 
 1. `screenshots/store-1-connected.png`: the toolbar popup while connected (demo data).

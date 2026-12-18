@@ -9,7 +9,7 @@
 # TASKDESK_PAIR: what happens after the install (the phone app needs a Dreamshift server, TAS-298):
 #   skip (default)           keep the pairing the app already has
 #   taskdesk://join?…        a phone code of a server's Dreamshift network (docs/mesh.md; ⇧I, or Settings › Environments ›
-#                            Dreamshift network › Add a phone): joins and pairs; it holds a key, keep it private
+#                            Add › Add phone): joins and pairs; it holds a key, keep it private
 #   (`local` from older setups means skip now; old taskdesk://pair links are refused)
 # Installs over the air (TASKDESK_OTA) are gone with Tailscale: a phone away from this Mac gets the app from TestFlight.
 # TASKDESK_PUSH: auto (default) tries a build with push notifications first and builds without when the team cannot
@@ -36,7 +36,7 @@ if [ -n "${TASKDESK_OTA:-}" ]; then
 fi
 case "$PAIR" in
   skip | taskdesk://join\?*) ;;
-  taskdesk://pair\?*) echo "TASKDESK_PAIR is an old Tailscale link: make a phone code in Settings › Environments › Dreamshift network on a device that is in already." >&2; exit 1 ;;
+  taskdesk://pair\?*) echo "TASKDESK_PAIR is an old Tailscale link: make a phone code in Settings › Environments › Add › Add phone on a device that is in already." >&2; exit 1 ;;
   *) echo "TASKDESK_PAIR must be skip or a phone code (taskdesk://join?…)." >&2; exit 1 ;;
 esac
 TEAM="${TASKDESK_TEAM:-$(security find-certificate -c 'Apple Development' -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null | sed -n 's/.*OU=\([A-Z0-9]*\).*/\1/p')}"

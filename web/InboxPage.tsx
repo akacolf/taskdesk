@@ -20,6 +20,7 @@ import { ChatComposer } from "./ChatComposer.tsx";
 import { Label } from "./components/ui/label.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 import { ago, Md } from "./md.tsx";
+import { dayMonth } from "./ago.ts";
 import {
   answeredMessage,
   avatarHue,
@@ -51,6 +52,7 @@ import {
 } from "./inbox-rules.ts";
 import { isTyping, inOverlay } from "./typing.ts";
 import { useConfirm } from "./ConfirmDialog.tsx";
+import { inboxLoaded } from "./inbox.ts";
 import { highlight, marksOf, parseSearch, searchThreads, snippetOf } from "./inboxsearch.ts";
 import { quote, recordCant, undoable } from "./undo.ts";
 import { getLang, langLocale, t as tMod, useT, useTN, whenAt } from "./i18n.ts";
@@ -162,7 +164,8 @@ const time = (ts: number, now: number) => {
   const n = new Date(now);
   if (d.toDateString() === n.toDateString()) return d.toLocaleTimeString(loc(), { hour: "2-digit", minute: "2-digit" });
   if (now - ts < 6 * 86400e3) return d.toLocaleDateString(loc(), { weekday: "short" });
-  return d.toLocaleDateString(loc(), { day: "numeric", month: "short" });
+  // A mail from another year names its year: last December's "20 Dec" would read as this December's.
+  return dayMonth(ts, now, loc());
 };
 
 /** Inside a thread: the day and always the clock time. */
@@ -2386,7 +2389,7 @@ export function InboxNoSession({ id, data, flash }: { id: string; data: InboxSta
 export function useInbox(on: boolean): [InboxState | null, () => void] {
   const [data, setData] = useState<InboxState | null>(null);
   const load = useCallback(() => {
-    api.inbox().then(setData, () => {});
+    api.inbox().then((d) => inboxLoaded(d) && setData(d), () => {});
   }, []);
   useEffect(() => {
     if (!on) return;

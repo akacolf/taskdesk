@@ -18,6 +18,7 @@
 // Claude Code hook kit/hooks/private-scan.mjs and .github/workflows/private-scan.yml.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import dreamshiftPaths from './dreamshift-paths.cjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -160,7 +161,7 @@ const fold = s => (ASCII.test(s) ? s : s.normalize('NFC')).toLowerCase()
 
 /** Where the private denylist lives. */
 export function denylistPath(env = process.env) {
-  return env.TASKDESK_PRIVATE_DENYLIST || path.join(os.homedir(), '.config', 'taskdesk', 'private-denylist.txt')
+  return env.TASKDESK_PRIVATE_DENYLIST || path.join(dreamshiftPaths.configDir(os.homedir()), 'private-denylist.txt')
 }
 
 /** Reads a denylist text: { hashes: Map<hex, label>, patterns: [{re, label}] }. */

@@ -206,6 +206,17 @@ final class Store: ObservableObject {
         UserDefaults.standard.set(day, forKey: sysHideKey())
     }
 
+    /// The admins' Dreamshift network notice closed (ServerInfo.meshNotice): the missing-network one until the app
+    /// starts again, the "switched" one for good, on every app (POST /api/mesh/switch-seen).
+    @Published var meshNoticeClosed = false
+    var shownMeshNotice: ServerInfo.MeshNotice? { meshNoticeClosed ? nil : ServerInfo.meshNotice(me?.meshSwitch) }
+
+    func closeMeshNotice() {
+        meshNoticeClosed = true
+        guard me?.meshSwitch?.state == "switched", let api else { return }
+        Task { try? await api.meshSwitchSeen(); await loadMe() }
+    }
+
     /// Starts or opens the agent chat that frees up disk, memory or CPU (POST /api/system/fix).
     func fixSystem() async -> TaskItem? {
         guard let api, !fixingSystem else { return nil }
@@ -1304,6 +1315,9 @@ final class Store: ObservableObject {
             notice = msg.isEmpty ? tr("Only the owner can do this.") : msg
         } catch APIError.viewOnly {
             notice = APIError.viewOnly.errorDescription
+        } catch is CancellationError {
+            // The caller went away (its view closed) while the call was under way: nothing failed that the list
+            // should show; the local change was taken back above and the next list load shows the truth.
         } catch {
             self.error = error.localizedDescription
         }

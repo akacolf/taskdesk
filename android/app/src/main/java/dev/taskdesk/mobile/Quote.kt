@@ -63,7 +63,9 @@ object Quotes {
         var out = lines.take(LINES).joinToString("\n")
         var cut = lines.size > LINES
         if (out.length > CHARS) {
-            out = out.substring(0, CHARS).replace(LAST_WORD, "")
+            // Never half an emoji: a cut right after the first half of a surrogate pair goes one unit earlier (web/quote.ts).
+            val end = if (Character.isHighSurrogate(out[CHARS - 1])) CHARS - 1 else CHARS
+            out = out.substring(0, end).replace(LAST_WORD, "")
             cut = true
         }
         return if (cut) out.trimEnd() + " …" else out

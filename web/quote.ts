@@ -53,7 +53,10 @@ export function excerptOf(text: string): string {
   let out = lines.slice(0, QUOTE_LINES).join("\n");
   let cut = lines.length > QUOTE_LINES;
   if (out.length > QUOTE_CHARS) {
-    out = out.slice(0, QUOTE_CHARS).replace(/\s+\S*$/, "");
+    // Never half an emoji: a cut right after the first half of a surrogate pair goes one unit earlier (a lone half is
+    // not text, and strict model APIs refuse it).
+    const end = /[\uD800-\uDBFF]/.test(out[QUOTE_CHARS - 1]) ? QUOTE_CHARS - 1 : QUOTE_CHARS;
+    out = out.slice(0, end).replace(/\s+\S*$/, "");
     cut = true;
   }
   return cut ? `${out.trimEnd()} …` : out;

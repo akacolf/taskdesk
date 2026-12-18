@@ -403,6 +403,20 @@ test('queued while the Mac is away, it still runs when a message answered its ca
   await until('the agent hears it', () => heard.some((h) => /answered meanwhile/.test(h.text)));
 });
 
+test('a handover or archive drops a command queued for the away Mac: it never runs later', async () => {
+  agent.stopMacAgent();
+  await until('offline', () => !mc.macConnected('ann'));
+  const ask = card('echo old owner approved');
+  assert.equal(mc.approveCardCommand(task.id, ask.id, 0, 'Ann'), 'queued');
+  const { endTaskApprovals } = await import('./taskapprovals.ts');
+  endTaskApprovals(task.id);
+  assert.deepEqual((store.getEvents(task.id).find((e) => e.id === ask.id) as { mac?: unknown }).mac, {});
+  agent.startMacAgent();
+  await until('online', () => mc.macConnected('ann'));
+  assert.equal((await mc.runOnMac('ann', task.id, { command: 'echo after' }, 'Ann')).exitCode, 0);
+  assert.equal(runsOf(ask.id).length, 0);
+});
+
 test('the server itself, another person’s Mac and an unknown device are refused', async () => {
   for (const [ip, who] of [
     ['100.64.0.202', 'ann@taskdesk.invalid'],
@@ -816,4 +830,13 @@ test('renameMac: custom name shows ahead of reported label and survives reconnec
     agent.stopMacAgent();
     mc.unpair('ann');
   }
+});
+
+test('a Mac\'s Cua Driver report (hello, stats): its two switches, strict booleans; nothing when it is not there', () => {
+  assert.deepEqual(mc.cuaThereOf({ accessibility: true, screenRecording: true }), { accessibility: true, screenRecording: true });
+  assert.deepEqual(mc.cuaThereOf({ accessibility: true, screenRecording: 'yes' }), { accessibility: true, screenRecording: false });
+  assert.equal(mc.cuaThereOf(undefined), undefined, 'not installed there, or a Mac too old to say');
+  assert.equal(mc.cuaThereOf(null), undefined, 'explicitly not installed or computer use off');
+  assert.equal(mc.cuaThereOf([]), undefined, 'arrays are not valid Cua reports');
+  assert.equal(mc.cuaThereOf('ready'), undefined);
 });

@@ -7,6 +7,7 @@
 // Multiplayer (server mode with people.json): the accounts are in a registry with owners (serveraccounts.ts), their
 // tokens in the token store (tokenstore.ts); loginFor(person, task) picks one per turn. See the end of this file.
 import { getSettings, saveSettings } from './settings.ts';
+import { recordAuthEvent } from './authevents.ts';
 import { actingPerson, can } from './authz.ts';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,6 +26,7 @@ import { type SetupView, cancelSetupFlow, deleteFullLogin, writeFullLogin, claud
 import { keychainDelete, keychainRead, keychainWrite } from '../kit/lib/secrets.mjs';
 import { renewSaved } from '../kit/lib/accounts.mjs';
 import { kitLink } from './kitcmd.ts';
+import { homeConfig, homeData } from './datahome.ts';
 import {
   activeOf,
   autoSwitchOn,
@@ -75,9 +77,9 @@ import {
 
 const LIVE = 'Claude Code-credentials';
 const SAVED = 'taskdesk-accounts';
-const INDEX = path.join(os.homedir(), '.config/taskdesk/accounts.json');
+const INDEX = path.join(homeConfig(), 'accounts.json');
 /** Last known usage per account, in this instance's data folder (a test instance never shares the real one). */
-const usageFile = () => path.join(process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk'), 'usage.json');
+const usageFile = () => path.join(process.env.TASKDESK_DATA ?? homeData(), 'usage.json');
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const TOKEN_URL = 'https://platform.claude.com/v1/oauth/token';
 const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
@@ -284,6 +286,7 @@ export function serverTokenRejected(account: string | null, person: string | nul
   if (state.rejected[account]) return null;
   const next = markRejected(accounts, state, account, autoSwitchOn());
   srvSave();
+  recordAuthEvent({ provider: 'claude', account, person, kind: 'rejected', reason: 'token refused' });
   console.error(`taskdesk: Claude rejected the token of account ${account} (run claude setup-token again)${next ? `; new sessions use ${srvName(next)}` : ''}`);
   return next ? { email: next.email } : null;
 }
@@ -725,7 +728,7 @@ export function placeGhToken(): string | null {
 
 const LOCAL_TOKENS = 'taskdesk-claude-tokens';
 type LocalIndex = { active: string | null; accounts: { email: string; plan: string; addedAt: number }[] };
-const localFile = () => path.join(process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk'), 'claude-tokens.json');
+const localFile = () => path.join(process.env.TASKDESK_DATA ?? homeData(), 'claude-tokens.json');
 function localIndex(): LocalIndex {
   if (isServer()) return { active: null, accounts: [] };
   const raw = readJson<Partial<LocalIndex>>(localFile(), {});
@@ -1107,6 +1110,7 @@ function mpTokenRejected(account: string, person: string | null, confirmed = fal
   regMarkRejected(r, account);
   regSave();
   rejected(a, person);
+  recordAuthEvent({ provider: 'claude', account, person, kind: 'rejected', reason: confirmed ? 'renewal refused' : 'token refused', detail: { full: !!a.full, owner: a.owner ?? null } });
   console.error(`taskdesk: Claude rejected the token of account ${account} (sign it in again in the app)`);
   return null;
 }
@@ -1130,7 +1134,10 @@ export function accountProblemHit(account: string, problem: { reason: string; au
   if (!a) return null;
   if (problem.auth) regMarkRejected(r, account);
   regSave();
-  if (problem.auth && !wasRejected) rejected(a, person);
+  if (problem.auth && !wasRejected) {
+    rejected(a, person);
+    recordAuthEvent({ provider: 'claude', account, person, kind: 'rejected', reason: problem.reason, detail: { full: !!a.full } });
+  }
   const next = accountFor(person);
   console.warn(`taskdesk: account ${account} cannot be used (${problem.reason}); ${next ? `its people's next turns use their next account` : 'no other account'}`);
   return { from: accountName(a), next: next ? accountName(next) : null };

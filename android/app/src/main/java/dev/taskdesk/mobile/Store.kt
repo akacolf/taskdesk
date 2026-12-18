@@ -160,6 +160,17 @@ class Store(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString(sysHideKey(), day).apply()
     }
 
+    /** The admins' Dreamshift network notice closed (ServerInfo.meshNotice): the missing-network one until the app
+     *  starts again, the "switched" one for good, on every app (POST /api/mesh/switch-seen). */
+    val meshNoticeClosed = MutableStateFlow(false)
+
+    fun closeMeshNotice() {
+        meshNoticeClosed.value = true
+        val p = pairing.value ?: return
+        if (me.value?.meshSwitch?.state != "switched") return
+        viewModelScope.launch { runCatching { Api(p).meshSwitchSeen() }; loadMe() }
+    }
+
     fun fixSystem() {
         val p = pairing.value ?: return
         if (fixingSystem.value) return
@@ -1350,6 +1361,13 @@ class Store(app: Application) : AndroidViewModel(app) {
             true
         } catch (e: ApiException) {
             error.value = if (e.code == 403) e.message.takeUnless { it.isNullOrBlank() } ?: tr("Only the owner can do this.") else e.message
+            false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // The caller's scope ended while the call was under way: no failure for the list's error line. A timeout
+            // inside a still running scope is a real failure and shows like any other.
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw e
+            ErrorLog.add("Call failed", e)
+            error.value = e.message
             false
         } catch (e: Exception) {
             ErrorLog.add("Call failed", e)

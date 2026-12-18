@@ -78,10 +78,13 @@ export function localBrowserAgo(at: number, now: number): string {
 
 /** Why a page in the local browser did not load, from the webview's error: `local` a page on the person's computer,
  *  `stopped` nothing listens at its address any more (its dev server ended, or its task closed the port when it was
- *  done; a proxy in front answers HTTP 502 with an empty body when the local port is closed), `other` the rest (or when
- *  the dev server is known to be running and the failure is an HTTP/upstream error). */
-export function localBrowserFailure(url: string, error: string, serverRunning = false): 'local' | 'stopped' | 'other' {
-  if (/^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i.test(url)) return 'local';
+ *  done; a proxy in front answers HTTP 502 with an empty body when the local port is closed), `gone` a share link that
+ *  no longer exists (HTTP 404 from the share proxy), `other` the rest (or when the dev server is known to be running
+ *  and the failure is an HTTP/upstream error). */
+export function localBrowserFailure(url: string, error: string, serverRunning = false): 'local' | 'stopped' | 'gone' | 'other' {
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i.test(url);
+  if (local) return serverRunning ? 'other' : 'local';
+  if (error === 'HTTP_404_SHARE') return 'gone';
   if (serverRunning) return 'other';
   return /ERR_CONNECTION_REFUSED|ERR_ADDRESS_UNREACHABLE|HTTP_50[234]/.test(error) ? 'stopped' : 'other';
 }
@@ -95,11 +98,12 @@ export function restartAsk(p: { url: string; label: string; detail?: string }): 
   return `The page "${localBrowserName(p)}" (${p.url}) does not load any more: nothing answers at its address. Please start its server again and open it in the local browser.`;
 }
 
-/** The address a page shows under "not running": host and port of a page, nothing for a task's own files. */
+/** The address a page shows under "not running": host and port of a page, nothing for a task's own files or internal share origins. */
 export function localBrowserAddress(url: string): string {
   try {
     const u = new URL(url);
     if (!/^https?:$/.test(u.protocol) || (u.pathname.startsWith('/local-browser/') || u.pathname.startsWith('/preview/')) && !u.port) return '';
+    if (/^[a-f0-9]{12,32}\.share\./i.test(u.hostname) || /^\/s\/[a-f0-9]{12,32}(\/|$)/i.test(u.pathname)) return '';
     return u.port ? `${u.hostname}:${u.port}` : u.hostname;
   } catch {
     return '';

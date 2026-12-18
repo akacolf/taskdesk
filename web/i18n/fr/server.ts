@@ -608,4 +608,6 @@ export const FR_SERVER: Record<string, string> = {
   "This notification is out of date.": "Cette notification n’est plus à jour.",
   "Dreamshift was away. Your messages from more than 24 hours ago did not run: send them again if you still need them.": "Dreamshift était absent. Vos messages d’il y a plus de 24 heures ne se sont pas exécutés : renvoyez-les si vous en avez encore besoin.",
   "Invite links are for a server on the Dreamshift network. Set the network up first (scripts/server/mesh.sh, docs/mesh.md).": "Les liens d’invitation sont réservés à un serveur sur le réseau Dreamshift. Configurez d’abord le réseau (scripts/server/mesh.sh, docs/mesh.md).",
+  "New device on your Dreamshift network": "Nouvel appareil sur votre réseau Dreamshift",
+  "{name} joined your Dreamshift network. Not yours? Remove it in Settings › Environments.": "{name} a rejoint votre réseau Dreamshift. Pas à vous ? Supprimez-le dans Paramètres › Environnements.",
 };

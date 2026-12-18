@@ -24,5 +24,20 @@
     { "text": "TypeError: Cannot read properties of undefined\n    at foo (bar.ts:12)", "summary": "TypeError: Cannot read properties of undefined" },
     { "text": "https://example.com/foo failed", "summary": "https://example.com/foo failed" },
     { "text": "", "summary": "" }
+  ],
+  "jobNameCases": [
+    { "prompt": "Rent reduction watch for Alex (Example Street 5, Springfield). On 12.12. the lease went out.", "name": "Rent reduction watch for Alex" },
+    { "prompt": "Reminder and check run for Alex's WhatsApp chat (you are Alex's personal assistant). The gate output and open cards come from run_input.", "name": "Reminder and check run for Alex's WhatsApp chat" },
+    { "prompt": "Morning summary.", "name": "Morning summary" },
+    { "prompt": "Check every open pull request in the repository and summarize the review state for the team", "name": "Check every open pull request in the…" },
+    { "prompt": "  Watch the\n  news: every hour.", "name": "Watch the news" },
+    { "prompt": "", "name": "" }
+  ],
+  "jobTitleCases": [
+    { "title": "Rent reduction watch for Alex (Example Street 5", "tidy": "Rent reduction watch for Alex" },
+    { "title": "Reminder and check run for Alex's WhatsApp chat (", "tidy": "Reminder and check run for Alex's WhatsApp chat" },
+    { "title": "Slack watch", "tidy": "Slack watch" },
+    { "title": "Watch (daily) news", "tidy": "Watch (daily) news" },
+    { "title": "Weekly report,", "tidy": "Weekly report" }
   ]
 }

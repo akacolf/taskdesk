@@ -151,7 +151,7 @@ fun DevicesScreen(
                 DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
                     if (mesh?.on == true) {
                         DropdownMenuItem(text = { Text(tr("Add phone")) }, onClick = { addMenu = false; net.add("phone") })
-                        DropdownMenuItem(text = { Text(tr("Add computer")) }, onClick = { addMenu = false; net.add("desktop") })
+                        DropdownMenuItem(text = { Text(tr("Add computer")) }, onClick = { addMenu = false; net.scanComputer() })
                     }
                     if (servers != null) DropdownMenuItem(text = { Text(tr("Add server")) },
                         onClick = { addMenu = false; servers.onAdd() })

@@ -12,6 +12,7 @@
 // The flow's view is the same SetupView as setup-token's (tokenstore.ts), so the app's sign-in steps work unchanged.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { SetupView } from './tokenstore.ts';
+import { recordAuthEvent } from './authevents.ts';
 import { type FullLogin, readFullLogin, readToken, writeFullLogin } from './tokenstore.ts';
 
 export const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
@@ -108,11 +109,20 @@ export function freshToken(accountId: string, force = false, now = Date.now()): 
   const running = renewing.get(accountId);
   if (running) return running;
   const p = (async () => {
-    const d = await postToken({ grant_type: 'refresh_token', refresh_token: login.refreshToken, client_id: CLIENT_ID, scope: login.scopes.join(' ') });
+    const left = login.expiresAt - Date.now();
+    let d: TokenAnswer;
+    try {
+      d = await postToken({ grant_type: 'refresh_token', refresh_token: login.refreshToken, client_id: CLIENT_ID, scope: login.scopes.join(' ') });
+    } catch (e) {
+      const err = e as Error & { status?: number; grant?: boolean };
+      recordAuthEvent({ provider: 'claude', account: accountId, person: null, kind: 'renew_failed', reason: err.message, detail: { status: err.status ?? null, grant: !!err.grant, force, leftMs: left } });
+      throw e;
+    }
     const next = loginOf(d, Date.now(), login);
     // Removed during the renewal: its secrets do not come back.
     if (!readFullLogin(accountId)) throw new Error('The account was removed.');
     writeFullLogin(accountId, next.access, next.login);
+    recordAuthEvent({ provider: 'claude', account: accountId, person: null, kind: 'renewed', detail: { force, leftMs: left, rotated: !!d.refresh_token && d.refresh_token !== login.refreshToken } });
     return next.access;
   })().finally(() => renewing.delete(accountId));
   renewing.set(accountId, p);

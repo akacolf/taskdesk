@@ -29,6 +29,13 @@ https://dreamshift.dev/privacy.html#setup-relay). Change both together.
 The relay sees the id, the sealed blob and the request's network address (hashed, for the limits). Without the key
 nobody, the relay included, can read the steps or the invite link, or put their own report in its place.
 
+A second use with the same API: **a computer joining from the phone** (docs/mesh.md, "A computer from the phone").
+The desktop app makes a token and an X25519 key pair and shows the token and the public key as a QR code; the
+person's existing server (asked by their phone app) puts one report `{v: 1, kind: "pair", id, seq, join: {code,
+until}, server: {control}}` under the token's id, sealed to that public key rather than with the token's key
+(`server/phonejoin.ts` `sealTo`: an ephemeral X25519 key ‖ nonce ‖ AES-256-GCM, base64url), since the token is visible
+in the QR code; the desktop reads it with its private key and DELETEs it. Same limits, same 48 hours.
+
 ## API (base `/api/taskdesk-setup/v1`)
 
 | Method and path | Body / header | Answer |

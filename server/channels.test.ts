@@ -247,3 +247,12 @@ test('asideUrls: the address ends before the punctuation that ends a sentence', 
   assert.equal(set('&lt;https://example.com/x&gt;'), '&lt;[https://example.com/x]&gt;');
   assert.equal(set('just https:// alone'), 'just https:// alone');
 });
+
+test('toChatText: an autolink keeps its address, a type in angle brackets stays, HTML tags go', () => {
+  assert.equal(ch.toChatText('Docs: <https://example.com/setup>'), 'Docs: https://example.com/setup');
+  assert.equal(ch.toChatText('Write to Ada <ada@example.com>'), 'Write to Ada ada@example.com');
+  assert.equal(ch.toChatText('<https://example.com/pkg/__init__.py>, **done**'), 'https://example.com/pkg/__init__.py, *done*');
+  assert.equal(ch.toChatText('It returns Promise<void> and a Map<string, number> now'), 'It returns Promise<void> and a Map<string, number> now');
+  assert.equal(ch.toChatText('<details><summary>Log</summary>a<br/>b</details> <a href="https://example.com">x</a>'), 'Loga\nb x');
+  assert.equal(ch.toChatText('After <b>this</b> and <EM>that</EM>'), 'After this and that');
+});

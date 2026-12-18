@@ -260,7 +260,7 @@ internal fun KeybindingsPage(
             onDismissRequest = { asking = null },
             text = { Text(tr("{keys} is used by {names}.", "keys" to ask.keys, "names" to names), color = p.ink) },
             confirmButton = {
-                TextButton(onClick = { asking = null; saveKey(ask.id, ask.keys, ask.taken) }, enabled = !saving) { Text(tr("Use it here")) }
+                TextButton(onClick = { asking = null; saveKey(ask.id, if (ask.reset) null else ask.keys, ask.taken) }, enabled = !saving) { Text(tr("Use it here")) }
             },
             dismissButton = {
                 TextButton(onClick = { asking = null }) { Text(tr("Cancel")) }

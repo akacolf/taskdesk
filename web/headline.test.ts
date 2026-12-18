@@ -13,3 +13,11 @@ test("emphasis marks still go", () => {
   assert.equal(headline("## **Fixed** the [login page](https://example.com/x). More."), "Fixed the login page.");
   assert.equal(headline("\n\n> _Shipped_ it!"), "Shipped it!");
 });
+
+test("a numbered list ahead of the first sentence is not the sentence", () => {
+  assert.equal(headline("1. Fixed the login bug.\n2. Added tests."), "Fixed the login bug.");
+  assert.equal(headline("- 2. step one done. Then more."), "step one done.");
+  assert.equal(headline("3) **Shipped** it! Next."), "Shipped it!");
+  assert.equal(headline("+ Moved the files. Done."), "Moved the files.");
+  assert.equal(headline("2026 was the year. More."), "2026 was the year.");
+});

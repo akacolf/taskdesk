@@ -172,3 +172,11 @@ test('schedule tool: a job made fresh with the same cron gets no connectors, as 
   assert.equal(store.getTask(p.id)!.workflow!.jobs[0].connectors, undefined);
   assert.match(said(again), /Fresh runs with every connector of the task/);
 });
+
+test('a title or about cut at its limit keeps a whole emoji', () => {
+  const t = store.createTask({ prompt: 'Emoji', cwd: dir, model: 'sonnet' });
+  addJob(t.id, { cron: '0 9 * * *', prompt: 'Check', tz: 'UTC', title: `${'a'.repeat(47)}📅`, about: `${'b'.repeat(199)}📅` });
+  const job = store.getTask(t.id)!.workflow!.jobs[0];
+  assert.equal(job.title, 'a'.repeat(47));
+  assert.equal(job.about, 'b'.repeat(199));
+});

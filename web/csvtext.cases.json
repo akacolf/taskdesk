@@ -1,0 +1,12 @@
+{
+  "decode": [
+    { "name": "plain ASCII", "hex": "5469746c650a427579206d696c6b", "text": "Title\nBuy milk" },
+    { "name": "UTF-8", "hex": "4dc3bc6c6c6572203de282ac", "text": "Müller =€" },
+    { "name": "UTF-8 with a byte order mark (Excel's CSV UTF-8)", "hex": "efbbbf5469746c650a4dc3bc6c6c6572", "text": "Title\nMüller" },
+    { "name": "Windows-1252 (Excel's CSV on Windows)", "hex": "5469746c653b4475650a4dfc6c6c6572203d803b3031", "text": "Title;Due\nMüller =€;01" },
+    { "name": "Windows-1252 quotes and dashes", "hex": "93476f942096206e6f77", "text": "“Go” – now" },
+    { "name": "UTF-16 little endian with its mark (Excel's Unicode Text)", "hex": "fffe54006900090044006f000a00fc00", "text": "Ti\tDo\nü" },
+    { "name": "UTF-16 big endian with its mark", "hex": "feff005400690009004400fc", "text": "Ti\tDü" },
+    { "name": "empty file", "hex": "", "text": "" }
+  ]
+}

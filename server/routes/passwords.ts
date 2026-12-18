@@ -56,9 +56,11 @@ const formatOf = (body: Record<string, unknown>) =>
   typeof body.format === 'string' && FORMATS.some((f) => f.id === body.format) ? (body.format as ImportFormat) : undefined;
 const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** POSIX shell guard: must be a regular non-symlink file whose real resolved path is not under Dreamshift's own folders. */
+/** POSIX shell guard: must be a regular non-symlink file whose real resolved path is not under Dreamshift's own folders.
+ *  Both names: after the Dreamshift move (docs/dreamshift-paths.md) `~/.taskdesk` is a link and the real path is
+ *  `~/.dreamshift`, so a guard on the old name alone would let the person's own keys through. */
 const POSIX_SAFE_FILE = (fileExpr: string) =>
-  `f=${fileExpr}; [ -f "$f" ] && [ ! -L "$f" ] || { echo "not a file" >&2; exit 2; }; real=$(cd -P -- "$(dirname -- "$f")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename -- "$f")") || { echo "not a file" >&2; exit 2; }; case "$(printf '%s' "$real" | tr '[:upper:]' '[:lower:]')" in */.taskdesk|*/.taskdesk/*|*/taskdesk|*/taskdesk/*) echo "Dreamshift's own files stay on the computer" >&2; exit 4 ;; esac`;
+  `f=${fileExpr}; [ -f "$f" ] && [ ! -L "$f" ] || { echo "not a file" >&2; exit 2; }; real=$(cd -P -- "$(dirname -- "$f")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename -- "$f")") || { echo "not a file" >&2; exit 2; }; case "$(printf '%s' "$real" | tr '[:upper:]' '[:lower:]')" in */.taskdesk|*/.taskdesk/*|*/taskdesk|*/taskdesk/*|*/.dreamshift|*/.dreamshift/*|*/dreamshift|*/dreamshift/*) echo "Dreamshift's own files stay on the computer" >&2; exit 4 ;; esac`;
 
 /** Shell script that reads an export file on a macOS/Linux computer after verifying it is not a symlink or inside Dreamshift's own folders. */
 export function macReadScript(p: string, maxBytes = MAX_FILE): string {

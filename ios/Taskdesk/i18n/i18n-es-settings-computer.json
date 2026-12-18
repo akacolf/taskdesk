@@ -167,5 +167,20 @@
   "Picks per chat": "Elige por chat",
   "Connected for {when}": "Conectado durante {when}",
   "Default: agents use it when they name no computer": "Predeterminado: los agentes lo usan cuando no indican ningún ordenador",
-  "{n} % of its CPU in use": "{n} % de su CPU en uso"
+  "{n} % of its CPU in use": "{n} % de su CPU en uso",
+  "Add this computer to your Dreamshift network?": "¿Añadir este ordenador a tu red de Dreamshift?",
+  "Add “{name}” to your Dreamshift network?": "¿Añadir «{name}» a tu red de Dreamshift?",
+  "Whoever uses that computer gets full access to your Dreamshift. Add only a computer in front of you, never a code someone sent you.": "Quien use ese ordenador tendrá acceso total a tu Dreamshift. Añade solo un ordenador que tengas delante, nunca un código que alguien te haya enviado.",
+  "The server did not send the invite. Try again.": "El servidor no envió la invitación. Inténtalo de nuevo.",
+  "Connect this phone to your Dreamshift first, then scan the computer's code again.": "Conecta primero este teléfono a tu Dreamshift y luego vuelve a escanear el código del ordenador.",
+  "Point the camera at the QR code under “Connect from my phone” in the desktop app on the computer.": "Apunta la cámara al código QR de «Conectar desde mi teléfono» en la app de escritorio del ordenador.",
+  "Could not add the computer: {error}": "No se pudo añadir el ordenador: {error}",
+  "Scan code from the computer": "Escanear código del ordenador",
+  "Sending the invite…": "Enviando la invitación…",
+  "Not a Dreamshift computer code": "No es un código de ordenador de Dreamshift",
+  "Camera, scanning for the computer's QR code": "Cámara, buscando el código QR del ordenador",
+  "Dreamshift may not use the camera, so it cannot scan the code. Allow it in Settings, or get a code to paste below.": "Dreamshift no tiene permiso para usar la cámara, así que no puede escanear el código. Permítelo en Ajustes u obtén abajo un código para pegar.",
+  "This {device} has no camera to scan with. Get a code to paste below.": "Este {device} no tiene cámara para escanear. Obtén abajo un código para pegar.",
+  "Sent. Confirm on the computer to finish.": "Enviado. Confírmalo en el ordenador para terminar.",
+  "Get a code to paste instead": "Obtener un código para pegar en su lugar"
 }

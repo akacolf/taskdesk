@@ -253,8 +253,9 @@ fun SettingsScreen(
         }
         // Agent browser: the server's browser, the Dreamshift Chrome, and Your Chrome on a paired computer.
         "browser" -> if (actions.call != null) null to { SettingsNav.page = "browser" } else null
-        // Team: admins of a shared server only, as on the web.
-        "people" -> if (actions.call != null && me?.multiplayer == true && me.admin == true) null to { SettingsNav.page = "people" } else null
+        // Team: admins of a shared server, and the one person of a server for one person, who sees there how it becomes a
+        // team server (caps.team; an older server: admins of a shared one), as on the web.
+        "people" -> if (actions.call != null && (if (me?.multiplayer == true) me.admin == true else me?.caps?.team == true)) null to { SettingsNav.page = "people" } else null
         else -> null
     }
     Scaffold(

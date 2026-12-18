@@ -78,6 +78,18 @@ class ServerInfoTest {
     }
 
     @Test
+    fun meshNoticeCases() {
+        val list = cases["meshNotice"]!!.jsonArray
+        assertTrue(list.size >= 6)
+        for (c in list) {
+            val o = c.jsonObject
+            val facts = obj(o["in"])?.let { dev.taskdesk.mobile.api.MeshSwitchFacts(state = str(it["state"]), reason = str(it["reason"])) }
+            val want = obj(o["out"])?.let { ServerInfo.MeshNotice(str(it["title"])!!, str(it["text"])!!, str(it["command"])) }
+            assertEquals(str(o["name"]), want, ServerInfo.meshNotice(facts))
+        }
+    }
+
+    @Test
     fun channelSwitchingRules() {
         assertEquals("stable", ServerInfo.channelId(null))
         assertEquals("stable", ServerInfo.channelId("stable"))

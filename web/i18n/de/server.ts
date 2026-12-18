@@ -669,4 +669,6 @@ export const DE_SERVER: Record<string, string> = {
   'Remind in 1 hour': 'In 1 Stunde erinnern',
   'Reply': 'Antworten',
   'This notification is out of date.': 'Diese Benachrichtigung ist nicht mehr aktuell.',
+  "New device on your Dreamshift network": "Neues Gerät in deinem Dreamshift-Netzwerk",
+  "{name} joined your Dreamshift network. Not yours? Remove it in Settings › Environments.": "{name} ist deinem Dreamshift-Netzwerk beigetreten. Nicht deins? Entferne es unter Einstellungen › Umgebungen.",
 };

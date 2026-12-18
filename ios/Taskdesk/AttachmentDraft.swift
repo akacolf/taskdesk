@@ -21,8 +21,8 @@ final class AttachmentDraft: ObservableObject {
     }
 
     @Published private(set) var items: [Item] = []
-    /// Called with the 1-based image number when an image is added or removed (composer `[image #n]` chips).
-    var onImageAdded: ((Int) -> Void)?
+    /// Called with the 1-based image number when an image is removed, so `[image #n]` labels typed by hand
+    /// renumber. Adding an image never puts a label into the text on the phones: it only goes into the attachments.
     var onImageRemoved: ((Int) -> Void)?
     var uploading: Bool { items.contains { $0.path == nil && $0.error == nil } }
     var ready: [Item] { items.filter { $0.path != nil } }
@@ -104,7 +104,6 @@ final class AttachmentDraft: ObservableObject {
     func add(_ data: Data, name: String, thumbnail: UIImage?, api: API?) {
         let item = Item(name: name, size: data.count, thumbnail: thumbnail)
         items.append(item)
-        if thumbnail != nil, let n = imageNumber(of: item.id) { onImageAdded?(n) }
         upload(item.id, data, api: api)
     }
 

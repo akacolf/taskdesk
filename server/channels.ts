@@ -298,6 +298,9 @@ export function asideUrls(s: string, aside: (url: string) => string): string {
   });
 }
 
+/** The HTML tags an agent's Markdown may carry, opening or closing, with or without attributes. */
+const HTML_TAG = /<\/?(?:a|abbr|b|big|blockquote|br|center|code|dd|del|details|div|dl|dt|em|font|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|pre|s|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|tt|u|ul|var)\b[^<>]*>/gi;
+
 /** Markdown as plain chat text (WhatsApp style): **bold** → *bold*, headings bold, [label](url) → label (url).
  *  Fenced and inline code stay as written: nothing inside it is a mark, a link or a tag (set aside as `toSlack` does);
  *  nor is a link's address or a bare one (`asideUrls`). */
@@ -309,13 +312,18 @@ export function toChatText(md: string): string {
     .replace(/```[\s\S]*?```/g, aside)
     .replace(/`([^`\n]+)`/g, aside)
     .replace(/!\[[^\]]*\]\(([^)]+)\)/g, (_m, url: string) => aside(url))
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, label: string, url: string) => (label === url ? aside(url) : `${label} (${aside(url)})`));
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, label: string, url: string) => (label === url ? aside(url) : `${label} (${aside(url)})`))
+    // Markdown's autolinks (`<https://…>`, `<ada@example.com>`) are the address itself, not a tag to drop.
+    .replace(/<((?:https?|mailto):[^\s<>]+)>/gi, (_m, url: string) => aside(url))
+    .replace(/<([^\s<>@]+@[^\s<>@]+\.[a-z]{2,})>/gi, (_m, mail: string) => aside(mail));
   return asideUrls(s, aside)
     .replace(/^#{1,6}\s+(.+)$/gm, (_m, h: string) => `*${unbold(h)}*`)
     .replace(/\*\*(.+?)\*\*/g, '*$1*')
     .replace(/__(.+?)__/g, '*$1*')
     .replace(/~~(.+?)~~/g, '~$1~')
-    .replace(/<\/?[a-z][^>]*>/gi, '')
+    // Only HTML's own tags go (`<b>`, `<details>`; `<br>` is a new line): `Promise<void>` or `Map<string, number>` is text.
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(HTML_TAG, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
     .replace(/\u0000(\d+)\u0000/g, (m, i: string) => code[Number(i)] ?? m);
@@ -330,10 +338,11 @@ export function toPlainText(md: string): string {
     .replace(/`([^`\n]+)`/g, '$1');
 }
 
-/** The language of a code block still open at the end of the text ('' for a plain ```), or null when none is. */
+/** The language of a code block still open at the end of the text ('' for a plain ```), or null when none is. A fence
+ *  may be indented, as under a list item (the converters read a fence anywhere in a line too). */
 function openFence(text: string): string | null {
   let open: string | null = null;
-  for (const m of text.matchAll(/^```(\S*)/gm)) open = open === null ? m[1] : null;
+  for (const m of text.matchAll(/^[ \t]*```(\S*)/gm)) open = open === null ? m[1] : null;
   return open;
 }
 

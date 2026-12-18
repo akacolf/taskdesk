@@ -1,0 +1,9 @@
+/* "Connect from my phone" (ServerWizard invite screen): the QR code first, then "or paste an invite link". */
+.tour-join .tour-or { align-self: stretch; display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: var(--fs-sm); color: var(--ink-faint); }
+.tour-join .tour-or::before, .tour-join .tour-or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.tour-phone-join h2.tour-sub { margin: 0; font-size: var(--fs-md, 14px); font-weight: 600; color: var(--ink); }
+.tour-phone-expired { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.tour-phone-join { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; }
+.tour-phone-qr { display: flex; min-height: 200px; align-items: center; }
+.tour-phone-join .tour-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; color: var(--ink); font-size: var(--fs-md, 14px); }
+.tour-phone-join .tm-note.err { color: var(--del); }

@@ -43,7 +43,7 @@ push: set the four `taskdesk.fcm.*` values (android/gradle.properties says where
 
 ## The Dreamshift network
 
-The server's own network (docs/mesh.md) is the phone's only way in: it pairs the phone with the code of Settings › Environments › Dreamshift network › Add a
+The server's own network (docs/mesh.md) is the phone's only way in: it pairs the phone with the code of Settings › Environments › Add › Add
 phone: `taskdesk://join?control=…&target=<name>:5272&key=…&token=…`, scanned or pasted on the pairing screen (or opened
 as a link). The app needs no other app and no VPN. When the camera cannot scan, "Type the code
 instead" takes the server's address and the short code shown under the QR code (docs/phone-setup.md, "Type the code").
@@ -66,7 +66,7 @@ instead" takes the server's address and the short code shown under the QR code (
   a call. Requests wait, go out again and carry an Idempotency-Key by the rule of docs/mesh.md "Requests and the
   connection" (`api/ConnectionRules.kt`, `SendKeys`, `Api.sendRaw`).
   Disconnect (or connecting to another server) stops it and deletes its keys; the device stays listed under Settings ›
-  Places › Dreamshift network until the person removes it there (on the web or in the phone apps).
+  Environments until the person removes it there (on the web or in the phone apps).
 - `Api` sends every call, `/media` and the live view's WebSocket to the node's proxy `http://127.0.0.1:<port>` with
   `X-Taskdesk-Net: <secret>` next to the bearer token (`base()`, `authorized()`); the proxy forwards to the phone
   listener on the server, which checks the token as always. The network security config allows plain http only

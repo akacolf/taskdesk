@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import dreamshiftPaths from '../lib/dreamshift-paths.cjs';
 
 const MAX = 600;
 const short = (s, n = MAX) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
@@ -109,7 +110,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   const args = process.argv.slice(2);
   const opt = (name, def) => { const i = args.indexOf('--' + name); return i >= 0 ? args[i + 1] : def; };
   const optAll = (name) => args.flatMap((a, i) => (a === '--' + name ? [args[i + 1]] : []));
-  const { tasks, eventsOf } = readData(opt('data', process.env.TASKDESK_DATA ?? path.join(process.env.HOME, '.taskdesk')), optAll('events'));
+  const { tasks, eventsOf } = readData(opt('data', process.env.TASKDESK_DATA ?? dreamshiftPaths.homeDataDir(process.env.HOME)), optAll('events'));
   const r = extract({ tasks, eventsOf, person: opt('person', null),
     since: Date.parse(opt('since', new Date(Date.now() - 864e5).toISOString())), until: Date.parse(opt('until', new Date().toISOString())) });
   for (const ep of r.episodes) process.stdout.write(JSON.stringify(ep) + '\n');

@@ -1050,7 +1050,7 @@ function taskdeskToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef[]
       {
         action: z.enum(['share', 'stop']).optional().describe('"share" (default) publishes a port; "stop" ends an existing share link by id'),
         port: z.number().int().min(1024).max(65535).optional().describe('Local port on 127.0.0.1 to publish (required for action "share")'),
-        label: z.string().optional().describe('Short label shown in Settings › Environments › Dreamshift network'),
+        label: z.string().optional().describe('Short label shown in Settings › Environments › Advanced'),
         people: z.array(z.string()).optional().describe('Additional person ids on this server who may open the link (empty = owner only)'),
         id: z.string().optional().describe('Share link id (required for action "stop")'),
       },

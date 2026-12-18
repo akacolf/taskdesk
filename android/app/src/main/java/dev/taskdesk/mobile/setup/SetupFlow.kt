@@ -122,7 +122,7 @@ object SetupFlow {
         Screen("bring", "P4", "extras", "Bring your work from this computer", "Bring it over", optional = true, shown = { c, _ -> c.bring }, next = listOf(Edge("computer"))),
         Screen("computer", "P5", "extras", "Let agents use apps on this computer?", "Continue", shown = { c, _ -> c.computer }, next = listOf(Edge("access"))),
         Screen("access", "P6", "extras", "Allow two macOS permissions", "Continue", optional = true,
-            shown = { c, a -> c.mac && c.computer && !c.onServer && a.computerUse != false }, next = listOf(Edge("intro"))),
+            shown = { c, a -> c.mac && c.computer && a.computerUse != false }, next = listOf(Edge("intro"))),
         Screen("intro", "P7", "start", "Now let’s make Dreamshift yours", "Start setup with my agent", next = listOf(Edge(END))),
     )
 

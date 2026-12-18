@@ -55,7 +55,8 @@ export function errorSummary(text: string): string {
   return s;
 }
 
-/** A scheduled job's short name from its prompt: the first sentence, without its final period and, when long, without
+/** A scheduled job's short name from its prompt (iOS `JobNames` in NoteRow.swift, Android `JobNames` in NoteRow.kt; all three run
+ *  jobNameCases and jobTitleCases of originsummary.cases.json): the first sentence, without its final period and, when long, without
  *  a trailing "(…)", cut at a word (at most `max` characters, "…" when cut). The server's fallback when no model named
  *  the job, and the chat's Automation row. */
 export function jobNameFromPrompt(prompt: string, max = 48): string {

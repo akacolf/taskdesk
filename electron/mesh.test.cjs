@@ -72,6 +72,11 @@ test('the helper\'s first line and its errors', () => {
   assert.match(m.errorText('2026/12/07 10:00:00 meshclient: up: invalid key: authkey expired\n', 1), /expired/);
   assert.match(m.errorText('listen tcp 127.0.0.1:31000: bind: address already in use', 1), /port/);
   assert.match(m.errorText('', 2), /exit 2/);
+  assert.equal(
+    m.errorText('meshclient: joining the mesh timed out: no answer from example.com on port 443 within 15 s: a firewall, VPN or proxy on this network may block it: tsnet.Up: context deadline exceeded', 1),
+    'This computer cannot reach the server’s network: no answer from example.com on port 443 within 15 s: a firewall, VPN or proxy on this network may block it.',
+  );
+  assert.match(m.errorText('meshclient: joining the mesh: tsnet.Up: context deadline exceeded', 1), /cannot reach the server’s network in time/);
 });
 
 /** A fake helper process: records stdin, answers what the test says. */

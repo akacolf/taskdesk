@@ -163,7 +163,7 @@ case " $* " in *" --no-lock "*) exit 0 ;; esac
 // restic restores files with the old server's numeric ids. A restore to / gives each restored tree the ids its owner
 // has on this server (scripts/server/taskdesk-backup, owners_here). Stubs: `id` knows this server's users, `stat`
 // tells the restored folders' owners (the old server's ids), `chown` only records.
-function runRestore(target, { here, old }) {
+function runRestore(target, { here, old, links = {} }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-restore-test-'));
   try {
     const bin = path.join(tmp, 'bin');
@@ -171,6 +171,7 @@ function runRestore(target, { here, old }) {
     const log = path.join(tmp, 'chown.log');
     fs.mkdirSync(bin);
     for (const dir of Object.keys(old)) fs.mkdirSync(path.join(root, dir), { recursive: true });
+    for (const [at, to] of Object.entries(links)) fs.symlinkSync(to, path.join(root, at));
     const stub = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
     const users = Object.entries(here).map(([u, [uid, gid]]) => `${u}) [ "$1" = -g ] && echo ${gid} || echo ${uid} ;;`).join('\n');
     stub('id', `[ $# -le 1 ] && { echo 0; exit 0; }\ncase "$2" in\n${users}\n*) exit 1 ;;\nesac`);
@@ -204,20 +205,32 @@ test('taskdesk-backup: a restore to / gives each home and the service folders th
     'home/td-carol': [1004, 1004],
     'home/ubuntu': [1000, 1000],
     'home/lost+found': [0, 0],
-    'var/lib/taskdesk-accounts/alice': [1002, 1002],
+    // Sign-in folders sit in a folder of root's (deploy/taskdesk-as): each account folder gets alice's ids here.
+    'var/lib/taskdesk-accounts/td-alice': [0, 0],
+    'var/lib/taskdesk-accounts/td-alice/antigravity-2': [1002, 1002],
+    'var/lib/taskdesk-accounts/td-alice/shared-td-bob': [1002, 1002],
+    'var/lib/taskdesk-accounts/td-carol': [0, 0],
+    // dave was removed with userdel -r on the old server: no home, but his sign-ins are still there.
+    'var/lib/taskdesk-accounts/td-dave': [0, 0],
+    'var/lib/taskdesk-accounts/td-dave/antigravity-2': [1003, 1003],
     'srv/taskdesk': [1001, 1001],
     'srv/taskdesk/data': [1001, 1001],
     'srv/taskdesk/secrets': [1001, 1001],
   };
-  const { calls, modes, stderr } = runRestore('/', { here, old });
+  const links = { 'var/lib/taskdesk-accounts/td-alice/antigravity-9': '/etc' };
+  const { calls, modes, stderr } = runRestore('/', { here, old, links });
   assert.deepEqual(calls, [
     '-R -h -P --from=1002 1003 /home/td-alice',
     '-R -h -P --from=:1002 :1003 /home/td-alice',
-    '-R -h -P --from=1002 1003 /var/lib/taskdesk-accounts/alice',
-    '-R -h -P --from=:1002 :1003 /var/lib/taskdesk-accounts/alice',
     '-R -h -P --from=1003 1002 /home/td-bob',
     '-R -h -P --from=:1003 :1002 /home/td-bob',
     '-h root:root /home/td-carol',
+    '-R -h -P --from=1002 1003 /var/lib/taskdesk-accounts/td-alice/antigravity-2',
+    '-R -h -P --from=:1002 :1003 /var/lib/taskdesk-accounts/td-alice/antigravity-2',
+    '-R -h -P --from=1002 1003 /var/lib/taskdesk-accounts/td-alice/shared-td-bob',
+    '-R -h -P --from=:1002 :1003 /var/lib/taskdesk-accounts/td-alice/shared-td-bob',
+    '-h root:root /var/lib/taskdesk-accounts/td-carol',
+    '-h root:root /var/lib/taskdesk-accounts/td-dave',
     '-h -P --from=1001 1005 /srv/taskdesk',
     '-h -P --from=:1001 :1005 /srv/taskdesk',
     '-R -h -P --from=1001 1005 /srv/taskdesk/data',
@@ -227,6 +240,8 @@ test('taskdesk-backup: a restore to / gives each home and the service folders th
   ]);
   // carol is not on this server: her home is root's only until she is added and the restore runs again.
   assert.equal(modes['home/td-carol'], 0o700);
+  assert.equal(modes['var/lib/taskdesk-accounts/td-carol'], 0o700);
+  assert.equal(modes['var/lib/taskdesk-accounts/td-dave'], 0o700);
   assert.match(stderr, /no user td-carol here/);
 });
 
@@ -352,6 +367,34 @@ test('install-server.sh adds sqlite3 on update only when backups are set up and 
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.stdout.trim(), expected);
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// After the Dreamshift move /etc/taskdesk is a link to /etc/dreamshift (docs/dreamshift-paths.md). restic keeps a path
+// that is a link as only the link (tried with restic 0.16), so the backup would hold no settings at all: a link goes in
+// as the folder it leads to. A path through a link (/srv/taskdesk/data) is a folder for restic and stays as it is.
+test('taskdesk-backup: a backup path that is a link goes in as its folder', () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'td-backup-test-')));
+  try {
+    const bin = path.join(tmp, 'bin');
+    fs.mkdirSync(bin);
+    const log = path.join(tmp, 'restic.log');
+    fs.writeFileSync(path.join(bin, 'id'), '#!/usr/bin/env bash\necho 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'restic'), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nexit 0\n`, { mode: 0o755 });
+    fs.mkdirSync(path.join(tmp, 'etc', 'dreamshift'), { recursive: true });
+    fs.symlinkSync('dreamshift', path.join(tmp, 'etc', 'taskdesk'));
+    fs.mkdirSync(path.join(tmp, 'srv', 'dreamshift', 'data'), { recursive: true });
+    fs.symlinkSync('dreamshift', path.join(tmp, 'srv', 'taskdesk'));
+    const envFile = path.join(tmp, 'backup.env');
+    fs.writeFileSync(envFile, `RESTIC_REPOSITORY=/tmp/fake-repo\nBACKUP_PATHS="${tmp}/srv/taskdesk/data ${tmp}/etc/taskdesk"\n`);
+    execFileSync('bash', [SCRIPT, 'run'], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`, TASKDESK_BACKUP_ENV: envFile, BACKUP_LAST_OK: path.join(tmp, 'last-ok') },
+      encoding: 'utf8',
+    });
+    const line = fs.readFileSync(log, 'utf8').split('\n').find((l) => l.startsWith('backup ')) ?? '';
+    assert.ok(line.endsWith(`${tmp}/srv/taskdesk/data ${tmp}/etc/dreamshift`), line);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
