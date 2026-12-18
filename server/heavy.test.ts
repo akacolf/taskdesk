@@ -44,6 +44,9 @@ test('heavy commands: type checks, linters, test runners, builds, browser tests'
     'pnpm build && du -h dist',
     'git diff --stat && pnpm typecheck',
     'cat package.json; pnpm build',
+    // Run once: no watcher.
+    'jest --watchAll=false',
+    'npx jest --ci --watchAll=false',
   ])
     assert.equal(isHeavy(c), true, c);
 });
@@ -58,6 +61,13 @@ test('light commands stay as they are', () => {
     'tsc --version',
     'npx eslint --help',
     'vitest --watch',
+    // Watchers run until stopped: a slot they took would stay held for as long.
+    'tsc -w',
+    'npx tsc -p web -w',
+    'vue-tsc --noEmit -w',
+    'webpack -w',
+    'vite build -w',
+    'jest --watchAll',
     'pnpm install',
     'pnpm dev',
     'npm run dev',

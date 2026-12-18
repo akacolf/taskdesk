@@ -10,7 +10,10 @@ import path from 'node:path';
 const TOOLS = String.raw`(?:tsc|vue-tsc|eslint|vitest|jest|playwright\s+test|next\s+build|vite\s+build|webpack|nx\s+(?:run|build|test|lint)|turbo\s+(?:run\s+)?(?:build|test|lint|typecheck))`;
 const SCRIPTS = String.raw`(?:pnpm|npm|yarn|bun)(?:\s+-[-\w=]+)*\s+(?:run\s+|-w\s+|--filter\s+\S+\s+)*(?:typecheck|type-check|tsc|lint|test|tests|build|e2e|check)(?::\S+)?(?=\s|$|[;&|)])`;
 const HEAVY = new RegExp(String.raw`(?:^|[\s;&|(\`/]|\bnpx\s+|\bexec\s+)(?:${TOOLS}|${SCRIPTS})(?=\s|$|[;&|)\`])`, 'm');
-const LIGHT = /(?:^|\s)(?:--version|-v|--help|-h|--init|--showConfig|--watch|watch|\S+:watch)(?=\s|$)/;
+const LIGHT = /(?:^|\s)(?:--version|-v|--help|-h|--init|--showConfig|--watch|--watchAll|watch|\S+:watch)(?=\s|$)/;
+// Watchers by their short flag (`tsc -w`, `webpack -w`, `vite build -w`): they run until stopped, so a slot would stay
+// held for as long. Only after the tool itself: a package manager's `-w` names a workspace (`npm -w web test`).
+const WATCH_SHORT = /(?:^|[\s/])(?:tsc|vue-tsc|webpack|vite\s+build)\b(?:\s+\S+)*?\s-w(?=\s|$)/;
 
 /** Is this Bash command one of the heavy ones? Each command of a line counts on its own: a `-v` of the grep after a
  *  pipe or a `cat` before `;` does not make `pnpm typecheck 2>&1 | grep -v x` or `cat a; pnpm build` light. */
@@ -19,7 +22,7 @@ export function isHeavy(command) {
   const cmd = command.replace(/(['"]).*?\1/gs, ' ');
   return cmd
     .split(/[;&|\n]+/)
-    .some((part) => HEAVY.test(part) && !/^\s*(?:echo|printf|cat|grep|rg|git\s+(?:log|show|diff|grep|commit))\b/.test(part) && !LIGHT.test(part));
+    .some((part) => HEAVY.test(part) && !/^\s*(?:echo|printf|cat|grep|rg|git\s+(?:log|show|diff|grep|commit))\b/.test(part) && !LIGHT.test(part) && !WATCH_SHORT.test(part));
 }
 
 // `git commit` and `git push` run the repo's pre-commit / pre-push hook, and those often run the type check and the
