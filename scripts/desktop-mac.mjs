@@ -49,6 +49,13 @@ export const MIN_MACOS = '12.0';
  * arm64 image went from about 224 MB to about 140 MB. Mounting takes a few seconds longer.
  */
 export const DMG_FORMAT = 'ULMO';
+/**
+ * The disk image's volume: its name (the desktop icon, Finder's sidebar and its window title) and icon are what a
+ * person reads while installing, so they say Dreamshift (#5181). The app inside stays Taskdesk.app; nothing finds the
+ * image by its volume name (electron/install.cjs knows it by the .dmg file's name).
+ */
+export const DMG_VOLUME = 'Dreamshift';
+export const DMG_VOLUME_ICON = 'assets/Dreamshift.icns';
 
 /** Mach-O (thin or fat, either byte order) by its first four bytes. Pure. */
 export function isMachO(head) {
@@ -373,7 +380,7 @@ export function dmg(app, file) {
     run('ditto', [app, path.join(stage, 'Taskdesk.app')]);
     fs.symlinkSync('/Applications', path.join(stage, 'Applications'));
     fs.rmSync(file, { force: true });
-    run('hdiutil', ['create', '-volname', 'Taskdesk', '-srcfolder', stage, '-ov', '-format', DMG_FORMAT, file]);
+    run('hdiutil', ['create', '-volname', DMG_VOLUME, '-srcfolder', stage, '-ov', '-format', DMG_FORMAT, file]);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
