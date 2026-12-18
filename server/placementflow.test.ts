@@ -123,7 +123,7 @@ test("the person's task limit on the computer (macTasks): full at 1, room again 
     asPerson('ann', () => saveSettings({ macTasks: 1 }));
     const t = newTask();
     await say(t.id, t.prompt);
-    assert.match(store.getTask(t.id)!.placeWait!.reason, /1 of 1 chats already work on your computer/);
+    assert.match(store.getTask(t.id)!.placeWait!.reason, /1 of 1 chat already works on your computer/);
     asPerson('ann', () => saveSettings({ macTasks: 2 }));
     await runner.retryPlaceWaits();
     await until('started on the computer', () => store.getTask(t.id)?.place === 'my-mac');
@@ -132,7 +132,7 @@ test("the person's task limit on the computer (macTasks): full at 1, room again 
     asPerson('ann', () => saveSettings({ macTasks: 1 }));
     const t2 = newTask('Second waiting task');
     await say(t2.id, t2.prompt);
-    assert.match(store.getTask(t2.id)!.placeWait!.reason, /\d+ of 1 chats already work on your computer/);
+    assert.match(store.getTask(t2.id)!.placeWait!.reason, /\d+ of 1 chat already works? on your computer/);
     asPerson('ann', () => saveSettings({ macTasks: null }));
     await runner.retryPlaceWaits();
     await until('started on the computer with no limit', () => store.getTask(t2.id)?.place === 'my-mac');
@@ -162,7 +162,7 @@ test('two tasks starting together share one Mac slot; stopping the first frees i
     const first = say(a.id, a.prompt);
     await until('first folder check', () => checking);
     await say(b.id, b.prompt);
-    assert.match(store.getTask(b.id)?.placeWait?.reason ?? '', /1 of 1 chats/);
+    assert.match(store.getTask(b.id)?.placeWait?.reason ?? '', /1 of 1 chat already works/);
     assert.equal(store.getTask(b.id)?.place, undefined);
     runner.stop(a.id);
     await runner.retryPlaceWaits();
