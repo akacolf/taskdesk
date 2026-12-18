@@ -238,6 +238,11 @@ object Cards {
         return sent > 0 || fold == cardId
     }
 
+    /** Text without Markdown marks, line by line: `_` only as emphasis, `#`/`>` only where they start a heading or a
+     *  quote, so `parse_date`, "#4512" and "a > b" keep theirs (web/headline.ts `noMarks`, as `foldLineText`). */
+    fun noMarks(text: String): String =
+        text.lineSequence().joinToString("\n") { it.replace(LINE_MARK, "").replace(EMPHASIS, "$1$3").replace(Regex("[*`]"), "") }
+
     /** What the folded line of the open card says (web/dock.ts `foldLineText`). */
     fun foldLineText(card: ChatEvent): String {
         // `_` only as emphasis, `#`/`>` only where they start a heading or a quote: `parse_date`, "#4512" and "a > b" stay.

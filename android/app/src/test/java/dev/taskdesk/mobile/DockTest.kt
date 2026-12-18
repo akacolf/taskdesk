@@ -195,6 +195,12 @@ class DockTest {
         assertEquals(emptySet<String>(), Cards.voiceAnswered(listOf(a, user("", explain = true, voice = "pending"))))
     }
 
+    @Test fun noMarks() {
+        // A past question card's folded line: names keep their underscores, an issue number its #.
+        assertEquals("Rename user_id in #4512?", Cards.noMarks("**Rename** `user_id` in #4512?"))
+        assertEquals("Ship it\nnow", Cards.noMarks("## Ship _it_\n> now"))
+    }
+
     @Test fun firstSentence() {
         assertEquals("Removed the old demo tasks.", Cards.firstSentence("**Removed the old demo tasks.** Then more."))
         assertEquals("No dot here", Cards.firstSentence("No dot here\nsecond line"))

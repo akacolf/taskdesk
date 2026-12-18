@@ -463,7 +463,7 @@ fun PastAskCard(e: ChatEvent, answer: Cards.Answer?, openUrl: (String) -> Unit =
         Modifier.fillMaxWidth().border(0.5.dp, p.line, RoundedCornerShape(12.dp)).clickable { open = !open }.padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (open) Markdown(e.question.orEmpty()) else Text(e.question.orEmpty().replace(Regex("[*_`#]"), ""), color = p.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (open) Markdown(e.question.orEmpty()) else Text(Cards.noMarks(e.question.orEmpty()), color = p.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (open) {
             e.context?.takeIf { it.isNotBlank() }?.let { Markdown(it, muted = true, card = true) }
             QuestionThread(e.qa, null)
