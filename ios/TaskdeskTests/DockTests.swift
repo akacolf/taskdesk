@@ -21,4 +21,10 @@ final class DockTests: XCTestCase {
         XCTAssertFalse(DockRules.movesOn(try event(#"{"id":"s","at":2,"kind":"user","text":"note","by":"system","mode":"continue"}"#)))
         XCTAssertTrue(DockRules.movesOn(try event(#"{"id":"h","at":2,"kind":"user","text":"merged","by":"system","mode":"continue","handover":true}"#)))
     }
+
+    @MainActor func testNoMarksKeepsInlineCodeSigns() {
+        XCTAssertEqual("Fixed `__init__.py` and `**kwargs`".noMarks, "Fixed __init__.py and **kwargs")
+        XCTAssertEqual("a `b\nc `__init__.py` _x_".noMarks, "a b\nc __init__.py x")
+        XCTAssertEqual(DoneCard.headline("Moved `__main__.py` into `src/`. Then more."), "Moved __main__.py into src/.")
+    }
 }

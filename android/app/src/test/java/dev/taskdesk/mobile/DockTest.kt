@@ -196,9 +196,10 @@ class DockTest {
     }
 
     @Test fun noMarks() {
-        // A past question card's folded line: names keep their underscores, an issue number its #.
+        // A past question card's folded line: names keep their underscores, an issue number its #, inline code its signs.
         assertEquals("Rename user_id in #4512?", Cards.noMarks("**Rename** `user_id` in #4512?"))
         assertEquals("Ship it\nnow", Cards.noMarks("## Ship _it_\n> now"))
+        assertEquals("Fixed __init__.py and **kwargs?", Cards.noMarks("Fixed `__init__.py` and `**kwargs`?"))
     }
 
     @Test fun firstSentence() {

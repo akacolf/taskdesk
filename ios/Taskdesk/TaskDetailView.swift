@@ -3849,21 +3849,24 @@ private struct LinearIssuesSheet: View {
 }
 
 extension String {
+    private static let codeSpanRe = try! NSRegularExpression(pattern: #"`[^`\n]*`"#)
+
     /// Without `*`, backticks and `_`/`__` emphasis (web/headline.ts `noMarks`): an underscore inside a name
     /// (`parse_date`) stays, and inline code keeps every sign it holds, only its backticks go (`__init__.py`, `**kwargs`).
     var noMarks: String {
-        var out = ""
-        let parts = self.split(separator: "`", omittingEmptySubsequences: false)
-        for (i, part) in parts.enumerated() {
-            let p = String(part)
-            // Odd parts sit between two backticks: code. A last odd part has no closing backtick: plain text.
-            if i % 2 == 1 && i < parts.count - 1 && !p.contains("\n") {
-                out += p
-            } else {
-                out += p.replacingOccurrences(of: #"(^|[^\p{L}\p{N}_])(__?)(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}_])"#, with: "$1$3", options: .regularExpression)
-                    .replacingOccurrences(of: "*", with: "")
-            }
+        func strip(_ s: String) -> String {
+            s.replacingOccurrences(of: #"(^|[^\p{L}\p{N}_])(__?)(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}_])"#, with: "$1$3", options: .regularExpression)
+                .replacingOccurrences(of: #"[*`]"#, with: "", options: .regularExpression)
         }
+        let ns = self as NSString
+        var out = ""
+        var at = 0
+        for m in Self.codeSpanRe.matches(in: self, range: NSRange(location: 0, length: ns.length)) {
+            out += strip(ns.substring(with: NSRange(location: at, length: m.range.location - at)))
+            out += ns.substring(with: NSRange(location: m.range.location + 1, length: m.range.length - 2))
+            at = m.range.location + m.range.length
+        }
+        out += strip(ns.substring(from: at))
         return out
     }
 }
