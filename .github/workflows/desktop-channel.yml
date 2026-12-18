@@ -163,7 +163,7 @@ jobs:
           fi
           pointer="desktop-$CHANNEL"
           files="Not a download: the files are on [$AT](https://github.com/$R/releases/tag/$AT)."
-          [ "$CHANNEL" = beta ] && files="The beta downloads (Taskdesk-arm64.dmg, Taskdesk-x64.dmg, TaskdeskSetup.exe, Taskdesk-x86_64.AppImage, …) are attached here; an app installed from them starts on the beta channel. The beta itself: [$AT](https://github.com/$R/releases/tag/$AT)."
+          [ "$CHANNEL" = beta ] && files="The beta downloads (Dreamshift-arm64.dmg, Dreamshift-x64.dmg, DreamshiftSetup.exe, Dreamshift-x86_64.AppImage, …, and the same files under their earlier Taskdesk names) are attached here; an app installed from them starts on the beta channel. The beta itself: [$AT](https://github.com/$R/releases/tag/$AT)."
           notes="$(printf 'The desktop app on the %s channel: %s. Kept for links and for apps from before; installed apps update from the v… releases (Settings › Maintenance › Channel). %s\n\n<!-- desktop: %s -->\n' "$CHANNEL" "$AT" "$files" "$target")"
           if gh release view "$pointer" -R "$R" >/dev/null 2>&1; then
             gh release edit "$pointer" -R "$R" --title "Dreamshift desktop ($CHANNEL)" --notes "$notes" --prerelease --latest=false
@@ -179,11 +179,14 @@ jobs:
           cd out
           files=(TaskdeskSetup.exe Taskdesk-win32-x64.zip Taskdesk-x86_64.AppImage Taskdesk-aarch64.AppImage taskdesk_amd64.deb taskdesk_arm64.deb taskdesk-x86_64.rpm taskdesk-aarch64.rpm SHA256SUMS)
           for f in Taskdesk-arm64.dmg Taskdesk-x64.dmg SHA256SUMS.asc; do [ -f "$f" ] && files+=("$f"); done
+          # The same downloads under the name Dreamshift (#5182, DOWNLOAD_NAMES in scripts/desktop-files.mjs).
+          mapfile -t named < <(node ../src/scripts/desktop-files.mjs names --dir .)
+          files+=("${named[@]}")
           gh release upload desktop-beta -R "$R" "${files[@]}" --clobber
           # The old name Taskdesk.dmg keeps working (the website, app.sh and links people saved still point at it): a
           # copy of the Apple silicon dmg, since most Macs are. Remove after 2027-03-31, once nothing links it.
           if [ -f Taskdesk-arm64.dmg ]; then cp Taskdesk-arm64.dmg Taskdesk.dmg && gh release upload desktop-beta -R "$R" Taskdesk.dmg --clobber; fi
-          for f in TaskdeskSetup.exe Taskdesk-x86_64.AppImage Taskdesk-arm64.dmg; do
+          for f in TaskdeskSetup.exe DreamshiftSetup.exe Taskdesk-x86_64.AppImage Dreamshift-x86_64.AppImage Taskdesk-arm64.dmg Dreamshift-arm64.dmg; do
             echo "$f: $(curl -fsSIL "https://github.com/$R/releases/download/desktop-beta/$f" | grep -i '^content-length' | tail -1)"
           done
       - name: Signing key
@@ -215,12 +218,15 @@ jobs:
           tar -czf rpm-repodata.tar.gz -C rpm repodata
           cp ../src/deploy/linux/taskdesk.asc taskdesk.asc
           title="Dreamshift desktop (stable)"
-          dnotes="$(printf 'The Dreamshift desktop app on the stable channel: %s (build %s). macOS: Taskdesk-arm64.dmg (Apple silicon) or Taskdesk-x64.dmg (Intel). Windows: TaskdeskSetup.exe. Linux: Taskdesk-x86_64.AppImage (or -aarch64), taskdesk_amd64.deb, taskdesk-x86_64.rpm (also arm64). The same files are on the newest release, https://github.com/%s/releases/latest. The apps update themselves on the channel set in Settings › Maintenance. This release also holds the apt index of the package repositories.\n\n<!-- files: %s -->\n<!-- desktop: %s -->\n' "$AT" "${TAG#desktop-v}" "$R" "$AT" "$TAG")"
+          dnotes="$(printf 'The Dreamshift desktop app on the stable channel: %s (build %s). macOS: Dreamshift-arm64.dmg (Apple silicon) or Dreamshift-x64.dmg (Intel). Windows: DreamshiftSetup.exe. Linux: Dreamshift-x86_64.AppImage (or -aarch64), dreamshift_amd64.deb, dreamshift-x86_64.rpm (also arm64). The same files under their earlier names (Taskdesk-arm64.dmg, TaskdeskSetup.exe, …) stay for the apps' updates and older links. The same files are on the newest release, https://github.com/%s/releases/latest. The apps update themselves on the channel set in Settings › Maintenance. This release also holds the apt index of the package repositories.\n\n<!-- files: %s -->\n<!-- desktop: %s -->\n' "$AT" "${TAG#desktop-v}" "$R" "$AT" "$TAG")"
           if ! gh release view desktop -R "$R" >/dev/null 2>&1; then
             gh release create desktop -R "$R" --target "$(gh api "repos/$R/commits/$TAG" --jq .sha)" --latest=false --title "$title" --notes "$dnotes"
           fi
           files=(TaskdeskSetup.exe Taskdesk-win32-x64.zip Taskdesk-x86_64.AppImage Taskdesk-aarch64.AppImage taskdesk_amd64.deb taskdesk_arm64.deb taskdesk-x86_64.rpm taskdesk-aarch64.rpm SHA256SUMS SHA256SUMS.asc)
           for f in Taskdesk-arm64.dmg Taskdesk-x64.dmg; do [ -f "$f" ] && files+=("$f"); done
+          # The same downloads under the name Dreamshift (#5182, DOWNLOAD_NAMES in scripts/desktop-files.mjs).
+          mapfile -t named < <(node ../src/scripts/desktop-files.mjs names --dir .)
+          files+=("${named[@]}")
           gh release upload desktop -R "$R" "${files[@]}" taskdesk.asc rpm-repodata.tar.gz --clobber
           # The old name Taskdesk.dmg keeps working (the website, app.sh and links people saved still point at it): a
           # copy of the Apple silicon dmg, since most Macs are. Remove after 2027-03-31, once nothing links it.
@@ -230,7 +236,7 @@ jobs:
           gh release upload desktop -R "$R" apt/InRelease --clobber
           gh release edit desktop -R "$R" --title "$title" --notes "$dnotes"
           echo "Downloads and the apt index on desktop: $TAG (files on $AT)" >> "$GITHUB_STEP_SUMMARY"
-          for f in TaskdeskSetup.exe Taskdesk-x86_64.AppImage taskdesk_amd64.deb taskdesk-x86_64.rpm Taskdesk-arm64.dmg Taskdesk-x64.dmg Taskdesk.dmg; do
+          for f in TaskdeskSetup.exe DreamshiftSetup.exe Taskdesk-x86_64.AppImage Dreamshift-x86_64.AppImage taskdesk_amd64.deb dreamshift_amd64.deb taskdesk-x86_64.rpm dreamshift-x86_64.rpm Taskdesk-arm64.dmg Dreamshift-arm64.dmg Taskdesk-x64.dmg Dreamshift-x64.dmg Taskdesk.dmg; do
             echo "$f: $(curl -fsSIL "https://github.com/$R/releases/download/desktop/$f" | grep -i '^content-length' | tail -1)"
           done
 

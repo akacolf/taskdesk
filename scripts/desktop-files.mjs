@@ -11,6 +11,8 @@
 //   node scripts/desktop-files.mjs fetch --tag desktop-vX.Y.Z --out <dir>   its files (the artifact, else a release of it)
 //   node scripts/desktop-files.mjs put --release <tag> --tag desktop-vX.Y.Z --dir <dir> [--replace]
 //        the files onto a release, with the macOS update feeds made for that release, then the body's build line
+//   node scripts/desktop-files.mjs names --dir <dir>                   the Dreamshift-named copies of the downloads
+//        in <dir> (DOWNLOAD_NAMES), made if missing; one name a line (put makes them too)
 //
 // The macOS update feeds (RELEASES-darwin-<arch>.json, Squirrel.Mac's JSON) hold the address of their zip, so they
 // are made here for each release that gets the files, never kept with the build, and are not in SHA256SUMS.
@@ -35,6 +37,45 @@ export const LINUX = ['Taskdesk-x86_64.AppImage', 'Taskdesk-aarch64.AppImage', '
 export const MAC = ['Taskdesk-arm64.dmg', 'Taskdesk-x64.dmg', 'Taskdesk-darwin-arm64.zip', 'Taskdesk-darwin-x64.zip'];
 // Until 2026-12-20 (LEGACY_UNIVERSAL_UNTIL in mac-sign.mjs) a build also has the universal zip for apps from before.
 export const MAC_ZIPS = { 'Taskdesk-darwin-arm64.zip': 'RELEASES-darwin-arm64.json', 'Taskdesk-darwin-x64.zip': 'RELEASES-darwin-x64.json', 'Taskdesk-darwin-universal.zip': 'RELEASES.json' };
+
+// The files a person downloads (the website's download page, a release's assets) also come under the name Dreamshift
+// (#5182): a copy of each, hard-linked next to it before the upload (addDownloadNames), on every release that gets the
+// build's files. The old names stay, never only the new ones: the apps' updates (updater.cjs linuxAsset, the macOS
+// feeds, Squirrel's RELEASES), SHA256SUMS and its signature, the apt and dnf indexes, the website's old links and
+// links people saved all name them. The Linux package inside stays `taskdesk` (apt and dnf know it by that).
+export const DOWNLOAD_NAMES = {
+  'TaskdeskSetup.exe': 'DreamshiftSetup.exe',
+  'Taskdesk-x86_64.AppImage': 'Dreamshift-x86_64.AppImage',
+  'Taskdesk-aarch64.AppImage': 'Dreamshift-aarch64.AppImage',
+  'taskdesk_amd64.deb': 'dreamshift_amd64.deb',
+  'taskdesk_arm64.deb': 'dreamshift_arm64.deb',
+  'taskdesk-x86_64.rpm': 'dreamshift-x86_64.rpm',
+  'taskdesk-aarch64.rpm': 'dreamshift-aarch64.rpm',
+  'Taskdesk-arm64.dmg': 'Dreamshift-arm64.dmg',
+  'Taskdesk-x64.dmg': 'Dreamshift-x64.dmg',
+};
+
+/** The Dreamshift names of the downloads among `files` (DOWNLOAD_NAMES), in their order. Pure. */
+export const downloadNames = (files) => Object.entries(DOWNLOAD_NAMES).filter(([old]) => files.includes(old)).map(([, name]) => name);
+
+/** Put the Dreamshift-named copy of each download in `dir` next to it (a hard link, else a copy); returns their names. */
+export function addDownloadNames(dir, fsx = fs) {
+  const have = fsx.readdirSync(dir);
+  const out = [];
+  for (const [old, name] of Object.entries(DOWNLOAD_NAMES)) {
+    if (!have.includes(old)) continue;
+    const from = path.join(dir, old);
+    const to = path.join(dir, name);
+    fsx.rmSync(to, { force: true });
+    try {
+      fsx.linkSync(from, to);
+    } catch {
+      fsx.copyFileSync(from, to);
+    }
+    out.push(name);
+  }
+  return out;
+}
 
 /** "desktop-v0.5.200" → "0.5.200", else null. */
 export const versionOf = (tag) => (TAG.exec(String(tag || '')) ? String(tag).slice('desktop-v'.length) : null);
@@ -177,7 +218,7 @@ export function fetchFiles(tag, out, repo = REPO) {
       throw new Error(`The files of ${tag} (run ${i.run}, artifact ${ARTIFACT}) are gone: GitHub keeps them 90 days. Promote a newer build.`);
     }
   } else {
-    gh(['release', 'download', tag, '-R', repo, '-D', out, '--pattern', 'Dreamshift*', '--pattern', 'taskdesk*', '--pattern', 'SHA256SUMS*', '--pattern', 'RELEASES']);
+    gh(['release', 'download', tag, '-R', repo, '-D', out, '--pattern', 'Dreamshift*', '--pattern', 'dreamshift*', '--pattern', 'taskdesk*', '--pattern', 'SHA256SUMS*', '--pattern', 'RELEASES']);
   }
   // Feeds of an old release point into that release; they are made again for wherever the files go.
   for (const f of fs.readdirSync(out)) if (/^RELEASES.*\.json$/.test(f)) fs.rmSync(path.join(out, f));
@@ -199,6 +240,7 @@ export function stale(have, now) {
 export function put({ release, tag, dir, replace = false, repo = REPO }) {
   const version = versionOf(tag);
   if (!version) throw new Error(`${tag} is no desktop build tag.`);
+  addDownloadNames(dir);
   const files = fs.readdirSync(dir).filter((f) => !/^RELEASES.*\.json$/.test(f) && fs.statSync(path.join(dir, f)).isFile());
   const feeds = feedsFor(files, { base: `https://github.com/${repo}/releases/download/${release}`, version });
   for (const [name, json] of Object.entries(feeds)) fs.writeFileSync(path.join(dir, name), json);
@@ -229,8 +271,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (cmd === 'info') console.log(JSON.stringify(info(opt('tag'))));
     else if (cmd === 'newest') console.log(newestTag(buildTags(), opt('minor')) || '');
     else if (cmd === 'fetch') console.log(JSON.stringify(fetchFiles(opt('tag'), opt('out'))));
+    else if (cmd === 'names') console.log(addDownloadNames(opt('dir')).join('\n'));
     else if (cmd === 'put') console.log(put({ release: opt('release'), tag: opt('tag'), dir: opt('dir'), replace: rest.includes('--replace') }).join('\n'));
-    else throw new Error('usage: desktop-files.mjs info|newest|fetch|put (see the head of the file)');
+    else throw new Error('usage: desktop-files.mjs info|newest|fetch|names|put (see the head of the file)');
   } catch (e) {
     console.error(e.message);
     process.exit(1);

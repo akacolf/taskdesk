@@ -422,7 +422,10 @@ A run by hand (Actions › Desktop release › Run workflow, `force`) builds eve
   403, v0.6.0-beta.2); a fork without the app falls back to `GITHUB_TOKEN`.
 - on `beta` also: the release `desktop-beta` gets the build's files under the same fixed names (Taskdesk-arm64.dmg,
   Taskdesk-x64.dmg, TaskdeskSetup.exe, the AppImages, .deb, .rpm, SHA256SUMS): the "Beta" download links of the
-  website and README. No package repository follows beta: apt and dnf stay on stable. The website (`download.js`,
+  website and README. Every release that gets a build's files (`put`, `desktop-beta`, `desktop`) also has each
+  download under the name Dreamshift (Dreamshift-arm64.dmg, DreamshiftSetup.exe, Dreamshift-x86_64.AppImage,
+  dreamshift_amd64.deb, dreamshift-x86_64.rpm, …; `DOWNLOAD_NAMES` in `scripts/desktop-files.mjs`, #5182), a hard
+  link to the same file; the old names stay for the apps' updates, SHA256SUMS, apt/dnf and saved links. No package repository follows beta: apt and dnf stay on stable. The website (`download.js`,
   `app.sh`, `app.ps1` in dreamshiftdev/website) reads it live from GitHub's API, so its Beta links follow without a deploy;
 - on `stable` also: the release `desktop` gets the build's files under fixed names (the download links of the website,
   README and SETUP.md 6b2/6b3), its apt index, and `rpm-repodata.tar.gz`, which the website's deploy puts on
