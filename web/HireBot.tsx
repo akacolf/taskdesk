@@ -13,13 +13,11 @@ import { LEVELS, LEVEL_DESCRIPTIONS, TEMPLATES, money, type BotTemplate } from "
 import type { HireChosen } from "./botdir.ts";
 import { useT } from "./i18n.ts";
 import { I } from "./icons.tsx";
-import { Button, IconButton, IconRow, Select } from "./ui.tsx";
+import { Button, IconButton, IconRow } from "./ui.tsx";
 import { Dialog, DialogContent, DialogOverlay, DialogPortal, DialogTitle } from "./components/ui/dialog.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
-import { Label } from "./components/ui/label.tsx";
 import { inOverlay } from "./typing.ts";
-import { getMe, isMultiplayer, myId, personColor, personName } from "./team.ts";
 
 /** Where the Bot works; a field left out: the Bot picks it. */
 export type Details = { company?: string; unit?: string; cwd?: string };
@@ -125,7 +123,7 @@ const EASE = "cubic-bezier(.2, 0, 0, 1)";
 const FULL_CLIP = "inset(0px 0px 0px 0px round 0px)";
 
 type Rect = { t: number; l: number; r: number; b: number; w: number; h: number };
-type DetailKind = "templates" | "level" | "budget" | "team";
+type DetailKind = "templates" | "level" | "budget";
 type StackEntry = { id: number; view: DetailKind; originRect?: Rect; originRadius?: number };
 
 function clipOf(r: Rect, rad = 12): string {
@@ -257,9 +255,6 @@ export function HireBot({
   const [faceTouched, setFaceTouched] = useState(!!start);
   const [level, setLevel] = useState<0 | 1 | 2 | 3>(3);
   const [budget, setBudget] = useState<number>();
-  const [team, setTeam] = useState<string[]>([]);
-  const [manager, setManager] = useState<string>(myId() ?? "");
-  const [notify, setNotify] = useState<"manager" | "team">("manager");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const files = useAttachments();
@@ -315,14 +310,11 @@ export function HireBot({
       const suggested = !faceTouched && want.trim() ? guessLook(want) : null;
       const finalName = name.trim() || suggested?.name || "";
       const finalFace = "g:smile";
-      const multi = isMultiplayer();
       const chosen: BuildExtra["chosen"] = {
         ...(finalName ? { name: finalName } : {}),
         ...(finalFace ? { face: finalFace } : {}),
         level,
         ...(budget !== undefined ? { budget } : {}),
-        ...(team.length ? { team } : {}),
-        ...(multi && (team.length > 0 || notify === "team") ? { manager: manager || myId() || undefined, notify } : {}),
       };
       const matchedTpl =
         tpl && (want.includes(tpl.job.slice(0, 40)) || want.includes(tr(tpl.job).slice(0, 40))) ? tpl : undefined;
@@ -392,24 +384,12 @@ export function HireBot({
 
   const accentCss = "var(--live)";
 
-  const multi = isMultiplayer();
-  const me = myId() ?? "";
-  const others = multi ? (getMe().people ?? []).filter((p) => p.id !== me) : [];
-  const routingCrew = [me, ...team].filter((x, i, a): x is string => !!x && a.indexOf(x) === i);
-  const routingOptions = [
-    ...routingCrew.map((id) => ({ value: id, label: id === me ? tr("You") : personName(id) })),
-    ...(team.length > 0 ? [{ value: "__team__", label: tr("Everyone on team") }] : []),
-  ];
-  const routingValue = notify === "team" && team.length > 0 ? "__team__" : manager || me;
-
   const detailTitle = detail
     ? detail.view === "templates"
       ? tr("Templates")
       : detail.view === "level"
         ? tr("Permission")
-        : detail.view === "budget"
-          ? tr("Budget")
-          : tr("Team")
+        : tr("Budget")
     : tr("New Bot");
 
   const budgetPct = Math.min(100, Math.round(((budget ?? 0) / 500) * 100));
@@ -463,7 +443,7 @@ export function HireBot({
                         className="bento-avatar-box bento-hire-av"
                         style={{ "--bento-face": accentCss } as CSSProperties}
                       >
-                        <BotFace face={face} size={44} state="Idle" rowHover />
+                        <BotFace face={face} size={inline ? 30 : 44} state="Idle" rowHover />
                       </span>
                       <div className="bento-hire-id-main">
                         <Input
@@ -542,7 +522,7 @@ export function HireBot({
                               className="bento-starter-av"
                               style={{ "--bento-av-accent": "var(--live)" } as CSSProperties}
                             >
-                              <BotFace face="g:smile" size={26} rowHover />
+                              <BotFace face="g:smile" size={inline ? 22 : 26} rowHover />
                             </span>
                             <span className="bento-starter-lbl">{tr(p.label)}</span>
                           </Button>
@@ -603,28 +583,6 @@ export function HireBot({
                         {budget !== undefined ? `${money(budget)}/mo` : tr("No budget")}
                       </div>
                     </Button>
-
-                    {/* Team tile (multiplayer only) */}
-                    {multi && (
-                      <Button
-                        variant="ghost"
-                        className="bento-tile bento-nav bento-span2 bento-row-tile"
-                        onClick={(e) => openDetail("team", e.currentTarget)}
-                      >
-                        <span className="bento-ico purple">
-                          <I.people />
-                        </span>
-                        <span className="bento-li-grow">
-                          <span className="bento-li-t">{tr("Team")}</span>
-                        </span>
-                        <span className="bento-hire-team-pills">
-                          <span className="bento-pill">
-                            {team.length ? tr("{n} people", { n: team.length + 1 }) : tr("Just you")}
-                          </span>
-                        </span>
-                        <GoArrow className="bento-go-inline" />
-                      </Button>
-                    )}
                   </div>
                 </div>
 
@@ -650,7 +608,7 @@ export function HireBot({
                                 >
                                   <BotFace face="g:smile" size={32} rowHover />
                                 </span>
-                                <span className="bento-hire-tpl-name">{tr(p.label)}</span>
+                                <span className="bento-hire-tpl-name fade-text">{tr(p.label)}</span>
                               </Button>
                             );
                           })}
@@ -716,92 +674,6 @@ export function HireBot({
                         </div>
                       </div>
                     )}
-
-                    {detail.view === "team" && (
-                      <div className="bento-dv">
-                        <div className="bento-tile bento-static bento-row-tile">
-                          <span
-                            className="bento-person"
-                            style={{ background: personColor(me) }}
-                            aria-hidden="true"
-                          >
-                            {tr("You").slice(0, 1).toUpperCase()}
-                          </span>
-                          <span className="bento-li-grow">
-                            <span className="bento-li-t">{tr("You")}</span>
-                          </span>
-                          <span className="bento-pill dark">{tr("Owner")}</span>
-                        </div>
-
-                        {others.length > 0 ? (
-                          <div className="bento-tile bento-static">
-                            <div className="bento-tile-h">
-                              <span>{tr("Teammates")}</span>
-                            </div>
-                            <div className="bento-list">
-                              {others.map((p) => {
-                                const on = team.includes(p.id);
-                                return (
-                                  <div key={p.id} className="bento-li">
-                                    <span
-                                      className="bento-person"
-                                      style={{ background: personColor(p.id) }}
-                                      aria-hidden="true"
-                                    >
-                                      {p.name.slice(0, 1).toUpperCase()}
-                                    </span>
-                                    <span className="bento-li-grow">
-                                      <span className="bento-li-t">{p.name}</span>
-                                    </span>
-                                    <Button
-                                      size="sm"
-                                      variant={on ? "primary" : "outline"}
-                                      onClick={() =>
-                                        setTeam((prev) =>
-                                          prev.includes(p.id) ? prev.filter((x) => x !== p.id) : [...prev, p.id],
-                                        )
-                                      }
-                                    >
-                                      {on ? tr("Added") : tr("Add")}
-                                    </Button>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="bento-tile bento-static bento-row-tile">
-                            <span className="bento-ico gray">
-                              <I.people />
-                            </span>
-                            <span className="bento-li-grow">
-                              <span className="bento-li-t">{tr("No teammates yet")}</span>
-                            </span>
-                          </div>
-                        )}
-
-                        {team.length > 0 && (
-                          <div className="bento-tile bento-static">
-                            <div className="bento-field">
-                              <Label htmlFor="hire-routing">{tr("Questions go to")}</Label>
-                              <Select
-                                ariaLabel={tr("Questions go to")}
-                                value={routingValue}
-                                options={routingOptions}
-                                onChange={(val) => {
-                                  if (val === "__team__") {
-                                    setNotify("team");
-                                  } else {
-                                    setNotify("manager");
-                                    setManager(val);
-                                  }
-                                }}
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </HireDetailLayer>
                 )}
               </div>
@@ -817,17 +689,17 @@ export function HireBot({
                 {detail && !closingDetail ? (
                   <>
                     <span style={{ flex: 1 }} />
-                    <Button variant="primary" onClick={closeDetail}>
+                    <Button size={inline ? "sm" : undefined} variant="primary" onClick={closeDetail}>
                       {tr("Done")}
                     </Button>
                   </>
                 ) : (
                   <>
-                    <Button variant="ghost" disabled={busy} onClick={onClose} kbd="esc">
+                    <Button size={inline ? "sm" : undefined} variant="ghost" disabled={busy} onClick={onClose} kbd="esc">
                       {tr("Cancel")}
                     </Button>
                     <span style={{ flex: 1 }} />
-                    <Button variant="primary" disabled={!canCreate} onClick={() => void go()}>
+                    <Button size={inline ? "sm" : undefined} variant="primary" disabled={!canCreate} onClick={() => void go()}>
                       {tr("Create Bot")}
                     </Button>
                   </>

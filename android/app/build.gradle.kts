@@ -75,9 +75,12 @@ android {
     sourceSets["test"].resources.srcDir("../../shared/items")
     sourceSets["test"].resources.srcDir("../../shared/feed")
     sourceSets["test"].resources.srcDir("../../shared/contracts")
+    // Shared chat canary scenario catalog (scripts/chat-canary.scenarios.json) for ChatScenarioUiTest.
+    sourceSets["test"].resources.srcDir("../../scripts")
     // The 1Password SDK for website logins (scripts/onepassword-sdk-android.sh fetches and checks it; not in git).
     sourceSets["main"].assets.srcDir("build/onepassword")
     testOptions.unitTests.isReturnDefaultValues = true
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
 
 /**
@@ -135,5 +138,9 @@ dependencies {
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.window)
     debugImplementation(libs.compose.ui.tooling)
+    debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
 }

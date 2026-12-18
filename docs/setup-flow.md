@@ -21,14 +21,16 @@ Rules: Back always returns to exactly the screen shown before, with the answers 
       - Continue (checks the API key) → **S4** Choose your server
         - Rent server (cannot be undone) → **S5** Setting up your server ⛔
           - Connect to my server → **P0** Try the keys in the demo (optional) ⛔ ↗
+            - Finish the app tour (or skip it) → **P7** Now let’s make Taskdesk yours
+              - Start setup with my agent → **the setup chat**
             - Needs you is empty (or Skip the demo) → **P1** What should your agents call you?
               - Continue → **P2** Connect your AI account (optional)
                 - Sign in (or Connect later) → **P3** Connect GitHub (optional)
                   - Continue (or Skip) → **P4** Bring your work from this computer (optional)
                     - Bring it over (or Skip) → **P5** Let agents use apps on this computer?
                       - Yes, let agents use apps / Not now → **P6** Allow two macOS permissions (optional)
-                        - Continue (or Skip: computer use stays off) → **P7** Now let’s make Taskdesk yours
-                          - Start setup with my agent → **the setup chat**
+                        - Continue to the app tour → **P0** Try the keys in the demo (optional) (see above)
+                        - Continue (or Skip: computer use stays off) → **P7** Now let’s make Taskdesk yours (see above)
       - Create the server by hand instead → **S7** Create your server at {company}
         - I created the server → **S5** Setting up your server (see above)
         - Hostinger: Set up a VPS you bought there with an API key → **S3** Connect your {company} account (see above)
@@ -122,6 +124,7 @@ Rules: Back always returns to exactly the screen shown before, with the answers 
 
 - Phase: You. Main button: “Next”, with Skip.
 - Shown only: where there is a keyboard (not in the iPhone and Android apps).
+- Finish the app tour (or skip it) → P7 `intro`
 - Needs you is empty (or Skip the demo) → P1 `hello`
 
 ### P1 `hello`: What should your agents call you?
@@ -156,6 +159,7 @@ Rules: Back always returns to exactly the screen shown before, with the answers 
 
 - Phase: Extras. Main button: “Continue”, with Skip.
 - Shown only: in the Mac app on its own service, after a yes on P5.
+- Continue to the app tour → P0 `practice`
 - Continue (or Skip: computer use stays off) → P7 `intro`
 
 ### P7 `intro`: Now let’s make Taskdesk yours

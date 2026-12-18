@@ -3,7 +3,7 @@
 // (and the + key) opens the launcher with every tool and its key; a panel open without a tab shows the same list in
 // its middle. The tools' bodies are App's children here: they stay mounted while another tab shows (the preview's page,
 // the browser's connection and the terminal's session live on). The rules are in paneltabs.ts.
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "./api.ts";
 import { splitDiff } from "./sidepane.ts";
 import { I } from "./icons.tsx";
@@ -44,6 +44,14 @@ type Props = {
 export function RightPanel({ off = false, tabs, active, narrow, items, launcher, setLauncher, onPick, onClose, onHide, full = false, onFull, children }: Props) {
   const tr = useT();
   const strip = useRef<HTMLDivElement>(null);
+  // Keep the active tab scrolled into view when opening a new tool or stepping through tabs with the keyboard.
+  useEffect(() => {
+    if (off || !active) return;
+    const el = strip.current?.querySelector<HTMLElement>(".rp-tab.on");
+    if (!el) return;
+    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ inline: "nearest", block: "nearest", behavior: reduced ? "auto" : "smooth" });
+  }, [active, off, tabs.length]);
   // ← → (and Home, End) move between the tabs while one has the focus, like any tab strip.
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const btns = Array.from(strip.current?.querySelectorAll<HTMLButtonElement>(".rp-tab-name") ?? []);
@@ -58,7 +66,7 @@ export function RightPanel({ off = false, tabs, active, narrow, items, launcher,
     next.click();
   };
   const list = (inMenu: boolean) =>
-    items.map((it) =>
+    items.map((it, i) =>
       inMenu ? (
         <DropdownMenuItem key={it.id} onSelect={it.run} aria-keyshortcuts={ariaKeys(it.keys)}>
           {it.icon} {it.label}
@@ -66,7 +74,15 @@ export function RightPanel({ off = false, tabs, active, narrow, items, launcher,
           {it.keys && <Kbd hint>{it.keys}</Kbd>}
         </DropdownMenuItem>
       ) : (
-        <Button key={it.id} variant="outline" className="rp-launch" icon={it.icon} kbd={it.keys} onClick={() => { setLauncher(false); it.run(); }}>
+        <Button
+          key={it.id}
+          variant="outline"
+          className="rp-launch"
+          style={{ "--rp-i": i } as CSSProperties}
+          icon={it.icon}
+          kbd={it.keys}
+          onClick={() => { setLauncher(false); it.run(); }}
+        >
           <span className="rp-launch-label">{it.label}</span>
           {it.extra && <span className="rp-extra">{it.extra}</span>}
         </Button>

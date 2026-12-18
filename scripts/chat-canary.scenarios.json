@@ -1,5 +1,5 @@
 {
-  "about": "The chat canary's scenarios (scripts/chat-canary.mjs, docs/chat-canary.md): what a chat must do on every model. Each runs as messages in one chat per engine, in this order, so a run stays cheap. Steps: send (a message, optional attach), expect (checks on what came since the last action), pick / picks / answer (a question card, as the apps send it), explain (a question on an option), next (a done card's next step), switch (move the chat to the next engine of the run). {run} is the run's id. Every bug in chats gets a scenario here.",
+  "about": "The chat canary's scenarios (scripts/chat-canary.mjs, docs/chat-canary.md): what a chat must do on every model. Each runs as messages in one chat per engine, in this order, so a run stays cheap. Steps: send (a message, optional attach), expect (checks on what came since the last action), pick / picks / answer / fill / run (a question card, as the apps send it), explain (a question on an option), stackPick (decide cards of a decision stack), next (a done card's next step), switch (move the chat to the next engine of the run). {run} is the run's id. Every bug in chats gets a scenario here.",
   "scenarios": [
     {
       "id": "text",
@@ -65,6 +65,36 @@
         { "expect": { "answered": ["EXPLAIN-OK-62"] } },
         { "pick": "Plan A" },
         { "expect": { "done": true, "says": ["Plan A"] } }
+      ]
+    },
+    {
+      "id": "ask-fields",
+      "title": "Question card: form fields",
+      "steps": [
+        { "send": "Call ask_user now with the question \"Canary: fill the form\", no options, and fields with two entries: first label \"Workspace\" (placeholder \"Name\"), second label \"Code\" (placeholder \"1234\", kind \"code\"). When my form values come back, call report_done with a summary that repeats both values word for word." },
+        { "expect": { "ask": { "fields": 2 } } },
+        { "fill": ["ACME-71", "PIN-4092"] },
+        { "expect": { "done": true, "says": ["ACME-71", "PIN-4092"] } }
+      ]
+    },
+    {
+      "id": "ask-commands",
+      "title": "Question card: command to run",
+      "steps": [
+        { "send": "Call ask_user now with the question \"Canary: run the check\", no options, and commands with one entry: label \"Echo canary\", command \"echo CMD-OK-8412\". Do not run it yourself; wait for my command result, then call report_done with a summary that repeats CMD-OK-8412." },
+        { "expect": { "ask": { "commands": 1 } } },
+        { "run": 0 },
+        { "expect": { "done": true, "says": ["CMD-OK-8412"] } }
+      ]
+    },
+    {
+      "id": "decisions-stack",
+      "title": "Decision stack: decide cards",
+      "steps": [
+        { "send": "Call Taskdesk's decisions tool now with title \"Canary stack\" and add exactly two cards: first id \"pr-1\", question \"Merge PR #1?\", explain \"Small docs fix.\", options [{\"label\":\"Merge\",\"reply\":\"MERGE-PR-1\"},{\"label\":\"Hold\",\"reply\":\"HOLD-PR-1\"}]; second id \"pr-2\", question \"Merge PR #2?\", explain \"Small test fix.\", options [{\"label\":\"Merge\",\"reply\":\"MERGE-PR-2\"},{\"label\":\"Hold\",\"reply\":\"HOLD-PR-2\"}]. End your turn right after creating the stack so I can decide. When my decisions come back, call decisions with status done for both cards, then call report_done with a summary that repeats MERGE-PR-1 and HOLD-PR-2 word for word." },
+        { "expect": { "stack": { "cards": 2 } } },
+        { "stackPick": [{ "card": "pr-1", "option": "Merge" }, { "card": "pr-2", "option": "Hold" }], "flush": true },
+        { "expect": { "done": true, "says": ["MERGE-PR-1", "HOLD-PR-2"] } }
       ]
     },
     {

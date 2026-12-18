@@ -137,8 +137,18 @@ function write(f: File) {
   fs.renameSync(tmp, file);
 }
 
-function save(f: File) {
-  write(f);
+function save(f: File, onSaved?: () => void) {
+  try {
+    write(f);
+  } catch (e) {
+    // The cached data was changed before saving.
+    // Reload the last persisted state on the next access.
+    cache = null;
+    throw e;
+  }
+
+  onSaved?.();
+
   // Every person's list may have changed (shared groups): the apps load theirs again.
   broadcast({ type: 'todos', person: null });
 }
@@ -484,9 +494,18 @@ export function removeIssue(person: string | null, ref: string) {
   if (!i) throw new Error('No such issue.');
   f.issues.splice(f.issues.indexOf(i), 1);
   const now = Date.now();
-  for (const [id, r] of removed) if (now - r.at > UNDO_MS) removed.delete(id);
-  removed.set(i.id, { issue: structuredClone(i), by: meOf(person), at: now });
-  save(f);
+  const undo = {
+    issue: structuredClone(i),
+    by: meOf(person),
+    at: now,
+  };
+
+  save(f, () => {
+    for (const [id, r] of removed) {
+      if (now - r.at > UNDO_MS) removed.delete(id);
+    }
+    removed.set(i.id, undo);
+  });
   // A done card's to-do that is deleted is no longer open on its card either (else the card would bring it back).
   if (i.card) pushToCard({ ...i, status: 'canceled' });
 }
@@ -506,7 +525,7 @@ export function restoreIssue(person: string | null, ref: string | { id?: unknown
   const kept = removed.get(id);
   if (!kept || kept.by !== me || Date.now() - kept.at > UNDO_MS) throw new Error('This issue can no longer be put back.');
   if (f.issues.some((x) => x.id === id)) throw new Error('This issue is there already.');
-  removed.delete(id);
+
   const issue = kept.issue;
   const g = issue.group ? f.groups.find((x) => x.id === issue.group) : undefined;
   const back: Issue = { ...issue, group: g && seesGroup(me, g) ? g.id : null, updatedAt: Date.now() };
@@ -516,7 +535,9 @@ export function restoreIssue(person: string | null, ref: string | { id?: unknown
   const c = back.card;
   if (c && f.issues.some((x) => x.card?.task === c.task && x.card.event === c.event && x.card.i === c.i)) delete back.card;
   f.issues.push(back);
-  save(f);
+  save(f, () => {
+    removed.delete(id);
+  });
   pushToCard(back);
   return back;
 }

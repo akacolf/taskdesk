@@ -577,5 +577,10 @@
   "Link {host} again": "{host} erneut verbinden",
   "Archive##verb": "Archivieren",
   "Remind in 1 hour": "In 1 Stunde erinnern",
-  "Reply": "Antworten"
+  "Reply": "Antworten",
+  "turn failed": "Durchlauf fehlgeschlagen",
+  "no model": "kein Modell",
+  "login expired": "Anmeldung abgelaufen",
+  "AI usage limit reached": "KI-Nutzungslimit erreicht",
+  "paused after failed runs": "nach fehlgeschlagenen Läufen pausiert"
 }

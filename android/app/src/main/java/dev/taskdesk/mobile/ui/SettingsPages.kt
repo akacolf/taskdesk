@@ -647,7 +647,7 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                         }
                     }
                 }
-                if (call != null) item(key = "top") { AiModelsTop(actions, accounts, providers, offline) }
+                if (call != null) item(key = "top") { AiModelsTop(actions, accounts, providers, offline, loaded) }
                 note?.let { n -> item(key = "note") { Text(n, style = MaterialTheme.typography.bodySmall, color = p.inkMuted, modifier = Modifier.padding(horizontal = 4.dp)) } }
                 error?.let { e -> item(key = "error") { Text(e, style = MaterialTheme.typography.bodySmall, color = p.danger, modifier = Modifier.padding(horizontal = 4.dp)) } }
                 if (accounts.isEmpty() && providers.isEmpty() && !loaded) {
@@ -710,6 +710,12 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                                         }
                                     }
                                 }
+                        }
+                    }
+                    if (!loaded) item(key = "loading-more-providers") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SkeletonRows(2, label = tr("Checking providers…"), leading = SkeletonLeading.ICON, trailing = SkeletonTrailing.VALUE)
+                            ShimmerText(tr("Checking providers…"), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
                         }
                     }
                 }
@@ -1074,7 +1080,7 @@ private fun SharingEditor(owner: String, sharedWith: List<String>, people: List<
  *  web: POST /api/use, and routeMode and fallback through /api/settings/personal; the state from /api/providers?fast=1. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, providers: List<ProviderUsage>, offline: Boolean) {
+private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, providers: List<ProviderUsage>, offline: Boolean, loaded: Boolean = true) {
     val p = LocalPalette.current
     val call = actions.call ?: return
     val scope = rememberCoroutineScope()
@@ -1089,6 +1095,7 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
     var switchModes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var savedModes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var models by remember { mutableStateOf<List<dev.taskdesk.mobile.api.Model>>(emptyList()) }
+    var modelsLoading by remember { mutableStateOf(actions.models != null) }
     var picking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     suspend fun load() {
@@ -1107,6 +1114,7 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
     LaunchedEffect(Unit) {
         load()
         actions.models?.let { m -> runCatching { m() }.onSuccess { models = it } }
+        modelsLoading = false
     }
     fun save(block: suspend () -> Unit) = scope.launch {
         runCatching { block() }.onSuccess { error = null }.onFailure { error = it.message }
@@ -1166,7 +1174,8 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
             Box {
                 Row(Modifier.fillMaxWidth().clickable(enabled = !offline) { picking = true }, verticalAlignment = Alignment.CenterVertically) {
                     Text(tr(A.PREFERRED_MODEL), color = p.ink, modifier = Modifier.weight(1f))
-                    Text(if (use == null) "…" else current ?: tr("Automatic"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) // i18n-ignore: loading
+                    if (use == null && error == null) Skeleton(width = 72.dp, height = 13.dp)
+                    else Text(current ?: tr("Automatic"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                     Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.size(IconSize.row))
                 }
                 androidx.compose.material3.DropdownMenu(picking, { picking = false }) {
@@ -1178,6 +1187,9 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
                         androidx.compose.material3.DropdownMenuItem(text = { Text("${nameOf(m.provider)} · ${m.label}", fontWeight = if (on) FontWeight.SemiBold else null) }, onClick = { // i18n-ignore: names
                             picking = false; use = m.provider to m.id; save { call("/api/use", "POST", mapOf("provider" to m.provider, "model" to m.id)) }
                         })
+                    }
+                    if (modelsLoading) {
+                        androidx.compose.material3.DropdownMenuItem(text = { ShimmerText(tr("Loading…"), style = MaterialTheme.typography.bodySmall) }, onClick = {}, enabled = false)
                     }
                 }
             }
@@ -1240,6 +1252,9 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
                 }
             }
             Text(if (by == "room") tr("Subscriptions and API keys are equals. Automatic walks down this list, and when one runs out the next one that switches automatically takes over: the one with the most usage left (your order breaks ties). It stops at one that asks first; after you approve it, it goes on in this order.") else tr("Subscriptions and API keys are equals. Automatic walks down this list, and when one runs out the next one that switches automatically takes over. It stops at one that asks first; after you approve it, it goes on in this order. Subscriptions switch automatically by default, API keys ask first."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+        } else if (!loaded && subs.size > 1) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(tr(A.SUBSCRIPTION_ORDER), color = p.ink)
+            SkeletonRows(2, meta = false, trailing = SkeletonTrailing.BADGE, divided = false)
         }
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.danger) }
     }

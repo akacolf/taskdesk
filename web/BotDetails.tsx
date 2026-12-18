@@ -2192,7 +2192,8 @@ export function BotDetails({ task, stats, sheet, onClose, ask, onChannelSettings
     needsYou: stats?.needsYou,
   });
   const accentCss = botAccentCss(bot.face);
-  const hasBudgetTile = budget > 0 || spent > 0;
+  // While the stats load the Spend tile shimmers: "Add monthly budget" first and a Spend tile after would look final.
+  const hasBudgetTile = budget > 0 || spent > 0 || stats === undefined;
 
   const me = getMe();
   const teamAvatars = [

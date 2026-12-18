@@ -38,7 +38,7 @@ data class Pairing(val host: String, val port: Int, val token: String, val mesh:
 
         /** A `taskdesk://pair?…` link of older servers (a pairing over Tailscale): no longer accepted (`OLD_CODE`). */
         fun isOldCode(link: String): Boolean {
-            val u = runCatching { URI(link.trim()) }.getOrNull() ?: return false
+            val u = runCatching { URI(DeepLink.canonical(link).trim()) }.getOrNull() ?: return false
             return u.scheme == "taskdesk" && u.host == "pair"
         }
 
@@ -51,7 +51,8 @@ data class Pairing(val host: String, val port: Int, val token: String, val mesh:
          * stored. Only an https control URL and a plain host name as the target.
          */
         fun parseJoin(link: String): Join? {
-            val u = runCatching { URI(link.trim()) }.getOrNull() ?: return null
+            // A scanned, pasted or opened `dreamshift://join` is the same link (DeepLink).
+            val u = runCatching { URI(DeepLink.canonical(link).trim()) }.getOrNull() ?: return null
             if (u.scheme != "taskdesk" || u.host != "join") return null
             val q = query(u.rawQuery ?: return null)
             val control = q["control"] ?: return null

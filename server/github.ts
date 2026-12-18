@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { cleanEnv } from './env.ts';
-import { kitCommandLine, kitDir } from './kitcmd.ts';
+import { kitBin, kitCommandLine, kitDir } from './kitcmd.ts';
 import { GH_OUT_CAP, capOutput } from './capout.ts';
 import type { Person } from './people.ts';
 import { runAs } from './runas.ts';
@@ -160,7 +160,7 @@ async function refreshOne(person: Person | undefined): Promise<void> {
     const out = person
       ? await kitText(person, refreshArgs())
       : await new Promise<string>((resolve, reject) =>
-          execFile(process.execPath, [path.join(kitDir(), 'bin', 'taskdesk'), ...refreshArgs()], { env: cleanEnv(), timeout: 60_000 }, (err, stdout) => (err && err.code !== 2 ? reject(err) : resolve(String(stdout)))));
+          execFile(process.execPath, [kitBin(), ...refreshArgs()], { env: cleanEnv(), timeout: 60_000 }, (err, stdout) => (err && err.code !== 2 ? reject(err) : resolve(String(stdout)))));
     if (/renewed|ended/.test(out)) forgetGithubLogin(person);
   } catch (e) {
     console.error(`[github] refresh${person ? ` for ${person.id}` : ''}: ${(e as Error).message.slice(0, 200)}`);

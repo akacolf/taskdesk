@@ -780,8 +780,9 @@ test('the uninstall hook takes the taskdesk:// handler back, like the sign-in en
     removeAsDefaultProtocolClient: (scheme) => (calls.push(['link', scheme]), true),
   };
   const log = await uninstallHook(app);
-  assert.deepEqual(calls, [['sign-in', false], ['link', 'taskdesk']]);
+  assert.deepEqual(calls, [['sign-in', false], ['link', 'taskdesk'], ['link', 'dreamshift']]);
   assert.match(log, /taskdesk:\/\/ handler removed: true/);
+  assert.match(log, /dreamshift:\/\/ handler removed: true/);
   // It fails: written down, and the uninstall goes on (the app still quits).
   const failing = await uninstallHook({
     setLoginItemSettings: () => {},

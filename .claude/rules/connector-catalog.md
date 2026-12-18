@@ -8,7 +8,7 @@ paths:
   - "web/public/connectors/SOURCES.md"
 ---
 
-Connector catalog: `web/connectorCatalog.ts` (the common services, each with how it signs in: browser login, API key or Google/Microsoft account, and the `taskdesk add` id or the vendor's MCP address) and `web/ConnectorCatalog.tsx` (one Connect button each on the Connectors page and on Connectors per folder); `kit/lib/catalog.mjs` is where the kit finds connectors (our tested recipes, Anthropic's connector directory, the official MCP Registry). Icons in `web/public/connectors/` (sources in `SOURCES.md`).
+Connector catalog: `web/connectorCatalog.ts` (the common services, each with how it signs in: browser login, API key or Google/Microsoft account, and the `taskdesk add` id or the vendor's MCP address) and `web/ConnectorCatalog.tsx` (one Connect button each on the Connectors page and on Connectors per folder); `kit/lib/catalog.mjs` is where the kit finds connectors (our tested recipes, Anthropic's connector directory, the official MCP Registry). `taskdesk search` lists a directory or registry entry whose name is taken by a recipe under its registry name; `addConnector` (`kit/lib/connectors.mjs`) then gives it the next free name (`slack-2`) instead of saving it over a connector of another service (same recipe, registry name or address = the same service, replaced as before; `--name` and `--account` as given; `kit/test/connector-catalog-names.test.mjs`). Icons in `web/public/connectors/` (sources in `SOURCES.md`).
 
 A `how: "login"` entry needs a working Connect path for the kit (localhost), desktop (127.0.0.1) and a server with a public name (HTTPS). Vercel, Intercom and Square refuse the public callback. Their agent task offers the kit's localhost sign-in in the server browser.
 

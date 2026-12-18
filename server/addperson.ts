@@ -25,6 +25,7 @@ import { spellLetters } from '../kit/lib/letters.mjs';
 import { meshLogin } from './mesh.ts';
 import { cleanName, nameFree, type PersonId } from './people.ts';
 import { DATA_DIR } from './store.ts';
+import { canonicalLink } from '../web/deeplink.ts';
 
 export const PEOPLE_STATUS = process.env.TASKDESK_PEOPLE_STATUS ?? '/var/lib/taskdesk-people/status.json';
 export const PEOPLE_DIR = path.join(DATA_DIR, 'people');
@@ -148,7 +149,7 @@ export function parseAddStatus(text: string | null): AddStatus {
   if (id && ID.test(id)) out.id = id;
   const name = str(raw.name, 60);
   if (name) out.name = name;
-  const code = str(raw.code, 1000);
+  const code = canonicalLink(str(raw.code, 1000) ?? ''); // a dreamshift:// invite is the same link
   if (code && /^taskdesk:\/\/join\?[\w%.=&:~+\-]+$/.test(code)) out.code = code;
   const message = str(raw.message, 1500);
   if (message) out.message = message;

@@ -33,7 +33,7 @@ import { exhaustedUntil, tierModels, type TierModel } from './fallback.ts';
 import { openModel } from './openmodels.ts';
 import { displayName, learnNames } from './modelnames.ts';
 import { claudeOptions, codexOptions, type OptionDescriptor } from '../web/modeloptions.ts';
-import { kitCommandLine, kitDir } from './kitcmd.ts';
+import { kitBin, kitCommandLine, kitDir, kitLink } from './kitcmd.ts';
 import { AGENTS, agentSpec, learnedOptions, sessionModels, sessionOptions, type AcpSession, type AcpAgentSpec } from './acpagents.ts';
 import { acpBin, acpLoginCommand, authMethodsOf, learnedAll, mayProbe, notInstalled, probe } from './acpprobe.ts';
 
@@ -503,8 +503,7 @@ export async function removeProvider(id: string) {
 
 // ---- Keys (Keychain, taskdesk service) ----
 
-const KIT_LINK = path.join(os.homedir(), '.local/bin/taskdesk');
-const KIT = fs.existsSync(KIT_LINK) ? KIT_LINK : undefined;
+const KIT = kitLink() ?? undefined;
 
 /** A provider key on a computer or a one-person server: from the person's vaults (secrets.ts, Settings › Passwords and keys › Keys),
  *  else where it was kept before (the Keychain, the kit's store, the env file) while those are still read. Never logged,
@@ -519,7 +518,7 @@ const KEY_NAME = /^[A-Z][A-Z0-9_]{1,63}$/;
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 /** node and the kit: cmd.exe has no single quotes (kitcmd.ts), so a Windows terminal runs it through `kitCommandLine`. */
 const kitCommand = () =>
-  process.platform === 'win32' ? kitCommandLine() : `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, 'kit/bin/taskdesk'))}`;
+  process.platform === 'win32' ? kitCommandLine() : `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, 'kit/bin/dreamshift'))}`;
 
 /**
  * The apiKeyHelper command that hands Claude Code a provider key from where this install keeps it, per platform
@@ -1350,7 +1349,7 @@ export function claudeSettings(p: Provider, person?: string | null): { apiKeyHel
   if (perPerson() && p.key && readSharedKeyFor(p, person).key) return undefined;
   if (!perPerson() && p.key && KEY_NAME.test(p.key) && secretKnown(null, p.key)) {
     // The helper reads it through the kit at each start, at its level (never in the session's environment).
-    return { apiKeyHelper: keyHelperCommand({ platform: process.platform, key: p.key, node: process.execPath, kit: path.join(ROOT, 'kit/bin/taskdesk') }) };
+    return { apiKeyHelper: keyHelperCommand({ platform: process.platform, key: p.key, node: process.execPath, kit: path.join(ROOT, 'kit/bin/dreamshift') }) };
   }
   // Local servers take any token; a helper also stops Claude Code from using the Claude login.
   return { apiKeyHelper: `echo ${p.kind}` };

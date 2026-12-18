@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -186,7 +187,19 @@ fun BotsScreen(
                             BotRowSkeleton(i)
                             HorizontalDivider(color = p.line, modifier = Modifier.padding(start = 64.dp))
                         }
-                        if (loaded && shown.isEmpty()) item(key = "empty") { Empty(tr("No Bots yet.")) }
+                        if (loaded && shown.isEmpty()) item(key = "empty") {
+                            if (filtered) {
+                                Empty(tr("No Bots match this filter."))
+                            } else {
+                                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                    androidx.compose.material3.OutlinedButton(onClick = { hire = true }, enabled = !offline) {
+                                        Icon(Icons.Filled.Add, null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(tr("New Bot"))
+                                    }
+                                }
+                            }
+                        }
                         if (ended.isNotEmpty() && !filtered) item(key = "ended") {
                             Spacer(Modifier.size(8.dp))
                             HorizontalDivider(color = p.line)

@@ -145,6 +145,11 @@ fun ModelSheet(
                     }
                 }
             }
+        } else if (!loaded) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            repeat(6) { Skeleton(width = 44.dp, height = 44.dp, radius = 12.dp) }
         }
         HorizontalDivider(color = p.line)
         val autoCol = here.provider == "auto" && onAutoMode != null
@@ -181,6 +186,9 @@ fun ModelSheet(
                     val status = providers.firstOrNull { it.id == pr.id }?.status.orEmpty()
                     item { Text(status.ifBlank { tr("Not ready") }, color = p.inkFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(20.dp)) }
                 }
+            }
+            if (rows.isNotEmpty() && !loaded) item(key = "models-loading-more") {
+                SkeletonRows(2, label = tr("Checking providers…"), leading = SkeletonLeading.CIRCLE, trailing = SkeletonTrailing.BADGE)
             }
         }
         if (showBar) {

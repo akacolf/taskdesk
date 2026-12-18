@@ -11,7 +11,7 @@
 .smark[data-state="passkey"] { color: var(--ink); }
 .smark[data-state="working"], .smark[data-state="ok"] { color: var(--live); }
 .smark[data-state="later"], .smark[data-state="workflow"], .smark[data-state="archived"], .smark[data-state="limit"], .smark[data-state="todo"], .smark[data-state="progress"], .smark[data-state="paused"] { color: var(--ink-muted); }
-.smark .rm-w1, .smark .rm-w2, .smark .rm-w3 { transform-box: fill-box; transform-origin: center; animation: rmwave 1.6s ease-in-out infinite; }
+.smark .rm-w1, .smark .rm-w2, .smark .rm-w3 { transform-box: fill-box; transform-origin: center; animation: rmwave var(--beat) ease-in-out infinite; }
 .smark .rm-w2 { animation-delay: 0.2s; }
 .smark .rm-w3 { animation-delay: 0.4s; }
 @media (prefers-reduced-motion: reduce) { .smark .rm-w1, .smark .rm-w2, .smark .rm-w3 { animation: none; } }

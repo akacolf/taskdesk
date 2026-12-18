@@ -118,6 +118,7 @@ fun ConnectorsScreen(
     // GitHub's own sign-in (git, gh and the github connector): signed in on the server (null: not known yet), and a
     // sign-in with a code while it runs (its id, then the code and GitHub's page).
     var github by remember { mutableStateOf<Boolean?>(null) }
+    var githubChecked by remember { mutableStateOf(false) }
     var githubCode by remember { mutableStateOf<Pair<String, dev.taskdesk.mobile.api.GithubDevice?>?>(null) }
     // A Microsoft account's sign-in with a code (POST /api/logins/device): whose, its id, and the code once it is there.
     // The connector whose Remove waits for its confirmation.
@@ -136,7 +137,10 @@ fun ConnectorsScreen(
             .onFailure { error = it.message }
     }
     LaunchedEffect(Unit) { load() }
-    LaunchedEffect(Unit) { github = runCatching { api.githubSignedIn() }.getOrNull() }
+    LaunchedEffect(Unit) {
+        github = runCatching { api.githubSignedIn() }.getOrNull()
+        githubChecked = true
+    }
     // Back from a sign-in page: how it went, and the new state.
     LaunchedEffect(loginReturn) {
         val r = loginReturn ?: return@LaunchedEffect
@@ -344,7 +348,8 @@ fun ConnectorsScreen(
         Page(tr(SettingsTree.Connectors.KEYS), { keysOpen = false }) {
             note?.let { n -> item { NoteRow(n) } }
             val pg = page
-            if (pg == null || pg.secrets.isEmpty()) item { Foot(tr("No keys yet.")) }
+            if (pg == null && error == null) item { SkeletonRows(3, leading = SkeletonLeading.ICON, trailing = SkeletonTrailing.VALUE) }
+            else if (pg == null || pg.secrets.isEmpty()) item { Foot(tr("No keys yet.")) }
             else {
                 item {
                     Panel {
@@ -427,7 +432,8 @@ fun ConnectorsScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("GitHub", color = p.ink, fontWeight = FontWeight.SemiBold) // i18n-ignore: a name
-                                Text(when (github) { true -> tr("Signed in"); false -> tr("Not signed in"); null -> "" }, style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                                if (github == null && !githubChecked) Skeleton(width = 72.dp, height = 12.dp)
+                                else Text(when (github) { true -> tr("Signed in"); false -> tr("Not signed in"); null -> "" }, style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                             }
                             when {
                                 busy == "github" -> BusyMark()

@@ -148,6 +148,18 @@ test('a slash command from another direct message answers in the direct message 
   assert.ok(posted().every((c) => c.body.channel === 'D0002'), 'never into the colleague chat');
 });
 
+test('/dreamshift (the new name) and /taskdesk are both in the manifest and do the same', async () => {
+  const cmds = sl.SLACK_MANIFEST.features.slash_commands.map((c) => c.command);
+  assert.deepEqual(cmds, ['/dreamshift', '/taskdesk']);
+  assert.match(decodeURIComponent(sl.manifestLink()), /"\/dreamshift".*"\/taskdesk"/);
+  for (const command of cmds) {
+    calls.length = 0;
+    sock!.send(JSON.stringify({ type: 'slash_commands', envelope_id: `sc-${command}`, payload: { command, user_id: 'UADA00001', channel_id: 'D0000009', text: 'help' } }));
+    await until(`${command} help answered`, () => posted().some((c) => /new/.test(c.body.text ?? '')), 3000);
+    assert.ok(posted().every((c) => c.body.channel === 'D0002'), command);
+  }
+});
+
 test('the allowlist takes member ids only', () => {
   assert.throws(() => sl.setSlackAllow(null, ['@ada']), /U012AB3CD/);
   assert.deepEqual(sl.setSlackAllow(null, ['uada00001', 'UADA00001']).allow, ['UADA00001']);

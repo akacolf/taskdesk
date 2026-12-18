@@ -59,7 +59,11 @@ export function EnvironmentsPage({ flash, servers, mesh, places: placesOn, serve
   const { places, reload, setPlaces } = usePlaces();
   const [meshDevices, setMeshDevices] = useState<MeshDevice[]>([]);
   const [macs, setMacs] = useState<PairedMacRow[]>([]);
-  const loadMesh = useCallback(() => api.mesh().then((r) => setMeshDevices(r.devices), () => {}), []);
+  // The map and the list wait for all three reads (places, network devices, paired computers), so phones and
+  // computers never pop in under a list that looked complete. A failed read counts as answered.
+  const [meshRead, setMeshRead] = useState(false);
+  const [macsRead, setMacsRead] = useState(false);
+  const loadMesh = useCallback(() => api.mesh().then((r) => setMeshDevices(r.devices), () => {}).finally(() => setMeshRead(true)), []);
   const loadMacs = useCallback(
     () =>
       api.mac().then(
@@ -70,7 +74,7 @@ export function EnvironmentsPage({ flash, servers, mesh, places: placesOn, serve
               : [],
           ),
         () => {},
-      ),
+      ).finally(() => setMacsRead(true)),
     [],
   );
   useEffect(() => {
@@ -275,7 +279,7 @@ export function EnvironmentsPage({ flash, servers, mesh, places: placesOn, serve
     return d.netName ?? d.host;
   };
 
-  const shown = devices.length > 0 && places !== null;
+  const shown = devices.length > 0 && places !== null && (!mesh || meshRead) && (!serverMode || macsRead);
   return (
     <div className="env-page">
       <div className="mpage-head env-head">

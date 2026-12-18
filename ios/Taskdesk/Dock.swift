@@ -237,6 +237,7 @@ struct DockAskCard: View {
                 }
                 .buttonStyle(PressableStyle())
                 .disabled(ran[i] != nil)
+                .accessibilityIdentifier("card-cmd-run-\(i)")
             }
         }
         .padding(8)
@@ -849,6 +850,7 @@ struct CardForm: View {
                         }
                     }
                     .focused($focus, equals: i)
+                    .accessibilityIdentifier("card-field-\(i)")
                     .padding(.horizontal, 11).padding(.vertical, 9)
                     .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(focus == i ? Palette.inkFaint : Palette.line, lineWidth: focus == i ? 1 : 0.5))
@@ -861,6 +863,7 @@ struct CardForm: View {
                 }
                 .buttonStyle(PressableStyle())
                 .disabled(!ready)
+                .accessibilityIdentifier("card-fields-send")
             }
         }
         .onAppear {

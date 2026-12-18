@@ -25,7 +25,10 @@ export const KIT = (() => {
 })()
 export const CONFIG_DIR = process.env.TASKDESK_KIT_HOME ?? path.join(HOME, '.config', 'taskdesk')
 export const CACHE_DIR = path.join(HOME, '.cache', 'taskdesk')
-export const BIN = path.join(KIT, 'bin', 'taskdesk')
+/** The command (old name kit/bin/taskdesk, still run by settings written before: cliname.mjs). */
+export const BIN = path.join(KIT, 'bin', 'dreamshift')
+/** The command's old name, a shim that runs BIN until CLI_COMPAT_UNTIL (cliname.mjs). */
+export const OLD_BIN = path.join(KIT, 'bin', 'taskdesk')
 /** Set while Taskdesk's update runs setup (scripts/install.sh): setup then leaves running agents alone. */
 export const UPDATING = process.env.TASKDESK_KIT_UPDATE === '1'
 

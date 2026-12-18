@@ -107,7 +107,7 @@ p gitname "$(gitcfg name)"
 p gitemail "$(gitcfg email)"
 if command -v gh >/dev/null 2>&1; then p gh "$(gh auth status --hostname github.com 2>&1 | tr '\\n\\t' '  ' | head -c 600)"; fi
 if command -v claude >/dev/null 2>&1; then p claude "$(claude auth status 2>/dev/null | tr '\\n\\t' '  ' | head -c 2000)"; fi
-T=$(command -v taskdesk 2>/dev/null); [ -z "$T" ] && [ -x "$HOME/.local/bin/taskdesk" ] && T="$HOME/.local/bin/taskdesk"
+T=$(command -v dreamshift 2>/dev/null || command -v taskdesk 2>/dev/null); for n in dreamshift taskdesk; do [ -z "$T" ] && [ -x "$HOME/.local/bin/$n" ] && T="$HOME/.local/bin/$n"; done
 if [ -n "$T" ]; then p kit "$("$T" _export-bundle --names --json --parts connectors,memory 2>/dev/null | tr -d '\\n' | head -c 200000)"; else p kit none; fi
 `;
 
@@ -441,7 +441,7 @@ export type PartResult = { id: PartId; state: 'done' | 'skipped' | 'failed'; det
 
 /** The read for an import: the kit's bundle of the ticked kit parts, and CLAUDE.md as base64. Mac and Linux. */
 export function collectScript(kitParts: string[], claudeMd: boolean): string {
-  const lines = ['T=$(command -v taskdesk 2>/dev/null); [ -z "$T" ] && [ -x "$HOME/.local/bin/taskdesk" ] && T="$HOME/.local/bin/taskdesk"'];
+  const lines = ['T=$(command -v dreamshift 2>/dev/null || command -v taskdesk 2>/dev/null); for n in dreamshift taskdesk; do [ -z "$T" ] && [ -x "$HOME/.local/bin/$n" ] && T="$HOME/.local/bin/$n"; done'];
   if (kitParts.length) lines.push(`if [ -n "$T" ]; then printf 'bundle\\t'; "$T" _export-bundle --json --parts ${kitParts.filter((p) => /^[a-zA-Z]+$/.test(p)).join(',')} || exit 3; echo; fi`);
   if (claudeMd) lines.push(`f="$HOME/.claude/CLAUDE.md"; if [ -f "$f" ]; then printf 'claudemd\\t'; base64 < "$f" | tr -d '\\n'; echo; fi`);
   lines.push('exit 0');
@@ -513,7 +513,7 @@ type KitRunner = (person: string | null, args: string[], stdin: string) => Promi
 /** Single user: this service's own user is the person; the kit of this checkout. */
 const localKit: KitRunner = (_person, args, stdin) =>
   new Promise((resolve, reject) => {
-    const bin = path.resolve(import.meta.dirname, '..', 'kit', 'bin', 'taskdesk');
+    const bin = path.resolve(import.meta.dirname, '..', 'kit', 'bin', 'dreamshift');
     const child = spawn(process.execPath, [bin, ...args, '--json'], { stdio: ['pipe', 'pipe', 'pipe'], env: cleanEnv() });
     let out = '';
     let err = '';

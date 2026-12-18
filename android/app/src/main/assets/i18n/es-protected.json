@@ -925,6 +925,7 @@
   "On its own: link it on the phone (Settings › Your computer)": "Por sí solo: vincúlalo en el teléfono (Ajustes › Tu ordenador)",
   "Offline now": "Sin conexión ahora",
   "Remove {host}": "Quitar {host}",
+  "{n} passkeys": "{n} passkeys",
   "1. Open Claude's sign-in page and allow access with the account you want to add.": "1. Abre la página de inicio de sesión de Claude y permite el acceso con la cuenta que quieres añadir.",
   "2. Paste the code it shows:": "2. Pega el código que muestra:",
   "Leave this page?": "¿Salir de esta página?",

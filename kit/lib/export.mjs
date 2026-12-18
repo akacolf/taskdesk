@@ -250,10 +250,12 @@ export const asUser = (user, cmd) => `sudo -u ${sq(user)} -H env PATH="$(getent 
 /** What runs on the server (as the user), each with its stdin: skills and memory (tar). */
 export const REMOTE = {
   // The kit of the server's Taskdesk (/opt/taskdesk/kit, updated with every Taskdesk deploy), `taskdesk` on the PATH.
-  kit: 'K=/opt/taskdesk/kit; [ -x "$K/bin/taskdesk" ] || { echo "  ✗ no Taskdesk in $K: install Taskdesk on the server first (scripts/install-server.sh)"; exit 1; }; mkdir -p ~/.local/bin; ln -sfn "$K/bin/taskdesk" ~/.local/bin/taskdesk; echo "  ✓ taskdesk = the server\'s Taskdesk ($K, updated with every Taskdesk deploy)"',
+  // dreamshift, and its old name taskdesk until CLI_COMPAT_UNTIL (cliname.mjs; the kit's start removes it after that).
+  // A server from before the rename has only bin/taskdesk: it still gets that one.
+  kit: 'K=/opt/taskdesk/kit; [ -x "$K/bin/taskdesk" ] || [ -x "$K/bin/dreamshift" ] || { echo "  ✗ no Taskdesk in $K: install Taskdesk on the server first (scripts/install-server.sh)"; exit 1; }; mkdir -p ~/.local/bin; [ ! -x "$K/bin/dreamshift" ] || ln -sfn "$K/bin/dreamshift" ~/.local/bin/dreamshift; ln -sfn "$K/bin/taskdesk" ~/.local/bin/taskdesk; echo "  ✓ dreamshift = the server\'s Taskdesk ($K, updated with every Taskdesk deploy; taskdesk still works)"',
   uv: 'if command -v uvx >/dev/null; then echo "  ✓ uv $(uv --version | cut -d" " -f2)"; else curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh >/dev/null 2>&1 && echo "  ✓ uv installed in ~/.local/bin"; fi',
   // Into the user's own ~/.config/taskdesk (700): the kit's normal layout there (docs/server.md › Several people).
-  import: 'umask 077; mkdir -p ~/.config/taskdesk; chmod 700 ~/.config/taskdesk; node /opt/taskdesk/kit/bin/taskdesk _import',
+  import: 'umask 077; mkdir -p ~/.config/taskdesk; chmod 700 ~/.config/taskdesk; K=/opt/taskdesk/kit/bin; node "$K/$([ -x "$K/dreamshift" ] && echo dreamshift || echo taskdesk)" _import',
   // The port this user's gateway has (gateway.json, no secret in it) and the ports in use: one JSON line.
   ports: 'g=$(cat ~/.config/taskdesk/gateway.json 2>/dev/null || echo null); u=$(ss -ltnH 2>/dev/null | awk \'{n=split($4,a,":"); print a[n]}\' | sort -un | paste -sd, -); echo "{\\"gateway\\":$g,\\"used\\":[$u]}"',
   // Skills of the kit itself (links into the kit on the Mac): links into the server's kit, so they update with it.

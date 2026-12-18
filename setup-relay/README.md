@@ -38,8 +38,9 @@ nobody, the relay included, can read the steps or the invite link, or put their 
 | `DELETE /s/<id>` | `Authorization: Bearer <write>` | `{ok}` |
 | `GET` (the base) | | `{service, paused}` |
 
-Only the newest report of an id is kept. CORS: `GET` only, for the pages in `ORIGINS` (`https://taskdesk.dev`); no
-page ever writes or deletes. The desktop app reads without CORS.
+Only the newest report of an id is kept. CORS: `GET` only, for the pages in `ORIGINS` (the website,
+`https://dreamshift.dev` and its old address `https://taskdesk.dev`, each with `www.`); no page ever writes or deletes.
+The desktop app reads without CORS.
 
 ## Limits and what it keeps
 

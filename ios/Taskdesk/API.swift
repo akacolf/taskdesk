@@ -1059,6 +1059,42 @@ struct BotRef: Codable, Equatable {
     var notify: String?
 }
 
+struct BotAILimit: Codable, Equatable {
+    let mode: String
+    let pct: Double?
+    let usd: Double?
+
+    var cap: Double? { mode == "subscription" ? pct : usd }
+    var body: [String: Any] {
+        mode == "subscription" ? ["mode": mode, "pct": pct ?? 0] : ["mode": mode, "usd": usd ?? 0]
+    }
+}
+
+struct BotTrackedGoal: Codable, Equatable, Identifiable {
+    struct Reading: Codable, Equatable { let value: Double? }
+    let id: String
+    let metric: String
+    let unit: String
+    let target: Double
+    let tracking: Bool
+    let readings: [Reading]
+
+    var latestValue: Double? { readings.reversed().compactMap(\.value).first }
+}
+
+struct BotTrackingPreview: Decodable {
+    let firstCheck: Double
+    let timeZone: String
+
+    var firstCheckText: String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.timeZone = TimeZone(identifier: timeZone)
+        return formatter.string(from: Date(timeIntervalSince1970: firstCheck / 1000)) + " · " + timeZone
+    }
+}
+
 struct BotStats: Codable, Identifiable, Equatable {
     struct Info: Codable, Equatable {
         var name: String
@@ -1067,6 +1103,10 @@ struct BotStats: Codable, Identifiable, Equatable {
         var budget: Double
         var level: Int
         var metric: Metric?
+        var aiLimit: BotAILimit?
+        var goal: BotTrackedGoal?
+        var moreGoals: [BotTrackedGoal]?
+        var goals: [BotTrackedGoal] { goal.map { [$0] + (moreGoals ?? []) } ?? [] }
         /// The company it works for (`bot.company`); the Bots list groups by it like the web.
         var company: String?
         /// Its team in the org (`bot.unit`, "Engineering / Platform").
@@ -1088,6 +1128,9 @@ struct BotStats: Codable, Identifiable, Equatable {
     var budgetState: String // ok | near | over
     /// AI use this week, information only.
     var aiCost: Double?
+    var aiSubPct: Double?
+    var aiPaid: Double?
+    var aiLimitState: String?
     var shipped: Int
     var lastWake: Double?
     var nextWake: Double?
@@ -1120,7 +1163,7 @@ struct BotStats: Codable, Identifiable, Equatable {
     }
     /// The state in a few words: what the dot means.
     var stateText: String {
-        if let s = stuck { return tr("Stuck: {why}", ["why": s.why]) }
+        if let s = stuck { return tr("Stuck: {why}", ["why": tr(s.why)]) }
         if needsYou { return tr("Needs you") }
         if working { return tr("Working") }
         if let n = nextWake { return tr("Next wake-up {when}", ["when": BotStats.when(n)]) }
@@ -1224,7 +1267,11 @@ struct Pairing: Equatable {
         tr("This is an old Tailscale code. Taskdesk now connects through the Taskdesk network: make a phone code in Settings › Environments › Taskdesk network on a device that is in already.")
     }
     /// A `taskdesk://pair?…` link of older servers (a pairing over Tailscale): no longer accepted (`oldCodeText`).
-    static func isOldCode(_ url: URL) -> Bool { url.scheme == "taskdesk" && url.host == "pair" }
+    /// `dreamshift://` is the same link (DeepLink).
+    static func isOldCode(_ url: URL) -> Bool {
+        let url = DeepLink.canonical(url)
+        return url.scheme == "taskdesk" && url.host == "pair"
+    }
     /// The current server is an older build's pairing straight to it (`isOld`): the pairing screen says why it shows.
     /// Once another server is paired it is no longer current (the old entry stays in the list until removed).
     static var hasOld: Bool {
@@ -1266,6 +1313,7 @@ struct Pairing: Equatable {
     /// server's setup code, Add a computer): `needsToken`, the phone asks for its token after the join (Store.join,
     /// docs/phone-setup.md "The join with a computer's code").
     static func from(url: URL) -> Pairing? {
+        let url = DeepLink.canonical(url) // a scanned, pasted or opened `dreamshift://join` too
         guard url.scheme == "taskdesk", url.host == "join",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
         let get = { (k: String) in items.first { $0.name == k }?.value }
@@ -1295,6 +1343,7 @@ struct Pairing: Equatable {
     /// A computer's invite link (a new server's setup, `sudo taskdesk-join`, Add a computer): control, target and key but
     /// no token. It pairs the phone too now (`needsToken`).
     static func isComputerJoin(_ url: URL) -> Bool {
+        let url = DeepLink.canonical(url)
         guard url.scheme == "taskdesk", url.host == "join",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
         let has = { (k: String) in !(items.first { $0.name == k }?.value ?? "").isEmpty }
@@ -1774,8 +1823,11 @@ struct API {
     func keybindings() async throws -> KeybindingList {
         try JSONDecoder().decode(KeybindingList.self, from: await send("/api/keybindings", timeout: 15))
     }
-    func setKeybinding(id: String, keys: String?) async throws -> KeybindingList {
-        try JSONDecoder().decode(KeybindingList.self, from: await send("/api/keybindings", method: "POST", body: ["id": id, "keys": keys ?? NSNull()], timeout: 15))
+    /// Keys other actions use come back as `ask` (nothing saved); `take` (their ids) moves them off after a yes.
+    func setKeybinding(id: String, keys: String?, take: [String]? = nil) async throws -> KeybindingList {
+        var body: [String: Any] = ["id": id, "keys": keys ?? NSNull()]
+        if let take { body["take"] = take }
+        return try JSONDecoder().decode(KeybindingList.self, from: await send("/api/keybindings", method: "POST", body: body, timeout: 15))
     }
     func resetKeybindings() async throws -> KeybindingList {
         try JSONDecoder().decode(KeybindingList.self, from: await send("/api/keybindings", method: "POST", body: ["reset": true], timeout: 15))
@@ -2186,6 +2238,11 @@ struct API {
         if let voice { body["voice"] = voice }
         if voice != nil, voiceText { body["voiceText"] = true }
         _ = try await send("/api/tasks/\(id)/reply", method: "POST", body: body)
+    }
+
+    func previewGoalTracking(_ id: String, goalId: String) async throws -> BotTrackingPreview {
+        let data = try await send("/api/tasks/\(id)/bot", method: "POST", body: ["goal": ["action": "preview-track", "id": goalId]])
+        return try JSONDecoder().decode(BotTrackingPreview.self, from: data)
     }
 
     func action(_ id: String, _ name: String, body: [String: Any] = [:]) async throws {

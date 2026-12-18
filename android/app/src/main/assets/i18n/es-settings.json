@@ -767,5 +767,6 @@
   "Recommended sites": "Sitios recomendados",
   "The home IP works: sites now see {ip}": "La IP doméstica funciona: los sitios ahora ven {ip}",
   "This address is reachable only on your private network (the Taskdesk network), so CI, Sentry or a form on the internet cannot reach it. Put a reverse proxy with a public name in front of Taskdesk and add that name to TASKDESK_PUBLIC_HOSTS; the URLs then use it.": "Esta dirección solo es accesible en tu red privada (la red de Taskdesk), por lo que CI, Sentry o un formulario en internet no pueden alcanzarla. Pon un proxy inverso con un nombre público delante de Taskdesk y añade ese nombre a TASKDESK_PUBLIC_HOSTS; entonces las URL lo usarán.",
-  "Set up the Taskdesk network on this server first: people join it with a code.": "Configura primero la red de Taskdesk en este servidor: las personas se unen a ella con un código."
+  "Set up the Taskdesk network on this server first: people join it with a code.": "Configura primero la red de Taskdesk en este servidor: las personas se unen a ella con un código.",
+  "Checking providers…": "Comprobando proveedores…"
 }

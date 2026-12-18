@@ -931,5 +931,6 @@
   "Stay": "Bleiben",
   "{site} says": "{site} meldet",
   "This page says": "Diese Seite meldet",
-  "OK": "OK"
+  "OK": "OK",
+  "{n} passkeys": "{n} Passkeys"
 }

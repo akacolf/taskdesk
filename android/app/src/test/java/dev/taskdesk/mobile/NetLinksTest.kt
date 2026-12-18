@@ -47,6 +47,15 @@ class NetLinksTest {
         assertEquals(Link.Share("0123456789abcdef", "/app?x=1"), NetLinks.routeLink("taskdesk://netshare/0123456789abcdef/app?x=1", NetLinks.NO_CTX))
     }
 
+    /** A share link under the new name (DeepLink) opens like its `taskdesk://` form; `dreamshift://share?id=…` is none. */
+    @Test
+    fun newNameLinks() {
+        assertEquals(Link.Share("0123456789abcdef", "/app?x=1"), NetLinks.routeLink("dreamshift://netshare/0123456789abcdef/app?x=1", NetLinks.NO_CTX))
+        assertEquals(Link.Share("0123456789abcdef", "/"), NetLinks.routeLink("DreamShift://share/0123456789abcdef", NetLinks.NO_CTX))
+        assertEquals(Link.Web, NetLinks.routeLink("dreamshift://share?id=7D9F3A2E-1C4B-4E8A-9F00-123456789ABC", NetLinks.NO_CTX))
+        assertEquals(Previews.Kind.SHARE, Previews.kindOf("dreamshift://netshare/0123456789abcdef"))
+    }
+
     @Test
     fun previewKinds() {
         val mesh = NetLinks.Ctx(true, listOf("taskdesk.mesh.internal"))

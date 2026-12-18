@@ -1,5 +1,18 @@
 // Spanish translations for the onboarding area.
 export const ES_ONBOARDING: Record<string, string> = {
+  "Give an agent a task": "Dale una tarea a un agente",
+  "Start a chat with a goal and any files or links it needs. Your agent works in the background. Check Needs you for questions and results.": "Inicia un chat con un objetivo y los archivos o enlaces necesarios. Tu agente trabaja en segundo plano. Consulta Te necesita para ver preguntas y resultados.",
+  "Let Bots handle recurring work": "Deja el trabajo recurrente a los bots",
+  "Give a Bot a standing job and a schedule. This one checks for dependency updates every night.": "Dale a un bot una tarea fija y un horario. Este comprueba cada noche si hay actualizaciones de dependencias.",
+  "Show To-dos": "Ver tareas pendientes",
+  "Keep track in To-dos": "Lleva el control de tus tareas pendientes",
+  "See what’s open, who owns it, and what’s due. Open a to-do to see its details and related chats.": "Mira qué está pendiente, quién se encarga y cuándo vence. Abre una tarea para ver sus detalles y los chats relacionados.",
+  "Try shortcuts": "Probar atajos",
+  "Practice shortcuts": "Practicar atajos",
+  "Press {key}": "Pulsa {key}",
+  "Welcome to Taskdesk Cloud": "Te damos la bienvenida a Taskdesk Cloud",
+  "Give your AI agents a task and they’ll keep working on your private server, even when you close the app.": "Dales una tarea a tus agentes de IA y seguirán trabajando en tu servidor privado aunque cierres la aplicación.",
+  "Could not save your progress. Try again.": "No se pudo guardar tu progreso. Inténtalo de nuevo.",
   "Step {n} of {total}": "Paso {n} de {total}",
   "Welcome": "Te damos la bienvenida",
   "Where should your agents run?": "¿Dónde deben ejecutarse tus agentes?",

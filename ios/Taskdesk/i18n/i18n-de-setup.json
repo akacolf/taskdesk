@@ -1,4 +1,6 @@
 {
+  "Welcome to Taskdesk Cloud": "Willkommen bei Taskdesk Cloud",
+  "Give your AI agents a task and they’ll keep working on your private server, even when you close the app.": "Gib deinen KI-Agenten eine Aufgabe. Sie arbeiten auf deinem privaten Server weiter, auch wenn du die App schließt.",
   "This build cannot create a server. Update Taskdesk (TestFlight).": "Dieser Build kann keinen Server erstellen. Aktualisiere Taskdesk (TestFlight).",
   "Something went wrong.": "Etwas ist schiefgelaufen.",
   "the server did not answer": "der Server hat nicht geantwortet",

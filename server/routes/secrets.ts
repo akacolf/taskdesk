@@ -121,7 +121,7 @@ function applyKit(person: string) {
     if (p) void kitText(p, ['apply']).catch(() => '');
     return;
   }
-  execFile(process.execPath, [path.join(ROOT, 'kit/bin/taskdesk'), 'apply'], { timeout: 60_000 }, () => {});
+  execFile(process.execPath, [path.join(ROOT, 'kit/bin/dreamshift'), 'apply'], { timeout: 60_000 }, () => {});
 }
 
 export function register(router: Router) {

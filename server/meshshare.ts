@@ -15,6 +15,7 @@ import { personHome } from './authz.ts';
 import { getPerson } from './people.ts';
 import { DATA_DIR } from './store.ts';
 import { setAside } from './setaside.ts';
+import { LINK_SCHEME, canonicalLink } from '../web/deeplink.ts';
 
 export const SHARE_PREFIX = '/s/';
 const SHARE_ID_RE = /^[a-f0-9]{12,32}$/;
@@ -101,7 +102,7 @@ export function canManageShare(share: MeshShare, person: string | null | undefin
 
 export const sharePath = (id: string) => `${SHARE_PREFIX}${id}/`;
 /** The share's link in every app (web/netlinks.ts `shareLink`): the desktop and phone apps open it in their preview. */
-export const shareDeepLink = (id: string) => `taskdesk://netshare/${id}`;
+export const shareDeepLink = (id: string) => `${LINK_SCHEME}://netshare/${id}`; // still taskdesk:// (web/deeplink.ts LINK_SCHEME)
 
 /** Parses `/s/<id>` or `/s/<id>/rest...` into `{ id, rest }`, or null. */
 export function parseSharePath(pathname: string): { id: string; rest: string } | null {
@@ -158,7 +159,7 @@ export function shareOriginUrl(id: string, rawHost: string | undefined, mesh: st
   const m = /^([^:]+)(?::(\d+))?$/.exec(trimmed);
   if (!m) return null;
   const [, host, port] = m;
-  if (host === '127.0.0.1' || host === 'localhost' || host === 'taskdesk.localhost') {
+  if (host === '127.0.0.1' || host === 'localhost' || host === 'taskdesk.localhost' || host === 'dreamshift.localhost') {
     return `http://${id}.share.localhost${port ? `:${port}` : ''}`;
   }
   if (mesh && host === mesh.toLowerCase()) {
@@ -167,10 +168,10 @@ export function shareOriginUrl(id: string, rawHost: string | undefined, mesh: st
   return null;
 }
 
-/** Parses `taskdesk://netshare/<id>` (or the older `taskdesk://share/<id>`) and returns the share id, or null. */
+/** Parses `taskdesk://netshare/<id>` (or the older `taskdesk://share/<id>`; either under dreamshift:// too) and returns the share id, or null. */
 export function parseShareDeepLink(raw: string): string | null {
   try {
-    const u = new URL(raw.trim());
+    const u = new URL(canonicalLink(raw.trim()));
     if (u.protocol !== 'taskdesk:' || (u.hostname !== 'netshare' && u.hostname !== 'share')) return null;
     const id = u.pathname.replace(/^\/+/, '').split('/')[0] || '';
     return SHARE_ID_RE.test(id) ? id : null;

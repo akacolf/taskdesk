@@ -11,7 +11,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'taskdesk')
+const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dreamshift')
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ckgw-')))
 process.env.HOME = root
 process.env.TASKDESK_KIT_HOME = path.join(root, '.config', 'taskdesk')

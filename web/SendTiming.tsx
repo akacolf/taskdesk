@@ -17,6 +17,7 @@ import { attemptKey, cancelInFlight, endAttempt, isNetworkError, UNDO_DEFAULT } 
 import { SetRow } from "./Settings.tsx";
 import { failedList, localZone, REMIND_PRESETS, scheduledList, scheduledOf, secondsLeft, sendLaterPresets, waitingFollowUp, type FollowUp, type OutBody, type OutItem, type OutKind, type Remind, type UndoSeconds } from "./sendlater.ts";
 import { channelName, type InboxSource, type InboxThread } from "./inbox-rules.ts";
+import { InboxListSkeleton } from "./skeletons.tsx";
 
 /** The Inbox's live message (InboxPage.tsx INBOX_EVENT; the same name, kept here so the two files do not import each other). */
 const INBOX_EVENT = "taskdesk:inbox";
@@ -28,6 +29,8 @@ export type Outbox = { undoSeconds: UndoSeconds; items: OutItem[]; followups: Fo
 // ---- The outbox, read once for every part of the page and again on every change of the Inbox ----
 
 let box: Outbox | null = null;
+/** The first read failed: nothing more is coming, so the page stops waiting for it (no shimmer for good). */
+let boxFailed = false;
 const subs = new Set<() => void>();
 let loading = false;
 let again = false;
@@ -37,15 +40,22 @@ function loadOutbox() {
   api.inboxOutbox().then(
     (b) => {
       box = b;
+      boxFailed = false;
       for (const f of subs) f();
     },
-    () => {},
+    () => {
+      boxFailed = !box;
+      for (const f of subs) f();
+    },
   ).finally(() => {
     loading = false;
     if (again) (again = false), loadOutbox();
   });
 }
 let listening = false;
+/** The outbox's first read is still on its way (the Inbox list and Scheduled wait for it instead of jumping later). */
+export const outboxPending = () => !box && !boxFailed;
+
 export function useOutbox(): Outbox | null {
   const [, force] = useReducer((x: number) => x + 1, 0);
   useEffect(() => {
@@ -499,7 +509,7 @@ export function ScheduledView({ sources, threads, onOpen, flash, badge }: { sour
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
   }, [rows, sel, open, flash, tr]);
-  if (!outbox) return null;
+  if (!outbox) return outboxPending() ? <InboxListSkeleton label={tr("Loading…")} /> : null;
   if (!rows.length)
     return (
       <div className="snd-empty">

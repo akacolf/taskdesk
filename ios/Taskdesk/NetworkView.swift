@@ -16,6 +16,9 @@ struct NetworkSections: View {
     /// The Taskdesk network as loaded here (a new device after a code): My devices above shows it too.
     var onMesh: (MeshPage) -> Void = { _ in }
     @Binding var requestedJoin: String?
+    /// A code was made (or failed): the page scrolls to it.
+    var onJoin: () -> Void = {}
+    static let joinAnchor = "network-join"
     @State private var advanced = false
     /// The Taskdesk network (GET /api/mesh): on or off, and the devices (a new one ends the code below).
     @State private var mesh: MeshPage?
@@ -41,9 +44,11 @@ struct NetworkSections: View {
                 Text(tr("To use your own Taskdesk, leave the demo and connect to it: open Settings › Environments › Taskdesk network › Add a phone in Taskdesk on your computer and scan the code."))
             }
         } else {
+            // The code (or why there is none) is its own section with an anchor: the Add menu sits at the top of the
+            // page, so DevicesView scrolls here once it is made (`onJoin`), or the tap looks like it did nothing.
+            if let error { Section { Text(error).foregroundStyle(.red).font(.subheadline) }.id(join == nil ? NetworkSections.joinAnchor : "network-error") }
+            if let join { joinSection(join).id(NetworkSections.joinAnchor) }
             Section {
-                if let error { Text(error).foregroundStyle(.red).font(.subheadline) }
-                if let join { joinSection(join) }
                 DisclosureGroup(tr("Advanced"), isExpanded: $advanced) {
                     sharesRows
                 }
@@ -167,6 +172,7 @@ struct NetworkSections: View {
             devicesAtJoin = mesh?.devices.count ?? 0
             error = nil
         } catch { self.error = error.localizedDescription }
+        onJoin()
     }
 
 }

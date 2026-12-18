@@ -139,11 +139,11 @@ export function Sharing({ a, onSaved, onError, onChange, saveGrant, onClose }: {
  *  not an admin adds their own account, always with their claude.ai connectors (they cannot add shared accounts). */
 /** `upgrade`: an account already here gets a full sign-in, so it brings the person's claude.ai connectors (their own
  *  account alone becomes the full login; a shared one stays as it is and the person gets an account of their own next to it). */
-export function AddAccount({ again, upgrade, openBrowser = false, dialog = false, own = false, onDone, onCancel }: { again?: TeamAccount; upgrade?: TeamAccount; openBrowser?: boolean; dialog?: boolean; own?: boolean; onDone: (message: string) => void; onCancel: () => void }) {
+export function AddAccount({ again, upgrade, openBrowser = false, dialog = false, own = false, connectorsByDefault = false, onDone, onCancel }: { again?: TeamAccount; upgrade?: TeamAccount; openBrowser?: boolean; dialog?: boolean; own?: boolean; connectorsByDefault?: boolean; onDone: (message: string) => void; onCancel: () => void }) {
   const tr = useT();
   const [email, setEmail] = useState('');
   // A full login of the person's own account: their tasks then get their claude.ai connectors (server/claudelogin.ts).
-  const [connectors, setConnectors] = useState(own || !!upgrade);
+  const [connectors, setConnectors] = useState(own || !!upgrade || connectorsByDefault);
   const connectorsId = useId();
   const loginTab = useRef<Window | null>(null);
   const opened = useRef(false);

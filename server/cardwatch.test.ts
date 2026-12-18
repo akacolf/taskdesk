@@ -195,6 +195,7 @@ const card = (over: Partial<Parameters<typeof deriveWatch>[0]> = {}) => ({ quest
 
 test('secretsSet: only when every command on the card stores keys; --service and its value are no key name', () => {
   assert.deepEqual(secretsSet([{ command: 'taskdesk secret set LINEAR_API_KEY' }]), [{ name: 'LINEAR_API_KEY' }]);
+  assert.deepEqual(secretsSet([{ command: 'dreamshift secret set --stdin A_KEY && /opt/taskdesk/kit/bin/dreamshift apply' }]), [{ name: 'A_KEY' }]); // the new name
   assert.deepEqual(secretsSet([{ command: '/opt/taskdesk/kit/bin/taskdesk secret set --stdin A_KEY && taskdesk apply' }]), [{ name: 'A_KEY' }]);
   assert.deepEqual(secretsSet([{ command: 'taskdesk secret set --service acme-stripe API_KEY' }]), [{ name: 'API_KEY', service: 'acme-stripe' }]);
   assert.deepEqual(secretsSet([{ command: 'taskdesk secret set --service=taskdesk B_KEY' }]), [{ name: 'B_KEY' }]);

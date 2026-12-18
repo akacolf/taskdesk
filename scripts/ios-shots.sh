@@ -31,6 +31,7 @@ OUT="$ROOT/ios-shots"; DATA="$(mktemp -d)"; IP="${SHOTS_IP:-127.0.0.1}"; PORT="$
 # SHOTS_ONLY=projects for the list in projects and a project's page (on the in-app demo).
 # SHOTS_ONLY=environments for Settings › Environments as a map.
 # SHOTS_ONLY=settings for the Settings tab, its Sessions and Profile pages, and Settings in dark mode.
+# SHOTS_ONLY=chat-scenarios for ChatScenarioUITests (scripts/chat-canary.scenarios.json, Phase 3).
 mkdir -p "$OUT" "$DATA/events"
 # SHOTS_DEVICE=<udid>: another simulator (e.g. the iPhone Duo, which needs the iOS 27.1 runtime).
 DEV="${SHOTS_DEVICE:-}"
@@ -305,6 +306,107 @@ cat > "$DATA/events/demo-quote.jsonl" <<JSON
 {"id":"q3","at":$((NOW - 120000)),"kind":"user","by":"person","text":"[Replying to the agent's message]\n> Staging is renewed. Production uses a different chain: the old intermediate is still on 3 hosts.\n> Shall I swap the chain on those hosts first, or renew production as it is?\n\nSwap the chain first, then renew."}
 {"id":"q4","at":$((NOW - 60000)),"kind":"assistant","text":"Done: the 3 hosts have the new chain and production is renewed. The monitoring shows the new fingerprint."}
 JSON
+# Phase 3 chat scenario fixtures (scripts/chat-canary.scenarios.json, ChatScenarioUITests): real PNGs and one task per
+# scenario kind so simulator UI tests exercise every card type, tap, explain, media preview and handover end to end.
+mkdir -p "$DATA/uploads/canary"
+python3 - "$DATA/uploads/canary" <<'PY'
+import sys, zlib, struct
+def png(path, w, h, color):
+    rows = b''.join(b'\0' + bytes(color) * w for _ in range(h))
+    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+png(sys.argv[1] + '/red.png', 96, 96, (220, 20, 20))
+png(sys.argv[1] + '/canary.png', 160, 120, (30, 90, 220))
+open(sys.argv[1] + '/word.txt', 'w').write('Chat canary file.\nThe code word is ZEBRA-4417.\n')
+PY
+python3 - "$DATA" "$HOME" "$NOW" <<'PY'
+import json, os, sys
+data, home, now = sys.argv[1], sys.argv[2], int(sys.argv[3])
+up = os.path.join(data, 'uploads', 'canary')
+cwd = os.path.join(home, 'Source', 'taskdesk')
+def mk(tid, title, pending, offset):
+    return {
+        "id": tid, "title": title, "cwd": cwd, "model": "opus", "status": "input",
+        "busy": False, "pending": pending, "sessionId": None, "autoTurns": 0, "costUsd": 0,
+        "createdAt": now, "updatedAt": now - offset, "queue": [], "lastMode": "wait",
+    }
+tasks_path = os.path.join(data, 'tasks.json')
+tasks = json.load(open(tasks_path))
+tasks.extend([
+    mk("canary-text", "Canary: plain text", "done", 20001),
+    mk("canary-attachments", "Canary: image and file", "done", 20002),
+    mk("canary-ask-single", "Canary: single option", "ask", 20003),
+    mk("canary-ask-multi", "Canary: multi option", "ask", 20004),
+    mk("canary-ask-input", "Canary: written answer", "ask", 20005),
+    mk("canary-ask-explain", "Canary: explain option", "ask", 20006),
+    mk("canary-ask-fields", "Canary: form fields", "ask", 20007),
+    mk("canary-ask-commands", "Canary: run command", "ask", 20008),
+    mk("canary-decisions-stack", "Canary: decision stack", "ask", 20009),
+    mk("canary-done-next", "Canary: done next step", "done", 20010),
+    mk("canary-media-out", "Canary: media preview", "done", 20011),
+    mk("canary-handover", "Canary: model handover", "done", 20012),
+])
+json.dump(tasks, open(tasks_path, 'w'))
+def write_ev(tid, rows):
+    with open(os.path.join(data, 'events', f'{tid}.jsonl'), 'w') as f:
+        for r in rows:
+            f.write(json.dumps(r) + '\n')
+write_ev("canary-text", [
+    {"id": "ct1", "at": now - 60000, "kind": "user", "by": "person", "text": "Chat canary test."},
+    {"id": "ct2", "at": now - 40000, "kind": "assistant", "text": "CANARY-TEXT-41\n\n```sh\necho canary\n```"},
+    {"id": "ct3", "at": now - 20000, "kind": "done", "summary": "text ok", "links": [], "nextSteps": []},
+])
+write_ev("canary-attachments", [
+    {"id": "ca1", "at": now - 60000, "kind": "user", "by": "person", "text": f"[image #1] Read image and file.\n\nAttached files (open them with the Read tool):\n- {up}/red.png (image #1)\n- {up}/word.txt"},
+    {"id": "ca2", "at": now - 20000, "kind": "done", "summary": "Color: red · Word: ZEBRA-4417", "links": [], "nextSteps": []},
+])
+write_ev("canary-ask-single", [
+    {"id": "cs1", "at": now - 60000, "kind": "user", "by": "person", "text": "Pick a fruit."},
+    {"id": "cs2", "at": now - 20000, "kind": "ask", "question": "Canary: pick a fruit", "options": [{"label": "Apple", "reply": "Apple"}, {"label": "Pear", "reply": "Pear"}, {"label": "Plum", "reply": "Plum"}], "links": [], "commands": []},
+])
+write_ev("canary-ask-multi", [
+    {"id": "cm1", "at": now - 60000, "kind": "user", "by": "person", "text": "Pick colors."},
+    {"id": "cm2", "at": now - 20000, "kind": "ask", "multi": True, "question": "Canary: pick colors", "options": [{"label": "Red", "reply": "Red"}, {"label": "Green", "reply": "Green"}, {"label": "Blue", "reply": "Blue"}], "links": [], "commands": []},
+])
+write_ev("canary-ask-input", [
+    {"id": "ci1", "at": now - 60000, "kind": "user", "by": "person", "text": "Type the code."},
+    {"id": "ci2", "at": now - 20000, "kind": "ask", "question": "Canary: type the code", "input": {"placeholder": "Code"}, "options": [], "links": [], "commands": []},
+])
+write_ev("canary-ask-explain", [
+    {"id": "ce1", "at": now - 60000, "kind": "user", "by": "person", "text": "Which plan?"},
+    {"id": "ce2", "at": now - 20000, "kind": "ask", "question": "Canary: which plan?", "options": [{"label": "Plan A", "reply": "Plan A"}, {"label": "Plan B", "reply": "Plan B"}], "qa": [{"id": "q1", "q": "What is Plan A?", "option": 0, "at": now - 15000, "a": "Plan A includes EXPLAIN-OK-62."}], "links": [], "commands": []},
+])
+write_ev("canary-ask-fields", [
+    {"id": "cf1", "at": now - 60000, "kind": "user", "by": "person", "text": "Fill the form."},
+    {"id": "cf2", "at": now - 20000, "kind": "ask", "question": "Canary: fill the form", "fields": [{"label": "Workspace", "placeholder": "Name"}, {"label": "Code", "placeholder": "1234", "kind": "code"}], "options": [], "links": [], "commands": []},
+])
+write_ev("canary-ask-commands", [
+    {"id": "cc1", "at": now - 60000, "kind": "user", "by": "person", "text": "Run the check."},
+    {"id": "cc2", "at": now - 20000, "kind": "ask", "question": "Canary: run the check", "options": [], "links": [], "commands": [{"label": "Echo canary", "command": "echo CMD-OK-8412", "cwd": "/tmp"}]},
+])
+write_ev("canary-decisions-stack", [
+    {"id": "cst1", "at": now - 60000, "kind": "user", "by": "person", "text": "Prepare the decision stack."},
+    {"id": "cst2", "at": now - 20000, "kind": "stack", "title": "Canary stack", "cards": [
+        {"id": "pr-1", "rev": 1, "state": "open", "question": "Merge PR #1?", "explain": "Small docs fix.", "options": [{"label": "Merge", "reply": "MERGE-PR-1"}, {"label": "Hold", "reply": "HOLD-PR-1"}]},
+        {"id": "pr-2", "rev": 1, "state": "open", "question": "Merge PR #2?", "explain": "Small test fix.", "options": [{"label": "Merge", "reply": "MERGE-PR-2"}, {"label": "Hold", "reply": "HOLD-PR-2"}]},
+    ]},
+])
+write_ev("canary-done-next", [
+    {"id": "cn1", "at": now - 60000, "kind": "user", "by": "person", "text": "Give me a next step."},
+    {"id": "cn2", "at": now - 20000, "kind": "done", "summary": "next step test", "links": [], "nextSteps": [{"label": "Send the code", "kind": "here", "reply": "NEXT-STEP-5521"}]},
+])
+write_ev("canary-media-out", [
+    {"id": "cmo1", "at": now - 60000, "kind": "user", "by": "person", "text": "Show the canary image."},
+    {"id": "cmo2", "at": now - 20000, "kind": "done", "summary": "media ok", "media": [f"{up}/canary.png"], "links": [], "nextSteps": []},
+])
+write_ev("canary-handover", [
+    {"id": "ch1", "at": now - 90000, "kind": "user", "by": "person", "text": "Remember ORCA-5150."},
+    {"id": "ch2", "at": now - 70000, "kind": "done", "summary": "noted", "links": [], "nextSteps": []},
+    {"id": "ch3", "at": now - 50000, "kind": "activity", "act": "provider", "text": "Model: Codex"},
+    {"id": "ch4", "at": now - 30000, "kind": "user", "by": "person", "text": "Which code word did I ask you to remember?"},
+    {"id": "ch5", "at": now - 10000, "kind": "done", "summary": "The code word is ORCA-5150.", "links": [], "nextSteps": []},
+])
+PY
 # The welcome tour is done: a fresh data folder would open the app on its first step, over every page the shots go to.
 echo "{\"marks\":{},\"finishedAt\":$NOW,\"finishedBy\":\"person\"}" > "$DATA/onboarding.json"
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -396,6 +498,26 @@ voice_shots2() { # queued reply in the chat; the tap-to-record mic on the new ta
   shot 23-new-task-mic 8 -demoNew 1
   shot 25-new-task-locked 8 -demoNew 1 -demoNewVoice locked
 }
+chat_scenario_tests() {
+  local result="$DATA/chat-scenarios.xcresult"
+  rm -rf "$result" "$OUT/chat-scenarios"
+  local code=0
+  (cd "$ROOT/ios" && TEST_RUNNER_PAIR="$PAIR" TEST_RUNNER_API="http://$IP:$PORT" TEST_RUNNER_TOKEN="$TOKEN" \
+    xcodebuild test-without-building -project Taskdesk.xcodeproj -scheme Taskdesk -destination "id=$DEV" \
+    -derivedDataPath build -only-testing:TaskdeskUITests/ChatScenarioUITests -testLanguage en -testRegion US \
+    -resultBundlePath "$result" -quiet) || code=$?
+  xcrun xcresulttool export attachments --path "$result" --output-path "$OUT/chat-scenarios" 2>/dev/null || true
+  if [ "$code" != 0 ]; then
+    node "$ROOT/scripts/ios-test-failures.mjs" "$result" "iOS chat scenario UI tests" || true
+  fi
+  return "$code"
+}
+if [ "${SHOTS_ONLY:-}" = chat-scenarios ]; then
+  chat_scenario_tests
+  rc=$?
+  kill %1 2>/dev/null || true; wait %1 2>/dev/null || true
+  exit "$rc"
+fi
 if [ "${SHOTS_ONLY:-}" = gestures ]; then
   # The card's swipes with real touches (ios/TaskdeskUITests), recorded: $OUT/gestures.mp4. TASK picks the demo task.
   xcrun simctl io "$DEV" recordVideo --codec h264 --force "$OUT/gestures.mp4" &
@@ -597,6 +719,18 @@ if [ "${SHOTS_ONLY:-}" = issues ]; then issue_shots; kill %1 2>/dev/null || true
 quote_shots() { shot 41-reply-quote 10 -demoOpen demo-quote -demoQuote q4; }
 if [ "${SHOTS_ONLY:-}" = quote ]; then quote_shots; kill %1 2>/dev/null || true; exit 0; fi
 if [ "${SHOTS_ONLY:-}" = cards ]; then cards_shots; kill %1 2>/dev/null || true; exit 0; fi
+# One launch with staggered responses so every shot follows the same provider load.
+if [ "${SHOTS_ONLY:-}" = provider-progress ]; then
+  # Simulator launch time varies. Sample through startup and both replies instead of
+  # assuming the view has appeared a fixed number of seconds after simctl launch.
+  shot 84-providers-00 2 -demoSettings 1 -demoAccounts progress
+  for frame in {01..16}; do
+    sleep 2
+    xcrun simctl io "$DEV" screenshot "$OUT/84-providers-$frame.png"
+  done
+  kill %1 2>/dev/null || true
+  exit 0
+fi
 model_shots() { # the model picker (ModelPicker.swift): ♥, then the Claude tab
   for kind in codex antigravity acp; do
     shot "84-accounts-$kind" 10 -demoSettings 1 -demoAccounts "$kind"
@@ -754,6 +888,7 @@ const ev = JSON.parse(require("fs").readFileSync(0, "utf8"));
 if (!ev.some((e) => e.kind === "user" && e.text === "Acme Support")) { console.error("text ask: no reply", JSON.stringify(ev.filter((e) => e.kind === "user"))); process.exit(1); }
 if (!ev.find((e) => e.id === "t3")?.answered) { console.error("text ask: card not answered"); process.exit(1); }
 console.log("text ask: reply sent, card answered");'
+chat_scenario_tests
 # Last: these switch the app to its in-app demo.
 if full; then issue_shots; fi
 if full; then bot_team_shots; fi

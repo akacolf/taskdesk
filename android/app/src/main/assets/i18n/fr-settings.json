@@ -771,5 +771,6 @@
   "{n} % of its CPU in use": "{n} % de son processeur utilisé",
   "Level: {level}": "Niveau : {level}",
   "This address is reachable only on your private network (the Taskdesk network), so CI, Sentry or a form on the internet cannot reach it. Put a reverse proxy with a public name in front of Taskdesk and add that name to TASKDESK_PUBLIC_HOSTS; the URLs then use it.": "Cette adresse n’est accessible que sur votre réseau privé (le réseau Taskdesk), donc la CI, Sentry ou un formulaire sur Internet ne peuvent pas la joindre. Placez un proxy inverse avec un nom public devant Taskdesk et ajoutez ce nom à TASKDESK_PUBLIC_HOSTS ; les URL l’utiliseront alors.",
-  "Set up the Taskdesk network on this server first: people join it with a code.": "Configurez d’abord le réseau Taskdesk sur ce serveur : les personnes le rejoignent avec un code."
+  "Set up the Taskdesk network on this server first: people join it with a code.": "Configurez d’abord le réseau Taskdesk sur ce serveur : les personnes le rejoignent avec un code.",
+  "Checking providers…": "Vérification des fournisseurs…"
 }

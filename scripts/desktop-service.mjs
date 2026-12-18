@@ -8,7 +8,8 @@
 //                                       lockfile, without the big native CLIs Taskdesk does not run from here (`PRUNE`)
 //     runtime/                          Node.js itself (pinned in scripts/desktop-node.json, SHA-256 checked): bin/node,
 //                                       npm and npx (connectors start with npx), on the service's PATH
-//     bin/taskdesk                      the kit's command with that Node (for the service's PATH)
+//     bin/dreamshift, bin/taskdesk      the kit's command with that Node (for the service's PATH), under its name and
+//                                       its old one (kit/lib/cliname.mjs)
 //     BUILD.json                        version and commit of the build
 //
 // Why a Node of its own and not Electron's (ELECTRON_RUN_AS_NODE): agents, the kit and connectors start `node` and
@@ -196,14 +197,17 @@ export function nodeTarball(pin, platform, arch) {
   return { name, url: `https://nodejs.org/dist/v${pin.version}/${name}`, sha256 };
 }
 
-/** The `bin/taskdesk` wrapper: the kit's command with the app's own Node, also through a link to it. */
-export const KIT_WRAPPER = `#!/bin/sh
-# taskdesk (the kit's command) with the desktop app's own Node. Written by scripts/desktop-service.mjs.
+/** The `bin/<name>` wrapper: the kit's command (kit/bin/<name>) with the app's own Node, also through a link to it. */
+export const kitWrapper = (name) => `#!/bin/sh
+# ${name} (the kit's command) with the desktop app's own Node. Written by scripts/desktop-service.mjs.
 f="$0"
 while [ -L "$f" ]; do l="$(readlink "$f")"; case "$l" in /*) f="$l" ;; *) f="$(dirname "$f")/$l" ;; esac; done
 d="$(cd "$(dirname "$f")/.." && pwd)"
-exec "$d/runtime/bin/node" "$d/kit/bin/taskdesk" "$@"
+exec "$d/runtime/bin/node" "$d/kit/bin/${name}" "$@"
 `;
+/** The command, dreamshift; its old name taskdesk (a shim in the kit) gets a wrapper of its own until it goes. */
+export const KIT_WRAPPER = kitWrapper('dreamshift');
+export const KIT_COMMANDS = ['dreamshift', 'taskdesk'];
 
 const sha256File = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const cacheDir = () => path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'taskdesk-build');
@@ -378,7 +382,7 @@ export async function stageService({ dest, platform, cpus, version, node, root =
   // 3. Node, and the kit's command with it.
   await node(path.join(dest, 'runtime'));
   fs.mkdirSync(path.join(dest, 'bin'), { recursive: true });
-  fs.writeFileSync(path.join(dest, 'bin', 'taskdesk'), KIT_WRAPPER, { mode: 0o755 });
+  for (const name of KIT_COMMANDS) fs.writeFileSync(path.join(dest, 'bin', name), kitWrapper(name), { mode: 0o755 });
 
   const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout?.trim() || null;
   fs.writeFileSync(path.join(dest, 'BUILD.json'), `${JSON.stringify({ version, commit, node: NODE_PIN.version }, null, 2)}\n`);

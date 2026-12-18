@@ -48,7 +48,8 @@ enum NetLinks {
     }
 
     /// The canonical share link (server/meshshare.ts `shareDeepLink`): opens in every app.
-    static func shareLink(_ id: String) -> String { "taskdesk://netshare/\(id)" }
+    /// Its scheme is `DeepLink.linkScheme` (still `taskdesk`: older apps only open that).
+    static func shareLink(_ id: String) -> String { "\(DeepLink.linkScheme)://netshare/\(id)" }
 
     /// The page part of a link: path (with a leading `/`), query and fragment.
     private static func pageOf(_ path: String, _ search: String = "", _ hash: String = "") -> String {
@@ -62,7 +63,8 @@ enum NetLinks {
     }
 
     static func route(_ raw: String, _ ctx: NetCtx) -> NetLink {
-        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // `dreamshift://…` is the same deep link as `taskdesk://…` (DeepLink).
+        let s = DeepLink.canonical(raw).trimmingCharacters(in: .whitespacesAndNewlines)
         if s.isEmpty { return .web }
         // The app's deep link. `taskdesk://share?id=…` (no id in the path) is the share extension's: not ours.
         if let d = s.wholeMatch(of: #/taskdesk:\/\/(netshare|share)\/([^\/?#]+)(\/[^?#]*)?(\?[^#]*)?(#.*)?/#.ignoresCase()) {

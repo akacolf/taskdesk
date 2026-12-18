@@ -28,7 +28,7 @@
 // needs them to match a site and to list them); everything else is sealed.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createECDH, createHash, randomBytes, randomInt } from 'node:crypto';
+import { createECDH, createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
 import { DATA_DIR } from './store.ts';
 import { type Sealed, aadFor, isSealed, keyCode as keyCodeOf, open, seal } from './sealed.ts';
 import { type Manager, decodeToken, encodeToken, managerFor } from './pwmanagers.ts';
@@ -106,6 +106,8 @@ export type StoredItem = {
   exp?: string;
   /** Where it came from (an import or a connected vault): updating the same item again instead of adding a copy. */
   source?: string;
+  /** Per field, keyed hash of what a connected vault last gave: a sync overwrites a field only when it changed there. */
+  synced?: Record<string, string>;
   createdAt: number;
   updatedAt: number;
   fields: Partial<Record<Field, Sealed>>;
@@ -940,11 +942,13 @@ export function itemsOf(person: string, slug: unknown) {
 // ---------- import ----------
 
 const sourceKey = (kind: string, parts: string[]) => `${kind}:${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 24)}`;
+const syncHash = (key: string, source: string, field: string, value: string) =>
+  createHmac('sha256', key).update(`${source}\u0000${field}\u0000${value}`).digest('base64url');
 
 /** Imported items (pwimport.ts) into a vault. The same item imported again (same source id, or the same title,
  *  websites and username) is updated, not added twice. */
 /** `addOnly` (an agent's import): items already in the vault stay as they are (counted as skipped), only new ones go in. */
-export function importItems(person: string, slug: unknown, items: ImportedItem[], origin: string, addOnly = false): { added: number; updated: number; failed: number; kept?: number } {
+export function importItems(person: string, slug: unknown, items: ImportedItem[], origin: string, addOnly = false, syncKey?: string): { added: number; updated: number; failed: number; kept?: number } {
   const v = mustRead(person, slug);
   let added = 0;
   let updated = 0;
@@ -961,14 +965,41 @@ export function importItems(person: string, slug: unknown, items: ImportedItem[]
       kept++;
       continue;
     }
-    const had = v.items.some((x) => x.source === key);
-    if (had && addOnly) {
+    const existing = v.items.find((x) => x.source === key);
+    if (existing && addOnly) {
       kept++;
       continue;
     }
     try {
-      applyItem(person, v, { kind: it.kind, title: it.title, urls: it.urls.length ? it.urls : undefined, folder: it.folder, username: it.username, password: it.password, otp: it.totp, notes: it.notes, card: it.card }, key, Date.now());
-      if (had) updated++;
+      const input: ItemInput = { kind: it.kind, title: it.title, urls: it.urls.length ? it.urls : undefined, folder: it.folder };
+      let synced: Record<string, string> | undefined;
+      if (syncKey) {
+        synced = {};
+        const prev = existing?.synced;
+        const vals: Record<'username' | 'password' | 'otp' | 'notes', string | undefined> = {
+          username: it.username,
+          password: it.password,
+          otp: it.totp,
+          notes: it.notes,
+        };
+        for (const f of ['username', 'password', 'otp', 'notes'] as const) {
+          const h = syncHash(syncKey, key, f, vals[f] ?? '');
+          synced[f] = h;
+          if (prev?.[f] !== h) input[f] = vals[f];
+        }
+        const cardHash = syncHash(syncKey, key, 'card', it.card ? JSON.stringify(it.card) : '');
+        synced.card = cardHash;
+        if (prev?.card !== cardHash) input.card = it.card;
+      } else {
+        input.username = it.username;
+        input.password = it.password;
+        input.otp = it.totp;
+        input.notes = it.notes;
+        input.card = it.card;
+      }
+      const saved = applyItem(person, v, input, key, Date.now());
+      if (synced) saved.synced = synced;
+      if (existing) updated++;
       else added++;
     } catch {
       failed++;
@@ -1010,7 +1041,7 @@ export async function copyConnected(person: string, from: unknown, to: unknown, 
   for (const { meta, secrets: s } of logins.slice(0, 5000)) {
     if (meta) items.push({ kind: 'login', title: meta.title, urls: meta.hosts.map((h) => `https://${h}`), username: s.username, password: s.password, totp: s.otp, sourceId: `${src.slug}/${meta.id}`, folder: src.name });
   }
-  const r = importItems(person, v.slug, items, `connected:${src.manager}`);
+  const r = importItems(person, v.slug, items, `connected:${src.manager}`, false, token);
   const after = mustRead(person, v.slug);
   after.from = { vault: src.slug, sync, at: Date.now(), count: items.length, ...(failed ? { error: `${failed} items could not be read` } : {}) };
   write(person, after);

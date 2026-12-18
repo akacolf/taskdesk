@@ -77,7 +77,7 @@ button > svg, .icon-btn svg, .rowact svg { display: block; flex: none; }
 .chat { --chat-gutter: 28px; position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .chat-head button, .chat-head input, .chat-head .chip { -webkit-app-region: no-drag; }
 .chat-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.title-btn { border: 0; background: none; padding: 3px 6px; margin-left: -6px; border-radius: var(--radius-xs); font-weight: 600; font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 420px; display: inline-block; height: auto; text-align: left; }
+.title-btn { border: 0; background: none; padding: 3px 6px; margin-left: -6px; border-radius: var(--radius-xs); font-weight: 600; font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: clip; min-width: 0; max-width: 420px; display: inline-block; height: auto; text-align: left; }
 .title-btn:hover { background: var(--surface-hover); }
 .rename { font: inherit; font-weight: 600; border: 0; outline: none; background: var(--surface); box-shadow: 0 0 0 1.5px var(--action); border-radius: var(--radius-xs); padding: 3px 6px; width: 360px; color: var(--ink); }
 .chat-actions { display: flex; gap: 2px; flex: none; }
@@ -700,8 +700,6 @@ body.pane-dragging iframe, body.pane-dragging webview, body.pane-dragging .bp-st
 .psub-toggle { font-size: var(--fs-xs); margin-top: 4px; }
 .pmore { display: block; font-size: var(--fs-xs); margin-top: 6px; color: var(--ink-muted); }
 .pmore:hover { color: var(--ink); }
-.sub-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--ink); font-size: var(--fs-xs); cursor: pointer; }
-.sub-chip:hover { background: color-mix(in srgb, var(--live) 20%, transparent); }
 .msg-user .media { margin-top: 8px; }
 .msg-user .media-item video, .msg-user .media-thumb { max-width: 360px; width: auto; }
 .msg-user .media-thumb img { max-height: 260px; width: auto; max-width: 100%; }
@@ -1788,7 +1786,7 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
   .phone .side-list > .srow + .srow::before { content: ""; position: absolute; top: 0; left: calc(26px + var(--phone-chat-icon)); right: 0; border-top: 0.5px solid var(--line); }
   .phone .side-list > .srow::after { content: ""; position: absolute; right: 16px; top: 50%; width: 8px; height: 8px; border-right: 2px solid var(--ink-disabled); border-top: 2px solid var(--ink-disabled); transform: translateY(-50%) rotate(45deg); }
   .phone .side-list > .srow:active { background: var(--surface-hover); }
-  .phone .srow-title { font-size: var(--fs-lg); line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .phone .srow-title { font-size: var(--fs-lg); line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: clip; }
   .phone .srow-meta, .phone .srow-now { font-size: var(--fs-md); line-height: 20px; margin-top: 2px; }
   .phone .srow-time { font-size: var(--fs-sm); margin-top: 3px; }
   .phone .side-empty { padding: 32px 8px; text-align: center; font-size: var(--fs-base); }
@@ -1813,7 +1811,7 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
   .phone .phone-back svg { width: 20px; height: 20px; }
   .phone .chat-title { min-width: 0; flex: 1; }
   .phone .chat-title > :not(.title-btn):not(.rename) { display: none; }
-  .phone .title-btn { font-size: var(--fs-base); line-height: 19px; font-weight: 600; max-width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .phone .title-btn { font-size: var(--fs-base); line-height: 19px; font-weight: 600; max-width: 100%; text-align: left; overflow: hidden; text-overflow: clip; white-space: nowrap; }
   .phone .title-btn.open { white-space: normal; }
   .phone .chat-head .phone-back span { display: none; }
   .phone .chat-head { padding-top: calc(env(safe-area-inset-top) + 4px); padding-bottom: 4px; }
@@ -2053,7 +2051,7 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 22px; margin: 0 18px 2px 20px; font-size: var(--fs-xs); font-weight: 500; color: var(--ink-muted); min-height: 22px; }
 .side-list { flex: 1; overflow-y: auto; padding: 2px 10px 8px; }
 .srow { width: 100%; display: flex; align-items: center; gap: 7px; border: 0; background: none; text-align: left; position: relative; padding: 7px 8px; border-radius: var(--radius-sm); }
-.srow-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); }
+.srow-title { white-space: nowrap; overflow: hidden; text-overflow: clip; font-size: var(--fs-sm); }
 
 .logins-warn { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 7px 10px; color: var(--danger); font: inherit; font-size: var(--fs-xs); font-weight: 500; text-align: left; cursor: pointer; border-radius: var(--radius-sm); box-shadow: none; border: 1px solid var(--line); background: var(--surface); }
 
@@ -2176,10 +2174,10 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .phone .page-card { padding: 14px; }
 
 /* ⌘F: find in a task (ChatFind.tsx) */
-.chat-find { position: absolute; top: 10px; right: 16px; z-index: 30; display: flex; align-items: center; gap: 2px; height: 38px; padding: 0 4px 0 10px; background: var(--surface); border-radius: var(--radius-sm); box-shadow: var(--shadow-dialog); }
-.chat-find-icon { display: inline-grid; color: var(--ink-faint); margin-right: 6px; }
-.chat-find input { width: 200px; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: var(--fs-sm); }
-.chat-find-count { min-width: 64px; text-align: right; padding-right: 6px; font-size: var(--fs-xs); color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.chat-find { position: absolute; top: 10px; right: 16px; z-index: 30; display: flex; align-items: center; gap: 2px; max-width: calc(100% - 32px); height: 38px; padding: 0 4px 0 10px; background: var(--surface); border-radius: var(--radius-sm); box-shadow: var(--shadow-dialog); }
+.chat-find-icon { flex: none; display: inline-grid; color: var(--ink-faint); margin-right: 6px; }
+.chat-find input { min-width: 0; flex: 1 1 200px; width: 200px; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: var(--fs-sm); }
+.chat-find-count { flex: none; min-width: 64px; text-align: right; padding-right: 6px; font-size: var(--fs-xs); color: var(--ink-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chat-find-count.none { color: var(--danger); }
 
 .chat-find .icon-btn:disabled { opacity: .4; pointer-events: none; }
@@ -2217,7 +2215,7 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .apps-open:hover { background: none; }
 .apps-open:hover strong { text-decoration: underline; }
 .apps-open kbd { font-size: var(--fs-2xs); color: var(--ink-muted); }
-.apps-box { margin: 0 12px 8px; padding: 8px 8px 8px 12px; border-radius: var(--radius-sm); background: var(--surface); box-shadow: 0 0 0 1px var(--line); font-size: var(--fs-xs); color: var(--ink); display: flex; flex-direction: column; gap: 6px; }
+.apps-box { margin: 0 12px 8px; padding: 8px 8px 8px 12px; border-radius: var(--radius-sm); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font-size: var(--fs-xs); color: var(--ink); display: flex; flex-direction: column; gap: 6px; }
 .apps-box .apps-icon { display: inline-flex; justify-content: center; width: 14px; color: var(--ink-muted); flex: none; }
 .apps-head { display: flex; align-items: center; gap: 8px; }
 .apps-head strong { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2507,7 +2505,7 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .hire-item:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 .work-rmore .link-btn.danger:hover { color: var(--danger); }
 /* Hire a Bot: readiness badges, where it works, what comes next (web/HireBot.tsx). */
-.hire-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.hire-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: clip; white-space: nowrap; text-align: left; }
 .hire-badge { align-self: flex-start; flex: none; margin-top: 3px; }
 .hire-item .hire-badge { margin-top: 0; align-self: center; font-weight: 400; }
 
@@ -2976,7 +2974,8 @@ a.ib-at:hover { text-decoration: underline; }
 .seg-row > .seg { flex: 1 1 auto; margin: 0; min-width: 0; }
 /* Cramped with the filter button: tighter segments, a button as small as the segment bar is tall. */
 .seg-row { display: flex; align-items: center; margin: 2px 10px 6px 10px; gap: 4px; justify-content: flex-end; }
-.seg-row > .seg button { padding: 0 5px; gap: 5px; font-size: var(--fs-sm); }
+.seg-row > .seg button { padding: 0 5px; gap: 5px; height: 30px; font-size: var(--fs-sm); }
+.seg-row > .seg button > svg:not(.rim) { width: 22px; height: 22px; } /* design-lint: allow match optical size of 28px BotFace rim icon in Chats/Bots switch */
 @media (forced-colors: none) {
   .seg-row > .seg > button:focus-visible,
   .phone-seg > button:focus-visible,

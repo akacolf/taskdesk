@@ -24,6 +24,7 @@ import { cancelFullFlow, freshToken, getFullFlow, isFullFlow, scopesOf, startFul
 import { type SetupView, cancelSetupFlow, deleteFullLogin, writeFullLogin, claudeForSetup, deleteToken, getSetupFlow, isClaudeToken, readToken, startSetupToken, submitSetupCode, writeToken } from './tokenstore.ts';
 import { keychainDelete, keychainRead, keychainWrite } from '../kit/lib/secrets.mjs';
 import { renewSaved } from '../kit/lib/accounts.mjs';
+import { kitLink } from './kitcmd.ts';
 import {
   activeOf,
   autoSwitchOn,
@@ -559,8 +560,7 @@ export function noteRateLimit(info: LimitInfo, account: string | null = null) {
   saveUsage(email, { ...prev, [key]: { pct, resetsAt: toMs(info.resetsAt) ?? prev[key]?.resetsAt ?? null }, at: prev.at });
 }
 
-const KIT_LINK = path.join(os.homedir(), '.local/bin/taskdesk');
-const KIT = fs.existsSync(KIT_LINK) ? KIT_LINK : 'taskdesk';
+const KIT = kitLink() ?? 'dreamshift';
 
 function kit(args: string[]): Promise<{ ok: boolean; out: string }> {
   return new Promise((resolve) => {

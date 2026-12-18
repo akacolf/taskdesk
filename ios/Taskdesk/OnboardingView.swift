@@ -11,6 +11,9 @@ struct TourState: Decodable, Equatable {
     var steps: [Step]
     var current: String?
     var finished: Bool
+    var cloudWelcome: Bool?
+    var firstName: String?
+    var developer: Bool?
     /// After `finish` with `then: "agent"`: the setup session's task.
     var task: String?
     /// After `finish`: why no setup session started.
@@ -106,12 +109,13 @@ struct OnboardingView: View {
         [
             ModelChoice(id: "claude", label: "Claude", note: tr("Pro or Max plan."), go: tr("Sign in with Claude")),
             ModelChoice(id: "codex", label: "ChatGPT", note: tr("Plus or Pro plan."), go: tr("Sign in with ChatGPT")), // i18n-ignore: a name
-            ModelChoice(id: "antigravity", label: "Google Gemini", note: tr("A Google account."), go: tr("Sign in with Google")), // i18n-ignore: a name
+            ModelChoice(id: "antigravity", label: "Google Gemini", note: "", go: tr("Sign in with Google")), // i18n-ignore: a name
             ModelChoice(id: "openrouter", label: "OpenRouter", note: tr("Pay per use, or free with Ollama or LM Studio."), go: tr("Continue")),
         ]
     }
 
     @State private var flow = SetupFlow.begin(SetupFlow.phoneOnServer)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tour: TourState?
     @State private var busy = false
     @State private var error: String?
@@ -137,11 +141,15 @@ struct OnboardingView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    SetupPhaseBar(flow: flow, ctx: Self.ctx)
-                    if tour == nil {
-                        if error == nil { VStack(alignment: .leading, spacing: 12) { SkeletonRows(count: 3) }.padding(.top, 24) }
+                    if tour?.cloudWelcome == true && !replay {
+                        cloudWelcome
                     } else {
-                        screen
+                        SetupPhaseBar(flow: flow, ctx: Self.ctx)
+                        if tour == nil {
+                            if error == nil { VStack(alignment: .leading, spacing: 12) { SkeletonRows(count: 3) }.padding(.top, 24) }
+                        } else {
+                            screen
+                        }
                     }
                     if let error { Text(error).font(.footnote).foregroundStyle(Palette.danger).textSelection(.enabled) }
                 }
@@ -174,6 +182,21 @@ struct OnboardingView: View {
 
     // MARK: Screens
 
+    private var cloudWelcome: some View {
+        VStack(spacing: 18) {
+            BotFaceView(face: BotGlyph.defaultFace, size: 104, state: reduceMotion ? .idle : .working)
+                .accessibilityHidden(true)
+            Text(tr("Welcome to Taskdesk Cloud"))
+                .font(.title.bold()).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
+            Text(tr("Give your AI agents a task and they’ll keep working on your private server, even when you close the app."))
+                .foregroundStyle(Palette.inkMuted)
+            SetupPrimaryButton(title: tr("Continue"), busy: busy) { Task { await post(["action": "welcome"]) } }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+    }
+
     @ViewBuilder private var screen: some View {
         switch flow.at {
         case .hello?: hello
@@ -203,9 +226,7 @@ struct OnboardingView: View {
     private var model: some View {
         let choice = Self.choices.first { $0.id == pick } ?? Self.choices[0]
         return VStack(alignment: .leading, spacing: 14) {
-            heading(modelReady ? tr("Your AI account is connected") : tr("Connect your AI account"),
-                    modelReady ? tr("That is the one thing Taskdesk needs. Then an agent sets up the rest with you: your apps and the phone.")
-                        : tr("Your agents think with an AI subscription you already have. Sign in once; Taskdesk uses it for every chat."))
+            heading(modelReady ? tr("Your AI account is connected") : tr("Connect your AI account"), nil)
             if modelReady {
                 Label(tr("Ready"), systemImage: "checkmark.circle").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.live)
                 SetupPrimaryButton(title: tr("Continue"), busy: busy) { Task { await modelDone() } }
@@ -217,7 +238,7 @@ struct OnboardingView: View {
                     }
                 }
                 if opened == "claude" {
-                    AddClaudeCard { _ in Task { await checkReady() } }
+                    AddClaudeCard(connectorsByDefault: true) { _ in Task { await checkReady() } }
                 } else if let o = opened, o == "codex" || o == "antigravity" {
                     Notice(tone: .info) {
                         Text(tr("{name} signs in with a terminal on the server, which the phone does not have. Sign in from the desktop app or a browser in Settings › AI providers: this screen goes on by itself once it is connected.", ["name": choice.label]))
@@ -353,6 +374,7 @@ struct OnboardingView: View {
         guard tour == nil else { return }
         await post(["action": "steps", "steps": Self.screens])
         guard let t = tour else { return }
+        if name.isEmpty, let firstName = t.firstName { name = firstName }
         if t.finished || t.current == nil {
             guard replay else { return close() }
             await prefill()
@@ -361,6 +383,7 @@ struct OnboardingView: View {
             return
         }
         let target: ScreenId? = t.current == "use" ? .hello : t.current.flatMap { ScreenId(rawValue: $0) }
+        flow.answers.dev = t.developer
         if let target, target != flow.at, Self.screens.contains(target.rawValue) {
             flow = SetupFlow.jump(flow, to: target)
         }

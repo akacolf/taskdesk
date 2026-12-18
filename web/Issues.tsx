@@ -207,6 +207,8 @@ export function Due({ due, done }: { due?: string; done?: boolean }) {
 
 type Props = {
   tasks: Task[];
+  /** The chat list is in: before it, a to-do an agent works on would show "Let an agent do it" and then change. */
+  tasksLoaded?: boolean;
   multi: boolean;
   onOpenTask: (t: Task) => void;
   flash: (m: string, o?: { undo?: boolean }) => void;
@@ -220,7 +222,7 @@ type Props = {
 /** The groups made with + since the app was opened: Mine shows them while they are still empty. */
 let madeGroups: string[] = [];
 
-export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = false, onBeside }: Props) {
+export function IssuesPage({ tasks, tasksLoaded = true, multi, onOpenTask, flash, onBack, side = false, onBeside }: Props) {
   const tr = useT();
   const [data, setData] = useState<IssueList | null>(null);
   // Advanced's layout (this device): the list by default, the board when picked (V, Display).
@@ -253,13 +255,17 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   // Simple checklist or the advanced page: the person's own setting (`todoStyle`), read the same way.
   const [style, setStyleState] = useState<TodoStyle>("simple");
   const simple = style === "simple";
+  // The list waits for these two as well as for the to-dos: else an advanced page first shows as the simple checklist,
+  // and Done first with the default window, and then changes. A failed read keeps the defaults.
+  const [settingsRead, setSettingsRead] = useState(false);
   useEffect(() => {
     let live = true;
     const read = () =>
       void api
         .settings()
         .then((s) => live && (setDoneWindowState(doneWindowOf(s.doneWindow)), setStyleState(todoStyleOf(s.todoStyle))))
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => live && setSettingsRead(true));
     read();
     window.addEventListener(SETTINGS_EVENT, read);
     return () => {
@@ -1309,7 +1315,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       </div>}
       {!simple && view === "board" && quick}
       <div className="is-body">
-        <div className="is-main">{!data ? <IssuesSkeleton simple={simple} view={view} showGroup={group === "all"} label={tr("Loading…")} /> : simple ? simpleList : view === "board" ? board : list}</div>
+        <div className="is-main">{!data || !settingsRead || !tasksLoaded ? <IssuesSkeleton simple={simple} view={view} showGroup={group === "all"} label={tr("Loading…")} /> : simple ? simpleList : view === "board" ? board : list}</div>
         {current && (
           <Detail
             key={current.id}

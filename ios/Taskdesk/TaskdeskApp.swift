@@ -33,7 +33,7 @@ struct TaskdeskApp: App {
         #if DEBUG
         // Simulator walkthroughs: `-demoPair taskdesk://pair?…` pairs straight with a local test server, without the
         // alert (debug builds only, Pairing.harnessLink).
-        if let s = UserDefaults.standard.string(forKey: "demoPair"), let url = URL(string: s), let p = Pairing.harnessLink(url) ?? Pairing.from(url: url) { p.save() }
+        if let s = UserDefaults.standard.string(forKey: "demoPair"), let url = URL(string: DeepLink.canonical(s)), let p = Pairing.harnessLink(url) ?? Pairing.from(url: url) { p.save() }
         // `-demoApp 1`: the built-in demo ("Try the demo"), so screenshots need no Taskdesk of their own.
         if UserDefaults.standard.bool(forKey: "demoApp") { Demo.reset(); Demo.pairing.save() }
         #endif
@@ -51,7 +51,9 @@ struct TaskdeskApp: App {
             .toggleStyle(LiveSwitchStyle())
             // Every link (cards, messages): Safari, or Safari's in-app view when Settings › App › Links says so.
             .environment(\.openURL, RootLinks.open)
-            .onOpenURL { url in
+            .onOpenURL { opened in
+                // `dreamshift://` (the new name) is the same link as `taskdesk://`: every check below sees that form.
+                let url = DeepLink.canonical(opened)
                 // otpauth://: a verification code to keep (a site's QR code, iOS's "Set Up Verification Codes Using").
                 if url.scheme?.lowercased() == "otpauth" {
                     if store.pairing != nil { code = CodeLink(url: url.absoluteString) }

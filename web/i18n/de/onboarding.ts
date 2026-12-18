@@ -2,6 +2,19 @@
 // The welcome tour, model and GitHub sign-in, setup checklist (incl. the server's setup items, server/setupitems.ts),
 // import from your computer, subscriptions order, connector catalog and Connectors per folder.
 export const DE_ONBOARDING: Record<string, string> = {
+  "Give an agent a task": "Gib einem Agenten eine Aufgabe",
+  "Start a chat with a goal and any files or links it needs. Your agent works in the background. Check Needs you for questions and results.": "Starte einen Chat mit einem Ziel und den nötigen Dateien oder Links. Dein Agent arbeitet im Hintergrund. Fragen und Ergebnisse findest du unter Braucht dich.",
+  "Let Bots handle recurring work": "Lass Bots wiederkehrende Arbeit erledigen",
+  "Give a Bot a standing job and a schedule. This one checks for dependency updates every night.": "Gib einem Bot einen festen Auftrag und einen Zeitplan. Dieser prüft jede Nacht, ob es Updates für Abhängigkeiten gibt.",
+  "Show To-dos": "To-dos zeigen",
+  "Keep track in To-dos": "Behalte deine To-dos im Blick",
+  "See what’s open, who owns it, and what’s due. Open a to-do to see its details and related chats.": "Sieh nach, was offen und fällig ist und wer zuständig ist. Öffne ein To-do für Details und zugehörige Chats.",
+  "Try shortcuts": "Tastenkürzel ausprobieren",
+  "Practice shortcuts": "Tastenkürzel üben",
+  "Press {key}": "{key} drücken",
+  "Welcome to Taskdesk Cloud": "Willkommen bei Taskdesk Cloud",
+  "Give your AI agents a task and they’ll keep working on your private server, even when you close the app.": "Gib deinen KI-Agenten eine Aufgabe. Sie arbeiten auf deinem privaten Server weiter, auch wenn du die App schließt.",
+  "Could not save your progress. Try again.": "Dein Fortschritt konnte nicht gespeichert werden. Versuch es noch einmal.",
   // Tour, sign-in, checklist, import, connectors (web)
   "Step {n} of {total}": "Schritt {n} von {total}",
   "Welcome": "Willkommen",

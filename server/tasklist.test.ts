@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { randomBytes } from 'node:crypto';
 import zlib from 'node:zlib';
 import { parseBriefTitle } from './firsttitle.ts';
 import { nowOf } from './now.ts';
@@ -129,6 +130,20 @@ test('jsonCached: gzip when accepted, an ETag, and 304 for an unchanged body', a
     assert.equal(plain.status, 200);
     assert.equal(plain.headers['content-encoding'], undefined);
     assert.equal(JSON.parse(plain.body.toString()).length, 200);
+  } finally {
+    srv.close();
+  }
+});
+
+test('jsonCached: a large list survives multiple gzip output buffers', async () => {
+  const body = Array.from({ length: 800 }, (_, i) => task(String(i), { prompt: randomBytes(1024).toString('base64') }));
+  const srv = http.createServer((req, res) => void jsonCached(req, res, body));
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const port = (srv.address() as { port: number }).port;
+    const res = await fetch(`http://127.0.0.1:${port}/`, { headers: { 'accept-encoding': 'gzip' } });
+    assert.equal(res.headers.get('content-encoding'), 'gzip');
+    assert.deepEqual(await res.json(), body);
   } finally {
     srv.close();
   }

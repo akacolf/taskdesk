@@ -326,7 +326,14 @@ struct BotsBoardView: View {
                 }
             }
             if tree.isEmpty && store.loaded {
-                Text(isFiltered ? tr("No Bots match this filter.") : tr("No Bots yet."))
+                Group {
+                    if isFiltered {
+                        Text(tr("No Bots match this filter."))
+                    } else {
+                        Button { showHire = true } label: { Label(tr("New Bot"), systemImage: "plus") }
+                            .buttonStyle(.bordered).disabled(store.offline)
+                    }
+                }
                     .font(.subheadline).foregroundStyle(Palette.inkFaint).frame(maxWidth: .infinity).padding(.vertical, 40)
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }

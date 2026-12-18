@@ -47,6 +47,7 @@ export function decideFakeReply(req) {
   const reportDone = toolName(req, 'report_done');
   const askUser = toolName(req, 'ask_user');
   const cardAnswer = toolName(req, 'card_answer');
+  const decisions = toolName(req, 'decisions');
 
   // Follow-up after a tool call returned its result.
   if (last?.role === 'tool') {
@@ -61,6 +62,14 @@ export function decideFakeReply(req) {
         let args = {};
         try { args = JSON.parse(call?.function?.arguments ?? '{}'); } catch {}
         return { text: 'Sure.', calls: [{ name: fn, args }] };
+      }
+      return { text: '' };
+    }
+    if (fn === decisions) {
+      let args = {};
+      try { args = JSON.parse(call?.function?.arguments ?? '{}'); } catch {}
+      if (Array.isArray(args.status) && args.status.length) {
+        return { calls: [{ name: reportDone, args: { summary: 'Stack decided: MERGE-PR-1, HOLD-PR-2' } }] };
       }
       return { text: '' };
     }
@@ -174,6 +183,82 @@ export function decideFakeReply(req) {
       calls: [{
         name: cardAnswer,
         args: { question: qid, text: 'Plan A is the recommended option: EXPLAIN-OK-62.' },
+      }],
+    };
+  }
+
+  // 7c. Question card: form fields
+  if (body.includes('Canary: fill the form')) {
+    return {
+      calls: [{
+        name: askUser,
+        args: {
+          question: 'Canary: fill the form',
+          fields: [
+            { label: 'Workspace', placeholder: 'Name' },
+            { label: 'Code', placeholder: '1234', kind: 'code' },
+          ],
+        },
+      }],
+    };
+  }
+
+  // 7d. Question card: command to run
+  if (body.includes('Call ask_user now') && body.includes('Canary: run the check')) {
+    return {
+      calls: [{
+        name: askUser,
+        args: {
+          question: 'Canary: run the check',
+          commands: [{ label: 'Echo canary', command: 'echo CMD-OK-8412' }],
+        },
+      }],
+    };
+  }
+
+  // 7e. Decision stack picks arrived: mark both cards done, then report_done on tool follow-up
+  if (body.includes('[Decision stack') && body.includes('MERGE-PR-1') && body.includes('HOLD-PR-2')) {
+    return {
+      calls: [{
+        name: decisions,
+        args: {
+          status: [
+            { id: 'pr-1', state: 'done', note: 'Merged' },
+            { id: 'pr-2', state: 'done', note: 'Held' },
+          ],
+        },
+      }],
+    };
+  }
+
+  // 7f. Decision stack: create two cards
+  if (body.includes('decisions tool now') && body.includes('Canary stack') && body.includes('pr-1')) {
+    return {
+      calls: [{
+        name: decisions,
+        args: {
+          title: 'Canary stack',
+          add: [
+            {
+              id: 'pr-1',
+              question: 'Merge PR #1?',
+              explain: 'Small docs fix.',
+              options: [
+                { label: 'Merge', reply: 'MERGE-PR-1' },
+                { label: 'Hold', reply: 'HOLD-PR-1' },
+              ],
+            },
+            {
+              id: 'pr-2',
+              question: 'Merge PR #2?',
+              explain: 'Small test fix.',
+              options: [
+                { label: 'Merge', reply: 'MERGE-PR-2' },
+                { label: 'Hold', reply: 'HOLD-PR-2' },
+              ],
+            },
+          ],
+        },
       }],
     };
   }

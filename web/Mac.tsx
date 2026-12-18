@@ -14,7 +14,7 @@ import { RowMenu, rowMenuOpen } from './RowMenu.tsx';
 import { clientOs, computerLabel, computerName } from "./device.ts";
 import { approvalWays, approvalKey } from "./approvalways.ts";
 import { inOverlay, isTyping } from './typing.ts';
-import { Badge, Dot, Notice, Segmented, Select, Skeleton, Switch, Kbd, Shimmer } from "./ui.tsx";
+import { Badge, Dot, Notice, Segmented, Select, SetRowsSkeleton, Skeleton, Switch, Kbd, Shimmer } from "./ui.tsx";
 import { getLang, t, useT, useTN } from './i18n.ts';
 import { buttonClass } from './ui/classes.ts';
 import { Button as UiButton } from "./components/ui/button.tsx";
@@ -234,15 +234,18 @@ function ChromeBridgeRow({ online }: { online: boolean }) {
   const [steps, setSteps] = useState<{ dir: string; opened: boolean; mode: "mac" | "zip" } | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  // The first answer is still on its way: the row shimmers instead of saying "Not connected" with a Connect button.
+  const [failed, setFailed] = useState(false);
 
   const load = useCallback(() => {
     api.chromeBridge().then((next) => {
       setSt(next);
+      setFailed(false);
       if (next.connected) {
         setSteps(null);
         setOffer(null);
       }
-    }).catch(() => {});
+    }).catch(() => setFailed(true));
   }, []);
 
   useEffect(() => {
@@ -335,6 +338,7 @@ function ChromeBridgeRow({ online }: { online: boolean }) {
   };
 
   const connected = !!st?.connected;
+  const reading = st === null && !failed;
   const tabLabel = st?.tabCount != null ? tr(st.tabCount === 1 ? "{n} tab" : "{n} tabs", { n: st.tabCount }) : "";
   const claimLabel = st?.claims.length ? tr("{n} in use", { n: st.claims.length }) : "";
   const badgeText = connected ? [tr("Connected"), tabLabel, claimLabel].filter(Boolean).join(" · ") : tr("Not connected");
@@ -356,7 +360,7 @@ function ChromeBridgeRow({ online }: { online: boolean }) {
       <div className="mrow-main">
         <Dot tone={connected ? "ok" : "wait"} />
         <span className="set-label">{tr("Your Chrome")}</span>
-        <Badge tone={connected ? "ok" : "neutral"}>{badgeText}</Badge>
+        {reading ? <Skeleton shape="block" className="sk-badge" /> : <Badge tone={connected ? "ok" : "neutral"}>{badgeText}</Badge>}
         {!connected && storeUrl && (
           <UiButton asChild variant="outline" size="sm" className={buttonClass("outline", "sm")}>
             <a href={storeUrl} target="_blank" rel="noreferrer" data-tip={tr(st?.storeChannel === "beta" ? "Install Taskdesk Beta from the Chrome Web Store: this server is on the beta channel, so it gets new versions first" : "Install the Taskdesk extension from the Chrome Web Store")}>
@@ -364,7 +368,7 @@ function ChromeBridgeRow({ online }: { online: boolean }) {
             </a>
           </UiButton>
         )}
-        {!connected && (
+        {!connected && !reading && (
           <Button variant="primary" size="sm" busy={busy === "code"} disabled={!!busy && busy !== "code"} onClick={() => void connectCode()} tip={tr("Makes a one-time connect code (10 minutes). The extension asks you before it connects")}>
             {tr("Connect")}
           </Button>
@@ -760,7 +764,9 @@ export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: (
   // A failure drops the overlay (the old state shows again) and shows the error.
   type Over = { auto?: boolean; pendingGone?: string; unpaired?: string; refusedGone?: string };
   const [over, setOver] = useState<Over>({});
-  useEffect(() => void refreshMac(), []);
+  // Until the first read is back the dialog shimmers (no cached page yet), instead of opening on a bare title.
+  const [read, setRead] = useState(false);
+  useEffect(() => void refreshMac().finally(() => setRead(true)), []);
   const act = useCallback(async (p: () => Promise<unknown>, o: Over) => {
     setOver((x) => ({ ...x, ...o }));
     setError("");
@@ -826,6 +832,11 @@ export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: (
           <h2>{tr("Your computer")}</h2>
         </div>
         {error && <Notice tone="danger" inline>{error}</Notice>}
+        {mac === null && !read && (
+          <div className="mgroup">
+            <SetRowsSkeleton rows={3} label={tr("Loading…")} />
+          </div>
+        )}
         {mac?.side === "mac" && (
           <div className="mgroup">
             <div className="mrow set-row" data-tip={tr("Trust it and see the log in Taskdesk on the server")}>
@@ -1242,12 +1253,13 @@ export const MAC_TASKS = { default: 3, min: 1, max: 999 };
  *  anti-bot check, or anything else that fails there, retry it on the paired computer first while it is online. On by default. */
 function CaptchaOnComputerRow({ cw }: { cw: string }) {
   const tr = useT();
-  const [on, setOn] = useState(true);
+  // null: the setting is still on its way (the switch shimmers rather than showing On and then flipping).
+  const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => {
-    void api.settings().then((v) => setOn(v.captchaOnComputer !== false)).catch(() => {});
+    void api.settings().then((v) => setOn(v.captchaOnComputer !== false)).catch(() => setOn(true));
   }, []);
   const toggle = useCallback((next: boolean) => {
-    const was = on;
+    const was = on ?? true;
     record(t(next ? "Retry failed browser steps on my {cw}: on" : "Retry failed browser steps on my {cw}: off", { cw: t(cw) }), () => {
       setOn(was);
       return api.saveSettings({ captchaOnComputer: was });
@@ -1260,7 +1272,7 @@ function CaptchaOnComputerRow({ cw }: { cw: string }) {
       <Label htmlFor="captcha-on-computer" className="set-label">
         {tr("Retry failed browser steps on my {cw}", { cw: tr(cw) })}
       </Label>
-      <Switch id="captcha-on-computer" checked={on} onCheckedChange={toggle} />
+      {on === null ? <Skeleton shape="block" className="sk-switch" /> : <Switch id="captcha-on-computer" checked={on} onCheckedChange={toggle} />}
     </div>
   );
 }

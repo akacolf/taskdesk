@@ -50,6 +50,7 @@ data class PwVault(
     val level: String = "free",
     val logins: Int = 0,
     val cards: Int = 0,
+    val passkeys: Int = 0,
     val notes: Int = 0,
     val archived: Int = 0,
     val onPhone: Boolean = false,
@@ -368,7 +369,7 @@ object Passwords {
             val live = v.items.filter { !it.archived }
             PwVault(
                 slug = v.slug, name = v.name, level = v.level,
-                logins = live.count { it.kind == "login" }, cards = live.count { it.kind == "card" }, notes = live.count { it.kind == "note" },
+                logins = live.count { it.kind == "login" }, cards = live.count { it.kind == "card" }, passkeys = live.count { it.kind == "passkey" }, notes = live.count { it.kind == "note" },
                 archived = v.items.size - live.size, from = v.from, publicKey = v.publicKey,
                 keep = v.keep?.takeIf { mine != null && it.kid == mine },
             )

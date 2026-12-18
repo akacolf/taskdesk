@@ -217,6 +217,8 @@ fun TaskListScreen(
     archiveSearchResults: List<TaskItem> = emptyList(),
     archiveSearchMore: Boolean = false,
     archiveSearchLoading: Boolean = false,
+    archiveSearchQuery: String = "",
+    archiveSearchFailed: Boolean = false,
     onArchiveSearch: (String, Boolean) -> Unit = { _, _ -> },
     /** Rename a chat from its row menu. */
     onRename: ((TaskItem, String) -> Unit)? = null,
@@ -451,7 +453,9 @@ fun TaskListScreen(
                     }
                     if (archiveSearching) {
                         val searchRows = TeamRule.filter(archiveSearchResults, who, viewer).filter { it.id !in hidden }.map { View.ARCHIVED to it }
-                        if (searchRows.isEmpty() && archiveSearchLoading) {
+                        val qTrim = query.trim()
+                        val searchPending = archiveSearchLoading || (archiveSearchQuery != qTrim && !archiveSearchFailed && !offline)
+                        if (searchPending && (searchRows.isEmpty() || archiveSearchQuery != qTrim)) {
                             items(4, key = { "arch-search-skel-$it" }) { i ->
                                 TaskRowSkeleton(i)
                                 HorizontalDivider(color = p.line, modifier = Modifier.padding(start = 16.dp))
@@ -463,7 +467,7 @@ fun TaskListScreen(
                         } else {
                             rowItems(searchRows)
                             if (archiveSearchMore) item(key = "arch-search-more-${archiveSearchResults.size}") {
-                                LaunchedEffect(archiveSearchResults.size, query) { onArchiveSearch(query.trim(), false) }
+                                LaunchedEffect(archiveSearchResults.size, query) { onArchiveSearch(qTrim, false) }
                                 SkeletonRows(2)
                             }
                         }

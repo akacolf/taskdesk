@@ -20,6 +20,8 @@ test('the other rules stay', () => {
   assert.equal(originAllowed('https://taskdesk.example.com', hosts, null), true);
   assert.equal(originAllowed('http://127.0.0.1:5270', hosts, null), true);
   assert.equal(originAllowed('http://taskdesk.localhost:5270', hosts, null), true);
+  // The product's new name too (Taskdesk is being renamed to Dreamshift); the old host name stays.
+  assert.equal(originAllowed('http://dreamshift.localhost:5270', hosts, null), true);
   assert.equal(originAllowed('https://evil.example', hosts, null), false);
   // Per-share origins must never be accepted as Taskdesk's own Origin (prevents cross-origin /ws takeover).
   assert.equal(originAllowed('http://0123456789abcdef.share.localhost:5270', hosts, null), false);
@@ -33,6 +35,8 @@ test('loopback pages only on the service port', () => {
   assert.equal(originAllowed('http://127.0.0.1:5270', [], null, ports), true);
   assert.equal(originAllowed('http://localhost:5270', [], null, ports), true);
   assert.equal(originAllowed('http://taskdesk.localhost:5270', [], null, ports), true);
+  assert.equal(originAllowed('http://dreamshift.localhost:5270', [], null, ports), true);
+  assert.equal(originAllowed('http://dreamshift.localhost:5173', [], null, ports), false);
   assert.equal(originAllowed('http://127.0.0.1:5173', [], null, ports), false);
   assert.equal(originAllowed('http://localhost:5173', [], null, ports), false);
   assert.equal(originAllowed('http://127.0.0.1:41000', [], null, ports), false);

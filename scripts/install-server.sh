@@ -46,6 +46,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# TASKDESK_* also as DREAMSHIFT_* (the product is being renamed; scripts/envalias.sh says which value wins).
+if [ -f "$ROOT/scripts/envalias.sh" ]; then . "$ROOT/scripts/envalias.sh"; dreamshift_env_mirror; fi
 USER_NAME=taskdesk
 HOME_DIR=/home/$USER_NAME
 BASE=/srv/taskdesk
@@ -495,7 +497,18 @@ kit_changes="$(rsync -rlpt --checksum --delete --chown=root:root --chmod=u+rwX,g
   --exclude test --exclude '.DS_Store' "$APP/kit/" "$KIT_DIR/" | grep -cE '^(>|c|\*deleting)' || true)"
 chown -R root:root "$KIT_DIR"
 chmod -R u+rwX,go+rX,go-w "$KIT_DIR"
-ln -sfn "$KIT_DIR/bin/taskdesk" /usr/local/bin/taskdesk
+# The command on everyone's PATH: dreamshift, and its old name taskdesk until 2027-06-30 (CLI_COMPAT_UNTIL in
+# kit/lib/cliname.mjs); after that date the old link goes. A file at either path that is not our link stays.
+if { [ ! -e /usr/local/bin/dreamshift ] && [ ! -L /usr/local/bin/dreamshift ]; } || [ "$(readlink /usr/local/bin/dreamshift)" = "$KIT_DIR/bin/dreamshift" ]; then
+  ln -sfn "$KIT_DIR/bin/dreamshift" /usr/local/bin/dreamshift
+else
+  warn "/usr/local/bin/dreamshift is not Taskdesk's: left as it is (run $KIT_DIR/bin/dreamshift)"
+fi
+if [ "${TASKDESK_COMPAT_TODAY:-$(date -u +%Y%m%d)}" -le 20270630 ]; then
+  ln -sfn "$KIT_DIR/bin/taskdesk" /usr/local/bin/taskdesk
+elif [ "$(readlink /usr/local/bin/taskdesk 2>/dev/null)" = "$KIT_DIR/bin/taskdesk" ]; then
+  rm -f /usr/local/bin/taskdesk
+fi
 install -m 0644 "$APP/deploy/taskdesk-gateway@.service" /etc/systemd/system/taskdesk-gateway@.service
 # Heavy-job slots (server/heavy.ts, kit/bin/heavy-slot): one folder every person's user can lock in, made again at
 # every boot. Sticky, and root makes the slot files (people only open them to read, for flock), so no user can plant a

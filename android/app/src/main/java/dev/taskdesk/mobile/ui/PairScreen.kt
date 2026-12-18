@@ -210,7 +210,7 @@ internal fun TypeCode(enabled: Boolean, onPair: (String) -> Boolean) {
     var busy by remember { mutableStateOf(false) }
     fun go() {
         if (busy || address.isBlank() && code.isBlank()) return
-        val link = listOf(code, address).firstOrNull { it.contains("taskdesk://") }
+        val link = listOf(code, address).firstOrNull { dev.taskdesk.mobile.DeepLink.mentions(it) } // taskdesk:// or dreamshift://
         if (link != null) {
             problem = if (onPair(link.trim())) null else tr("Not a Taskdesk code.")
             return

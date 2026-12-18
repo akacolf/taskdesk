@@ -56,12 +56,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Each link below also under the new name, dreamshift:// (DeepLink.kt makes it taskdesk:// for the handlers). The
+                 data elements of one filter combine as every scheme with every host, so with one host per filter the second
+                 scheme adds exactly dreamshift://<that host> and nothing else. -->
             <!-- An old pairing link (taskdesk://pair, a pairing over Tailscale): the app opens and says how to get a phone code. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="taskdesk" android:host="pair" />
+                <data android:scheme="dreamshift" />
             </intent-filter>
             <!-- An invite link of the Taskdesk network (Settings › Environments › Taskdesk network › Add a phone, docs/mesh.md). -->
             <intent-filter>
@@ -69,6 +73,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="taskdesk" android:host="join" />
+                <data android:scheme="dreamshift" />
             </intent-filter>
             <!-- A share link of a page on the server (docs/mesh.md "Pages and links", NetLinks.kt): taskdesk://netshare/<id>,
                  and the older taskdesk://share/<id>; it opens in the app's preview. -->
@@ -77,12 +82,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="taskdesk" android:host="netshare" />
+                <data android:scheme="dreamshift" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="taskdesk" android:host="share" />
+                <data android:scheme="dreamshift" />
             </intent-filter>
             <!-- A connector's sign-in in the in-app browser tab ends here (Settings › Connectors, server logins.ts APP_RETURN). -->
             <intent-filter>
@@ -90,6 +97,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="taskdesk" android:host="logins" />
+                <data android:scheme="dreamshift" />
             </intent-filter>
             <!-- The share sheet: text, links, photos and files from another app start a new task. -->
             <intent-filter>

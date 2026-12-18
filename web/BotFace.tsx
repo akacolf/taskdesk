@@ -2,7 +2,7 @@
 // editable in Bot settings ("g:smile:<color>" or legacy "g:<glyph>:<color>"). BotFaceEdit opens the picker on hover or focus.
 import type { Expression } from "./botface.ts";
 import { useEffect, useRef, useState, type AnimationEvent, type PointerEvent } from "react";
-import { statusShape } from "./icons.tsx";
+import { statusShape, useWaveSync } from "./icons.tsx";
 import type { StatusState } from "./ui/classes.ts";
 import { Button, Chip } from "./ui.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
@@ -188,6 +188,8 @@ function Rim({
   showStateBadge?: boolean;
   mascot?: boolean;
 }) {
+  // A working face moves on the shared working beat, in step with the row dots (useWaveSync in web/icons.tsx).
+  useWaveSync(state === "Working");
   const alertClass = alert ? ` rim-alert-${alert}` : "";
   const hasBadge = !mascot && showStateBadge && (alert != null || state === "Happy" || state === "Asleep");
   const cColor = mascot || !colorId ? undefined : colorId;

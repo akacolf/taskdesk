@@ -108,8 +108,8 @@
 .settings .mflat-item > .pcard:hover { background: color-mix(in srgb, var(--surface-hover) 55%, var(--set-box)); }
 .settings .mflat-item:first-child > .pcard { border-top-left-radius: var(--radius-lg); border-top-right-radius: var(--radius-lg); }
 .settings .mflat-item:last-child > .pcard { border-bottom-left-radius: var(--radius-lg); border-bottom-right-radius: var(--radius-lg); }
-.settings .mflat-item + .mflat-item > .pcard { background: linear-gradient(var(--line), var(--line)) 52px 0 / calc(100% - 52px) 1px no-repeat, var(--set-box); }
-.settings .mflat-item + .mflat-item > .pcard:hover { background: linear-gradient(var(--line), var(--line)) 52px 0 / calc(100% - 52px) 1px no-repeat, color-mix(in srgb, var(--surface-hover) 55%, var(--set-box)); }
+.settings .mflat-item + .mflat-item > .pcard { background: linear-gradient(var(--line), var(--line)) 60px 0 / calc(100% - 60px) 1px no-repeat, var(--set-box); }
+.settings .mflat-item + .mflat-item > .pcard:hover { background: linear-gradient(var(--line), var(--line)) 60px 0 / calc(100% - 60px) 1px no-repeat, color-mix(in srgb, var(--surface-hover) 55%, var(--set-box)); }
 .settings .pcard.has-trailing .pcard-menu { right: 10px; gap: 4px; }
 .settings .pcard .pcard-pick > .acct-head { grid-column: 1; grid-row: 1; padding-right: 0; }
 .settings .pcard .acct-head > * { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -131,6 +131,45 @@
   .settings .pcard.has-trailing .pcard-menu { top: 9px; transform: none; }
   .settings .pcard.has-trailing .acct-bars, .settings .pcard.has-trailing .acct-note { padding-left: 60px; }
   .settings .pcard .pcard-pick > .acct-bars, .settings .pcard .pcard-pick > .acct-note { grid-column: 1; grid-row: auto; text-align: left; margin-top: 4px; }
+}
+
+/* The priority list (ModelsPage): every row has the same columns, so names, states and bars line up down the list:
+   rank (grip + number) | logo + name (+ In use), the state and plan under it | the usage bars | Auto + ⋯ (absolute,
+   its room kept by the right padding). A long state ("Limited · resets …") is on the second line, never next to the
+   name, where it squeezed the name to one letter and ran into the bars. */
+.settings .mflat-item .pcard .pcard-pick { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 248px); grid-template-rows: auto auto auto; grid-template-areas: "lead head bars" "lead line bars" "lead note bars"; align-content: center; align-items: center; gap: 0 16px; min-height: 64px; padding: 10px 124px 10px 10px; }
+.settings .mflat-item .pcard .pcard-pick > .pcard-lead { grid-area: lead; display: flex; align-self: center; }
+.settings .mflat-item .pcard .pcard-pick > .acct-head { grid-area: head; align-self: end; display: flex; flex-wrap: nowrap; gap: 8px; padding: 0; min-width: 0; }
+.settings .mflat-item .pcard .acct-head > svg, .settings .mflat-item .pcard .acct-head > img, .settings .mflat-item .pcard .acct-head > .badge, .settings .mflat-item .pcard .acct-head > .pcard-skel-logo { flex: none; overflow: visible; }
+/* A row still loading (FlatProviderList `pending`): the real row's columns, shimmer in them, no hover. */
+.settings .mflat-pending > .pcard, .settings .mflat-pending > .pcard:hover { cursor: default; }
+.settings .mflat-pending .acct-bars .pcard-skel-bar { margin: 8px 0; }
+.settings .mflat-item .pcard .acct-head > .acct-email { flex: 0 1 auto; min-width: 0; }
+.settings .mflat-item .pcard .pcard-pick > .acct-sub { grid-area: line; align-self: start; padding: 2px 0 0 24px; }
+.settings .mflat-item .pcard .pcard-pick > .acct-note { grid-area: note; align-self: start; justify-self: start; max-width: 100%; padding: 4px 0 0 24px; text-align: left; }
+.settings .mflat-item .pcard .pcard-pick > .acct-bars { grid-area: bars; align-self: center; padding: 0; }
+.settings .mflat-item .pcard .pcard-pick:not(:has(> .acct-sub, > .acct-note)) > .acct-head { align-self: center; }
+.settings .mflat-item .pcard.has-trailing .pcard-menu { top: 50%; right: 10px; transform: translateY(-50%); }
+.settings .mflat-lead { width: 34px; margin: 0; }
+/* Auto and Ask first take the same width: the switch sits in one column down the list and never reaches the bars. */
+.settings .mflat-mode { min-width: 74px; justify-content: center; }
+/* The list's head (Priority of usage, Your order · Most room left) keeps its distance from the list (.pcards sets gap 0). */
+.settings .pcards.mflat-section { gap: 12px; }
+.settings .acct-line { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings .acct-dot { color: var(--ink-faint); font-weight: 400; }
+.settings .acct-state { font-weight: 500; }
+.settings .acct-state.bad { color: var(--danger); }
+.settings .acct-state.warn { color: var(--warn); }
+/* A narrow row (the phone, a small window, Settings beside the chat): the usage goes under the name, full width;
+   Auto + ⋯ stay top right, beside the name. Below 620px wide the name column would get under ~170px: stacked
+   reads better than a name cut to a few letters. */
+@container pcard (max-width: 620px) {
+  .settings .mflat-item .pcard .pcard-pick { grid-template-columns: 34px minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: "lead head" "lead line" "lead note" "lead bars"; padding: 12px 12px 12px 8px; gap: 0 12px; }
+  .settings .mflat-item .pcard .pcard-pick > .pcard-lead { align-self: start; min-height: 28px; }
+  .settings .mflat-item .pcard .pcard-pick > .acct-head, .settings .mflat-item .pcard .pcard-pick:not(:has(> .acct-sub, > .acct-note)) > .acct-head { align-self: center; min-height: 28px; padding-right: 104px; }
+  .settings .mflat-item .pcard .pcard-pick > .acct-bars { margin-top: 10px; padding-left: 24px; text-align: left; }
+  .settings .mflat-item .pcard.has-trailing .pcard-menu { top: 12px; transform: none; }
+  .settings .mflat-item + .mflat-item > .pcard { background: linear-gradient(var(--line), var(--line)) 54px 0 / calc(100% - 54px) 1px no-repeat, var(--set-box); }
 }
 
 /* Memory: the notes as a compact list, one line each (type, name, what it says, date); the search sits in the

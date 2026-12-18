@@ -67,6 +67,8 @@ test('parseAddStatus: keeps only what it can trust', () => {
   assert.deepEqual(st, { installed: true, rid: 'abcd1234abcd1234', state: 'done', id: 'bob', name: 'Bob', code: 'taskdesk://join?control=https%3A%2F%2Fx.example&target=a%3A80&key=abc', at: 1_800_000_000_000 });
   const odd = parseAddStatus(JSON.stringify({ rid: '../x', state: 'weird', id: 'Bad Id', code: 'javascript:alert(1)' }));
   assert.deepEqual(odd, { installed: true });
+  // An invite under the new name is the same link, kept in its taskdesk:// form (web/deeplink.ts).
+  assert.equal(parseAddStatus(JSON.stringify({ code: 'dreamshift://join?control=https%3A%2F%2Fx.example&key=abc' })).code, 'taskdesk://join?control=https%3A%2F%2Fx.example&key=abc');
 });
 
 // The root script, run as the test user with stand-ins for add-person.sh, person-gateway.sh and mesh.sh (and one for

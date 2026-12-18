@@ -285,6 +285,29 @@ test('statsOf: a routine paused by hand is not stuck; one paused after failed ru
   assert.equal(bots.statsOf(store.getTask(t.id)!, [], 0).stuck?.why, 'paused after failed runs');
 });
 
+test('statsOf and managerStats: limit waits name the actual reason instead of usage limit', async () => {
+  const { managerStats } = await import('./inboxmanager.ts');
+  const t = store.createTask({ prompt: 'p', cwd: dir, model: 'sonnet' });
+  const b = bots.botFrom({ name: 'L', job: 'j' }, null, t.id);
+  if ('error' in b) throw new Error(b.error);
+  const baseLimit = { status: 'input' as const, pending: 'limit' as const, bot: b, limitNoModel: null, limitRemoved: null, limitLogin: null, limitFailed: null };
+  store.updateTask(t.id, { ...baseLimit, limitRemoved: 'openrouter' });
+  assert.equal(bots.statsOf(store.getTask(t.id)!, [], 0).stuck?.why, 'no model');
+  assert.equal(managerStats(store.getTask(t.id)!, { threads: [], sources: [], managerBatch: [] }, true, 0).stuck?.why, 'no model');
+
+  store.updateTask(t.id, { ...baseLimit, limitNoModel: true });
+  assert.equal(bots.statsOf(store.getTask(t.id)!, [], 0).stuck?.why, 'no model');
+
+  store.updateTask(t.id, { ...baseLimit, limitLogin: true });
+  assert.equal(bots.statsOf(store.getTask(t.id)!, [], 0).stuck?.why, 'login expired');
+
+  store.updateTask(t.id, { ...baseLimit, limitFailed: 'Claude' });
+  assert.equal(bots.statsOf(store.getTask(t.id)!, [], 0).stuck?.why, 'turn failed');
+
+  store.updateTask(t.id, baseLimit);
+  assert.equal(bots.statsOf(store.getTask(t.id)!, [], 0).stuck?.why, 'usage limit');
+});
+
 test('raisesBudget: agents change everything but raising the budget', () => {
   assert.equal(bots.raisesBudget({ budget: 20 }, { budget: 20 }), false);
   assert.equal(bots.raisesBudget({ budget: 20 }, { budget: 5 }), false);

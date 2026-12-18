@@ -814,6 +814,28 @@ data class ChatEvent(
 
 @Serializable data class TodosPage(val todos: List<OwnTodo> = emptyList(), val groups: List<TodoGroup> = emptyList())
 
+@Serializable data class BotAiLimit(val mode: String, val pct: Double? = null, val usd: Double? = null) {
+    val cap: Double? get() = if (mode == "subscription") pct else usd
+    fun body(): Map<String, Any?> = if (mode == "subscription") mapOf("mode" to mode, "pct" to pct)
+        else mapOf("mode" to mode, "usd" to usd)
+}
+
+@Serializable data class BotTrackedGoal(
+    val id: String, val metric: String, val unit: String, val target: Double,
+    val tracking: Boolean, val readings: List<Reading>,
+) {
+    @Serializable data class Reading(val value: Double? = null)
+    val latestValue: Double? get() = readings.lastOrNull { it.value != null }?.value
+}
+
+@Serializable data class BotTrackingPreview(val firstCheck: Long, val timeZone: String) {
+    fun firstCheckText(): String {
+        val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+        format.timeZone = java.util.TimeZone.getTimeZone(timeZone)
+        return format.format(java.util.Date(firstCheck)) + " · " + timeZone
+    }
+}
+
 /** One Bot with its stats (GET /api/bots, server bots.ts). */
 @Serializable data class BotStats(
     val id: String = "",
@@ -833,14 +855,20 @@ data class ChatEvent(
     val ib: InboxStats? = null,
     /** AI use this week, information only. */
     val aiCost: Double? = null,
+    val aiSubPct: Double? = null,
+    val aiPaid: Double? = null,
+    val aiLimitState: String? = null,
 ) {
     /** `company` and `unit` (its team in the org, "Engineering / Platform") group the Bots; on a shared server `team`
      *  (other people), `manager` (null: the owner) and `notify` (manager | team) say who works with it and who it asks. */
     @Serializable data class Info(
         val name: String = "", val face: String = "", val job: String = "", val budget: Double = 0.0, val level: Int = 0,
         val company: String? = null, val unit: String? = null, val team: List<String>? = null, val manager: String? = null,
-        val notify: String? = null, val metric: Metric? = null,
-    )
+        val notify: String? = null, val metric: Metric? = null, val aiLimit: BotAiLimit? = null,
+        val goal: BotTrackedGoal? = null, val moreGoals: List<BotTrackedGoal>? = null,
+    ) {
+        val goals: List<BotTrackedGoal> get() = goal?.let { listOf(it) + moreGoals.orEmpty() }.orEmpty()
+    }
     /** The Bot's outcome in a few words (the first of its tiles). */
     @Serializable data class Metric(val text: String = "", val at: Double = 0.0)
     @Serializable data class Stuck(val why: String = "", val since: Double = 0.0)
@@ -1078,8 +1106,17 @@ data class KeybindingAction(
     val clashes: List<String> = emptyList(),
 )
 
+/** The keys are taken (POST /api/keybindings): nothing was saved; Settings asks, then sends again with `take`. */
+@Serializable
+data class KeybindingAsk(
+    val id: String = "",
+    val keys: String = "",
+    val taken: List<String> = emptyList(),
+)
+
 @Serializable
 data class KeybindingList(
+    val ask: KeybindingAsk? = null,
     val keybindings: Map<String, String> = emptyMap(),
     val actions: List<KeybindingAction> = emptyList(),
 )

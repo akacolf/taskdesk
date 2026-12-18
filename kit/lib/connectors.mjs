@@ -173,6 +173,14 @@ export async function addConnector(input, { name: wanted, account, email, client
     const found = await resolve(input)
     if (!found) throw new Error(`No connector "${input}" (or more than one). Search with: taskdesk search ${input}`)
     name = named(found.id)
+    // A name nobody typed never takes the place of another service's connector: a registry or directory server named
+    // like a recipe (search lists it by its registry name, io.github.alice/slack-mcp → slack) gets the next free name.
+    if (!wanted && !label) {
+      const saved = loadConnectors()
+      const bare = u => (u ?? '').replace(/\/+$/, '')
+      const same = o => (found.kind === 'recipe' ? o.recipe === found.id : (!!o.registryName && o.registryName === found.registryName) || (!!found.url && bare(o.url) === bare(found.url)))
+      for (let n = 2; saved[name] && !same(saved[name]); n++) name = `${found.id}-${n}`
+    }
     if (found.kind === 'recipe') {
       c = { source: 'recipe', recipe: found.id, ...structuredClone(found.server) }
       if (found.requires?.length) c.requires = found.requires

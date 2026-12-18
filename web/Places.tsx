@@ -114,9 +114,11 @@ export function PlacesDialog({ task, onClose, onDone, title, startAdding = false
   // tasks, each machine once (devicegroups.ts). ⇧P for a task lists the places only.
   const grouped = !task;
   const [meshDevices, setMeshDevices] = useState<MeshDevice[]>([]);
+  // My devices waits for the network's devices too: "No device yet" only once both reads are back (a failure counts).
+  const [meshRead, setMeshRead] = useState(false);
   useEffect(() => {
     if (!grouped) return;
-    const load = () => api.mesh().then((r) => setMeshDevices(r.devices), () => {});
+    const load = () => api.mesh().then((r) => setMeshDevices(r.devices), () => {}).finally(() => setMeshRead(true));
     void load();
     const timer = setInterval(load, 10_000);
     return () => clearInterval(timer);
@@ -141,6 +143,7 @@ export function PlacesDialog({ task, onClose, onDone, title, startAdding = false
     ];
   })();
   const list = entries.map((e) => e.place).filter((p): p is Place => !!p);
+  const devicesRead = places !== null && meshRead;
   // Multiplayer: places are the server's settings, the admin's (single-user: always).
   const admin = amAdmin();
 
@@ -255,7 +258,7 @@ export function PlacesDialog({ task, onClose, onDone, title, startAdding = false
         </div>
         {(grouped ? (['server', 'devices'] as const) : (['places'] as const)).map((group) => {
           const rows = entries.filter((e) => e.group === group);
-          if (places !== null && group === 'devices' && rows.length === 0 && !admin) return null;
+          if (devicesRead && group === 'devices' && rows.length === 0 && !admin) return null;
           return (
             <div key={group} className="mgroup places-list" data-tip={task ? undefined : group === 'server' ? tr("The server's own network has one server; new chats run here unless you pick another place") : tr("Where new chats run")}>
               {group === 'server' && <div className="mgroup-head">{isServerMode() ? (hubLabel() === "This server" ? tr("Server") : hubLabel()) : tr("This computer")}</div>}
@@ -265,6 +268,7 @@ export function PlacesDialog({ task, onClose, onDone, title, startAdding = false
                   {tr("A move starts a new chat with a handover of the chat")}
                 </div>
               )}
+              {group === 'devices' && !devicesRead && rows.length === 0 && <SkeletonRows variant="settings" rows={2} label={tr("Loading…")} leading="dot" trailing="badge" />}
               {places === null && group !== 'devices' && <SkeletonRows variant="settings" rows={2} label={tr("Checking the places…")} leading="dot" trailing="badge" />}
               {rows.map((e) => {
                 const p = e.place;
@@ -350,7 +354,7 @@ export function PlacesDialog({ task, onClose, onDone, title, startAdding = false
                   </div>
                 );
               })}
-              {group === 'devices' && places !== null && rows.length === 0 && <div className="mrow set-row muted">{tr("No device yet. Add your computer or your phone.")}</div>}
+              {group === 'devices' && devicesRead && rows.length === 0 && <div className="mrow set-row muted">{tr("No device yet. Add your computer or your phone.")}</div>}
               {adding && group === (grouped ? 'devices' : 'places') && (
             <div className="mrow">
               <div className="mrow-form models-edit place-add">

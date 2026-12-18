@@ -187,7 +187,7 @@ struct MemoryView: View {
                     HStack {
                         Text(tr(M.importClaude))
                         Spacer()
-                        Button(busy ? tr("Importing…") : tr("Import")) { Task { await importNow() } }.disabled(busy)
+                        Button(busy ? tr("Importing…") : tr("Import")) { Task { await importNow() } }.busy(busy)
                     }
                     let issues = cleanUp(state.lint)
                     if !issues.isEmpty {
@@ -365,6 +365,7 @@ private struct MemoryNoteEditor: View {
     @State private var text = ""
     @State private var err: String?
     @State private var similar = false
+    @State private var saving = false
     @State private var started = false
 
     var body: some View {
@@ -385,6 +386,7 @@ private struct MemoryNoteEditor: View {
                 Button(similar ? tr("Save anyway") : tr("Save")) { Task { await save() } }
                     .buttonStyle(.borderless)
                     .disabled(description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .busy(saving)
             }
         }
         .onAppear {
@@ -399,7 +401,9 @@ private struct MemoryNoteEditor: View {
     }
 
     private func save() async {
-        guard let api = store.api else { return }
+        guard let api = store.api, !saving else { return }
+        saving = true
+        defer { saving = false }
         err = nil
         do {
             let name = try await api.saveMemoryNote(name: note?.name, type: type, description: description, body: text, new: similar)

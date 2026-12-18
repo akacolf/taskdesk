@@ -375,7 +375,7 @@ internal fun MemoryPage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
                         .onFailure { note = failed(it) }
                     busy = false
                 }
-            }, enabled = !busy && !offline) { Text(if (busy) tr("Importing…") else tr("Import")) }
+            }, enabled = !busy && !offline) { Text(if (busy) tr("Importing…") else tr("Import"), Modifier.busy(busy)) }
         }
         val l = s.lint
         val issues = listOfNotNull(
@@ -401,10 +401,13 @@ internal fun MemoryPage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
 private fun MemoryNoteRow(call: SettingsCall, n: MemoryNoteMeta, open: Boolean, offline: Boolean, onToggle: () -> Unit, onNote: (Note) -> Unit, onForget: () -> Unit, onSaved: () -> Unit) {
     val p = LocalPalette.current
     var full by remember(n.name) { mutableStateOf<MemoryNote?>(null) }
+    var loadingNote by remember(n.name) { mutableStateOf(false) }
     var editing by remember(n.name) { mutableStateOf(false) }
     LaunchedEffect(open, n.mtimeMs) {
         if (!open) { editing = false; return@LaunchedEffect }
+        loadingNote = true
         runCatching { call.read<MemoryNote>("/api/memory/notes/${enc(n.name)}") }.onSuccess { full = it }.onFailure { onNote(failed(it)) }
+        loadingNote = false
     }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -417,6 +420,9 @@ private fun MemoryNoteRow(call: SettingsCall, n: MemoryNoteMeta, open: Boolean, 
                 style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.padding(start = 8.dp))
         }
         val f = full
+        if (open && f == null && loadingNote) {
+            SkeletonRows(2, divided = false)
+        }
         if (open && f != null && !editing) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Text(f.body, color = p.ink, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
@@ -441,6 +447,7 @@ private fun NoteEditor(call: SettingsCall, note: MemoryNote?, offline: Boolean, 
     var body by remember { mutableStateOf(note?.body ?: "") }
     var err by remember { mutableStateOf<String?>(null) }
     var similar by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         MEMORY_TYPES.forEach { t -> Chip(role = androidx.compose.ui.semantics.Role.RadioButton, on = type == t, onClick = { type = t }, label = tr(t)) }
     }
@@ -448,15 +455,18 @@ private fun NoteEditor(call: SettingsCall, note: MemoryNote?, offline: Boolean, 
     Field(body, { body = it }, tr("Text"), if (type == "feedback" || type == "project") tr("The fact. Then a line **Why:** with the reason.") else tr("The fact, in plain words."), singleLine = false)
     err?.let { NoteRow(Note(false, it)) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
-        TextButton(onClick = onCancel) { Text(tr("Cancel")) }
+        TextButton(onClick = onCancel, enabled = !saving) { Text(tr("Cancel")) }
         Button(onClick = {
+            if (saving) return@Button
             err = null
+            saving = true
             scope.launch {
                 runCatching { call.send<NameAnswer>("/api/memory/notes", buildMap { note?.name?.let { put("name", it) }; put("type", type); put("description", description); put("body", body); if (similar) put("new", true) }) }
                     .onSuccess { onSaved(it.name) }
                     .onFailure { e -> err = e.message; if (e.message?.contains("nearly the same") == true) similar = true }
+                saving = false
             }
-        }, enabled = description.isNotBlank() && body.isNotBlank() && !offline) { Text(if (similar) tr("Save anyway") else tr("Save")) }
+        }, enabled = !saving && description.isNotBlank() && body.isNotBlank() && !offline) { Text(if (similar) tr("Save anyway") else tr("Save"), Modifier.busy(saving)) }
     }
 }
 

@@ -228,7 +228,7 @@ import { clientOs, computerLabel, computerName } from "./device.ts";
 import { isTyping, inOverlay } from "./typing.ts";
 import { badgeClass } from "./ui/classes.ts";
 import { lazyPage, PageSkeleton } from "./lazypage.tsx";
-import { inDemo, LEAVE_DEMO_EVENT, OPEN_TASK_EVENT } from "./demolink.ts";
+import { inDemo, inPractice, LEAVE_DEMO_EVENT, OPEN_TASK_EVENT, PRACTICE_NAV_EVENT, type PracticeTarget } from "./demolink.ts";
 
 // While the sidebar glides in or out (⌘B): its content keeps the width the column had open (css/sidebar-toggle.css). A
 // class on the body, not on .app, whose className React sets on every render.
@@ -480,11 +480,14 @@ export function App() {
   const openedTaskUrl = useRef(false);
   const openOnSelect = useRef<string | null>(null);
   const [selected, setSelected] = useState<string | null>(() => {
-    const q = new URLSearchParams(location.search).get("task");
+    const params = new URLSearchParams(location.search);
+    const q = params.get("task");
     if (q) {
       openedTaskUrl.current = true;
-      if (new URLSearchParams(location.search).get("reply") === "1") openOnSelect.current = q;
-      history.replaceState(null, "", location.pathname + location.hash);
+      if (params.get("reply") === "1") openOnSelect.current = q;
+      params.delete("task");
+      params.delete("reply");
+      history.replaceState(history.state, "", location.pathname + (params.size ? "?" + params : "") + location.hash);
       return q;
     }
     return store.get("selected");
@@ -2343,10 +2346,12 @@ export function App() {
   );
   // Settings › Maintenance (docs/care.md): one status call, loaded while the section is open (every 30 s).
   const [care, setCare] = useState<CareStatus | null>(null);
+  // A failed first read ends the Updates row's "Checking…" (this computer's update state comes from it).
+  const [careFailed, setCareFailed] = useState(false);
   useEffect(() => {
     if (settings !== "care") return;
     let live = true;
-    const load = () => api.care().then((c) => live && setCare(c)).catch(() => {});
+    const load = () => api.care().then((c) => live && (setCare(c), setCareFailed(false))).catch(() => live && setCareFailed(true));
     load();
     const t = setInterval(load, 30_000);
     return () => {
@@ -3143,11 +3148,15 @@ export function App() {
   const [botPanel, setBotPanel] = useState<{ id: string; open: boolean } | null>(null);
   const [botInitialView, setBotInitialView] = useState<{ view: BentoViewKind; param?: string; nonce: number } | null>(null);
   useEffect(() => setBotPanel(null), [botId]);
-  const panel = botId ? (botPanel?.id === botId ? botPanel.open : wideDetails) : taskPanel;
+  const [detailSheet, setDetailSheet] = useState<string | null>(null);
+  const dockedDetails = wideDetails && !phone;
+  const panel = botId ? (botPanel?.id === botId ? botPanel.open : wideDetails) : dockedDetails ? taskPanel : detailSheet === task?.id;
   const setPanel = useCallback((show: boolean) => {
     if (botId) setBotPanel({ id: botId, open: show });
-    else setTaskPanel(show);
-  }, [botId]);
+    else if (dockedDetails) setTaskPanel(show);
+    else setDetailSheet(show ? task?.id ?? null : null);
+  }, [botId, dockedDetails, task?.id]);
+  useEffect(() => setDetailSheet(null), [task?.id]);
   // The open task's handlers act on it unless they get another one (the side chat in the side panel).
   const selTask = task;
   // An Inbox thread's session shows beside the thread: its chat is one of the chats App draws for (watchChats).
@@ -3233,7 +3242,8 @@ export function App() {
         setTasks((live) => mergeSome(live, page.tasks));
         setArchiveNext(page.next);
       })
-      .catch(() => {})
+      // A first page that fails ends the Archive's shimmer (it waits for `archiveNext`), it never shimmers for good.
+      .catch(() => before === null && setArchiveNext((n) => (n === undefined ? null : n)))
       .finally(() => {
         archiveBusy.current = false;
       });
@@ -3284,8 +3294,14 @@ export function App() {
         setTasks((live) => mergeSome(live, page.tasks));
         setArchiveFound({ q, ids: new Set(page.tasks.map((t) => t.id)) });
       },
+      undefined,
+      () => setArchiveFound({ q, ids: new Set() }),
     );
   }, [loaded, tab, phone, query]);
+  // While the service still searches the archive (or its first page is on the way), the list is not complete yet:
+  // it shows a shimmer where more rows will come, never "Nothing here" or "No chats match" too early.
+  const archiveSearching = loaded && !!query.trim() && (!phone || tab === "archived") && archiveFound.q !== query.trim();
+  const archiveFirstPage = archiveNext === undefined;
   // The open task in full (the list leaves out its session details: slash commands, connectors, subagents), and a
   // task the list does not have (a link to an archived one) loaded on its own. Once per task and page load.
   // Wait while a newly started task is still being created on the server (no 404 before POST /api/tasks finishes).
@@ -4151,6 +4167,25 @@ export function App() {
   useEffect(() => {
     window.dispatchEvent(new CustomEvent(OPEN_TASK_EVENT, { detail: task?.id ?? null }));
   }, [task?.id]);
+  useEffect(() => {
+    if (!inPractice()) return;
+    const show = (event: Event) => {
+      const target = (event as CustomEvent<PracticeTarget>).detail;
+      if (target.page === "todos") {
+        go({ page: "todos" }, true);
+        return;
+      }
+      const { id, bots } = target;
+      go({ page: "home" }, true);
+      setSideMode(bots ? "bots" : "chats");
+      setTab("input");
+      setPhoneTab(bots ? "bots" : "tasks");
+      setPhoneChat(true);
+      setSelected(id);
+    };
+    window.addEventListener(PRACTICE_NAV_EVENT, show);
+    return () => window.removeEventListener(PRACTICE_NAV_EVENT, show);
+  }, [go, setSideMode, setTab]);
   // The open task's news is seen as soon as it shows (unless the person just marked it unread).
   const keepUnreadRef = useRef<string | null>(null);
   const openUnread = !!task && isUnread(task, pinWho());
@@ -4663,6 +4698,8 @@ export function App() {
   // Details is a column of its own, shown while the tabbed side panel is closed (either one, never both): opening the
   // side panel hides it, closing the side panel brings it back while Details is on (`panel`, ⌘\\).
   const detailsShown = !!task && !creating && panel && panelOpen === null && wideDetails && !setupTaskOpen && !phone && !taskThread;
+  const showDetailSheet = !dockedDetails && !botId && !!task && panel && panelOpen === null && !besideSettings &&
+    !todosShown && !creating && !setupTaskOpen && !taskThread && (!phone || phoneChat);
   // Details and background jobs need little room: the details panel's own width (and divider), where there is room.
   const panelNarrow = isNarrow(panelActive) && wideDetails;
   const panelActiveRef = useRef(panelActive);
@@ -5504,7 +5541,7 @@ export function App() {
           ]),
       {
         id: "panel",
-        label: detailsShown ? tr("Hide details") : tr("Show details"),
+        label: detailsShown || showDetailSheet ? tr("Hide details") : tr("Show details"),
         group: "View",
         keys: "⌘ \\",
         run: togglePanel,
@@ -6449,6 +6486,7 @@ export function App() {
     setCollapsedProjects,
     servers,
     detailsShown,
+    showDetailSheet,
     toggleSidePanel,
     openLauncher,
     openTool,
@@ -7275,7 +7313,8 @@ export function App() {
                 const srv = server && srvUpdate ? updateLabel(srvUpdate) : null;
                 const line = care ? updateLine(care.update) : null;
                 // A server whose update state isn't read yet (or can't be read) is not "Up to date": that is unknown.
-                const unread = server && !srvUpdate && !line?.warn ? srvUpdateRead : null;
+                // This computer's comes with the Maintenance status: "Checking…" until it is here, never "Up to date" first.
+                const unread = server ? (!srvUpdate && !line?.warn ? srvUpdateRead : null) : care === null && !careFailed ? ("loading" as const) : null;
                 const badge = updateReady ? { tone: "now" as const, text: tr("New version ready") } : updBusy ? { tone: "now" as const, text: tr("Updating…") } : appUpdate ? { tone: "now" as const, text: tr("Update ready") } : srv ? srv : line?.warn ? { tone: "warn" as const, text: line.text.split(/[;:]/)[0] } : unread ? null : { tone: "ok" as const, text: tr("Up to date") };
                 const canUpdate = updateReady || appUpdate || updBusy || macUpdater() || !!(server && srvUpdate?.installed);
                 const waiting = srvUpdate?.state === "waiting";
@@ -7849,6 +7888,7 @@ export function App() {
   // Later and Workflows (web/TaskPages.tsx): a row opens its task, the sidebar's list stays on its view.
   const taskPageProps = {
     now,
+    loading: !loaded,
     where: (t: Task) => (t.bot ? t.bot.name : t.incognito ? "Incognito" : folderName(t.cwd)),
     owner: (t: Task) => (mp && !isMine(t) ? personName(t.owner) : null),
     onOpen: (t: Task) => {
@@ -7895,7 +7935,7 @@ export function App() {
       onRetryLoad={() => loadEvents(task.id, true, true)}
       onOlder={(all) => loadOlder(task.id, all)}
       info={info[task.id] ?? null}
-      panelOpen={detailsShown}
+      panelOpen={detailsShown || showDetailSheet}
       composerRef={composerRef}
       composing={composing || phone}
       onOpenComposer={openComposer}
@@ -8118,7 +8158,7 @@ export function App() {
       markOf={inboxMark}
     />
   ) : todosPage && !(phone && phoneTab === "todos") ? (
-    <IssuesPage tasks={tasks} multi={mp} onOpenTask={todoProps.onOpen} flash={flash} onBack={() => closePage("todos")} onBeside={() => showSide()} />
+    <IssuesPage tasks={tasks} tasksLoaded={loaded} multi={mp} onOpenTask={todoProps.onOpen} flash={flash} onBack={() => closePage("todos")} onBeside={() => showSide()} />
   ) : laterPage ? (
     <LaterPage {...taskPageProps} tasks={byTab.reminders} onBack={() => closePage("later")} onBackNow={(t) => {
       remember(t, "Brought back {title}");
@@ -8403,7 +8443,7 @@ export function App() {
             </span>
           ) : offeredToMe(t, myId()) ? <span className="srow-offer-mark" aria-hidden="true"><I.handover /></span> : <StatusMark className="row-mark" state={mark} label={markText} title={markText} />}
           <span className="srow-text">
-            <span className="srow-title">
+            <span className="srow-title fade-text">
               {isPriority(t, now) && (
                 <span className="srow-prio" title={priorityLeft(t, now) ? tr("Priority, {time} left · ⇧X to change", { time: priorityLeft(t, now) ?? "" }) : tr("Priority · ⇧X to change")} aria-label={tr("Priority")}>
                   <I.zap />
@@ -8768,7 +8808,7 @@ export function App() {
                       onPointerCancel: stopBotPointer,
                       label: (
                         <>
-                          <BotFace face="g:smile" size={16} mascot rowHover />
+                          <BotFace face="g:smile" size={28} mascot rowHover />
                           {tr("Bots")}
                         </>
                       ),
@@ -8998,6 +9038,8 @@ export function App() {
                 );
               })()
             )
+          ) : sidebarRows.length === 0 && (archiveSearching || (listTab === "archived" && archiveFirstPage && !query.trim())) ? (
+            <SidebarTasksSkeleton rows={3} label={tr("Loading")} />
           ) : sidebarRows.length === 0 ? (
             query.trim() ? (
               <SearchEmpty className="side-empty" query={query} things={tr("chats")} onClear={() => {
@@ -9062,6 +9104,7 @@ export function App() {
           ) : (
             sections.map(({ t, head }) => rowFor(t, head, !phone && !!query.trim()))
           )}
+          {archiveSearching && sidebarRows.length > 0 && <SidebarTasksSkeleton rows={2} label={tr("Loading more…")} />}
           {loaded && phone && !botsMode && tab === "archived" && archiveNext && !query.trim() && <ArchiveMore key={archiveNext} onMore={() => loadArchive(archiveNext)} />}
           {loaded && !query.trim() && botsMode && botSort === "folders" && (
             <NewFolderButton size={phone ? "md" : "sm"} onCreate={(name) => addBotFolder("", name)} />
@@ -9135,7 +9178,13 @@ export function App() {
                     <div className="side-drawer-body" aria-hidden={!open} inert={!open}>
                       <div className="side-drawer-inner">
                         <div className="side-drawer-list">
-                          {g.rows.length === 0 ? <div className="side-drawer-empty">{tr("Nothing here")}</div> : g.rows.map((t) => rowFor(t, null, true, undefined, g.id))}
+                          {g.rows.length === 0 && g.more && archiveFirstPage ? (
+                            <SidebarTasksSkeleton rows={3} label={tr("Loading")} />
+                          ) : g.rows.length === 0 ? (
+                            <div className="side-drawer-empty">{tr("Nothing here")}</div>
+                          ) : (
+                            g.rows.map((t) => rowFor(t, null, true, undefined, g.id))
+                          )}
                           {open && g.more && archiveNext && !query.trim() && <ArchiveMore key={archiveNext} onMore={() => loadArchive(archiveNext)} />}
                         </div>
                       </div>
@@ -9516,14 +9565,26 @@ export function App() {
           ask={askGoal}
         />
       )}
-      {detailsHere && !botId && task && (
+      {(detailsHere || (showDetailSheet && !pageView)) && !botId && task && (
         <Panel
+          key={task.id}
           task={task}
           events={events[task.id]}
-          fullContext={fullContext}
           info={info[task.id] ?? null}
-          onConnectors={() => setConnectors(true)}
-          onPreview={(l) => setPreviewFor(task.id, l)}
+          sheet={showDetailSheet}
+          fullContext={fullContext}
+          onCompact={!task.incognito && providerCan(task.provider, "compact") && canDo(task, "model") ? () => compactTask(task) : undefined}
+          onClose={() => setPanel(false)}
+          onPreview={(link) => {
+            if (showDetailSheet) setPanel(false);
+            setPreviewFor(task.id, link);
+          }}
+          onOpenFile={!task.incognito && (!task.place || task.place === "mac") && canDo(task, "terminal") ? (path) => {
+            if (showDetailSheet) setPanel(false);
+            const tab = instanceOf(task.id, "files");
+            openInFiles(instKey(task.id, tab), path);
+            openTool(tab);
+          } : undefined}
         />
       )}
       {railHere && <SetupRail
@@ -9549,7 +9610,7 @@ export function App() {
 
       {sideSplit && (
         <SidePane count={sideCount} onPage={showTodos} onClose={() => setSide(false)} onShare={setSideShare}>
-          <IssuesPage side tasks={tasks} multi={mp} onOpenTask={todoProps.onOpen} flash={flash} onBack={() => setSide(false)} />
+          <IssuesPage side tasks={tasks} tasksLoaded={loaded} multi={mp} onOpenTask={todoProps.onOpen} flash={flash} onBack={() => setSide(false)} />
         </SidePane>
       )}
       {addingProvider && <ProviderWizard onClose={() => (setAddingProvider(false), void refreshModels())} />}
@@ -9570,8 +9631,8 @@ export function App() {
         <Onboarding
           firstRun={firstStart.current}
           onFinish={(then, task) => {
-            // Into a task: the main view (Back could land on any page); a plain finish goes back where the tour began.
-            if (then === "task" || then === "agent") leaveForTask(true);
+            // First start leaves for the main view; the practice frame can have history entries of its own.
+            if (firstStart.current || then === "task" || then === "agent") leaveForTask(true);
             else setTour(false);
             firstStart.current = false;
             if (then === "task") return setCreating(true);
@@ -9653,11 +9714,12 @@ export function App() {
       {linkPicker && task && (
         <LinkPicker
           links={taskLinks(events[task.id] ?? [])}
+          loading={!events[task.id]}
           onClose={() => setLinkPicker(false)}
         />
       )}
       {reconnect && <ReconnectBanner key={reconnect.since} state={reconnect} onRetry={() => retryNowRef.current()} />}
-      <KeyHint below={!!toast} />
+      {!inPractice() && <KeyHint below={!!toast} />}
       <RecordingPill onOpen={openRecordingBox} />
       <Peek
         tasks={filterTasks(tasks, who)}

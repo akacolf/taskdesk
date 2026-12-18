@@ -186,6 +186,7 @@ export function setupBase(ctx: Ctx) {
     root: ROOT,
     /** 'mac' or 'server' (TASKDESK_MODE): the app hides what only works on a Mac. */
     mode: MODE,
+    ...(cloudAccountUrl() ? { hosted: true } : {}),
     /** The machine's name: "This computer", or the server's "<name>'s server" in the person's language (servername.ts). */
     hub: serverLabel(getSettings().language),
     /** This server can run incognito tasks (incognito.ts): New task shows the switch. */

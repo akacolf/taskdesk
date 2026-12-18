@@ -9,6 +9,10 @@ const updater = require('./updater.cjs');
 if (process.platform === 'win32' && updater.handleSquirrelEvent(app)) return;
 // If that hook was cancelled before the shortcuts were written, create them on this start (#1474).
 if (process.platform === 'win32') updater.repairMissingShortcuts(app);
+// TASKDESK_* and DREAMSHIFT_* hold the same values before the desktop modules read them (the product is being renamed;
+// envalias.cjs, a copy of kit/lib/envalias.cjs, says which value wins). The service it starts gets both. After the
+// installer hooks above, which must load nothing else.
+require('./envalias.cjs').mirrorEnv();
 
 const { execFile, execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -28,6 +32,7 @@ const install = require('./install.cjs');
 const allowPanel = require('./allowpanel.cjs');
 const platform = require('./platform.cjs');
 const { externalAllowed } = require('./links.cjs');
+const deeplink = require('./deeplink.cjs');
 // The channel a server this app sets up installs and follows (#1104): the app's own, also on a new install before its
 // first update check (asked at the start, nothing written).
 const ownChannel = updater.ownChannel({ pointer: updater.releaseSource({ fetch: (u, o) => net.fetch(u, o) }).pointer, current: app.getVersion() });
@@ -596,7 +601,8 @@ ipcMain.handle('servers:name', (e, name) => {
 // start page's field. Typed by the person in the Taskdesk window, like the start page, so no extra yes is asked.
 ipcMain.handle('server:join', (e, code) => {
   if (!fromWizard(e)) throw new Error('not allowed');
-  const value = String(code || '').trim();
+  // dreamshift://join is the same link (deeplink.cjs); from here on its taskdesk:// form.
+  const value = deeplink.canonicalLink(String(code || '').trim());
   try {
     // Only an invite link: the Taskdesk network is the one way to a server (docs/mesh.md).
     if (!mesh.looksLikeJoin(value)) throw new Error(L('This is not an invite link. It starts with taskdesk://join.'));
@@ -1412,7 +1418,7 @@ function setServer(url) {
   demoOpen = false;
   let value = '';
   try {
-    value = (new globalThis.URL(url).searchParams.get('url') || '').trim();
+    value = deeplink.canonicalLink((new globalThis.URL(url).searchParams.get('url') || '').trim());
     if (!mesh.looksLikeJoin(value)) throw new Error(L('This is not an invite link. It starts with taskdesk://join.'));
     void joinServer(value);
   } catch (err) {
@@ -1880,7 +1886,7 @@ async function settingsAt(base, headers = {}) {
 }
 function startCuaOnMac() {
   if (!MAC || !BUNDLE || cua || !local || local.mode === 'install.sh' || process.env.TASKDESK_SMOKE === '1') return;
-  const kit = path.join(BUNDLE.bin, 'taskdesk');
+  const kit = path.join(BUNDLE.bin, 'dreamshift');
   cua = cuaDriver.createKeeper({
     platform: 'mac',
     stateFile: path.join(app.getPath('userData'), 'cua-driver.json'),
@@ -2185,6 +2191,8 @@ function openShareWindow(shareId) {
 
 async function openProtocol(url) {
   if (!url) return;
+  // A dreamshift:// link is the same link as its taskdesk:// form (deeplink.cjs): every handler below reads that one.
+  url = deeplink.canonicalLink(url);
   console.log('[link]', url.split('?')[0]);
   if (!win) {
     pendingLink = url;
@@ -3283,7 +3291,8 @@ app.whenReady().then(async () => {
   // again on every start (an update moves the app to a new folder).
   if ((MAC || WIN) && app.isPackaged && process.env.TASKDESK_SMOKE !== '1') {
     try {
-      app.setAsDefaultProtocolClient('taskdesk');
+      // Both names of the scheme (deeplink.cjs): taskdesk:// stays, dreamshift:// is the product's new name.
+      for (const scheme of deeplink.SCHEMES) app.setAsDefaultProtocolClient(scheme);
     } catch (err) {
       console.log('[link]', err?.message || err);
     }

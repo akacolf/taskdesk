@@ -62,6 +62,7 @@ fun DevicesScreen(
     val scope = rememberCoroutineScope()
     var mesh by remember { mutableStateOf<MeshPage?>(null) }
     var places by remember { mutableStateOf<List<Place>?>(null) }
+    var placesLoaded by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<MeshDevice?>(null) }
     var renaming by remember { mutableStateOf<MeshDevice?>(null) }
     var renameText by remember { mutableStateOf("") }
@@ -82,7 +83,10 @@ fun DevicesScreen(
     LaunchedEffect(net.mesh) { net.mesh?.let { mesh = it } }
     LaunchedEffect(Unit) {
         launch { loadMesh() }
-        launch { runCatching { api.places() }.onSuccess { places = it }.onFailure { if (places == null) error = it.message } }
+        launch {
+            runCatching { api.places() }.onSuccess { places = it }.onFailure { if (places == null) error = it.message }
+            placesLoaded = true
+        }
     }
     suspend fun loadPlaces(fresh: Boolean = false) { runCatching { api.places(fresh) }.onSuccess { places = it } }
     fun placeAction(block: suspend () -> Unit) = scope.launch {
@@ -158,7 +162,7 @@ fun DevicesScreen(
             }
         }
         networkInvite(net)
-        if (places == null || mesh == null) {
+        if ((places == null && !placesLoaded) || mesh == null) {
             if (error == null) item { SkeletonRows(4, leading = SkeletonLeading.DOT, trailing = SkeletonTrailing.BADGE) }
         } else {
             item { EnvMapView(devices, selected, ::select, Modifier.padding(horizontal = 16.dp), onExpand = { fullMap = true }) }
@@ -233,7 +237,7 @@ fun DevicesScreen(
                     busy = false
                     loadPlaces()
                 }
-            }) { Text(if (busy) tr("Checking…") else tr("Add and check")) }
+            }) { Text(if (busy) tr("Checking…") else tr("Add and check"), Modifier.busy(busy)) }
         },
         dismissButton = { TextButton(onClick = { addingPlace = false }, enabled = !busy) { Text(tr("Cancel")) } },
     )

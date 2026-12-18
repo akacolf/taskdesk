@@ -295,7 +295,7 @@ export const AT_CLICK = [
   // Decision stack (Stack.tsx): a pick records its undo (stackUndo), close records reopen (stackClose); stackUndo itself is the way back.
   "stackPick", "stackUndo", "stackClose",
   // Keybindings (Keybindings.tsx): a changed key and "Reset all" record their step, whose undo saves the keys as they were.
-  "setKeybinding", "resetKeybindings",
+  "setKeybinding", "changeKeybindings", "resetKeybindings",
   // Settings › Environments (Environments.tsx): renaming a device records its undo step at the click.
   "meshRename", "macRename",
 ];
@@ -306,6 +306,8 @@ export const NO_STEP = [
   "openClaude", "browserTicket", "macBrowserOpen", "checkLogin", "accountCheck", "providerCheck", "addAccountStatus", "retryVoice", "cancelVoice",
   // The tour's answers: each step has its own Back in the tour.
   "onboardingStep",
+  // Continue acknowledges the welcome screen without changing any setup settings.
+  "onboardingWelcome",
   // The bug report preview (web/BugReport.tsx): it only builds the report to show; nothing is sent or saved.
   "bugPreview",
   // A CSV file's preview in Settings › To-dos › Import to-dos (web/TodoSettings.tsx): it only reads the file; nothing is added.

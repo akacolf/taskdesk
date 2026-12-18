@@ -10,7 +10,9 @@ import dev.taskdesk.mobile.vault.PwCode
 import dev.taskdesk.mobile.vault.PwVault
 import dev.taskdesk.mobile.vault.PwItem
 import dev.taskdesk.mobile.vault.PwPage
+import dev.taskdesk.mobile.vault.PwPageVault
 import dev.taskdesk.mobile.vault.Passwords
+import dev.taskdesk.mobile.ui.counts
 import dev.taskdesk.mobile.vault.PwKeys
 import dev.taskdesk.mobile.vault.PwLevel
 import dev.taskdesk.mobile.vault.PwMatch
@@ -134,6 +136,20 @@ class PasswordsTest {
         // A login over two screens: the username from the first, the password from the last.
         assertEquals("casey" to "pw2", Fields.loginOf(listOf("casey" to null, null to "pw1", null to "pw2")))
         assertEquals(null, Fields.loginOf(listOf("casey" to null)))
+    }
+
+    @Test
+    fun countsPasskeysInAVault() {
+        val page = PwPage(person = "p", vaults = listOf(PwPageVault(slug = "v", name = "V", items = listOf(
+            PwItem(id = "l1", kind = "login"),
+            PwItem(id = "pk1", kind = "passkey", hosts = listOf("example.com")),
+            PwItem(id = "pk2", kind = "passkey", hosts = listOf("example.org")),
+        ))))
+        val (list, _) = Passwords.parse(page, null)
+        val v = list.vaults.single()
+        assertEquals(1, v.logins)
+        assertEquals(2, v.passkeys)
+        assertTrue(counts(v).contains("2 passkeys"))
     }
 
     @Test

@@ -67,7 +67,7 @@ test('infoPlistEdits: the main executable is Taskdesk (the release checks it wit
   assert.equal(e.CFBundleShortVersionString.v, '1.2.3');
   assert.equal(e.CFBundleVersion.v, '1.2.3');
   assert.equal(e.CFBundleIconFile.v, 'Taskdesk.icns');
-  assert.deepEqual(JSON.parse(e.CFBundleURLTypes.v), [{ CFBundleURLName: 'Taskdesk', CFBundleURLSchemes: ['taskdesk'] }]);
+  assert.deepEqual(JSON.parse(e.CFBundleURLTypes.v), [{ CFBundleURLName: 'Taskdesk', CFBundleURLSchemes: ['taskdesk', 'dreamshift'] }]);
   assert.equal(e.CFBundleURLTypes.t, 'json');
   assert.ok(e.NSMicrophoneUsageDescription.v.length > 10);
   assert.ok(e.NSAppleEventsUsageDescription.v.length > 10);

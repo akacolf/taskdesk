@@ -42,7 +42,7 @@ function decodeId(raw: string): string | null {
   }
 }
 
-const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', 'taskdesk.localhost']);
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', 'taskdesk.localhost', 'dreamshift.localhost']);
 
 /** A name only a private network reaches: a 100.64/10 address, the server's name on its Taskdesk network, the Taskdesk
  *  network's own control host (Headscale holds 443 there), this machine. CI or Sentry cannot post to it, so Settings

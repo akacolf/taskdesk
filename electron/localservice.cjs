@@ -71,7 +71,7 @@ const IN_MOUNT = /(?<=^|['"@])\/(?:[^/'"\n]*[^/'"\n ]\/)*\.mount_[^/'"\n]+\/task
 /**
  * Moves what a build from before the stable link wrote (paths in a mount that is gone) to the link: connectors in
  * ~/.claude.json, hooks and the status line in ~/.claude/settings.json, the profiles' rules in ~/.claude/CLAUDE.md, the
- * skills' links and ~/.local/bin/taskdesk. Only the folder in those paths changes, so own options and logins stay. Call
+ * skills' links and ~/.local/bin/dreamshift (and its old name taskdesk). Only the folder in those paths changes, so own options and logins stay. Call
  * it before the service starts. A file Claude Code is saving right now is left for the next start. Returns what changed.
  */
 function repairMounts({ home, pid = process.pid, fs: fsx = fs, log = () => {} }) {
@@ -138,6 +138,7 @@ function repairMounts({ home, pid = process.pid, fs: fsx = fs, log = () => {} })
   let skills = [];
   step('.claude/skills', () => void (skills = fsx.readdirSync(path.join(home, '.claude', 'skills'))));
   for (const s of skills) relink(`.claude/skills/${s}`);
+  relink('.local/bin/dreamshift');
   relink('.local/bin/taskdesk');
   return changed;
 }

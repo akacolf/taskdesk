@@ -601,10 +601,13 @@ function handleSquirrelEvent(app, argv = process.argv) {
     // taskdesk:// links: every start names its own exe in HKCU\Software\Classes\taskdesk (main.cjs). Left behind, the
     // entry names a deleted exe, and Windows answers an invite link with "Application not found" instead of offering
     // the browser or the next install. Electron removes the entry only while it names this exe.
-    try {
-      note(`taskdesk:// handler removed: ${app.removeAsDefaultProtocolClient('taskdesk')}`);
-    } catch (err) {
-      note(`taskdesk:// handler not removed: ${err && err.message}`);
+    // The same for dreamshift://, the scheme's new name (deeplink.cjs SCHEMES).
+    for (const scheme of ['taskdesk', 'dreamshift']) {
+      try {
+        note(`${scheme}:// handler removed: ${app.removeAsDefaultProtocolClient(scheme)}`);
+      } catch (err) {
+        note(`${scheme}:// handler not removed: ${err && err.message}`);
+      }
     }
     try {
       const h = windowsHomeFiles();

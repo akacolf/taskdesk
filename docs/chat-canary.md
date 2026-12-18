@@ -26,6 +26,9 @@ and keeps the prompt cache warm. The catalog today:
 | `ask-multi` | Question card with `multi`: several picks reach the agent |
 | `ask-input` | Question card with a text field: the written answer reaches the agent |
 | `ask-explain` | A question on an option (`?`): the agent answers on the card (`card_answer`), the card stays open, then a pick |
+| `ask-fields` | Question card with form `fields`: filled values are sent as `"label: value"` lines |
+| `ask-commands` | Question card with a `commands` entry: Run executes it in the terminal and returns the output to the agent |
+| `decisions-stack` | Decision stack (`decisions`): decide cards, flush with Send now, mark cards done and finish |
 | `done-next` | Done card with a next step: the click sends its reply to the agent |
 | `media-out` | The agent shows an image on its card and `/media` serves it |
 | `handover` | The chat moves to the next engine of the run, which still knows what was said before |
@@ -114,6 +117,22 @@ red report, unknown raw-stream event types, a missing or stale report (> 26 h), 
 issue is still open, it exits 0 with the matrix so the agent wakes up, verifies that the failure is real, opens or
 updates one GitHub issue, and closes it once the canary is green again.
 
+## Phone UI tests (iOS & Android)
+
+Both phone apps read the same catalog (`scripts/chat-canary.scenarios.json`) so adding a scenario enforces coverage
+across Web, iOS and Android:
+
+- **iOS (`ios/TaskdeskTests/ChatScenarioTests.swift`, `ios/TaskdeskUITests/ChatScenarioUITests.swift`,
+  `scripts/ios-shots.sh`):** unit tests check catalog coverage and model/card decoding (`TaskdeskTests`), while
+  `ChatScenarioUITests` drives the real iOS app in the simulator paired to a real local Taskdesk server (`-demoPair`)
+  with real taps on every card type, `?` explain questions, `/media` image preview + full-screen `MediaViewer`, and
+  exports screenshots to `ios-shots/chat-scenarios/` (run via `SHOTS_ONLY=chat-scenarios scripts/ios-shots.sh` and in
+  `.github/workflows/ios.yml`).
+- **Android (`android/app/src/test/java/dev/taskdesk/mobile/ui/ChatScenarioUiTest.kt`):** runs inside
+  `./gradlew testDebugUnitTest` (Robolectric + Jetpack Compose UI testing) on every Android build in
+  `.github/workflows/android.yml`, rendering `OpenAskCard`, `OpenDoneCard`, `PastDoneCard`, `MediaList`, `RefText`,
+  `Markdown` and `CardQA` with real clicks, text input, and decoded PNG preview + `MediaViewer`.
+
 ## Release gate
 
 `scripts/release-status.mjs` reports the current chat-canary gate state (`canaryGate` in `scripts/release-lib.mjs`),
@@ -133,9 +152,6 @@ records a warning in the plan.
 Every bug in a chat that a scenario could have caught gets one, before or with its fix. Add it to
 `chat-canary.scenarios.json`: a `send` first, then the actions and an `expect` after each of them. Ask for code words
 the agent must repeat, so a check never depends on wording. `node scripts/chat-canary.mjs --check`,
-`node --test scripts/chat-canary-lib.test.mjs`, and `node scripts/chat-e2e.mjs` check the catalog and web UI path.
-Then run the new scenario once on every live engine (`--scenarios <id>`).
-
-## Next
-
-- Render the same scenario catalog in the iPhone (`ios/TaskdeskUITests`) and Android instrumented UI tests.
+`node --test scripts/chat-canary-lib.test.mjs`, `node scripts/chat-e2e.mjs`, `ios/TaskdeskTests/ChatScenarioTests.swift`
++ `ios/TaskdeskUITests/ChatScenarioUITests.swift`, and `android/.../ChatScenarioUiTest.kt` all check the catalog and UI
+paths. Then run the new scenario once on every live engine (`--scenarios <id>`).

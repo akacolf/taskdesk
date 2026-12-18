@@ -1611,7 +1611,7 @@ export function MacBrowserDialog({ onClose, onDone }: { onClose: () => void; onD
         <div className="row">
           <Button
             variant={st?.share.on ? 'primary' : 'outline'} size="sm"
-            disabled={!ssh}
+            disabled={!ssh || !st}
             onClick={() => {
               const on = !st?.share.on;
               setSt((x) => (x ? { ...x, share: { ...x.share, on, error: null } } : x));
@@ -1620,7 +1620,8 @@ export function MacBrowserDialog({ onClose, onDone }: { onClose: () => void; onD
           >
             {tr(st?.share.on ? 'Stop sharing' : 'Share with the server')}
           </Button>
-          <span className="hint">{st?.share.on && st.share.until ? tr('On until {time}', { time: new Date(st.share.until).toLocaleTimeString(uiLocale() ?? [], { hour: '2-digit', minute: '2-digit' }) }) : st?.share.error ?? tr('Off')}</span>
+          {/* Not "Off" before the state is read: sharing may well be on. */}
+          {!st ? <Skeleton className="set-skel-val" /> : <span className="hint">{st.share.on && st.share.until ? tr('On until {time}', { time: new Date(st.share.until).toLocaleTimeString(uiLocale() ?? [], { hour: '2-digit', minute: '2-digit' }) }) : st.share.error ?? tr('Off')}</span>}
         </div>
         {error && <Notice tone="danger" inline>{error}</Notice>}
         <div className="dialog-bar">

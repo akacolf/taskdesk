@@ -123,7 +123,7 @@ export function useMeshShares(flash: (text: string) => void, on: boolean) {
   const open = (s: MeshShare) => {
     const h = window.location.hostname.toLowerCase();
     const target =
-      h === "127.0.0.1" || h === "localhost" || h === "taskdesk.localhost"
+      h === "127.0.0.1" || h === "localhost" || h === "taskdesk.localhost" || h === "dreamshift.localhost"
         ? `http://${s.id}.share.localhost${window.location.port ? `:${window.location.port}` : ""}/`
         : s.path;
     window.open(target, "_blank", "noopener,noreferrer");

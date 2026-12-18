@@ -939,5 +939,6 @@
   "Stay": "Rester",
   "{site} says": "{site} indique",
   "This page says": "Cette page indique",
-  "OK": "OK"
+  "OK": "OK",
+  "{n} passkeys": "{n} clés d’accès"
 }

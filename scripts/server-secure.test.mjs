@@ -171,3 +171,23 @@ test('harden.sh and secure.sh: the Taskdesk network is the only way in, a runnin
   assert.deepEqual(run({ network: 'tailscale', env: '', tsUp: true }), ['harden=none', 'secure=none']);
   assert.deepEqual(run({ network: '', env: '', tsUp: false }), ['harden=none', 'secure=none']);
 });
+
+// Without any SSH key harden.sh leaves passwords on (Taskdesk network). The real secure.sh and secure.mjs in a temp
+// folder; harden.sh and the system's commands are stand-ins.
+test('secure.sh apply: with SSH passwords still on, the app is not told "keys only"', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-secure-'));
+  try {
+    for (const f of ['secure.sh', 'secure.mjs', 'lib.sh']) fs.copyFileSync(new URL(`./server/${f}`, import.meta.url), path.join(dir, f));
+    const fakes = { 'harden.sh': 'exit 0', id: 'echo 0', sshd: 'echo passwordauthentication yes', ss: 'echo LISTEN', ufw: 'exit 0', tailscale: 'exit 1' };
+    for (const [name, body] of Object.entries(fakes)) fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    execFileSync('bash', [path.join(dir, 'secure.sh'), 'apply'], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TASKDESK_SECURITY_DIR: dir }, stdio: 'ignore' });
+    const { message } = JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8'));
+    assert.match(message, /SSH still takes passwords/);
+    assert.doesNotMatch(message, /keys only/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

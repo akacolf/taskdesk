@@ -45,11 +45,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.taskdesk.mobile.api.Api
 import dev.taskdesk.mobile.api.ApiException
+import dev.taskdesk.mobile.BotRules
 import dev.taskdesk.mobile.tr
+import dev.taskdesk.mobile.ui.BotAvatarState
+import dev.taskdesk.mobile.ui.BotFace
 import dev.taskdesk.mobile.ui.LocalPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -86,12 +90,12 @@ object Onboarding {
 }
 
 /** P2's four choices (web/TourModel.tsx CHOICES). OpenRouter's "a model on this computer" is the server's here. */
-private class ModelChoice(val id: String, val label: String, val note: String)
+private class ModelChoice(val id: String, val label: String, val note: String?)
 
 private val CHOICES = listOf(
     ModelChoice("claude", "Claude", "Pro or Max plan."), // i18n-ignore: names; the notes are translated where they show
     ModelChoice("codex", "ChatGPT", "Plus or Pro plan."), // i18n-ignore: names; the notes are translated where they show
-    ModelChoice("antigravity", "Google Gemini", "A Google account."), // i18n-ignore: names; the notes are translated where they show
+    ModelChoice("antigravity", "Google Gemini", null), // i18n-ignore: names; the notes are translated where they show
     ModelChoice("openrouter", "OpenRouter", "Pay per use, or free with Ollama or LM Studio."), // i18n-ignore: names; the notes are translated where they show
 )
 
@@ -176,7 +180,7 @@ fun OnboardingScreen(api: Api, shared: Boolean, adds: Boolean, replay: Boolean =
 
     if (adding) {
         BackHandler { adding = false }
-        dev.taskdesk.mobile.ui.AddAccountScreen(api, shared = shared, adds = adds, onChanged = {}, onBack = { adding = false })
+        dev.taskdesk.mobile.ui.AddAccountScreen(api, shared = shared, adds = adds, connectorsByDefault = true, onChanged = {}, onBack = { adding = false })
         return
     }
     val canBack = SetupFlow.canBack(flow)
@@ -185,6 +189,29 @@ fun OnboardingScreen(api: Api, shared: Boolean, adds: Boolean, replay: Boolean =
     BackHandler(enabled = replay && !canBack) { onFinish(null) }
     val first = name?.trim()?.takeIf { it.isNotEmpty() }
         ?: view?.objs("steps")?.firstOrNull { it.str("id") == "hello" }?.let { (it["value"] as? JsonPrimitive)?.content }?.trim()?.takeIf { it.isNotEmpty() }
+        ?: view?.str("firstName")?.takeIf { it.isNotEmpty() }
+
+    if (!replay && view?.bool("cloudWelcome") == true) {
+        Column(
+            Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            BotFace(face = BotRules.DEFAULT_FACE, state = BotAvatarState.WORKING, size = 104.dp)
+            Text(tr("Welcome to Taskdesk Cloud"), style = MaterialTheme.typography.headlineSmall, color = p.ink, textAlign = TextAlign.Center)
+            Text(tr("Give your AI agents a task and they’ll keep working on your private server, even when you close the app."), color = p.inkMuted, textAlign = TextAlign.Center)
+            Primary(tr("Continue"), busy = busy) {
+                busy = true
+                error = null
+                scope.launch {
+                    runCatching { send(mapOf("action" to "welcome")) }.onFailure { error = it.message }
+                    busy = false
+                }
+            }
+            error?.let { Text(it, color = p.danger) }
+        }
+        return
+    }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -285,13 +312,9 @@ private fun ModelScreen(api: Api, onAdd: () -> Unit, onContinue: ((String?) -> U
             delay(3_000)
         }
     }
-    WizardTitle(
-        if (ready) tr("Your AI account is connected") else tr(SetupFlow.screen("model").title),
-        if (ready) tr("That is the one thing Taskdesk needs. Then an agent sets up the rest with you: your apps and the phone.")
-        else tr("Your agents think with an AI subscription you already have. Sign in once; Taskdesk uses it for every chat."),
-    )
+    WizardTitle(if (ready) tr("Your AI account is connected") else tr(SetupFlow.screen("model").title))
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        CHOICES.forEach { c -> Choice(pick == c.id, c.label, tr(c.note)) { pick = c.id } }
+        CHOICES.forEach { c -> Choice(pick == c.id, c.label, c.note?.let { tr(it) }) { pick = c.id } }
     }
     when (pick) {
         "claude" -> OutlinedButton(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text(tr("Sign in with Claude")) }

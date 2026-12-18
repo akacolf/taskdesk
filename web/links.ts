@@ -10,12 +10,12 @@ import type { Task } from './api.ts';
 export const appPage = (href: string | null | undefined): boolean => !!href && href.startsWith('#/');
 
 /** Schemes an agent-supplied link may use. Rejects `javascript:`, `vbscript:`, `data:`, `blob:`, `file:`, etc. */
-const SAFE_SCHEMES = new Set(['https:', 'http:', 'mailto:', 'taskdesk:']);
+const SAFE_SCHEMES = new Set(['https:', 'http:', 'mailto:', 'taskdesk:', 'dreamshift:']); // the app's links under both names (deeplink.ts)
 const CTRL_RE = /[\u0000-\u001f\u007f]/;
 
 /**
  * Validates an agent-supplied URL before it is stored, rendered as `<a href>`, or passed to `window.open`.
- * Allows `https:`, `http:`, `mailto:`, `taskdesk:`, internal `#/...` app routes, and Taskdesk's own `/local-browser/...` (and legacy `/preview/...`) and
+ * Allows `https:`, `http:`, `mailto:`, `taskdesk:` (and `dreamshift:`), internal `#/...` app routes, and Taskdesk's own `/local-browser/...` (and legacy `/preview/...`) and
  * `/s/...` paths; returns null for everything else (including `javascript:`, `vbscript:`, `data:`, control characters).
  */
 export function safeHref(raw: string | null | undefined): string | null {

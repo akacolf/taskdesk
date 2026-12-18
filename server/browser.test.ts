@@ -664,9 +664,10 @@ test('live view: a file input asks the viewer; the file it sends goes into the p
   assert.ok(await until(() => view.viewerCount === 0));
 });
 
-// A form with a half-written text: once typed into, the page asks before it is left ("Leave site?"). A button asks
-// for a name (prompt) and shows the answer as the title.
-const UNSAVED = `<!doctype html><title>Form</title><body style="margin:0"><textarea id="t" style="position:absolute;left:10px;top:10px;width:300px;height:60px" oninput="onbeforeunload = (e) => e.preventDefault()"></textarea><button id="b" style="position:absolute;left:10px;top:120px;width:120px;height:40px" onclick="document.title = 'name:' + prompt('Your name?', 'Bob')">Ask</button></body>`;
+// A form with a half-written text: once typed into, the page asks before it is left ("Leave site?"). Its handler is
+// there from the start: Chrome's main process hears of a new one a moment later, and a reload right after the typing
+// would not ask. A button asks for a name (prompt) and shows the answer as the title.
+const UNSAVED = `<!doctype html><title>Form</title><body style="margin:0"><textarea id="t" style="position:absolute;left:10px;top:10px;width:300px;height:60px"></textarea><script>onbeforeunload = (e) => { if (t.value) e.preventDefault(); }</script><button id="b" style="position:absolute;left:10px;top:120px;width:120px;height:40px" onclick="document.title = 'name:' + prompt('Your name?', 'Bob')">Ask</button></body>`;
 
 async function unsavedSite(t: { after: (fn: () => void) => void }) {
   const srv = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(req.url === '/next' ? '<title>Next</title>next page' : UNSAVED));
@@ -697,6 +698,22 @@ async function probeTab(m: CdpMux, url: string) {
 }
 
 const lastState = (v: Awaited<ReturnType<typeof viewer>>) => v.got.filter((x) => x.t === 'state').at(-1);
+
+test('live view: the first viewer stays on the tab it asked for while others are open', { skip }, async () => {
+  const m = await start();
+  const probe = await m.caller();
+  for (const p of ['asked', 'other']) await probe.cdp.call('Target.createTarget', { url: pageUrl + p });
+  probe.client.close();
+  const url = `${pageUrl}asked`;
+  const view = new LiveView('default', () => browser!.mux);
+  const v = await viewer(view, url);
+  assert.ok(await until(() => lastState(v)?.url === url));
+  v.send({ t: 'shot' }); // answered after every step that still waits
+  assert.ok(await until(() => v.got.some((x) => x.t === 'shot')));
+  assert.deepEqual([...new Set(v.got.filter((x) => x.t === 'state' && x.url).map((x) => x.url))], [url]);
+  v.close();
+  assert.ok(await until(() => view.viewerCount === 0));
+});
 
 test('live view: "Leave site?" asks the viewer; Leave opens the new address', { skip }, async (t) => {
   await start();

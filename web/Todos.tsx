@@ -241,15 +241,10 @@ export function YourTodos({ tasks, all, onOpen, onTick, onError, mode, onPage, s
           tip={tr("To-dos · G T")}
           kbd="G T"
           trailing={
-            (overdue > 0 || allOpen.length > 0) && (
-              <>
-                {overdue > 0 && (
-                  <Count tone="strong" tip={tr("Overdue")}>
-                    {overdue}
-                  </Count>
-                )}
-                {allOpen.length > 0 && <Count>{allOpen.length}</Count>}
-              </>
+            overdue > 0 && (
+              <Count tone="strong" tip={tr("Overdue")}>
+                {overdue}
+              </Count>
             )
           }
           actions={

@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { canonicalLink } = require('./deeplink.cjs');
 
 /** The header (and cookie) that carries the per-start secret (meshclient.SecretName). */
 const HEADER = 'X-Taskdesk-Net';
@@ -31,15 +32,16 @@ function helperPath(dir, { platform = process.platform, exists = fs.existsSync }
   return exists(p) ? p : null;
 }
 
-/** An invite link is the link taskdesk://join?control=…&target=…&key=… (server/mesh.ts joinCode). */
-const looksLikeJoin = (text) => /^\s*taskdesk:\/\/join\?/i.test(String(text || ''));
+/** An invite link is the link taskdesk://join?control=…&target=…&key=… (server/mesh.ts joinCode); dreamshift://join?…
+ *  is the same link under the product's new name (deeplink.cjs). */
+const looksLikeJoin = (text) => /^\s*(?:taskdesk|dreamshift):\/\/join\?/i.test(String(text || ''));
 
 /**
  * The parts of an invite link, checked: the control URL (https, an origin), the server's name on the network (host:port)
  * and the one-time key. Throws with a sentence for the person when the code is not one.
  */
 function parseJoin(text) {
-  const raw = String(text || '').trim();
+  const raw = canonicalLink(String(text || '').trim());
   if (!looksLikeJoin(raw)) throw new Error('This is not an invite link. It starts with taskdesk://join.');
   let q;
   try {
@@ -436,7 +438,7 @@ function shareOrigin(baseUrl, shareId) {
   try {
     const u = new URL(baseUrl);
     if (u.protocol !== 'http:') return null;
-    if (!['127.0.0.1', 'localhost', 'taskdesk.localhost'].includes(u.hostname.toLowerCase())) return null;
+    if (!['127.0.0.1', 'localhost', 'taskdesk.localhost', 'dreamshift.localhost'].includes(u.hostname.toLowerCase())) return null;
     return `http://${shareId.toLowerCase()}.share.localhost${u.port ? `:${u.port}` : ''}`;
   } catch {
     return null;
@@ -476,7 +478,7 @@ function withShareSecret(requestHeaders, reqUrl, baseUrl, secret) {
 /** Extracts a share id from `taskdesk://netshare/<id>` (or the older `taskdesk://share/<id>`),
  *  `<id>.share.localhost:<port>/...`, or `<baseUrl>/s/<id>/...`. */
 function parseShareUrl(rawUrl, baseUrl) {
-  const s = String(rawUrl || '').trim();
+  const s = canonicalLink(String(rawUrl || '').trim());
   const deep = /^taskdesk:\/\/(?:netshare|share)\/([a-f0-9]{12,32})\/?$/i.exec(s);
   if (deep) return deep[1].toLowerCase();
   try {

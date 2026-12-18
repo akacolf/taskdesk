@@ -579,5 +579,10 @@
   "Remind in 1 hour": "Rappeler dans 1 heure",
   "Reply": "Répondre",
   "Taskdesk was away. Your messages from more than 24 hours ago did not run: send them again if you still need them.": "Taskdesk était absent. Vos messages d’il y a plus de 24 heures ne se sont pas exécutés : renvoyez-les si vous en avez encore besoin.",
-  "Invite links are for a server on the Taskdesk network. Set the network up first (scripts/server/mesh.sh, docs/mesh.md).": "Les liens d’invitation sont réservés à un serveur sur le réseau Taskdesk. Configurez d’abord le réseau (scripts/server/mesh.sh, docs/mesh.md)."
+  "Invite links are for a server on the Taskdesk network. Set the network up first (scripts/server/mesh.sh, docs/mesh.md).": "Les liens d’invitation sont réservés à un serveur sur le réseau Taskdesk. Configurez d’abord le réseau (scripts/server/mesh.sh, docs/mesh.md).",
+  "turn failed": "tour échoué",
+  "no model": "aucun modèle",
+  "login expired": "connexion expirée",
+  "AI usage limit reached": "limite d’utilisation de l’IA atteinte",
+  "paused after failed runs": "en pause après des exécutions échouées"
 }

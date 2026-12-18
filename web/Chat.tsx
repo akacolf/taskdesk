@@ -2192,10 +2192,13 @@ export function Chat(props: {
   onOlderRef.current = props.onOlder;
   // Every loaded row drawn: the next older page first (App.tsx loadOlder), then more rows once it is in.
   const moreAfterLoad = useRef(false);
+  // The next older page is on its way: the button shimmers (scrolling up asks too), so the chat's top does not look final.
+  const [olderBusy, setOlderBusy] = useState(false);
   const showEarlier = useCallback(() => {
     if (drawnRef.current >= itemsLenRef.current && olderRef.current > 0 && onOlderRef.current) {
       moreAfterLoad.current = true;
-      onOlderRef.current().catch(() => (moreAfterLoad.current = false));
+      setOlderBusy(true);
+      onOlderRef.current().catch(() => (moreAfterLoad.current = false)).finally(() => setOlderBusy(false));
       return;
     }
     setCount((c) => moreCount(Math.max(c, drawnRef.current), itemsLenRef.current));
@@ -2236,21 +2239,46 @@ export function Chat(props: {
   const [rewindAt, setRewindAt] = useState<string | null>(null);
   // ⌘F: the find bar over this chat (App sends OPEN_FIND; a second ⌘F focuses the open bar again).
   const [finding, setFinding] = useState(false);
-  // ⌘F searches the whole chat: a chat loaded in part loads its older pages first.
+  const [findOlderBusy, setFindOlderBusy] = useState(false);
+  const [findOlderFailed, setFindOlderFailed] = useState(false);
+  const hasOlder = older > 0;
+  // ⌘F searches the whole chat: load every older page while open (also if older pages only become known after the
+  // initial page arrives), and settle cleanly on failure so the bar never shimmers forever.
   useEffect(() => {
-    if (finding && older > 0) props.onOlder?.(true).catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [finding]);
+    if (!finding) {
+      setFindOlderBusy(false);
+      setFindOlderFailed(false);
+      return;
+    }
+    if (!hasOlder || findOlderFailed || !onOlderRef.current) {
+      setFindOlderBusy(false);
+      return;
+    }
+    let cancelled = false;
+    setFindOlderBusy(true);
+    onOlderRef.current(true).then(
+      () => { if (!cancelled) setFindOlderBusy(false); },
+      () => {
+        if (!cancelled) {
+          setFindOlderBusy(false);
+          setFindOlderFailed(true);
+        }
+      },
+    );
+    return () => { cancelled = true; };
+  }, [finding, hasOlder, findOlderFailed, task.id]);
   useEffect(() => {
     const open = () => mine() && setFinding(true);
     window.addEventListener(OPEN_FIND, open);
     return () => window.removeEventListener(OPEN_FIND, open);
   }, []);
   useEffect(() => setFinding(false), [task.id]);
-  // ⌘F searches what is drawn: the whole chat while the find bar is open (chatwindow.ts draws only its newest rows).
+  // ⌘F searches what is drawn: keep drawing every loaded row as older pages arrive while the find bar is open
+  // (chatwindow.ts otherwise holds the window at its newest rows when rows are prepended in front).
   useEffect(() => {
-    if (finding) setCount((c) => Math.max(c, itemsLenRef.current));
-  }, [finding]);
+    if (finding) setCount((c) => Math.max(c, items.length));
+  }, [finding, items.length]);
+  const findLoading = finding && ((!events && !props.loadError) || findOlderBusy || (hasOlder && !findOlderFailed && !!props.onOlder) || drawn < items.length);
   useEffect(() => {
     const on = () => mine() && setRewindAt((r) => r ?? "");
     window.addEventListener("taskdesk:rewind", on);
@@ -3125,7 +3153,7 @@ export function Chat(props: {
             aria-controls={props.botDetailsExpanded ? `bot-details-${task.id}` : undefined}
             tip={tr("Bot details")}>
             <span className="title-face title-bot"><BotFace size={28} state={expression(task)} alert={botAlertOf(task)} face={titleBot.face} rowHover /></span>
-            <span className="bot-title-name">{titleBot.name}</span>
+            <span className="bot-title-name fade-text">{titleBot.name}</span>
             <I.chevronDown />
           </Button>
         )}
@@ -3159,7 +3187,7 @@ export function Chat(props: {
               {task.channel === "whatsapp" && <span className="title-face"><BotFace size={28} state={expression(task)} alert={botAlertOf(task)} face={task.bot?.face || "g:smile"} /></span>}
               {task.channel === "inbox" && task.title === "Inbox manager" && <span className="title-face"><BotFace size={28} state={expression(task)} alert={botAlertOf(task)} face={task.bot?.face || "g:smile"} /></span>}
               {!task.channel && task.bot && <span className="title-face title-bot"><BotFace size={28} state={expression(task)} alert={botAlertOf(task)} face={task.bot.face} /></span>}
-              {task.channel === "whatsapp" ? tr("Personal Assistant") : task.channel === "inbox" && task.title === "Inbox manager" ? tr("Inbox manager") : botTitleText(serverText(task.title), task.bot)}
+              <span className="title-btn-name fade-text">{task.channel === "whatsapp" ? tr("Personal Assistant") : task.channel === "inbox" && task.title === "Inbox manager" ? tr("Inbox manager") : botTitleText(serverText(task.title), task.bot)}</span>
             </Button>
           )}
           {(() => {
@@ -3204,18 +3232,6 @@ export function Chat(props: {
           )}
         </div>
         <div className="chat-actions">
-          {(() => {
-            const n = (task.subagents ?? []).filter((a) => a.status === "running").length;
-            return n > 0 && !props.panelOpen ? (
-              <Chip
-                className="sub-chip"
-                onClick={props.onTogglePanel}
-                data-tip={tr("Show subagents in the details panel · ⌘\\")}
-              >
-                <span className="td-shimmer-text">{n === 1 ? tr("{n} subagent", { n }) : tr("{n} subagents", { n })}</span>
-              </Chip>
-            ) : null;
-          })()}
           {props.onServerBrowser && (
             <IconButton className="phone-only" onClick={props.onServerBrowser} label={tr("Server browser")}>
               <I.server />
@@ -3229,8 +3245,9 @@ export function Chat(props: {
             {laterArchive("")}
           </div>
           {/* Details and the side panel take turns in the right column: both buttons always show (also in a narrow header). */}
-          <div className="panel-toggles">
+          <div className={`panel-toggles${props.onBotDetails ? "" : " normal-details-toggles"}`}>
             <IconButton
+              className="chat-details-toggle"
               on={!!props.panelOpen}
               onClick={props.onTogglePanel}
               tip={tr("Details panel · ⌘\\")}
@@ -3288,7 +3305,17 @@ export function Chat(props: {
 
       <div className="chat-row">
       <div className="chat-col">
-      {finding && <ChatFind scrollRef={scrollRef} version={`${events?.length ?? 0}:${drawn}:${hasStream}`} onClose={() => setFinding(false)} />}
+      {finding && (
+        <ChatFind
+          scrollRef={scrollRef}
+          version={`${events?.length ?? 0}:${drawn}:${hasStream}`}
+          loading={findLoading}
+          incomplete={findOlderFailed && hasOlder}
+          onRetry={() => setFindOlderFailed(false)}
+          onJump={scroll.onScroll}
+          onClose={() => setFinding(false)}
+        />
+      )}
       <div
         className="chat-scroll"
         ref={scrollRef}
@@ -3312,7 +3339,7 @@ export function Chat(props: {
             <>
               {(hiddenRows > 0 || older > 0) && (
                 <div className="chat-earlier">
-                  <Button size="sm" variant="ghost" onClick={showEarlier} data-tip={tr("Scrolling up shows them too")}>
+                  <Button size="sm" variant="ghost" busy={olderBusy || findOlderBusy} onClick={showEarlier} data-tip={tr("Scrolling up shows them too")}>
                     {hiddenRows === 0 ? tr("Show earlier items") : hiddenRows === 1 ? tr("Show 1 earlier item") : tr("Show {n} earlier items", { n: Math.min(hiddenRows, MORE) })}
                   </Button>
                 </div>

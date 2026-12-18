@@ -15,7 +15,8 @@ import { rotationOn } from './context.mjs'
 import { cronFor, doctorLine as partnerLine, partnerConfig, validMinutes } from './partner.mjs'
 import { applyCoordinator, coordinatorSkills, restoreSkill, takeOverSkills } from './coordinator.mjs'
 import { agentStatus as launchdStatus, installAgent } from './launchd.mjs'
-import { BIN, CONFIG_DIR, HOME, KIT, UPDATING, has, readJson, tryRun, writeJson } from './util.mjs'
+import { BIN, CONFIG_DIR, HOME, KIT, OLD_BIN, UPDATING, has, readJson, tryRun, writeJson } from './util.mjs'
+import { CLI_COMPAT_UNTIL, today } from './cliname.mjs'
 import { availableProfiles, missingNote, profileDir, profileJson, profileRoots } from './profiles.mjs'
 
 const CONFIG = path.join(CONFIG_DIR, 'config.json')
@@ -259,13 +260,18 @@ function launchAgent() {
 function pathLine() {
   // ~/.local/bin is where Claude Code's own installer puts `claude`, so it is on the PATH already.
   const local = path.join(HOME, '.local', 'bin')
-  const link = path.join(local, 'taskdesk')
   fs.mkdirSync(local, { recursive: true })
-  const st = fs.lstatSync(link, { throwIfNoEntry: false })
-  if (!st || st.isSymbolicLink()) {
+  // dreamshift, and its old name taskdesk until CLI_COMPAT_UNTIL (cliname.mjs). A file of the person's stays.
+  const links = [['dreamshift', BIN], ...(today() <= CLI_COMPAT_UNTIL ? [['taskdesk', OLD_BIN]] : [])]
+  for (const [name, target] of links) {
+    const link = path.join(local, name)
+    const st = fs.lstatSync(link, { throwIfNoEntry: false })
+    // Only our own link is replaced (it leads to a kit's taskdesk or dreamshift); a file or another link stays.
+    if (st && (!st.isSymbolicLink() || !['taskdesk', 'dreamshift'].includes(path.basename(fs.readlinkSync(link))))) continue
+    if (st && fs.readlinkSync(link) === target) continue
     if (st) fs.unlinkSync(link)
-    fs.symlinkSync(BIN, link)
-    console.log('  + ~/.local/bin/taskdesk')
+    fs.symlinkSync(target, link)
+    console.log(`  + ~/.local/bin/${name}`)
   }
   if ((process.env.PATH ?? '').split(':').includes(local)) return
   const rc = path.join(HOME, process.env.SHELL?.endsWith('bash') ? '.bash_profile' : '.zshrc')

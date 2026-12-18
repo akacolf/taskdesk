@@ -301,11 +301,11 @@ export function accessToken(store, name, c, { force = false, failedToken = null,
     } catch (err) {
       noteError(store, name, `the login could not be renewed (${err.message})`)
       throw new Error(`${name}: the login could not be renewed (${err.message}): taskdesk gateway login ${name} --person ${store.name}`)
-    } finally {
-      refreshing.delete(key)
     }
   })()
   refreshing.set(key, p)
+  const done = () => { if (refreshing.get(key) === p) refreshing.delete(key) }
+  p.then(done, done)
   return p
 }
 

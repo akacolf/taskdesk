@@ -17,7 +17,7 @@ Environment=HOME=/home/%i
 Environment=PATH=/home/%i/.local/bin:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=-/home/%i/.config/taskdesk/gateway.env
 WorkingDirectory=/home/%i
-ExecStart=/usr/bin/node /opt/taskdesk/kit/bin/taskdesk gateway serve
+ExecStart=/usr/bin/node /opt/taskdesk/kit/bin/dreamshift gateway serve
 Restart=always
 RestartSec=3
 KillMode=control-group

@@ -26,13 +26,15 @@ final class Store: ObservableObject {
     /// The archive comes in pages as the person scrolls (GET /api/tasks/archive); the list leaves it out.
     @Published private(set) var archiveMore = true
     private var archiveCursor: String?
-    private var archiveStarted = false
-    private var archiveLoading = false
+    @Published private(set) var archiveStarted = false
+    @Published private(set) var archiveLoading = false
+    @Published private(set) var archiveFailed = false
     /// Server-side search of archived chats (GET /api/tasks/archive?q=).
     @Published private(set) var archiveSearchResults: [TaskItem] = []
     @Published private(set) var archiveSearchMore = false
     @Published private(set) var archiveSearchLoading = false
-    private var archiveSearchQuery = ""
+    @Published private(set) var archiveSearchQuery = ""
+    @Published private(set) var archiveSearchFailed = false
     private var archiveSearchCursor: String?
     private var archiveSearchGen = 0
     private struct Local { var patch: TaskPatch; var at: Date; var seq: Int }
@@ -163,9 +165,10 @@ final class Store: ObservableObject {
     /// The to-do list's own to-dos and groups (server/todos.ts), loaded with the task list.
     @Published var ownTodos: [OwnTodo] = [] { didSet { lists = nil } }
     @Published var todoGroups: [TodoGroup] = []
-    /// The issue tracker (server/issues.ts), loaded with the task list; nil while the server has none (an older
-    /// server answers 404 or the phone listener refuses): then the Issues tab hides.
+    /// The issue tracker (server/issues.ts), loaded with the task list; nil while loading or while the server has none.
     @Published var issueList: IssueList?
+    @Published var issuesLoaded = false
+    @Published var issuesUnsupported = false
     /// Groups made with + since the app was opened: Mine shows them while they are still empty (web/Issues.tsx `madeGroups`).
     @Published var madeIssueGroups: [String] = []
     /// The person's projects (Projects.swift, GET /api/projects), loaded with the to-dos at most every 20 s; nil while
@@ -754,13 +757,17 @@ final class Store: ObservableObject {
         case .success(let r):
             issuesEtag = r.etag
             if let l = r.value, l != issueList { issueList = l }
+            if !issuesLoaded { issuesLoaded = true }
+            if issuesUnsupported { issuesUnsupported = false }
         case .failure(let e):
-            // Offline or slow: keep what was there.
+            // Offline or slow: keep what was there, but mark loaded so the skeleton settles.
             if let e = e as? APIError, case .http(let code, _) = e, code == 404 || code == 403 {
                 issuesEtag = nil
                 if issueList != nil { issueList = nil }
                 if !madeIssueGroups.isEmpty { madeIssueGroups = [] }
+                if !issuesUnsupported { issuesUnsupported = true }
             }
+            if !issuesLoaded { issuesLoaded = true }
         }
         if case .success(let r)? = b {
             botsEtag = r.etag
@@ -898,10 +905,14 @@ final class Store: ObservableObject {
     func loadArchive(first: Bool = false) async {
         guard let api, !archiveLoading, first ? !archiveStarted : (archiveStarted && archiveMore) else { return }
         archiveStarted = true
+        archiveFailed = false
         archiveLoading = true
         defer { archiveLoading = false }
         guard let page = try? await api.archive(before: first ? nil : archiveCursor) else {
-            if first { archiveStarted = false } // offline: the next open tries again
+            if first {
+                archiveStarted = false // offline: the next open tries again
+                archiveFailed = true
+            }
             return
         }
         server = Store.mergeSome(server, page.tasks)
@@ -920,6 +931,7 @@ final class Store: ObservableObject {
             archiveSearchResults = []
             archiveSearchMore = false
             archiveSearchLoading = false
+            archiveSearchFailed = false
             return
         }
         guard let api else { return }
@@ -930,11 +942,15 @@ final class Store: ObservableObject {
             archiveSearchCursor = nil
             archiveSearchResults = []
             archiveSearchMore = false
+            archiveSearchFailed = false
         }
         let gen = archiveSearchGen
         archiveSearchLoading = true
         defer { if archiveSearchGen == gen { archiveSearchLoading = false } }
-        guard let page = try? await api.archive(before: first ? nil : archiveSearchCursor, query: q) else { return }
+        guard let page = try? await api.archive(before: first ? nil : archiveSearchCursor, query: q) else {
+            if archiveSearchGen == gen { archiveSearchFailed = true }
+            return
+        }
         guard archiveSearchGen == gen else { return }
         if first {
             archiveSearchResults = page.tasks
@@ -959,10 +975,14 @@ final class Store: ObservableObject {
         listEtag = nil
         todosEtag = nil
         issuesEtag = nil
+        issuesLoaded = false
+        issuesUnsupported = false
         botsEtag = nil
         touchedAt = nil
         archiveCursor = nil
         archiveStarted = false
+        archiveLoading = false
+        archiveFailed = false
         archiveMore = true
         archiveSearchGen += 1
         archiveSearchQuery = ""
@@ -970,6 +990,7 @@ final class Store: ObservableObject {
         archiveSearchResults = []
         archiveSearchMore = false
         archiveSearchLoading = false
+        archiveSearchFailed = false
     }
 
     /// The lists the views read, worked out once per change instead of on every read (a list redraw read them about

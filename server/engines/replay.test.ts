@@ -259,6 +259,20 @@ test('acp: plan updates reuse stable id and partial tool_call_update preserves t
   assert.equal(cmd.exitCode, 1);
 });
 
+test('acp: live session envelope notifications (available_commands, config, session_info, usage, request_permission) replay cleanly', () => {
+  const r = replayFile(acpAdapter, path.join(FIXTURES_DIR, 'acp', 'session-envelope.ndjson'), 'completed');
+  const msgs = [...r.finalItems.values()].filter((i) => i.type === 'assistant_message');
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0].text, 'ACP envelope ok.');
+});
+
+test('codex: app-server session envelope notifications are ignored cleanly without breaking text', () => {
+  const r = replayFile(codexAdapter, path.join(FIXTURES_DIR, 'codex', 'session-envelope.ndjson'), 'completed');
+  const msgs = [...r.finalItems.values()].filter((i) => i.type === 'assistant_message');
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0].text, 'Codex envelope ok.');
+});
+
 test('loop: compaction, error failure/retry, and [exit code N] fallback', () => {
   const r = replayFile(loopAdapter, path.join(FIXTURES_DIR, 'loop', 'tools-and-edit.ndjson'), 'completed');
   const cmp = [...r.finalItems.values()].find((i) => i.type === 'compaction');

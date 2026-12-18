@@ -17,7 +17,7 @@
 #         sudo, add-person.sh --sudo) run without the unit sandbox; everyone else is sandboxed (see run= below).
 # mode    claude = ~/.local/bin/claude, agy = /usr/local/bin/agy (the pinned Antigravity CLI, scripts/install-agy.sh),
 #         codex = /usr/local/bin/codex (the Codex CLI of Taskdesk's lockfile, scripts/install-codex.sh),
-#         kit = /opt/taskdesk/kit/bin/taskdesk, git = /usr/bin/git, pty = /bin/bash -l,
+#         kit = /opt/taskdesk/kit/bin/dreamshift, git = /usr/bin/git, pty = /bin/bash -l,
 #         dev = /bin/bash -l for a dev server (server/devservers.ts): its unit (td-dev-*) runs on its own, like the
 #         relay's (no --wait/--pipe, stdin /dev/null, output to the journal, read back with `logs`), and keeps running
 #         when this process or the service ends; `stop <unit>` ends it.
@@ -256,7 +256,7 @@ mode_exe() {
     claude) if [ -e "$home/.local/bin/claude" ] || [ -L "$home/.local/bin/claude" ]; then exe=$home/.local/bin/claude; else exe=/usr/local/bin/claude; fi ;;
     agy)    exe=/usr/local/bin/agy ;;
     codex)  exe=/usr/local/bin/codex ;;
-    kit)    exe=/opt/taskdesk/kit/bin/taskdesk ;;
+    kit)    exe=/opt/taskdesk/kit/bin/dreamshift ;; # the command (its old name bin/taskdesk is a shim, kit/lib/cliname.mjs)
     git)    exe=/usr/bin/git ;;
     pty)    exe=/bin/bash ;;
     dev)    exe=/bin/bash ;;

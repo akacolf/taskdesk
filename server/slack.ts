@@ -33,13 +33,18 @@ const conns = new Map<string, Conn>();
 export const isBotToken = (t: unknown): t is string => typeof t === 'string' && /^xoxb-[\w-]{20,}$/.test(t.trim());
 export const isAppToken = (t: unknown): t is string => typeof t === 'string' && /^xapp-[\w-]{20,}$/.test(t.trim());
 
+/** The app's slash commands: the new name first, the old one stays forever (no cost, and existing apps have it). */
+export const SLASH_COMMANDS = ['/dreamshift', '/taskdesk'];
+
 /** The app as Slack creates it from this manifest: a bot that reads and writes direct messages over Socket Mode. */
 export const SLACK_MANIFEST = {
   display_information: { name: 'Taskdesk', description: 'Your Taskdesk agent in a direct message', background_color: '#1f2328' },
   features: {
     app_home: { home_tab_enabled: false, messages_tab_enabled: true, messages_tab_read_only_enabled: false },
     bot_user: { display_name: 'Taskdesk', always_online: true },
-    slash_commands: [{ command: '/taskdesk', description: 'new: a fresh chat · stop: stop the agent · help', usage_hint: 'new | stop | help', should_escape: false }],
+    // /dreamshift, the product's new name, next to /taskdesk (kept for apps made before; `handle` takes any command of
+    // this app the same way). A Slack app made from an older manifest gets /dreamshift once its manifest is updated.
+    slash_commands: SLASH_COMMANDS.map((command) => ({ command, description: 'new: a fresh chat · stop: stop the agent · help', usage_hint: 'new | stop | help', should_escape: false })),
   },
   oauth_config: { scopes: { bot: ['chat:write', 'im:history', 'im:read', 'im:write', 'reactions:write', 'files:read', 'files:write', 'users:read', 'commands'] } },
   settings: { event_subscriptions: { bot_events: ['message.im'] }, interactivity: { is_enabled: true }, org_deploy_enabled: false, socket_mode_enabled: true, token_rotation_enabled: false },

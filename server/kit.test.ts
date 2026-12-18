@@ -354,7 +354,7 @@ test('folder rules are per person; a session gets its own gateway only under a l
   assert.equal(limited.strict, true);
   assert.equal(limited.pick.rule, '~/Source/site');
   assert.deepEqual(limited.servers, {
-    notion: { type: 'http', url: 'http://127.0.0.1:7391/u/alice/mcp/notion', headersHelper: '/home/td-alice/.local/bin/taskdesk headers notion --gateway' },
+    notion: { type: 'http', url: 'http://127.0.0.1:7391/u/alice/mcp/notion', headersHelper: `${(await import('./kitcmd.ts')).kitBin()} headers notion --gateway` },
   });
   // The service's own connectors never reach a session in multiplayer.
   assert.deepEqual(mcp.pickServers('/home/td-alice/Source/site'), { rule: null, servers: {} });

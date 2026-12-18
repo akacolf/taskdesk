@@ -715,7 +715,8 @@ export function AccountSwitch({
           </Button>
         </form>
       )}
-      {!providersOnly && accounts && accounts.length === 1 && others.length === 0 && (
+      {/* Only once the other providers are known: while they load, `others` is empty and the hint would flash. */}
+      {!providersOnly && accounts && accounts.length === 1 && !providersLoading && others.length === 0 && (
         <p className="acct-note">
           {tr('Several Claude accounts')}
           <InfoTip>

@@ -719,6 +719,9 @@ export type OnboardingState = {
   steps: { id: string; title: string; state: 'open' | 'done' | 'skipped'; by?: 'person' | 'agent'; at?: number; value?: unknown; how: string }[];
   current: string | null;
   finished: boolean;
+  cloudWelcome?: true;
+  firstName?: string;
+  developer?: boolean;
   then?: 'agent' | 'none';
   task?: string;
   note?: string;
@@ -1244,6 +1247,7 @@ const rawApi = {
   /** "Set up the rest with the agent" (no ids: every open, not skipped item) or "Let the agent do it" (one id). */
   /** The welcome tour's state on the server (server/onboarding.ts): steps open/done/skipped, by person or agent. */
   onboarding: () => call<OnboardingState>('GET', '/api/onboarding'),
+  onboardingWelcome: () => call<OnboardingState>('POST', '/api/onboarding', { action: 'welcome' }),
   /** Done, skip or reopen one step of the welcome tour (its effect runs on the server); `finish` ends the tour. */
   onboardingStep: (step: string, action: 'done' | 'skip' | 'reopen', value?: unknown) => call<OnboardingState>('POST', '/api/onboarding', { step, action, ...(value !== undefined ? { value } : {}) }),
   onboardingFinish: (then: 'agent' | 'none') => call<OnboardingState>('POST', '/api/onboarding', { action: 'finish', then }),
@@ -1270,7 +1274,10 @@ const rawApi = {
   /** Keybindings (Settings › Keybindings, web/keymap.ts): every action with its default and its keys now. Agents change a
    *  key for the person with setKeybinding: keys like "⇧⌘J" or "G X" (the Mac's symbols), "" for no key, null for the default. */
   keybindings: () => call<KeybindingList>('GET', '/api/keybindings'),
-  setKeybinding: (id: string, keys: string | null) => call<KeybindingList>('POST', '/api/keybindings', { id, keys }),
+  /** Keys other actions use come back as `ask` (nothing saved); send again with `take` (their ids) to move them off. */
+  setKeybinding: (id: string, keys: string | null, take?: string[]) => call<KeybindingList>('POST', '/api/keybindings', { id, keys, ...(take ? { take } : {}) }),
+  /** Several keys at once, as Settings › Keybindings resolved them after it asked (and its Undo): saved as sent. */
+  changeKeybindings: (changes: Record<string, string | null>) => call<KeybindingList>('POST', '/api/keybindings', { changes }),
   resetKeybindings: () => call<KeybindingList>('POST', '/api/keybindings', { reset: true }),
   setFavorites: (favorites: Favorite[], _was?: Favorite[]) => call<{ favorites: Favorite[] }>('POST', '/api/settings/favorites', { favorites }),
   setWorkingChip: (on: boolean) => call<{ on: boolean }>('POST', '/api/settings/working-chip', { on }).then((r) => r.on),
@@ -1633,7 +1640,7 @@ export type Language = 'en' | 'de' | 'es' | 'fr';
 /** `modes`: the person's own switch per provider (missing = the default: subscriptions auto, everything paid per use or local ask first). */
 export type SwitchMode = 'auto' | 'ask';
 export type Fallback = { by: 'order' | 'room'; order: string[]; modes?: Record<string, SwitchMode> };
-export type KeybindingList = { keybindings: Record<string, string>; actions: { id: string; group: string; label: string; note?: string; default: string[]; keys: string[]; changed: boolean; fixed?: string; clashes: string[] }[] };
+export type KeybindingList = { /** the keys are taken: nothing saved; ask, then send again with take */ ask?: { id: string; keys: string; taken: string[]; note: string }; keybindings: Record<string, string>; actions: { id: string; group: string; label: string; note?: string; default: string[]; keys: string[]; changed: boolean; fixed?: string; clashes: string[] }[] };
 /** A text an agent put into the person's clipboard (server/clipboard.ts). */
 export type Clip = { id: string; text: string; note: string; taskId: string; title?: string };
 export type Settings = { /** what AI agents may do with the person's own to-dos (server/settings.ts; ask by default) */ agentTodos?: AgentTodos; clipboard?: boolean; /** where new tasks with the Automatic folder start when the prompt names no project (`~/…`; server/folderpick.ts) */ defaultFolder?: string | null; fallback?: Fallback; /** the person's time zone as their app reported it (server/cronzone.ts) */ timeZone?: string | null; name: string; onboardedAt: number | null; use: Use; keepAwake: boolean; awakeServer?: boolean; awakeComputerUse?: boolean; useMac?: UseMac; macTasks?: number | null; captchaOnComputer?: boolean; memory?: MemoryMode; onlyMine?: boolean; sameTask?: boolean; quietFyi?: boolean; smartOrder?: boolean; namesInAppLanguage?: boolean; bringToFront?: boolean; routeMode?: RouteMode; bots?: boolean; appsBoxClosed?: boolean; voice?: boolean; language?: Language; fullContext?: boolean; sidebar?: Sidebar; features?: FeatureSettings; gitSeen?: boolean; favorites?: Favorite[]; /** how long done to-dos stay on the board (web/issues.ts) */ doneWindow?: DoneWindow; /** the To-dos page: simple checklist or advanced (web/issues.ts) */ todoStyle?: TodoStyle; /** Steps in the chat (web/turnfold.ts); null: by the Developer switch */ chatSteps?: ChatSteps | null; /** the person's own keys: action id → key text, "" no key (web/keymap.ts) */ keybindings?: Record<string, string> };
@@ -1712,6 +1719,8 @@ export type SetupInfo = {
   mode?: 'mac' | 'server';
   /** "This Mac", or the server's hostname. */
   hub?: string;
+  /** Taskdesk Cloud runs this server. */
+  hosted?: boolean;
   /** This server can run incognito tasks (server/incognito.ts): New task shows the switch. */
   incognito?: boolean;
   /** At least one provider can run for this person (Claude, Codex, OpenRouter, local models, …; server/modelready.ts). */

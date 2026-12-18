@@ -730,7 +730,7 @@ export async function execute(m: { t?: string; command?: string; cwd?: string; n
     if (a.name === 'taskdesk.update') return await updateHere();
     const argv = actionArgv(a);
     if (!argv || !ACTIONS[a.name]) return { exitCode: null, output: '', ms: 0, error: 'unknown action' };
-    return await run(path.join(KIT_BIN, 'taskdesk'), argv, os.homedir(), timeoutMs, started, outputMaxOf(a.name));
+    return await run(path.join(KIT_BIN, 'dreamshift'), argv, os.homedir(), timeoutMs, started, outputMaxOf(a.name));
   } catch (e) {
     return { exitCode: 1, output: '', ms: Date.now() - started, error: (e as Error).message };
   }

@@ -36,6 +36,8 @@ export type Tour = {
   /** The steps the app showing the tour registered (its list rule); none yet: `defaultSteps`. */
   steps?: StepId[];
   marks: Partial<Record<StepId, Mark>>;
+  /** The person continued from the hosted server's welcome screen. */
+  cloudWelcomeAt?: number;
   finishedAt?: number;
   finishedBy?: Who;
   then?: 'agent' | 'none';
@@ -83,7 +85,8 @@ export const HOW: Record<StepId, string> = {
 };
 
 export function stepState(t: Tour, id: StepId): StepState {
-  return t.marks[id]?.state ?? 'open';
+  // The shared tour only offers GitHub on the developer path. Keep the same next step after a reload or device switch.
+  return t.marks[id]?.state ?? (id === 'github' && tourDeveloper(t) === false ? 'skipped' : 'open');
 }
 
 /** The first open step of the list; null when every step is done or skipped. */
@@ -158,8 +161,21 @@ export function tourDeveloper(t: Tour): boolean | undefined {
   return usesOf(m.value)?.dev;
 }
 
+/** The Cloud agent saves this once for the assigned owner before issuing the first join link. */
+export function cloudFirstName(person: string | null): string | undefined {
+  if (!person) return;
+  try {
+    const profile = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'cloud-owner.json'), 'utf8'));
+    if (profile?.person === person && typeof profile.firstName === 'string' &&
+        profile.firstName.length <= 40 && /^[\p{L}\p{M}][\p{L}\p{M}'’.-]*$/u.test(profile.firstName)) return profile.firstName;
+  } catch {
+    // Older Cloud servers have no name suggestion.
+  }
+}
+
 /** What GET /api/onboarding answers. */
-export function view(t: Tour, steps: StepId[], finished: boolean) {
+export function view(t: Tour, steps: StepId[], finished: boolean, cloud = false, firstName?: string) {
+  const developer = tourDeveloper(t);
   return {
     steps: steps.map((id) => {
       const m = t.marks[id];
@@ -167,6 +183,9 @@ export function view(t: Tour, steps: StepId[], finished: boolean) {
     }),
     current: finished ? null : currentStep(t, steps),
     finished,
+    ...(developer !== undefined ? { developer } : {}),
+    ...(cloud && !finished && !t.cloudWelcomeAt && !t.marks.hello ? { cloudWelcome: true as const } : {}),
+    ...(firstName ? { firstName } : {}),
     ...(t.finishedAt ? { finishedAt: t.finishedAt, finishedBy: t.finishedBy } : {}),
     ...(t.then ? { then: t.then } : {}),
     ...(t.task ? { task: t.task } : {}),
@@ -184,6 +203,7 @@ export function loadTour(person: string | null): Tour {
     for (const [k, m] of Object.entries(raw.marks ?? {})) if (isStepId(k) && m && (m.state === 'done' || m.state === 'skipped')) marks[k] = m;
     return {
       marks,
+      ...(typeof raw.cloudWelcomeAt === 'number' ? { cloudWelcomeAt: raw.cloudWelcomeAt } : {}),
       ...(Array.isArray(raw.steps) ? { steps: raw.steps.filter(isStepId) } : {}),
       ...(typeof raw.finishedAt === 'number' ? { finishedAt: raw.finishedAt, finishedBy: raw.finishedBy === 'agent' ? 'agent' : 'person' } : {}),
       ...(raw.then === 'agent' || raw.then === 'none' ? { then: raw.then } : {}),

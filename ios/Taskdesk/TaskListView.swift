@@ -256,7 +256,7 @@ struct TaskListView: View {
             // under iPhone Duo's side strip (the root swaps between IssuesView and the plain list for older servers).
             if showTodosTab {
                 NavigationStack {
-                    if store.issueList != nil {
+                    if store.issueList != nil || (!store.issuesUnsupported && !store.issuesLoaded && !store.offline) {
                         IssuesView(openTask: { id in tab = .tasks; openFromTodo(id) })
                     } else {
                         todosList
@@ -831,7 +831,8 @@ struct TaskListView: View {
 
     @ViewBuilder private var listRows: some View {
         if section == .archived && isSearching {
-            if store.archiveSearchResults.isEmpty && store.archiveSearchLoading {
+            let archiveSearching = store.archiveSearchLoading || (store.archiveSearchQuery != searchQuery && !store.archiveSearchFailed && !store.offline)
+            if archiveSearching && (store.archiveSearchResults.isEmpty || store.archiveSearchQuery != searchQuery) {
                 ForEach(0 ..< 4, id: \.self) { i in
                     TaskRowSkeleton(index: i)
                         .listRowBackground(Palette.surface)
@@ -846,7 +847,8 @@ struct TaskListView: View {
                 }
             }
         } else {
-        if list.isEmpty && store.loaded && !store.updating {
+        let archiveLoadingFirst = section == .archived && !isSearching && store.archived.isEmpty && (store.archiveLoading || (!store.archiveStarted && !store.archiveFailed && !store.offline))
+        if list.isEmpty && store.loaded && !store.updating && !archiveLoadingFirst {
             if isSearching {
                 SearchEmptyView(query: searchQuery, things: tr("chats")) { searchText = "" }
             } else {
@@ -855,9 +857,9 @@ struct TaskListView: View {
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
         }
-        // First load (no list from the server yet, also while the app retries): shadow rows in the shape of task cards.
-        if list.isEmpty && !store.fetched && (store.updating || store.error == nil) {
-            ForEach(0 ..< 6, id: \.self) { i in
+        // First load (no list from the server yet, also while the app retries, or Archive's first page): shadow rows.
+        if (list.isEmpty && !store.fetched && (store.updating || store.error == nil)) || archiveLoadingFirst {
+            ForEach(0 ..< (archiveLoadingFirst ? 5 : 6), id: \.self) { i in
                 TaskRowSkeleton(index: i)
                     .listRowBackground(Palette.surface)
                     .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 14))
@@ -1136,6 +1138,10 @@ struct TaskListView: View {
     @ViewBuilder private var todoRows: some View {
         let all = store.todoEntries.filter { !ticked.contains($0.id) }
         let rows = all.filter { todoFilter == "all" || $0.group == todoFilter }
+        if all.isEmpty && !store.loaded && !store.offline {
+            SkeletonRows(count: 4, leading: .check)
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+        }
         TodoGroupChips(filter: $todoFilter)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             .listRowBackground(Color.clear).listRowSeparator(.hidden)

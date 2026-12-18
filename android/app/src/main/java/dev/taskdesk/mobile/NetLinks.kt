@@ -42,8 +42,9 @@ object NetLinks {
     /** What the app says for a page only the desktop app or a browser on the server's network opens (`Link.Server`). */
     const val SERVER_NOTE = "This page is on your Taskdesk server. Open it in the desktop app or in a browser on the server's network."
 
-    /** The canonical share link (server/meshshare.ts `shareDeepLink`): opens in every app. */
-    fun shareLink(id: String) = "taskdesk://netshare/$id"
+    /** The canonical share link (server/meshshare.ts `shareDeepLink`): opens in every app. Its scheme is
+     *  [DeepLink.LINK_SCHEME] (still `taskdesk`: older apps only open that). */
+    fun shareLink(id: String) = "${DeepLink.LINK_SCHEME}://netshare/$id"
 
     /** The share link of a page in a share (the page left out when it is the share's root). */
     fun shareLink(id: String, path: String) = shareLink(id) + if (path == "/" || path.isEmpty()) "" else if (path.startsWith("/")) path else "/$path"
@@ -64,7 +65,8 @@ object NetLinks {
     }
 
     fun routeLink(raw: String?, ctx: Ctx): Link {
-        val s = raw.orEmpty().trim()
+        // `dreamshift://…` is the same deep link as `taskdesk://…` (DeepLink).
+        val s = DeepLink.canonical(raw.orEmpty()).trim()
         if (s.isEmpty()) return Link.Web
         // The app's deep link. `taskdesk://share?id=…` (no id in the path) is the iPhone share extension's: not ours.
         DEEP.find(s)?.let { d ->

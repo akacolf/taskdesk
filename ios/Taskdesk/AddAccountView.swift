@@ -188,6 +188,7 @@ struct AddClaudeCard: View {
     @EnvironmentObject var store: Store
     @Environment(\.openURL) private var openURL
     var mode: Mode = .add
+    var connectorsByDefault = false
     let onDone: (Done) -> Void
     @State private var email = ""
     /// "Bring my claude.ai connectors" of the add form (a shared server); nil: not touched, then on for everyone but an
@@ -204,7 +205,7 @@ struct AddClaudeCard: View {
     private var adding: Bool { if case .add = mode { return true }; return false }
     private var connectors: Bool {
         switch mode {
-        case .add: return store.multiplayer && (connectorsPick ?? (store.me?.admin != true))
+        case .add: return store.multiplayer && (connectorsPick ?? (connectorsByDefault || store.me?.admin != true))
         case .again: return false
         case .upgrade: return true
         }

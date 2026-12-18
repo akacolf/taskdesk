@@ -31,6 +31,8 @@ case "${1:-}" in
   *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
 esac
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
+# TASKDESK_* also as DREAMSHIFT_* (the product is being renamed; scripts/envalias.sh says which value wins).
+if [ -f "$HERE/scripts/envalias.sh" ]; then . "$HERE/scripts/envalias.sh"; dreamshift_env_mirror; fi
 APP_DIR="${TASKDESK_APP_DIR:-$HOME/.taskdesk/app}"
 LABEL="dev.taskdesk.service"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"

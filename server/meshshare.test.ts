@@ -83,6 +83,8 @@ test('share path, per-share host, origin URL and deep link parsing', () => {
 
   assert.equal(shareOriginUrl(id, '127.0.0.1:5270', null), `http://${id}.share.localhost:5270`);
   assert.equal(shareOriginUrl(id, 'localhost:23456', null), `http://${id}.share.localhost:23456`);
+  assert.equal(shareOriginUrl(id, 'taskdesk.localhost:5270', null), `http://${id}.share.localhost:5270`);
+  assert.equal(shareOriginUrl(id, 'dreamshift.localhost:5270', null), `http://${id}.share.localhost:5270`);
   assert.equal(shareOriginUrl(id, 'taskdesk.mesh.internal', 'taskdesk.mesh.internal'), `http://${id}.share.taskdesk.mesh.internal`);
   assert.equal(shareOriginUrl(id, 'box.example.com', null), null);
 
@@ -247,6 +249,11 @@ test('deep link: taskdesk://netshare/<id>, the older taskdesk://share/<id> still
   assert.equal(shareDeepLink(id), `taskdesk://netshare/${id}`);
   assert.equal(parseShareDeepLink(`taskdesk://share/${id}`), id);
   assert.equal(parseShareDeepLink('taskdesk://share?id=7D9F3A2E-1C4B-4E8A-9F00-123456789ABC'), null);
+  // The new name's links are the same links (web/deeplink.ts); made links stay taskdesk:// for now.
+  assert.equal(parseShareDeepLink(`dreamshift://netshare/${id}`), id);
+  assert.equal(parseShareDeepLink(`DreamShift://share/${id}`), id);
+  assert.equal(parseShareDeepLink('dreamshift://share?id=7D9F3A2E-1C4B-4E8A-9F00-123456789ABC'), null);
+  assert.ok(shareDeepLink(id).startsWith('taskdesk://netshare/'));
 });
 
 test('servePhoneShare: the page at its root for the people who may open it, 404 and 403 otherwise', async () => {

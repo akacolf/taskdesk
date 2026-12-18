@@ -28,7 +28,7 @@ export class Router {
 }
 
 /** Host names the API, the media files and the web UI answer to. */
-const LOCAL_HOSTS = ['127.0.0.1', 'localhost', 'taskdesk.localhost'];
+const LOCAL_HOSTS = ['127.0.0.1', 'localhost', 'taskdesk.localhost', 'dreamshift.localhost'];
 const PUBLIC_HOSTS = publicHosts();
 
 /** Connections that came in on the unix socket (TASKDESK_SOCKET), not on the TCP port. */
@@ -71,7 +71,7 @@ const LOOPBACK_PORTS = loopbackPorts();
  * itself is encrypted end to end. Without it the page's WebSocket is refused and the app stays "offline · view only".
  */
 export function originAllowed(origin: string, hosts: string[], mesh: string | null, ports: string[] = LOOPBACK_PORTS): boolean {
-  const local = /^http:\/\/(127\.0\.0\.1|localhost|taskdesk\.localhost)(?::(\d+))?$/.exec(origin);
+  const local = /^http:\/\/(127\.0\.0\.1|localhost|taskdesk\.localhost|dreamshift\.localhost)(?::(\d+))?$/.exec(origin);
   if (local) return ports.includes(local[2] ?? '80');
   const o = origin.toLowerCase();
   if (mesh && (o === `http://${mesh}` || o === `http://${mesh}:80`)) return true;
@@ -150,7 +150,11 @@ async function sendCached(req: http.IncomingMessage, res: http.ServerResponse, b
     res.end(text);
     return true;
   }
-  body.gz ??= gzip(text, { level: LIST_GZIP_LEVEL }).catch((e) => {
+  // Each full gzip output buffer needs another turn on the event loop. With the default
+  // 16 KiB, a 400 KiB list waits behind startup work 25 times. Size for a typical list
+  // while bounding the temporary buffer, even for an entire chat.
+  const chunkSize = Math.min(512 * 1024, Math.max(16 * 1024, Math.ceil(text.length / 2)));
+  body.gz ??= gzip(text, { level: LIST_GZIP_LEVEL, chunkSize }).catch((e) => {
     body.gz = undefined; // a failed gzip is not kept: the next request tries again
     throw e;
   });

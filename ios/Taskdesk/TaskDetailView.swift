@@ -1869,6 +1869,7 @@ struct TaskChat: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                     .focused($focused)
                                     .pastesFiles(into: files, api: store.api, focused: focused)
+                                    .accessibilityIdentifier("composer-input")
                             }
                             if !draft.isEmpty, !livePreview.isEmpty {
                                 Text(livePreview)
@@ -1917,6 +1918,7 @@ struct TaskChat: View {
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(sending || dictation.busy || files.uploading)
                     .accessibilityLabel(tr("Send"))
+                    .accessibilityIdentifier("composer-send")
                 }
             }
             .animation(Motion.tap, value: voice.phase)
@@ -3265,6 +3267,7 @@ struct MediaView: View {
                         .onTapGesture { onOpen() }
                         .accessibilityAddTraits(.isButton)
                         .accessibilityHint(tr("Opens the image full screen"))
+                        .accessibilityIdentifier("media-image")
                 } else {
                     Palette.surfaceHover.aspectRatio(aspect, contentMode: .fit).overlay { if failed { Image(systemName: "photo").foregroundStyle(Palette.inkFaint) } }.shimmer(!failed)
                 }

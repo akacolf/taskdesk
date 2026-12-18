@@ -32,6 +32,15 @@ final class NetLinksTests: XCTestCase {
         }
     }
 
+    /// A share link under the new name (DeepLink) opens like its `taskdesk://` form; the share extension's
+    /// `dreamshift://share?id=…` is no share link.
+    func testNewNameLinks() {
+        let id = "0123456789abcdef"
+        XCTAssertEqual(NetLinks.route("dreamshift://netshare/\(id)/app?x=1", .none), .share(id: id, path: "/app?x=1"))
+        XCTAssertEqual(NetLinks.route("DreamShift://share/\(id)", .none), .share(id: id, path: "/"))
+        XCTAssertEqual(NetLinks.route("dreamshift://share?id=7D9F3A2E-1C4B-4E8A-9F00-123456789ABC", .none), .web)
+    }
+
     /// The share loader asks only for `/s/<that id>/…`, never a path that climbs out of it.
     func testShareScheme() throws {
         let id = "0123456789abcdef"

@@ -101,6 +101,22 @@ function NotReady({ status, onSignIn }: { status: string; onSignIn?: () => void 
   );
 }
 
+/** A row's second line in the priority list: its state (limited, at its cap, skipped) first, in its colour, then the
+ *  plan and the cap. A long state never sits next to the name: there it squeezed the name to one letter. */
+function SubLine({ state, parts }: { state?: { text: string; tone?: string }[]; parts: (string | null | undefined | false)[] }) {
+  const shown = parts.filter((x): x is string => !!x);
+  if (!state?.length && !shown.length) return null;
+  const all = [...(state ?? []).map((s) => s.text), ...shown].join(' · ');
+  return (
+    <span className="acct-line" title={all}>
+      {[
+        ...(state ?? []).map((s, i) => <span key={i} className={`acct-state ${s.tone ?? ''}`}>{s.text}</span>),
+        ...shown.map((x, i) => <span key={`p${i}`}>{x}</span>),
+      ].map((el, i) => (i ? [<span key={`d${i}`} className="acct-dot" aria-hidden="true"> · </span>, el] : el))}
+    </span>
+  );
+}
+
 /** Shimmer placeholder matching a ProviderCard inside `.mcards` while its subsection loads. */
 function ProviderCardSkeleton({ count = 1, bar = true }: { count?: number; bar?: boolean }) {
   return (
@@ -119,6 +135,31 @@ function ProviderCardSkeleton({ count = 1, bar = true }: { count?: number; bar?:
         </div>
       ))}
     </>
+  );
+}
+
+/** A row of the priority list whose provider is still loading: the same columns as a real row (FlatProviderList's
+ *  `pending`), shimmer in place of the name, the plan and the bars. */
+function FlatRowSkeleton({ i }: { i: number }) {
+  return (
+    <div className="pcard pcard-skel-row" aria-hidden="true">
+      <span className="pcard-pick static">
+        <span className="pcard-lead">
+          <span className="mflat-lead" />
+        </span>
+        <span className="acct-head">
+          <Skeleton shape="circle" className="pcard-skel-logo" />
+          <Skeleton className={i % 2 ? 'pcard-skel-name short' : 'pcard-skel-name'} />
+        </span>
+        <span className="acct-sub">
+          <Skeleton className={i % 2 ? 'pcard-skel-sub wide' : 'pcard-skel-sub'} />
+        </span>
+        <span className="acct-bars">
+          <Skeleton className="pcard-skel-bar" />
+          <Skeleton className="pcard-skel-bar" />
+        </span>
+      </span>
+    </div>
   );
 }
 
@@ -417,6 +458,13 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
   };
   const subsPending = !metaLoaded || claudeLoading || (providersLoading && otherStubs.some((s) => !loadedIds.has(s.id)));
   const ordered = !subsPending && orderedFlat.length > 1;
+  // Rows still to come while the page loads: each provider (or each account of a multi-account agent) whose status is
+  // not in yet, and the Claude accounts before their list arrives. They show as shimmer rows at the end of the list, so
+  // the list never looks complete while more will still appear.
+  const pendingRows = !providersLoading && !claudeLoading
+    ? 0
+    : (accounts === null && (stubs ?? []).some((s) => s.id === 'claude') ? 1 : 0) +
+      (providersLoading ? otherStubs.filter((s) => !providerById.has(s.id)).reduce((n, s) => n + Math.max(1, s.accountIds?.length ?? 1), 0) : 0);
   const showOrderSkeleton = subsPending && ((fastSubs ?? []).length > 1 || otherStubs.length > 0);
   const current = use ?? cached.use;
   const providersChanged = () => (loadProviders(), void refreshModels());
@@ -597,8 +645,8 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         leading={pos >= 0 ? rowLead(pos, onHandleDown) : undefined}
         logo={<Logo kind="claude" size={16} />}
         name={displayName}
-        badges={st ? <Badge tone={st.tone || undefined}>{st.text}</Badge> : undefined}
-        sub={[a.plan, a.org, a.connectors ? tr('claude.ai connectors') : '', a.cap ? tr('Usage cap ({cap})', { cap: capText(a.cap) }) : ''].filter(Boolean).join(' · ')}
+        badges={st?.tone === 'now' ? <Badge tone="now">{st.text}</Badge> : undefined}
+        sub={<SubLine state={st && st.tone !== 'now' ? [st] : undefined} parts={[a.plan, a.org, a.connectors && tr('claude.ai connectors'), a.cap && tr('Usage cap ({cap})', { cap: capText(a.cap) })]} />}
         note={a.problem ?? (a.mayUse && !a.usage && a.hasToken ? tr('not checked yet') : undefined)}
         noteBad={!!a.problem}
         bars={a.mayUse && !a.problem && a.usage ? <LimitBars checkedAt={a.usage.at} wins={claudeWins(a.usage)} noFiveHour={a.usage.noFiveHour} /> : undefined}
@@ -697,7 +745,8 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       ...(p.key ? [{ label: p.ready ? tr('Replace key') : tr('Enter key'), run: () => (setKeyFor(p.id), setKeyValue('')) }] : []),
       ...(admin ? [{ label: tr('Remove'), danger: true, confirm: true, run: () => (isMulti ? removeAccountOf(p, a) : removeProvider(p)) }] : []),
     ];
-    const agentForms = isFirstInParent ? (
+    // Only while a form is open: an empty fragment still made the card draw its (padded) form area, a taller row.
+    const agentForms = isFirstInParent && (keyFor === p.id || editing) ? (
       <>
         {keyFor === p.id && (
           <div className="mrow-form team-keyform">
@@ -766,7 +815,12 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     const subParts = [
       a.plan || (!isSubKind && a.key ? tr('API key') : null),
       a.cap && capText(a.cap) ? tr('Usage cap ({cap})', { cap: capText(a.cap) }) : null,
-    ].filter(Boolean);
+    ];
+    // Limited, at its cap: on the second line (SubLine); "In use" stays a badge next to the name.
+    const rowStates = [
+      ...(showStatusBadge && st.tone !== 'now' ? [st] : []),
+      ...(groups.length > 1 ? groups.filter((g) => g.limited).map((g) => ({ text: `${g.group} · ${g.limitedUntil ? tr('Limited · {reset}', { reset: resetText(g.limitedUntil) }) : tr('Limited')}`, tone: 'bad' })) : []),
+    ];
     return (
       <ProviderCard
         key={a.id}
@@ -778,15 +832,11 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         badges={
           checking ? (
             <Badge><Shimmer>{tr('Checking…')}</Shimmer></Badge>
-          ) : (
-            <>
-              {showStatusBadge && <Badge tone={st.tone}>{st.text}</Badge>}
-              {inUseCard && !(a.ready && !limit && !capped) && <Badge tone="now">{tr('In use')}</Badge>}
-              {groups.length > 1 && groups.filter((g) => g.limited).map((g) => <Badge key={g.group} tone="bad">{g.group} · {g.limitedUntil ? tr('Limited · {reset}', { reset: resetText(g.limitedUntil) }) : tr('Limited')}</Badge>)}
-            </>
-          )
+          ) : inUseCard ? (
+            <Badge tone="now">{tr('In use')}</Badge>
+          ) : undefined
         }
-        sub={subParts.length ? subParts.join(' · ') : undefined}
+        sub={<SubLine state={checking ? undefined : rowStates} parts={subParts} />}
         note={checking ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !a.ready ? <NotReady status={a.status} onSignIn={canSignIn ? () => signIn(a) : undefined} /> : undefined}
         noteBad={!a.ready && !checking}
         bars={a.ready ? <LimitBars checkedAt={a.checkedAt} wins={providerWins(a.usage)} /> : undefined}
@@ -835,7 +885,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
                 </Button>
                 </PopoverTrigger>
                 <PopoverContent className="mpicker" collisionPadding={8}>
-                  <ModelPicker className="pick" auto models={models} providers={providers.filter((p) => p.ready || p.id === 'claude')} current={current ?? AUTO_PICK} onClose={() => setPicker(false)} onPick={pickDefault} />
+                  <ModelPicker className="pick" auto loading={providersLoading} models={models} providers={providers.filter((p) => p.ready || p.id === 'claude')} current={current ?? AUTO_PICK} onClose={() => setPicker(false)} onPick={pickDefault} />
                 </PopoverContent>
               </Popover>
             )}
@@ -889,6 +939,9 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
                   auto={order.auto}
                   label={tr('Your providers')}
                   onOrder={saveFlatOrder}
+                  pending={pendingRows}
+                  pendingLabel={tr('Loading…')}
+                  renderPending={(i) => <FlatRowSkeleton i={i} />}
                   renderRow={({ id, index, onHandleDown }) => {
                     const item = flatById.get(id);
                     if (!item) return null;

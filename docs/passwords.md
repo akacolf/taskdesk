@@ -133,8 +133,10 @@ file when it stayed. The setup agent also asks for an export of only the logins 
 
 A connected vault that fills at once (its token is on the server) can be copied into a Taskdesk vault (Settings ›
 Passwords › Copy a connected vault in). With "Keep in sync" it is copied again every 6 hours (a 30-minute timer,
-`TASKDESK_PASSWORD_SYNC=off` turns it off). Connected vaults that ask each time have no token on the server: export
-them from the app and import the file.
+`TASKDESK_PASSWORD_SYNC=off` turns it off). A sync takes over a secret field only when it changed in the connected
+vault since the last copy, so a password changed in Taskdesk stays until the connected vault changes it too (title,
+websites and folder always follow the connected vault). Connected vaults that ask each time have no token on the
+server: export them from the app and import the file.
 
 ## On the phone
 

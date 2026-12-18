@@ -424,7 +424,7 @@ It installs git, ffmpeg, Node 22.18+, pnpm, Claude Code, gh, Docker CE, Playwrig
 
 1. **Person:** paste the invite link into the desktop app (its first page, or File › Server › Add Server…).
 2. **Person:** a token per Claude account (below), or one as `CLAUDE_CODE_OAUTH_TOKEN=`. Never paste a token into a chat.
-3. **Person:** `sudo -u taskdesk -H /opt/taskdesk/kit/bin/taskdesk github login` (Taskdesk's GitHub App: a one-time code, then pick the repos the agents may change; it is the only GitHub login Taskdesk keeps on a server, any other `gh` login there is signed out; a person's own computer keeps its own login).
+3. **Person:** `sudo -u taskdesk -H /opt/taskdesk/kit/bin/dreamshift github login` (Taskdesk's GitHub App: a one-time code, then pick the repos the agents may change; it is the only GitHub login Taskdesk keeps on a server, any other `gh` login there is signed out; a person's own computer keeps its own login).
 4. **Person:** `⇧B` in Taskdesk and sign in to the sites the agents need (below).
 5. Optional: the scripts in "Optional server scripts" below (hardening, limits, reboots, backups, browser exits), and "Several people" for a team.
 

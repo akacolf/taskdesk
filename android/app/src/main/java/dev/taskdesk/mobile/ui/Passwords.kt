@@ -77,6 +77,7 @@ internal fun vaultLevelTip(l: String): String = when (l) {
 internal fun counts(v: PwVault): String = listOfNotNull(
     if (v.logins == 1) tr("1 login") else tr("{n} logins", "n" to v.logins),
     v.cards.takeIf { it > 0 }?.let { if (it == 1) tr("1 card") else tr("{n} cards", "n" to it) },
+    v.passkeys.takeIf { it > 0 }?.let { tr("{n} passkeys", "n" to it) },
     v.notes.takeIf { it > 0 }?.let { if (it == 1) tr("1 note") else tr("{n} notes", "n" to it) },
 ).joinToString(" · ")
 
@@ -96,6 +97,7 @@ internal fun LazyListScope.passwordsSection(list: PwList?, onOpen: (String) -> U
                 sub = if (v.keep == null) tr("not on this phone") else v.from?.error, bad = v.keep == null || v.from?.error != null) {
                 NumCell(v.logins.takeIf { it > 0 }?.toString(), tr("{n} logins", "n" to v.logins), LineIcons.Key)
                 NumCell(v.cards.takeIf { it > 0 }?.toString(), tr("{n} cards", "n" to v.cards), LineIcons.Card)
+                NumCell(v.passkeys.takeIf { it > 0 }?.toString(), tr("{n} passkeys", "n" to v.passkeys), LineIcons.Passkey)
                 NumCell(v.notes.takeIf { it > 0 }?.toString(), tr("{n} notes", "n" to v.notes), LineIcons.Note)
                 val f = v.from
                 if (f?.sync == true) IconCell(if (f.error != null) tr("Kept in sync with {name} · the last copy failed", "name" to f.vault) else tr("Kept in sync with {name}", "name" to f.vault),

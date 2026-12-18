@@ -192,7 +192,8 @@ function flagValue(words: string[], i: number, flag: string): string | undefined
   return undefined;
 }
 
-const isTaskdesk = (w: string | undefined) => !!w && /(^|\/)taskdesk$/.test(w);
+/** The kit's command under either name (dreamshift, and taskdesk until kit/lib/cliname.mjs CLI_COMPAT_UNTIL and in old cards). */
+const isTaskdesk = (w: string | undefined) => !!w && /(^|\/)(?:taskdesk|dreamshift)$/.test(w);
 
 /** The keys one shell part stores with `taskdesk secret set [--service S] NAME`, or null when it is no such part. */
 function secretSetOf(w: string[]): SecretRef | null {

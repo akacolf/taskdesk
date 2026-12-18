@@ -337,7 +337,7 @@ export function startLogins(people: () => KitPerson[] = () => listPeople()) {
 // ---- A login started from the iPhone app: the callback sends the browser back into the app ----
 
 /** The app's own address an in-app sign-in (ASWebAuthenticationSession) ends on. */
-export const APP_RETURN = 'taskdesk://logins';
+export const APP_RETURN = 'taskdesk://logins'; // the scheme the phone apps give their sign-in session; stays taskdesk (web/deeplink.ts LINK_SCHEME)
 const APP_MS = 15 * 60_000;
 const appLogins = new Map<string, number>();
 const appKey = (person: string, connector: string) => `${person}/${connector}`;

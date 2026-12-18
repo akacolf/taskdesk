@@ -905,6 +905,10 @@ function eventsFile(taskId: string) {
  *  (see normalizeEvent). Hidden events (rewound, cancelled) are left out. The stored events and the file keep what they have. */
 /** A task's events as stored (also rewound ones), without a copy: for indexes that only read them (routes/media.ts). */
 export const rawEvents = (taskId: string): readonly ChatEvent[] => storedEvents(taskId);
+/** The task's events only when already in memory (never reads from disk). */
+export const cachedRawEvents = (taskId: string): readonly ChatEvent[] | undefined => events.get(taskId);
+/** The task's newest known event timestamp without reading from disk (0 when not yet loaded). */
+export const cachedLastEventAt = (taskId: string): number => lastAt.get(taskId) ?? 0;
 
 export function getEvents(taskId: string): ChatEvent[] {
   const owner = getTask(taskId)?.owner;
@@ -945,6 +949,18 @@ function readEventsText(taskId: string): string {
   }
 }
 
+/** Async version of readEventsText for background scans (e.g. cold Bot shipped counts) that must not block the event loop. */
+export async function readEventsTextAsync(taskId: string): Promise<string> {
+  for (let i = 0; ; i++) {
+    try {
+      return await fs.promises.readFile(eventsFile(taskId), 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return '';
+      if (i >= 1) throw e;
+    }
+  }
+}
+
 /** Below this size a chat file stays as it is. */
 const COMPACT_MIN = 4e6;
 /** Tasks whose compaction failed in this process (not tried again until a restart). */
@@ -978,7 +994,7 @@ function compactEvents(taskId: string, list: ChatEvent[], size: number, patchByt
   return text.length;
 }
 
-function storedEvents(taskId: string): ChatEvent[] {
+function storedEvents(taskId: string, preloadedText?: string): ChatEvent[] {
   // Newest use last (the Map keeps insertion order): trimEvents drops from the front.
   eventsUsed.delete(taskId);
   eventsUsed.set(taskId, performance.now());
@@ -990,7 +1006,7 @@ function storedEvents(taskId: string): ChatEvent[] {
   // A previous process may have stopped mid-line. Separate the next append unless the file ends cleanly.
   broken.add(taskId);
   try {
-    text = readEventsText(taskId);
+    text = preloadedText ?? readEventsText(taskId);
     if (!text || text.endsWith('\n')) broken.delete(taskId);
   } catch (e) {
     // Not cached and no index changed: a short-lived error (EMFILE, EIO) must not pass as an empty chat for good,
@@ -1505,9 +1521,134 @@ export function syncAsking(taskId: string) {
   const task = getTask(taskId);
   if (!task) return;
   const asking = waitsOnCard(taskId, agentWorks(task));
-  const approval = asking ? openApproval(storedEvents(taskId)) : null;
+  const approval = asking ? openApproval(askEvents(taskId) as ChatEvent[]) : null;
   const back = asking && !task.asking && !!task.remindAt && task.remindAt > Date.now();
   if (!!task.asking !== asking || (task.approval ?? null) !== approval) updateTask(taskId, { asking, approval, ...(back ? { remindAt: null } : {}) });
+}
+
+export type RecoveryScan = {
+  undecided: Extract<ChatEvent, { kind: 'ask' }>[];
+  pendingVoice: Extract<ChatEvent, { kind: 'user' }>[];
+};
+
+function recoveryFromRows(rows: readonly ChatEvent[], checkCards: boolean, owner: string | undefined): RecoveryScan {
+  const undecided: Extract<ChatEvent, { kind: 'ask' }>[] = [];
+  const pendingVoice: Extract<ChatEvent, { kind: 'user' }>[] = [];
+  for (const row of rows) {
+    if (row.hidden) continue;
+    if (checkCards && row.kind === 'ask' && row.deciding) undecided.push(row);
+    if (row.kind !== 'user' || row.voice?.state !== 'pending') continue;
+    const ev = normalizeEvent(row, owner);
+    if (ev.kind === 'user') pendingVoice.push(ev);
+  }
+  return { undecided, pendingVoice };
+}
+
+function applyRecoveryLine(line: string, seen: Map<string, ChatEvent>) {
+  if (!line) return;
+  if (!line.includes('"ask"') && !line.includes('"stack"') && !line.includes('"voice"') && !line.includes('"patch"')) return;
+  let rec: Record<string, unknown>;
+  try {
+    rec = JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  if (typeof rec.patch === 'string') {
+    const ev = seen.get(rec.patch);
+    if (ev && rec.fields && typeof rec.fields === 'object') Object.assign(ev, rec.fields);
+    if (ev && Array.isArray(rec.unset)) for (const k of rec.unset) delete (ev as unknown as Record<string, unknown>)[String(k)];
+  } else if ((rec.kind === 'ask' || rec.kind === 'stack' || (rec.kind === 'user' && rec.voice)) && typeof rec.id === 'string' && !seen.has(rec.id)) {
+    seen.set(rec.id, rec as unknown as ChatEvent);
+  }
+}
+
+function finalizeRecoveryScan(taskId: string, seen: Map<string, ChatEvent>, text: string, checkCards: boolean, owner: string | undefined): RecoveryScan {
+  const rows = [...seen.values()];
+  const asks: ChatEvent[] = [];
+  for (const ev of rows) {
+    if (ev.kind === 'ask' && ev.hidden === 'replaced') delete ev.hidden;
+    if (ev.kind === 'ask' || ev.kind === 'stack') asks.push(ev);
+  }
+  if (!events.has(taskId)) askIndex.set(taskId, asks);
+  syncAsking(taskId);
+  const res = recoveryFromRows(rows, checkCards, owner);
+  const task = getTask(taskId);
+  if (task && task.plan === undefined) {
+    if (!text.includes('"tool"')) {
+      plans.set(taskId, null);
+      if (setPlan(task, null)) save(taskId);
+    } else if (!events.has(taskId)) {
+      storedEvents(taskId, text);
+    }
+  }
+  // If an interrupted deciding card must be patched, hydrate events from the already-read text so patchEvent never re-reads the file.
+  if (res.undecided.length > 0 && !events.has(taskId)) storedEvents(taskId, text);
+  return res;
+}
+
+/** Synchronous startup recovery scan for active/pending-ask chats: reads the event file once, skips bulky tool/assistant
+ *  lines, populates askIndex + Task.asking without loading full histories into the LRU cache or running compaction. */
+export function scanTaskRecovery(taskId: string, checkCards: boolean, owner?: string): RecoveryScan {
+  const loaded = events.get(taskId);
+  if (loaded) {
+    syncAsking(taskId);
+    return recoveryFromRows(loaded, checkCards, owner);
+  }
+  let text: string;
+  try {
+    text = readEventsText(taskId);
+  } catch (e) {
+    console.error(`[store] could not read the events of ${taskId}: ${(e as Error).message}`);
+    return { undecided: [], pendingVoice: [] };
+  }
+  const seen = new Map<string, ChatEvent>();
+  for (let pos = 0; pos < text.length; ) {
+    const nl = text.indexOf('\n', pos);
+    const line = nl < 0 ? text.slice(pos) : text.slice(pos, nl);
+    pos = nl < 0 ? text.length : nl + 1;
+    applyRecoveryLine(line, seen);
+  }
+  return finalizeRecoveryScan(taskId, seen, text, checkCards, owner);
+}
+
+/** Async background recovery scan for idle chats: reads the file asynchronously and yields every ~8 ms so startup
+ *  requests never wait on idle chat histories. */
+export async function scanTaskRecoveryAsync(taskId: string, checkCards: boolean, owner?: string): Promise<RecoveryScan> {
+  const loaded = events.get(taskId);
+  if (loaded) {
+    syncAsking(taskId);
+    return recoveryFromRows(loaded, checkCards, owner);
+  }
+  let text: string;
+  try {
+    text = await readEventsTextAsync(taskId);
+  } catch (e) {
+    console.error(`[store] could not read the events of ${taskId}: ${(e as Error).message}`);
+    return { undecided: [], pendingVoice: [] };
+  }
+  const taskNow = getTask(taskId);
+  if (!taskNow || taskNow.status === 'archived') return { undecided: [], pendingVoice: [] };
+  const loadedNow = events.get(taskId);
+  if (loadedNow) {
+    syncAsking(taskId);
+    return recoveryFromRows(loadedNow, checkCards, owner);
+  }
+  const seen = new Map<string, ChatEvent>();
+  let count = 0;
+  let sliceStart = performance.now();
+  for (let pos = 0; pos < text.length; ) {
+    if ((count++ & 255) === 0 && performance.now() - sliceStart >= 8) {
+      await new Promise<void>((r) => setImmediate(r));
+      sliceStart = performance.now();
+    }
+    const nl = text.indexOf('\n', pos);
+    const line = nl < 0 ? text.slice(pos) : text.slice(pos, nl);
+    pos = nl < 0 ? text.length : nl + 1;
+    applyRecoveryLine(line, seen);
+  }
+  const taskAfter = getTask(taskId);
+  if (!taskAfter || taskAfter.status === 'archived') return { undecided: [], pendingVoice: [] };
+  return finalizeRecoveryScan(taskId, seen, text, checkCards, owner);
 }
 
 const isStepInput = (e: { kind: string }) => e.kind === 'orchestrator' || e.kind === 'command' || e.kind === 'compact';

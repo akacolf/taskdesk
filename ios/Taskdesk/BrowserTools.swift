@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// A typed address is resolved like an agent's preview, never handed directly to WebKit as a custom scheme.
 enum PreviewAddress {
     static func parse(_ raw: String) -> String? {
-        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let s = DeepLink.canonical(raw.trimmingCharacters(in: .whitespacesAndNewlines)) // `dreamshift://netshare/…` too
         guard !s.isEmpty else { return nil }
         if s.hasPrefix("taskdesk://netshare/") || s.hasPrefix("/local-browser/") || s.hasPrefix("/preview/") { return s }
         if s.hasPrefix("/") || s.hasPrefix("~/") { return nil }

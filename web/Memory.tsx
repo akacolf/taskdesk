@@ -9,7 +9,7 @@ import { isTyping } from "./typing.ts";
 import { matches } from "./search.ts";
 import { parseDay } from "./calendar.ts";
 import { uiLocale, useT } from "./i18n.ts";
-import { Empty, Segmented, Select, Badge, Button, SkeletonRows, SearchField, SearchEmpty, Highlight } from "./ui.tsx";
+import { Empty, Segmented, Select, Badge, Button, Skeleton, SkeletonRows, SearchField, SearchEmpty, Highlight } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
@@ -269,15 +269,18 @@ function NoteRow({ note, query, open, onToggle, onForget, onSaved, flash }: { no
   const tr = useT();
   const [full, setFull] = useState<MemoryNote | null>(null);
   const [editing, setEditing] = useState(false);
+  // An opened note whose text is still on its way shimmers instead of opening empty; a failed read ends that.
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!open) {
       setEditing(false);
       return;
     }
+    setFailed(false);
     api
       .memoryNote(note.name)
       .then(setFull)
-      .catch((e) => flash((e as Error).message));
+      .catch((e) => (setFailed(true), flash((e as Error).message)));
   }, [open, note.name, note.mtimeMs]);
   return (
     <Collapsible className={`mem-note ${open ? "open" : ""}`} open={open} onOpenChange={onToggle}>
@@ -292,6 +295,14 @@ function NoteRow({ note, query, open, onToggle, onForget, onSaved, flash }: { no
         <span className="muted mem-date" title={note.updated ?? new Date(note.mtimeMs).toISOString().slice(0, 10)}>{shortDay(noteDay(note))}</span>
       </CollapsibleTrigger>
       <CollapsibleContent>
+      {!full && !failed && (
+        <div className="mem-body" role="status" aria-busy="true" aria-label={tr("Loading…")}>
+          <div className="sk-list">
+            <Skeleton className="sk-title sk-w-6" />
+            <Skeleton className="sk-title sk-w-4" />
+          </div>
+        </div>
+      )}
       {full && !editing && (
         <div className="mem-body">
           <pre>{full.body}</pre>

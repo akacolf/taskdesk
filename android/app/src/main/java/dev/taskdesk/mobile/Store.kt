@@ -1356,6 +1356,14 @@ class Store(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { if (call { it.action(id, name, body) }) then?.invoke() }
     }
 
+    fun previewGoalTracking(id: String, goalId: String, done: (dev.taskdesk.mobile.api.BotTrackingPreview?) -> Unit) {
+        viewModelScope.launch {
+            var preview: dev.taskdesk.mobile.api.BotTrackingPreview? = null
+            call { preview = it.previewGoalTracking(id, goalId) }
+            done(preview)
+        }
+    }
+
     /** A Bot's sheet: one task action (`bot`, `rename`, `run-job`, `pause-job`, `resume-job`); `done` says whether it
      *  worked. The Bots are read again after it, so the sheet shows the change. */
     fun botAction(id: String, name: String, body: Map<String, Any?>, done: (Boolean) -> Unit = {}) {
@@ -1932,7 +1940,8 @@ class Store(app: Application) : AndroidViewModel(app) {
     val archiveSearchResults = MutableStateFlow<List<TaskItem>>(emptyList())
     val archiveSearchMore = MutableStateFlow(false)
     val archiveSearchLoading = MutableStateFlow(false)
-    private var archiveSearchQuery = ""
+    val archiveSearchQuery = MutableStateFlow("")
+    val archiveSearchFailed = MutableStateFlow(false)
     private var archiveSearchCursor: String? = null
     private var archiveSearchGen = 0
 
@@ -1940,21 +1949,23 @@ class Store(app: Application) : AndroidViewModel(app) {
         val q = query.trim()
         if (q.isEmpty()) {
             archiveSearchGen++
-            archiveSearchQuery = ""
+            archiveSearchQuery.value = ""
             archiveSearchCursor = null
             archiveSearchResults.value = emptyList()
             archiveSearchMore.value = false
             archiveSearchLoading.value = false
+            archiveSearchFailed.value = false
             return
         }
         val p = pairing.value ?: return
-        if (!first && (archiveSearchLoading.value || !archiveSearchMore.value || archiveSearchQuery != q)) return
+        if (!first && (archiveSearchLoading.value || !archiveSearchMore.value || archiveSearchQuery.value != q)) return
         if (first) {
             archiveSearchGen++
-            archiveSearchQuery = q
+            archiveSearchQuery.value = q
             archiveSearchCursor = null
             archiveSearchResults.value = emptyList()
             archiveSearchMore.value = false
+            archiveSearchFailed.value = false
         }
         val gen = archiveSearchGen
         archiveSearchLoading.value = true
@@ -1968,6 +1979,7 @@ class Store(app: Application) : AndroidViewModel(app) {
                 tasks.value = TaskListMerge.some(tasks.value, page.tasks)
             } catch (e: Exception) {
                 ErrorLog.add("Searching the archive failed", e)
+                if (archiveSearchGen == gen) archiveSearchFailed.value = true
             } finally {
                 if (archiveSearchGen == gen) archiveSearchLoading.value = false
             }
@@ -2019,11 +2031,12 @@ class Store(app: Application) : AndroidViewModel(app) {
         archiveStarted = false
         archiveMore.value = true
         archiveSearchGen++
-        archiveSearchQuery = ""
+        archiveSearchQuery.value = ""
         archiveSearchCursor = null
         archiveSearchResults.value = emptyList()
         archiveSearchMore.value = false
         archiveSearchLoading.value = false
+        archiveSearchFailed.value = false
     }
 
     /** The ids of new tasks that did not start, by their text (`newTask`). */

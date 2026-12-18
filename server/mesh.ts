@@ -17,6 +17,7 @@ import path from 'node:path';
 import type { Ctx } from './ctx.ts';
 import { isMultiplayer } from './people.ts';
 import { prettyHost } from '../web/device.ts';
+import { LINK_SCHEME } from '../web/deeplink.ts';
 
 export const MESH_DOMAIN = 'taskdesk.invalid';
 /** The Headscale user of the single person of a server without people.json. */
@@ -106,7 +107,7 @@ export async function joinCode(ctx: Ctx, kind: 'desktop' | 'phone' = 'desktop', 
   if (key.id != null) rememberKey(String(key.id), { user, kind, at: now });
   const target = kind === 'phone' ? cfg.mobileTarget : cfg.target;
   const q = new URLSearchParams({ control: cfg.control, target, key: key.key });
-  return { ok: true, code: `taskdesk://join?${q.toString()}`, control: cfg.control, target, expires: new Date(now + 30 * 60_000).toISOString(), ...(key.id != null ? { keyId: String(key.id) } : {}) };
+  return { ok: true, code: `${LINK_SCHEME}://join?${q.toString()}`, control: cfg.control, target, expires: new Date(now + 30 * 60_000).toISOString(), ...(key.id != null ? { keyId: String(key.id) } : {}) };
 }
 
 /**
@@ -124,7 +125,7 @@ export async function inviteCode(personId: string, now = Date.now()): Promise<Jo
   if (!key?.key) return { ok: false, status: 502, error: 'Headscale made no key.' };
   if (key.id != null) rememberKey(String(key.id), { user, kind: 'desktop', at: now });
   const q = new URLSearchParams({ control: cfg.control, target: cfg.target, key: key.key });
-  return { ok: true, code: `taskdesk://join?${q.toString()}`, control: cfg.control, target: cfg.target, expires: new Date(now + 30 * 60_000).toISOString() };
+  return { ok: true, code: `${LINK_SCHEME}://join?${q.toString()}`, control: cfg.control, target: cfg.target, expires: new Date(now + 30 * 60_000).toISOString() };
 }
 
 /** The people (ids) with at least one device on the network: they have joined. No network here: none. */

@@ -8,6 +8,7 @@
 // `<data>/usage/categories.json`. GET /api/usage gives the summary (routes/usage.ts): admins see everyone, others
 // only their own tasks.
 import fs from 'node:fs';
+import { setImmediate } from 'node:timers/promises';
 import type { CodexUsageRow } from '../kit/lib/codexusage.mjs';
 import path from 'node:path';
 import { DATA_DIR, getEvents, getTask, listTasks } from './store.ts';
@@ -306,22 +307,39 @@ function storedRows(from: number, to: number): UsageRow[] {
   return storedLedgerRows(from, to).filter((r) => 'm' in r);
 }
 
+function* ledgerFiles(from: number, to: number) {
+  for (let d = Date.parse(dayOf(from)); d <= to; d += 86_400_000) yield path.join(usageDir(), `${dayOf(d)}.jsonl`);
+}
+
+function ledgerDay(file: string): LedgerRow[] {
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(file);
+  } catch {
+    return [];
+  }
+  let c = fileCache.get(file);
+  if (!c || c.mtime !== st.mtimeMs || c.size !== st.size) {
+    c = { mtime: st.mtimeMs, size: st.size, rows: parseRows(fs.readFileSync(file, 'utf8')) };
+    fileCache.set(file, c);
+  }
+  return c.rows;
+}
+
+/** Let other requests through between days on a cold Bots read. The final load still checks
+ *  each file for changes and includes usage recorded while we yielded. */
+export async function warmLedger(from: number, to: number) {
+  for (const file of ledgerFiles(from, to)) {
+    if (fileCache.has(file)) continue;
+    await setImmediate();
+    ledgerDay(file);
+  }
+}
+
 function storedLedgerRows(from: number, to: number): LedgerRow[] {
   const rows: LedgerRow[] = [];
-  for (let d = Date.parse(dayOf(from)); d <= to; d += 86_400_000) {
-    const file = path.join(usageDir(), `${dayOf(d)}.jsonl`);
-    let st: fs.Stats;
-    try {
-      st = fs.statSync(file);
-    } catch {
-      continue;
-    }
-    let c = fileCache.get(file);
-    if (!c || c.mtime !== st.mtimeMs || c.size !== st.size) {
-      c = { mtime: st.mtimeMs, size: st.size, rows: parseRows(fs.readFileSync(file, 'utf8')) };
-      fileCache.set(file, c);
-    }
-    for (const r of c.rows) if (r.t >= from && r.t <= to) rows.push(r);
+  for (const file of ledgerFiles(from, to)) {
+    for (const r of ledgerDay(file)) if (r.t >= from && r.t <= to) rows.push(r);
   }
   return rows;
 }

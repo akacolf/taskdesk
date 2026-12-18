@@ -477,6 +477,22 @@ export function assistantStats(
   };
 }
 
+/** Why a Bot stopped on an error or a wait (`pending === 'limit'`), matching `web/rowstatus.ts`. */
+export function stuckReason(
+  t: Pick<Task, 'pending' | 'updatedAt' | 'limitNoModel' | 'limitRemoved' | 'limitLogin' | 'limitFailed'>,
+): { why: string; since: number } | null {
+  if (t.pending === 'error') return { why: 'error', since: t.updatedAt };
+  if (t.pending !== 'limit') return null;
+  const why = t.limitFailed
+    ? 'turn failed'
+    : t.limitNoModel || t.limitRemoved
+      ? 'no model'
+      : t.limitLogin
+        ? 'login expired'
+        : 'usage limit';
+  return { why, since: t.updatedAt };
+}
+
 /** `events`: the Bot's chat, or the count of PRs it shipped in the last 7 days when the caller keeps that count
  *  (routes/bots.ts: reading every Bot's whole chat on each list build stalled the server). */
 export function statsOf(t: Task, events: readonly ChatEvent[] | number, aiCost: number, now = Date.now(), tz?: string | null, aiUsage: { subPct: number; paidUsd: number } = { subPct: 0, paidUsd: 0 }): BotStats {
@@ -490,11 +506,10 @@ export function statsOf(t: Task, events: readonly ChatEvent[] | number, aiCost: 
   // Paused after failed runs (countFailure in runner.ts) is stuck; a routine the person paused by hand is not.
   const paused = jobs.find((j) => j.paused && (j.failures ?? 0) >= 3);
   const stuck =
-    t.pending === 'error' ? { why: 'error', since: t.updatedAt }
-    : t.pending === 'limit' ? { why: 'usage limit', since: t.updatedAt }
-    : limitState === 'over' ? { why: 'AI usage limit reached', since: t.updatedAt }
+    stuckReason(t)
+    ?? (limitState === 'over' ? { why: 'AI usage limit reached', since: t.updatedAt }
     : paused ? { why: 'paused after failed runs', since: paused.paused! }
-    : null;
+    : null);
   return {
     id: t.id,
     title: t.title,

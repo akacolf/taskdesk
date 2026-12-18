@@ -14,6 +14,7 @@ import { Textarea } from "./components/ui/textarea.tsx";
 import { isServerMode, linkTarget } from "./mode.ts";
 import { openExternal, openLink, PREVIEW_OK, previewNavKey, safeHref } from "./links.ts";
 import { previewUrlHere } from "./netlinks.ts";
+import { canonicalLink } from "./deeplink.ts";
 import { readWidgetMsg } from "./widget.ts";
 import { canCapture, FrameHost, framePlace, frameShot, frameSrc, frameViewShot, isFilePreview, isWidgetPreview, shownAddress } from "./framehost.ts";
 import { attachShot, flashNote, shotName } from "./shot.ts";
@@ -888,7 +889,7 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
   const copyPreviewLink = async () => {
     try {
       // Share the portable link rather than the address of this client's mesh proxy.
-      await navigator.clipboard.writeText(given.url.startsWith("taskdesk://netshare/") ? given.url : current());
+      await navigator.clipboard.writeText(canonicalLink(given.url).startsWith("taskdesk://netshare/") ? given.url : current());
       flashNote(tr("Link copied"));
     } catch {
       flashNote(tr("Could not copy the link."));
@@ -1041,7 +1042,7 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
         const runningFail = Boolean(dev?.running && failed);
         const why = failed ? localBrowserFailure(preview.url, failed, runningFail || Boolean(upstreamErr)) : "stopped";
         const where = localBrowserAddress(preview.url);
-        const askUrl = given.url.startsWith("taskdesk://netshare/") ? given.url : preview.url;
+        const askUrl = canonicalLink(given.url).startsWith("taskdesk://netshare/") ? given.url : preview.url;
         const shownErr = dev ? devErr : upstreamErr ? { error: upstreamErr, log: "" } : null;
         return (
           <Empty

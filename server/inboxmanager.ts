@@ -28,7 +28,7 @@ import { personHome } from './authz.ts';
 import { getProvider, listProviders, providerModels, tierModelsFor } from './providers.ts';
 import { defaultProvider } from './modelready.ts';
 import { openModel } from './openmodels.ts';
-import { aiLimitState, budgetState, spentThisMonth, type BotStats } from './bots.ts';
+import { aiLimitState, budgetState, spentThisMonth, stuckReason, type BotStats } from './bots.ts';
 
 export const MANAGER_NAME = 'Inbox manager';
 export const MANAGER_FACE = 'g:smile';
@@ -204,7 +204,7 @@ export function managerStats(t: Task, d: Pick<ReturnType<typeof readInbox>, 'thr
     lastWake: last,
     nextWake: null,
     needsYou: false,
-    stuck: !on ? { why: 'Turned off in Inbox › Channels and style', since: t.updatedAt } : t.pending === 'error' ? { why: 'error', since: t.updatedAt } : t.pending === 'limit' ? { why: 'usage limit', since: t.updatedAt } : limitState === 'over' ? { why: 'AI usage limit reached', since: t.updatedAt } : null,
+    stuck: !on ? { why: 'Turned off in Inbox › Channels and style', since: t.updatedAt } : stuckReason(t) ?? (limitState === 'over' ? { why: 'AI usage limit reached', since: t.updatedAt } : null),
     working: busy(t),
     status: t.status,
     channel: 'inbox',

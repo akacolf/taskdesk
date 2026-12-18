@@ -30,6 +30,50 @@
 # never logged; TASKDESK_SETUP_RELAY=off turns the reports off). Everything is logged to /var/log/taskdesk-bootstrap.log.
 set -euo pipefail
 
+# Every setting above may also be given under the new name DREAMSHIFT_* (the product is being renamed): a copy of
+# scripts/envalias.sh (this file is downloaded on its own; kit/test/envalias.test.mjs checks the copy).
+dreamshift_env_mirror() {
+  local _h _n _s _o _n2 _t _v _oc _nc _seen _mark="" _list=""
+  if command -v sha256sum >/dev/null 2>&1; then _h="sha256sum"; else _h="shasum -a 256"; fi
+  _seen=",${_DREAMSHIFT_ENV_MIRROR:-},"
+  for _n in $(compgen -e); do
+    case "$_n" in
+      TASKDESK_?*) _s="${_n#TASKDESK_}" ;;
+      DREAMSHIFT_?*) _s="${_n#DREAMSHIFT_}" ;;
+      *) continue ;;
+    esac
+    case " $_list " in *" $_s "*) ;; *) _list="$_list $_s" ;; esac
+  done
+  for _s in $(printf '%s\n' $_list | LC_ALL=C sort); do
+    _t=""
+    case "$_seen" in *",$_s:"*) _t="${_seen#*,"$_s":}"; _t="${_t%%,*}" ;; esac
+    _o="TASKDESK_$_s"; _n2="DREAMSHIFT_$_s"
+    if [ -n "${!_o+x}" ] && [ -n "${!_n2+x}" ]; then
+      _v="${!_n2}"
+      if [ "${!_o}" != "${!_n2}" ]; then
+        _oc=1; _nc=1
+        if [ -n "$_t" ]; then
+          [ "$(printf '%s' "${!_o}" | $_h | cut -c1-8)" = "$_t" ] && _oc=0
+          [ "$(printf '%s' "${!_n2}" | $_h | cut -c1-8)" = "$_t" ] && _nc=0
+        fi
+        [ "$_oc" = 1 ] && [ "$_nc" = 0 ] && _v="${!_o}"
+      fi
+    elif [ -n "${!_n2+x}" ]; then
+      if [ -n "$_t" ] && [ "$(printf '%s' "${!_n2}" | $_h | cut -c1-8)" = "$_t" ]; then unset "$_n2"; continue; fi
+      _v="${!_n2}"
+    elif [ -n "${!_o+x}" ]; then
+      if [ -n "$_t" ] && [ "$(printf '%s' "${!_o}" | $_h | cut -c1-8)" = "$_t" ]; then unset "$_o"; continue; fi
+      _v="${!_o}"
+    else
+      continue
+    fi
+    export "$_o=$_v" "$_n2=$_v"
+    _mark="$_mark,$_s:$(printf '%s' "$_v" | $_h | cut -c1-8)"
+  done
+  if [ -n "$_mark" ]; then export _DREAMSHIFT_ENV_MIRROR="${_mark#,}"; else unset _DREAMSHIFT_ENV_MIRROR; fi
+}
+dreamshift_env_mirror
+
 REPO="${TASKDESK_REPO:-https://github.com/taskdeskdev/taskdesk.git}"
 DIR="${TASKDESK_DEPLOY_DIR:-/opt/taskdesk-deploy}"
 LOG=/var/log/taskdesk-bootstrap.log

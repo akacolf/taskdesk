@@ -41,6 +41,7 @@
   <provides>
     <binary>taskdesk-desktop</binary>
     <mediatype>x-scheme-handler/taskdesk</mediatype>
+    <mediatype>x-scheme-handler/dreamshift</mediatype>
   </provides>
   <content_rating type="oars-1.1"/>
   <supports>

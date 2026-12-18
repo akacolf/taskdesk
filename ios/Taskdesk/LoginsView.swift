@@ -34,6 +34,7 @@ struct LoginsView: View {
     /// GitHub's own sign-in (git, gh and the github connector): signed in on the server (nil: not known yet), and a
     /// sign-in with a code while it runs (its id, then the code and GitHub's page; server/ghdevice.ts).
     @State private var github: Bool?
+    @State private var githubChecked = false
     @State private var githubCode: (id: String, state: GithubDeviceLogin?)?
     @State private var githubPoll: Task<Void, Never>?
     @State private var githubCopied = false
@@ -136,7 +137,11 @@ struct LoginsView: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: "GitHub").font(.subheadline.weight(.medium))
-                    if let github { Text(github ? tr("Signed in") : tr("Not signed in")).font(.caption).foregroundStyle(.secondary) }
+                    if let github {
+                        Text(github ? tr("Signed in") : tr("Not signed in")).font(.caption).foregroundStyle(.secondary)
+                    } else if !githubChecked {
+                        Skeleton(width: 72, height: 11)
+                    }
                 }
                 Spacer()
                 if busy == "github" {
@@ -683,6 +688,7 @@ struct LoginsView: View {
 
     private func load() async {
         guard let api = store.api else { return }
+        defer { githubChecked = true }
         do {
             let p = try await api.logins()
             page = p

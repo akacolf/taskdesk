@@ -36,12 +36,21 @@ export function FlatProviderList({
   label,
   onOrder,
   renderRow,
+  pending = 0,
+  renderPending,
+  pendingLabel,
 }: {
   ids: string[];
   auto: boolean;
   label: string;
   onOrder: (ids: string[]) => void;
   renderRow: (args: FlatRowRenderArgs) => ReactNode;
+  /** Rows still loading (a provider whose status has not come in): shimmer rows at the end of the list, so a list that
+   *  will still grow never looks complete. Not part of the order: they cannot be dragged or reached with ⌥↑ ⌥↓. */
+  pending?: number;
+  renderPending?: (index: number) => ReactNode;
+  /** Read out while rows are still loading ("Loading…"). */
+  pendingLabel?: string;
 }) {
   const list = useRef<HTMLOListElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -54,7 +63,8 @@ export function FlatProviderList({
   const unlisten = useRef<(() => void) | null>(null);
   useEffect(() => () => unlisten.current?.(), []);
 
-  const rows = () => Array.from(list.current?.children ?? []) as HTMLElement[];
+  // Real rows only: the shimmer rows of providers still loading are not part of the order.
+  const rows = () => (Array.from(list.current?.children ?? []) as HTMLElement[]).filter((li) => li.dataset.id);
   const remember = () => rows().forEach((li) => before.current.set(li.dataset.id!, { x: li.offsetLeft, y: li.offsetTop }));
   const follow = () => {
     const d = drag.current;
@@ -196,7 +206,7 @@ export function FlatProviderList({
   };
 
   return (
-    <ol ref={list} className={`mflat-list ${preview ? 'dragging' : ''}`} aria-label={label}>
+    <ol ref={list} className={`mflat-list ${preview ? 'dragging' : ''}`} aria-label={label} aria-busy={pending > 0 || undefined}>
       {shown.map((id, i) => (
         <li
           key={id}
@@ -212,6 +222,13 @@ export function FlatProviderList({
           })}
         </li>
       ))}
+      {pending > 0 &&
+        renderPending &&
+        Array.from({ length: pending }, (_, i) => (
+          <li key={`pending-${i}`} className="mflat-item mflat-pending" role={i === 0 ? 'status' : undefined} aria-label={i === 0 ? pendingLabel : undefined}>
+            {renderPending(shown.length + i)}
+          </li>
+        ))}
     </ol>
   );
 }

@@ -80,7 +80,7 @@ targets:
       properties:
         CFBundleURLTypes:
           - CFBundleURLName: dev.taskdesk.pair
-            CFBundleURLSchemes: [taskdesk]
+            CFBundleURLSchemes: [taskdesk, dreamshift]  # dreamshift: the new name, the same links (DeepLink.swift)
           - CFBundleURLName: dev.taskdesk.otpauth  # verification codes: a site's QR code or link (AddCodeSheet)
             CFBundleURLSchemes: [otpauth]
         NSAppTransportSecurity:
@@ -198,7 +198,10 @@ targets:
   TaskdeskUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [TaskdeskUITests]
+    sources:
+      - TaskdeskUITests
+      - path: ../scripts/chat-canary.scenarios.json  # shared chat scenario catalog (ChatScenarioUITests)
+        buildPhase: resources
     dependencies:
       - target: Taskdesk
     settings:
@@ -279,6 +282,8 @@ targets:
         buildPhase: resources
       - path: ../web/netlinks.cases.json  # where a link opens on the Taskdesk network, the same cases as web/netlinks.test.ts
         buildPhase: resources
+      - path: ../web/deeplink.cases.json  # dreamshift:// as taskdesk:// (DeepLink.swift), the same cases as web/deeplink.test.ts
+        buildPhase: resources
       - path: ../web/devicegroups.cases.json  # the server and My devices on Settings › Environments, the same cases as web/devicegroups.test.ts
         buildPhase: resources
       - path: ../web/envmap.cases.json
@@ -306,6 +311,8 @@ targets:
       - path: ../web/phonekeys.cases.json  # the keys with a hardware keyboard: PhoneKeysTests checks PhoneKeys.swift against it
         buildPhase: resources
       - path: ../web/setupflow.cases.json  # one setup wizard for every app: SetupFlowTests replays its phone paths against SetupFlow.swift
+        buildPhase: resources
+      - path: ../scripts/chat-canary.scenarios.json  # shared chat scenario catalog (ChatScenarioTests)
         buildPhase: resources
     dependencies:
       - target: Taskdesk

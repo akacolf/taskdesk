@@ -577,5 +577,10 @@
   "Archive##verb": "Archivar",
   "Remind in 1 hour": "Recordar en 1 hora",
   "Reply": "Responder",
-  "Taskdesk was away. Your messages from more than 24 hours ago did not run: send them again if you still need them.": "Taskdesk estuvo ausente. Tus mensajes de hace más de 24 horas no se ejecutaron: vuelve a enviarlos si aún los necesitas."
+  "Taskdesk was away. Your messages from more than 24 hours ago did not run: send them again if you still need them.": "Taskdesk estuvo ausente. Tus mensajes de hace más de 24 horas no se ejecutaron: vuelve a enviarlos si aún los necesitas.",
+  "turn failed": "turno fallido",
+  "no model": "sin modelo",
+  "login expired": "sesión caducada",
+  "AI usage limit reached": "límite de uso de IA alcanzado",
+  "paused after failed runs": "en pausa tras ejecuciones fallidas"
 }

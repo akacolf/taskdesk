@@ -198,6 +198,20 @@ test('pure: the tour finishes only when it finished on a side', () => {
   assert.equal(j.tourDoneThere({ tour: { marks: {}, finishedAt: 3 }, onboardedAt: null }), true);
 });
 
+test('a completed computer tour carries preferences into Cloud and the hosted tour still starts', async (t) => {
+  const old = process.env.TASKDESK_CLOUD_URL;
+  process.env.TASKDESK_CLOUD_URL = 'https://cloud.example.com';
+  t.after(() => { if (old === undefined) delete process.env.TASKDESK_CLOUD_URL; else process.env.TASKDESK_CLOUD_URL = old; });
+  const moved = bundle({ id: 'move-lea-cloud', name: 'Lea', settings: { features: { developer: true } }, task: null });
+  const r = await callApi(ctx('lea'), 'POST', '/api/join-handover', { bundle: moved });
+  assert.equal(r.status, 200);
+  assert.equal(getSettings('lea').features.developer, true);
+  assert.equal(getSettings('lea').onboardedAt, null);
+  const view = (await callApi(ctx('lea'), 'GET', '/api/onboarding')).body as { cloudWelcome?: true; current: string };
+  assert.equal(view.cloudWelcome, true);
+  assert.equal(view.current, 'hello');
+});
+
 test('pure: events, settings, items, the note', () => {
   const many = [{ kind: 'user', text: 'goal' }, ...Array.from({ length: 500 }, (_, i) => ({ kind: 'assistant', text: `a${i}` }))] as never;
   const ev = j.movedEvents(many);

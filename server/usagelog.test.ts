@@ -385,3 +385,19 @@ test('list price uses each call’s context tier across midnight and reloads cha
     setPriceList(null);
   }
 });
+
+test('cold Bots usage yields between days and picks up changes during the read', async () => {
+  const day = Date.parse('2025-03-01T00:00:00Z');
+  const next = day + 86_400_000;
+  const file = (t: number) => path.join(u.usageDir(), new Date(t).toISOString().slice(0, 10) + '.jsonl');
+  const row = (t: number) => JSON.stringify({ t, task: 'cold', k: 'task', m: 'test', i: 1, o: 1, cr: 0, cw: 0 }) + '\n';
+  fs.mkdirSync(u.usageDir(), { recursive: true });
+  for (const t of [day, next]) fs.writeFileSync(file(t), row(t));
+  let finished = false;
+  const warming = u.warmLedger(day, next).then(() => { finished = true; });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(finished, false);
+  fs.appendFileSync(file(day), row(day + 1));
+  await warming;
+  assert.deepEqual(u.loadLedgerRows(day, next).map((r) => r.t), [day, day + 1, next]);
+});

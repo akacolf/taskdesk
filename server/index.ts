@@ -11,7 +11,9 @@
 // Multiplayer (people.json, see people.ts): every request of a person must come over the unix socket with the
 // Taskdesk network login (identity.ts); anything else gets 403. Only /mcp stays on 127.0.0.1, with a token per task (authz.ts).
 // What a person may do to a task is in authz.ts.
-// First: on a Mac without Apple's Command Line Tools, no module may reach /usr/bin/git (its install dialog).
+// First: TASKDESK_* and DREAMSHIFT_* hold the same values before any module reads them (envalias.ts).
+import './envalias.ts';
+// Then: on a Mac without Apple's Command Line Tools, no module may reach /usr/bin/git (its install dialog).
 import { startPreviewWatch } from './previewwatch.ts';
 import { AVATAR_PATH, serveAvatar } from './avatars.ts';
 import './cltshim.ts';

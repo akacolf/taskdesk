@@ -326,6 +326,7 @@ test('shareOrigin, parseShareUrl and per-share withSecret scoping (#1240)', () =
   const id = '0123456789abcdef';
   const shareUrl = m.shareOrigin('http://127.0.0.1:23456', id);
   assert.equal(shareUrl, `http://${id}.share.localhost:23456`);
+  assert.equal(m.shareOrigin('http://dreamshift.localhost:23456', id), `http://${id}.share.localhost:23456`, 'the new name of the local host name too');
   assert.equal(m.shareOrigin('https://taskdesk.example.com', id), null);
   assert.equal(m.shareOrigin('http://127.0.0.1:23456', 'bad!id'), null);
 

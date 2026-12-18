@@ -40,6 +40,8 @@ export type LoopHooks = {
   /** A tool call starts (`result` undefined) or ended. `display`: the name the chat shows (Bash, Read, mcp__x__y). */
   onTool?: (id: string, display: string, input: Record<string, unknown>, result?: ToolResult) => void;
   onUsage?: (u: LoopUsage) => void;
+  /** The model answered a call of the turn (some servers send no usage). */
+  onAnswer?: () => void;
   /** The context the last call used, of the window. */
   onContext?: (used: number, capacity: number) => void;
   onCompact?: (before: number, after: number, summary: string) => void;
@@ -114,6 +116,17 @@ export function saveSession(file: string, s: Session) {
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify({ ...s, updatedAt: Date.now() }), { mode: 0o600 });
   fs.renameSync(tmp, file);
+}
+
+/** Takes the turn's message back out of the saved session when no model answered it (it is still the last one): it
+ *  waits for the next turn, which puts it in again. A session that held nothing else goes. */
+export function takeBackMessage(file: string, message: string) {
+  const s = loadSession(file, '');
+  const last = s.messages.at(-1);
+  if (last?.role !== 'user' || last.content !== message) return;
+  s.messages.pop();
+  if (s.messages.length) saveSession(file, s);
+  else fs.rmSync(file, { force: true });
 }
 
 /** Tool calls without a result (a turn cut off between steps): each gets one that says so, else the API refuses the
@@ -657,6 +670,7 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
       }
     }
     const ans = await complete(o, [{ role: 'system', content: o.system }, ...s.messages], tools);
+    o.onAnswer?.();
     if (ans.usage) {
       o.onUsage?.(uniqueUsage(ans.usage, `${s.id}:${turn}:${step}`));
       used = ans.usage.prompt + ans.usage.completion;

@@ -145,6 +145,8 @@ Bot details show two goals at first. Select **View all** for more. Expand a metr
 
 The chat pins the goal's compact Bento tile at the top as soon as it has a reading. The same tile appears in Bot details. Click the chat tile to expand the chart within the message column, and click it again to collapse it. Use the close button to hide the tile and **More actions → Show graph** to restore it. The selected metric and visibility are saved per Bot on this device.
 
+On iOS and Android, open **Bot settings** and expand **Running** to see goals and start, pause or resume tracking. The Running section remembers whether it was collapsed. The same section offers the opt-in **AI usage limit**, with weekly **% of subscription** and monthly **$ actual spend** modes. Reaching the limit pauses scheduled runs while direct messages still work. An empty Bots tab offers **New Bot**.
+
 Each metric gets a separate check in the 9 am hour in the owner's time zone. Checks use AI even in tracking-only mode. The graph shows the baseline and up to 89 recent observations. A failed measurement leaves a gap.
 
 **Allow 3 runs** permits one improvement attempt per goal check until the target is met or the allowance is used. A manual **Run now** counts too. The server reserves a slot at dispatch, including on failed runs. This limits scheduled attempts, not AI cost or purchases. Existing permission and review rules apply. Pause optimization to keep measuring, or pause checks to suspend the routine. Pausing affects future starts. Stopping deletes the goal history and removes its routine. Other Bot routines keep their own schedules.

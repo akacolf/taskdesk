@@ -297,3 +297,29 @@ test('re-import and move keep fields the source lacks, while manual clear remove
   pw.putItem(P, v.slug, { id, notes: '' });
   assert.equal(pw.revealItem(P, v.slug, id).notes, undefined);
 });
+
+test('keep in sync: a password changed in Taskdesk stays until that field changes in the connected vault', async () => {
+  const { _setManager } = await import('./pwmanagers.ts');
+  const meta = { id: 'a'.repeat(26), title: 'Shop', hosts: ['shop.example.com'] };
+  const secrets: Record<string, string> = { username: 'ann', password: 'old' };
+  _setManager('onepassword', { id: 'onepassword', label: '1Password', listItems: async () => [meta], getItem: async () => ({ meta, secrets: { ...secrets } }), listCards: async () => [], getCard: async () => ({ meta: null, secrets: null }) } as never);
+  try {
+    sl.putVault(P, { name: 'Connected', account: 'x', tier: 'free', token: `ops_${'C'.repeat(60)}` });
+    const v = pw.createVault(P, { name: 'Synced', level: 'free' });
+    await pw.copyConnected(P, 'connected', v.slug, true);
+    const id = pw.itemsOf(P, v.slug)[0].id;
+    pw.agentChange(P, { op: 'edit', vault: v.slug, item_id: id, fields: { password: 'new-at-the-site' } });
+    const sync = async (hours: number) => {
+      assert.equal(await pw.syncDue(Date.now() + hours * 3600_000), 1);
+      return pw.revealItem(P, v.slug, id).password;
+    };
+    assert.equal(await sync(7), 'new-at-the-site');
+    assert.equal(pw.itemsOf(P, v.slug)[0].versions, 1);
+    secrets.otp = 'JBSWY3DPEHPK3PXP';
+    assert.equal(await sync(14), 'new-at-the-site');
+    secrets.password = 'newer';
+    assert.equal(await sync(21), 'newer');
+  } finally {
+    _setManager('onepassword', null);
+  }
+});

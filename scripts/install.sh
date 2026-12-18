@@ -11,6 +11,8 @@
 # moves to the copy.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# TASKDESK_* also as DREAMSHIFT_* (the product is being renamed; scripts/envalias.sh says which value wins).
+if [ -f "$ROOT/scripts/envalias.sh" ]; then . "$ROOT/scripts/envalias.sh"; dreamshift_env_mirror; fi
 APP_DIR="${TASKDESK_APP_DIR:-$HOME/.taskdesk/app}"
 HERE_FILE="$HOME/.taskdesk/install-here"
 if [ "${TASKDESK_INSTALL_HERE:-0}" = 1 ] && [ "$ROOT" != "$APP_DIR" ]; then
@@ -382,9 +384,11 @@ else
   P="$STAGE/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleName Taskdesk" -c "Set :CFBundleDisplayName Taskdesk" -c "Set :CFBundleIdentifier dev.taskdesk.app" \
     -c "Set :CFBundleShortVersionString $APP_VERSION" -c "Set :CFBundleVersion $APP_VERSION" "$P"
-  # taskdesk:// links (invite links from Settings › Environments › Taskdesk network) open with this app (main.cjs, open-url).
+  # taskdesk:// links (invite links from Settings › Environments › Taskdesk network) open with this app (main.cjs, open-url),
+  # and dreamshift:// ones, the product's new name (electron/deeplink.cjs).
   /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" -c "Add :CFBundleURLTypes:0 dict" -c "Add :CFBundleURLTypes:0:CFBundleURLName string Taskdesk" \
-    -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string taskdesk" "$P" 2>/dev/null || true
+    -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string taskdesk" \
+    -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:1 string dreamshift" "$P" 2>/dev/null || true
   [ -n "$SIGN_ID" ] && codesign --force --sign "$SIGN_ID" -i dev.taskdesk.fn "$STAGE/Contents/Resources/app/taskdesk-fn" 2>/dev/null || true
   [ -n "$SIGN_ID" ] && [ -f "$STAGE/Contents/Resources/app/taskdesk-allow" ] && { codesign --force --sign "$SIGN_ID" -i dev.taskdesk.allow "$STAGE/Contents/Resources/app/taskdesk-allow" 2>/dev/null || true; }
   [ -f "$STAGE/Contents/Resources/app/taskdesk-net" ] && { codesign --force --sign "${SIGN_ID:--}" -i dev.taskdesk.net "$STAGE/Contents/Resources/app/taskdesk-net" 2>/dev/null || true; }
@@ -422,13 +426,19 @@ fi
 # The service runs the new version now; what follows (kit setup, Cua Driver) is its own step in the update panel.
 progress finishing
 
-# 3. Taskdesk's command line (kit/): it updates with this checkout. `taskdesk` on the PATH points here (also when
-# Taskdesk moved to its own copy); a Mac with saved choices gets its setup again (launchd jobs, hooks, connectors).
+# 3. Taskdesk's command line (kit/): it updates with this checkout. `dreamshift` on the PATH points here (also when
+# Taskdesk moved to its own copy), and its old name `taskdesk` until 2027-06-30 (CLI_COMPAT_UNTIL, kit/lib/cliname.mjs;
+# after it the kit's start removes that link); a Mac with saved choices gets its setup again (launchd jobs, hooks,
+# connectors).
+DS_LINK="$HOME/.local/bin/dreamshift"
 TD_LINK="$HOME/.local/bin/taskdesk"
-if [ ! -e "$TD_LINK" ] || ours "$TD_LINK" kit/bin/taskdesk; then mkdir -p "$HOME/.local/bin"; ln -sfn "$ROOT/kit/bin/taskdesk" "$TD_LINK"; fi
-node "$ROOT/kit/bin/taskdesk" _migrate >"$HOME/.taskdesk/kit-migrate.log" 2>&1 || warn "Kit: moving the old settings failed, see ~/.taskdesk/kit-migrate.log"
+if { [ ! -e "$DS_LINK" ] && [ ! -L "$DS_LINK" ]; } || ours "$DS_LINK" kit/bin/dreamshift; then mkdir -p "$HOME/.local/bin"; ln -sfn "$ROOT/kit/bin/dreamshift" "$DS_LINK"; fi
+if [ "${TASKDESK_COMPAT_TODAY:-$(date -u +%Y%m%d)}" -le 20270630 ] && { [ ! -e "$TD_LINK" ] || ours "$TD_LINK" kit/bin/taskdesk; }; then
+  mkdir -p "$HOME/.local/bin"; ln -sfn "$ROOT/kit/bin/taskdesk" "$TD_LINK"
+fi
+node "$ROOT/kit/bin/dreamshift" _migrate >"$HOME/.taskdesk/kit-migrate.log" 2>&1 || warn "Kit: moving the old settings failed, see ~/.taskdesk/kit-migrate.log"
 if [ -f "$HOME/.config/taskdesk/config.json" ]; then
-  if TASKDESK_KIT_UPDATE=1 node "$ROOT/kit/bin/taskdesk" setup >"$HOME/.taskdesk/kit-setup.log" 2>&1; then ok "Kit: setup done (log ~/.taskdesk/kit-setup.log)"
+  if TASKDESK_KIT_UPDATE=1 node "$ROOT/kit/bin/dreamshift" setup >"$HOME/.taskdesk/kit-setup.log" 2>&1; then ok "Kit: setup done (log ~/.taskdesk/kit-setup.log)"
   else echo "Kit: setup failed, see ~/.taskdesk/kit-setup.log"; fi
 fi
 # 4. Computer use: Cua Driver (MIT, github.com/trycua/cua) with its official installer, so agents can use Mac apps in the
@@ -453,9 +463,9 @@ fi
 # when there is nothing new of Taskdesk.
 "$ROOT/scripts/cua-maintain.sh" || true
 # Its connector, for every agent session (only when not there yet; the kit may be missing on a Mac that is not moved to it yet).
-if [ -d /Applications/CuaDriver.app ] && [ -L "$TD_LINK" ] && [ "$(readlink "$TD_LINK")" = "$ROOT/kit/bin/taskdesk" ]; then
-  if node "$ROOT/kit/bin/taskdesk" list 2>/dev/null | grep -Eq '^cua-driver +registered'; then ok "Cua Driver: connector there"
-  else node "$ROOT/kit/bin/taskdesk" add cua-driver >"$HOME/.taskdesk/cua-connector.log" 2>&1 && ok "Cua Driver: connector added" || warn "Cua Driver: connector not added, see ~/.taskdesk/cua-connector.log"
+if [ -d /Applications/CuaDriver.app ] && [ -L "$DS_LINK" ] && [ "$(readlink "$DS_LINK")" = "$ROOT/kit/bin/dreamshift" ]; then
+  if node "$ROOT/kit/bin/dreamshift" list 2>/dev/null | grep -Eq '^cua-driver +registered'; then ok "Cua Driver: connector there"
+  else node "$ROOT/kit/bin/dreamshift" add cua-driver >"$HOME/.taskdesk/cua-connector.log" 2>&1 && ok "Cua Driver: connector added" || warn "Cua Driver: connector not added, see ~/.taskdesk/cua-connector.log"
   fi
 fi
 # Refresh the Taskdesk Chrome Bridge extension files when already configured (keeps config.js untouched).
