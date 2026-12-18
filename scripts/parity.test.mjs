@@ -54,6 +54,9 @@ test('renaming a gap row keeps its gap, but only for the same block, apps and re
   const two = new Map([['page.notifications//A', row], ['page.notifications//B', row]]);
   assert.equal(check(two, {}, old).errors.length, 2);
   assert.equal(check(new Map([['new', gap]]), {}, new Map([['old', gap]])).errors.length, 1);
+  // An approved row renamed while its exception is deleted stays an error, not an open gap.
+  const was = { 'page.notifications//Old name': { on: ['web'], why: row.why } };
+  assert.equal(check(new Map([['page.notifications//New name', row]]), {}, old, was).errors.length, 1);
 });
 
 test('an exception must match both sources exactly and be retired with the gap', () => {

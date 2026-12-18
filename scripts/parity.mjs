@@ -93,7 +93,7 @@ export function check(entries, exceptions, base = new Map(), previous = {}) {
     }
     if (e.approved) errors.push(id + ' has no matching approval in ' + register);
     open.push(id + ' (' + e.missing.join(', ') + ')');
-    if (base.size && (previous[id] || e.missing.some(p => !before?.missing.includes(p))))
+    if (base.size && (previous[id] || (renamed.has(id) && previous[renamed.get(id)]) || e.missing.some(p => !before?.missing.includes(p))))
       errors.push(id + ' introduces or widens a gap. Ship the missing clients together or obtain individual approval.');
   }
   for (const id of Object.keys(exceptions)) if (!entries.has(id)) errors.push('Retire obsolete exception ' + id);
