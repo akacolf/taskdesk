@@ -56,9 +56,11 @@ const formatOf = (body: Record<string, unknown>) =>
   typeof body.format === 'string' && FORMATS.some((f) => f.id === body.format) ? (body.format as ImportFormat) : undefined;
 const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** POSIX shell guard: must be a regular non-symlink file whose real resolved path is not under Dreamshift's own folders. */
+/** POSIX shell guard: must be a regular non-symlink file whose real resolved path is not under Dreamshift's own folders.
+ *  Both names: after the Dreamshift move (docs/dreamshift-paths.md) `~/.taskdesk` is a link and the real path is
+ *  `~/.dreamshift`, so a guard on the old name alone would let the person's own keys through. */
 const POSIX_SAFE_FILE = (fileExpr: string) =>
-  `f=${fileExpr}; [ -f "$f" ] && [ ! -L "$f" ] || { echo "not a file" >&2; exit 2; }; real=$(cd -P -- "$(dirname -- "$f")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename -- "$f")") || { echo "not a file" >&2; exit 2; }; case "$(printf '%s' "$real" | tr '[:upper:]' '[:lower:]')" in */.taskdesk|*/.taskdesk/*|*/taskdesk|*/taskdesk/*) echo "Dreamshift's own files stay on the computer" >&2; exit 4 ;; esac`;
+  `f=${fileExpr}; [ -f "$f" ] && [ ! -L "$f" ] || { echo "not a file" >&2; exit 2; }; real=$(cd -P -- "$(dirname -- "$f")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename -- "$f")") || { echo "not a file" >&2; exit 2; }; case "$(printf '%s' "$real" | tr '[:upper:]' '[:lower:]')" in */.taskdesk|*/.taskdesk/*|*/taskdesk|*/taskdesk/*|*/.dreamshift|*/.dreamshift/*|*/dreamshift|*/dreamshift/*) echo "Dreamshift's own files stay on the computer" >&2; exit 4 ;; esac`;
 
 /** Shell script that reads an export file on a macOS/Linux computer after verifying it is not a symlink or inside Dreamshift's own folders. */
 export function macReadScript(p: string, maxBytes = MAX_FILE): string {
@@ -78,7 +80,7 @@ export async function readMacFile(person: string | null, taskId: string, macPath
   const p = typeof macPath === 'string' ? macPath.trim() : '';
   if (!p || p.length > 1024 || !(p.startsWith('/') || p.startsWith('~/') || WIN_FILE.test(p)) || /[\0\n\r]/.test(p)) throw new Error('macPath: an absolute path on the computer (or ~/…).');
   // Dreamshift's own files there (the guard and logins keys, tokens, its own tasks) are never read this way.
-  if (OWN_FILES.test(p)) throw new Error('Taskdesk\'s own files on the computer stay there.');
+  if (OWN_FILES.test(p)) throw new Error('Dreamshift\'s own files on the computer stay there.');
   const m = resolveMac(person, typeof mac === 'string' ? mac : null);
   if (!m.ok) throw new Error(m.error);
   if (!m.online) throw new Error(`${m.name} is not connected.`);
@@ -105,7 +107,7 @@ async function trashMacFile(person: string | null, taskId: string, macPath: stri
   const m = resolveMac(person, typeof mac === 'string' ? mac : null);
   if (!m.ok || !m.online) return 'the computer is not connected';
   const p = macPath.trim();
-  if (OWN_FILES.test(p)) return 'Taskdesk\'s own files stay on the computer';
+  if (OWN_FILES.test(p)) return 'Dreamshift\'s own files stay on the computer';
   if (computerPlatform(person, m.id) === 'windows') return recycleWindowsFile({ person, taskId, mac: m.id, by: `move ${p} to the Recycle Bin after the password import` }, p).catch((e) => (e as Error).message);
   const script = macTrashScript(p);
   const r = await execOnMac(person, { script, cwd: '~', taskId, label: `move ${p} to the Trash after the password import`, timeoutMs: 60_000, maxBytes: 4096, mac: m.id });

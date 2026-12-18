@@ -8,6 +8,8 @@ import SwiftUI
 /// with the time it is still valid, and New link once it ran out. "Invited" stands for the role until they joined. GET/POST /api/people-admin, admins only, never
 /// agents. Each other person's row has a ⋯ menu: New invite link (while invited, POST /api/people-admin/:id/invite),
 /// Make admin / Make member (POST /api/people-admin/:id) and Remove from server… (DELETE, confirmed inside the list).
+/// A server for one person (no people.json; the answer has `solo`): the person alone, no Add person, and how an admin
+/// makes it a team server: the commands the server gives, as copy lines (`soloGuide`, the web's text in web/People.tsx).
 
 struct PeopleAdmin: Decodable, Equatable {
     struct Invite: Decodable, Equatable { var code: String; var expires: Double }
@@ -38,6 +40,17 @@ struct PeopleAdmin: Decodable, Equatable {
     var status: Status
     /// The admin who looks: no role change or Remove on their own row.
     var me: String?
+    /// A server for one person: the commands that make it a team server (run once over SSH; server/addperson.ts).
+    struct Solo: Decodable, Equatable { var commands: [String] }
+    var solo: Solo?
+
+    /// The guide of a server for one person as markdown, each command a copy line of its own (web/People.tsx soloGuide).
+    static func soloGuide(_ commands: [String]) -> String {
+        ([tr("Only you use this server. To work on it as a team, an admin runs these once on the server over SSH:")]
+            + commands.map { "`\($0)`" }
+            + [tr("Your chats, settings and Claude accounts stay yours. Your agents then run as a Linux user of their own: the second line copies your repos there. Set up connectors and sign-ins again (Settings › Connectors, or `taskdesk export-to` from your computer) and connect your phone again (Settings › Environments › Add › Add phone). Then add people here.")])
+            .joined(separator: "\n\n")
+    }
 }
 private struct PersonAdded: Decodable { var rid: String }
 private struct PersonRemoved: Decodable { var note: String? }
@@ -88,7 +101,8 @@ struct PeopleView: View {
                 Text(tr("Everyone who can sign in to this server. Each person has their own chats, keys and connectors."))
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
-            if let data, !data.status.installed {
+            if let solo = data?.solo { Section { Markdown(text: PeopleAdmin.soloGuide(solo.commands)) } }
+            if let data, data.solo == nil, !data.status.installed {
                 Section { Text(tr("This server cannot add people from the app yet. An admin runs scripts/install-server.sh once, with TASKDESK_MULTIPLAYER=1.")).foregroundStyle(.orange) }
             }
             if let data, data.status.state == "failed", data.status.kind != "remove" {
@@ -131,11 +145,14 @@ struct PeopleView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button(tr("Add person")) {
-                    adding.toggle()
-                    nameFocused = adding
+                // A server for one person adds nobody until it is a team server (the guide above says how).
+                if data?.solo == nil {
+                    Button(tr("Add person")) {
+                        adding.toggle()
+                        nameFocused = adding
+                    }
+                    .disabled(data?.status.installed != true)
                 }
-                .disabled(data?.status.installed != true)
             }
         }
         .task { await load() }

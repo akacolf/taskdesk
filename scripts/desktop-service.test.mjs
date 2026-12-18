@@ -29,6 +29,11 @@ test('includeFile: every electron/ file the service loads itself goes in (SHARED
   walk('server');
   walk('kit');
   assert.ok(needed.has('electron/agentsready.cjs'));
+  // And what those load next to them (connmint.cjs requires ./tokenretry.cjs).
+  for (const f of [...needed]) {
+    for (const m of fs.readFileSync(path.join(root, f), 'utf8').matchAll(/require\(['"`]\.\/([\w.-]+\.cjs)['"`]\)/g)) needed.add(`electron/${m[1]}`);
+  }
+  assert.ok(needed.has('electron/tokenretry.cjs'));
   for (const f of needed) assert.equal(includeFile(f), true, `${f} is loaded by the service: add it to SHARED_SHELL`);
   for (const f of SHARED_SHELL) assert.ok(fs.existsSync(path.join(root, f)), f);
 });

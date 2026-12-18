@@ -120,7 +120,7 @@ test('sending off (TASKDESK_REPORT_URL=off): the cards offer GitHub only', async
 });
 
 test('the posting task gets exactly the approved text, and no second card', () => {
-  const p = githubReportPrompt({ n: 'Alice', repo: 'taskdeskdev/taskdesk', kind: 'idea', note: 'Also on the phone', report: '{}', approved: { title: 'Sort by due date', body: 'Problem: long lists.' } });
+  const p = githubReportPrompt({ n: 'Alice', repo: 'dreamshiftdev/dreamshift', kind: 'idea', note: 'Also on the phone', report: '{}', approved: { title: 'Sort by due date', body: 'Problem: long lists.' } });
   assert.match(p, /exactly this title and text/);
   assert.match(p, /Title: Sort by due date/);
   assert.match(p, /Problem: long lists\./);

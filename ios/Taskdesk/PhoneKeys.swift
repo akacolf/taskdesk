@@ -230,8 +230,10 @@ struct KeybindingAction: Codable, Identifiable, Equatable {
 /// The keys are taken (POST /api/keybindings): nothing was saved; Settings asks, then sends again with `take`.
 struct KeybindingAsk: Codable, Equatable, Identifiable {
     let id: String
+    /// The clashing key(s) to show; a reset keeps its target in `reset` (`keys: null` on the retry).
     let keys: String
     let taken: [String]
+    let reset: Bool?
 }
 
 struct KeybindingList: Codable, Equatable {
@@ -385,7 +387,7 @@ struct KeybindingsView: View {
                 Button(tr("Use it here")) {
                     guard let ask = asking else { return }
                     asking = nil
-                    Task { await save(id: ask.id, keys: ask.keys, take: ask.taken) }
+                    Task { await save(id: ask.id, keys: ask.reset == true ? nil : ask.keys, take: ask.taken) }
                 }
                 Button(tr("Cancel"), role: .cancel) { asking = nil }
             }

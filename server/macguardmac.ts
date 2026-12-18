@@ -15,14 +15,14 @@
 // unguarded jobs cannot reach it. Live grants are kept there too (they are signed and end by themselves), so an update
 // of Dreamshift on the Mac does not ask the person again; a revoke, a new pairing or Turn off removes them.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { setAside } from './setaside.ts';
 import { type GrantPayload, type GuardScope, ALL_TASKS, GUARD_SCOPES, isPairCommit, isPairNonce, pairCode, pairCommit, publicKeyOf, readGrant, readRevoke, readUnpairOf, scopeOf } from './macguardsig.ts';
+import { homeData } from './datahome.ts';
 
-const FILE = process.env.TASKDESK_MAC_GUARD_FILE || path.join(os.homedir(), '.taskdesk', 'mac-guard.json');
+const FILE = process.env.TASKDESK_MAC_GUARD_FILE || path.join(homeData(), 'mac-guard.json');
 type Saved = {
   mac: string;
   /** The guard is on (set here with Touch ID, or by a pairing). Missing in files from before 28.11.2026: on while an
@@ -212,7 +212,7 @@ function once(fn: () => Promise<{ ok: boolean; error?: string }>) {
 export function setGuardHere(on: unknown): Promise<{ ok: boolean; error?: string }> {
   if (typeof on !== 'boolean') return Promise.resolve({ ok: false, error: 'on must be true or false.' });
   if (guardOn(load()) === on) return Promise.resolve({ ok: true });
-  if (confirmHere === helperConfirm && !hasHelper()) return Promise.resolve({ ok: false, error: 'The Touch ID helper is missing on this computer: run Taskdesk\'s install.sh there.' });
+  if (confirmHere === helperConfirm && !hasHelper()) return Promise.resolve({ ok: false, error: 'The Touch ID helper is missing on this computer: run Dreamshift\'s install.sh there.' });
   return once(async () => {
     const paired = !!load().key;
     const yes = await confirmHere(
@@ -232,7 +232,7 @@ export function setGuardHere(on: unknown): Promise<{ ok: boolean; error?: string
  *  as it is (on: approvals then only here). */
 export function forgetPhoneHere(): Promise<{ ok: boolean; error?: string }> {
   if (!load().key) return Promise.resolve({ ok: true });
-  if (confirmHere === helperConfirm && !hasHelper()) return Promise.resolve({ ok: false, error: 'The Touch ID helper is missing on this computer: run Taskdesk\'s install.sh there.' });
+  if (confirmHere === helperConfirm && !hasHelper()) return Promise.resolve({ ok: false, error: 'The Touch ID helper is missing on this computer: run Dreamshift\'s install.sh there.' });
   return once(async () => {
     const yes = await confirmHere({ title: 'Dreamshift: forget the paired phone?', info: 'This computer then no longer takes approvals from that phone, and website logins are no longer approved here. The Computer guard stays as it is; pair again on the phone any time.', button: 'Forget with Touch ID' });
     if (!yes) return { ok: false, error: 'Not confirmed on the computer.' };
@@ -273,7 +273,7 @@ export const _grants = () => live();
 // (macOS's own sheet), for as long as this computer's setting says (2 hours at first; ⇧D › Approve commands first). The grant is made here and kept like a signed
 // one; the server only hears the answer. One dialog at a time; a request the iPhone answered first closes it.
 
-export const helperPath = () => process.env.TASKDESK_GUARD_HELPER || path.join(os.homedir(), '.taskdesk', 'bin', 'taskdesk-guard');
+export const helperPath = () => process.env.TASKDESK_GUARD_HELPER || path.join(homeData(), 'bin', 'taskdesk-guard');
 export const hasHelper = () => fs.existsSync(helperPath());
 export const WINDOWS = [0, 15, 60, 120, 240, 480, 1440];
 export const macWindow = () => {

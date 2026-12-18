@@ -39,6 +39,23 @@ struct ArchiveCounts: Decodable {
     var mine: Int?
 }
 
+/// What changed in the list since the one the app has (GET /api/tasks?delta=1, server/routes/router.ts jsonListBy).
+struct ListDelta: Decodable {
+    var changed: [TaskItem] = []
+    var gone: [String] = []
+    /// The server's answer starts with this (`{"changed":`): any other object is not a delta.
+    static let prefix = Data(#"{"changed""#.utf8)
+}
+
+extension ListDelta {
+    init(from decoder: Decoder) throws {
+        enum K: String, CodingKey { case changed, gone }
+        let c = try decoder.container(keyedBy: K.self)
+        changed = try c.decodeIfPresent([TaskItem].self, forKey: .changed) ?? []
+        gone = try c.decodeIfPresent([String].self, forKey: .gone) ?? []
+    }
+}
+
 /// A page of the archive (GET /api/tasks/archive).
 struct ArchivePage: Decodable {
     var tasks: [TaskItem]
@@ -229,8 +246,8 @@ struct TaskItem: Codable, Identifiable, Equatable {
     var listTime: Double { viewAt ?? updatedAt }
     var isReminded: Bool { (remindAt ?? 0) > Date().timeIntervalSince1970 * 1000 }
     var isWorkflow: Bool { !(workflow?.jobs.isEmpty ?? true) }
-    /// Archive on a task with a schedule sends it back to Workflows (its runs go on): the buttons say so (web/view.ts archiveLabel).
-    var archiveLabel: String { isWorkflow ? "Back to Scheduled" : "Archive" }
+    /// Archive on a Bot sends it back to Bots; on a task with a schedule back to Scheduled (web/view.ts archiveKey).
+    var archiveLabel: String { (bot != nil && channel == nil) ? "Back to Bots" : isWorkflow ? "Back to Scheduled" : "Archive" }
 
     /// The list the task belongs in: the rule of web/view.ts (web, Mac app and the server's push), written again here.
     /// The cases both must pass: web/view.cases.json (web/view.test.ts, ios/TaskdeskTests/ViewTests.swift).
@@ -354,6 +371,8 @@ struct PersonalSettings: Decodable, Equatable {
     var features: [String: Bool]?
     var gitSeen: Bool?
     var inboxUsed: Bool?
+    /// Cua Driver is already there for agents (server/routes/settings.ts `cuaUsed`): Computer use shows on by itself.
+    var cuaUsed: Bool?
     /// Settings › App › Agents may use the clipboard (clipboard_set, server/clipboard.ts): read here, changed through
     /// `setClipboard`. nil: a server before it, the switch stays hidden.
     var clipboard: Bool?
@@ -818,6 +837,9 @@ struct MeshShareItem: Decodable, Identifiable, Equatable { var id: String; var p
 struct MeshShareMade: Decodable { var share: Share; struct Share: Decodable { var id: String } }
 /// POST /api/mesh/join: the one-time code (valid once, until `expires`).
 struct MeshJoin: Decodable { var code: String; var expires: String }
+/// POST /api/mesh/join with a computer's `claim` ("Connect from my phone"): the invite went to that computer, sealed
+/// (server/phonejoin.ts), never back here; only whether it went out and until when it holds.
+struct MeshClaimSent: Decodable { var sent: Bool?; var control: String?; var expires: String? }
 
 /// Server health (GET /api/system, server/system.ts; web/api.ts SystemStatus).
 struct SystemStatus: Decodable, Equatable {
@@ -1030,6 +1052,7 @@ struct Me: Codable, Equatable {
     var namesInAppLanguage: Bool? // new tasks are named in the app's language (the web's Settings › Sessions › New tasks); nil: the server does not send it yet, the switch stays hidden
     var brandRevealed: Bool? // v0.6.0 rebrand reveal completion (BrandReveal.swift)
     var caps: MeCaps? // what the server has set up (server/caps.ts); nil from an older server
+    var meshSwitch: MeshSwitchFacts? // admins: the server's automatic switch to the Dreamshift network (server/meshswitch.ts, ServerInfo.meshNotice)
     /// The mic shows: voice input is on and speech to text works on the server (caps.dictation). nil fields (an older
     /// server) count as yes, as before.
     /// The mic: voice input on, and speech to text somewhere: on this phone (Apple's, the default where it has it) or
@@ -1048,6 +1071,7 @@ struct MeCaps: Codable, Equatable {
     var logins: Bool? // website logins from 1Password are set up for this person
     var bots: Bool? // Bots are on for this person (TASKDESK_BOTS)
     var dictation: Bool? // speech to text works here (whisper.cpp or a cloud key); false: no mic anywhere
+    var team: Bool? // Settings › Team: a server's admins, and the one person of a server for one person; nil from an older server
 }
 
 /// One Bot with its stats (`GET /api/bots`, server bots.ts `BotStats`): a task with a job, a level and wake-ups.
@@ -1170,11 +1194,19 @@ struct BotStats: Codable, Identifiable, Equatable {
         if let n = nextWake { return tr("Next wake-up {when}", ["when": BotStats.when(n)]) }
         return tr("Idle")
     }
-    static func when(_ ms: Double) -> String {
+    /// "09:30" today, "Tue 09:30" within six days (before or after), else the date ("24 Dec 09:30", with the year in
+    /// another year): a monthly job's next run three weeks on is never "Tue 09:30", which reads as this coming
+    /// Tuesday. Same rule as Android's BotRules.whenText.
+    static func when(_ ms: Double) -> String { when(ms, now: Date()) }
+    static func when(_ ms: Double, now: Date) -> String {
         let d = Date(timeIntervalSince1970: ms / 1000)
+        let cal = Calendar.current
+        let days = abs(cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: d)).day ?? 0)
         let f = DateFormatter()
         f.locale = L10n.shared.locale
-        f.dateFormat = Calendar.current.isDateInToday(d) ? "HH:mm" : "EEE HH:mm"
+        if days == 0 { f.dateFormat = "HH:mm" }
+        else if days < 7 { f.dateFormat = "EEE HH:mm" }
+        else { f.setLocalizedDateFormatFromTemplate(cal.component(.year, from: d) != cal.component(.year, from: now) ? "dMMMyyyyHHmm" : "dMMMHHmm") }
         return f.string(from: d)
     }
 }
@@ -1265,7 +1297,7 @@ struct Pairing: Equatable {
     }
     /// What a scanned or pasted old pairing link (`taskdesk://pair?host=…`) and an old saved pairing say.
     static var oldCodeText: String {
-        tr("This is an old Tailscale code. Dreamshift now connects through the Dreamshift network: make a phone code in Settings › Environments › Dreamshift network on a device that is in already.")
+        tr("This is an old Tailscale code. Dreamshift now connects through the Dreamshift network: make a phone code in Settings › Environments › Add › Add phone on a device that is in already.")
     }
     /// A `taskdesk://pair?…` link of older servers (a pairing over Tailscale): no longer accepted (`oldCodeText`).
     /// `dreamshift://` is the same link (DeepLink).
@@ -1310,7 +1342,7 @@ struct Pairing: Equatable {
     }
 
     /// taskdesk://join?control=https://…&target=<name>:5272&key=…&token=… (the Dreamshift network: Settings ›
-    /// Dreamshift network › Add a phone; server/routes/mesh.ts), or a computer's join code without `token` (a new
+    /// Environments › Add › Add phone; server/routes/mesh.ts), or a computer's join code without `token` (a new
     /// server's setup code, Add a computer): `needsToken`, the phone asks for its token after the join (Store.join,
     /// docs/phone-setup.md "The join with a computer's code").
     static func from(url: URL) -> Pairing? {
@@ -1349,6 +1381,39 @@ struct Pairing: Equatable {
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
         let has = { (k: String) in !(items.first { $0.name == k }?.value ?? "").isEmpty }
         return has("control") && has("target") && has("key") && !has("token")
+    }
+
+    /// "Connect from my phone": the desktop app's QR code `taskdesk://add-computer?c=<claim>&k=<key>&name=<computer>`
+    /// (electron/phonejoin.cjs `qrLink`; `dreamshift://` too). The claim names the computer's relay slot, `k` is the
+    /// computer's X25519 public key (base64url, 32 bytes) the server seals the invite to, so the claim alone reads
+    /// nothing (POST /api/mesh/join {kind: desktop, claim, key}); both are required. The name is only for the question
+    /// before it goes out: control and format characters removed, at most 60 characters. nil: not such a code
+    /// (AddComputerTests).
+    static func addComputer(url: URL) -> (claim: String, key: String, name: String)? {
+        let url = DeepLink.canonical(url)
+        guard url.scheme?.lowercased() == "taskdesk", url.host?.lowercased() == "add-computer",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems else { return nil }
+        // The desktop app writes the query with URLSearchParams: a space is "+" there, a real plus "%2B".
+        func value(_ key: String) -> String? {
+            guard let raw = items.first(where: { $0.name == key })?.value else { return nil }
+            return raw.replacingOccurrences(of: "+", with: " ").removingPercentEncoding
+        }
+        guard let claim = value("c"), isClaim(claim), let key = value("k"), isComputerKey(key) else { return nil }
+        var shown = ""
+        for u in (value("name") ?? "").unicodeScalars where !CharacterSet.controlCharacters.contains(u) { shown.unicodeScalars.append(u) }
+        let name = String(shown.trimmingCharacters(in: .whitespaces).prefix(60)).trimmingCharacters(in: .whitespaces)
+        return (claim, key, name)
+    }
+
+    /// The computer's public key in its QR code: 43 characters of base64url (32 bytes, no padding). The byte count
+    /// first: `$` would also match before a trailing newline.
+    static func isComputerKey(_ s: String) -> Bool {
+        s.utf8.count == 43 && s.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
+    }
+
+    /// A claim token of a computer's QR code (server/phonejoin.ts, setup-relay's `tdc1_<id>_<key>`).
+    static func isClaim(_ s: String) -> Bool {
+        s.utf8.count == 71 && s.range(of: "^tdc1_[A-Za-z0-9_-]{22}_[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
     }
 
     /// The token of one saved server (account = its id).
@@ -1699,11 +1764,20 @@ struct API {
 
     /// The list without the archive (server/tasklist.ts: slim, gzipped). `etag`: the list the app has; nil `tasks`
     /// means it did not change (a 304 without a body, the usual answer of the 4-second poll).
-    func tasks(etag: String? = nil) async throws -> (tasks: [TaskItem]?, etag: String?) {
+    /// `since`: the list the app has, the one `etag` names. The server then answers with only the tasks that changed
+    /// and the ids that left (`?delta=1`, server/routes/router.ts jsonListBy), put together with it here; an older
+    /// server, or one that no longer knows that list, answers with the whole list.
+    func tasks(etag: String? = nil, since have: [TaskItem]? = nil) async throws -> (tasks: [TaskItem]?, etag: String?) {
+        let delta = etag != nil && have != nil
         // `for=phone`: without the fields the app never reads (server tasklist.ts phoneTask), about half the size.
-        let r = try await exchange("/api/tasks?archived=none&for=phone", timeout: 10, ifNoneMatch: etag)
+        let r = try await exchange("/api/tasks?archived=none&for=phone\(delta ? "&delta=1" : "")", timeout: 10, ifNoneMatch: etag)
         if r.notModified { return (nil, r.etag ?? etag) }
-        return (try Perf.interval("list decode") { try JSONDecoder().decode([TaskItem].self, from: r.data) }, r.etag)
+        return (try Perf.interval("list decode") {
+            if delta, let have, r.data.starts(with: ListDelta.prefix) {
+                return Store.applying(try JSONDecoder().decode(ListDelta.self, from: r.data), to: have)
+            }
+            return try JSONDecoder().decode([TaskItem].self, from: r.data)
+        }, r.etag)
     }
     func archiveCounts() async throws -> ArchiveCounts {
         try JSONDecoder().decode(ArchiveCounts.self, from: await send("/api/tasks/archive?counts=1&limit=1", timeout: 15))
@@ -2220,6 +2294,14 @@ struct API {
     }
     /// `kind`: "desktop" (a code to paste into the desktop app) or "phone" (a QR code another phone app scans).
     func meshJoin(_ kind: String) async throws -> MeshJoin { try JSONDecoder().decode(MeshJoin.self, from: await send("/api/mesh/join", method: "POST", body: ["kind": kind], timeout: 20)) }
+    /// The admin closed the "now uses the Dreamshift network" notice (server/meshswitch.ts): kept per person, gone on every app.
+    func meshSwitchSeen() async throws { _ = try await send("/api/mesh/switch-seen", method: "POST", body: [:]) }
+    /// "Connect from my phone": an invite for the computer whose QR code held `claim` and its public `key`
+    /// (Pairing.addComputer): the server seals it to that key, hands it to the computer and answers only that it went
+    /// out. An error is the server's sentence.
+    func meshJoinClaim(_ claim: String, key: String) async throws -> MeshClaimSent {
+        try JSONDecoder().decode(MeshClaimSent.self, from: await send("/api/mesh/join", method: "POST", body: ["kind": "desktop", "claim": claim, "key": key], timeout: 30))
+    }
     /// Server health (GET /api/system): disk, memory and CPU warning status.
     func system() async throws -> SystemStatus {
         try JSONDecoder().decode(SystemStatus.self, from: await send("/api/system", timeout: 10))

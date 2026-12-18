@@ -654,7 +654,7 @@ private fun InviteScreen(joining: Boolean, joinError: String?, onPair: (String) 
     var typing by rememberSaveable { mutableStateOf(false) }
     TextButton(onClick = { typing = !typing }, enabled = !joining) { Text(if (typing) tr("Hide") else tr("Type the code instead")) }
     if (typing) dev.taskdesk.mobile.ui.TypeCode(enabled = !joining, onPair = onPair)
-    Note(tr("Where to find it: on a computer that already uses this server, open Settings › Environments › Dreamshift network › Add a computer. Or ask the person who set it up. On the server itself, {cmd} makes a new one.", "cmd" to "sudo taskdesk-join"))
+    Note(tr("Where to find it: on a computer that already uses this server, open Settings › Environments › Add › Add computer. Or ask the person who set it up. On the server itself, {cmd} makes a new one.", "cmd" to "sudo taskdesk-join"))
     Primary(if (joining) tr("Connecting…") else tr(SetupFlow.screen("invite").primary), enabled = code.isNotBlank(), busy = joining) { connect(code) }
 }
 
@@ -671,10 +671,11 @@ internal fun Choice(on: Boolean, title: String, sub: String?, badge: String? = n
             RadioButton(selected = on, onClick = null, enabled = enabled)
             Column(Modifier.padding(start = 8.dp).weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(title, color = if (enabled) p.ink else p.inkFaint, fontWeight = FontWeight.Medium)
+                    // The title wraps (weight without fill) and the badge keeps its one line, as on iOS (Badge: lineLimit(1).fixedSize()).
+                    Text(title, color = if (enabled) p.ink else p.inkFaint, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f, fill = false))
                     badge?.let {
                         Surface(shape = RoundedCornerShape(50), color = p.bubble) {
-                            Text(it, style = MaterialTheme.typography.labelSmall, color = p.ink, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                            Text(it, style = MaterialTheme.typography.labelSmall, color = p.ink, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                         }
                     }
                 }

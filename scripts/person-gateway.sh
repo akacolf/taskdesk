@@ -47,13 +47,13 @@ for n in dreamshift taskdesk; do
     as_u ln -sfn "$KIT/bin/$n" "$l"
     ok "$l → $KIT/bin/$n"
   else
-    warn "$l is not Taskdesk's: left as it is"
+    warn "$l is not Dreamshift's: left as it is"
   fi
 done
 
-# Port: gateway.env wins over gateway.json (as in the kit).
-port="$( { sed -n 's/^TASKDESK_KIT_GATEWAY_PORT=\([0-9]*\).*/\1/p' "$H/.config/taskdesk/gateway.env" 2>/dev/null || true; } | tail -1)"
-[ -n "$port" ] || port="$(jq -r '.port // empty' "$H/.config/taskdesk/gateway.json" 2>/dev/null || true)"
+# Port: gateway.env wins over gateway.json (as in the kit). Read as the person: never follow their links as root.
+port="$( { as_u sed -n 's/^TASKDESK_KIT_GATEWAY_PORT=\([0-9]*\).*/\1/p' "$H/.config/taskdesk/gateway.env" 2>/dev/null || true; } | tail -1)"
+[ -n "$port" ] || port="$(as_u jq -r '.port // empty' "$H/.config/taskdesk/gateway.json" 2>/dev/null || true)"
 if [ -z "$port" ]; then
   warn "no gateway.json for $U yet: no gateway (set it up from the person's Mac with export-to --user $U)"
   exit 0

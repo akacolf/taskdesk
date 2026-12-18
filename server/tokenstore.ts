@@ -15,11 +15,12 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { isLoginToken } from './pwmanagers.ts';
 import { resolveClaude } from './claudebin.ts';
+import { homeData } from './datahome.ts';
 
 // On a computer (not server mode) the same files live under the data folder: Dreamshift's own vaults (pwstore.ts) run
 // there too, for Settings › Passwords and keys › Keys. A Mac keeps a vault's key in the Keychain instead (vaultKeychain below).
 export const secretsDir = () =>
-  process.env.TASKDESK_SECRETS_DIR || (process.env.TASKDESK_MODE === 'server' ? '/srv/taskdesk/secrets' : path.join(process.env.TASKDESK_DATA || path.join(os.homedir(), '.taskdesk'), 'secrets'));
+  process.env.TASKDESK_SECRETS_DIR || (process.env.TASKDESK_MODE === 'server' ? '/srv/taskdesk/secrets' : path.join(process.env.TASKDESK_DATA || homeData(), 'secrets'));
 
 /** Account ids and person ids: lower case letters, digits and dashes (file names). */
 export const SAFE_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -224,7 +225,7 @@ export function wipeDir(dir: string) {
 
 export type SetupState = 'starting' | 'url' | 'code-sent' | 'done' | 'failed' | 'cancelled';
 /** What the app sees of a flow: never the output, never the token. */
-export type SetupView = { id: string; state: SetupState; url: string | null; message: string; startedBy: string; accountId: string | null; startedAt: number };
+export type SetupView = { id: string; state: SetupState; url: string | null; message: string; startedBy: string; accountId: string | null; startedAt: number; loopback?: boolean };
 
 type Flow = SetupView & { kill: () => void; write: (s: string) => void; timer: NodeJS.Timeout; tmp: string; code: string; afterCode: string; codeTimer: NodeJS.Timeout | null };
 const flows = new Map<string, Flow>();

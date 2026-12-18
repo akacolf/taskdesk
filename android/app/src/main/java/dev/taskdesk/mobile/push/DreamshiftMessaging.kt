@@ -10,13 +10,13 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import dev.taskdesk.mobile.MainActivity
 import dev.taskdesk.mobile.R
-import dev.taskdesk.mobile.TaskdeskApp
+import dev.taskdesk.mobile.DreamshiftApp
 
 /**
  * FCM data messages from server/fcm.ts (the same fields as the iPhone's APNs payload), directly or sealed through
  * the push relay (PushSeal): the app builds the notification itself; a tap opens the task. `clear` (a retraction: the task no longer needs you) removes them.
  */
-class TaskdeskMessaging : FirebaseMessagingService() {
+class DreamshiftMessaging : FirebaseMessagingService() {
     override fun onNewToken(token: String) = Push.register(this, token)
 
     override fun onMessageReceived(message: RemoteMessage) {
@@ -58,9 +58,9 @@ class TaskdeskMessaging : FirebaseMessagingService() {
         val priority = taskId != null && d["priority"] == "true"
         val channel = when {
             // A task's channels play this phone's Needs you sound (NeedsYouSound).
-            priority -> NeedsYouSound.channel(this, TaskdeskApp.CHANNEL_PRIORITY)
-            taskId != null -> NeedsYouSound.channel(this, TaskdeskApp.CHANNEL_TASKS)
-            else -> TaskdeskApp.CHANNEL_OTHER
+            priority -> NeedsYouSound.channel(this, DreamshiftApp.CHANNEL_PRIORITY)
+            taskId != null -> NeedsYouSound.channel(this, DreamshiftApp.CHANNEL_TASKS)
+            else -> DreamshiftApp.CHANNEL_OTHER
         }
         val b = NotificationCompat.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_stat)

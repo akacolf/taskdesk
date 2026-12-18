@@ -1,4 +1,4 @@
-// Taskdesk memory (lib/memstore.mjs): the store every engine shares, its save rules, forget/restore, the import of
+// Dreamshift memory (lib/memstore.mjs): the store every engine shares, its save rules, forget/restore, the import of
 // Claude Code's own memory and pointing Claude Code at the store; and the sync passing a forget to the other side.
 // Run: node --test test/*.test.mjs
 import assert from 'node:assert/strict'
@@ -33,6 +33,10 @@ test('a note round-trips, and Claude Code notes (type at the top or under metada
   assert.deepEqual([meta.name, meta.description, meta.type, meta.updated, meta.source, body], ['a-b', 'Say: "hi"', 'user', '2026-12-07', 'task:x', 'Body'])
   assert.equal(parseNote('---\nname: x\ndescription: d\ntype: reference\n---\nB').meta.type, 'reference')
   assert.equal(parseNote('no frontmatter').body, 'no frontmatter')
+  // a note saved by an editor that puts a byte order mark first still has its frontmatter
+  const bom = parseNote('\uFEFF---\nname: b\ndescription: coffee fan\nmetadata:\n  type: user\n---\nlikes coffee')
+  assert.deepEqual([bom.meta.name, bom.meta.description, bom.meta.type, bom.body], ['b', 'coffee fan', 'user', 'likes coffee'])
+  assert.equal(parseNote('\uFEFFno frontmatter').body, 'no frontmatter')
   assert.equal(slugOf('Größe & Über: Test!'), 'grosse-uber-test')
   assert.equal(slugOf('Æsop Søren Akıncı Łukasz Þór Đakovo Œuvre'), 'aesop-soren-akinci-lukasz-thor-dakovo-oeuvre')
   assert.equal(slugOf('STRAẞE'), 'strasse')
@@ -287,6 +291,10 @@ test('import: Claude Code memory folders come in once, changes again, forgotten 
   put(legacy, 'tado.md', '---\nname: tado\ndescription: tado CLI\n---\nold\n', t0 + 40_000)
   importClaude({ home, store })
   assert.match(store.get('tado').body, /edited in Taskdesk/)
+  // A note without a description takes its first line, cut at 150 characters: never half an emoji.
+  put(proj, 'long.md', `${'x'.repeat(149)}📅tail\n`, t0 + 50_000)
+  importClaude({ home, store })
+  assert.equal(store.get('long').description, `${'x'.repeat(149)}📅`)
 })
 
 test('adopt: Claude Code points at the store, but never away from a folder the person chose', () => {
@@ -599,4 +607,18 @@ test('import: a changed Codex scope or Claude Code description reaches the index
   importClaude({ home, store, now: t0 + 20_000 })
   assert.match(store.indexText(), /^- \[Codex billing deploys\]\(codex-billing-deploys\.md\) — Billing deploys go through GitHub Actions$/m)
   assert.match(store.indexText(), /^- \[Team office\]\(office\.md\) — Office moved to Hamburg$/m)
+})
+
+test("a note's YAML forms read as YAML means them: '' in single quotes, block values, a value that goes on", () => {
+  const note = (desc) => `---\nname: x\ndescription: ${desc}\nmetadata:\n  type: feedback\n---\nBody`
+  assert.equal(parseNote(note("'Don''t push to main'")).meta.description, "Don't push to main")
+  assert.equal(parseNote(note('>-\n  Folded text\n  continues here')).meta.description, 'Folded text continues here')
+  assert.equal(parseNote(note('|\n  line one\n  line two\n')).meta.description, 'line one\nline two')
+  assert.equal(parseNote(note('Long text\n  that goes on')).meta.description, 'Long text that goes on')
+  // The type under metadata still reads after a block value; the body is untouched.
+  const p = parseNote(note('>-\n  Folded text'))
+  assert.deepEqual([p.meta.type, p.body], ['feedback', 'Body'])
+  // Written back, the note keeps the plain apostrophe.
+  const back = renderNote({ ...parseNote(note("'Don''t push to main'")).meta, updated: '2026-12-18' }, 'Body')
+  assert.equal(parseNote(back).meta.description, "Don't push to main")
 })

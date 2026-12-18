@@ -1,5 +1,6 @@
 import { ProviderEmailForm } from './ProviderEmail.tsx';
 import { useAntigravitySignIn } from './AntigravitySignIn.tsx';
+import { useCodexSignIn } from './CodexSignIn.tsx';
 // ⇧A on a shared server: Models. The head (Refresh, Add provider · A), then one short card with the general options:
 // the preferred model, how Automatic leans, and the priority of usage of the subscriptions (Your order or Most room
 // left, with the subscriptions as logo chips in that order, dragged to change it, SubChips.tsx). Below, every vendor in
@@ -535,8 +536,17 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     onSaved(tr('{name} connected.', { name: provider.email ?? provider.name }));
     providersChanged();
   });
+  const codexLogin = useCodexSignIn(
+    (provider) => {
+      onSaved(tr('{name} connected.', { name: provider.email ?? provider.name }));
+      providersChanged();
+    },
+    onSignIn
+      ? (p) => onSignIn(p.signIn ? tr('{name}: sign in with {with}', { name: p.name, with: p.signIn }) : tr('{name}: sign in', { name: p.name }), () => api.providerLogin(p.id, 'device'))
+      : undefined,
+  );
   useKeys((e) => {
-    if (adding || addKind || emailFor || googleLogin.dialog) return false;
+    if (adding || addKind || emailFor || googleLogin.dialog || codexLogin.dialog) return false;
     // An open ⋯ menu takes its own Esc (RowMenu); the page stays.
     if (e.key === 'Escape' && rowMenuOpen()) return false;
     if (e.key === 'Escape') return (typing() ? (document.activeElement as HTMLElement).blur() : onClose(), true);
@@ -659,7 +669,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     );
   };
 
-  const signIn = (p: ProviderStatus) => p.kind === 'antigravity' ? googleLogin.start(p) : onSignIn?.(p.signIn ? tr('{name}: sign in with {with}', { name: p.name, with: p.signIn }) : tr('{name}: sign in', { name: p.name }), () => api.providerLogin(p.id));
+  const signIn = (p: ProviderStatus) => p.kind === 'antigravity' ? googleLogin.start(p) : p.kind === 'codex' ? codexLogin.start(p) : onSignIn?.(p.signIn ? tr('{name}: sign in with {with}', { name: p.name, with: p.signIn }) : tr('{name}: sign in', { name: p.name }), () => api.providerLogin(p.id));
 
   const eligible = (g: ProviderAccountGrant) => g.owner === me || g.sharedWith.includes('*') || g.sharedWith.includes(me ?? '');
   const preferAccount = (p: ProviderStatus, grant: ProviderAccountGrant) => {
@@ -988,6 +998,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
 
       {/* The wizard opens as its own dialog over the page, also inside Settings (not at the page's end). */}
       {googleLogin.dialog}
+      {codexLogin.dialog}
       {addKind && (
         <Embedded.Provider value={false}>
           <ProviderWizard

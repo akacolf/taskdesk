@@ -54,18 +54,37 @@ const unmark = (s: string) =>
     .replace(/(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*]*[^\s*])\*(?![\p{L}\p{N}*])/gu, '$1')
     .replace(/^(__?)(?=[^\s_])([^_]*\s[^_]*[^\s_])\1$/, '$2'); // only around the whole title: `__init__` is a name
 
+/** A quote mark, not an apostrophe inside a word ("don't" has none). */
+const QUOTE_MARK = /(?<![\p{L}\p{N}])["'“”„«»‘’]|["'“”„«»‘’](?![\p{L}\p{N}])/gu;
+
+/** The model's quotes around the whole value go ("\"Fix login\"" → "Fix login"), and so does a stray one at an end with
+ *  no partner; a quoted word at the end keeps both of its quotes ("Explain \"git rebase\"" stays). */
+export function unwrapQuotes(s: string): string {
+  for (let i = 0; i < 2; i++) {
+    const n = s.match(QUOTE_MARK)?.length ?? 0;
+    const open = /^["'“„«‘]/.test(s);
+    const close = /["'”“»’]$/.test(s);
+    if (open && close && n === 2 && s.length > 1) s = s.slice(1, -1).trim();
+    else if ((open || close) && n === 1) s = (open ? s.slice(1) : s.slice(0, -1)).trim();
+    else break;
+  }
+  return s;
+}
+
 /** A model title cleaned for the list; '' when it is not usable. */
 export function cleanTitle(raw: string): string {
-  const t = unmark(
+  const t0 = unmark(
     raw
       .replace(/^\s*(?:[-*•]|\d+[.)])?\s*(?:\*\*)?\s*(?:title|titel)\s*(?:\*\*)?\s*:\s*(?:\*\*(?!\*))?/i, '')
       .replace(IMAGE_REF, ' '),
   )
-    .trim()
-    .replace(/^["'“„«]+|["'”“»]+$/g, '')
+    .trim();
+  const u = unwrapQuotes(t0)
     .replace(/[.。]+$/, '')
     .replace(/\s+/g, ' ')
     .trim();
+  // Once more after the period: quotes before a final period ("Fix login".) go too.
+  const t = unwrapQuotes(u);
   if (!t || t.length > 60) return '';
   return t;
 }
@@ -79,9 +98,8 @@ export function parseBriefTitle(text: string): { title: string; brief: string } 
   const briefLine = lines.find((l) => briefRe.test(l));
   const title = titleLine ? cleanTitle(titleLine) : '';
   const brief = (briefLine ? briefLine.replace(briefRe, '') : titleLine ? '' : text)
-    .trim()
-    .replace(/^["']|["']$/g, '');
-  return { title, brief: clip(brief, 300) };
+    .trim();
+  return { title, brief: clip(unwrapQuotes(brief), 300) };
 }
 
 /** Whether the model's title may replace the task's: only while the title is still the one made from the text. */

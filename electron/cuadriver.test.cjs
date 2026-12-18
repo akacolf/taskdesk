@@ -88,7 +88,7 @@ test('find: the installed .exe on Windows, a cua-driver on the PATH or in ~/.loc
   assert.equal(c.find({ platform: 'windows', env, exists: (p) => p === exe, read: none }), exe);
   assert.equal(c.find({ platform: 'windows', env, exists: () => false, read: none }), null);
   const own = 'C:\\L\\Taskdesk\\cua-driver\\0.73.0\\x\\cua-driver.exe';
-  assert.equal(c.find({ platform: 'windows', env, exists: () => true, read: () => `${own}\r\n`, paths: path.win32 }), own, 'Taskdesk\'s own first');
+  assert.equal(c.find({ platform: 'windows', env, exists: () => true, read: () => `${own}\r\n`, paths: path.win32 }), own, 'Dreamshift\'s own first');
   assert.equal(c.find({ platform: 'windows', env, exists: () => true, read: () => 'C:\\Evil\\cua-driver.exe', paths: path.win32 }), exe, 'current never points outside its folder');
   assert.equal(c.find({ platform: 'windows', env, exists: () => true, read: () => 'C:\\L\\Taskdesk\\cua-driver\\0.73.0\\calc.exe', paths: path.win32 }), exe);
   assert.equal(c.find({ platform: 'windows', env: { ...env, TASKDESK_CUA: '0' }, exists: () => true }), null);
@@ -130,6 +130,14 @@ test('Mac: ~/.local/bin/cua-driver is pointed again only when it is a dangling l
   assert.equal(c.linkAction(link, { target: '/gone/cua-driver', targetExists: false, app, paths: P }), 'replace', 'dangling');
   assert.equal(c.linkAction(link, { target: '/opt/homebrew/bin/cua-driver', targetExists: true, app, paths: P }), 'leave', 'a driver the person chose');
   assert.equal(c.linkAction(link, { target: '/Applications/CuaDriver.app.evil/x', targetExists: true, app, paths: P }), 'leave');
+});
+
+test('permissions: Cua Driver\'s two switches from its status JSON', () => {
+  assert.deepEqual(c.parsePermissions('{"accessibility": true, "screen_recording": true, "daemon_running": true}'), { accessibility: true, screenRecording: true });
+  assert.deepEqual(c.parsePermissions('{"accessibility": true, "screen_recording": false}'), { accessibility: true, screenRecording: false });
+  assert.deepEqual(c.parsePermissions('{"accessibility": "yes"}'), { accessibility: false, screenRecording: false }, 'only a real true counts');
+  assert.deepEqual(c.parsePermissions('error: unknown command'), { accessibility: false, screenRecording: false });
+  assert.deepEqual(c.parsePermissions(undefined), { accessibility: false, screenRecording: false });
 });
 
 test('consent: only an explicit yes to computer use', () => {
@@ -229,7 +237,7 @@ test('Mac: after the yes to computer use, Cua AI\'s app goes to /Applications wi
   assert.ok(w.ran.some((r) => r[0] === '/usr/bin/codesign' && r.at(-1) === w.app), 'and again in place');
   assert.ok(!w.ran.some((r) => r[0] === '/usr/bin/pgrep'), 'a first install stops no daemon');
   assert.deepEqual(fs.readdirSync(w.appsDir), ['CuaDriver.app'], 'no backup left');
-  assert.deepEqual(fs.readdirSync(w.dir).filter((f) => f.startsWith('taskdesk-cua-')), [], 'the tarball is gone');
+  assert.deepEqual(fs.readdirSync(w.dir).filter((f) => f.startsWith('dreamshift-cua-')), [], 'the tarball is gone');
   assert.equal((await w.keeper.check()).did, 'nothing', 'the same day: nothing more');
 });
 
@@ -479,9 +487,9 @@ test('a PC without the driver gets it, checked and pinned; the agent hears of it
   assert.deepEqual(r, { did: 'installed', version: '0.73.0' });
   assert.ok(w.keeper.path()?.endsWith('cua-driver.exe'));
   assert.equal(w.changed, 1);
-  assert.ok(w.keeper.path().startsWith(path.join(c.ownRoot(w.env), '0.73.0')), 'in Taskdesk\'s own folder');
+  assert.ok(w.keeper.path().startsWith(path.join(c.ownRoot(w.env), '0.73.0')), 'in Dreamshift\'s own folder');
   assert.ok(w.ran.some((x) => x.args.includes('-Command')), 'unpacked and checked');
-  assert.deepEqual(fs.readdirSync(w.dir).filter((f) => f.startsWith('taskdesk-cua-')), [], 'the downloaded zip is gone');
+  assert.deepEqual(fs.readdirSync(w.dir).filter((f) => f.startsWith('dreamshift-cua-')), [], 'the downloaded zip is gone');
   assert.deepEqual(fs.readdirSync(c.ownRoot(w.env)).sort(), ['0.73.0', 'current'], 'no stage folder left');
   // The same day: nothing more.
   w.fetched.length = 0;
@@ -542,4 +550,64 @@ test('updates once a day to a newer release; TASKDESK_CUA_UPDATE=0 keeps the ins
 test('Linux: nothing is installed', async () => {
   const k = c.createKeeper({ platform: 'linux', env: { PATH: '' }, stateFile: '/nonexistent/x.json', fetchImpl: async () => assert.fail('no network'), run: async () => assert.fail('nothing runs') });
   assert.deepEqual(await k.check(), { did: 'nothing' });
+});
+
+test('onYes: a missing driver is checked as soon as the person says yes, never before, never twice at once, and skips during failed backoff', async () => {
+  let yes = false;
+  let consentCalls = 0;
+  let checks = 0;
+  let there = false;
+  let clock = NOW;
+  const stateFile = path.join(os.tmpdir(), `td-cua-yes-${process.pid}.json`);
+  fs.rmSync(stateFile, { force: true });
+  const k = c.createKeeper({ platform: 'mac', env: {}, stateFile, now: () => clock, exists: () => there, consent: async () => { consentCalls++; return yes; }, skip: async () => { checks++; return 'test: stop here'; }, fetchImpl: async () => assert.fail('no network'), run: async () => assert.fail('nothing runs') });
+  assert.equal(await k.onYes(), false, 'no yes: nothing runs');
+  assert.equal(checks, 0);
+  yes = true;
+  const [a, b] = await Promise.all([k.onYes(), k.onYes()]);
+  assert.deepEqual([a, b].sort(), [false, true], 'one check at a time');
+  assert.equal(checks, 1);
+  // Failed install backoff: onYes does not poll consent() until the next day.
+  fs.writeFileSync(stateFile, JSON.stringify({ checked: clock, failed: true }));
+  const before = consentCalls;
+  assert.equal(await k.onYes(), false, 'failed backoff: skipped without polling consent');
+  assert.equal(consentCalls, before);
+  clock += DAY;
+  assert.equal(await k.onYes(), true, 'next day: checks again');
+  assert.equal(checks, 2);
+  there = true;
+  assert.equal(await k.onYes(), false, 'installed: nothing to do');
+  assert.equal(checks, 2);
+  fs.rmSync(stateFile, { force: true });
+});
+
+test('request: waits for an in-flight non-request check instead of joining it', async () => {
+  let releaseFirst;
+  const firstInFlight = new Promise((r) => (releaseFirst = r));
+  const w = world();
+  let skipCount = 0;
+  const k = c.createKeeper({
+    platform: 'windows',
+    arch: 'x64',
+    env: w.env,
+    stateFile: path.join(w.dir, 'req.json'),
+    now: () => NOW,
+    exists: () => false,
+    consent: async () => false, // non-request check skips; request() bypasses consent
+    skip: async () => {
+      skipCount++;
+      if (skipCount === 1) await firstInFlight;
+      return null;
+    },
+    fetchImpl: async () => ({ ok: false, status: 503 }),
+    run: async () => ({ code: 1, out: '' }),
+  });
+  const bg = k.check(); // background non-request check
+  const req = k.request(); // explicit tour request arrives while bg is in flight
+  releaseFirst();
+  assert.equal((await bg).skipped, 'no yes to computer use yet');
+  const r = await req;
+  assert.equal(r.did, 'failed', 'request ran its own check after bg finished');
+  assert.match(r.error, /HTTP 503/);
+  assert.equal(skipCount, 2);
 });

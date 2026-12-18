@@ -320,7 +320,7 @@ enum Demo {
                 throw Failure(code: 404, message: tr("Not in the demo"))
             // The demo's server browser: sample pages in the live view (DemoLive.swift), as on Android.
             case "/api/browser": return encode(["enabled": true, "profiles": [["name": "demo", "state": "running"]]])
-            case "/api/bug-reports": return encode(["sending": false, "offers": s.bugOffers, "reports": s.reports, "repo": "taskdeskdev/taskdesk"])
+            case "/api/bug-reports": return encode(["sending": false, "offers": s.bugOffers, "reports": s.reports, "repo": "dreamshiftdev/dreamshift"])
             case "/api/accounts": return encode([["id": "a1", "email": "alice@example.com", "plan": "Max", "active": true,
                                                   "usage": ["fiveHour": ["pct": 42, "resetsAt": now + 2 * 3_600_000], "sevenDay": ["pct": 71, "resetsAt": now + 3 * 86_400_000]]]])
             case "/api/providers": return encode(["providers": [["id": "claude", "kind": "claude", "name": "Claude", "ready": true, "status": "ok"]]])
@@ -373,7 +373,7 @@ enum Demo {
             var r = b; r["screenshot"] = nil; r["schema"] = "taskdesk.bug-report/1"
             let text = (b["text"] as? String) ?? ""
             let title = text.split(separator: "\n").first.map(String.init) ?? "Bug" // i18n-ignore: demo data
-            let issueURL = "https://github.com/taskdeskdev/taskdesk/issues/new?title=" + (title.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
+            let issueURL = "https://github.com/dreamshiftdev/dreamshift/issues/new?title=" + (title.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
             return encode(["report": r, "sending": false, "issue": ["title": title, "body": text, "url": issueURL]])
         case "/api/bug-reports/github":
             let text = b["text"] as? String ?? ""

@@ -72,6 +72,15 @@ test('Archive under the last text whenever the agent is idle and no card shows',
   assert.equal(replyArchiveOf(events, dock, { status: 'working', pending: null }, 0), null);
   assert.equal(replyArchiveOf(events, dock, t('ask'), 1), null);
   assert.equal(replyArchiveOf([...events, user('more')], dock, t('reply'), 0), null, 'the last word is the person\'s');
+  // A quiet scheduled run (system prompt + hidden quiet line) after an earlier reply keeps Archive / Back to Bots visible.
+  const afterQuiet = [
+    ...events,
+    user('[scheduled run]', { by: 'system' }),
+    ev({ kind: 'assistant', text: 'Quiet: nothing new', hidden: 'cancelled' }),
+  ];
+  assert.equal(replyArchiveOf(afterQuiet, dockOf(afterQuiet, true), t('reply'), 0), said.id);
+  const afterOrch = [...events, user('Continue', { by: 'orchestrator' })];
+  assert.equal(replyArchiveOf(afterOrch, dockOf(afterOrch, true), t('reply'), 0), said.id);
   // A reply that asks the person something ("Which demo do you mean?") still gets Archive: the person may just end it.
   const asking = [user('Try the demo'), ev({ kind: 'assistant', text: 'Which demo do you mean?' })];
   assert.equal(replyArchiveOf(asking, dockOf(asking, true), t('reply'), 0), asking[1].id);

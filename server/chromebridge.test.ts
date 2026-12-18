@@ -109,9 +109,11 @@ test('bridge: agents see only their own and shared tabs; two clients of one task
 
   // A mock extension like an old one: it answers for every tab and announces every new tab to everyone.
   const infos = [{ targetId: 'T1', type: 'page', title: 'Inbox', url: 'https://mail.example' }, { targetId: 'T2', type: 'page', title: 'Bank', url: 'https://bank.example' }];
+  const labels: string[] = [];
   ext.on('message', (raw) => {
-    const m = JSON.parse(raw.toString()) as { cid?: number; id?: number; ctl?: number; listTabs?: boolean; shareTab?: number; method?: string; params?: { targetId?: string } };
-    if (m.listTabs) ext.send(JSON.stringify({ ctlReply: m.ctl, result: [{ id: 1, targetId: 'T1', title: 'Inbox', url: 'https://mail.example', active: true }, { id: 2, targetId: 'T2', title: 'Bank', url: 'https://bank.example', active: false }, { id: 3, targetId: 'N1', title: 'Agent tab', url: 'about:blank', active: false }] }));
+    const m = JSON.parse(raw.toString()) as { cid?: number; id?: number; ctl?: number; listTabs?: boolean; shareTab?: number; method?: string; params?: { targetId?: string }; helloClient?: { label?: string } };
+    if (m.helloClient) labels.push(String(m.helloClient.label ?? ''));
+    else if (m.listTabs) ext.send(JSON.stringify({ ctlReply: m.ctl, result: [{ id: 1, targetId: 'T1', title: 'Inbox', url: 'https://mail.example', active: true }, { id: 2, targetId: 'T2', title: 'Bank', url: 'https://bank.example', active: false }, { id: 3, targetId: 'N1', title: 'Agent tab', url: 'about:blank', active: false }] }));
     else if (m.ctl != null) ext.send(JSON.stringify({ ctlReply: m.ctl, result: { ok: true } }));
     else if (m.method === 'Target.attachToTarget' && m.cid != null) {
       ext.send(JSON.stringify({ cid: m.cid, id: m.id, result: { sessionId: `s-${m.cid}-${m.params?.targetId}` } }));
@@ -149,6 +151,11 @@ test('bridge: agents see only their own and shared tabs; two clients of one task
   const a = await connectClient('Task Alpha', 'tA');
   const a2 = await connectClient('Task Alpha 2', 'tA');
   const b = await connectClient('Task Beta', 'tB');
+  const c = await connectClient(`${'L'.repeat(79)}📅tail`, 'tC');
+  await until('clipped client label arrives', () => labels.length >= 4);
+  // The label the extension shows is cut at 80 without half an emoji.
+  assert.equal(labels.at(-1), 'L'.repeat(79));
+  c.ws.close();
   const targets = async (c: Awaited<ReturnType<typeof connectClient>>, id: number) => ((await c.call(id, 'Target.getTargets')).result as { targetInfos: { targetId: string }[] }).targetInfos.map((t) => t.targetId);
 
   // Nothing is shared: no agent sees or reaches the person's tabs, also when the extension offers them.

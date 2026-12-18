@@ -2,6 +2,7 @@
 // Pure functions over a task's events, so the state survives a service restart.
 import type { ChatEvent, Command } from './store.ts';
 import { asksSomething as asksSomethingShared } from '../web/dock.ts';
+import { isPagedAnswer } from '../web/multiask.ts';
 
 type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>;
 export type AskEv = Ev<'ask'>;
@@ -65,9 +66,9 @@ export function afterCardCommand(events: ChatEvent[], askId: string, exitCode: n
  * closes the card too, also when it only asks something back: the agent decides whether it still needs the answer and
  * then puts the card up again itself.
  */
-export function closedNote(ask: Pick<AskEv, 'question' | 'options'>, text: string, who: string): string {
+export function closedNote(ask: Pick<AskEv, 'question' | 'options' | 'more'>, text: string, who: string): string {
   const t = text.trim();
-  const picked = ask.options.some((o) => o.kind !== 'remind' && [o.reply, o.label].some((r) => r && (t === r.trim() || t.startsWith(`${r.trim()}\n`))));
+  const picked = isPagedAnswer(ask, t) || ask.options.some((o) => o.kind !== 'remind' && [o.reply, o.label].some((r) => r && (t === r.trim() || t.startsWith(`${r.trim()}\n`))));
   if (picked) return `\n\n[Dreamshift: ${who} answered your card "${ask.question}" with this pick; that card is closed now.]`;
   const q = asksQuestion(t)
     ? ` This message asks you something: answer exactly that first, in plain chat text, in full (a "why" gets the reason, a "where is it" gets the thing itself, e.g. the command in a \`\`\`bash block). Do not only fix it silently or point to a card.`

@@ -194,6 +194,16 @@ test('mrkdwn: a link whose address has brackets links the whole address', () => 
   assert.equal(sl.toSlack('([site](https://example.com))'), '(<https://example.com|site>)');
 });
 
+test('mrkdwn: no mark rule runs inside an address, a link\'s or a bare one', () => {
+  assert.equal(sl.toSlack('Fixed in [__init__.py](https://example.com/pkg/__init__.py), **done**'), 'Fixed in <https://example.com/pkg/__init__.py|*init*.py>, *done*');
+  assert.equal(sl.toSlack('Open https://example.com/pkg/__init__.py now'), 'Open https://example.com/pkg/__init__.py now');
+  assert.equal(sl.toSlack('**https://example.com/a_b_c**'), '*https://example.com/a_b_c*');
+});
+
+test('mrkdwn: a star with a space next to it stays a star (a glob, a product); *word* is still italic', () => {
+  assert.equal(sl.toSlack('Add *.log and *.tmp, wait 5 * 60 * 1000 ms, *done*'), 'Add *.log and *.tmp, wait 5 * 60 * 1000 ms, _done_');
+});
+
 test('mrkdwn: a command keeps its first word, on a card and in a one-line ``` span', async () => {
   const ch = await import('./channels.ts');
   for (const command of ['sudo systemctl restart nginx', 'reboot', 'cd app\nnpm test']) {

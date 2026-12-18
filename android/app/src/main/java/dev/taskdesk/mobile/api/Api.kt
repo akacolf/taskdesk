@@ -241,12 +241,19 @@ class Api(private val pairing: Pairing) {
     }
 
     /** The list without the archive (server/tasklist.ts: slim, gzipped by OkHttp). `etag`: the list the app has;
-     *  a null list means it did not change (a 304 without a body, the usual answer of the 4-second poll). */
-    suspend fun tasks(etag: String? = null): Pair<List<TaskItem>?, String?> {
+     *  a null list means it did not change (a 304 without a body, the usual answer of the 4-second poll). `since`: that
+     *  list itself. The server then answers with only the tasks that changed and the ids that left (`?delta=1`,
+     *  server/routes/router.ts jsonListBy), put together with it here; an older server, or one that no longer knows
+     *  that list, answers with the whole list. */
+    suspend fun tasks(etag: String? = null, since: List<TaskItem>? = null): Pair<List<TaskItem>?, String?> {
         val seen = mutableMapOf<String, String>()
-        val text = sendRaw("/api/tasks?archived=none", "GET", null, ifNoneMatch = etag, seen = seen)
+        val delta = etag != null && since != null
+        val text = sendRaw("/api/tasks?archived=none" + (if (delta) "&delta=1" else ""), "GET", null, ifNoneMatch = etag, seen = seen)
         if (seen["status"] == "304") return null to (seen["etag"] ?: etag)
-        return withContext(Dispatchers.Default) { json.decodeFromString(ListSerializer(TaskItem.serializer()), text) } to seen["etag"]
+        return withContext(Dispatchers.Default) {
+            if (delta && since != null && text.startsWith("{\"changed\"")) dev.taskdesk.mobile.TaskListMerge.applying(json.decodeFromString(ListDelta.serializer(), text), since)
+            else json.decodeFromString(ListSerializer(TaskItem.serializer()), text)
+        } to seen["etag"]
     }
     suspend fun slashCommands(id: String): List<dev.taskdesk.mobile.ChatHistory.Command> =
         json.decodeFromString(send("/api/tasks/${enc(id)}?slash=1"))
@@ -340,6 +347,12 @@ class Api(private val pairing: Pairing) {
     suspend fun mesh(): MeshPage = json.decodeFromString(MeshPage.serializer(), send("/api/mesh"))
     /** `kind`: "desktop" (a code to paste into the desktop app) or "phone" (a QR code another phone app scans). */
     suspend fun meshJoin(kind: String): MeshJoin = json.decodeFromString(MeshJoin.serializer(), send("/api/mesh/join", "POST", mapOf("kind" to kind)))
+    /** The admin closed the "now uses the Dreamshift network" notice (server/meshswitch.ts): kept per person, gone on every app. */
+    suspend fun meshSwitchSeen() { send("/api/mesh/switch-seen", "POST", emptyMap()) }
+    /** A desktop app's "Connect from my phone" QR code (Pairing.parseAddComputer): the server sends that computer a
+     *  join code of this person's own, sealed to the computer's public key `key`, which the person confirms there. An
+     *  error carries the server's sentence. */
+    suspend fun meshClaim(claim: String, key: String): MeshClaimSent = json.decodeFromString(MeshClaimSent.serializer(), send("/api/mesh/join", "POST", mapOf("kind" to "desktop", "claim" to claim, "key" to key)))
     suspend fun meshRemove(id: String) { send("/api/mesh/devices/$id", "DELETE") }
     suspend fun meshRename(id: String, name: String) { send("/api/mesh/devices/$id/rename", "POST", mapOf("name" to name)) }
     /** Server health (GET /api/system): disk, memory and CPU warning status. */

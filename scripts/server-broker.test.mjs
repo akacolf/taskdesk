@@ -77,7 +77,7 @@ test('upgrade: ready updates go; waiting ones only for a KEV finding root itself
   assert.match(decide(req('upgrade', { pkg: 'vim' }), ctx({ updates: { ...ctx().updates, at: NOW - 5 * HOUR } })).message, /fresh/);
 });
 
-test('restart-service: only Taskdesk’s own units', () => {
+test('restart-service: only Dreamshift’s own units', () => {
   assert.equal(decide(req('restart-service', { unit: 'taskdesk-gateway@td-alice.service' }), ctx()).ok, true);  // private-scan: allow systemd unit name, not an address
   assert.equal(decide(req('restart-service', { unit: 'taskdesk.service' }), ctx()).ok, true);
   for (const unit of ['ssh.service', 'taskdesk-gateway@root.service', 'taskdesk.service; reboot', 'ufw.service']) assert.equal(decide(req('restart-service', { unit }), ctx()).ok, false, unit);  // private-scan: allow systemd unit names, not addresses
@@ -92,7 +92,7 @@ test('ignore: only findings of the last scan, never KEV, with a reason; 30 days'
   assert.match(decide(req('ignore', { id: 'zzzz', reason: 'long enough reason' }), ctx()).message, /no such finding/);
 });
 
-test('ports: never SSH or the Taskdesk network; the bot only behind a reachable KEV finding; opening again is the person’s', () => {
+test('ports: never SSH or the Dreamshift network; the bot only behind a reachable KEV finding; opening again is the person’s', () => {
   assert.match(decide(req('close-port', { proto: 'tcp', port: 22 }, 'person'), ctx()).message, /never closed/);
   const em = decide(req('close-port', { proto: 'tcp', port: 2200 }), ctx());
   assert.equal(em.ok, true);

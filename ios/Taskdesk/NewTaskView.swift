@@ -309,7 +309,6 @@ struct NewTaskView: View {
             .onChange(of: store.shared) { _, _ in takeShared() }
             // A dictated text that is ready goes into the box while New task shows (DictationJobs).
             .onAppear {
-                files.onImageAdded = { n in prompt = ImageRefRules.insertRef(prompt, n) }
                 files.onImageRemoved = { n in prompt = ImageRefRules.dropRef(prompt, n) }
                 DictationJobs.shared.show(DictationJobs.newTask) { said in prompt = LiveSpeech.join(prompt, said) }
                 VoiceRecorder.shared.show(DictationJobs.newTask)
@@ -653,8 +652,9 @@ struct SettingsView: View {
         case "memory", "webhooks", "chats": return store.pairing != nil && !isDemo
         // The server browser; on a single computer only its Dreamshift Chrome (its agents use that computer's own Chrome).
         case "browser": return store.pairing != nil && !isDemo
-        // Admins of a shared server only (GET/POST /api/people-admin refuse everyone else).
-        case "people": return store.multiplayer && store.me?.admin == true && !isDemo
+        // Admins of a shared server (GET/POST /api/people-admin refuse everyone else), and the one person of a server for
+        // one person, who sees there how it becomes a team server (caps.team; an older server: admins of a shared one).
+        case "people": return (store.multiplayer ? store.me?.admin == true : store.me?.caps?.team == true) && !isDemo
         // To-dos: the person's style, groups and imports live on the server (the demo shows style and groups).
         case "todos": return store.pairing != nil
         // Keys on a keyboard: only while one is connected (PhoneKeys.swift).
@@ -684,7 +684,7 @@ struct SettingsView: View {
                 HStack {
                     Label(tr(e.key), systemImage: e.icon)
                     Spacer()
-                    if store.brokenLogins > 0 { Badge(tr("{n} need you", ["n": store.brokenLogins]), tone: .bad, size: .sm) }
+                    if store.brokenLogins > 0 { Badge(store.brokenLogins == 1 ? tr("1 needs you") : tr("{n} need you", ["n": store.brokenLogins]), tone: .bad, size: .sm) }
                 }
             }
         case "connector-github":
@@ -695,7 +695,7 @@ struct SettingsView: View {
                 HStack {
                     Label(tr(e.key), systemImage: e.icon)
                     Spacer()
-                    if keysNeed > 0 { Badge(tr("{n} need you", ["n": keysNeed]), tone: .bad, size: .sm) }
+                    if keysNeed > 0 { Badge(keysNeed == 1 ? tr("1 needs you") : tr("{n} need you", ["n": keysNeed]), tone: .bad, size: .sm) }
                 }
             }
         case "mac":

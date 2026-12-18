@@ -6,7 +6,7 @@
 # (fine-grained, this repository only, Administration read/write; its own API quota); changes the label with
 # the normal gh login, only when the state changes.
 set -euo pipefail
-repo="${MAC_RUNNERS_REPO:-taskdeskdev/taskdesk}"
+repo="${MAC_RUNNERS_REPO:-dreamshiftdev/dreamshift}"
 issue="${MAC_RUNNERS_ISSUE:-975}"
 state="$HOME/.local/state/taskdesk-mac-runners"; mkdir -p "$state"
 tok="$(taskdesk secret get GH_RUNNER_ADMIN_TOKEN)"

@@ -18,7 +18,7 @@ import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { internalAddress } from './email.ts';
+import { internalAddress } from './netaddr.ts';
 
 export const MAIL_IMG = '/mailimg/';
 export const MAX_BYTES = 8 * 1024 * 1024;

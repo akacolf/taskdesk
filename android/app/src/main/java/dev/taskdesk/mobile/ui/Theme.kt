@@ -98,7 +98,7 @@ fun providerColor(kind: String): Color {
 }
 
 @Composable
-fun TaskdeskTheme(content: @Composable () -> Unit) {
+fun DreamshiftTheme(content: @Composable () -> Unit) {
     val dark = isAppDark()
     val p = if (dark) Dark else Light
     val scheme = if (dark) {
@@ -119,7 +119,7 @@ fun TaskdeskTheme(content: @Composable () -> Unit) {
             onTertiaryContainer = p.ink, inverseSurface = p.ink, inverseOnSurface = p.onInk, inversePrimary = p.surfaceStrong, scrim = Color.Black)
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalPalette provides p) {
-        MaterialTheme(colorScheme = scheme, typography = TaskdeskType, content = content)
+        MaterialTheme(colorScheme = scheme, typography = DreamshiftType, content = content)
     }
 }
 
@@ -134,7 +134,7 @@ val GeistMono = FontFamily(Font(R.font.geist_mono_regular, FontWeight.Normal))
 
 /** Material's type scale in Geist: tighter tracking than Roboto's defaults (body 0, titles a touch negative), so text
  *  reads compact and calm like the desktop app. */
-private val TaskdeskType = Typography().let { t ->
+private val DreamshiftType = Typography().let { t ->
     fun TextStyle.g(track: Double = 0.0, weight: FontWeight? = null) = copy(fontFamily = Geist, letterSpacing = track.em, fontWeight = weight ?: fontWeight)
     Typography(
         displayLarge = t.displayLarge.g(-0.02), displayMedium = t.displayMedium.g(-0.02), displaySmall = t.displaySmall.g(-0.02),

@@ -88,6 +88,13 @@ test('the first connection of a Mac only asks; the person allows it once', async
   assert.equal(mc.macStatus('ann').paired?.id, 'nMac');
 });
 
+test('the computer says its keep awake in its hello: the server\'s checklist item awake reads it (a Linux service here)', async () => {
+  await until('awake in the info', () => mc.macStatus('ann').macs.some((m) => m.online && m.info?.awake));
+  const a = mc.macStatus('ann').macs.find((m) => m.online)!.info!.awake!;
+  assert.equal(typeof a.ready, 'boolean');
+  assert.equal(a.on, true, 'keep awake and "also while the server runs chats here" are on by default');
+});
+
 test("callerComputer: a web request from the paired computer is told apart from another device (the bound-key switch's prompt)", async () => {
   const sockOf = () => {
     const s = new net.Socket();
@@ -401,6 +408,20 @@ test('queued while the Mac is away, it still runs when a message answered its ca
   agent.startMacAgent();
   await until('run after reconnect', () => runsOf(ask.id).length === 1);
   await until('the agent hears it', () => heard.some((h) => /answered meanwhile/.test(h.text)));
+});
+
+test('a handover or archive drops a command queued for the away Mac: it never runs later', async () => {
+  agent.stopMacAgent();
+  await until('offline', () => !mc.macConnected('ann'));
+  const ask = card('echo old owner approved');
+  assert.equal(mc.approveCardCommand(task.id, ask.id, 0, 'Ann'), 'queued');
+  const { endTaskApprovals } = await import('./taskapprovals.ts');
+  endTaskApprovals(task.id);
+  assert.deepEqual((store.getEvents(task.id).find((e) => e.id === ask.id) as { mac?: unknown }).mac, {});
+  agent.startMacAgent();
+  await until('online', () => mc.macConnected('ann'));
+  assert.equal((await mc.runOnMac('ann', task.id, { command: 'echo after' }, 'Ann')).exitCode, 0);
+  assert.equal(runsOf(ask.id).length, 0);
 });
 
 test('the server itself, another person’s Mac and an unknown device are refused', async () => {
@@ -816,4 +837,20 @@ test('renameMac: custom name shows ahead of reported label and survives reconnec
     agent.stopMacAgent();
     mc.unpair('ann');
   }
+});
+
+test('a Mac\'s Cua Driver report (hello, stats): its two switches, strict booleans; nothing when it is not there', () => {
+  assert.deepEqual(mc.cuaThereOf({ accessibility: true, screenRecording: true }), { accessibility: true, screenRecording: true });
+  assert.deepEqual(mc.cuaThereOf({ accessibility: true, screenRecording: 'yes' }), { accessibility: true, screenRecording: false });
+  assert.equal(mc.cuaThereOf(undefined), undefined, 'not installed there, or a Mac too old to say');
+  assert.equal(mc.cuaThereOf(null), undefined, 'explicitly not installed or computer use off');
+  assert.equal(mc.cuaThereOf([]), undefined, 'arrays are not valid Cua reports');
+  assert.equal(mc.cuaThereOf('ready'), undefined);
+});
+
+test('awakeThereOf: keep awake a computer reports, strict booleans', () => {
+  assert.equal(mc.awakeThereOf(undefined), undefined);
+  assert.equal(mc.awakeThereOf([true]), undefined);
+  assert.deepEqual(mc.awakeThereOf({ on: true, ready: 'yes' }), { on: true, ready: false });
+  assert.deepEqual(mc.awakeThereOf({ on: true, ready: true }), { on: true, ready: true });
 });

@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 
 export const PAGE_CSP =
@@ -118,7 +119,7 @@ export function start(env: NodeJS.ProcessEnv = process.env): Promise<http.Server
   );
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   void start().then((server) => {
     // Once a day: exit, so systemd starts it again with the renewed certificate.
     setTimeout(() => server.close(() => process.exit(0)), 24 * 3600_000).unref();

@@ -33,6 +33,7 @@ import { can, personHome } from './authz.ts';
 import type { Ctx } from './ctx.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { DATA_DIR, getEvents, getTask } from './store.ts';
+import { dataDirNames } from './datahome.ts';
 import { WIDGET_CSP, widgetDoc, type WidgetTheme } from '../web/widget.ts';
 
 export const LOCAL_BROWSER_PREFIX = '/local-browser/';
@@ -80,10 +81,12 @@ const MIME: Record<string, string> = {
 const MARKDOWN = new Set(['.md', '.markdown', '.mdx']);
 const TEXT = new Set(['.txt', '.log', '.csv', '.tsv', '.diff', '.patch', '.yaml', '.yml', '.toml', '.ts', '.tsx', '.jsx', '.py', '.go', '.rs', '.rb', '.sh', '.swift', '.kt', '.java', '.c', '.h', '.cpp', '.sql']);
 /** A text or Markdown file's bytes as text: UTF-16 when its byte order mark says so (what Windows PowerShell writes for
- *  `>` and Out-File, Notepad's "UTF-16 LE"; the mark is dropped), as the CSV page reads them, else UTF-8 as before. */
+ *  `>` and Out-File, Notepad's "UTF-16 LE"), as the CSV page reads them, else UTF-8. The mark is dropped in both: a
+ *  UTF-8 one (Notepad's "UTF-8 with BOM", Visual Studio, PowerShell 5's `Out-File -Encoding utf8`) left in front of
+ *  `# Title` made Markdown show the heading as a paragraph with its `#`. */
 function fileText(buf: Buffer): string {
   const utf16 = buf[0] === 0xff && buf[1] === 0xfe ? 'utf-16le' : buf[0] === 0xfe && buf[1] === 0xff ? 'utf-16be' : null;
-  return utf16 ? new TextDecoder(utf16).decode(buf) : buf.toString('utf8');
+  return new TextDecoder(utf16 ?? 'utf-8').decode(buf);
 }
 /** Pages that can run scripts: served in the sandbox, with the shim. */
 const ACTIVE = new Set(['text/html', 'image/svg+xml', 'application/xml', 'application/xhtml+xml']);
@@ -105,7 +108,7 @@ export function refuseSecret(name: string) {
 /** Folders too wide to share as a root: /, a home, the data folder. Their files are shown from their own folder. */
 export function tooWide(dir: string, homes: string[]): boolean {
   const d = path.resolve(dir);
-  return d === path.parse(d).root || homes.some((h) => path.resolve(h) === d) || d === path.resolve(DATA_DIR) || d.startsWith(path.resolve(DATA_DIR) + path.sep);
+  return d === path.parse(d).root || homes.some((h) => path.resolve(h) === d) || dataDirNames(DATA_DIR).some((r) => d === r || d.startsWith(r + path.sep));
 }
 
 let cache: LocalBrowserRoot[] | null = null;

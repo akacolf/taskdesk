@@ -68,7 +68,7 @@
       { "title": "", "rows": [
         { "label": "This browser", "on": ["web"], "why": "the browser's own notifications" },
         { "label": "With no tab open", "on": ["web"], "why": "the browser's own notifications" },
-        { "label": "Bring Taskdesk to the front when a chat needs you", "on": ["web"], "why": "a window on the computer" },
+        { "label": "Bring Dreamshift to the front when a chat needs you", "on": ["web"], "why": "a window on the computer" },
         { "label": "Notifications", "on": ["ios", "android"], "why": "push to this phone" },
         { "label": "Sound when a chat needs you" }
       ] },
@@ -265,7 +265,7 @@
         { "label": "Chats on my computer at once" }
       ] },
       { "title": "Shared links", "rows": [] },
-      { "title": "SSH over the Taskdesk network", "on": ["web"], "why": "the desktop app reaches SSH through its own network helper", "rows": [] }
+      { "title": "SSH over the Dreamshift network", "on": ["web"], "why": "the desktop app reaches SSH through its own network helper", "rows": [] }
     ],
     "care": [
       { "title": "", "rows": [

@@ -89,12 +89,13 @@ export function closeTab(s: PanelTabs, id: TabId): PanelTabs {
   return { tabs, active, open: true };
 }
 
-/** Reorder the panel's tabs to match `order` (any hidden tabs not in `order` stay at the end). */
-export function reorderTabs(s: PanelTabs, order: TabId[]): PanelTabs {
+/** Reorder current tabs and explicitly available extras. Tabs omitted from `order` stay at the end. */
+export function reorderTabs(s: PanelTabs, order: TabId[], extras: TabId[] = []): PanelTabs {
+  const available = new Set([...s.tabs, ...extras]);
   const seen = new Set<TabId>();
   const next: TabId[] = [];
   for (const id of order) {
-    if (seen.has(id)) continue;
+    if (seen.has(id) || !available.has(id)) continue;
     seen.add(id);
     next.push(id);
   }

@@ -29,7 +29,7 @@ OUT="$ROOT/ios-shots"; DATA="$(mktemp -d)"; IP="${SHOTS_IP:-127.0.0.1}"; PORT="$
 # Android's. Named store-*; store/compose.py frames them.
 # SHOTS_ONLY=german for the app in German (the person's setting `language`), shots named de-*.
 # SHOTS_ONLY=projects for the list in projects and a project's page (on the in-app demo).
-# SHOTS_ONLY=environments for Settings › Environments as a map.
+# SHOTS_ONLY=environments for Settings › Environments as a map, and its Add computer code sheet (-demoJoinCode).
 # SHOTS_ONLY=settings for the Settings tab, its Sessions and Profile pages, and Settings in dark mode.
 # SHOTS_ONLY=chat-scenarios for ChatScenarioUITests (scripts/chat-canary.scenarios.json, Phase 3).
 mkdir -p "$OUT" "$DATA/events"
@@ -570,6 +570,8 @@ approval_shots() { # the approval popup (ApprovalPrompt.swift), one per kind, de
   shot 72-approval-mac 8 -demoApproval mac
   shot 73-approval-sms 8 -demoApproval sms
   shot 74-approval-connector 8 -demoApproval connector
+  shot 74-approval-working 8 -demoApproval working
+  shot 74-approval-denying 8 -demoApproval denying
   shot 74-approval-used 8 -demoApproval login-used
   shot 74-approval-error 8 -demoApproval login-error
   shot 74-approval-chat 8 -demoApproval chat -demoOpen demo-workflow-idle
@@ -691,6 +693,7 @@ fi
 # SHOTS_ONLY=environments: Settings › Environments as a map (the demo places: this server, a linked computer, an SSH machine, an offline one).
 if [ "${SHOTS_ONLY:-}" = environments ]; then
   shot 93-environments-map 10 -demoSettings 1 -demoEnvironments 1
+  shot 93-environments-join-code 10 -demoSettings 1 -demoEnvironments 1 -demoJoinCode 1
   kill %1 2>/dev/null || true; exit 0
 fi
 if [ "${SHOTS_ONLY:-}" = workingchip ]; then

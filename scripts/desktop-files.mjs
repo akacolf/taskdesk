@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { macFeed } from './mac-sign.mjs';
 
-export const REPO = process.env.GITHUB_REPOSITORY || 'taskdeskdev/taskdesk';
+export const REPO = process.env.GITHUB_REPOSITORY || 'dreamshiftdev/dreamshift';
 export const TAG = /^desktop-v(\d+)\.(\d+)\.(\d+)$/;
 export const EDGE = 'desktop-edge';
 export const ARTIFACT = 'desktop-build';

@@ -72,6 +72,10 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
     /** The popup: requests put off with Later, and the last decision for a moment. */
     val later = MutableStateFlow<Set<String>>(emptySet())
     val result = MutableStateFlow<Pair<String, Note>?>(null)
+    /** The decision under way: set the moment the fingerprint, face or screen lock passed (or Deny was tapped), until
+     *  its outcome shows, so the popup says at once that it is being approved (ios ApprovalCenter.working). */
+    val working = MutableStateFlow<Working?>(null)
+    data class Working(val id: String, val denying: Boolean, val sms: Boolean)
     /** A request a task's card or a push asked to bring to the front. */
     val front = MutableStateFlow<String?>(null)
     /** "Link <computer> again" from its notification (the security switch, routes/passwords.ts switch-phone): Your
@@ -201,6 +205,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
     }
 
     private fun finish(id: String, n: Note?, retry: Pending? = null) {
+        if (working.value?.id == id) working.value = null
         if (n != null) {
             note.value = n
             failed = retry
@@ -223,17 +228,21 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         val a = Api(server)
         val asked = round
         busy.value = item.id
+        val authed = { working.value = Working(item.id, denying = false, sms = item is Pending.Sms) }
         scope.launch {
             try {
                 val n = when (item) {
-                    is Pending.Mac -> Approve.mac(a, item.g, window.value)
-                    is Pending.Login -> Approve.login(a, app, item.g, item.page)
-                    is Pending.Connector -> Approve.connector(a, app, item.g, item.page)
-                    is Pending.Sms -> Approve.sms(a, item.r, SmsCode.clean(code.orEmpty()), typed, sender)
+                    is Pending.Mac -> Approve.mac(a, item.g, window.value, authed)
+                    is Pending.Login -> Approve.login(a, app, item.g, item.page, authed)
+                    is Pending.Connector -> Approve.connector(a, app, item.g, item.page, authed)
+                    is Pending.Sms -> Approve.sms(a, item.r, SmsCode.clean(code.orEmpty()), typed, sender, authed)
                 }
                 if (asked != round || pairing.value != server) return@launch
                 finish(item.id, n, if (n != null && item.canRetry(n)) item else null)
-            } finally { busy.value = null }
+            } finally {
+                busy.value = null
+                if (working.value?.id == item.id) working.value = null
+            }
         }
     }
 
@@ -242,14 +251,18 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         if (server != source || busy.value != null || pending().none { it.id == item.id }) return
         val asked = round
         busy.value = item.id
+        working.value = Working(item.id, denying = true, sms = item is Pending.Sms)
         scope.launch {
             try {
                 val error = Approve.deny(Api(server), item.path)
                 if (asked == round && pairing.value == server) {
                     if (error == null) later.value = later.value + item.id
-                    finish(item.id, error)
+                    finish(item.id, error ?: Note(true, tr("The agent is told."), denied = true))
                 }
-            } finally { busy.value = null }
+            } finally {
+                busy.value = null
+                if (working.value?.id == item.id) working.value = null
+            }
         }
     }
 
@@ -867,6 +880,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         round++
         source = null
         dismissResult()
+        working.value = null
         front.value = null
         window.value = prefs.getInt("macWindow", 120).takeIf { w -> Signed.windows.any { it.first == w } } ?: 120
     }
@@ -885,5 +899,5 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
 /** What "I'm closing my computer" started, in the words of the iPhone's Your computer page (MacView.swift `closing`). */
 fun closingText(moving: Int, working: Int): String =
     if (moving == 0) tr("No chat runs on your computer: close it whenever you like.")
-    else if (working > 0) (if (moving == 1) tr("Moving 1 chat to the server: working ones finish their step, push and go on there (up to a minute).") else tr("Moving {n} chats to the server: working ones finish their step, push and go on there (up to a minute).", "n" to moving))
+    else if (working > 0) (if (moving == 1) tr("Moving 1 chat to the server: the working one finishes its step, pushes and goes on there (up to a minute).") else tr("Moving {n} chats to the server: working ones finish their step, push and go on there (up to a minute).", "n" to moving))
     else if (moving == 1) tr("Moving 1 chat to the server.") else tr("Moving {n} chats to the server.", "n" to moving)

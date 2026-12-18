@@ -793,7 +793,7 @@ private fun IssueEditor(
                     if (issue.activity.isNotEmpty()) Text(tr("Activity"), style = MaterialTheme.typography.titleSmall)
                     issue.activity.asReversed().forEach { item ->
                         val who = list.people.find { it.id == item.by }?.name ?: item.by
-                        val whenText = java.text.DateFormat.getDateTimeInstance(3, 3).format(java.util.Date(item.at.toLong()))
+                        val whenText = java.text.DateFormat.getDateTimeInstance(3, 3, dev.taskdesk.mobile.I18n.locale).format(java.util.Date(item.at.toLong()))
                         Text("$who · $whenText\n${item.text}", style = MaterialTheme.typography.bodySmall)
                     }
                     TextButton(enabled = !offline, onClick = { onDismiss(); actions.delete(issue) }) { Text(tr("Delete"), color = p.danger) }

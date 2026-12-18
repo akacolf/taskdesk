@@ -49,6 +49,59 @@ test('repairMissingShortcuts recreates shortcuts the cancelled install hook did 
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('a start replaces the Taskdesk shortcuts an update hook left with Dreamshift ones', () => {
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'td-replace-'));
+  const appDir = path.join(root, 'taskdesk', 'app-0.6.1');
+  const programs = path.join(root, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  const desktop = path.join(root, 'desktop');
+  const pinned = path.join(root, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar');
+  for (const d of [appDir, path.join(programs, 'Taskdesk'), desktop, pinned]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(root, 'taskdesk', 'Update.exe'), '');
+  fs.writeFileSync(path.join(programs, 'Taskdesk', 'Taskdesk.lnk'), '');
+  fs.writeFileSync(path.join(desktop, 'Taskdesk.lnk'), '');
+  fs.writeFileSync(path.join(pinned, 'Taskdesk.lnk'), '');
+  const execPath = path.join(appDir, 'Taskdesk.exe');
+  const app = { getPath: (w) => path.join(root, w), getVersion: () => '0.6.1' };
+  // The marker says this version already started: a Taskdesk.lnk is not the app's shortcut, the swap still runs.
+  fs.mkdirSync(path.join(root, 'userData'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'userData', 'shortcut-repair'), '0.6.1\n');
+  let calls = [];
+  let close = null;
+  const spawnFn = (file, args) => (calls.push([file, args]), { on: (ev, fn) => ev === 'close' && (close = fn) });
+  const opts = { execPath, env: { APPDATA: root }, spawnFn, argv: ['Taskdesk.exe'] };
+  assert.equal(repairMissingShortcuts(app, opts), true);
+  assert.deepEqual(calls, [[updateExe(execPath), ['--createShortcut=Taskdesk.exe', '--shortcut-locations=StartMenu,Desktop']]]);
+  // Update.exe failed: the old ones stay, so the app keeps a shortcut.
+  close(1);
+  assert.equal(fs.existsSync(path.join(desktop, 'Taskdesk.lnk')), true);
+  // It worked: the Dreamshift ones are there, the Taskdesk ones go, the taskbar pin stays.
+  fs.mkdirSync(path.join(programs, 'Dreamshift'));
+  fs.writeFileSync(path.join(programs, 'Dreamshift', 'Dreamshift.lnk'), '');
+  fs.writeFileSync(path.join(desktop, 'Dreamshift.lnk'), '');
+  close(0);
+  assert.deepEqual(fs.readdirSync(desktop), ['Dreamshift.lnk']);
+  assert.equal(fs.existsSync(path.join(programs, 'Taskdesk')), false);
+  assert.equal(fs.existsSync(path.join(pinned, 'Taskdesk.lnk')), true);
+  // Nothing left to replace: the next start does nothing.
+  calls = [];
+  assert.equal(repairMissingShortcuts(app, opts), false);
+  assert.deepEqual(calls, []);
+  // Only the Start menu one left over, next to a Dreamshift one (the hook made them, then was ended): it just goes.
+  fs.mkdirSync(path.join(programs, 'Taskdesk'));
+  fs.writeFileSync(path.join(programs, 'Taskdesk', 'Taskdesk.lnk'), '');
+  assert.equal(repairMissingShortcuts(app, opts), false);
+  assert.deepEqual(calls, []);
+  assert.equal(fs.existsSync(path.join(programs, 'Taskdesk')), false);
+  // A person who deleted the desktop shortcut: only the Start menu one is made.
+  fs.rmSync(path.join(programs, 'Dreamshift'), { recursive: true });
+  fs.rmSync(path.join(desktop, 'Dreamshift.lnk'));
+  fs.mkdirSync(path.join(programs, 'Taskdesk'));
+  fs.writeFileSync(path.join(programs, 'Taskdesk', 'Taskdesk.lnk'), '');
+  assert.equal(repairMissingShortcuts(app, opts), true);
+  assert.deepEqual(calls, [[updateExe(execPath), ['--createShortcut=Taskdesk.exe', '--shortcut-locations=StartMenu']]]);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('an install from before the rename keeps its Taskdesk shortcuts until its update made the Dreamshift ones', () => {
   const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'td-legacy-'));
   const programs = path.join(root, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
@@ -876,4 +929,26 @@ test('setup: a failed Update Now does not force-restart on a later background do
   assert.equal(c.installs(), 1);
   c.autoUpdater.emit('update-downloaded');
   assert.equal(c.installs(), 1);
+});
+
+test('windowsHomeFiles: the Dreamshift folder once moved, and the old name as the junction to take away last', () => {
+  const os = require('node:os');
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ds-win-')));
+  fs.mkdirSync(path.join(home, '.taskdesk'));
+  assert.deepEqual(windowsHomeFiles(home).dir, path.join(home, '.taskdesk'));
+  assert.equal(windowsHomeFiles(home).link, null);
+  fs.renameSync(path.join(home, '.taskdesk'), path.join(home, '.dreamshift'));
+  fs.symlinkSync('.dreamshift', path.join(home, '.taskdesk'));
+  const h = windowsHomeFiles(home);
+  assert.equal(h.dir, path.join(home, '.dreamshift'));
+  assert.equal(h.link, path.join(home, '.taskdesk'));
+  assert.ok(h.files.every((f) => f.startsWith(h.dir)));
+  const exe = path.join('C:', 'Users', 'a', 'AppData', 'Local', 'taskdesk', 'app-1.0.0', 'Taskdesk.exe');
+  const c = uninstallCleanup({ execPath: exe, exists: () => true, settings: 'S', homeFiles: h.files, homeDir: h.dir, homeLink: h.link, parentPid: 1 });
+  const lines = c.script.split('\n');
+  const junction = lines.findIndex((l) => l.includes("LinkType -eq 'Junction'"));
+  assert.ok(junction > lines.findIndex((l) => l.includes('Get-ChildItem')), 'the junction goes after its folder');
+  assert.match(lines[junction], /\[IO\.Directory\]::Delete/);
+  assert.doesNotMatch(lines[junction], /-Recurse/);
+  fs.rmSync(home, { recursive: true });
 });

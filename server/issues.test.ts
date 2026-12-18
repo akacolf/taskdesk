@@ -243,6 +243,7 @@ test('a task a person starts gets its issue; it follows the task: title, folder 
 
   const t3 = store.createTask({ prompt: 'Quick question', cwd: dir, model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
   const i3 = issues.issueForTask('ann', t3)!;
+  issues.updateIssue({ person: 'ann', agent: true }, i3.id, { title: 'Answer a quick question' });
   store.deleteTask(t3.id);
   assert.equal(issues.findIssue('ann', i3.id), undefined, 'an issue Taskdesk made goes with its task');
 

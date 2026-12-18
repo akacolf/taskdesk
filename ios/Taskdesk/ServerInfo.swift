@@ -19,6 +19,14 @@ struct ServerUpdate: Codable, Equatable {
     var version: VersionInfo?
 }
 
+/// GET /api/me `meshSwitch` (server/meshswitch.ts, admins only): `failed` with a `reason` (port443 | noip | firewall |
+/// failed) while the server has no Dreamshift network, or `switched` once until the person closes it.
+struct MeshSwitchFacts: Codable, Equatable {
+    var state: String?
+    var reason: String?
+    var at: Double?
+}
+
 /// GET /api/version (server/serverversion.ts): the code this Dreamshift runs and how far it is behind its channel.
 struct VersionInfo: Codable, Equatable {
     struct Behind: Codable, Equatable {
@@ -114,6 +122,31 @@ enum ServerInfo {
         let c = commit.map { String($0.prefix(7)) } ?? ""
         guard let version, !version.isEmpty else { return c.isEmpty ? nil : c }
         return c.isEmpty ? version : "\(version) · \(c)"
+    }
+
+    /// The one command that sets the Dreamshift network up on a server (web/serverinfo.ts MESH_COMMAND).
+    static let meshCommand = "sudo /opt/taskdesk-deploy/scripts/server/mesh.sh"
+    struct MeshNotice: Equatable, Decodable { var title: String; var text: String; var command: String? }
+
+    /// The admins' notice at the top of the list about the server's automatic switch to the Dreamshift network
+    /// (web/serverinfo.ts meshNotice): why it is still missing, with the command, or once that it switched.
+    static func meshNotice(_ s: MeshSwitchFacts?) -> MeshNotice? {
+        if s?.state == "switched" {
+            return MeshNotice(title: tr("This server now uses the Dreamshift network"), text: tr("Pair your phone and other computers again: Settings › Environments › Add"), command: nil)
+        }
+        guard let s, s.state == "failed" else { return nil }
+        let reason: String
+        switch s.reason {
+        case "port443": reason = tr("Port 443 is already used by another program")
+        case "noip": reason = tr("The server has no public IPv4 address")
+        case "firewall": reason = tr("Port 443 is blocked from outside by a firewall in front of the server")
+        default: reason = tr("The server could not set up the Dreamshift network")
+        }
+        return MeshNotice(
+            title: tr("No Dreamshift network on this server"),
+            text: tr("{reason}. Run this command on the server, then pair your phone and other computers again: Settings › Environments › Add", ["reason": reason]),
+            command: meshCommand
+        )
     }
 
     /// This app's own: CFBundleShortVersionString (package.json's version, testflight.yml) and CFBundleVersion.

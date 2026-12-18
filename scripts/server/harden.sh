@@ -152,7 +152,7 @@ if [ "$MODE" = lockdown ]; then
     from="${SSH_CONNECTION%% *}"
     case "$from" in
       127.0.0.1 | ::1 | 100.* | fd7a:115c:a1e0:*) ok "this shell came in over the Dreamshift network ($from)" ;;
-      *) [ "${FORCE:-0}" = 1 ] || die "this shell came in over a public address ($from). Connect over the Dreamshift network first (Settings › Environments › Dreamshift network), check it works, then run again (or FORCE=1)." ;;
+      *) [ "${FORCE:-0}" = 1 ] || die "this shell came in over a public address ($from). Connect over the Dreamshift network first (Settings › Environments › Add › Add computer), check it works, then run again (or FORCE=1)." ;;
     esac
   fi
   run install -d -m 0700 "$STATE"
@@ -317,7 +317,7 @@ echo
 if locked_down; then
   ok "done"
 elif mesh_way_in; then
-  echo "  Next, once a computer is connected and SSH over the Dreamshift network works (Settings › Environments › Dreamshift network):"
+  echo "  Next, once a computer is connected and SSH over the Dreamshift network works (Settings › Environments › Advanced):"
   echo "    sudo $0 --lockdown"
 else
   echo "  Next: the Dreamshift network (sudo $HERE/mesh-first.sh); once SSH over it works:"

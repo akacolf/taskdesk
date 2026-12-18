@@ -4,8 +4,8 @@
 // their own. Persisted per task under <DATA_DIR>/toolcalls/<taskId>.jsonl so they survive service restarts.
 // Tested in toolcalls.test.ts.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { homeData } from './datahome.ts';
 
 export type ToolCall = { at: number; name: string; args: string; failed: boolean };
 
@@ -24,7 +24,7 @@ const calls = new Map<string, ToolCall[]>();
 const lineCounts = new Map<string, number>();
 
 function toolCallsDir(): string {
-  const dataDir = process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk');
+  const dataDir = process.env.TASKDESK_DATA ?? homeData();
   return path.join(dataDir, 'toolcalls');
 }
 

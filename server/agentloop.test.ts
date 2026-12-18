@@ -634,6 +634,31 @@ test('Write and Edit refuse malformed arguments before changing a file, but allo
   assert.equal(fs.readFileSync(file_path, 'utf8'), '');
 });
 
+test('a path that starts with ~/ is in the home folder, also where HOME is not set (Windows)', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loophome-'));
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loopcwd-'));
+  const was = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  // os.homedir() reads USERPROFILE on Windows, where HOME is normally not set, and HOME everywhere else
+  if (process.platform === 'win32') {
+    delete process.env.HOME;
+    process.env.USERPROFILE = home;
+  } else {
+    process.env.HOME = home;
+  }
+  try {
+    const r = await runBuiltin('Write', { file_path: '~/note.txt', content: 'hello' }, { cwd });
+    assert.equal(r.isError, undefined);
+    assert.equal(fs.readFileSync(path.join(home, 'note.txt'), 'utf8'), 'hello');
+    assert.equal(fs.existsSync(path.join(cwd, '~')), false);
+    assert.equal((await runBuiltin('Read', { file_path: '~/note.txt' }, { cwd })).text.includes('hello'), true);
+  } finally {
+    for (const [k, v] of Object.entries(was)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
 test('Edit refuses Latin-1 without changing the file', async () => {
   const file = path.join(dir, 'legacy.ini');
   const before = Buffer.from('name=café\nenabled=false', 'latin1');

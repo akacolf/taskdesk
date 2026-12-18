@@ -669,6 +669,8 @@
   "Trying again": "Nouvelle tentative",
   "Update needs attention": "Mise à jour à vérifier",
   "Chat status updated": "Statut de la discussion mis à jour",
+  "Usage limit reached": "Limite d'utilisation atteinte",
+  "Sign-in needed": "Connexion requise",
   "Chat activity": "Activité de la discussion",
   "Account switched": "Compte changé",
   "Run location changed": "Lieu d’exécution changé",
@@ -678,5 +680,7 @@
   "Reminder due": "Rappel arrivé à échéance",
   "Chat split": "Discussion scindée",
   "Chats merged": "Discussions fusionnées",
-  "Chat imported": "Discussion importée"
+  "Chat imported": "Discussion importée",
+  "Back to Bots": "Retour aux Bots",
+  "Back to Scheduled": "Retour dans Planifiées"
 }

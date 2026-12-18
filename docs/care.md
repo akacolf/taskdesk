@@ -86,7 +86,7 @@ This is the one exception to "nothing leaves without a click" ([bug-reports.md](
 - **What goes without a click:** only the nightly care run's reports of failures whose cause is in Dreamshift itself. The
   immediate repair turns report nothing (they only mark the cause for the nightly run). Report a bug (⇧Q), the offer
   cards and an agent's draft card still wait for the person's click.
-- **Public or private:** with the person's own GitHub login, a **public** issue in `taskdeskdev/taskdesk` (or a comment
+- **Public or private:** with the person's own GitHub login, a **public** issue in `dreamshiftdev/dreamshift` (or a comment
   on the same one) under that login. Without a GitHub login,
   **privately** to the Dreamshift team's report endpoint (`TASKDESK_REPORT_URL`); with `TASKDESK_REPORT_URL=off` nothing
   goes that way and the failure stays unreported.
@@ -102,7 +102,7 @@ Setting **Report problems in Dreamshift** (`careReports`, each person's own):
 
 | Value | What happens |
 | --- | --- |
-| `issue` (default) | With a GitHub login: searches open and closed issues and PRs of `taskdeskdev/taskdesk` (`TASKDESK_REPORT_REPO`) for the same problem; comments there with what is new, else opens one issue by the bug template: what happened, steps, versions, the masked error and trail, the suspected cause with file:line, a suggested fix. Without a GitHub login: the private report endpoint (`TASKDESK_REPORT_URL`, `POST /api/care/failures/<id>/send`). At most 3 new issues a night, one per cause. |
+| `issue` (default) | With a GitHub login: searches open and closed issues and PRs of `dreamshiftdev/dreamshift` (`TASKDESK_REPORT_REPO`) for the same problem; comments there with what is new, else opens one issue by the bug template: what happened, steps, versions, the masked error and trail, the suspected cause with file:line, a suggested fix. Without a GitHub login: the private report endpoint (`TASKDESK_REPORT_URL`, `POST /api/care/failures/<id>/send`). At most 3 new issues a night, one per cause. |
 | `off` | Nothing leaves by itself. Report a bug (⇧Q) and the offer cards still work. |
 
 Existing `issue+pr` settings are treated as `issue`.

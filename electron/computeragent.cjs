@@ -530,6 +530,8 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
           return { exitCode: 1, output: '', ms: Date.now() - started, error: 'config.js must point to /chromebridge and hold a valid token' };
         }
         const out = { ...files, 'config.js': `export const CONFIG = {\n  server: ${JSON.stringify(server)},\n  token: ${JSON.stringify(token)},\n};\n` };
+        // The old name on purpose: Chrome keeps an unpacked extension by the path it was loaded from, and its id comes
+        // from that path. After the Dreamshift move it is a link to ~/.dreamshift/chrome-extension (the same files).
         const dir = path.join(home, '.taskdesk', 'chrome-extension');
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
         try {

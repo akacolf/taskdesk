@@ -23,6 +23,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { newer } = require('./updater.cjs');
+const dreamshiftPaths = require('./dreamshift-paths.cjs');
 
 const LABEL = 'dev.taskdesk.service';
 const DEFAULT_PORT = 5270;
@@ -36,8 +37,31 @@ function bundleOf(resourcesPath, exists = fs.existsSync) {
   return { root, node, bin: path.join(root, 'bin'), index: path.join(root, 'server', 'index.ts') };
 }
 
-/** The path of the AppImage's service that stays the same over restarts and updates (kit/lib/util.mjs reads it too). */
-const serviceLink = (home) => path.join(home, '.local', 'share', 'taskdesk', 'service');
+/** The path of the AppImage's service that stays the same over restarts and updates (kit/lib/util.mjs reads it too):
+ *  in ~/.local/share/dreamshift once that folder moved, before that in ~/.local/share/taskdesk. */
+const serviceLink = (home, fsx = fs) => path.join(dreamshiftPaths.shareDir(home, fsx), 'service');
+
+/**
+ * Moves the person's Taskdesk folders to their Dreamshift names once (~/.taskdesk → ~/.dreamshift and the others, the
+ * old names stay links; electron/dreamshift-paths.cjs, docs/dreamshift-paths.md). Only while no service of this person
+ * runs on them: before the app starts its own service (child or launchd job, after the old job is gone) and on Windows
+ * (no service) right at the start. Never throws: a failed move leaves the old folders in use. Returns the log lines.
+ */
+function moveFolders({ home, log = () => {}, env = process.env, move = dreamshiftPaths.movePerson } = {}) {
+  const lines = [];
+  try {
+    const { results, sessions } = move(home, { env });
+    for (const r of results) {
+      if (r.result === 'kept' && !['conflict', 'mount', 'foreign'].includes(r.state)) continue;
+      lines.push(...dreamshiftPaths.describe(r, home));
+    }
+    for (const l of sessions) lines.push(`Claude Code sessions: ${l}`);
+  } catch (err) {
+    lines.push(`folders not moved: ${err.message}`);
+  }
+  for (const l of lines) log(`dreamshift folders: ${l}`);
+  return lines;
+}
 
 /**
  * Points the stable link at this start's mount. The new link replaces the old one in one step, so a connector that
@@ -45,7 +69,7 @@ const serviceLink = (home) => path.join(home, '.local', 'share', 'taskdesk', 'se
  * leads to `root` now.
  */
 function linkService({ home, root, pid = process.pid, fs: fsx = fs }) {
-  const link = serviceLink(home);
+  const link = serviceLink(home, fsx);
   const st = fsx.lstatSync(link, { throwIfNoEntry: false });
   if (st && !st.isSymbolicLink()) return false;
   if (st && fsx.readlinkSync(link) === root) return true;
@@ -336,7 +360,10 @@ function start({ bundle, url, version, home, platform = process.platform, appPat
       try {
         if (fresh) {
           await run(['bootout', `${domain}/${LABEL}`]);
-          for (let i = 0; i < 20 && !(await run(['print', `${domain}/${LABEL}`])); i++) await wait(250);
+          let gone = false;
+          for (let i = 0; i < 20 && !(gone = !!(await run(['print', `${domain}/${LABEL}`]))); i++) await wait(250);
+          // The job is gone: the one moment the folders may move (the plist names the old paths, links by then).
+          if (gone) (deps.moveFolders || moveFolders)({ home, log });
         }
         let err = null;
         for (let i = 0; i < LOAD_TRIES; i++) {
@@ -445,6 +472,8 @@ function start({ bundle, url, version, home, platform = process.platform, appPat
       return;
     }
     if (child || quitting) return;
+    // No service of ours runs (nothing answered): the folders may move now, before the child opens them.
+    (deps.moveFolders || moveFolders)({ home, log });
     lastStart = Date.now();
     const out = fsx.openSync(logFile, 'a', 0o600);
     try {
@@ -480,4 +509,4 @@ function start({ bundle, url, version, home, platform = process.platform, appPat
   };
 }
 
-module.exports = { LABEL, DEFAULT_PORT, bundleOf, serviceLink, linkService, repairMounts, portOf, serviceEnv, launchdPlist, plistAction, macWhere, mayRestart, ownsListener, shouldStart, start };
+module.exports = { LABEL, DEFAULT_PORT, bundleOf, serviceLink, moveFolders, linkService, repairMounts, portOf, serviceEnv, launchdPlist, plistAction, macWhere, mayRestart, ownsListener, shouldStart, start };

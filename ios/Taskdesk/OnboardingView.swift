@@ -158,6 +158,8 @@ struct OnboardingView: View {
             .id(flow.atId)
             .background(Palette.bg)
             .navigationBarTitleDisplayMode(.inline)
+            // The steps swap in place (no push): the swipe from the left edge goes back like the Back button.
+            .edgeSwipeBack(enabled: SetupFlow.canBack(flow) && !busy) { goBack() }
             .toolbar {
                 if SetupFlow.canBack(flow) {
                     ToolbarItem(placement: .topBarLeading) {

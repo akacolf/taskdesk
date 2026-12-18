@@ -11,6 +11,7 @@ import { Lightbox } from './Lightbox.tsx';
 import { ago } from './md.tsx';
 import { appPage, safeHref } from './links.ts';
 import { routeLink } from './netlinks.ts';
+import { trimLinkEnd } from './panellinks.ts';
 import { prQuery } from './prs.ts';
 import { Button, Segmented } from './ui.tsx';
 import { FullView } from './Widget.tsx';
@@ -23,14 +24,14 @@ type Output = (
 
 export type OutputFilter = 'all' | 'links' | 'media' | 'files';
 
-const URL_RE = /\[([^\]]+)\]\(((?:https?:\/\/|taskdesk:\/\/|file:\/\/|\/(?:local-browser|preview|s)\/)[^)\s]+)\)|((?:https?:\/\/|taskdesk:\/\/)[^\s)<>"'\x60\]]+)/g;
+const URL_RE = /\[([^\]]+)\]\(((?:https?:\/\/|taskdesk:\/\/|file:\/\/|\/(?:local-browser|preview|s)\/)(?:\([^()\s]*\)|[^)\s])+)\)|((?:https?:\/\/|taskdesk:\/\/)(?:\([^\s()<>"'\x60\]]*\)|[^\s)<>"'\x60\]])+)/g;
 const PR_RE = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
 const LOCAL_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/;
 const foundIn = perEvent((event: ChatEvent): Link[] => {
   const links = event.kind === 'ask' || event.kind === 'done' ? [...event.links] : [];
   const text = event.kind === 'ask' ? event.context : event.kind === 'done' ? event.summary : event.kind === 'assistant' ? event.text : undefined;
   for (const match of (text ?? '').matchAll(URL_RE)) {
-    links.push({ label: match[1] ?? '', url: match[2] ?? match[3].replace(/[.,;:]+$/, '') });
+    links.push({ label: match[1] ?? '', url: match[2] ?? trimLinkEnd(match[3]) });
   }
   return links;
 });

@@ -38,7 +38,7 @@ import java.util.Date
 import java.util.TimeZone
 
 private const val OUTBOX = "/api/inbox/outbox"
-private fun stamp(ms: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ms))
+private fun stamp(ms: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(ms))
 private suspend inline fun <reified T> Api.readInbox(path: String): T = json.decodeFromString(call(path))
 
 @Composable
@@ -619,7 +619,10 @@ private fun Composer(box: InboxState, edit: EditMail) {
             Button(onClick = {
                 val body = mutableMapOf("text" to text)
                 edit.body.mode?.let { body["mode"] = it }
-                edit.body.msg?.let { body["msg"] = it }
+                val msg = edit.body.msg ?: edit.thread?.let { tid ->
+                    box.thread?.takeIf { it.id == tid }?.let { Mailbox.answered(it.messages, slackDm = Mailbox.isSlackDm(from.channel, it.ext)) }
+                }
+                msg?.let { body["msg"] = it }
                 if (mail && to.isNotBlank()) body["to"] = to
                 if (mail && cc.isNotBlank()) body["cc"] = cc
                 if (fresh) { body["bcc"] = bcc; body["subject"] = subject }

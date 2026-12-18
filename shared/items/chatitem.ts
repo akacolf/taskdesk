@@ -244,12 +244,12 @@ function noteLabel(ev: ItemEvent) {
   return { tone, label: clean({ labelKey: n.labelKey, vars: n.labelVars && Object.keys(n.labelVars).length ? n.labelVars : undefined, subs: partMap(n.labelSubs as Record<string, NotePart> | undefined), label: text || undefined, icon }) };
 }
 
-function noticePresentation(kind: string, text: string, label: ReturnType<typeof noteLabel>['label'], tone: Tone) {
+function noticePresentation(kind: string, text: string, label: ReturnType<typeof noteLabel>['label'], tone: Tone, action?: string) {
   const { labelKey, vars, subs } = label;
   const detail = kind === 'user' ? text.split('\n')[0].trim() : text.trim();
   const shown = labelKey ? fillNoteEnglish(labelKey, vars, subs) : detail;
   return {
-    summaryKey: infoSummary(kind, kind === 'user' ? shown : detail, { labelKey, tone }),
+    summaryKey: infoSummary(kind, kind === 'user' ? shown : detail, { labelKey, tone, action }),
     detail: shown !== detail && detail ? detail : undefined,
   };
 }
@@ -264,7 +264,8 @@ function actionOf(x: unknown): Action | undefined {
 }
 
 const AGENT_NOTE_PREFIX = /^\[A note from the agent of the task "([^"]+)"/;
-const AUTOMATION_PREFIX = /^(?:Scheduled run\b|\[Scheduled\b|\[Dreamshift: a scheduled run\b|\[Dreamshift care:|\[Dreamshift Inbox:|Gate\b|Setup with |Inbox\b|Care repair\b|New items in your Inbox\b)/;
+// Messages from before the rename (#4736) open with "[Taskdesk".
+const AUTOMATION_PREFIX = /^(?:Scheduled run\b|\[Scheduled\b|\[(?:Dreamshift|Taskdesk)(?:: a scheduled run\b| care:| Inbox:)|Gate\b|Setup with |Inbox\b|Care repair\b|New items in your Inbox\b)/;
 
 /** Who made a user message: as stored, else from `by` and known legacy prompt prefixes. */
 export function originOf(ev: ItemEvent): Origin {
@@ -339,8 +340,9 @@ function itemOf(ev: ItemEvent, o: ToItemOptions): ChatItem | null {
     case 'status': {
       const n = noteLabel(ev);
       const text = str(ev.text) ?? '';
-      const presentation = noticePresentation('status', text, n.label, n.tone);
-      const action = actionOf(ev.action) ?? (presentation.summaryKey === 'Waiting for room' ? { key: 'prioritize' as const } : undefined);
+      const given = actionOf(ev.action);
+      const presentation = noticePresentation('status', text, n.label, n.tone, given?.key);
+      const action = given ?? (presentation.summaryKey === 'Waiting for room' ? { key: 'prioritize' as const } : undefined);
       return clean({ ...base(ev, 'notice', 'completed'), ...n.label, ...presentation, tone: n.tone, text, action });
     }
     case 'error': {

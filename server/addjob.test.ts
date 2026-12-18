@@ -8,6 +8,7 @@ import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-addjob-'));
 process.env.HOME = dir;
 process.env.TASKDESK_DATA = path.join(dir, 'data');
+process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 fs.mkdirSync(process.env.TASKDESK_DATA, { recursive: true });
 
 const { addJob, checkCron, isOneDateCron } = await import('./addjob.ts');
@@ -171,4 +172,28 @@ test('schedule tool: a job made fresh with the same cron gets no connectors, as 
   const again = await taskdeskTools(p.id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'schedule')!.handler({ cron: '0 9 * * 1-5', prompt: 'Write the report' });
   assert.equal(store.getTask(p.id)!.workflow!.jobs[0].connectors, undefined);
   assert.match(said(again), /Fresh runs with every connector of the task/);
+});
+
+test('a title or about cut at its limit keeps a whole emoji', () => {
+  const t = store.createTask({ prompt: 'Emoji', cwd: dir, model: 'sonnet' });
+  addJob(t.id, { cron: '0 9 * * *', prompt: 'Check', tz: 'UTC', title: `${'a'.repeat(47)}📅`, about: `${'b'.repeat(199)}📅` });
+  const job = store.getTask(t.id)!.workflow!.jobs[0];
+  assert.equal(job.title, 'a'.repeat(47));
+  assert.equal(job.about, 'b'.repeat(199));
+});
+
+test('a routine about set when creating or editing the task keeps a whole emoji', async () => {
+  const about = `${'b'.repeat(199)}📅`;
+  const kept = 'b'.repeat(199);
+  // New task's Repeat: the task API passes the about to addJob (repeatOf in routes/tasks.ts).
+  const created = await callApi(LOCAL_CTX, 'POST', '/api/tasks', { prompt: 'Morning summary', cwd: dir, provider: 'claude', model: 'opus', repeat: { cron: '0 9 * * *', about } });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const repeatJob = store.getTask((created.body as { id: string }).id)!.workflow!.jobs[0];
+  assert.equal(repeatJob.about, kept);
+  // Editing a routine's about from the task API (name-job).
+  const t = store.createTask({ prompt: 'Check', cwd: dir, model: 'sonnet' });
+  addJob(t.id, { cron: '0 9 * * *', prompt: 'Check', tz: 'UTC' });
+  const edited = await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/name-job`, { jobId: store.getTask(t.id)!.workflow!.jobs[0].id, about });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  assert.equal(store.getTask(t.id)!.workflow!.jobs[0].about, kept);
 });

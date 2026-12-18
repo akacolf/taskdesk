@@ -95,7 +95,13 @@ function dockWalk(events: ChatEvent[], live: boolean, me: string | null = null):
 export function replyArchiveOf(events: ChatEvent[], dock: Dock, task: { busy?: boolean; status: string; pending?: string | null }, unanswered: number): string | null {
   if (task.busy || task.status !== 'input') return null;
   if (unanswered || openCardOf(dock) || dock.stack) return null;
-  const last = events.findLast((e) => !e.hidden && (e.kind === 'user' || e.kind === 'ask' || e.kind === 'done' || e.kind === 'assistant'));
+  // System and orchestrator user prompts (scheduled runs, agent notes) are not the person speaking:
+  // a quiet run after an earlier reply leaves the chat waiting in Needs you and still needs the Archive / Back to Bots button.
+  const last = events.findLast(
+    (e) =>
+      !e.hidden &&
+      ((e.kind === 'user' && e.by !== 'system' && e.by !== 'orchestrator') || e.kind === 'ask' || e.kind === 'done' || e.kind === 'assistant'),
+  );
   return last?.kind === 'assistant' ? last.id : null;
 }
 

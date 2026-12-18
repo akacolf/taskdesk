@@ -85,7 +85,7 @@ const USAGE = 'body[data-settings="usage"]';
 const LOAD = 'body[data-settings="load"]';
 const PASSWORDS = 'body[data-settings="passwords"]';
 const SECRETS = 'body[data-settings="secrets"]';
-const NETWORK = 'body[data-settings="places"]'; // Environments › Dreamshift network
+const NETWORK = 'body[data-settings="places"]'; // Environments
 const COMPUTER = 'body[data-settings="mac"]'; // Your computer (⇧D)
 
 export const KEYMAP: KeyAction[] = [
@@ -360,6 +360,6 @@ export const KEYMAP: KeyAction[] = [
   { id: 'settings.key-replace', group: 'Settings pages', label: 'Replace key', keys: ['R'], note: 'Keys, a key open', where: SECRETS },
   { id: 'settings.key-check', group: 'Settings pages', label: 'Check the key', keys: ['C'], note: 'Keys, a key open', where: SECRETS },
   { id: 'settings.key-reveal', group: 'Settings pages', label: 'Show the value', keys: ['V'], note: 'Keys, a key open', where: SECRETS },
-  { id: 'settings.network-desktop', group: 'Settings pages', label: 'An invite link for the desktop app on another computer', keys: ['C'], note: 'Dreamshift network', where: NETWORK, feature: 'mesh' },
-  { id: 'settings.network-phone', group: 'Settings pages', label: 'An invite link for the phone app', keys: ['P'], note: 'Dreamshift network', where: NETWORK, feature: 'mesh' },
+  { id: 'settings.network-desktop', group: 'Settings pages', label: 'An invite link for the desktop app on another computer', keys: ['C'], note: 'Environments', where: NETWORK, feature: 'mesh' },
+  { id: 'settings.network-phone', group: 'Settings pages', label: 'An invite link for the phone app', keys: ['P'], note: 'Environments', where: NETWORK, feature: 'mesh' },
 ];

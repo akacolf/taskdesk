@@ -198,7 +198,7 @@ fun BotSheet(
                                     Text(goal.metric, fontWeight = FontWeight.Medium, color = p.ink)
                                     val value = goal.latestValue
                                     if (value != null) {
-                                        val format = java.text.NumberFormat.getNumberInstance()
+                                        val format = java.text.NumberFormat.getNumberInstance(dev.taskdesk.mobile.I18n.locale)
                                         Text(format.format(value) + " / " + format.format(goal.target) + " " + goal.unit, color = p.inkMuted)
                                     } else {
                                         Text(tr("Measure the baseline before starting tracking."), color = p.inkMuted)
@@ -341,7 +341,7 @@ fun BotSheet(
                                 Text(tr("End Bot…"), color = p.danger, modifier = Modifier.busy(busy == "end"))
                             }
                         }
-                        SheetFoot(tr("The chat and its routines stay; it is a normal chat again."))
+                        SheetFoot(tr("Its routines stop and it moves to Ended Bots."))
                     }
                 }
             }
@@ -350,8 +350,8 @@ fun BotSheet(
     if (confirmEnd) AlertDialog(
         onDismissRequest = { confirmEnd = false },
         title = { Text(tr("End the Bot?")) },
-        text = { Text(tr("The chat and its routines stay.")) },
-        confirmButton = { TextButton(onClick = { confirmEnd = false; act("bot", mapOf("off" to true), "end", onDismiss) }) { Text(tr("End Bot"), color = p.danger) } },
+        text = { Text(tr("Its routines stop.")) },
+        confirmButton = { TextButton(onClick = { confirmEnd = false; act("archive", mapOf("endJobs" to true), "end", onDismiss) }) { Text(tr("End Bot"), color = p.danger) } },
         dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text(tr("Cancel")) } },
     )
     trackingPrompt?.let { (goal, preview) ->
@@ -592,7 +592,7 @@ private fun BotAiLimitSection(
         current?.cap?.takeIf { it > 0 }?.let { cap ->
             val sub = current.mode == "subscription"
             val used = (if (sub) stats.aiSubPct else stats.aiPaid) ?: 0.0
-            val format = java.text.NumberFormat.getNumberInstance()
+            val format = java.text.NumberFormat.getNumberInstance(dev.taskdesk.mobile.I18n.locale)
             val summary = if (sub) format.format(used) + "% / " + format.format(cap) + "%"
                 else BotRules.money(used) + " / " + BotRules.money(cap)
             Fact(if (sub) tr("Weekly") else tr("Resets 1st"), summary)

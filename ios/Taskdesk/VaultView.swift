@@ -46,7 +46,7 @@ struct VaultView: View {
                 if !isDemo {
                     NavigationLink { SecretsView() } label: {
                         LabeledContent {
-                            if keysNeed > 0 { Badge(tr("{n} need you", ["n": keysNeed]), tone: .bad, size: .sm) }
+                            if keysNeed > 0 { Badge(keysNeed == 1 ? tr("1 needs you") : tr("{n} need you", ["n": keysNeed]), tone: .bad, size: .sm) }
                         } label: {
                             Text(tr(SettingsTree.entry("secrets").key))
                             Text(tr("Keys for programs and connectors"))

@@ -49,7 +49,10 @@ const exists = p => {
 /** ~/.config/claude-kit as our compat link to today's folder (not an old folder of its own). */
 const isCompatDir = (p = OLD_DIR) => {
   try {
-    return fs.lstatSync(p).isSymbolicLink() && path.resolve(path.dirname(p), fs.readlinkSync(p)) === path.resolve(CONFIG_DIR)
+    if (!fs.lstatSync(p).isSymbolicLink()) return false
+    if (path.resolve(path.dirname(p), fs.readlinkSync(p)) === path.resolve(CONFIG_DIR)) return true
+    // After the Dreamshift move it points at ~/.config/taskdesk, itself a link to ~/.config/dreamshift: same folder.
+    return fs.realpathSync(p) === fs.realpathSync(CONFIG_DIR)
   } catch {
     return false
   }
@@ -69,7 +72,7 @@ export function shimText(bin = BIN, until = COMPAT_UNTIL) {
   const q = `'${bin.replace(/'/g, `'\\''`)}'`
   return `#!/bin/sh
 # ${SHIM_MARK}: the command is called taskdesk now (renamed from ${OLD}). This shim keeps old scripts working
-# until ${until}; after that Taskdesk removes it. Change your scripts to call taskdesk.
+# until ${until}; after that Dreamshift removes it. Change your scripts to call taskdesk.
 d=$(dirname "$0")
 if [ -x "$d/taskdesk" ]; then exec "$d/taskdesk" "$@"; fi
 if command -v taskdesk >/dev/null 2>&1; then exec taskdesk "$@"; fi

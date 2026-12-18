@@ -45,7 +45,7 @@ jobs:
     # Push and by hand: always build. The hourly run: only when the newest commit on master that touches the app has
     # no ios-b tag on it or after it, no TestFlight run is waiting or running, and no run of a commit with that change
     # ever got a runner (a real failure needs a fix or a run by hand, not a new try every hour).
-    if: github.repository == 'taskdeskdev/taskdesk'
+    if: contains(fromJSON('["taskdeskdev/taskdesk","dreamshiftdev/dreamshift"]'), github.repository)
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -97,7 +97,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s' "$ASC_KEY_P8_B64" | base64 --decode > "$RUNNER_TEMP/asc/key.p8"
           echo "ASC_KEY_FILE=$RUNNER_TEMP/asc/key.p8" >> "$GITHUB_ENV"
-      - name: Taskdesk network from the cache
+      - name: Dreamshift network from the cache
         # The same cache as ios.yml (same key): the gomobile build of mesh/ is the same for the simulator build there and
         # the archive here, so a batch builds it once. scripts/mesh-ios.sh builds again only when its stamp does not
         # match, so a missing or stale cache only means a fresh build (about 6 min).
@@ -111,8 +111,8 @@ jobs:
         run: |
           brew install xcodegen >/dev/null
           "$(git rev-parse --show-toplevel)/scripts/onepassword-sdk-ios.sh"  # the 1Password SDK the app bundles
-          "$(git rev-parse --show-toplevel)/scripts/mesh-ios.sh"  # the Taskdesk network (gomobile, pinned Go)
-      - name: Taskdesk network into the cache
+          "$(git rev-parse --show-toplevel)/scripts/mesh-ios.sh"  # the Dreamshift network (gomobile, pinned Go)
+      - name: Dreamshift network into the cache
         if: steps.meshcache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

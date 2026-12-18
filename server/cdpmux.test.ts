@@ -84,3 +84,19 @@ test('an agent opens only web pages: file:, chrome:, devtools:, view-source: and
   mux.fromClient(own, JSON.stringify({ id: 99, method: 'Page.navigate', params: { url: 'file:///x' }, sessionId: 's-2' }));
   await until("Dreamshift's own call reached Chrome", () => chrome.sent.some((s) => s.params?.url === 'file:///x'));
 });
+
+test('the agent text shown in the live view is cut without half an emoji', async () => {
+  const { CdpMux } = await import('./cdpmux.ts');
+  const chrome = new FakeChrome();
+  const mux = new CdpMux(chrome as unknown as ConstructorParameters<typeof CdpMux>[0]);
+  const agent = await mux.addClient('agent', () => {});
+  agent.sessions.add('s-1');
+  mux.targets.set('s-1', 'tab-1');
+  const got: string[] = [];
+  mux.on('agentInput', (e: { kind: string; text?: string }) => {
+    if (e.kind === 'text' && e.text !== undefined) got.push(e.text);
+  });
+  mux.fromClient(agent, JSON.stringify({ id: 1, method: 'Input.insertText', params: { text: `${'a'.repeat(39)}📅tail` }, sessionId: 's-1' }));
+  await until('the text went through', () => got.length === 1);
+  assert.equal(got[0], 'a'.repeat(39));
+});

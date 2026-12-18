@@ -79,7 +79,7 @@ const TEXT = {
   // A server address saved before (no `mesh` entry) that does not answer offers the same field (`change`).
   noservice: {
     title: 'Connect to your Dreamshift server',
-    body: 'Paste the invite link your server’s setup gave you (taskdesk://join?…). A new one: Settings › Environments › Dreamshift network on a device that is in already, or sudo taskdesk-join on the server. No server yet? Set one up below.',
+    body: 'Paste the invite link your server’s setup gave you (taskdesk://join?…). A new one: Settings › Environments › Add › Add computer on a device that is in already, or sudo taskdesk-join on the server. No server yet? Set one up below.',
   },
   // A server on the Dreamshift network (docs/mesh.md): the app's own helper connects.
   meshdown: {

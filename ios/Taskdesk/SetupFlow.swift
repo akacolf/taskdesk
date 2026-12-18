@@ -181,7 +181,7 @@ enum SetupFlow {
         ScreenDef(id: .computer, code: "P5", phase: .extras, title: "Let agents use apps on this computer?", primary: "Continue", shown: { c, _ in c.computer }, next: [ // i18n-ignore: a key of tr
             Edge(to: .access),
         ]),
-        ScreenDef(id: .access, code: "P6", phase: .extras, title: "Allow two macOS permissions", primary: "Continue", optional: true, shown: { c, a in c.mac && c.computer && !c.onServer && a.computerUse != false }, next: [ // i18n-ignore: a key of tr
+        ScreenDef(id: .access, code: "P6", phase: .extras, title: "Allow two macOS permissions", primary: "Continue", optional: true, shown: { c, a in c.mac && c.computer && a.computerUse != false }, next: [ // i18n-ignore: a key of tr
             Edge(to: .intro),
         ]),
         ScreenDef(id: .intro, code: "P7", phase: .start, title: "Now let’s make Dreamshift yours", primary: "Start setup with my agent", next: [ // i18n-ignore: a key of tr

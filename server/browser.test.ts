@@ -979,9 +979,11 @@ test('isolated context: the task\'s tab there shows by its address, as pictures 
   assert.ok(await until(() => v.got.slice(before).some((x) => x.t === 'rtc-end')), `no rtc-end for a tab that cannot be video: ${JSON.stringify(v.got.slice(before).filter((x) => x.t !== 'frame'))}`);
   assert.ok(!v.got.slice(before).some((x) => x.t === 'rtc' && x.sdp), 'a video offer for another tab');
   // The pictures are of the red tab (the old code captured the active default-context tab: blue).
+  // Decoded with createImageBitmap, not Image.decode(): blue is a background tab here, and Chrome answers decode() only
+  // with the page's next drawn frame, which a background tab may never draw (Runtime.evaluate then timed out).
   const pixel = async (jpeg: string) => {
     const r = await probe.cdp.call<{ result: { value: number[] } }>('Runtime.evaluate', {
-      expression: `(async () => { const i = new Image(); i.src = 'data:image/jpeg;base64,${jpeg}'; await i.decode(); const c = new OffscreenCanvas(i.width, i.height); const x = c.getContext('2d'); x.drawImage(i, 0, 0); return [...x.getImageData(i.width >> 1, i.height >> 1, 1, 1).data]; })()`,
+      expression: `(async () => { const i = await createImageBitmap(await (await fetch('data:image/jpeg;base64,${jpeg}')).blob()); const c = new OffscreenCanvas(i.width, i.height); const x = c.getContext('2d'); x.drawImage(i, 0, 0); return [...x.getImageData(i.width >> 1, i.height >> 1, 1, 1).data]; })()`,
       awaitPromise: true,
       returnByValue: true,
     }, sess);

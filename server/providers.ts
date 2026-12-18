@@ -33,6 +33,7 @@ import { exhaustedUntil, tierModels, type TierModel } from './fallback.ts';
 import { openModel } from './openmodels.ts';
 import { displayName, learnNames } from './modelnames.ts';
 import { claudeOptions, codexOptions, type OptionDescriptor } from '../web/modeloptions.ts';
+import { clip } from '../web/imagerefs.ts';
 import { kitBin, kitCommandLine, kitDir, kitLink } from './kitcmd.ts';
 import { AGENTS, agentSpec, learnedOptions, sessionModels, sessionOptions, type AcpSession, type AcpAgentSpec } from './acpagents.ts';
 import { acpBin, acpLoginCommand, authMethodsOf, learnedAll, mayProbe, notInstalled, probe } from './acpprobe.ts';
@@ -134,7 +135,7 @@ export const KINDS: Record<Kind, KindInfo> = {
     fixedUrl: true,
     key: 'OPENROUTER_API_KEY',
     models: ['moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.4', 'deepseek/deepseek-v4-pro', 'deepseek/deepseek-v4.1-flash', 'qwen/qwen3-coder-next', 'openai/gpt-oss-120b'],
-    hint: 'Any model on OpenRouter, also open-source models. Runs on Claude Code, or on Taskdesk\'s own agent loop without it.',
+    hint: 'Any model on OpenRouter, also open-source models. Runs on Claude Code, or on Dreamshift\'s own agent loop without it.',
   },
   codex: {
     label: 'OpenAI Codex',
@@ -163,8 +164,8 @@ export const KINDS: Record<Kind, KindInfo> = {
     models: [''],
     hint: 'A coding agent that speaks the Agent Client Protocol (Kiro, OpenCode, Cursor, Gemini CLI, GitHub Copilot, Grok Build, Pi, goose, Qwen Code, …), signed in with its own account.',
   },
-  ollama: { label: 'Ollama', engine: 'claude', baseUrl: 'http://127.0.0.1:11434', keyOptional: true, models: [], hint: 'Local models in Ollama (0.14 or newer). Runs on Claude Code, or on Taskdesk\'s own agent loop without it.' },
-  lmstudio: { label: 'LM Studio', engine: 'claude', baseUrl: 'http://127.0.0.1:1234', keyOptional: true, models: [], hint: 'Local models in LM Studio (0.4.1 or newer, server on). Runs on Claude Code, or on Taskdesk\'s own agent loop without it.' },
+  ollama: { label: 'Ollama', engine: 'claude', baseUrl: 'http://127.0.0.1:11434', keyOptional: true, models: [], hint: 'Local models in Ollama (0.14 or newer). Runs on Claude Code, or on Dreamshift\'s own agent loop without it.' },
+  lmstudio: { label: 'LM Studio', engine: 'claude', baseUrl: 'http://127.0.0.1:1234', keyOptional: true, models: [], hint: 'Local models in LM Studio (0.4.1 or newer, server on). Runs on Claude Code, or on Dreamshift\'s own agent loop without it.' },
   anthropic: { label: 'Custom endpoint', engine: 'claude', baseUrl: '', keyOptional: true, models: [], hint: 'Any Anthropic-compatible API (a LiteLLM proxy, a gateway, the Anthropic API with a key).' },
 };
 
@@ -393,7 +394,7 @@ export function addProvider(input: { kind: string; name?: string; baseUrl?: stri
     id,
     kind,
     // Subscription accounts (Codex, Antigravity) never get custom/numbered names: they are identified by email.
-    name: kind === 'codex' || kind === 'antigravity' ? label : (input.name ?? '').trim().slice(0, 40) || (id === base ? label : `${label} ${id.split('-').pop()}`),
+    name: kind === 'codex' || kind === 'antigravity' ? label : clip((input.name ?? '').trim(), 40) || (id === base ? label : `${label} ${id.split('-').pop()}`),
     ...(spec ? { agent: spec.id } : {}),
     ...(baseUrl ? { baseUrl } : {}),
     ...(key ? { key } : {}),
@@ -484,6 +485,7 @@ export async function removeProvider(id: string) {
     lastAccountNumber(p.kind, list, true);
     if (!perPerson()) {
       if (p.kind === 'codex') fs.rmSync(codexFolder(id), { recursive: true, force: true });
+      if (p.kind === 'antigravity') fs.rmSync(agyFolder(id), { recursive: true, force: true });
     } else {
       // Only the owner can clear their home. Antigravity's empty directory itself has a root-owned parent.
       const cmd = p.kind === 'codex'
@@ -563,7 +565,7 @@ export function storeKeyFor(person: string | null | undefined, name: string, val
 }
 
 /** Multiplayer: the key of this person (null person = nobody's). Elsewhere: readKey. */
-const perPerson = () => isServer() && isMultiplayer();
+export const perPerson = () => isServer() && isMultiplayer();
 export function readKeyFor(name: string | undefined, person?: string | null): string | null {
   if (!perPerson()) return readKey(name);
   return name && person && KEY_NAME.test(name) ? serverSecret(person, name) : null;
@@ -769,17 +771,74 @@ export function orderedAccountsOf(base: string, person: string | null | undefine
   return [...accounts].sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
 }
 
-/** Why another account cannot run here (null: it can): Antigravity's needs a shared server's wrapper, and both need a
- *  wrapper that knows --account. */
+/** Why another account cannot run here (null: it can): on a shared server both need a wrapper that knows --account.
+ *  On a single computer Codex uses CODEX_HOME and Antigravity uses a per-account HOME/GEMINI_HOME with forced file token storage. */
 export function accountProblem(p: { id: string; kind: string }): string | null {
   if (!accountOf(p)) return null;
   if (perPerson()) return wrapperHasAccounts() ? null : 'Another account needs the newest server update (sudo /opt/taskdesk-deploy/scripts/update-server.sh).';
-  return p.kind === 'antigravity' ? 'Another Antigravity account works on a shared Dreamshift server only: Antigravity keeps its sign-in in ~/.gemini alone.' : null;
+  return null;
 }
 
-/** The sign-in command's prefix for another Antigravity account: the wrapper gives the terminal the account's home
- *  (TASKDESK_AGY_HOME), agy alone runs with it as HOME. */
-const agyLoginPrefix = (p: { id: string; kind: string }) => (accountOf(p) ? 'HOME="$TASKDESK_AGY_HOME" ' : '');
+/** Forces Antigravity to keep OAuth tokens in its per-account token file instead of a single shared OS keychain entry. */
+export const AGY_FILE_STORAGE_ENV: Record<string, string> = {
+  AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1',
+  AGY_ACP_FORCE_FILE_STORAGE: '1',
+};
+
+const agyFolder = (account: string) => path.join(os.homedir(), '.antigravity-accounts', account);
+
+const AGY_LINKED_DOTFILES = ['.gitconfig', '.git-credentials', '.ssh', '.npmrc', '.netrc', '.docker', '.config/gh', '.config/git'] as const;
+
+/** This computer: the Antigravity home folder of another account (made when missing, linking git/ssh/npm configs to the real home). */
+function agyHomeHere(account: string): string {
+  const dir = agyFolder(account);
+  const realHome = os.homedir();
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const rel of AGY_LINKED_DOTFILES) {
+    const src = path.join(realHome, rel);
+    const dst = path.join(dir, rel);
+    try {
+      if (!fs.existsSync(src)) continue;
+      fs.lstatSync(dst);
+    } catch {
+      try {
+        fs.mkdirSync(path.dirname(dst), { recursive: true, mode: 0o700 });
+        fs.symlinkSync(src, dst);
+      } catch {
+        // best-effort dotfile link
+      }
+    }
+  }
+  return dir;
+}
+
+/** The env of an Antigravity CLI on this computer: forced file token storage + GEMINI_HOME, and for extra accounts an isolated HOME. */
+export function agyAccountEnv(account: string | undefined): Record<string, string> {
+  if (perPerson()) return {};
+  const realHome = os.homedir();
+  if (!account) return { ...AGY_FILE_STORAGE_ENV, TASKDESK_AGY_HOME: realHome, GEMINI_HOME: path.join(realHome, '.gemini') };
+  const dir = agyHomeHere(account);
+  return {
+    ...AGY_FILE_STORAGE_ENV,
+    HOME: dir,
+    TASKDESK_AGY_HOME: dir,
+    TASKDESK_REAL_HOME: realHome,
+    GEMINI_HOME: path.join(dir, '.gemini'),
+    PNPM_HOME: process.env.PNPM_HOME || path.join(realHome, '.local/share/pnpm'),
+  };
+}
+
+/** The sign-in command's prefix for Antigravity: forced file token storage + per-account HOME/GEMINI_HOME. */
+const agyLoginPrefix = (p: { id: string; kind: string }) => {
+  const account = accountOf(p);
+  const force = 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 AGY_ACP_FORCE_FILE_STORAGE=1 ';
+  if (perPerson()) return `${account ? 'HOME="$TASKDESK_AGY_HOME" GEMINI_HOME="$TASKDESK_AGY_HOME/.gemini" ' : 'GEMINI_HOME="$HOME/.gemini" '}${force}`;
+  if (account) {
+    const dir = agyHomeHere(account);
+    return `HOME=${shellQuote(dir)} TASKDESK_AGY_HOME=${shellQuote(dir)} GEMINI_HOME=${shellQuote(path.join(dir, '.gemini'))} ${force}`;
+  }
+  return `GEMINI_HOME=${shellQuote(path.join(os.homedir(), '.gemini'))} ${force}`;
+};
 
 /** The sign-in command's prefix for another Codex account on this computer (its CODEX_HOME); on a shared server the
  *  wrapper sets it for the terminal instead. */
@@ -901,7 +960,7 @@ function codexRpc(bin: string, person: string | null | undefined, method: string
 }
 
 /** Match replies by id, since the local identity can arrive before the network limits. */
-function codexRequests(bin: string, person: string | null | undefined, methods: string[], timeout: number, account?: string): Promise<unknown[]> {
+function codexRequests(bin: string, person: string | null | undefined, methods: string[], timeout: number, account?: string, params: Record<string, unknown>[] = []): Promise<unknown[]> {
   const results = new Array<unknown>(methods.length);
   const pending = new Set(methods.map((_, index) => index + 2));
   return new Promise((resolve) => {
@@ -942,7 +1001,7 @@ function codexRequests(bin: string, person: string | null | undefined, methods: 
           if (msg.error) return done();
           child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n`);
           methods.forEach((method, index) => {
-            child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id: index + 2, method, params: {} })}\n`);
+            child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id: index + 2, method, params: params[index] ?? {} })}\n`);
           });
         } else if (typeof msg.id === 'number' && pending.delete(msg.id)) {
           results[msg.id - 2] = msg.error ? null : msg.result;
@@ -952,6 +1011,52 @@ function codexRequests(bin: string, person: string | null | undefined, methods: 
     });
     child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'taskdesk', version: '0.1.0' }, capabilities: {} } })}\n`);
   });
+}
+
+/** The access token of `person`'s own Codex ChatGPT login (its `auth.json`, read as them), for the token broker
+ *  (codextokens.ts): the token, the ChatGPT account id, the plan and the token's expiry (ms, from the JWT). Null when
+ *  there is none (no file, an API key login, no access token). The token only goes back to the broker in memory:
+ *  never log it or put it into an event. */
+export async function readCodexTokens(person: string, account?: string): Promise<{ accessToken: string; chatgptAccountId: string; chatgptPlanType: string | null; exp: number | null } | null> {
+  if (!perPerson()) return null;
+  const script = `
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const os = require('node:os');
+    const claims = (jwt) => { try { return JSON.parse(Buffer.from(String(jwt).split('.')[1], 'base64url').toString('utf8')); } catch { return {}; } };
+    let out = null;
+    try {
+      const d = JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json'), 'utf8'));
+      const t = d && d.auth_mode !== 'apikey' ? d.tokens : null;
+      if (t && typeof t.access_token === 'string' && t.access_token) {
+        const a = claims(t.access_token);
+        const auth = claims(t.id_token)['https://api.openai.com/auth'] || a['https://api.openai.com/auth'] || {};
+        const id = typeof t.account_id === 'string' && t.account_id ? t.account_id : auth.chatgpt_account_id;
+        if (typeof id === 'string' && id) out = { accessToken: t.access_token, chatgptAccountId: id, chatgptPlanType: typeof auth.chatgpt_plan_type === 'string' ? auth.chatgpt_plan_type : null, exp: typeof a.exp === 'number' ? a.exp * 1000 : null };
+      }
+    } catch {}
+    process.stdout.write('\\n@@codex-tokens@@' + JSON.stringify(out) + '\\n');
+  `;
+  const r = await cliRun('pty', null, ['-c', 'exec node -e ' + shq(script)], person, 10_000, undefined, account);
+  const at = r.out.lastIndexOf('@@codex-tokens@@');
+  if (!r.ok || at < 0) return null;
+  try {
+    const line = r.out.slice(at + '@@codex-tokens@@'.length).split(/\r?\n/, 1)[0];
+    const v = JSON.parse(line) as { accessToken?: unknown; chatgptAccountId?: unknown; chatgptPlanType?: unknown; exp?: unknown } | null;
+    if (!v || typeof v.accessToken !== 'string' || typeof v.chatgptAccountId !== 'string') return null;
+    return { accessToken: v.accessToken, chatgptAccountId: v.chatgptAccountId, chatgptPlanType: typeof v.chatgptPlanType === 'string' ? v.chatgptPlanType : null, exp: typeof v.exp === 'number' ? v.exp : null };
+  } catch {
+    return null;
+  }
+}
+
+/** Has Codex renew the person's own ChatGPT login now (`account/read` with `refreshToken`: Codex's normal refresh-token
+ *  flow, written to that login's auth.json). True when Codex answered with an account. codexfresh.ts calls it. */
+export async function renewCodexLogin(person: string | null | undefined, account?: string): Promise<boolean> {
+  const bin = codexCli();
+  if (!bin) return false;
+  const [r] = await codexRequests(bin, person, ['account/read'], 30_000, account, [{ refreshToken: true }]);
+  return !!(r && typeof r === 'object' && (r as { account?: unknown }).account);
 }
 
 /** One model of Codex's `model/list` (app-server protocol v2 `Model`, Codex 0.174): the fields Dreamshift reads. */
@@ -1073,7 +1178,7 @@ async function probeAgyCatalog(p: Provider, person?: string | null): Promise<Agy
   try {
     const child = who && perPerson()
       ? runAs(who, 'agy', ['acp'], { cwd, secrets, account })
-      : spawn(bin, ['acp'], { cwd, env: { ...cleanEnv(), ...secrets }, stdio: ['pipe', 'pipe', 'pipe'] });
+      : spawn(bin, ['acp'], { cwd, env: { ...cleanEnv(), ...agyAccountEnv(account), ...secrets }, stdio: ['pipe', 'pipe', 'pipe'] });
     const acp = new Acp(child, () => {}, (method, params) => method === 'session/request_permission' ? rejectPermission(params) : null, 'Antigravity');
     const timer = setTimeout(() => child.kill('SIGTERM'), 10_000);
     try {
@@ -1217,8 +1322,6 @@ export async function clearDuplicateAccountLogin(p: Provider, person: string | n
   const target = expectedEmail.trim().toLowerCase();
   if (!target || (p.kind !== 'antigravity' && p.kind !== 'codex')) return false;
   const account = accountOf(p);
-  // A single-user computer supports Codex's own CODEX_HOME account folders; Antigravity's need a shared server's wrapper.
-  if (!perPerson() && account && p.kind === 'antigravity') return false;
   if (p.kind === 'antigravity') {
     const script = `
       const fs = require('node:fs');
@@ -1236,7 +1339,7 @@ export async function clearDuplicateAccountLogin(p: Provider, person: string | n
     `;
     const r = perPerson()
       ? await cliRun('pty', null, ['-c', 'exec node -e ' + shq(script)], person, 4000, undefined, account)
-      : await run(process.execPath, ['-e', script], 4000);
+      : await run(process.execPath, ['-e', script], 4000, agyAccountEnv(account));
     if (r.ok && r.out.trim() === 'cleared') {
       invalidateProviderStatus(p.id);
       return true;
@@ -1265,9 +1368,17 @@ export async function googleAccountPlan(person: string | null | undefined, accou
   if (c?.pending) return c.pending;
   const read = async (): Promise<{ id: string; name: string } | null> => {
     if (!perPerson()) {
-      if (account) return null; // another Antigravity account runs on a shared server only (accountProblem)
-      const { googlePlan } = await import('../kit/lib/plans.mjs');
-      return (await googlePlan()) as { id: string; name: string } | null;
+      if (!account) {
+        const { googlePlan } = await import('../kit/lib/plans.mjs');
+        return (await googlePlan()) as { id: string; name: string } | null;
+      }
+      const lib = JSON.stringify(path.join(kitDir(), 'lib', 'plans.mjs'));
+      const script = `import(${lib}).then((m) => m.googlePlan()).then((p) => process.stdout.write(JSON.stringify(p ?? null))).catch(() => { process.exitCode = 1; });`;
+      const r = await run(process.execPath, ['-e', script], 45_000, agyAccountEnv(account));
+      if (!r.ok) throw new Error('no plan');
+      const line = r.out.trim().split('\n').pop() ?? 'null';
+      const j = JSON.parse(line) as { id?: unknown; name?: unknown } | null;
+      return j && typeof j.id === 'string' && j.id ? { id: j.id, name: typeof j.name === 'string' && j.name ? j.name : j.id } : null;
     }
     const lib = JSON.stringify(path.join(kitDir(), 'lib', 'plans.mjs'));
     const script = `import(${lib}).then((m) => m.googlePlan()).then((p) => process.stdout.write(JSON.stringify(p ?? null))).catch(() => { process.exitCode = 1; });`;
@@ -1289,6 +1400,55 @@ export function googlePlanCached(person: string | null | undefined, account?: st
   return c?.plan?.name ?? undefined;
 }
 
+/**
+ * Plain facts about a Codex or Antigravity login file at the moment a turn found it signed out (authevents.ts, the
+ * sign-in log): whether it is there, its size and change time, Codex's `last_refresh`, Antigravity's expiry and whether
+ * a refresh token is present. Never a token value. Runs as the person (shared server) in the account's own home.
+ * Empty when it cannot be read (another place, no person, a shared sign-in).
+ */
+export async function loginFileFacts(p: { id: string; kind: string }, person: string | null | undefined): Promise<Record<string, string | number | boolean | null>> {
+  if (p.kind !== 'codex' && p.kind !== 'antigravity') return {};
+  const account = accountOf(p);
+  const script = `
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const os = require('node:os');
+    const kind = ${JSON.stringify(p.kind)};
+    const file = kind === 'codex'
+      ? path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json')
+      : path.join(process.env.TASKDESK_AGY_HOME || os.homedir(), '.gemini/antigravity-cli/antigravity-oauth-token');
+    const out = { file: kind === 'codex' ? 'auth.json' : 'antigravity-oauth-token' };
+    try {
+      const st = fs.statSync(file);
+      out.exists = true; out.size = st.size; out.mtime = st.mtimeMs;
+      const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (kind === 'codex') {
+        out.lastRefresh = typeof d.last_refresh === 'string' ? Date.parse(d.last_refresh) || null : null;
+        out.hasRefreshToken = !!(d.tokens && d.tokens.refresh_token);
+        out.apiKey = !!d.OPENAI_API_KEY;
+        out.authMode = typeof d.auth_mode === 'string' ? d.auth_mode : (d.tokens ? 'chatgpt' : (d.OPENAI_API_KEY ? 'apikey' : null));
+      } else {
+        const t = d.token && typeof d.token === 'object' ? d.token : d;
+        const exp = t.expiry || t.expiry_date || t.expires_at || t.expiresAt;
+        out.expiry = typeof exp === 'number' ? exp : (typeof exp === 'string' ? Date.parse(exp) || null : null);
+        out.hasRefreshToken = !!(t.refresh_token || t.refreshToken);
+        out.keys = Object.keys(t).sort().join(',');
+      }
+    } catch (e) { out.exists = out.exists || false; out.error = String(e && e.code || e && e.name || 'unreadable'); }
+    process.stdout.write(JSON.stringify(out));
+  `;
+  const r = perPerson()
+    ? await cliRun('pty', null, ['-c', 'exec node -e ' + shq(script)], person, 4000, undefined, account)
+    : await run(process.execPath, ['-e', script], 4000, p.kind === 'codex' ? codexAccountEnv(account) : agyAccountEnv(account));
+  if (!r.ok) return {};
+  try {
+    const facts = JSON.parse(r.out.slice(r.out.indexOf('{'))) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(facts).filter(([, v]) => v === null || ['string', 'number', 'boolean'].includes(typeof v))) as Record<string, string | number | boolean | null>;
+  } catch {
+    return {};
+  }
+}
+
 export async function googleAccountEmail(person: string | null | undefined, account?: string): Promise<string | undefined> {
   const script = `
     const fs = require('node:fs');
@@ -1302,7 +1462,7 @@ export async function googleAccountEmail(person: string | null | undefined, acco
   `;
   const r = perPerson()
     ? await cliRun('pty', null, ['-c', 'exec node -e ' + shq(script)], person, 4000, undefined, account)
-    : await run(process.execPath, ['-e', script], 4000);
+    : await run(process.execPath, ['-e', script], 4000, agyAccountEnv(account));
   return r.ok ? providerEmail(r.out.trim()) : undefined;
 }
 
@@ -1310,8 +1470,8 @@ export async function googleAccountEmail(person: string | null | undefined, acco
  *  own sign-in in their home), else this user with `bin`. */
 function cliRun(mode: 'agy' | 'codex' | 'pty', bin: string | null, args: string[], person: string | null | undefined, timeout: number, env?: Record<string, string>, account?: string): Promise<{ ok: boolean; out: string }> {
   if (!perPerson()) {
-    if (account && mode === 'agy') return Promise.resolve({ ok: false, out: 'Another Antigravity account works on a shared Dreamshift server only.' });
-    return bin ? run(bin, args, timeout, { ...(env ?? {}), ...(mode === 'codex' ? codexAccountEnv(account) : {}) }) : Promise.resolve({ ok: false, out: `${mode} is not installed` });
+    const acctEnv = mode === 'codex' ? codexAccountEnv(account) : mode === 'agy' ? agyAccountEnv(account) : {};
+    return bin ? run(bin, args, timeout, { ...acctEnv, ...(env ?? {}) }) : Promise.resolve({ ok: false, out: `${mode} is not installed` });
   }
   const who = person ? getPerson(person) : undefined;
   if (!who) return Promise.resolve({ ok: false, out: 'No person to run as.' });
@@ -2043,9 +2203,8 @@ export function providerCatalog(): CatalogEntry[] {
       ...(KIND_DOCS[kind] ? { docs: KIND_DOCS[kind] } : {}),
       ...(installed !== undefined ? { installed } : {}),
       ...(installed === false && server && script ? { install: `sudo ${DEPLOY}/scripts/${script}` } : {}),
-      // Codex keeps each account in its own CODEX_HOME; Antigravity's extra accounts need a shared server (its wrapper
-      // mounts the account's folder over ~/.gemini), see accountProblem.
-      multi: kind === 'openrouter' || kind === 'anthropic' || kind === 'ollama' || kind === 'lmstudio' || kind === 'codex' || (kind === 'antigravity' && (DEMO || perPerson())),
+      // Both Codex (CODEX_HOME) and Antigravity (per-account HOME/GEMINI_HOME + forced file token storage) support multiple accounts everywhere.
+      multi: kind === 'openrouter' || kind === 'anthropic' || kind === 'ollama' || kind === 'lmstudio' || kind === 'codex' || kind === 'antigravity',
       ...(kind === 'codex' || kind === 'antigravity' ? { account: true } : {}),
     };
   });

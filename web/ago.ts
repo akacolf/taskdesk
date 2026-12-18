@@ -25,13 +25,18 @@ export function agoText(at: number, now: number, opts?: { seconds?: boolean; dat
     if (m < 60) return t("{n} min ago", { n: m });
     const h = Math.round(s / 3600);
     if (h < 24) return t("{n} h ago", { n: h });
-    // Another year's date names its year: "5 Jan" seen on 3 Jan 2027 would read as two days ago.
-    const year = new Date(at).getFullYear() !== new Date(now).getFullYear();
-    return new Date(at).toLocaleDateString(uiLocale(), { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}) });
+    return dayMonth(at, now);
   }
   const m = Math.round((now - at) / 60_000);
   if (m < 1) return t("just now");
   if (m < 60) return t("{n} min ago", { n: m });
   const h = Math.round(m / 60);
   return h < 48 ? t("{n} h ago", { n: h }) : t("{n} d ago", { n: Math.round(m / 1440) });
+}
+
+/** "18 Dec" for a day of this year; another year's day names its year ("20 Dec 2025"), so "5 Jan" seen on
+ *  3 Jan 2027 never reads as two days ago. `locale`: the UI's (uiLocale) unless the caller has its own. */
+export function dayMonth(at: number, now: number, locale: string | string[] | undefined = uiLocale()): string {
+  const year = new Date(at).getFullYear() !== new Date(now).getFullYear();
+  return new Date(at).toLocaleDateString(locale, { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}) });
 }

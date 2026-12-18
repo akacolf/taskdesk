@@ -6,6 +6,7 @@ import type { ChatEvent, Task } from './store.ts';
 import { costOf, paidOf, paidPerUse, tokensOfRow, type LedgerRow, type UsageRow } from './usagelog.ts';
 import { botDirOf, slugOf } from '../web/botdir.ts';
 import { instantOf, wallOf } from '../web/wallclock.ts';
+import { clip } from '../web/imagerefs.ts';
 
 /** Optional AI usage limit (provider-agnostic across all AI engines; off by default).
  *  `subscription`: percentage of the owner's weekly subscription capacity (`1..100`).
@@ -107,7 +108,8 @@ export function subscriptionPctFrom(ids: Set<string>, sl: SubLedger, planPct?: P
     const live = planPct?.[k];
     let pct: number;
     if (typeof live === 'number' && Number.isFinite(live) && live >= 0) {
-      const share = o.cost > 0 ? Math.min(1, b.cost / o.cost) : o.tok > 0 ? Math.min(1, b.tok / o.tok) : 0;
+      // Cost when both have one; tokens when the Bot's model has no list price (cost 0) but the owner's rows do.
+      const share = o.cost > 0 && b.cost > 0 ? Math.min(1, b.cost / o.cost) : o.tok > 0 ? Math.min(1, b.tok / o.tok) : 0;
       pct = live * share;
     } else if (b.cost > 0) {
       pct = (b.cost / WEEKLY_SUBSCRIPTION_FALLBACK_USD) * 100;
@@ -205,7 +207,8 @@ export function raisesBudget(prev: Pick<Bot, 'budget'> | null | undefined, next:
  * an error text for bad input. `metric` is the agent's status line; `off: true` is handled by the caller.
  */
 export function botFrom(body: Record<string, unknown>, prev: Bot | null | undefined, taskId: string, now = Date.now(), existingFaces: string[] = []): Bot | { error: string } {
-  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : undefined);
+  // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+  const str = (v: unknown, max: number) => (typeof v === 'string' ? clip(v.trim(), max) : undefined);
   const name = str(body.name, 40) ?? prev?.name;
   if (!name) return { error: 'Give the Bot a name.' };
   const job = str(body.job, 600) ?? prev?.job;
@@ -427,7 +430,8 @@ export function assistantStats(
   const since = weekStart(now, tz);
   const week = chat.filter((e) => e.at >= since);
   const jobs = t.workflow?.jobs ?? [];
-  const routines = jobs.map((j) => ({ cron: j.cron, what: j.title || (j.prompt.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim().slice(0, 90), nextRunAt: j.paused ? null : (j.nextRunAt ?? null), paused: !!j.paused }));
+  // The prompt line with clip: a limit inside an emoji drops one character, never half a surrogate pair.
+  const routines = jobs.map((j) => ({ cron: j.cron, what: j.title || clip((j.prompt.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim(), 90), nextRunAt: j.paused ? null : (j.nextRunAt ?? null), paused: !!j.paused }));
   const next = routines.map((r) => r.nextRunAt).filter((n): n is number => !!n);
   const fromYou = week.filter((e) => e.from === 'person').length;
   const fromAssistant = week.length - fromYou;

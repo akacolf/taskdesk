@@ -4,7 +4,8 @@ import SwiftUI
 
 /// What each kind of approval does on Approve (Face ID) and Deny, in one place: the approval popup
 /// (ApprovalPrompt.swift) and the pages in Settings (Protected, Your Mac) call the same code.
-/// Every approve returns what to tell the person, or nil when Face ID was cancelled (nothing happened).
+/// Every approve returns what to tell the person, or nil when Face ID was cancelled (nothing happened). `authed` runs the
+/// moment Face ID or Touch ID passed, before the calls to Dreamshift: the popup then shows that it is being approved.
 @MainActor
 enum ApproveActions {
     typealias Note = (ok: Bool, text: String)
@@ -12,7 +13,7 @@ enum ApproveActions {
     // MARK: Protected connectors (server/vault.ts)
 
     /// Face ID reads the sign-in; it mints an access token at the provider (read only, or with writing), which goes to Dreamshift.
-    static func connector(api: API, _ g: VaultGrant, _ page: VaultPage) async -> Note? {
+    static func connector(api: API, _ g: VaultGrant, _ page: VaultPage, authed: @MainActor () -> Void = {}) async -> Note? {
         // A connector whose key or sign-in stays on the server: Face ID, then the approval alone (nothing to mint).
         if let acc = page.accounts.first(where: { $0.id == g.account }), acc.isServerConnector {
             let name = acc.connector ?? g.account
@@ -20,6 +21,7 @@ enum ApproveActions {
             do {
                 try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
             } catch { return nil }
+            authed()
             do {
                 _ = try await api.send("/api/vault/grants/\(g.id)/approve", method: "POST", body: [:], timeout: 20)
                 return (true, tr("Approved until {time}.", ["time": Date().addingTimeInterval(Double(g.minutes * 60)).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))]))
@@ -34,6 +36,7 @@ enum ApproveActions {
         do {
             let write = g.mode == "write"
             let refresh = try await VaultKeychain.read(acc, reason: (write ? tr("Read and write access to {name} for {n} min", ["name": acc.connector ?? acc.email, "n": g.minutes]) : tr("Read access to {name} for {n} min", ["name": acc.connector ?? acc.email, "n": g.minutes])) + ": \(g.reason)")
+            authed()
             // A read approval asks for this app's own read scopes, never the server's, and refuses a token with more.
             let scope = try write ? (p.access?["write"] ?? p.accessScope["read"] ?? "") : VaultOAuth.readScopes(p.id).joined(separator: " ")
             var t: VaultOAuth.Token
@@ -77,7 +80,7 @@ enum ApproveActions {
     }
 
     /// Face ID once, then each sealed token of the request opens here and goes to Dreamshift for this request only.
-    static func login(api: API, _ g: LoginGrantItem, _ page: WebLoginsPage) async -> Note? {
+    static func login(api: API, _ g: LoginGrantItem, _ page: WebLoginsPage, authed: @MainActor () -> Void = {}) async -> Note? {
         // A token this phone knows as an item vault's (or its own token of a vault it added) never goes to Dreamshift,
         // whatever the request says: only on-request tokens are handed over (docs/logins.md).
         ItemVaults.learn(page)
@@ -91,6 +94,7 @@ enum ApproveActions {
         do {
             try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
         } catch { return nil }
+        authed()
         do {
             var body: [String: Any] = ["rev": g.rev ?? 1]
             var afterChange: [String] = []
@@ -227,11 +231,12 @@ enum ApproveActions {
 
     // MARK: SMS codes (server/smscode.ts)
 
-    static func sms(api: API, _ r: SMSRequest, code: String, typed: Bool, sender: String?) async -> Note? {
+    static func sms(api: API, _ r: SMSRequest, code: String, typed: Bool, sender: String?, authed: @MainActor () -> Void = {}) async -> Note? {
         let ctx = LAContext()
         do {
             guard try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: tr("Send the SMS code to {site}", ["site": r.site]) + ": \(r.reason)") else { return nil }
         } catch { return nil }
+        authed()
         do {
             var body: [String: Any] = ["code": code, "via": typed ? "typed" : "automation"]
             if let sender { body["sender"] = sender }
@@ -243,12 +248,13 @@ enum ApproveActions {
 
     // MARK: Your Mac (server/macguard.ts)
 
-    static func mac(api: API, _ g: MacGrantItem) async -> Note? {
+    static func mac(api: API, _ g: MacGrantItem, authed: @MainActor () -> Void = {}) async -> Note? {
         do {
             let window = MacGuardKey.window
             let text = MacGuardKey.grantText(g, window: window)
             let reason = (window == 0 ? tr("Let the server use your computer ({scope}) for this step", ["scope": g.scopeText]) : tr("Open your computer to the server for all chats for {time}", ["time": MacGuardKey.windowText(window)])) + ": \(g.reason)"
             let signature = try await MacGuardKey.sign(text, reason: reason)
+            authed()
             _ = try await api.send("/api/vault/mac/\(g.id)/approve", method: "POST", body: ["text": text, "signature": signature], timeout: 40)
             return (true, window == 0 ? tr("Approved for this step.") : tr("Your computer is open for all chats until {time}.", ["time": Date().addingTimeInterval(Double(window * 60)).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))]))
         } catch MacGuardKey.Failure.cancelled {

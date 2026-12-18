@@ -38,6 +38,8 @@ test('addQuestion / answerQuestion: ids, option, cap, a second answer replaces t
   assert.equal(a[0].aAt, 9);
   assert.ok(!hasOpenQuestion(a));
   assert.equal(answerQuestion(a, question.id, { text: 'Better.' })![0].a, 'Better.');
+  // A long answer cut at 6,000 keeps a whole emoji: half a surrogate is invalid text for the apps.
+  assert.equal(answerQuestion(a, question.id, { text: `${'x'.repeat(5999)}📅tail` })![0].a, 'x'.repeat(5999));
   assert.equal(answerQuestion(a, 'nope', { text: 'x' }), null);
   assert.equal(addQuestion(undefined, { q: 'whole card', option: -1 }).question.option, undefined);
   assert.equal(answerFromChat(['Not logged in · Please run /login']), null, 'an engine error line is never an answer');

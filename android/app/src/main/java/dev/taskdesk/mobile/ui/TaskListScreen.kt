@@ -234,6 +234,9 @@ fun TaskListScreen(
     fixingSystem: Boolean = false,
     onFixSystem: (() -> Unit)? = null,
     onHideSystem: (() -> Unit)? = null,
+    /** Admins: the Dreamshift network notice (ServerInfo.meshNotice, the web's banner); null: none or closed. */
+    meshNotice: dev.taskdesk.mobile.ServerInfo.MeshNotice? = null,
+    onCloseMesh: () -> Unit = {},
     /** Two saved servers or more: the current one's name under the title, a tap lists them to switch (or add one). */
     servers: ServerChoice? = null,
     /** The person's projects (Projects.kt): while they sort by projects, the rows go under a heading per project. */
@@ -407,6 +410,7 @@ fun TaskListScreen(
                     onHide = if (systemNotice.canHide) onHideSystem else null,
                 )
             }
+            if (pick == null && meshNotice != null) MeshNoticeBanner(meshNotice, onCloseMesh)
             // The first read after coming to the front (the iPhone's "Updating…"), else offline or the last error.
             if (updating && !offline && tasks.isNotEmpty()) ShimmerText(tr("Updating…"), Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
             else if (offline) Text(tr("Offline · view only"), color = p.inkFaint, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -923,6 +927,32 @@ private fun SystemNoticeBanner(
             IconButton(onClick = onHide, modifier = Modifier.size(28.dp)) {
                 Icon(Icons.Filled.Close, contentDescription = tr("Hide until tomorrow"), tint = p.danger.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
             }
+        }
+    }
+}
+
+/** The admins' Dreamshift network notice above the task list (ServerInfo.meshNotice, the web's banner and the iPhone's
+ *  MeshNoticeBanner): why the server has no network yet, with the command as a copy line, or once that it switched. */
+@Composable
+private fun MeshNoticeBanner(note: dev.taskdesk.mobile.ServerInfo.MeshNotice, onClose: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(p.surfaceStrong)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(note.title, color = if (note.command != null) p.warn else p.info, style = MaterialTheme.typography.labelLarge)
+            Text(note.text, color = p.inkMuted, style = MaterialTheme.typography.bodySmall)
+            note.command?.let { Markdown("`$it`") }
+        }
+        IconButton(onClick = onClose) {
+            Icon(Icons.Filled.Close, contentDescription = if (note.command != null) tr("Not now") else tr("Close"), tint = p.inkMuted, modifier = Modifier.size(16.dp))
         }
     }
 }

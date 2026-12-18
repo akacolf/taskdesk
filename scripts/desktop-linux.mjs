@@ -181,7 +181,7 @@ Depends: ${DEB_DEPENDS}
 Recommends: google-chrome-stable | chromium | chromium-browser
 Section: devel
 Priority: optional
-Homepage: https://github.com/taskdeskdev/taskdesk
+Homepage: https://github.com/dreamshiftdev/dreamshift
 Description: Dreamshift desktop app (formerly Taskdesk)
  The desktop app of Dreamshift: background Claude Code agents that work until
  they are done or need you. It shows your Dreamshift server in a window.
@@ -221,7 +221,7 @@ Version: ${version}
 Release: 1
 Summary: Dreamshift desktop app (formerly Taskdesk)
 License: MIT
-URL: https://github.com/taskdeskdev/taskdesk
+URL: https://github.com/dreamshiftdev/dreamshift
 AutoReqProv: no
 Requires: ${RPM_REQUIRES}
 

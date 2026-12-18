@@ -514,5 +514,13 @@
   "Leave": "Salir",
   "Stay": "Quedarse",
   "{site} says": "{site} dice",
-  "This page says": "Esta página dice"
+  "This page says": "Esta página dice",
+  "This server now uses the Dreamshift network": "Este servidor ahora usa la red de Dreamshift",
+  "Pair your phone and other computers again: Settings › Environments › Add": "Vuelve a vincular tu teléfono y otros ordenadores: Ajustes › Entornos › Añadir",
+  "No Dreamshift network on this server": "Sin red de Dreamshift en este servidor",
+  "{reason}. Run this command on the server, then pair your phone and other computers again: Settings › Environments › Add": "{reason}. Ejecuta este comando en el servidor y luego vuelve a vincular tu teléfono y otros ordenadores: Ajustes › Entornos › Añadir",
+  "Port 443 is already used by another program": "El puerto 443 ya lo usa otro programa",
+  "The server has no public IPv4 address": "El servidor no tiene una dirección IPv4 pública",
+  "Port 443 is blocked from outside by a firewall in front of the server": "El puerto 443 está bloqueado desde fuera por un cortafuegos delante del servidor",
+  "The server could not set up the Dreamshift network": "El servidor no pudo configurar la red de Dreamshift"
 }

@@ -96,7 +96,7 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
-private fun clock(ms: Double) = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ms.toLong()))
+private fun clock(ms: Double) = DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(ms.toLong()))
 private fun left(until: Double?, now: Long): String? {
     until ?: return null
     val s = ((until - now) / 1000).toLong().coerceAtLeast(0)
@@ -222,7 +222,7 @@ fun ProtectedScreen(vm: VaultModel, isServer: Boolean = false, offline: Boolean 
         item {
             SettingsRow(
                 tr(dev.taskdesk.mobile.SettingsTree.rowKey(dev.taskdesk.mobile.SettingsTree.Passwords.KEYS)),
-                value = if (keysNeed > 0) tr("{n} need you", "n" to keysNeed) else tr("Keys for programs and connectors"),
+                value = if (keysNeed == 1) tr("1 needs you") else if (keysNeed > 0) tr("{n} need you", "n" to keysNeed) else tr("Keys for programs and connectors"),
             ) { keys = true }
         }
         if (pg == null) { if (error == null) item { SkeletonRows(4, leading = SkeletonLeading.ICON, trailing = SkeletonTrailing.CHEVRON) }; return@Page }
@@ -1049,6 +1049,7 @@ fun ApprovalPopup(vm: VaultModel) {
     val front by vm.front.collectAsState()
     val busy by vm.busy.collectAsState()
     val result by vm.result.collectAsState()
+    val working by vm.working.collectAsState()
     val window by vm.window.collectAsState()
     val all = vm.pending(page)
     val shown = all.filter { it.id !in later }.let { l -> front?.let { f -> l.sortedBy { if (it.id == f || it.id.substringAfter(':') == f) 0 else 1 } } ?: l }
@@ -1061,12 +1062,18 @@ fun ApprovalPopup(vm: VaultModel) {
                 vm.dismissResult()
             }
         }
-        AlertDialog(onDismissRequest = close, title = { Text(if (r.second.ok) tr("Done") else tr("Not done")) }, text = { Text(r.second.text) },
+        AlertDialog(onDismissRequest = close, icon = { ApprovalOutcomeIcon(r.second.ok, r.second.denied) },
+            title = { Text(if (!r.second.ok) tr("Not done") else if (r.second.denied) tr("Denied") else tr("Approved")) }, text = { Text(r.second.text) },
             dismissButton = { if (retry) TextButton(onClick = close, enabled = busy == null) { Text(tr("Later")) } },
             confirmButton = {
                 if (retry) TextButton(onClick = vm::retryApproval, enabled = busy == null) { Text(tr("Try again"), modifier = Modifier.busy(busy == r.first)) }
                 else TextButton(onClick = close) { Text("OK") }
             })
+        return
+    }
+    // Between the approval and its outcome: say at once that it went through and is being completed.
+    working?.let { w ->
+        ApprovalWorkingDialog(w) { vm.putOff(w.id); vm.working.value = null }
         return
     }
     // The request on screen stays exactly as first shown until it is decided or gone: a refresh never swaps it (or its

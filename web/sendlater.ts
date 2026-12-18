@@ -217,10 +217,14 @@ const newAttempt = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${
 
 // One key per send attempt and conversation (`scope`), kept until the service answered: a retry after a lost answer
 // sends the same key, and the service returns the send it already has instead of making a second one. Any answer
-// (the send, or an error the service gave) ends the attempt (`endAttempt`); the next Send is a new one. A changed text
-// (`what`: the body as sent) is a new attempt too.
+// (the send, or an error the service gave) ends the attempt (`endAttempt`); the next Send is a new one.
+// Changing the text or sending options also starts a new attempt.
 const attempts = new Map<string, { key: string; what: string }>();
-export function attemptKey(scope: string, what = ""): string {
+export function attemptKey(
+  scope: string,
+  request: { kind: OutKind; thread?: string; source?: string; body: OutBody; sendAt?: number; remind?: Remind },
+): string {
+  const what = JSON.stringify(request);
   const a = attempts.get(scope);
   if (a && a.what === what) return a.key;
   const key = newAttempt();

@@ -8,7 +8,7 @@
 // the whole first line and another line follows (e.g. a fresh scheduled run or care repair preamble), the summary is
 // that next non-blank line. The opened row keeps the whole text.
 
-const HEADER = /^\[Dreamshift(?: [^:\]\n]{1,40})?:\s*([^\]\n]*)\]/;
+const HEADER = /^\[(?:Dreamshift|Taskdesk)(?: [^:\]\n]{1,40})?:\s*([^\]\n]*)\]/; // Taskdesk: prompts from before the rename (#4736)
 
 /** When a bracketed preamble contains internal instructions after the first sentence, keep only that first sentence. */
 function firstSentence(s: string): string {
@@ -55,7 +55,8 @@ export function errorSummary(text: string): string {
   return s;
 }
 
-/** A scheduled job's short name from its prompt: the first sentence, without its final period and, when long, without
+/** A scheduled job's short name from its prompt (iOS `JobNames` in NoteRow.swift, Android `JobNames` in NoteRow.kt; all three run
+ *  jobNameCases and jobTitleCases of originsummary.cases.json): the first sentence, without its final period and, when long, without
  *  a trailing "(…)", cut at a word (at most `max` characters, "…" when cut). The server's fallback when no model named
  *  the job, and the chat's Automation row. */
 export function jobNameFromPrompt(prompt: string, max = 48): string {
@@ -63,8 +64,9 @@ export function jobNameFromPrompt(prompt: string, max = 48): string {
   let name = first.replace(/[.!?:]+$/, '');
   if (name.length > 40) name = name.replace(/\s*\([^)]*\)$/, '') || name;
   if (name.length <= max) return name;
-  const cut = name.slice(0, max - 1).replace(/\s+\S*$/, '').replace(/[\s,;:(–—-]+$/, '');
-  return `${cut || name.slice(0, max - 1)}…`;
+  const prefix = name.slice(0, max - 1).replace(/\p{Surrogate}$/u, '');
+  const cut = prefix.replace(/\s+\S*$/, '').replace(/[\s,;:(–—-]+$/, '');
+  return `${cut || prefix}…`;
 }
 
 /** A stored job title for display: an older fallback title cut mid-way ("Rent watch for Alex (Example Street 5") loses its

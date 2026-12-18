@@ -51,7 +51,7 @@ import dev.taskdesk.mobile.Pairing
 import dev.taskdesk.mobile.ServerInfo
 import dev.taskdesk.mobile.SettingsRules
 import dev.taskdesk.mobile.SettingsTree
-import dev.taskdesk.mobile.TaskdeskApp
+import dev.taskdesk.mobile.DreamshiftApp
 import dev.taskdesk.mobile.api.AccountUsage
 import dev.taskdesk.mobile.api.BugReportsPage
 import dev.taskdesk.mobile.api.Me
@@ -231,7 +231,7 @@ fun SettingsScreen(
     // A section's row: its value on the right and what a tap opens; null: not shown here now.
     fun row(id: String): Pair<String?, () -> Unit>? = when (id) {
         "behavior" -> SettingsRules.behaviorSummary(autoNext, me?.workingChip == true, false, false) to { SettingsNav.page = "behavior" }
-        "notifications" -> dev.taskdesk.mobile.push.NotifyKinds.summary(TaskdeskApp.pushBuilt, osAllowed, pushOn, pushOff) to { SettingsNav.page = "notifications" }
+        "notifications" -> dev.taskdesk.mobile.push.NotifyKinds.summary(DreamshiftApp.pushBuilt, osAllowed, pushOn, pushOff) to { SettingsNav.page = "notifications" }
         "voice" -> (if (me?.voice == false) tr("Off") else LiveText.name(liveLang)) to { SettingsNav.page = "voice" }
         // App: the app's language, and where links open or the chat's full width when not as by default.
         "app" -> (listOfNotNull(dev.taskdesk.mobile.I18n.lang.native, if (linksInApp) tr("Links in app") else null, if (chatFullWidth) tr("Chat full width") else null).joinToString(" · ")) to { SettingsNav.page = "app" } // i18n-ignore: language names stay as written
@@ -253,8 +253,9 @@ fun SettingsScreen(
         }
         // Agent browser: the server's browser, the Dreamshift Chrome, and Your Chrome on a paired computer.
         "browser" -> if (actions.call != null) null to { SettingsNav.page = "browser" } else null
-        // Team: admins of a shared server only, as on the web.
-        "people" -> if (actions.call != null && me?.multiplayer == true && me.admin == true) null to { SettingsNav.page = "people" } else null
+        // Team: admins of a shared server, and the one person of a server for one person, who sees there how it becomes a
+        // team server (caps.team; an older server: admins of a shared one), as on the web.
+        "people" -> if (actions.call != null && (if (me?.multiplayer == true) me.admin == true else me?.caps?.team == true)) null to { SettingsNav.page = "people" } else null
         else -> null
     }
     Scaffold(

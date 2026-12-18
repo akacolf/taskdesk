@@ -70,6 +70,7 @@ export const DE_UNDO: Record<string, string> = {
   'Starred Dreamshift on GitHub': 'Dreamshift auf GitHub mit Stern markiert',
   'Unstar it on GitHub.': 'Entferne den Stern auf GitHub.',
   'Closed the GitHub star prompt': 'GitHub-Stern-Hinweis geschlossen',
+  'Closed the Dreamshift network notice': 'Hinweis zum Dreamshift-Netzwerk geschlossen',
   'It is not shown again.': 'Er wird nicht mehr angezeigt.',
 
   // Places and providers
@@ -91,6 +92,7 @@ export const DE_UNDO: Record<string, string> = {
   'Opened a sign-in page on your computer': 'Anmeldeseite auf deinem Computer geöffnet',
   'Close the page there; nothing was signed in yet.': 'Schließ die Seite dort; angemeldet wurde noch nichts.',
   'Sent the sign-in code': 'Anmeldecode gesendet',
+  'Cancelled ChatGPT sign-in': 'ChatGPT-Anmeldung abgebrochen',
   'Cancelled the Claude key on your computer': 'Claude-Schlüssel auf deinem Computer abgebrochen',
   'Start it again on the AI account screen.': 'Starte ihn auf dem Bildschirm „KI-Konto“ erneut.',
   'Removed a Claude account': 'Claude-Konto entfernt',

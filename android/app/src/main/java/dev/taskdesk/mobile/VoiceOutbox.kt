@@ -166,7 +166,7 @@ object VoiceOutbox {
             // The chat normally shows it within seconds (settle); this is only for a screen that was closed.
             scope.launch { delay(30_000); update { l -> l.filterNot { x -> x.id == id && x.sent } } }
         } catch (e: Exception) {
-            if (e !is ApiException) Log.w("taskdesk", "Voice message not sent", e)
+            if (e !is ApiException) Log.w("dreamshift", "Voice message not sent", e)
             fail(id, e.message ?: tr("Not sent."), done)
         }
     }

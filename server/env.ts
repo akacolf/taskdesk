@@ -8,12 +8,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { mirrorEnv } from '../kit/lib/envalias.cjs';
 import { isServer } from './mode.ts';
+import { homeData } from './datahome.ts';
 
 const DROP = /^(CLAUDECODE|CLAUDE_CODE_|CLAUDE_AGENT_SDK_|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_AUTOCOMPACT|CLAUDE_PREVIEW|ANTHROPIC_BASE_URL|MCP_|USE_LOCAL_OAUTH|USE_STAGING_OAUTH|AI_AGENT|DISABLE_MICROCOMPACT|DISABLE_AUTOUPDATER|API_TIMEOUT_MS|BAGGAGE|(?:TASKDESK|DREAMSHIFT)_SECRET_|(?:TASKDESK|DREAMSHIFT)_ACCOUNT_|(?:TASKDESK|DREAMSHIFT)_(?:ADMIN_)?SOCKET$)/i;
 
 /** Dreamshift's own tools on this computer (the GitHub CLI the welcome tour installs, installer.ts; the Mac's Touch ID
  *  helpers): on the PATH of every session, terminal and command through cleanEnv. `TASKDESK_TOOLS` for a test instance. */
-export const TOOLS_DIR = () => process.env.TASKDESK_TOOLS || `${os.homedir()}/.taskdesk/bin`;
+export const TOOLS_DIR = () => process.env.TASKDESK_TOOLS || `${homeData()}/bin`;
 
 /** The system folders a server's PATH puts first. */
 const SERVER_SYSTEM_BINS = ['/usr/local/bin', '/usr/bin', '/bin'];

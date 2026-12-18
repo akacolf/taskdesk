@@ -946,7 +946,11 @@ private struct InboxComposerView: View {
     private func sendMail() {
         var body: [String: String] = ["text": text]
         if let mode = edit.body.mode { body["mode"] = mode }
-        if let msg = edit.body.msg { body["msg"] = msg }
+        var msg = edit.body.msg
+        if msg == nil, let tid = edit.thread, let t = box.openThread, t.id == tid {
+            msg = Mailbox.answered(t.messages, slackDm: Mailbox.isSlackDm(channel: from?.channel, ext: t.ext))
+        }
+        if let msg { body["msg"] = msg }
         if isMail && !to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["to"] = to }
         if isMail && !cc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["cc"] = cc }
         if fresh {

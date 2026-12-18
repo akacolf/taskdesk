@@ -81,7 +81,7 @@ struct GithubSettingsView: View {
     @State private var poll: Task<Void, Never>?
     @State private var copied = false
 
-    static let docs = "https://github.com/taskdeskdev/taskdesk/blob/master/docs/github-app.md"
+    static let docs = "https://github.com/dreamshiftdev/dreamshift/blob/master/docs/github-app.md"
 
     private var typed: (slug: String, clientId: String) {
         (slug.trimmingCharacters(in: .whitespacesAndNewlines), clientId.trimmingCharacters(in: .whitespacesAndNewlines))

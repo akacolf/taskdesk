@@ -112,7 +112,7 @@ test('the local question stays short: the start of a long command, the rest behi
   assert.ok(wide.full && wide.detail.length < 400);
 });
 
-test('Taskdesk\'s own steps say what they are for; an unknown purpose falls back to the plain question', () => {
+test('Dreamshift\'s own steps say what they are for; an unknown purpose falls back to the plain question', () => {
   const scan = a.confirmText({ task: { id: 'import-from-computer' }, command: 'Get-ChildItem', kind: 'run', purpose: 'import-scan' });
   assert.match(scan.message, /Import from your computer/);
   assert.match(scan.message, /names and counts/);

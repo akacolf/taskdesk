@@ -322,7 +322,7 @@ export function pickPort({ asked, current, used = [] }) {
 export function gatewayUrl(host, { live = readLive() } = {}) {
   if (/^https?:\/\//.test(host)) return host.replace(/\/$/, '')
   if (onMesh(host, live)) return meshGatewayBase(live)
-  throw new Error(`${host} is not the server's name on the Dreamshift network, or the desktop app is not running. Open the desktop app and use the server's name it shows (Settings › Environments › Dreamshift network).`)
+  throw new Error(`${host} is not the server's name on the Dreamshift network, or the desktop app is not running. Open the desktop app and use the server's name it shows (Settings › Environments).`)
 }
 
 /** This Mac's person on the server: --person, else the login name. */

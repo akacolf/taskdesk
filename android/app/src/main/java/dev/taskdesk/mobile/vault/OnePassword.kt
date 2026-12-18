@@ -116,7 +116,7 @@ object OnePassword {
         }
     }
 
-    private const val GONE = "\"__taskdesk_page_gone__\""
+    private const val GONE = "\"__dreamshift_page_gone__\""
 
     private fun reset() {
         loading?.cancel()

@@ -209,6 +209,16 @@ test('Dreamshift’s own replies in the chat follow the person’s language: a c
   );
 });
 
+test('a long quoted message keeps a whole emoji in its quote line', async () => {
+  const quoted = `${'q'.repeat(298)}📅tail`;
+  await ch.inbound(null, 'email', { text: 'Answer', quoted });
+  await settle();
+  const ev = store.getEvents(task.id).findLast((e): e is Extract<typeof e, { kind: 'user' }> => e.kind === 'user' && e.text.includes('Replying to:'));
+  assert.ok(ev);
+  assert.equal(ev.text.split('\n')[0].replace(/^\[#\d+\] /, ''), `(Replying to: "${'q'.repeat(298)}…")`);
+  assert.ok(!/[\uD800-\uDBFF]/.test(ev.text), 'no half an emoji');
+});
+
 test('a command sent as a reply to a message still works', async () => {
   sent.length = 0;
   await ch.inbound(null, 'email', { text: '/help', quoted: 'Done. What next?' });
@@ -229,4 +239,30 @@ test('POST /api/chat/send: a message the messenger refused is an error, not { ok
 test('toPlainText: code keeps its tags and its # lines', () => {
   assert.equal(ch.toPlainText('```bash\n# install deps\necho "<b>hi</b>"\n```'), '# install deps\necho "<b>hi</b>"\n');
   assert.equal(ch.toPlainText('Use `List<String>` and **bold** here'), 'Use List<String> and bold here');
+});
+
+test('toChatText: no mark rule runs inside an address, a link\'s or a bare one', () => {
+  assert.equal(ch.toChatText('Fixed in [__init__.py](https://example.com/pkg/__init__.py), **done**'), 'Fixed in *init*.py (https://example.com/pkg/__init__.py), *done*');
+  assert.equal(ch.toChatText('Open https://example.com/pkg/__init__.py now'), 'Open https://example.com/pkg/__init__.py now');
+  assert.equal(ch.toChatText('**https://example.com/a_b_c**.'), '*https://example.com/a_b_c*.');
+  assert.equal(ch.toChatText('[https://example.com/__a__](https://example.com/__a__)'), 'https://example.com/__a__');
+});
+
+test('asideUrls: the address ends before the punctuation that ends a sentence', () => {
+  const set = (s: string) => ch.asideUrls(s, (u) => `[${u}]`);
+  assert.equal(set('see https://example.com/a.'), 'see [https://example.com/a].');
+  assert.equal(set('(see https://example.com/a)'), '(see [https://example.com/a])');
+  assert.equal(set('https://en.wikipedia.org/wiki/Foo_(bar)'), '[https://en.wikipedia.org/wiki/Foo_(bar)]');
+  assert.equal(set('**https://example.com/x**, then'), '**[https://example.com/x]**, then');
+  assert.equal(set('&lt;https://example.com/x&gt;'), '&lt;[https://example.com/x]&gt;');
+  assert.equal(set('just https:// alone'), 'just https:// alone');
+});
+
+test('toChatText: an autolink keeps its address, a type in angle brackets stays, HTML tags go', () => {
+  assert.equal(ch.toChatText('Docs: <https://example.com/setup>'), 'Docs: https://example.com/setup');
+  assert.equal(ch.toChatText('Write to Ada <ada@example.com>'), 'Write to Ada ada@example.com');
+  assert.equal(ch.toChatText('<https://example.com/pkg/__init__.py>, **done**'), 'https://example.com/pkg/__init__.py, *done*');
+  assert.equal(ch.toChatText('It returns Promise<void> and a Map<string, number> now'), 'It returns Promise<void> and a Map<string, number> now');
+  assert.equal(ch.toChatText('<details><summary>Log</summary>a<br/>b</details> <a href="https://example.com">x</a>'), 'Loga\nb x');
+  assert.equal(ch.toChatText('After <b>this</b> and <EM>that</EM>'), 'After this and that');
 });

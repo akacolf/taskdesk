@@ -560,6 +560,8 @@ struct ProviderWizardView: View {
             .task { await loadCatalog() }
             .navigationTitle(tr("Add provider"))
             .navigationBarTitleDisplayMode(.inline)
+            // The steps swap in place (no push): the swipe from the left edge goes back like the Back button.
+            .edgeSwipeBack(enabled: step != .provider && !busy) { goBack() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if step == .provider {

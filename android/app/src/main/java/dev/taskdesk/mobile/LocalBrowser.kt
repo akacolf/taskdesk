@@ -205,7 +205,7 @@ object PreviewSeen {
         if (!pr.contains("since")) pr.edit().putLong("since", System.currentTimeMillis()).apply()
     }
 
-    /** Read the baseline that TaskdeskApp sets before any chat opens. */
+    /** Read the baseline that DreamshiftApp sets before any chat opens. */
     fun since(ctx: android.content.Context): Double = prefs(ctx).getLong("since", 0L).toDouble()
 
     fun seen(ctx: android.content.Context, task: String): Double? = prefs(ctx).let { if (it.contains("t.$task")) it.getLong("t.$task", 0L).toDouble() else null }

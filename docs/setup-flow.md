@@ -158,7 +158,7 @@ Rules: Back always returns to exactly the screen shown before, with the answers 
 ### P6 `access`: Allow two macOS permissions
 
 - Phase: Extras. Main button: “Continue”, with Skip.
-- Shown only: in the Mac app on its own service, after a yes on P5.
+- Shown only: in the Mac app (on its own service, or on a server when the app reads Cua Driver on the Mac itself), after a yes on P5.
 - Continue to the app tour → P0 `practice`
 - Continue (or Skip: computer use stays off) → P7 `intro`
 

@@ -1,7 +1,7 @@
 name: iOS
 run-name: ${{ github.event_name == 'workflow_dispatch' && format('iOS manual (screenshots={0})', inputs.shots) || 'iOS' }}
 
-# The iPhone/iPad app: builds it for the simulator and takes screenshots against a real Taskdesk in server mode
+# The iPhone/iPad app: builds it for the simulator and takes screenshots against a real Dreamshift in server mode
 # (its server browser and the phone listener). Only when ios/ or the phone listener changes.
 on:
   # Only after the merge (and by hand): PR merges wait only for the core checks (ci.yml). A red run on master
@@ -157,7 +157,7 @@ jobs:
         run: |
           DEV="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone 16") or x["name"].startswith("iPhone 17")))')"
           xcrun simctl boot "$DEV" || true
-      - name: Taskdesk network from the cache
+      - name: Dreamshift network from the cache
         if: steps.latest.outputs.superseded != 'true'
         # gomobile takes about 10 min; scripts/mesh-ios.sh builds again only when its stamp (mesh/ and the scripts)
         # does not match, so a stale or missing cache only means a fresh build.
@@ -166,13 +166,13 @@ jobs:
         with:
           path: ios/TaskdeskNet.xcframework
           key: mesh-ios-${{ runner.os }}-${{ hashFiles('mesh/**/*.go', 'mesh/go.mod', 'mesh/go.sum', 'scripts/mesh-go.sh', 'scripts/mesh-ios.sh') }}
-      - name: Taskdesk network (gomobile)
+      - name: Dreamshift network (gomobile)
         if: steps.latest.outputs.superseded != 'true'
         working-directory: ios
         run: |
           "$(git rev-parse --show-toplevel)/scripts/onepassword-sdk-ios.sh"  # the 1Password SDK the app bundles
-          "$(git rev-parse --show-toplevel)/scripts/mesh-ios.sh"  # the Taskdesk network (gomobile, pinned Go)
-      - name: Taskdesk network into the cache
+          "$(git rev-parse --show-toplevel)/scripts/mesh-ios.sh"  # the Dreamshift network (gomobile, pinned Go)
+      - name: Dreamshift network into the cache
         # Saved right after the build, not at the job's end: runs on master go in parallel, and one that starts while
         # this one still builds the app then finds it.
         if: steps.latest.outputs.superseded != 'true' && steps.meshcache.outputs.cache-hit != 'true'

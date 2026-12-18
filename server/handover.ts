@@ -266,6 +266,7 @@ function moveTask(task: Task, from: string, to: string, ctx: Ctx | null): string
     // reminder itself stays (the task only comes back to Needs input).
     remindThen: null,
     endedJobs: null,
+    endedRemindThen: null,
     ...(jobs?.length ? { workflow: { jobs: jobs.map((j) => (j.paused ? j : { ...j, paused: at })) } } : {}),
     ...(archived ? { status: 'input' as const, pending: 'reply' as const, remindAt: null } : {}),
   });

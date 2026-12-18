@@ -10,6 +10,7 @@
 // rows and the task. Design: docs/maintainers/agent-loop.md. Tests: agentloop.test.ts.
 import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 
@@ -468,7 +469,7 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
   const abs = (p: unknown) => {
     const s = str(p);
     if (!s) throw new Error('file_path is missing.');
-    return path.resolve(o.cwd, s.replace(/^~(?=\/|$)/, process.env.HOME ?? '~'));
+    return path.resolve(o.cwd, s.replace(/^~(?=\/|$)/, os.homedir()));
   };
   switch (name) {
     case 'TodoWrite': {

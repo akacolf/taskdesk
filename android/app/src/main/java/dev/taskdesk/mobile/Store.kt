@@ -60,6 +60,8 @@ class Store(app: Application) : AndroidViewModel(app) {
     val tasks = MutableStateFlow(if (Pairing.load(app) != null) cache.tasks() else emptyList())
     /** The ETag of the list read this run (server/tasklist.ts): the 4-second poll sends it and mostly gets a 304. */
     private var listEtag: String? = null
+    /** The list as the server last sent it (the one `listEtag` names): the next poll asks only for what changed since. */
+    private var listed: List<TaskItem>? = null
     /** The archive comes in pages as the person scrolls (GET /api/tasks/archive); the list leaves it out. */
     val archiveMore = MutableStateFlow(true)
     private var archiveCursor: String? = null
@@ -156,6 +158,17 @@ class Store(app: Application) : AndroidViewModel(app) {
         val day = localDay()
         systemHiddenDay.value = day
         prefs.edit().putString(sysHideKey(), day).apply()
+    }
+
+    /** The admins' Dreamshift network notice closed (ServerInfo.meshNotice): the missing-network one until the app
+     *  starts again, the "switched" one for good, on every app (POST /api/mesh/switch-seen). */
+    val meshNoticeClosed = MutableStateFlow(false)
+
+    fun closeMeshNotice() {
+        meshNoticeClosed.value = true
+        val p = pairing.value ?: return
+        if (me.value?.meshSwitch?.state != "switched") return
+        viewModelScope.launch { runCatching { Api(p).meshSwitchSeen() }; loadMe() }
     }
 
     fun fixSystem() {
@@ -554,7 +567,7 @@ class Store(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * A notification's button of a server the app had to switch to first (TaskdeskMessaging: a Dreamshift-network server
+     * A notification's button of a server the app had to switch to first (DreamshiftMessaging: a Dreamshift-network server
      * that was not the current one): done here, after the switch. A reply that did not go out waits in the reply box.
      */
     fun notificationAction(action: String, taskId: String, askId: String?, answer: String?, typed: String?, sid: String?) {
@@ -698,7 +711,7 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     fun refresh() { viewModelScope.launch { refreshNow() } }
 
-    /** A notification's Copy (TaskdeskMessaging, `open: clipboard`): that clip into the clipboard. */
+    /** A notification's Copy (DreamshiftMessaging, `open: clipboard`): that clip into the clipboard. */
     fun copyClip(id: String) {
         val p = pairing.value ?: return
         viewModelScope.launch { runCatching { val api = Api(p); api.clipboard(id)?.let { putClip(api, it, again = true) } } }
@@ -754,12 +767,15 @@ class Store(app: Application) : AndroidViewModel(app) {
         val api = Api(p)
         try {
             loadViewer(p, api)
-            val (got, etag) = api.tasks(listEtag)
+            val (got, etag) = api.tasks(listEtag, since = listed)
             // Another server became current meanwhile: this answer is not for it.
             if (pairing.value != p) return
             reportTimeZone(p, api)
-            listEtag = etag
             if (got != null) {
+                // The ETag and the list it names, together and only from a 200: a 304 that comes after a newer answer
+                // (loads overlap here) must not pair an old ETag with the newer list, or a later delta misses a task.
+                listEtag = etag
+                listed = got
                 // Once the server lists a task this phone started, it is no longer starting.
                 got.forEach { starting.remove(it.id) }
                 // Archived tasks stay only when this run loaded them in pages (an old saved list may have stale ones).
@@ -870,15 +886,15 @@ class Store(app: Application) : AndroidViewModel(app) {
     }
 
     /** A reply from the box. It answers the open question card (`askId`), as on the web. `files`: attachments, saved
-     *  first and named in the message. `voice`: a recording (WAV), sent as a voice message. `failed` gets the text back. */
-    fun reply(text: String, askId: String? = null, files: List<Uri> = emptyList(), voice: ByteArray? = null, failed: (String) -> Unit = {}) {
+     *  first and named in the message. `voice`: a recording (WAV), sent as a voice message. `failed` returns the draft and files. */
+    fun reply(text: String, askId: String? = null, files: List<Uri> = emptyList(), voice: ByteArray? = null, failed: (String, List<Uri>) -> Unit = { _, _ -> }) {
         val p = pairing.value ?: return
         val id = openTask.value ?: return
         val serverId = currentServer.value
         if (text.isBlank() && files.isEmpty() && voice == null) return
         // A voice message goes through the outbox: kept until Dreamshift has it, also while offline or across a restart.
         if (voice != null && files.isEmpty()) { VoiceOutbox.send(ctx, id, voice, text, askId); return }
-        if (offline.value) { failed(text); return }
+        if (offline.value) { failed(text, files); return }
         sending.value = true
         viewModelScope.launch {
             try {
@@ -892,10 +908,11 @@ class Store(app: Application) : AndroidViewModel(app) {
                 }
                 refreshNow()
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 if (e !is ApiException) ErrorLog.add("Reply failed", e)
                 if (currentServer.value == serverId) {
                     error.value = e.message
-                    failed(text)
+                    failed(text, files)
                 } else if (serverId != null) {
                     // The old composer's callback writes live preferences, which now belong to another server.
                     runCatching { ServerFiles.restoreReply(ctx, serverId, id, text) }
@@ -918,7 +935,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } }
             ?: throw IllegalStateException(tr("Could not read {name}.", "name" to name))
         if (bytes.size > MAX_UPLOAD) throw IllegalStateException(tr("{name} is larger than 50 MB.", "name" to name))
-        return api.upload(bytes, name).path
+        return UploadRetry.run(name) { api.upload(bytes, name) }.path
     }
 
     /** Dictation: the recording as text for the reply box. */
@@ -1344,6 +1361,13 @@ class Store(app: Application) : AndroidViewModel(app) {
             true
         } catch (e: ApiException) {
             error.value = if (e.code == 403) e.message.takeUnless { it.isNullOrBlank() } ?: tr("Only the owner can do this.") else e.message
+            false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // The caller's scope ended while the call was under way: no failure for the list's error line. A timeout
+            // inside a still running scope is a real failure and shows like any other.
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw e
+            ErrorLog.add("Call failed", e)
+            error.value = e.message
             false
         } catch (e: Exception) {
             ErrorLog.add("Call failed", e)
@@ -2027,6 +2051,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         chatLoadGen++; chatLoaded.value = false; chatLoadError.value = null; chatLoggedError = null
         starting.clear(); startedAt.clear(); keptIds.clear()
         listEtag = null
+        listed = null
         archiveCursor = null
         archiveStarted = false
         archiveMore.value = true

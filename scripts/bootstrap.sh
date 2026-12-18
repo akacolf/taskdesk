@@ -6,10 +6,10 @@
 # or as the machine's cloud-init user data (deploy/cloud-init.yaml), so nobody has to be at the terminal. No account
 # anywhere is needed: the server runs its own private network, the Dreamshift network (docs/mesh.md), and you open it
 # with the desktop app and a one-time invite link (a computer's; a phone gets its own code there: Settings ›
-# Environments › Dreamshift network › Add a phone).
+# Environments › Add › Add phone).
 #
 # What it does (safe to run again; a second run updates):
-#  1. git, curl and jq; clones taskdeskdev/taskdesk (a partial clone) to /opt/taskdesk-deploy (TASKDESK_DEPLOY_DIR), on the newest
+#  1. git, curl and jq; clones dreamshiftdev/dreamshift (a partial clone) to /opt/taskdesk-deploy (TASKDESK_DEPLOY_DIR), on the newest
 #     release vX.Y.Z (channel stable), the newest beta (TASKDESK_UPDATE_CHANNEL=beta) or the newest trunk commit (=edge).
 #  2. The network: the Dreamshift network, the only one (Tailscale is no longer supported; a tailscaled this machine runs
 #     for anything else is left as it is).
@@ -74,7 +74,7 @@ dreamshift_env_mirror() {
 }
 dreamshift_env_mirror
 
-REPO="${TASKDESK_REPO:-https://github.com/taskdeskdev/taskdesk.git}"
+REPO="${TASKDESK_REPO:-https://github.com/dreamshiftdev/dreamshift.git}"
 DIR="${TASKDESK_DEPLOY_DIR:-/opt/taskdesk-deploy}"
 LOG=/var/log/taskdesk-bootstrap.log
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
@@ -320,4 +320,4 @@ say "4/4 The Dreamshift network"
 TASKDESK_SETUP_HARDENED="$HARDEN" WITH_HARDEN="$LATER_HARDEN" "$DIR/scripts/server/mesh-first.sh" 8>&-
 
 echo
-echo "Dreamshift is open source. If it saves you time, a star helps others find it: https://github.com/taskdeskdev/taskdesk"
+echo "Dreamshift is open source. If it saves you time, a star helps others find it: https://github.com/dreamshiftdev/dreamshift"

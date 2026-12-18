@@ -77,6 +77,23 @@ final class MessageActionsTests: XCTestCase {
         XCTAssertEqual(links[2].label, "Docs")
     }
 
+    /// A link in bold ends where the chat ends it, without its "**" (web/panellinks.test.ts, #4721).
+    func testChatLinksEndWhereTheChatEndsThem() {
+        let evs = [ChatEvent(id: "a1", at: 1, kind: "assistant", text: "Live at **http://localhost:5173**!")]
+        XCTAssertEqual(ChatLinks.extract(evs).map(\.url), ["http://localhost:5173"])
+    }
+
+    /// A bracket is part of a link only in pairs, as in the chat (web/panellinks.test.ts).
+    func testChatLinksKeepPairedBrackets() {
+        let evs = [ChatEvent(id: "a1", at: 1, kind: "assistant", text: "See https://en.wikipedia.org/wiki/Mercury_(planet), [Venus](https://en.wikipedia.org/wiki/Venus_(planet)) and (https://example.com/docs).")]
+        XCTAssertEqual(ChatLinks.extract(evs).map(\.url), [
+            "https://en.wikipedia.org/wiki/Mercury_(planet)",
+            "https://en.wikipedia.org/wiki/Venus_(planet)",
+            "https://example.com/docs",
+        ])
+    }
+
+
     func testQueuedEditRestoreExtractsQuoteAndBody() {
         let evs = [
             ChatEvent(id: "a1", at: 1, kind: "assistant", text: "Hello world"),

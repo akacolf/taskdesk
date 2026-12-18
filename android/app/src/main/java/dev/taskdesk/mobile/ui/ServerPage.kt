@@ -322,7 +322,7 @@ internal fun LazyListScope.updatesBlock(up: ServerUpdates, offline: Boolean, fal
     if (u.installed && u.auto != false && u.state != "failed") item { Plain(tr("Updates itself")) }
     if (u.state == "waiting") item { InfoRow(tr("Why it waits"), waitLine(u)) }
     if (u.state == "failed" && !u.message.isNullOrEmpty()) item { Plain(u.message) }
-    u.checkedAt?.let { at -> item { InfoRow(tr("Last check"), DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at.toLong()))) } }
+    u.checkedAt?.let { at -> item { InfoRow(tr("Last check"), DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(at.toLong()))) } }
     if (u.installed && up.canAsk) item {
         SettingsRow(
             if (u.state == "waiting") tr("Update now, chats resume") else tr("Update now"),
@@ -375,7 +375,7 @@ internal fun LazyListScope.updateSettingsBlock(up: ServerUpdates, offline: Boole
         item { InfoRow(tr("Automatic updates"), (if (u.auto == false) tr("Paused") else tr("Automatic")) + " · " + ServerInfo.channelName(u.channel)) }
     }
     if (v?.commit != null) {
-        item { InfoRow(tr("Running"), (ServerInfo.serverVersion(v.version, v.commit) ?: v.commit.take(7)) + (v.at?.let { " · " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it.toLong())) } ?: "")) }
+        item { InfoRow(tr("Running"), (ServerInfo.serverVersion(v.version, v.commit) ?: v.commit.take(7)) + (v.at?.let { " · " + DateFormat.getDateInstance(DateFormat.MEDIUM, dev.taskdesk.mobile.I18n.locale).format(Date(it.toLong())) } ?: "")) }
         item { appVersionLabel(androidx.compose.ui.platform.LocalContext.current)?.let { a -> InfoRow(tr("This app"), a) } }
         // When the person can switch the channel above, no second display-only Channel row (#1325).
         if (!canSwitch && u?.installed != true) item { InfoRow(tr("Channel"), ServerInfo.channelName(u?.channel ?: v.channel)) }
@@ -581,13 +581,37 @@ class NetworkBlocks internal constructor(private val api: Api, private val scope
     var copied by mutableStateOf(false)
     /** Advanced (Shared links): folded, like the web's. */
     var advanced by mutableStateOf(false)
+    /** Add computer (AddComputer.kt): the scanner for the computer's QR code is open; a new round restarts the camera. */
+    var scanning by mutableStateOf(false)
+    var scanRound by mutableStateOf(0)
+    /** A scanned computer code waiting for Add or Cancel (AddComputerDialog). */
+    var claim by mutableStateOf<dev.taskdesk.mobile.AddComputer?>(null)
+    /** A claim went out: "Sent. Confirm on the computer to finish." */
+    var claimSent by mutableStateOf(false)
+
+    suspend fun sendClaim(add: dev.taskdesk.mobile.AddComputer) = sendAddComputer(api, add)
+
+    /** After Add: the camera closes, and the device list is read again a few times while the person confirms there. */
+    fun claimDone() {
+        claim = null; scanning = false; claimSent = true
+        scope.launch { repeat(6) { delay(5000); loadMesh() } }
+    }
+
+    /** Cancel: the question closes and the camera reads again (the same code too). */
+    fun claimCancel() { claim = null; scanRound++ }
+
+    /** Add › Add computer: the scanner first (no paste code is made until the person asks for one). */
+    fun scanComputer() { join = null; copied = false; error = null; claimSent = false; claim = null; scanRound++; scanning = true }
+
+    /** "Get a code to paste instead": the scanner closes and the old desktop invite code is made. */
+    fun pasteInstead() { scanning = false; claimSent = false; add("desktop") }
 
     suspend fun loadMesh() { runCatching { api.mesh() }.onSuccess { mesh = it; error = null }.onFailure { error = it.message } }
 
     fun add(kind: String) = scope.launch {
         busy = true
         runCatching { api.meshJoin(kind) }
-            .onSuccess { join = MeshJoinCode(kind, it.code, runCatching { java.time.Instant.parse(it.expires) }.getOrNull()); copied = false; error = null }
+            .onSuccess { join = MeshJoinCode(kind, it.code, runCatching { java.time.Instant.parse(it.expires) }.getOrNull()); copied = false; error = null; scanning = false; claimSent = false }
             .onFailure { error = it.message }
         busy = false
     }
@@ -612,6 +636,8 @@ fun rememberNetworkBlocks(api: Api, pairing: Pairing): NetworkBlocks {
 internal fun LazyListScope.networkInvite(b: NetworkBlocks) {
     // The code (or an error) right below the buttons, where the tap was.
     b.error?.let { e -> item { Text(e, color = LocalPalette.current.danger, modifier = Modifier.padding(16.dp)) } }
+    // Add computer: the scanner for the desktop app's QR code ("Connect from my phone"), and the line after a sent code.
+    if (b.scanning || b.claimSent) item(key = "scan-computer") { ScanComputerCode(b) }
     b.join?.let { j ->
         val forPhone = j.kind == "phone"
         item { Head(if (forPhone) tr("Scan it with the other phone's Dreamshift app") else tr("Paste it into the desktop app on the computer")) }
@@ -634,7 +660,7 @@ internal fun LazyListScope.networkInvite(b: NetworkBlocks) {
                         }) { Text(tr("Send")) }
                     }
                 }
-                TextButton(onClick = { b.join = null; b.copied = false }) { Text(tr("Done")) }
+                TextButton(onClick = { b.join = null; b.copied = false; b.scanning = false; b.claimSent = false }) { Text(tr("Done")) }
             }
         }
         item {
@@ -666,6 +692,7 @@ internal fun LazyListScope.networkAdvanced(b: NetworkBlocks, api: Api, pairing: 
 internal fun NetworkDialogs(b: NetworkBlocks, me: Me?, onDisconnect: () -> Unit, servers: ServerChoice?, onRemove: (String) -> Unit) {
     val p = LocalPalette.current
     val isServer = b.isServerNow ?: (me?.multiplayer == true)
+    AddComputerDialog(b.claim, send = { b.sendClaim(it) }, onCancel = { b.claimCancel() }, onSent = { b.claimDone() })
     b.removing?.let { e ->
         val last = (servers?.entries?.size ?: 1) <= 1
         AlertDialog(
@@ -697,6 +724,6 @@ internal data class MeshJoinCode(val kind: String, val code: String, val expires
 
 private fun waitLine(u: ServerUpdate): String {
     var s = u.working?.let { if (it == 1) tr("1 chat works") else tr("{n} chats work", "n" to it) } ?: tr("Waits for no chat working")
-    u.waitUntil?.let { s += ", " + tr("by {time} at the latest", "time" to DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it.toLong()))) }
+    u.waitUntil?.let { s += ", " + tr("by {time} at the latest", "time" to DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(it.toLong()))) }
     return s
 }

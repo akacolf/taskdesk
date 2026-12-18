@@ -7,6 +7,7 @@
 // Multiplayer (server mode with people.json): the accounts are in a registry with owners (serveraccounts.ts), their
 // tokens in the token store (tokenstore.ts); loginFor(person, task) picks one per turn. See the end of this file.
 import { getSettings, saveSettings } from './settings.ts';
+import { recordAuthEvent } from './authevents.ts';
 import { actingPerson, can } from './authz.ts';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,11 +21,12 @@ import type { Ctx } from './ctx.ts';
 import { listTasks } from './store.ts';
 import { claudeInstalled } from './claudebin.ts';
 import { claudeLoginWorks } from './modelready.ts';
-import { cancelFullFlow, freshToken, getFullFlow, isFullFlow, scopesOf, startFullLogin, submitFullCode } from './claudelogin.ts';
+import { cancelFullFlow, freshToken, getFullFlow, isFullFlow, openLocalClaudeCallback, scopesOf, startFullLogin, submitFullCode } from './claudelogin.ts';
 import { type SetupView, cancelSetupFlow, deleteFullLogin, writeFullLogin, claudeForSetup, deleteToken, getSetupFlow, isClaudeToken, readToken, startSetupToken, submitSetupCode, writeToken } from './tokenstore.ts';
 import { keychainDelete, keychainRead, keychainWrite } from '../kit/lib/secrets.mjs';
 import { renewSaved } from '../kit/lib/accounts.mjs';
 import { kitLink } from './kitcmd.ts';
+import { homeConfig, homeData } from './datahome.ts';
 import {
   activeOf,
   autoSwitchOn,
@@ -75,9 +77,9 @@ import {
 
 const LIVE = 'Claude Code-credentials';
 const SAVED = 'taskdesk-accounts';
-const INDEX = path.join(os.homedir(), '.config/taskdesk/accounts.json');
+const INDEX = path.join(homeConfig(), 'accounts.json');
 /** Last known usage per account, in this instance's data folder (a test instance never shares the real one). */
-const usageFile = () => path.join(process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk'), 'usage.json');
+const usageFile = () => path.join(process.env.TASKDESK_DATA ?? homeData(), 'usage.json');
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const TOKEN_URL = 'https://platform.claude.com/v1/oauth/token';
 const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
@@ -284,6 +286,7 @@ export function serverTokenRejected(account: string | null, person: string | nul
   if (state.rejected[account]) return null;
   const next = markRejected(accounts, state, account, autoSwitchOn());
   srvSave();
+  recordAuthEvent({ provider: 'claude', account, person, kind: 'rejected', reason: 'token refused' });
   console.error(`taskdesk: Claude rejected the token of account ${account} (run claude setup-token again)${next ? `; new sessions use ${srvName(next)}` : ''}`);
   return next ? { email: next.email } : null;
 }
@@ -725,7 +728,7 @@ export function placeGhToken(): string | null {
 
 const LOCAL_TOKENS = 'taskdesk-claude-tokens';
 type LocalIndex = { active: string | null; accounts: { email: string; plan: string; addedAt: number }[] };
-const localFile = () => path.join(process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk'), 'claude-tokens.json');
+const localFile = () => path.join(process.env.TASKDESK_DATA ?? homeData(), 'claude-tokens.json');
 function localIndex(): LocalIndex {
   if (isServer()) return { active: null, accounts: [] };
   const raw = readJson<Partial<LocalIndex>>(localFile(), {});
@@ -1107,6 +1110,7 @@ function mpTokenRejected(account: string, person: string | null, confirmed = fal
   regMarkRejected(r, account);
   regSave();
   rejected(a, person);
+  recordAuthEvent({ provider: 'claude', account, person, kind: 'rejected', reason: confirmed ? 'renewal refused' : 'token refused', detail: { full: !!a.full, owner: a.owner ?? null } });
   console.error(`taskdesk: Claude rejected the token of account ${account} (sign it in again in the app)`);
   return null;
 }
@@ -1130,7 +1134,10 @@ export function accountProblemHit(account: string, problem: { reason: string; au
   if (!a) return null;
   if (problem.auth) regMarkRejected(r, account);
   regSave();
-  if (problem.auth && !wasRejected) rejected(a, person);
+  if (problem.auth && !wasRejected) {
+    rejected(a, person);
+    recordAuthEvent({ provider: 'claude', account, person, kind: 'rejected', reason: problem.reason, detail: { full: !!a.full } });
+  }
   const next = accountFor(person);
   console.warn(`taskdesk: account ${account} cannot be used (${problem.reason}); ${next ? `its people's next turns use their next account` : 'no other account'}`);
   return { from: accountName(a), next: next ? accountName(next) : null };
@@ -1481,11 +1488,11 @@ const EMAIL = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
  */
 /** `own` (Dreamshift's own callers only, never from a request body): the account becomes the person's own, shared with
  *  nobody (the sign-in after the move from their computer: their private subscription, movedsignin.ts). */
-export async function startAddAccount(ctx: Ctx, body: { account?: unknown; email?: unknown; plan?: unknown; owner?: unknown; sharedWith?: unknown; connectors?: unknown }, opts: { own?: boolean } = {}): Promise<SetupView> {
+export async function startAddAccount(ctx: Ctx, body: { account?: unknown; email?: unknown; plan?: unknown; owner?: unknown; sharedWith?: unknown; connectors?: unknown; redirect?: unknown }, opts: { own?: boolean; localLoopback?: boolean } = {}): Promise<SetupView> {
   const p = me(ctx);
   if (!mp()) throw new Error('Adding accounts here works on a shared server only.');
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-  if (body.connectors === true || (body.account !== undefined && accountByKey(String(body.account)).full)) return startConnectorsLogin(p, body);
+  if (body.connectors === true || (body.account !== undefined && accountByKey(String(body.account)).full)) return startConnectorsLogin(p, body, opts);
   if (body.account !== undefined) {
     const a = accountByKey(String(body.account));
     if (!mayManage(a, p, 'token')) throw new Forbidden('Only its owner or an admin can sign this account in again.');
@@ -1552,7 +1559,7 @@ export async function startAddAccount(ctx: Ctx, body: { account?: unknown; email
  * or a shared one stays as it is and the full login is an account of its own next to it (`<id>-connectors`), so the
  * others keep theirs. Either way it goes first in the person's order. Signing a full account in again runs it too.
  */
-function startConnectorsLogin(p: Person, body: { account?: unknown; email?: unknown; plan?: unknown }): SetupView {
+async function startConnectorsLogin(p: Person, body: { account?: unknown; email?: unknown; plan?: unknown; redirect?: unknown }, opts: { localLoopback?: boolean } = {}): Promise<SetupView> {
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   let id: string;
   let email: string;
@@ -1578,33 +1585,43 @@ function startConnectorsLogin(p: Person, body: { account?: unknown; email?: unkn
       make = { id, label: id.toUpperCase().replace(/-/g, '_'), email, plan: str(body.plan), org: '', owner: p.id, sharedWith: [], full: true };
     }
   }
-  return startFullLogin({
-    startedBy: p.id,
-    email,
-    onLogin: (access, login) => {
-      const r = registry();
-      let a = r.accounts.find((x) => x.id === id);
-      // Things may have changed during the sign-in: never take over an account that is no longer this person's own.
-      if (make && a) throw new Error(`${email} was added meanwhile. Start again.`);
-      if (a && !(a.owner === p.id && (a.full || !a.sharedWith.length))) throw new Error('This account is no longer yours alone. Start again.');
-      if (!a) {
-        if (!make) throw new Error('The account is gone. Start again.');
-        r.accounts.push(make);
-        a = make;
-      }
-      if (r.removed?.includes(id)) r.removed = r.removed.filter((x) => x !== id);
-      writeFullLogin(id, access, login);
-      a.full = true;
-      a.owner = p.id;
-      a.sharedWith = [];
-      a.rejected = null;
-      a.problem = null;
-      a.limited = null;
-      regSave();
-      writePersonOrder(p.id, [id, ...accountOrderOf(p.id).filter((x) => x !== id)]);
-      return id;
-    },
-  });
+  const reqRedirect = str(body.redirect);
+  const local = reqRedirect === 'local' && opts.localLoopback ? await openLocalClaudeCallback().catch(() => null) : null;
+  try {
+    const flow = startFullLogin({
+      startedBy: p.id,
+      email,
+      redirect: local ? local.redirect : reqRedirect || null,
+      onLogin: (access, login) => {
+        const r = registry();
+        let a = r.accounts.find((x) => x.id === id);
+        // Things may have changed during the sign-in: never take over an account that is no longer this person's own.
+        if (make && a) throw new Error(`${email} was added meanwhile. Start again.`);
+        if (a && !(a.owner === p.id && (a.full || !a.sharedWith.length))) throw new Error('This account is no longer yours alone. Start again.');
+        if (!a) {
+          if (!make) throw new Error('The account is gone. Start again.');
+          r.accounts.push(make);
+          a = make;
+        }
+        if (r.removed?.includes(id)) r.removed = r.removed.filter((x) => x !== id);
+        writeFullLogin(id, access, login);
+        a.full = true;
+        a.owner = p.id;
+        a.sharedWith = [];
+        a.rejected = null;
+        a.problem = null;
+        a.limited = null;
+        regSave();
+        writePersonOrder(p.id, [id, ...accountOrderOf(p.id).filter((x) => x !== id)]);
+        return id;
+      },
+    });
+    local?.bind(flow.id);
+    return flow;
+  } catch (e) {
+    local?.close();
+    throw e;
+  }
 }
 
 /**

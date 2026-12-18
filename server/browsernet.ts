@@ -20,9 +20,9 @@
 // change, so moving a site to another exit needs no Chrome restart.
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { siteHost } from './browserproxy.ts';
+import { homeData } from './datahome.ts';
 
 // A proxy may carry a login (`user:pass@`): the residential IP set up in the app (homeip.ts). Only the local proxy
 // (browserproxy.ts) can use one; a PAC script cannot, so those routes stay out of it.
@@ -162,7 +162,7 @@ export function browserExits(env: NodeJS.ProcessEnv = process.env): Record<strin
 export type HomeIpFile = { upstream?: string; always?: boolean; off?: string[]; seeded?: number; setAt?: string; setBy?: string; /** sites tried through the residential IP from a blocked-site card, until when (siteblock.ts) */ trials?: Record<string, number>; /** the exit a trial's site had before it (a named exit such as a VPN), which it goes back to when the trial ends */ trialFrom?: Record<string, string> };
 
 export function homeIpFile(env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk'), 'browser', 'home-ip.json');
+  return path.join(env.TASKDESK_DATA ?? homeData(), 'browser', 'home-ip.json');
 }
 
 let homeIpCache: { file: string; mtime: number; value: HomeIpFile } | null = null;
@@ -205,7 +205,7 @@ export type SiteRoutes = Record<string, string>;
 
 /** Where the run-time site routes live. */
 export function siteRoutesFile(env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk'), 'browser', 'site-routes.json');
+  return path.join(env.TASKDESK_DATA ?? homeData(), 'browser', 'site-routes.json');
 }
 
 /** The run-time site routes (valid sites only; an exit that is not configured is kept, it simply has no effect). */

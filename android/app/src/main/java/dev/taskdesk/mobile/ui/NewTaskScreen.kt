@@ -205,14 +205,8 @@ fun NewTaskScreen(
                     label = { Text(tr("What should the agent do?")) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
                 )
-                val addFiles: (List<Uri>) -> Unit = { next ->
-                    val added = if (next.size > files.size) next.drop(files.size) else emptyList()
-                    var n = files.count { isImageUri(ctx, it) }
-                    var updated = prompt
-                    added.forEach { u -> if (isImageUri(ctx, u)) updated = dev.taskdesk.mobile.Attachments.insertRef(updated, ++n) }
-                    prompt = updated
-                    files = next
-                }
+                // An added image only goes into the attachments, never as "[image #n]" into the text.
+                val addFiles: (List<Uri>) -> Unit = { next -> files = next }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AttachButton(files, addFiles, enabled = !offline, onFolderRef = if (api != null && !offline && !(incognito && incognitoOn && project == null)) ({ folderRefFromAt = false; folderRef = true }) else null)
                     if (voiceOn) MicButton(!offline && !sending && Recordings.owner.mayStart(dev.taskdesk.mobile.RecordOwner.NEW_TASK), false) { Recordings.start(ctx, dev.taskdesk.mobile.RecordOwner.NEW_TASK) }

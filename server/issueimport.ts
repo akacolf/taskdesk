@@ -96,10 +96,12 @@ export function fromLinear(n: LinearNode, personOf: (email: string) => string | 
 
 const FIELDS = 'id identifier title description priority dueDate url createdAt state { name type } team { key name } labels { nodes { name color parent { name } } } assignee { email name } trashed';
 const QUERY = `query($after: String, $teams: [String!]) { issues(first: 100, after: $after, filter: { state: { type: { nin: ["completed", "canceled"] } }, team: { key: { in: $teams } } }) { nodes { ${FIELDS} } pageInfo { hasNextPage endCursor } } }`;
-const QUERY_ALL = QUERY.replace(', $teams: [String!]', '').replace(', team: { key: { in: $teams } }', '');
+const allTeams = (query: string) => query.replace(', $teams: [String!]', '').replace(', team: { key: { in: $teams } }', '');
+const QUERY_ALL = allTeams(QUERY);
 // With the archived ones: Linear archives a done issue after a while and a deleted one at once (its trash), and lists
 // neither without includeArchived, so they would stay open here for good.
-const QUERY_IDS = `query($ids: [ID!]) { issues(first: 100, includeArchived: true, filter: { id: { in: $ids } }) { nodes { ${FIELDS} } } }`;
+const QUERY_IDS = `query($ids: [ID!], $teams: [String!]) { issues(first: 100, includeArchived: true, filter: { id: { in: $ids }, team: { key: { in: $teams } } }) { nodes { ${FIELDS} } } }`;
+const QUERY_IDS_ALL = allTeams(QUERY_IDS);
 
 /** The Linear key this person imports with: their own (LINEAR_API_KEY in their Keys), else the server's. */
 export function linearKeyFor(person: string | null): { key: string; own: boolean } | null {
@@ -141,25 +143,26 @@ function personByEmail(): (email: string) => string | null {
 
 export async function importLinear(person: string | null, key: string, teams?: string[]): Promise<ImportResult> {
   const nodes: LinearNode[] = [];
+  const selection = teams?.length ? { teams } : undefined;
   let after: string | null = null;
   // To the last page, however many: a run that stopped early would stop at the same issue every time.
   const read = new Set<string | null>();
   for (;;) {
     read.add(after);
     type Page = { issues: { nodes: LinearNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } };
-    const d: Page = await linear<Page>(key, teams?.length ? QUERY : QUERY_ALL, { after, ...(teams?.length ? { teams } : {}) });
+    const d: Page = await linear<Page>(key, selection ? QUERY : QUERY_ALL, { after, ...selection });
     nodes.push(...d.issues.nodes);
     if (!d.issues.pageInfo.hasNextPage) break;
     after = d.issues.pageInfo.endCursor;
     // More to come, but from no new place: never ask for the same page forever.
     if (read.has(after)) throw new Error('Linear stopped sending the list of issues partway. Nothing was imported; try again.');
   }
-  // Imported before and still open here, but not in the open list now: closed (or moved) there. Ask for their state.
+  // The missing ids also include every team left unchecked. Keep the team filter when asking about closed issues.
   const open = new Set(nodes.map((n) => n.id));
   const gone = openImported(person, 'linear').map((e) => e.linear!).filter((id) => !open.has(id));
   for (let i = 0; i < gone.length && i < 1000; i += 100) {
-    const d = await linear<{ issues: { nodes: LinearNode[] } }>(key, QUERY_IDS, { ids: gone.slice(i, i + 100) });
-    nodes.push(...d.issues.nodes);
+    const d = await linear<{ issues: { nodes: LinearNode[] } }>(key, selection ? QUERY_IDS : QUERY_IDS_ALL, { ids: gone.slice(i, i + 100), ...selection });
+    nodes.push(...d.issues.nodes.filter((n) => !selection || selection.teams.includes(n.team.key)));
   }
   const personOf = personByEmail();
   return importIssues(person, nodes.map((n) => fromLinear(n, personOf)));
@@ -277,6 +280,14 @@ async function personByGithub(person: Person | undefined): Promise<(login: strin
   return (l) => people.find((p) => githubLogin(p)?.toLowerCase() === l.toLowerCase())?.id ?? null;
 }
 
+/** Previously imported issues missing from the selected repositories' open lists. */
+export function missingGithubIssues(repos: string[], current: string[], previous: string[]): string[] {
+  // GitHub ignores case in both owner and repository names. Keep the original spelling for the lookup.
+  const selected = new Set(repos.map((repo) => repo.toLowerCase()));
+  const open = new Set(current.map((id) => id.toLowerCase()));
+  return previous.filter((id) => !open.has(id.toLowerCase()) && selected.has(id.split('#')[0].toLowerCase()));
+}
+
 export async function importGithub(personId: string | null, repos: string[]): Promise<ImportResult> {
   const person = personId && isMultiplayer() ? getPerson(personId) : undefined;
   const list = repos.filter((r) => REPO.test(r));
@@ -289,11 +300,8 @@ export async function importGithub(personId: string | null, repos: string[]): Pr
     items.push(...lines<GithubIssue>(out).map((g) => fromGithub(repo, g, personOf)));
   }
   // Imported before, still open here, no longer open there: ask each one's state (closed, or gone: left as it is).
-  const open = new Set(items.map((x) => x.ext.github));
-  const gone = openImported(personId, 'github')
-    .map((e) => e.github!)
-    .filter((id) => !open.has(id) && list.includes(id.split('#')[0]))
-    .slice(0, 200);
+  const previous = openImported(personId, 'github').map((e) => e.github!);
+  const gone = missingGithubIssues(list, items.map((x) => x.ext.github!), previous).slice(0, 200);
   for (const id of gone) {
     const [repo, n] = id.split('#');
     try {
@@ -310,7 +318,8 @@ export async function importGithub(personId: string | null, repos: string[]): Pr
 /** RFC 4180 rows; the separator is the one of , ; or tab the header line has most of. A header with none of them is a
  * list of one column: each line is one cell, so a title with a comma ("Buy milk, eggs and bread") stays whole. */
 export function parseCsv(text: string): string[][] {
-  const t = text.replace(/^﻿/, '');
+  // Blank lines are ignored by the parser; skip them when finding the header, too.
+  const t = text.replace(/^﻿?(?:[^\S\r\n]*(?:\r\n|\r|\n))*/, '');
   // The header line without its quoted names, so "Due date, local" in a ;-file is no comma separator.
   const head = t.slice(0, t.search(/\r?\n/) >>> 0 || t.length).replace(/"(?:[^"]|"")*"/g, '');
   const [best, parts] = [',', ';', '\t'].map((s) => [s, head.split(s).length] as const).sort((a, b) => b[1] - a[1])[0];
@@ -404,7 +413,12 @@ export function csvPriority(s: string): number {
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const pad = (n: number) => String(n).padStart(2, '0');
-const ymd = (y: number, m: number, d: number) => (m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y < 100 ? 2000 + y : y}-${pad(m)}-${pad(d)}` : null);
+function ymd(y: number, m: number, d: number): string | null {
+  if (m < 1 || m > 12 || d < 1) return null;
+  const year = y < 100 ? 2000 + y : y;
+  const lastDay = new Date(Date.UTC(year, m, 0)).getUTCDate();
+  return d <= lastDay ? `${year}-${pad(m)}-${pad(d)}` : null;
+}
 
 const SLASH_DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/;
 
@@ -458,6 +472,14 @@ function personByCell(): (cell: string) => string | null {
   };
 }
 
+/** A cell that lists several values, without the square brackets ClickUp puts around the whole list: its Assignees
+ *  are "[Ada Lovelace,Bob Marsh]", its Tags "[bug,urgent]", an empty list "[]". Only a pair around the whole cell
+ *  goes, so a single label that has brackets inside ("[WIP] docs") stays as it is. */
+export const listCell = (cell: string): string => {
+  const c = cell.trim();
+  return c.startsWith('[') && c.endsWith(']') ? c.slice(1, -1) : c;
+};
+
 /** The rows of a CSV file as ours. `name`: the file's name, the group when the file names no project; `tz`: the
  *  person's time zone, for Unix times (csvDate). */
 export function fromCsv(rows: string[][], name: string, personOf: (cell: string) => string | null = personByCell(), tz?: string | null): { items: ImportedIssue[]; columns: Partial<Record<CsvField, string>> } {
@@ -481,9 +503,9 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
     const completed = cell(r, 'completed');
     let status = csvStatus(cell(r, 'status'));
     if (completed && !/^(false|no|0)$/i.test(completed) && status !== 'canceled') status = 'done';
-    const assignee = personOf(cell(r, 'assignee'));
+    const assignee = personOf(listCell(cell(r, 'assignee')));
     if (status === 'todo' && !assignee) status = 'backlog';
-    const labels = [...new Set((col.labels ?? []).flatMap((i) => (r[i] ?? '').split(/[,;|]/).map((l) => l.trim().slice(0, 30)).filter(Boolean)))];
+    const labels = [...new Set((col.labels ?? []).flatMap((i) => listCell(r[i] ?? '').split(/[,;|]/).map((l) => l.trim().slice(0, 30)).filter(Boolean)))];
     const due = csvDate(cell(r, 'due'), dueDayFirst, tz);
     const created = csvDate(cell(r, 'created'), createdDayFirst, tz);
     const notes = cell(r, 'notes');

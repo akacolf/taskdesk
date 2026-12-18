@@ -48,5 +48,5 @@ export function fetchThread(a: MailInput, opts?: { fetcher?: typeof fetch; dir?:
 export function isAutoAddress(email: string | null | undefined): boolean;
 export const AGENDA_MAX: number;
 export type AgendaInput = { connector?: string; account?: string; from: string; to: string };
-export type AgendaEvent = { id: string; summary?: string; start?: { dateTime?: string; date?: string }; end?: { dateTime?: string; date?: string }; location?: string; hangoutLink?: string; video?: string[]; urls?: string[]; htmlLink?: string; status?: string; self?: string };
+export type AgendaEvent = { id: string; iCalUID?: string; summary?: string; start?: { dateTime?: string; date?: string }; end?: { dateTime?: string; date?: string }; location?: string; hangoutLink?: string; video?: string[]; urls?: string[]; htmlLink?: string; status?: string; self?: string };
 export function readAgenda(a: AgendaInput, opts?: { fetcher?: typeof fetch; dir?: string }): Promise<{ ok: boolean; events?: AgendaEvent[]; error?: string; unsupported?: boolean }>;

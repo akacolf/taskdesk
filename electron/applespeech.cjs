@@ -14,7 +14,7 @@ const TRANSCRIBE_TIMEOUT = 2 * 60_000;
 
 /** Where the helper may be, the app's own first. */
 function candidates({ resourcesPath = process.resourcesPath, home = os.homedir(), env = process.env } = {}) {
-  return [env.TASKDESK_APPLE_SPEECH_BIN, resourcesPath && path.join(resourcesPath, 'service', 'bin', 'taskdesk-applespeech'), path.join(home, '.taskdesk', 'bin', 'taskdesk-applespeech')].filter(Boolean);
+  return [env.TASKDESK_APPLE_SPEECH_BIN, resourcesPath && path.join(resourcesPath, 'service', 'bin', 'taskdesk-applespeech'), path.join(require('./dreamshift-paths.cjs').homeDataDir(home), 'bin', 'taskdesk-applespeech')].filter(Boolean);
 }
 
 /** Why Apple's speech to text cannot run on this computer, or null when it can. */

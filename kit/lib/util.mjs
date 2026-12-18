@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spellLetters } from './letters.mjs'
+import dreamshiftPaths from './dreamshift-paths.cjs'
 
 export const HOME = os.homedir()
 /**
@@ -13,7 +14,7 @@ export const HOME = os.homedir()
  * every start, so the app points this link at its mount each time (electron/localservice.cjs `linkService`). What the
  * kit writes into other programs' settings goes through it. No other install has the link.
  */
-const SERVICE_LINK = path.join(HOME, '.local', 'share', 'taskdesk', 'service')
+const SERVICE_LINK = path.join(dreamshiftPaths.shareDir(HOME), 'service')
 export const KIT = (() => {
   const real = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
   const linked = path.join(SERVICE_LINK, 'kit')
@@ -23,8 +24,9 @@ export const KIT = (() => {
   } catch {}
   return real
 })()
-export const CONFIG_DIR = process.env.TASKDESK_KIT_HOME ?? path.join(HOME, '.config', 'taskdesk')
-export const CACHE_DIR = path.join(HOME, '.cache', 'taskdesk')
+// ~/.config/dreamshift once the folder moved (kit/lib/dreamshift-paths.cjs), until then ~/.config/taskdesk. Same for the cache.
+export const CONFIG_DIR = process.env.TASKDESK_KIT_HOME ?? dreamshiftPaths.configDir(HOME)
+export const CACHE_DIR = dreamshiftPaths.cacheDir(HOME)
 /** The command (old name kit/bin/taskdesk, still run by settings written before: cliname.mjs). */
 export const BIN = path.join(KIT, 'bin', 'dreamshift')
 /** The old command name, a shim to BIN until CLI_COMPAT_UNTIL. */

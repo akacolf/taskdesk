@@ -1,5 +1,5 @@
 // The Dreamshift network in the desktop app (Mac, Windows, Linux; docs/mesh.md, "The client contract"): a computer joins
-// a Dreamshift server's own network with an invite link from Settings › Environments › Dreamshift network.
+// a Dreamshift server's own network with an invite link from Settings › Environments › Add.
 //
 // The app carries the helper `taskdesk-net` (mesh/cmd/taskdesk-net, Go, built per platform next to these files). On
 // every start with a mesh server it runs the helper, which starts this computer's node (its keys in a state folder
@@ -47,7 +47,7 @@ function parseJoin(text) {
   try {
     q = new URL(raw).searchParams;
   } catch {
-    throw new Error('The invite link is cut off. Copy it again from Settings › Environments › Dreamshift network.');
+    throw new Error('The invite link is cut off. Copy it again from Settings › Environments › Add › Add computer.');
   }
   const control = q.get('control') || '';
   const target = q.get('target') || '';
@@ -61,11 +61,11 @@ function parseJoin(text) {
   // http only for a control on this computer (tests); a real server's network always has https.
   const loop = c && c.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(c.hostname);
   if (!c || !(c.protocol === 'https:' || loop) || c.username || c.password || c.pathname !== '/' || c.search || c.hash) {
-    throw new Error('The invite link has no valid server address. Copy it again from Settings › Environments › Dreamshift network.');
+    throw new Error('The invite link has no valid server address. Copy it again from Settings › Environments › Add › Add computer.');
   }
   const m = /^([a-z0-9][a-z0-9.-]*):(\d{1,5})$/i.exec(target);
-  if (!m || Number(m[2]) < 1 || Number(m[2]) > 65535) throw new Error('The invite link names no server. Copy it again from Settings › Environments › Dreamshift network.');
-  if (!/^[\w-]{8,200}$/.test(key)) throw new Error('The invite link has no valid key. Copy it again from Settings › Environments › Dreamshift network.');
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 65535) throw new Error('The invite link names no server. Copy it again from Settings › Environments › Add › Add computer.');
+  if (!/^[\w-]{8,200}$/.test(key)) throw new Error('The invite link has no valid key. Copy it again from Settings › Environments › Add › Add computer.');
   return { control: c.origin, target: target.toLowerCase(), key };
 }
 
@@ -336,7 +336,11 @@ function errorText(stderr, code) {
     .map((l) => l.replace(/^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d /, '').trim())
     .filter(Boolean);
   const last = lines.pop() || `The Dreamshift network stopped (exit ${code}).`;
-  if (/invalid key|authkey|auth key|expired|not valid|key.*(used|unknown)/i.test(last)) return 'The invite link is used up or expired (they hold 30 minutes). Make a new one in Settings › Environments › Dreamshift network.';
+  // A join that timed out: the helper names the step that failed (mesh/meshclient/reach.go).
+  const timedOut = /joining the mesh timed out: (.*?)(?::\s*tsnet\.Up: .*)?$/.exec(last);
+  if (timedOut) return `This computer cannot reach the server’s network: ${timedOut[1]}.`;
+  if (/context deadline exceeded/i.test(last)) return 'This computer cannot reach the server’s network in time. Check its network, firewall or VPN.';
+  if (/invalid key|authkey|auth key|expired|not valid|key.*(used|unknown)/i.test(last)) return 'The invite link is used up or expired (they hold 30 minutes). Make a new one in Settings › Environments › Add › Add computer.';
   if (/address already in use|bind/i.test(last)) return 'The port of the Dreamshift network is taken on this computer.';
   return last.length > 300 ? `${last.slice(0, 300)}…` : last;
 }

@@ -43,6 +43,9 @@ export type PeopleAdmin = {
   me?: string;
   /** `kind`: what the last root run did; missing on runs from before removals existed (adding). */
   status: { installed: boolean; kind?: 'add' | 'remove'; rid?: string; state?: 'running' | 'done' | 'failed'; step?: 'account' | 'gateway' | 'invite'; id?: string; name?: string; code?: string; message?: string; at?: number };
+  /** A server for one person (no people.json): its person is the only row, and `commands` make it a team server (run
+   *  once over SSH by an admin; server/addperson.ts soloToTeamCommands). Nobody can be added from the app until then. */
+  solo?: { commands: string[] };
 };
 /** What removing a person did at once (server/removeperson.ts); `rid`: the root part to wait for. */
 export type PersonRemoved = { id: string; name: string; rid?: string; stopped: number; paused: number; devices: number; note?: string };
@@ -922,6 +925,12 @@ const rawApi = {
   setProviderKey: (id: string, value: string) => call<ProviderStatus>('POST', `/api/providers/${id}/key`, { value }),
   authorizeOpenRouter: (id: string) => call<{ url: string }>('POST', `/api/providers/${id}/authorize`, {}),
   providerLogin: (id: string, method?: string) => call<{ terminalId: string }>('POST', `/api/providers/${id}/login`, method ? { method } : {}),
+  providerLoginStatus: (id: string, terminalId: string) => call<{ url: string | null; code: string | null; pasteCode: boolean; loopbackPort?: number; loopbackPath?: string; localLoopback?: boolean; verify?: boolean; done: boolean; ok: boolean; error?: string }>('GET', `/api/providers/${encodeURIComponent(id)}/login/${encodeURIComponent(terminalId)}`),
+  providerLoginCode: (id: string, terminalId: string, code: string) => call<{ ok: boolean; forwarded?: boolean }>('POST', `/api/providers/${encodeURIComponent(id)}/login/${encodeURIComponent(terminalId)}/code`, { code }),
+  codexLoginStart: (id: string) => call<CodexLoginFlow>('POST', `/api/providers/${encodeURIComponent(id)}/codex-login`, {}),
+  codexLoginStatus: (id: string, flowId: string) => call<CodexLoginFlow>('GET', `/api/providers/${encodeURIComponent(id)}/codex-login/${encodeURIComponent(flowId)}`),
+  codexLoginCallback: (id: string, flowId: string, url: string) => call<CodexLoginFlow>('POST', `/api/providers/${encodeURIComponent(id)}/codex-login/${encodeURIComponent(flowId)}/callback`, { url }),
+  codexLoginCancel: (id: string, flowId: string) => call<CodexLoginFlow>('POST', `/api/providers/${encodeURIComponent(id)}/codex-login/${encodeURIComponent(flowId)}/cancel`, {}),
   use: (provider: string, model: string) => call<{ ok: boolean; use: Use; resumed: number }>('POST', '/api/use', { provider, model }),
   setModel: (id: string, provider: string, model: string) => call('POST', `/api/tasks/${id}/model`, { provider, model }),
   /** The task's context window (⇧K): `full` = the model's 1M (compacts only near it), `default` = 400k. From the next turn. */
@@ -991,7 +1000,7 @@ const rawApi = {
   account: () => call<AccountInfo>('GET', '/api/account'),
   // `tz`: the activity row names the time in the zone the person saw it in (routes/tasks.ts remindLabel).
   remind: (id: string, until: number, from?: RemindFrom) => call('POST', `/api/tasks/${id}/remind`, { until, ...from, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-  restore: (id: string, s: { status: Status; pending: Pending; remindAt?: number | null; remindThen?: { reply: string; askId?: string } | null; resume?: boolean; jobs?: boolean }) =>
+  restore: (id: string, s: { status: Status; pending: Pending; remindAt?: number | null; remindThen?: Task['remindThen']; resume?: boolean; jobs?: boolean }) =>
     call('POST', `/api/tasks/${id}/restore`, s),
   archiveBot: (id: string) => call('POST', `/api/tasks/${id}/archive`, { endJobs: true }),
   action: (id: string, action: 'archive' | 'unarchive' | 'stop' | 'resume' | 'delete' | 'unremind' | 'unschedule') => call('POST', `/api/tasks/${id}/${action}`, {}),
@@ -1379,6 +1388,9 @@ const rawApi = {
   meshJoin: (kind: 'desktop' | 'phone') => call<{ code: string; control: string; target: string; expires: string; short?: { address: string; code: string }; shortPort?: number }>('POST', '/api/mesh/join', { kind }),
   /** The typed phone code goes (the box that showed it closed). */
   meshJoinDrop: () => call<{ ok: boolean }>('DELETE', '/api/mesh/join'),
+  /** The admin closed the "now uses the Dreamshift network" notice (server/meshswitch.ts): kept per person, so it is
+   *  gone on every app. */
+  meshSwitchSeen: () => call<{ ok: boolean }>('POST', '/api/mesh/switch-seen'),
   // Adding people to a shared server (server/addperson.ts): an admin's own click; root does it (scripts/server/people-request.sh).
   peopleAdmin: () => call<PeopleAdmin>('GET', '/api/people-admin'),
   addPerson: (body: { name: string; admin?: boolean }) => call<{ rid: string; id: string }>('POST', '/api/people-admin', body),
@@ -1418,7 +1430,7 @@ const rawApi = {
   accountRemove: (id: string) => call<{ ok: boolean }>('POST', `/api/accounts/${encodeURIComponent(id)}/delete`, {}),
   accountCap: (id: string, cap: UsageCap) => call<{ ok: boolean; cap: UsageCap | null; resumed: number }>('POST', `/api/accounts/${encodeURIComponent(id)}/cap`, cap),
   accountCheck: (id: string) => call<{ ok: boolean; resumed: number }>('POST', `/api/accounts/${encodeURIComponent(id)}/check`, {}),
-  addAccount: (body: { email?: string; account?: string; connectors?: boolean }) => call<AddFlow>('POST', '/api/accounts/add', body),
+  addAccount: (body: { email?: string; account?: string; connectors?: boolean; redirect?: string }) => call<AddFlow>('POST', '/api/accounts/add', body),
   addAccountStatus: (id: string) => call<AddFlow>('POST', `/api/accounts/add/${encodeURIComponent(id)}`, {}),
   addAccountCode: (id: string, code: string) => call<AddFlow>('POST', `/api/accounts/add/${encodeURIComponent(id)}/code`, { code }),
   addAccountCancel: (id: string) => call<unknown>('POST', `/api/accounts/add/${encodeURIComponent(id)}/cancel`, {}),
@@ -1615,7 +1627,8 @@ export type TeamAccount = Account & {
   problemAt?: number | null;
   tasks: { id: string; title: string; owner: string | null }[];
 };
-export type AddFlow = { id: string; state: 'starting' | 'url' | 'code-sent' | 'done' | 'failed' | 'cancelled'; url: string | null; message: string; startedBy: string; accountId: string | null; startedAt: number };
+export type AddFlow = { id: string; state: 'starting' | 'url' | 'code-sent' | 'done' | 'failed' | 'cancelled'; url: string | null; message: string; startedBy: string; accountId: string | null; startedAt: number; loopback?: boolean };
+export type CodexLoginFlow = { id: string; providerId: string; state: 'starting' | 'url' | 'done' | 'failed' | 'cancelled'; url: string | null; loopbackPort: number | null; localLoopback?: boolean; message: string; startedBy: string | null; startedAt: number };
 
 export type BrowserStatus = {
   enabled: boolean;
@@ -1663,10 +1676,10 @@ export type Language = 'en' | 'de' | 'es' | 'fr';
 /** `modes`: the person's own switch per provider (missing = the default: subscriptions auto, everything paid per use or local ask first). */
 export type SwitchMode = 'auto' | 'ask';
 export type Fallback = { by: 'order' | 'room'; order: string[]; modes?: Record<string, SwitchMode> };
-export type KeybindingList = { /** the keys are taken: nothing saved; ask, then send again with take */ ask?: { id: string; keys: string; taken: string[]; note: string }; keybindings: Record<string, string>; actions: { id: string; group: string; label: string; note?: string; default: string[]; keys: string[]; changed: boolean; fixed?: string; clashes: string[] }[] };
+export type KeybindingList = { /** the keys are taken: nothing saved; ask, then send again with take; `reset`: keys: null, `keys` names the clashing default keys for the prompt */ ask?: { id: string; keys: string; taken: string[]; reset?: true; note: string }; keybindings: Record<string, string>; actions: { id: string; group: string; label: string; note?: string; default: string[]; keys: string[]; changed: boolean; fixed?: string; clashes: string[] }[] };
 /** A text an agent put into the person's clipboard (server/clipboard.ts). */
 export type Clip = { id: string; text: string; note: string; taskId: string; title?: string };
-export type Settings = { /** what AI agents may do with the person's own to-dos (server/settings.ts; ask by default) */ agentTodos?: AgentTodos; clipboard?: boolean; /** where new tasks with the Automatic folder start when the prompt names no project (`~/…`; server/folderpick.ts) */ defaultFolder?: string | null; fallback?: Fallback; /** the person's time zone as their app reported it (server/cronzone.ts) */ timeZone?: string | null; name: string; onboardedAt: number | null; brandRevealed?: boolean; use: Use; keepAwake: boolean; awakeServer?: boolean; awakeComputerUse?: boolean; useMac?: UseMac; macTasks?: number | null; captchaOnComputer?: boolean; memory?: MemoryMode; onlyMine?: boolean; sameTask?: boolean; quietFyi?: boolean; smartOrder?: boolean; namesInAppLanguage?: boolean; bringToFront?: boolean; routeMode?: RouteMode; bots?: boolean; appsBoxClosed?: boolean; voice?: boolean; language?: Language; fullContext?: boolean; sidebar?: Sidebar; features?: FeatureSettings; gitSeen?: boolean; favorites?: Favorite[]; /** how long done to-dos stay on the board (web/issues.ts) */ doneWindow?: DoneWindow; /** the To-dos page: simple checklist or advanced (web/issues.ts) */ todoStyle?: TodoStyle; /** Steps in the chat (web/turnfold.ts); null: by the Developer switch */ chatSteps?: ChatSteps | null; /** the person's own keys: action id → key text, "" no key (web/keymap.ts) */ keybindings?: Record<string, string> };
+export type Settings = { /** what AI agents may do with the person's own to-dos (server/settings.ts; ask by default) */ agentTodos?: AgentTodos; clipboard?: boolean; /** where new tasks with the Automatic folder start when the prompt names no project (`~/…`; server/folderpick.ts) */ defaultFolder?: string | null; fallback?: Fallback; /** the person's time zone as their app reported it (server/cronzone.ts) */ timeZone?: string | null; name: string; onboardedAt: number | null; brandRevealed?: boolean; use: Use; keepAwake: boolean; awakeServer?: boolean; awakeComputerUse?: boolean; useMac?: UseMac; macTasks?: number | null; captchaOnComputer?: boolean; memory?: MemoryMode; onlyMine?: boolean; sameTask?: boolean; quietFyi?: boolean; smartOrder?: boolean; namesInAppLanguage?: boolean; bringToFront?: boolean; routeMode?: RouteMode; bots?: boolean; appsBoxClosed?: boolean; voice?: boolean; language?: Language; fullContext?: boolean; sidebar?: Sidebar; features?: FeatureSettings; gitSeen?: boolean; /** Cua Driver is already there for agents (server/routes/settings.ts `cuaUsed`): Computer use shows on by itself */ cuaUsed?: boolean; favorites?: Favorite[]; /** how long done to-dos stay on the board (web/issues.ts) */ doneWindow?: DoneWindow; /** the To-dos page: simple checklist or advanced (web/issues.ts) */ todoStyle?: TodoStyle; /** Steps in the chat (web/turnfold.ts); null: by the Developer switch */ chatSteps?: ChatSteps | null; /** the person's own keys: action id → key text, "" no key (web/keymap.ts) */ keybindings?: Record<string, string> };
 /** A model the person starred in the model picker (server/settings.ts Favorite). */
 export type Favorite = { provider: string; model: string };
 export type ProjectFile = { id: string; name: string };

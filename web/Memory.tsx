@@ -130,7 +130,7 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
     );
   const l = state.lint;
   const issues = [
-    l.duplicates.length && (l.duplicates.length === 1 ? tr("{n} pair that look like duplicates", { n: 1 }) : tr("{n} pairs that look like duplicates", { n: l.duplicates.length })),
+    l.duplicates.length && (l.duplicates.length === 1 ? tr("{n} pair that looks like duplicates", { n: 1 }) : tr("{n} pairs that look like duplicates", { n: l.duplicates.length })),
     l.tooLong.length && tr("{n} too long", { n: l.tooLong.length }),
     l.gonePaths.length && tr("{n} with a path that is gone", { n: l.gonePaths.length }),
     l.secrets?.length && tr("{n} with a secret", { n: l.secrets.length }),

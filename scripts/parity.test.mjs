@@ -32,6 +32,17 @@ test('older gaps can shrink but cannot grow, reappear or spread to a different a
   assert.equal(check(base, {}, entries, register).errors.length, 1);
 });
 
+test('a renamed Settings row keeps its gap; another place, other apps or a reason do not count as the same', () => {
+  const row = { on: ['web'], missing: ['android', 'ios'], why: 'a window on the computer' };
+  const was = new Map([['page.notifications//Bring Taskdesk to the front', row]]);
+  assert.deepEqual(check(new Map([['page.notifications//Bring Dreamshift to the front', row]]), {}, was).errors, []);
+  assert.equal(check(new Map([['page.places//Bring Dreamshift to the front', row]]), {}, was).errors.length, 1);
+  assert.equal(check(new Map([['page.notifications//Bring Dreamshift to the front', { ...row, why: 'other' }]]), {}, was).errors.length, 1);
+  assert.equal(check(new Map([['page.notifications//Bring Dreamshift to the front', { ...row, on: ['ios'], missing: ['android', 'web'] }]]), {}, was).errors.length, 1);
+  // The old row still there: the new one is a new gap.
+  assert.equal(check(new Map([['page.notifications//Bring Taskdesk to the front', row], ['page.notifications//New row', row]]), {}, was).errors.length, 1);
+});
+
 test('an exception must match both sources exactly and be retired with the gap', () => {
   assert.deepEqual(check(entries, register, base), { errors: [], open: [] });
   assert.match(check(entries, {}).errors.join(), /no matching approval/);

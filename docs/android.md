@@ -1,6 +1,6 @@
 # The Android app
 
-Fully supported: every feature of the iPhone app. Google Play (`dev.dreamshift.mobile`) is coming soon; until then testers get it through our internal test on Google Play (ask us in an [issue](https://github.com/taskdeskdev/taskdesk/issues)), or build it yourself (below). Install and pair: SETUP.md,
+Fully supported: every feature of the iPhone app. Google Play (`dev.dreamshift.mobile`) is coming soon; until then testers get it through our internal test on Google Play (ask us in an [issue](https://github.com/dreamshiftdev/dreamshift/issues)), or build it yourself (below). Install and pair: SETUP.md,
 "6b1. Android app". This page is for people who build, pair or host it.
 
 Maintainers: the plan it was built by, the decisions, the security review and how it is released (signing, Google Play)
@@ -43,7 +43,7 @@ push: set the four `taskdesk.fcm.*` values (android/gradle.properties says where
 
 ## The Dreamshift network
 
-The server's own network (docs/mesh.md) is the phone's only way in: it pairs the phone with the code of Settings › Environments › Dreamshift network › Add a
+The server's own network (docs/mesh.md) is the phone's only way in: it pairs the phone with the code of Settings › Environments › Add › Add
 phone: `taskdesk://join?control=…&target=<name>:5272&key=…&token=…`, scanned or pasted on the pairing screen (or opened
 as a link). The app needs no other app and no VPN. When the camera cannot scan, "Type the code
 instead" takes the server's address and the short code shown under the QR code (docs/phone-setup.md, "Type the code").
@@ -60,13 +60,13 @@ instead" takes the server's address and the short code shown under the QR code (
   and target go into the preferences, the token into the Keystore file as before; the join key is used for the first start only and never stored. Pairing counts only once the node is up
   and `/api/me` answers; a code that failed is not tried again by the scanner (codes work once, for 30 minutes).
 - `MeshNode.kt`: one state folder per server (hash of the control URL) in the no-backup files; the node starts when
-  the app comes to the front and stops in the background (`ProcessLifecycleOwner` in `TaskdeskApp`), once the requests
+  the app comes to the front and stops in the background (`ProcessLifecycleOwner` in `DreamshiftApp`), once the requests
   on their way are done (`began`/`ended`). Every request that waits for it waits for one shared start (`ensure`). A
   call from the background (a notification's action, the push token) starts it and it stops again after 30 s without
   a call. Requests wait, go out again and carry an Idempotency-Key by the rule of docs/mesh.md "Requests and the
   connection" (`api/ConnectionRules.kt`, `SendKeys`, `Api.sendRaw`).
   Disconnect (or connecting to another server) stops it and deletes its keys; the device stays listed under Settings ›
-  Places › Dreamshift network until the person removes it there (on the web or in the phone apps).
+  Environments until the person removes it there (on the web or in the phone apps).
 - `Api` sends every call, `/media` and the live view's WebSocket to the node's proxy `http://127.0.0.1:<port>` with
   `X-Taskdesk-Net: <secret>` next to the bearer token (`base()`, `authorized()`); the proxy forwards to the phone
   listener on the server, which checks the token as always. The network security config allows plain http only

@@ -29,7 +29,7 @@ const PLATFORMS = ['darwin', 'win32', 'linux'];
 // a decision (is there really no way to have it everywhere?), not a way to make the test pass.
 const EXPECTED_ONLY_ON = {
   permissions: ['darwin'],
-  askPermission: ['darwin'],
+  askPermission: ['darwin', 'win32'],
   chromeProfiles: ['darwin'],
   useChromeSignIn: ['darwin'],
   appleSpeech: ['darwin'],

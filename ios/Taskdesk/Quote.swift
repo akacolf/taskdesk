@@ -66,7 +66,10 @@ enum Quotes {
         var cut = all.count > lines
         // Counted in UTF-16 units, as the web counts.
         if (out as NSString).length > chars {
-            out = replace(lastWord, in: (out as NSString).substring(to: chars), with: "")
+            // Never half an emoji: a cut right after the first half of a surrogate pair goes one unit earlier (web/quote.ts).
+            let ns = out as NSString
+            let end = UTF16.isLeadSurrogate(ns.character(at: chars - 1)) ? chars - 1 : chars
+            out = replace(lastWord, in: ns.substring(to: end), with: "")
             cut = true
         }
         return cut ? trimEnd(out) + " …" : out

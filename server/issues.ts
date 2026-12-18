@@ -376,10 +376,7 @@ function apply(f: File, i: Issue, set: Partial<Issue>, by: string) {
     const g = f.groups.find((x) => x.id === i.group);
     log(i, by, g ? `moved it to ${g.name}` : 'took it out of its group');
   }
-  if (set.text !== undefined && set.text !== i.text) {
-    i.text = set.text;
-    if (by !== 'taskdesk') delete i.auto;
-  }
+  if (set.text !== undefined && set.text !== i.text) i.text = set.text;
   if ('status' in set && set.status && set.status !== i.status) {
     log(i, by, `set the status to ${STATUS_NAME[set.status]}`);
     i.status = set.status;
@@ -1024,7 +1021,7 @@ export type ImportedIssue = {
 };
 
 /** One key per outside issue, whatever the source. */
-export const extKey = (e: IssueExt | undefined): string | null => (e?.linear ? `linear:${e.linear}` : e?.github ? `github:${e.github}` : e?.csv ? `csv:${e.csv}` : null);
+export const extKey = (e: IssueExt | undefined): string | null => (e?.linear ? `linear:${e.linear}` : e?.github ? `github:${e.github.toLowerCase()}` : e?.csv ? `csv:${e.csv}` : null);
 const sourceName = (e: IssueExt) => (e.linear ? 'Linear' : e.github ? 'GitHub' : 'a CSV file');
 
 /** Should a run again move an imported issue to the status it has outside now? Only when it changed there since the

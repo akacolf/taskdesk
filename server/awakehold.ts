@@ -34,7 +34,7 @@ export const lidHeld = (platform: NodeJS.Platform) => platform === 'darwin' || p
 export const WIN_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   `Add-Type -Namespace Dreamshift -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'`,
-  `if ([Taskdesk.Power]::SetThreadExecutionState([uint32]${WIN_FLAGS}) -eq 0) { exit 1 }`,
+  `if ([Dreamshift.Power]::SetThreadExecutionState([uint32]${WIN_FLAGS}) -eq 0) { exit 1 }`,
   '[Console]::In.ReadToEnd() | Out-Null',
 ].join('\n');
 

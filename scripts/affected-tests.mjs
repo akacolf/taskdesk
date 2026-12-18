@@ -10,7 +10,7 @@ import { readFileSync, existsSync, statSync, globSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, resolve, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { importsOf, modeTests, runTestFiles, shardArg, shardTestFiles, testGlobs } from './mode-tests.mjs'
+import { importsOf, inside, modeTests, runTestFiles, shardArg, shardTestFiles, testGlobs } from './mode-tests.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const GLOBAL = /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.nvmrc|tsconfig[^/]*\.json|server\/testenv\.ts|scripts\/(affected|mode)-tests\.mjs|\.github\/workflows\/ci\.yml)$/
@@ -25,7 +25,7 @@ export function refsOf(file, { read, exists, root }) {
     if (!isTest && !/\.(json|sh|ps1)$/.test(t)) continue
     for (const base of [dirname(file), root]) {
       const f = resolve(base, t.replace(/^\.?\//, ''))
-      if (f !== file && f.startsWith(root + '/') && exists(f)) out.add(f)
+      if (f !== file && inside(root, f) && exists(f)) out.add(f)
     }
   }
   return out

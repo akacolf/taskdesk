@@ -5,6 +5,7 @@ import type { ChatEvent, Link } from './api.ts';
 import { I } from './icons.tsx';
 import { isServerMode, linkTarget } from './mode.ts';
 import { linkChoice, openLink, openLinkAs, previewLink } from './links.ts';
+import { trimLinkEnd, URL_RE } from './panellinks.ts';
 import { LinkChoicePopup } from './LinkChoice.tsx';
 import { useT, useTN } from './i18n.ts';
 import { Button, Dialog, Kbd, SkeletonRows } from './ui.tsx';
@@ -19,8 +20,8 @@ export function taskLinks(events: ChatEvent[]): Link[] {
     .reverse()
     .map((e) => (e.kind === 'assistant' ? e.text : e.kind === 'ask' ? `${e.question}\n${e.context ?? ''}` : e.kind === 'done' ? e.summary : ''));
   for (const text of texts) {
-    for (const m of text.matchAll(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s)<>"'`]+)/g)) {
-      const url = (m[2] ?? m[3]).replace(/[.,;:]+$/, '');
+    for (const m of text.matchAll(URL_RE)) {
+      const url = trimLinkEnd(m[2] ?? m[3]);
       if (!out.has(url)) out.set(url, { label: m[1] ?? url.replace(/^https?:\/\//, '').slice(0, 60), url });
     }
   }

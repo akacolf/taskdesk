@@ -107,6 +107,7 @@ export const UNDO_TABLE: Record<string, Entry> = {
   },
   githubStarNow: { what: () => t("Starred Dreamshift on GitHub"), why: () => t("Unstar it on GitHub.") },
   githubStarDismiss: { what: () => t("Closed the GitHub star prompt"), why: () => t("It is not shown again.") },
+  meshSwitchSeen: { what: () => t("Closed the Dreamshift network notice"), why: () => t("It is not shown again.") },
   // Places and providers
   addPlace: {
     what: () => t("Added a place"),
@@ -128,9 +129,14 @@ export const UNDO_TABLE: Record<string, Entry> = {
   providerKey: { what: () => t("Saved a provider key"), why: SECRET },
   setProviderKey: { what: () => t("Saved a provider key"), why: SECRET },
   providerLogin: { what: () => t("Signed in to a provider"), why: SECRET },
+  providerLoginCode: { what: () => t("Sent the sign-in code"), why: SECRET },
+  codexLoginStart: { what: () => t("Signed in to a provider"), why: SECRET },
+  codexLoginCallback: { what: () => t("Sent the sign-in code"), why: SECRET },
+  codexLoginCancel: { what: () => t("Cancelled ChatGPT sign-in"), why: () => t("Change it again in Models.") },
   // Claude accounts
   loginAccount: { what: () => t("Signed in to Claude"), why: SECRET },
   addAccount: { what: () => t("Added a Claude account"), why: SECRET },
+  addAccountCode: { what: () => t("Sent the sign-in code"), why: SECRET },
   claudeFromComputerStart: { what: () => t("Started a Claude key on your computer"), why: SECRET },
   claudeFromComputerCode: { what: () => t("Sent the sign-in code"), why: SECRET },
   claudeFromComputerCancel: { what: () => t("Cancelled the Claude key on your computer"), why: () => t("Start it again on the AI account screen.") },

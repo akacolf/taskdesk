@@ -18,6 +18,17 @@ final class ApprovalCenter: ObservableObject {
     /// The last decision, shown in the popup for a moment (then the next request, or the popup closes). A failure stays
     /// until the person picks Try again or Later.
     @Published var result: (id: String, note: ApproveActions.Note, denied: Bool, failed: PendingApproval?)?
+    /// The decision under way: set the moment Face ID or Touch ID passed (or Deny was tapped), until its outcome shows,
+    /// so the popup says at once that it is being approved instead of looking unchanged while Dreamshift completes it.
+    /// The popup's window stays while it is set, also when a poll already took the request off the list.
+    @Published var working: Working? { didSet { if oldValue != working { update() } } }
+    struct Working: Equatable {
+        let id: String
+        let denying: Bool
+        let sms: Bool
+        let symbol: String
+        let danger: Bool
+    }
     private var window: UIWindow?
     private var poll: AnyCancellable?
     private var loading = false
@@ -38,7 +49,7 @@ final class ApprovalCenter: ObservableObject {
     /// Polls while the app is in front, so a request also pops up without its push (push off, or no push key).
     func start() {
         #if DEBUG
-        // Simulator shots: `-demoApproval login|card|mac|sms|connector` shows that request with demo data.
+        // Simulator shots: `-demoApproval login|card|mac|sms|connector|working|denying` shows that request with demo data.
         if let k = UserDefaults.standard.string(forKey: "demoApproval") {
             if k == "chat" {
                 // Both requests were put off in the popup but still belong on the chat card.
@@ -51,6 +62,13 @@ final class ApprovalCenter: ObservableObject {
                     connectors: [.init(name: "Google Drive", mode: "read", state: ok ? "active" : "ended")])
                 let request = Self.demo("secret")[0]
                 result = (request.id, reply.note(kind: "secret", minutes: 120), false, ok ? nil : request)
+            } else if k == "working" || k == "denying" {
+                // Face ID passed (or Deny was tapped) and Dreamshift completes it: the in-between state.
+                items = Self.demo("login")
+                if let a = items.first {
+                    let f = ApprovalFace.of(a)
+                    working = .init(id: a.id, denying: k == "denying", sms: false, symbol: f.symbol, danger: f.danger)
+                }
             } else {
                 items = Self.demo(k)
             }
@@ -80,6 +98,7 @@ final class ApprovalCenter: ObservableObject {
         if !items.isEmpty { items = [] }
         if !later.isEmpty { later = [] }
         if result != nil { result = nil }
+        if working != nil { working = nil }
         update()
     }
 
@@ -132,7 +151,7 @@ final class ApprovalCenter: ObservableObject {
     }
 
     private func showRelinkIfNeeded() {
-        guard poll != nil, relink.computer != nil, shown.isEmpty, result == nil else { return }
+        guard poll != nil, relink.computer != nil, shown.isEmpty, result == nil, working == nil else { return }
         // Never dismiss a draft or compete with another sheet. A later poll can try again.
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive }
@@ -203,6 +222,7 @@ final class ApprovalCenter: ObservableObject {
     }
 
     func finished(_ id: String, _ note: ApproveActions.Note?, denied: Bool = false, failed: PendingApproval? = nil) {
+        if working?.id == id { working = nil }
         items.removeAll { $0.id == id }
         if let note { showResult(id, note, denied: denied, failed: failed) }
         update()
@@ -259,7 +279,7 @@ final class ApprovalCenter: ObservableObject {
 
     /// The popup lives in a window of its own above the app, so it shows over any sheet or full-screen view.
     private func update() {
-        let want = !shown.isEmpty || result != nil
+        let want = !shown.isEmpty || result != nil || working != nil
         if want, window == nil {
             guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive })
                 ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
@@ -489,6 +509,7 @@ struct ApprovalPrompt: View {
     /// still shows its outcome, which closes the same way).
     private func close() {
         if center.result != nil { center.dismissResult() }
+        else if let w = center.working { center.putOff(w.id); center.working = nil }
         else if let a = center.shown.first { center.putOff(a.id) }
     }
 
@@ -524,6 +545,10 @@ struct ApprovalPrompt: View {
             Capsule().fill(Palette.line).frame(width: 36, height: 5).padding(.top, 8)
             if let r = center.result {
                 resultView(r.note, denied: r.denied, failed: r.failed)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            } else if let w = center.working {
+                workingView(w)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else if let a = center.shown.first {
                 request(a, of: center.shown.count)
                     .id(a.id)
@@ -531,6 +556,8 @@ struct ApprovalPrompt: View {
             }
         }
         .frame(maxWidth: 520)
+        .animation(.spring(duration: 0.35), value: center.working)
+        .animation(.spring(duration: 0.35), value: center.result?.id)
         // The surface runs to the screen's bottom edge; the content stays above the home indicator and the keyboard.
         .background {
             UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
@@ -578,6 +605,21 @@ struct ApprovalPrompt: View {
         }
         .padding(.horizontal, 24).padding(.top, 36).padding(.bottom, failed != nil ? 16 : 36)
         .frame(maxWidth: .infinity)
+    }
+
+    /// Between Face ID and the outcome: the request's mark with a pulse and what is happening now, so the person sees
+    /// at once that their Face ID or Touch ID went through (then Approved, Denied or what failed).
+    private func workingView(_ w: ApprovalCenter.Working) -> some View {
+        VStack(spacing: 14) {
+            ApprovalPulse(symbol: w.denying ? "hand.raised.fill" : w.symbol, tint: w.denying ? Palette.inkMuted : w.danger ? Palette.danger : Palette.info,
+                          soft: w.denying ? Palette.bubble : w.danger ? Palette.dangerSoft : Palette.infoSoft)
+            Text(w.denying ? tr("Denying…") : w.sms ? tr("Sending…") : tr("Approving…")).font(.title2.weight(.bold))
+            ShimmerText(w.denying ? tr("Telling the agent.") : tr("Confirmed. Dreamshift completes it now."), font: .callout)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 24).padding(.top, 36).padding(.bottom, 36)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     /// Try again helps unless Dreamshift said it cannot (a rate limit until a time, a sign-in to redo).
@@ -698,15 +740,20 @@ struct ApprovalPrompt: View {
         let api = API(pairing: pairing)
         busy = true
         defer { busy = false }
+        let f = ApprovalFace.of(a)
+        let authed: @MainActor () -> Void = { center.working = .init(id: a.id, denying: false, sms: a.isSMS, symbol: f.symbol, danger: f.danger) }
         let note: ApproveActions.Note?
         switch a {
-        case .connector(let g, let page): note = await ApproveActions.connector(api: api, g, page)
-        case .login(let g, let page): note = await ApproveActions.login(api: api, g, page)
-        case .sms(let r): note = await ApproveActions.sms(api: api, r, code: SMSCode.clean(code), typed: auto?.code != SMSCode.clean(code), sender: auto?.sender)
-        case .mac(let g): note = await ApproveActions.mac(api: api, g)
+        case .connector(let g, let page): note = await ApproveActions.connector(api: api, g, page, authed: authed)
+        case .login(let g, let page): note = await ApproveActions.login(api: api, g, page, authed: authed)
+        case .sms(let r): note = await ApproveActions.sms(api: api, r, code: SMSCode.clean(code), typed: auto?.code != SMSCode.clean(code), sender: auto?.sender, authed: authed)
+        case .mac(let g): note = await ApproveActions.mac(api: api, g, authed: authed)
         }
         // Face ID cancelled: the request stays, nothing happened.
-        guard let note else { return }
+        guard let note else {
+            if center.working?.id == a.id { center.working = nil }
+            return
+        }
         Haptics.decided(ok: note.ok)
         center.finished(a.id, note, failed: note.ok ? nil : a)
     }
@@ -715,6 +762,8 @@ struct ApprovalPrompt: View {
         guard let pairing = center.server(of: a.id) else { return }
         busy = true
         defer { busy = false }
+        let f = ApprovalFace.of(a)
+        center.working = .init(id: a.id, denying: true, sms: a.isSMS, symbol: f.symbol, danger: f.danger)
         let failed = await ApproveActions.deny(api: API(pairing: pairing), path: a.path)
         center.finished(a.id, failed ?? (true, tr("The agent is told.")), denied: failed == nil)
     }
@@ -732,4 +781,32 @@ extension PendingApproval {
         }
     }
     var isMac: Bool { if case .mac = self { return true } else { return false } }
+}
+
+/// The request's mark in its circle with a ring that pulses outward while Dreamshift completes the decision. Core
+/// Animation runs the pulse (no body per frame); Reduce Motion: a still ring.
+struct ApprovalPulse: View {
+    let symbol: String
+    let tint: Color
+    let soft: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(tint.opacity(0.35), lineWidth: 2)
+                .frame(width: 72, height: 72)
+                .scaleEffect(reduceMotion ? 1.12 : pulse ? 1.45 : 1)
+                .opacity(reduceMotion ? 1 : pulse ? 0 : 1)
+            Circle().fill(soft).frame(width: 72, height: 72)
+            Image(systemName: symbol).font(.system(size: 30, weight: .semibold)).foregroundStyle(tint)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+        }
+        .frame(width: 110, height: 110)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 1.2).repeatForever(autoreverses: false)) { pulse = true }
+        }
+        .accessibilityHidden(true)
+    }
 }

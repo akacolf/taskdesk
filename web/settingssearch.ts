@@ -73,7 +73,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "notifications", label: "Notifications", words: "browser notifications desktop alerts allow push" }, // i18n-ignore
   { section: "notifications", label: "This browser", words: "browser notifications desktop alerts allow", find: "This browser" }, // i18n-ignore
   { section: "notifications", label: "With no tab open", words: "web push notifications background closed tab phone android service worker test", find: "With no tab open" }, // i18n-ignore
-  { section: "notifications", label: "Bring Taskdesk to the front when a chat needs you", words: "focus raise window popup foreground", only: ["electron"] }, // i18n-ignore
+  { section: "notifications", label: "Bring Dreamshift to the front when a chat needs you", words: "focus raise window popup foreground", only: ["electron"] }, // i18n-ignore
   { section: "notifications", label: "Sound when a chat needs you", words: "sound chime audio ding beep alert ping own custom mp3 upload" }, // i18n-ignore
   { section: "notifications", label: "What reaches this device", words: "kinds types which notifications push filter mute some only questions done errors this browser web push" }, // i18n-ignore
   { section: "notifications", label: "Questions", group: "What reaches this device", words: "notification push question ask reply waits" }, // i18n-ignore
@@ -221,7 +221,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "places", label: "Use my computer for chats", group: "Where new chats run", words: "placement server busy prefer my computer offload", find: "for chats", only: ["server"] }, // i18n-ignore
   { section: "places", label: "Chats on my computer at once", group: "Where new chats run", words: "limit max maximum unlimited no limit how many tasks parallel computer placement", find: "at once", only: ["server"] }, // i18n-ignore
   { section: "places", label: "Shared links", words: "share links port local browser preview network" }, // i18n-ignore
-  { section: "places", label: "SSH over the Taskdesk network", words: "ssh port 22 lockdown mesh terminal" }, // i18n-ignore
+  { section: "places", label: "SSH over the Dreamshift network", words: "ssh port 22 lockdown mesh terminal" }, // i18n-ignore
   // Network
   // Memory
   { section: "memory", label: "Memory", words: "remember notes facts what agents know about me" }, // i18n-ignore
@@ -314,7 +314,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "phone", label: "Connect the phone app", words: "iphone android qr code pair connect scan app store testflight install", find: "Phone app" }, // i18n-ignore
   // People (People.tsx, admins of a shared server)
   // Add person is the button next to the title: its row opens at the top of this list.
-  { section: "people", label: "People on this server", words: "people team members users admins list add person new user invite invite link join code teammate colleague taskdesk network role member remove", only: ["mp"] }, // i18n-ignore
+  { section: "people", label: "People on this server", words: "people team members users admins list add person new user invite invite link join code teammate colleague taskdesk network role member remove team server several people ssh", only: ["server"] }, // i18n-ignore
   // Telegram (Messenger.tsx)
   { section: "telegram", label: "Connect a bot", words: "telegram bot token botfather connect", find: "Connect a bot" }, // i18n-ignore
   { section: "telegram", label: "Bot token", group: "Connect a bot", words: "token key botfather" }, // i18n-ignore

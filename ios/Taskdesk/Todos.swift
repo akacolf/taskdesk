@@ -172,6 +172,18 @@ extension Store {
         }
     }
 
+    func deleteTodo(_ id: String) async -> Bool {
+        guard let api else { return false }
+        do {
+            try await api.deleteTodo(id)
+            await refresh()
+            return true
+        } catch {
+            notice = error.localizedDescription
+            return false
+        }
+    }
+
     /// The live task an agent does this to-do in: in the list and not archived.
     func agentTask(of e: TodoEntry) -> TaskItem? { e.agentTask.flatMap { task($0) }.flatMap { $0.status == "archived" ? nil : $0 } }
 
@@ -354,7 +366,9 @@ struct TodoEditor: View {
                         }
                         if let own = e.own {
                             Button(tr("Delete"), role: .destructive) {
-                                Task { try? await store.api?.deleteTodo(own.id); await store.refresh(); dismiss() }
+                                Task {
+                                    if await store.deleteTodo(own.id) { dismiss() }
+                                }
                             }
                         }
                     } footer: {

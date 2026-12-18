@@ -1152,6 +1152,13 @@ private struct PreviewWebView: UIViewRepresentable {
                 var fields: [String: String] = [:]
                 for (k, v) in resp.allHeaderFields { if let k = k as? String, let v = v as? String { fields[k.lowercased()] = v } }
                 var code = resp.statusCode
+                if let shareErr = fields["x-taskdesk-share-error"],
+                   t.request.mainDocumentURL == nil || t.request.mainDocumentURL == url,
+                   shareErr == "not_found" || shareErr == "not_listening" {
+                    let msg = shareErr == "not_found" ? tr("This preview link is no longer active") : tr("This page's server is not running")
+                    t.didFailWithError(NSError(domain: "TaskdeskShare", code: code, userInfo: [NSLocalizedDescriptionKey: msg]))
+                    return
+                }
                 // A scheme handler cannot hand the web view a redirect: a page that goes on at once instead.
                 if (300 ..< 400).contains(code), code != 304, let loc = fields["location"], let next = Self.redirectTarget(loc, from: url) {
                     let to = next.absoluteString.replacingOccurrences(of: "\"", with: "%22")

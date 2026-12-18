@@ -324,7 +324,7 @@ case "$mode" in incognito|incognito-put) incognito=1 ;; esac
 
 valid_unit "$unit" || die "invalid unit: $unit"
 
-cwd=$home secrets=0 term=xterm-256color box='' relay=0 tmpkey='' account='' shared_from='' engine=claude
+cwd=$home secrets=0 term=xterm-256color box='' relay=0 tmpkey='' account='' shared_from='' no_copy=0 engine=claude
 [ "$incognito" = 1 ] && cwd=/home/user
 envs=()
 seen_dashdash=0
@@ -387,6 +387,11 @@ while [ $# -gt 0 ]; do
       case "$mode" in codex|agy|acp-*) ;; *) die "--shared-from is for the modes codex, agy and acp-*" ;; esac
       valid_person "$shared_from" && grep -qxF -- "$shared_from" "$ALLOW" || die "shared-from person not allowed: $shared_from"
       ;;
+    --no-copy)
+      shift
+      [ "$mode" = codex ] || die "--no-copy is for the mode codex"
+      no_copy=1
+      ;;
     --relay)
       shift
       case "$mode" in claude|codex|agy|acp-*) ;; *) die "--relay is for the modes claude, codex, agy and acp-* (relay-modes) (relay-acp)" ;; esac
@@ -410,6 +415,7 @@ done
 [ "$seen_dashdash" = 1 ] || die "missing -- before argv"
 [ "$incognito" = 1 ] || [ -d "$cwd" ] || die "--cwd does not exist: $cwd"
 [ -z "$account" ] || [ "$mode" != incognito ] || [ "$engine" = agy ] || die "--account in the mode incognito is for --engine agy"
+[ "$no_copy" = 0 ] || { [[ $account == shared-* ]] && [ -z "$shared_from" ]; } || die "--no-copy needs a shared Codex --account without --shared-from"
 
 # Secrets on a terminal would be echoed back into the terminal output: only accept them on a pipe or file.
 if [ "$secrets" -gt 0 ] && [ -t 0 ]; then die "--secrets needs stdin that is not a terminal"; fi
@@ -568,6 +574,7 @@ rm -f -- "$2" && exec cat >"$2"' put "$b/home/uploads" "$1"
     elif [ "$secrets" = 0 ]; then
       die "agy: no Google sign-in for $person${account:+ ($account)} and no key"
     fi
+    envs+=(-E "GEMINI_HOME=/home/user/.gemini" -E "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" -E "AGY_ACP_FORCE_FILE_STORAGE=1")
   fi
   # The system files programs need. Not: machine-id, subuid, fstab, systemd, ssh, sudoers, cron, the server's own folders.
   for f in alternatives bash.bashrc bash_completion bash_completion.d ca-certificates ca-certificates.conf debian_version \
@@ -659,7 +666,7 @@ if [ -n "$shared_from" ] && [ "$mode" = agy ]; then
     /bin/sh -c 'umask 077; mkdir -p -- "$1/.gemini/antigravity-cli" && cat > "$1/.gemini/antigravity-cli/antigravity-oauth-token.tmp" && mv -f -- "$1/.gemini/antigravity-cli/antigravity-oauth-token.tmp" "$1/.gemini/antigravity-cli/antigravity-oauth-token"' \
     _ "$agy_home" || die "could not copy the shared Antigravity sign-in of $shared_from"
   [ "$sandbox" = 1 ] && run+=(-p "ReadWritePaths=$agy_home")
-  run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home" -E "HOME=$agy_home")
+  run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home" -E "HOME=$agy_home" -E "GEMINI_HOME=$agy_home/.gemini" -E "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" -E "AGY_ACP_FORCE_FILE_STORAGE=1")
 elif [ -n "$account" ] && { [ "$mode" = agy ] || { [ "$mode" = pty ] && [[ $account == antigravity-* ]]; }; }; then
   # Root-owned up to the account's home, so the person cannot swap it; root never writes inside it.
   install -d -m 0711 -o root -g root "$ACCOUNTS" "$ACCOUNTS/$person"
@@ -667,9 +674,11 @@ elif [ -n "$account" ] && { [ "$mode" = agy ] || { [ "$mode" = pty ] && [[ $acco
   [ -e "$agy_home" ] || [ -L "$agy_home" ] || install -d -m 0700 -o "$person" -g "$(id -g "$person")" "$agy_home"
   [ -d "$agy_home" ] && [ ! -L "$agy_home" ] && [ "$(stat -c %u -- "$agy_home")" = "$uid" ] || die "$agy_home must be the person's own folder"
   [ "$sandbox" = 1 ] && run+=(-p "ReadWritePaths=$agy_home")
-  run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home")
-  # agy: its HOME is the account's (Antigravity keeps its sign-in in $HOME/.gemini and has no setting for it).
+  run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home" -E "GEMINI_HOME=$agy_home/.gemini" -E "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" -E "AGY_ACP_FORCE_FILE_STORAGE=1")
+  # agy: its HOME is the account's (Antigravity keeps its sign-in in $HOME/.gemini).
   [ "$mode" = agy ] && run+=(-E "HOME=$agy_home")
+elif [ "$mode" = agy ]; then
+  run+=(-E "GEMINI_HOME=$home/.gemini" -E "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" -E "AGY_ACP_FORCE_FILE_STORAGE=1")
 fi
 if [ -n "$shared_from" ] && [ "$mode" = codex ]; then
   src_pw=$(getent passwd "$shared_from") || die "no such user: $shared_from"
@@ -723,7 +732,13 @@ child=("$exe")
 child+=("$@")
 # Codex wants its folder to exist: the person's own process makes it.
 # shellcheck disable=SC2016  # expanded inside the unit, not here
-if [ -n "$account" ] && { [ "$mode" = codex ] || { [ "$mode" = pty ] && [[ $account != antigravity-* ]]; }; }; then
+# A teammate's Codex on a shared sign-in (codex-nocopy): the server hands the owner's tokens over the app-server, so no
+# copy of the owner's auth.json may stay in the shared folder (a copy's refresh token, once used, signs the owner out).
+# With --no-copy (brokered starts only, never racing a concurrent --shared-from exec turn), the person's own process
+# removes an old copy at each start before Codex runs.
+if [ "$no_copy" = 1 ] && [ -n "$account" ] && [ "$mode" = codex ] && [[ $account == shared-* ]] && [ -z "$shared_from" ]; then
+  child=(/bin/sh -c '/bin/mkdir -p -m 0700 -- "$CODEX_HOME" && /bin/rm -f -- "$CODEX_HOME/auth.json" && exec "$@"' codex-home "${child[@]}")
+elif [ -n "$account" ] && { [ "$mode" = codex ] || { [ "$mode" = pty ] && [[ $account != antigravity-* ]]; }; }; then
   child=(/bin/sh -c '/bin/mkdir -p -m 0700 -- "$CODEX_HOME" && exec "$@"' codex-home "${child[@]}")
 fi
 # The agent's tools keep the person's git, GitHub, SSH and npm settings: links into the real home, made by the

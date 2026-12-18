@@ -60,11 +60,13 @@ enum ConnMint {
         }
     }
 
-    typealias Fetch = @Sendable (URLRequest) async throws -> (Data, Int)
+    /// One request to the token endpoint: the body, the status and the answer's Retry-After (TokenRetry).
+    typealias Fetch = @Sendable (URLRequest) async throws -> (Data, Int, String?)
 
-    static func defaultFetch(_ req: URLRequest) async throws -> (Data, Int) {
+    static func defaultFetch(_ req: URLRequest) async throws -> (Data, Int, String?) {
         let (data, resp) = try await URLSession.shared.data(for: req)
-        return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
+        let http = resp as? HTTPURLResponse
+        return (data, http?.statusCode ?? 0, http?.value(forHTTPHeaderField: "Retry-After"))
     }
 
     private static func unb64url(_ s: String) -> Data? {
@@ -203,7 +205,12 @@ enum ConnMint {
     }
 
     /// Refreshes at the provider; a static sign-in hands over its token as it is.
-    static func refresh(_ mint: [String: Any], fetch: Fetch = defaultFetch, now: Double = Date().timeIntervalSince1970 * 1000) async throws -> RefreshResult {
+    static func refresh(
+        _ mint: [String: Any],
+        fetch: Fetch = defaultFetch,
+        now: Double = Date().timeIntervalSince1970 * 1000,
+        sleep: @escaping (Double) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000)) }
+    ) async throws -> RefreshResult {
         if mint["kind"] as? String == "static" {
             let tok = mint["accessToken"] as? String ?? ""
             let exp = (mint["expiresAt"] as? NSNumber)?.doubleValue ?? 0
@@ -229,15 +236,24 @@ enum ConnMint {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.httpBody = formEncode(pairs)
 
-        let (data, status) = try await fetch(req)
-        let j = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-        guard (200 ... 299).contains(status), let access = j["access_token"] as? String, !access.isEmpty else {
-            let why = (j["error"] as? String).map { String($0.prefix(60)) } ?? "\(status)"
-            if why == "invalid_grant" {
-                throw APIError.http(0, tr("The provider no longer accepts this sign-in (invalid_grant): sign the connector in again (Settings › Connectors)."))
-            }
-            throw APIError.http(0, tr("The provider refused the refresh ({why}).", ["why": why]))
+        // A provider's own blip (a 5xx, `internal_failure`, no answer) is tried again first (TokenRetry).
+        let request = req
+        let got: Result<[String: Any], TokenRetry.FailureBox> = try await TokenRetry.run(sleep: sleep) { () async throws -> Result<[String: Any], TokenRetry.FailureBox> in
+            let (data, status, retryAfter) = try await fetch(request)
+            let j = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if (200 ... 299).contains(status), let access = j["access_token"] as? String, !access.isEmpty { return .success(j) }
+            return .failure(TokenRetry.FailureBox(TokenRetry.Failure(status: status, error: j["error"] as? String, retryAfter: retryAfter)))
         }
+        let j: [String: Any]
+        switch got {
+        case let .success(ok): j = ok
+        case let .failure(box):
+            // The provider's own words, never the request (it holds the refresh token).
+            let f = box.failure
+            let why = f.network ? "no answer" : f.error.map { String($0.prefix(60)) } ?? "\(f.status ?? 0)"
+            throw APIError.http(0, TokenRetry.text(box.kind, why: why))
+        }
+        let access = j["access_token"] as? String ?? ""
         let rawLife = (j["expires_in"] as? NSNumber)?.doubleValue ?? 0
         let life = rawLife > 0 ? min(rawLife, 24 * 3600) : 3600
         let scope = (j["scope"] as? String).map { String($0.prefix(4000)) }

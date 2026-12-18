@@ -163,7 +163,7 @@ struct BotSheet: View {
                     if !b.isFixed {
                         Section {
                             Button(tr("End Bot…"), role: .destructive) { confirmEnd = true }.disabled(busy != nil)
-                        } footer: { Text(tr("The chat and its routines stay; it is a normal chat again.")) }
+                        } footer: { Text(tr("Its routines stop and it moves to Ended Bots.")) }
                     }
                 } else {
                     Text(tr("This is no longer a Bot.")).foregroundStyle(Palette.inkMuted)
@@ -177,7 +177,7 @@ struct BotSheet: View {
                     Button(tr("Save")) { Task { await save() } }.disabled(!changed || !valid || busy != nil).shimmer(busy == "save")
                 }
             }
-            .confirmationDialog(tr("End the Bot? The chat and its routines stay."), isPresented: $confirmEnd, titleVisibility: .visible) {
+            .confirmationDialog(tr("End the Bot? Its routines stop."), isPresented: $confirmEnd, titleVisibility: .visible) {
                 Button(tr("End Bot"), role: .destructive) { Task { await end() } }
             }
             .alert(tr("Start tracking?"), isPresented: Binding(get: { trackingPrompt != nil }, set: { if !$0 { trackingPrompt = nil } }), presenting: trackingPrompt) { prompt in
@@ -500,7 +500,7 @@ struct BotSheet: View {
     private func end() async {
         busy = "end"
         defer { busy = nil }
-        if await store.run(taskId, "bot", body: ["off": true]) { dismiss() }
+        if await store.run(taskId, "archive", body: ["endJobs": true]) { dismiss() }
     }
 }
 

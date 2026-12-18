@@ -16,6 +16,7 @@ const {
   checkPortOwnership,
   createShare,
   deleteShare,
+  devShareId,
   forwardHeaders,
   getShare,
   listShares,
@@ -23,8 +24,10 @@ const {
   parseShareDeepLink,
   parseShareHost,
   parseSharePath,
+  pauseShare,
   proxyShare,
   resetShareCache,
+  sendShareNotFound,
   servePhoneShare,
   shareDeepLink,
   shareIdOf,
@@ -378,5 +381,56 @@ test('proxyShare reports closed ports with x-taskdesk-share-error: not_listening
     assert.equal(await res.text(), `Nothing is listening on port ${deadPort}.`);
   } finally {
     front.close();
+  }
+});
+
+test('paused shares refuse proxying even when another server listens on the port, and resume on createShare', async () => {
+  const upstream = http.createServer((_req, res) => res.writeHead(200).end('other-app'));
+  await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+  const upPort = (upstream.address() as { port: number }).port;
+  const id = devShareId('alice', 'task1', 'web');
+  const share = createShare({ id, port: upPort, label: 'web', owner: 'alice', task: 'task1', devServer: 'web' });
+  assert.equal(share.id, id);
+  assert.equal(pauseShare(id), true);
+  assert.equal(getShare(id)?.paused, true);
+
+  const front = http.createServer((req, res) => proxyShare(req, res, getShare(id)!, '/', '', { prefix: false }));
+  await new Promise<void>((r) => front.listen(0, '127.0.0.1', r));
+  try {
+    const frontPort = (front.address() as { port: number }).port;
+    const pausedRes = await fetch(`http://127.0.0.1:${frontPort}/`);
+    assert.equal(pausedRes.status, 502);
+    assert.equal(pausedRes.headers.get('x-taskdesk-share-error'), 'not_listening');
+
+    // Restarting clears paused and updates port in place under the same ID.
+    const resumed = createShare({ id, port: upPort, label: 'web', owner: 'alice', task: 'task1', devServer: 'web' });
+    assert.equal(resumed.id, id);
+    assert.equal(resumed.paused, undefined);
+    const liveRes = await fetch(`http://127.0.0.1:${frontPort}/`);
+    assert.equal(liveRes.status, 200);
+    assert.equal(await liveRes.text(), 'other-app');
+  } finally {
+    front.close();
+    upstream.close();
+  }
+});
+
+test('sendShareNotFound tags 404 with x-taskdesk-share-error: not_found and returns HTML for browsers', async () => {
+  const srv = http.createServer((req, res) => sendShareNotFound(req, res));
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const port = (srv.address() as { port: number }).port;
+    const plain = await fetch(`http://127.0.0.1:${port}/`, { headers: { accept: 'text/plain' } });
+    assert.equal(plain.status, 404);
+    assert.equal(plain.headers.get('x-taskdesk-share-error'), 'not_found');
+    assert.equal(await plain.text(), 'Share link not found.');
+
+    const html = await fetch(`http://127.0.0.1:${port}/`, { headers: { accept: 'text/html,application/xhtml+xml' } });
+    assert.equal(html.status, 404);
+    assert.equal(html.headers.get('x-taskdesk-share-error'), 'not_found');
+    assert.match(html.headers.get('content-type') ?? '', /text\/html/);
+    assert.match(await html.text(), /data-dreamshift-share-error="not_found"/);
+  } finally {
+    srv.close();
   }
 });

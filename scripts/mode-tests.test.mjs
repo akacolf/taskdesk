@@ -1,6 +1,10 @@
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isBrowserTest, modeTests, orderTestFiles, parseShard, planTestBatches, runtimeImportsOf, shardTestFiles, splitBrowserTests, testConcurrency, testGlobs } from './mode-tests.mjs'
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { isBrowserTest, modeTests, orderTestFiles, parseShard, planTestBatches, runtimeImportsOf, shardTestFiles, splitBrowserTests, testConcurrency, testGlobs, testRunArgs } from './mode-tests.mjs'
 
 const files = {
   '/r/server/mode.ts': 'export const MODE = 1',
@@ -131,4 +135,24 @@ test('parseShard validates 1-based i/n specs and shardTestFiles partitions files
   // Heaviest browser test (b1) and heaviest main test (heavy1) do not land on the same shard
   const shardOf = (name) => shards.findIndex((s) => s.includes(name))
   assert.notEqual(shardOf('server/b1.test.ts'), shardOf('server/heavy1.test.ts'))
+})
+
+// #4865: with --test-force-exit a test file's process could end before the end of its report reached the runner (on
+// Linux and macOS the pipe is written asynchronously; nodejs/node#64833), so a failing test went unnamed and the counts
+// changed from run to run. server/testenv.ts makes those writes blocking. Runs the exact arguments of `pnpm test`.
+test('pnpm test reports every test of a file and names the one that fails, run after run', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mode-tests-forceexit-'))
+  after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const file = path.join(tmp, 'many.test.mjs')
+  fs.writeFileSync(file, "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\nfor (let i = 1; i <= 300; i++) test(`case ${i}`, () => assert.ok(i !== 300, `case ${i} fails`))\n")
+  const env = { ...process.env, TASKDESK_KIT_SECRETS: 'file' }
+  delete env.NODE_TEST_CONTEXT // a runner of its own, as `pnpm test` is, not a child of this one
+  const root = path.resolve(import.meta.dirname, '..')
+  const runs = Array.from({ length: 5 }, () => {
+    // TAP: its `# tests` line reads the same on Node 22 and on newer Node, whose default reporter is spec.
+    const r = spawnSync(process.execPath, ['--test-reporter=tap', ...testRunArgs([file], 4)], { cwd: root, env, encoding: 'utf8' })
+    const named = /^\s*not ok \d+ - case 300$/m.test(r.stdout)
+    return `exit ${r.status}, ${/^# tests (\d+)/m.exec(r.stdout)?.[1]} tests, case 300 ${named ? 'named' : 'not named'}`
+  })
+  assert.deepEqual(runs, Array(5).fill('exit 1, 300 tests, case 300 named'))
 })

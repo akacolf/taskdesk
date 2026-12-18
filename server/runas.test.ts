@@ -8,7 +8,7 @@ import path from 'node:path';
 import { type ChildProcess, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
-import { attachCommand, claudeSpawnerFor, freeUnit, runAs, runAsCommand, stopRunAs, tmpKeyForTask, tmpKeyOfUnit, unitForTask, withRefusal, wrapperHasAccounts, wrapperHasAgentKeys, wrapperHasEngineRelay, wrapperHasRelay, wrapperHasHeavyEnv, wrapperHasTaskTmp, wrapperHasTz, wrapperRefusal } from './runas.ts';
+import { attachCommand, claudeSpawnerFor, freeUnit, runAs, runAsCommand, stopRunAs, tmpKeyForTask, tmpKeyOfUnit, unitForTask, withRefusal, wrapperHasAccounts, wrapperHasAgentKeys, wrapperHasCodexNoCopy, wrapperHasEngineRelay, wrapperHasRelay, wrapperHasHeavyEnv, wrapperHasTaskTmp, wrapperHasTz, wrapperRefusal } from './runas.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-runas-'));
 const log = path.join(dir, 'log');
@@ -312,6 +312,35 @@ test('the wrapper\'s secret shim: the same rule as runas.ts, in bash (deploy/tas
   assert.equal(shimRun(1, 'OPENROUTER_API_KEY=o').status, 2);
   assert.equal(shimRun(1, 'LD_PRELOAD=/x').status, 2);
   assert.equal(shimRun(1, 'KIRO_API_KEY=').status, 2);
+});
+
+test('codex-nocopy: a brokered start (--no-copy) in a shared Codex folder removes an old copy as the person; the copy path keeps it', () => {
+  const file = fileURLToPath(new URL('../deploy/taskdesk-as', import.meta.url));
+  assert.equal(wrapperHasCodexNoCopy(file), true);
+  const old = path.join(os.tmpdir(), `td-old-wrapper-nocopy-${process.pid}`);
+  fs.writeFileSync(old, "child=(/bin/sh -c '/bin/mkdir -p -m 0700 -- \"$CODEX_HOME\" && exec \"$@\"' codex-home)\n");
+  assert.equal(wrapperHasCodexNoCopy(old), false, 'an older wrapper: the broker stays off');
+  fs.rmSync(old);
+  const cmd = runAsCommand({ linuxUser: 'td-bob' }, 'codex', ['app-server'], { cwd: '/home/td-bob', account: 'shared-td-alice', noCopy: true });
+  assert.ok(cmd.args.includes('--no-copy'));
+  assert.throws(() => runAsCommand({ linuxUser: 'td-bob' }, 'codex', ['app-server'], { cwd: '/home/td-bob', account: 'shared-td-alice', sharedFrom: 'td-alice', noCopy: true }), /noCopy/);
+  assert.throws(() => runAsCommand({ linuxUser: 'td-bob' }, 'codex', ['app-server'], { cwd: '/home/td-bob', account: 'codex-2', noCopy: true }), /noCopy/);
+  const text = fs.readFileSync(file, 'utf8');
+  const branch = text.match(/\[ "\$no_copy" = 1 \] && \[ -n "\$account" \] && \[ "\$mode" = codex \] && \[\[ \$account == shared-\* \]\] && \[ -z "\$shared_from" \]; then\n\s*child=\(\/bin\/sh -c '([^']+)' codex-home/);
+  assert.ok(branch, 'only a --no-copy start in a shared folder without --shared-from');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-nocopy-'));
+  const codexHome = path.join(home, 'shared-td-alice');
+  fs.mkdirSync(codexHome);
+  fs.writeFileSync(path.join(codexHome, 'auth.json'), '{}');
+  fs.writeFileSync(path.join(codexHome, 'config.toml'), '');
+  const r = spawnSync('/bin/sh', ['-c', branch[1], 'codex-home', '/bin/sh', '-c', 'echo ran'], { env: { CODEX_HOME: codexHome }, encoding: 'utf8' });
+  assert.equal(r.stdout, 'ran\n');
+  assert.equal(fs.existsSync(path.join(codexHome, 'auth.json')), false, 'the copy is gone before Codex starts');
+  assert.equal(fs.existsSync(path.join(codexHome, 'config.toml')), true, 'nothing else goes');
+  const fresh = path.join(home, 'shared-td-bob');
+  assert.equal(spawnSync('/bin/sh', ['-c', branch[1], 'codex-home', '/bin/true'], { env: { CODEX_HOME: fresh } }).status, 0, 'a new folder is made, no copy to remove');
+  assert.ok(fs.statSync(fresh).isDirectory());
+  fs.rmSync(home, { recursive: true });
 });
 
 test('wrapperHasAgentKeys: the deployed wrapper has the agent-key shim; an older one does not', () => {

@@ -1,5 +1,5 @@
 // Setting up a new Dreamshift server without SSH (docs/deploy.md, "Without SSH"): the pure parts shared by the desktop
-// app (electron/main.cjs, setupwatch.cjs, the tour's wizard) and the website's /setup page (taskdeskdev/website copies this
+// app (electron/main.cjs, setupwatch.cjs, the tour's wizard) and the website's /setup page (dreamshiftdev/website copies this
 // file to /setup/setupclaim.js; in a browser it is window.TaskdeskSetup). No Electron, no Node-only modules: crypto is
 // WebCrypto (globalThis.crypto), which Node 22, Electron and every browser have.
 //
@@ -239,7 +239,7 @@
 
   /**
    * Where to create the server, for the desktop app's tour (web/ServerWizard.tsx), from the website's get-started page
-   * (taskdeskdev/website get-started.html: create links, sizes and where the user data goes), so the two can share this
+   * (dreamshiftdev/website get-started.html: create links, sizes and where the user data goes), so the two can share this
    * list later. In this order; the first is preselected; `more`: behind "More providers". Each: where it runs (in world
    * terms), its public VPS page where a new person signs up or buys (not a console that only signs in), `field` where the user data goes, `plan` (only where the website names one), `kind` what to
    * paste: cloud-config, the script (fields that take only a script) or the script's one line in the server's browser

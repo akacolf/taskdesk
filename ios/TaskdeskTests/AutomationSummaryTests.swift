@@ -20,5 +20,15 @@ final class AutomationSummaryTests: XCTestCase {
             let text = c["text"] as? String ?? ""
             XCTAssertEqual(Notes.errorSummary(text), c["summary"] as? String, text)
         }
+        let jobNameCases = try XCTUnwrap(root["jobNameCases"] as? [[String: Any]])
+        for c in jobNameCases {
+            let prompt = c["prompt"] as? String ?? ""
+            XCTAssertEqual(JobNames.fromPrompt(prompt), c["name"] as? String, prompt)
+        }
+        let jobTitleCases = try XCTUnwrap(root["jobTitleCases"] as? [[String: Any]])
+        for c in jobTitleCases {
+            let title = c["title"] as? String ?? ""
+            XCTAssertEqual(JobNames.tidy(title), c["tidy"] as? String, title)
+        }
     }
 }

@@ -228,7 +228,8 @@ private fun assistantInUse(wa: WhatsAppSummary?, chat: ChatSummary?): Boolean =
 private suspend fun featureInUse(call: SettingsCall, id: String, s: FeatureSettingsView): Boolean = when (id) {
     "inbox" -> s.inboxUsed == true
     "developer" -> s.gitSeen == true
-    "computerUse" -> true
+    // Off until the person says yes (only a yes installs Cua Driver), unless it is already there: agents may use it then.
+    "computerUse" -> s.cuaUsed == true
     "passwords" -> {
         val pw = runCatching { json.parseToJsonElement(call("/api/passwords", "GET", null)).jsonObject }.getOrNull()
         pw != null && ((pw["vaults"] as? JsonArray)?.size ?: 0) + ((pw["connected"] as? JsonArray)?.size ?: 0) > 0 && pw["available"]?.toString() != "false"
@@ -259,8 +260,9 @@ internal fun FeatureSwitch(call: SettingsCall, id: String, offline: Boolean, onC
     val on = mine ?: used
     val state = when {
         mine != null -> tr("Set by you")
-        used -> when (id) { "developer" -> tr("On by itself: a chat ran in a git folder"); "computerUse" -> tr("On until you turn it off"); else -> tr("On by itself: in use") }
+        used -> when (id) { "developer" -> tr("On by itself: a chat ran in a git folder"); else -> tr("On by itself: in use") }
         id == "developer" -> tr("Off until a chat runs in a git folder")
+        id == "computerUse" -> tr("Off until you turn it on")
         else -> tr("Off until you use it")
     }
     SwitchRow(tr(label), "${tr(about)}. $state", on, !offline) { v ->
@@ -379,7 +381,7 @@ internal fun MemoryPage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
         }
         val l = s.lint
         val issues = listOfNotNull(
-            l.duplicates.size.takeIf { it > 0 }?.let { if (it == 1) tr("{n} pair that look like duplicates", "n" to 1) else tr("{n} pairs that look like duplicates", "n" to it) },
+            l.duplicates.size.takeIf { it > 0 }?.let { if (it == 1) tr("{n} pair that looks like duplicates", "n" to 1) else tr("{n} pairs that look like duplicates", "n" to it) },
             l.tooLong.size.takeIf { it > 0 }?.let { tr("{n} too long", "n" to it) },
             l.gonePaths.size.takeIf { it > 0 }?.let { tr("{n} with a path that is gone", "n" to it) },
             l.secrets?.size?.takeIf { it > 0 }?.let { tr("{n} with a secret", "n" to it) },
@@ -1314,7 +1316,7 @@ internal fun WebhooksPage(call: SettingsCall, offline: Boolean, onBack: () -> Un
 // ---- GitHub ----
 
 /** Where self-hosters read how to register their own GitHub App (the web's GITHUB_APP_DOCS). */
-private const val GITHUB_APP_DOCS = "https://github.com/taskdeskdev/taskdesk/blob/master/docs/github-app.md"
+private const val GITHUB_APP_DOCS = "https://github.com/dreamshiftdev/dreamshift/blob/master/docs/github-app.md"
 
 /**
  * Settings › GitHub (the web's `connector-github`, web/GithubSettings.tsx): the one GitHub sign-in of the person's agents
@@ -1575,7 +1577,7 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
             SetFoot(tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a chat's turn ends, so no agent stays signed in."))
         }
         // Dreamshift Chrome: a Chrome profile of its own on the person's computer (a single computer: the only part here).
-        TaskdeskChromeRows(call, offline)
+        DreamshiftChromeRows(call, offline)
         // Your Chrome: the person's own Chrome on their computer (server/chromebridge.ts) and the retry there.
         if (computer) {
             if (!server) NoteRow(note)
@@ -1824,7 +1826,9 @@ private fun PersonRow(
  * (top right) opens one row at the top of the list: name, Member or Admin, Add. A root unit makes their account in
  * seconds, without a restart; the new person shows at once with the step it is at, then Copy invite link (to the
  * Dreamshift network) with the time it is still valid. A server without the Dreamshift network cannot add anyone (people
- * join it with a code): Add person is off and a note says so, like the web and the iPhone.
+ * join it with a code): Add person is off and a note says so, like the web and the iPhone. A server for one person (the
+ * answer has `solo`): the person alone, no Add person, and how an admin makes it a team server, the commands the server
+ * gives as copy lines (`soloGuide`, the web's text in web/People.tsx).
  */
 @Composable
 internal fun PeoplePage(call: SettingsCall, offline: Boolean, onBack: () -> Unit) {
@@ -1902,13 +1906,14 @@ internal fun PeoplePage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
         }
     }
     ColumnPage(tr(SettingsTree.section("people").key), onBack, actions = {
-        if (d != null) TextButton(onClick = { if (adding) closeAdd() else adding = true }, enabled = installed && mesh && !offline) { Text(tr("Add person")) }
+        if (d != null && d.solo == null) TextButton(onClick = { if (adding) closeAdd() else adding = true }, enabled = installed && mesh && !offline) { Text(tr("Add person")) }
     }) {
         SetFoot(tr("Everyone who can sign in to this server. Each person has their own chats, keys and connectors."))
         error?.let { NoteRow(Note(false, it)) }
         NoteRow(note)
-        if (d != null && st?.installed == false) NoteRow(Note(false, tr("This server cannot add people from the app yet. An admin runs scripts/install-server.sh once, with TASKDESK_MULTIPLAYER=1.")))
-        if (d != null && st?.installed != false && !mesh) NoteRow(Note(false, tr("Set up the Dreamshift network on this server first: people join it with a code.")))
+        d?.solo?.let { solo -> Markdown(soloGuide(solo.commands), Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+        if (d != null && d.solo == null && st?.installed == false) NoteRow(Note(false, tr("This server cannot add people from the app yet. An admin runs scripts/install-server.sh once, with TASKDESK_MULTIPLAYER=1.")))
+        if (d != null && d.solo == null && st?.installed != false && !mesh) NoteRow(Note(false, tr("Set up the Dreamshift network on this server first: people join it with a code.")))
         if (st?.state == "failed" && st.kind != "remove") NoteRow(Note(false, tr("{name} could not be added.", "name" to (st.name ?: "")) + (st.message?.let { "\n$it" } ?: "")))
         if (st?.state == "failed" && st.kind == "remove") NoteRow(Note(false, tr("Removing {name} did not finish.", "name" to (st.name ?: "")) + (st.message?.let { "\n$it" } ?: "")))
 
@@ -1935,3 +1940,10 @@ internal fun PeoplePage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
         }
     }
 }
+
+/** The guide of a server for one person as markdown, each command a copy line of its own (web/People.tsx soloGuide). */
+internal fun soloGuide(commands: List<String>): String =
+    (listOf(tr("Only you use this server. To work on it as a team, an admin runs these once on the server over SSH:")) +
+        commands.map { "`$it`" } +
+        tr("Your chats, settings and Claude accounts stay yours. Your agents then run as a Linux user of their own: the second line copies your repos there. Set up connectors and sign-ins again (Settings › Connectors, or `taskdesk export-to` from your computer) and connect your phone again (Settings › Environments › Add › Add phone). Then add people here.")
+        ).joinToString("\n\n")

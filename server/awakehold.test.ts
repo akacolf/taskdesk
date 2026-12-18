@@ -65,7 +65,9 @@ test('holderCommand builds Linux systemd-inhibit and Windows SetThreadExecutionS
   assert.deepEqual(win.args.slice(0, -1), ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand']);
   const decoded = Buffer.from(win.args.at(-1)!, 'base64').toString('utf16le');
   assert.equal(decoded, WIN_SCRIPT);
-  assert.match(decoded, /SetThreadExecutionState/);
+  const declaration = /Add-Type -Namespace (\w+) -Name (\w+)/.exec(decoded);
+  assert.ok(declaration);
+  assert.ok(decoded.includes(`[${declaration[1]}.${declaration[2]}]::SetThreadExecutionState(`));
   assert.match(decoded, new RegExp(`\\[uint32\\]${WIN_FLAGS}`));
   assert.match(decoded, /\[Console\]::In\.ReadToEnd\(\)/);
 

@@ -2,7 +2,7 @@
 
 # Server / Linux
 
-The same Claude setup on a Dreamshift server, for each person's own Linux user `td-<person>` (the agents of [Dreamshift](https://github.com/taskdeskdev/taskdesk) on your server), and the server as the **one owner of every connector**: its keys and logins live there, and the Mac reaches the connectors through the server's **connector gateway**. So only the server ever renews a login; no refresh token is used in two places.
+The same Claude setup on a Dreamshift server, for each person's own Linux user `td-<person>` (the agents of [Dreamshift](https://github.com/dreamshiftdev/dreamshift) on your server), and the server as the **one owner of every connector**: its keys and logins live there, and the Mac reaches the connectors through the server's **connector gateway**. So only the server ever renews a login; no refresh token is used in two places.
 
 ```bash
 taskdesk export-to myserver --use-server    # into td-<your login name>: copy everything once, start the gateway, switch this Mac to it
@@ -65,7 +65,7 @@ The agents on the server write memory all day, so the server's Dreamshift memory
 - **`MEMORY.md` is merged**, not copied: the server's lines in the server's order (for a file whose line differs, the newer side's line), then the lines only the Mac has, appended. No line twice for the same file.
 - **A forgotten note goes on both sides.** A note forgotten in Dreamshift (Settings › Memory, `memory_forget`, the nightly run) leaves a tombstone; the sync moves the other side's copy to its trash too, unless that copy changed after the forget (then it is copied back, so no edit is lost). A file deleted by hand without a tombstone is only logged once (`deleted on the Mac, NOT deleted on the other side …`) and stays on the other side.
 - **Server not reachable** (no network, or the desktop app not running): skipped quietly; the next run catches up.
-- **The host** is the server's name on the Dreamshift network ([docs/mesh.md](../../docs/mesh.md)) (Settings › Environments › Dreamshift network shows it, e.g. `td-alice@taskdesk.mesh.internal`). While the desktop app runs, ssh goes through its loopback SSH forward (`lib/meshlive.mjs` reads the app's `mesh-live.json` and trusts it only while that app still runs; the forward's port changes per start, so the name is the known_hosts alias). The server's own host keys come with it and are pinned in `~/.config/taskdesk/mesh-known-hosts` (`StrictHostKeyChecking=yes`, never on first use). A Host block of yours for that name that sends it elsewhere (HostName, ProxyJump, ProxyCommand) wins; otherwise your User, IdentityFile … still apply. The person needs an SSH key on the server.
+- **The host** is the server's name on the Dreamshift network ([docs/mesh.md](../../docs/mesh.md)) (Settings › Environments shows it, e.g. `td-alice@taskdesk.mesh.internal`). While the desktop app runs, ssh goes through its loopback SSH forward (`lib/meshlive.mjs` reads the app's `mesh-live.json` and trusts it only while that app still runs; the forward's port changes per start, so the name is the known_hosts alias). The server's own host keys come with it and are pinned in `~/.config/taskdesk/mesh-known-hosts` (`StrictHostKeyChecking=yes`, never on first use). A Host block of yours for that name that sends it elsewhere (HostName, ProxyJump, ProxyCommand) wins; otherwise your User, IdentityFile … still apply. The person needs an SSH key on the server.
 - The server side needs no kit update: memsync sends [`lib/memory-io.mjs`](../lib/memory-io.mjs) to `node -e` over ssh, as the server user (`sudo -u`).
 - State (known files, last sync, deletions already logged) in `~/.config/taskdesk/memory-sync-state.json` on the Mac; the log is the sync job's (`~/Library/Logs/taskdesk-sync.log`, lines `memory: …`).
 
@@ -79,7 +79,7 @@ taskdesk memory off                                    # stop (nothing deleted)
 
 ## On a Dreamshift server (since 20.11.2026)
 
-The kit is part of Dreamshift (`kit/` in taskdeskdev/taskdesk). Dreamshift's `scripts/install-server.sh` (every deploy, `sudo /opt/taskdesk-deploy/scripts/update-server.sh`) copies it to **`/opt/taskdesk/kit`** (root-owned, readable for every person's user), links `/usr/local/bin/taskdesk` to it, installs the gateway unit **`taskdesk-gateway@.service`** (Dreamshift's `deploy/`) and restarts the running gateways when the kit changed.
+The kit is part of Dreamshift (`kit/` in dreamshiftdev/dreamshift). Dreamshift's `scripts/install-server.sh` (every deploy, `sudo /opt/taskdesk-deploy/scripts/update-server.sh`) copies it to **`/opt/taskdesk/kit`** (root-owned, readable for every person's user), links `/usr/local/bin/taskdesk` to it, installs the gateway unit **`taskdesk-gateway@.service`** (Dreamshift's `deploy/`) and restarts the running gateways when the kit changed.
 
 Each person is set up with `sudo scripts/person-gateway.sh td-<person>` (`add-person.sh` runs it and adds a line `td-<person>` to `/etc/taskdesk/kit.people`; every deploy runs it again for each line):
 
@@ -99,7 +99,7 @@ On a single-person server the agents run as the service's own user `taskdesk` an
 | HTTP with a key (Linear, GitHub) | passed through, headers filled in from the person's keys |
 | HTTP with a login (Notion, Vercel, Stripe, Canva, Lovable, Supabase, Qonto …) | passed through with the server's login; renewed by the gateway only (a rotated refresh token is saved at once); a login the service refuses comes back as an error naming `taskdesk gateway login`, never as a 401 (that would start a login against the gateway) |
 
-**Port:** `--port`, else `TASKDESK_KIT_GATEWAY_PORT` (e.g. in `~/.config/taskdesk/gateway.env`, which the template unit reads), else `port` in `~/.config/taskdesk/gateway.json`, else 7391.
+**Port:** `--port`, else `TASKDESK_KIT_GATEWAY_PORT` (e.g. in `~/.config/taskdesk/gateway.env`, which the gateway reads itself, as the person), else `port` in `~/.config/taskdesk/gateway.json`, else 7391.
 
 **Access:** it listens on `127.0.0.1` only, never on a network address; check with `ss -ltn 'sport = :<port>'`. A computer reaches it through Dreamshift itself, over the desktop app's proxy on the Dreamshift network: `http://127.0.0.1:<the desktop app's proxy port>/gateway/u/<person>/…` (`server/gatewayroute.ts` forwards only `/u/<person>/connectors` and `/u/<person>/mcp/<name>`, only for the person the request comes from, to their port in `people.json`, or `TASKDESK_KIT_GATEWAY_PORT`/7391 on a server of one person). Every request needs `Authorization: Bearer <that person's TASKDESK_KIT_GATEWAY_TOKEN>`; a wrong key, an unknown person and a wrong path all get the same 403. `/health` answers without a key and says nothing else.
 

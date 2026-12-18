@@ -4,6 +4,7 @@
 // card keeps its buttons. A stack card with an open question moves to the end of the person's queue and comes back with
 // the answer (web/stack.ts queueOf). Pure functions here; the effects are in cardqaflow.ts. Tested in cardqa.test.ts.
 import crypto from 'node:crypto';
+import { clip } from '../web/imagerefs.ts';
 
 export type CardQuestion = {
   id: string;
@@ -64,7 +65,8 @@ export function answerQuestion(list: CardQuestion[] | undefined, id: string, a: 
     q.id === id
       ? {
           ...q,
-          a: a.text.trim().slice(0, 6000),
+          // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+          a: clip(a.text.trim(), 6000),
           aAt: now,
           ...(a.media?.length ? { media: a.media } : {}),
           ...(a.fromChat ? { fromChat: true } : {}),

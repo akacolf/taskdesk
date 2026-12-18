@@ -18,7 +18,7 @@
 #
 # For tests only (TASKDESK_PEOPLE_TEST=1: not root, other places): TASKDESK_PEOPLE_STATE, TASKDESK_PEOPLE_JSON,
 # TASKDESK_PEOPLE_ADD, TASKDESK_PEOPLE_GATEWAY, TASKDESK_PEOPLE_MESH, TASKDESK_PEOPLE_ENV, TASKDESK_PEOPLE_REMOVE,
-# TASKDESK_PEOPLE_ALLOW, TASKDESK_PEOPLE_HOME.
+# TASKDESK_PEOPLE_ALLOW, TASKDESK_PEOPLE_HOME, TASKDESK_PEOPLE_ACCOUNTS.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -37,6 +37,7 @@ ENV_FILE="${TASKDESK_PEOPLE_ENV:-/etc/taskdesk/env}"
 REMOVE="${TASKDESK_PEOPLE_REMOVE:-$ROOT/scripts/remove-person.sh}"
 ALLOW="${TASKDESK_PEOPLE_ALLOW:-/etc/taskdesk/people.allow}"
 HOMES="${TASKDESK_PEOPLE_HOME:-/home}"
+ACCOUNTS="${TASKDESK_PEOPLE_ACCOUNTS:-/var/lib/taskdesk-accounts}"
 REQ="$DATA/people/request.json"
 STATUS="$STATE/status.json"
 LOG="$STATE/last.log"
@@ -134,8 +135,9 @@ if [ -f "$PEOPLE" ]; then
     fail "$ID is in people.json already"
   fi
 fi
-# A person removed earlier keeps their home as an archive (remove-person.sh): a new person never gets it.
-if { [ -z "$TEST" ] && id "td-$ID" >/dev/null 2>&1; } || [ -e "$HOMES/td-$ID" ]; then fail "td-$ID is left from a person removed earlier: the new person needs another id"; fi
+# A person removed earlier keeps their home as an archive (remove-person.sh): a new person never gets it, nor what
+# stays of theirs when the home is gone (userdel -r): their data folder and their accounts (server/addperson.ts removedIds).
+if { [ -z "$TEST" ] && id "td-$ID" >/dev/null 2>&1; } || [ -e "$HOMES/td-$ID" ] || [ -e "$DATA/people/$ID" ] || [ -e "$ACCOUNTS/td-$ID" ]; then fail "td-$ID is left from a person removed earlier: the new person needs another id"; fi
 
 ARGS=("$ID" --name "$NAME" --no-gateway)
 [ "$ADMIN" = true ] && ARGS+=(--admin)

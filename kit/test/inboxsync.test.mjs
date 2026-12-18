@@ -168,9 +168,28 @@ test('gmailThread: encoded-word senders and subjects read as text', () => {
   assert.equal(t.messages[0].addr, 'j@example.com')
 })
 
+test('gmailThread: a long To header cut at 400 keeps a whole emoji', () => {
+  const th = {
+    id: 't8',
+    messages: [{
+      id: 'm8',
+      threadId: 't8',
+      labelIds: ['INBOX'],
+      internalDate: '1700000000000',
+      payload: { mimeType: 'text/plain', headers: [{ name: 'From', value: 'a@example.com' }, { name: 'To', value: `${'t'.repeat(399)}📅tail` }, { name: 'Subject', value: 'x' }], body: { data: enc('hi') } },
+    }],
+  }
+  assert.equal(s.gmailThread(th, 'me@example.com').messages[0].to, 't'.repeat(399))
+})
 test('decodeEntities: lone surrogate references stay as they are', () => {
   assert.equal(s.decodeEntities('&#xD800;'), '&#xD800;')
   assert.equal(s.decodeEntities('&#55296;'), '&#55296;')
+})
+
+test('gmailThread: a long attachment name cut at 200 keeps a whole emoji', () => {
+  const parts = [{ mimeType: 'text/plain', headers: [], body: { data: enc('hi') } }, { mimeType: 'application/pdf', filename: `${'f'.repeat(199)}📅tail`, headers: [], body: { size: 10, attachmentId: 'a1' } }]
+  const th = { id: 't10', messages: [{ id: 'm10', threadId: 't10', labelIds: ['INBOX'], internalDate: '1700000000000', payload: { mimeType: 'multipart/mixed', headers: [{ name: 'From', value: 'a@example.com' }, { name: 'Subject', value: 'x' }], parts } }] }
+  assert.equal(s.gmailThread(th, 'me@example.com').messages[0].files[0], 'f'.repeat(199))
 })
 
 test('decodeEntities: a capital letter stays capital, an all-caps name still reads', () => {
@@ -892,11 +911,12 @@ test('gmailChange / gmailAction: star, trash and labels on the thread; only the 
   const fetcher = async (url, init = {}) => {
     const u = new URL(url)
     calls.push([init.method ?? 'GET', u.pathname, init.body ? JSON.parse(init.body) : null])
-    if (u.pathname.endsWith('/labels')) return new Response(JSON.stringify({ labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }, { id: 'Label_9', name: 'Zoo', type: 'user' }, { id: 'Label_3', name: 'Kunden', type: 'user', color: { backgroundColor: '#16a765' } }] }), { status: 200 })
+    if (u.pathname.endsWith('/labels')) return new Response(JSON.stringify({ labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }, { id: 'Label_9', name: 'Zoo', type: 'user' }, { id: 'Label_3', name: 'Kunden', type: 'user', color: { backgroundColor: '#16a765' } }, { id: 'Label_7', name: `${'a'.repeat(199)}📅tail`, type: 'user' }] }), { status: 200 })
     return new Response('{}', { status: 200 })
   }
   const base = { connector: 'google-work', account: 'me@example.com' }
-  assert.deepEqual(await s.gmailAction({ ...base, op: 'list' }, { fetcher, dir }), { ok: true, labels: [{ id: 'Label_3', name: 'Kunden', color: '#16a765' }, { id: 'Label_9', name: 'Zoo' }] })
+  // The long label name is cut at 200 without half an emoji.
+  assert.deepEqual(await s.gmailAction({ ...base, op: 'list' }, { fetcher, dir }), { ok: true, labels: [{ id: 'Label_7', name: 'a'.repeat(199) }, { id: 'Label_3', name: 'Kunden', color: '#16a765' }, { id: 'Label_9', name: 'Zoo' }] })
   assert.deepEqual(await s.gmailAction({ ...base, ext: 't1', op: 'star' }, { fetcher, dir }), { ok: true })
   assert.deepEqual(calls.at(-1), ['POST', '/gmail/v1/users/me/threads/t1/modify', { addLabelIds: ['STARRED'] }])
   await s.gmailAction({ ...base, ext: 't1', op: 'trash' }, { fetcher, dir })
@@ -905,6 +925,15 @@ test('gmailChange / gmailAction: star, trash and labels on the thread; only the 
   assert.deepEqual(calls.at(-1).slice(0, 2), ['POST', '/gmail/v1/users/me/threads/t1/untrash'])
   assert.equal((await s.gmailAction({ ...base, ext: 't1', op: 'labels', add: ['INBOX'] }, { fetcher, dir })).ok, false)
   assert.equal((await s.gmailAction({ connector: 'gone', ext: 't1', op: 'star' }, { fetcher, dir })).unsupported, true)
+})
+
+test('searchMail: a quota-limited metadata read is not a missing thread', async () => {
+  const src = gmailSetup()
+  const { fetcher } = quotaGmail({ recent: ['a1', 'a2'], limit: p => p.endsWith('/a2') ? quota403() : null })
+  const r = await s.searchMail({ ...src, q: 'invoice' }, { fetcher, dir, ...fakeTime() })
+  assert.equal(r.ok, false)
+  assert.match(r.error, /Gmail quota/)
+  assert.deepEqual(r.hits.map(h => h.ext), ['a1'])
 })
 
 test('searchMail: Gmail threads.list with the query as typed plus a metadata read per thread; Slack search.messages; fetchThread reads a thread outside the inbox', async () => {
@@ -1005,6 +1034,12 @@ test('gmailNew: a new mail with To, Cc and Bcc, no address twice, names quoted o
   assert.throws(() => s.gmailNew({ to: Array.from({ length: 101 }, (_, i) => `p${i}@example.com`).join(','), text: 'x' }), /at most 100/)
 })
 
+test('gmailNew: a subject cut at 500 keeps a whole emoji', () => {
+  const m = s.gmailNew({ to: 'jane@example.com', subject: ` ${'a'.repeat(499)}📅 `, text: 'x' })
+  const subject = m.mime.split('\r\n').find((l) => l.startsWith('Subject: ')).slice('Subject: '.length)
+  assert.equal(s.decodeWords(subject), 'a'.repeat(499))
+})
+
 test('gmailNew and gmailReply: a list with semicolons, as Outlook copies it, goes to each person (#3037)', () => {
   const m = s.gmailNew({ to: 'Jane Doe <jane@example.com>; bob@example.com;', cc: '"Weber; Max" <max@example.com>; carla@example.com', bcc: 'dan@example.com; jane@example.com', text: 'x' })
   assert.deepEqual(m.to, ['Jane Doe <jane@example.com>', 'bob@example.com'], 'the trailing semicolon adds no one')
@@ -1084,7 +1119,7 @@ test('readAgenda: one day of the primary calendar, trimmed (no description, only
     const u = new URL(url)
     calls.push({ method: init.method ?? 'GET', path: u.pathname, q: Object.fromEntries(u.searchParams), auth: init.headers?.Authorization })
     return new Response(JSON.stringify({ items: [
-      { id: 'e1', summary: 'Review', start: { dateTime: '2026-12-11T09:00:00+01:00' }, end: { dateTime: '2026-12-11T10:00:00+01:00' }, description: 'Agenda: https://example.com/doc\nJoin https://us02web.zoom.us/j/123?pwd=x', attendees: [{ email: 'a@example.com' }, { email: 'me@example.com', self: true, responseStatus: 'declined' }], conferenceData: { entryPoints: [{ entryPointType: 'phone', uri: 'tel:+1' }, { entryPointType: 'video', uri: 'https://meet.google.com/abc' }] } },
+      { id: 'e1', iCalUID: 'invite-one', summary: 'Review', start: { dateTime: '2026-12-11T09:00:00+01:00' }, end: { dateTime: '2026-12-11T10:00:00+01:00' }, description: 'Agenda: https://example.com/doc\nJoin https://us02web.zoom.us/j/123?pwd=x', attendees: [{ email: 'a@example.com' }, { email: 'me@example.com', self: true, responseStatus: 'declined' }], conferenceData: { entryPoints: [{ entryPointType: 'phone', uri: 'tel:+1' }, { entryPointType: 'video', uri: 'https://meet.google.com/abc' }] } },
       { summary: 'no id' },
     ] }), { status: 200 })
   }
@@ -1098,6 +1133,8 @@ test('readAgenda: one day of the primary calendar, trimmed (no description, only
   assert.match(calls[0].auth, /^Bearer ya29\./)
   assert.equal(r.events.length, 1)
   const e = r.events[0]
+  assert.match(calls[0].q.fields, /\biCalUID\b/)
+  assert.equal(e.iCalUID, 'invite-one')
   assert.equal(e.description, undefined)
   assert.deepEqual(e.urls, ['https://example.com/doc', 'https://us02web.zoom.us/j/123?pwd=x'])
   assert.deepEqual(e.video, ['https://meet.google.com/abc'])

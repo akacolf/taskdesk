@@ -130,7 +130,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	defer cancel()
 	if _, err := ts.Up(upCtx); err != nil {
 		ts.Close()
-		return nil, fmt.Errorf("meshclient: joining the mesh: %w", err)
+		return nil, upError(ctx, cfg.ControlURL, err)
 	}
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
@@ -212,7 +212,7 @@ func Pipe(ctx context.Context, cfg Config, r io.Reader, w io.Writer) error {
 	upCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	if _, err := ts.Up(upCtx); err != nil {
-		return fmt.Errorf("meshclient: joining the mesh: %w", err)
+		return upError(ctx, cfg.ControlURL, err)
 	}
 	n := &Node{ts: ts}
 	remote, err := n.dial(ctx, "tcp", cfg.Target)

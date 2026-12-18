@@ -54,10 +54,13 @@ const soundGate = require('./soundgate.cjs');
 // The app's own page (apppage.cjs): the scheme must be known before the app is ready.
 appPage.registerScheme(protocol);
 const setupWatch = require('./setupwatch.cjs');
+const phoneJoin = require('./phonejoin.cjs');
 const cloudCreate = require('./cloudcreate.cjs');
 const createFlowMod = require('./createflow.cjs');
 const createdListMod = require('./createdlist.cjs');
 const localService = require('./localservice.cjs');
+// ~/.dreamshift once the person's folder moved (localService.moveFolders), until then ~/.taskdesk.
+const { homeDataDir } = require('./dreamshift-paths.cjs');
 const cloudSignIn = require('./cloudsignin.cjs');
 const cloudPage = require('./cloudpage.cjs');
 // L(key, vars): a text of the app's own menus, dialogs and pages in the person's language (i18n.cjs; the page tells it).
@@ -193,7 +196,7 @@ i18n.setLang(readPrefs().lang);
 // v0.6.0 rebrand reveal: existing installs keep Taskdesk icon/title until the in-app reveal completes, then switch to
 // Dreamshift and persist brandRevealed in prefs.json. Fresh installs start directly as Dreamshift.
 const APP_ROOT = path.join(__dirname, '..');
-const HAS_EXISTING_STATE = fs.existsSync(PREFS_FILE) || fs.existsSync(path.join(app.getPath('userData'), 'server.json')) || fs.existsSync(path.join(os.homedir(), '.taskdesk', 'settings.json'));
+const HAS_EXISTING_STATE = fs.existsSync(PREFS_FILE) || fs.existsSync(path.join(app.getPath('userData'), 'server.json')) || fs.existsSync(path.join(homeDataDir(), 'settings.json'));
 let currentBrand = brand.initialDesktopBrand({ prefs: readPrefs(), hasExistingState: HAS_EXISTING_STATE });
 function applyDesktopBrand(next, persist = false) {
   const b = brand.brandOf(next);
@@ -311,19 +314,19 @@ function sameOrigin(url) {
     return false;
   }
 }
-function fromTaskdesk(e) {
+function fromOurPage(e) {
   return !!win && e.sender === win.webContents && !!e.senderFrame && !e.senderFrame.parent && sameOrigin(e.senderFrame.url);
 }
 /** The calls of the setup wizard's server screens (web/ServerWizard.tsx): from the server's page, or from the app's own start page (apppage.cjs). */
 function fromWizard(e) {
-  return fromTaskdesk(e) || (!!WEB_DIR && !!win && e.sender === win.webContents && !!e.senderFrame && !e.senderFrame.parent && appPage.isAppPage(e.senderFrame.url));
+  return fromOurPage(e) || (!!WEB_DIR && !!win && e.sender === win.webContents && !!e.senderFrame && !e.senderFrame.parent && appPage.isAppPage(e.senderFrame.url));
 }
 ipcMain.handle('claude-session:profiles', async (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   return chromeSession.listProfiles();
 });
 ipcMain.handle('claude-session:import', async (e, dir) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   try {
     const count = await chromeSession.importInto(session.fromPartition(ARTIFACT_PARTITION), dir);
     return { ok: true, count };
@@ -415,7 +418,7 @@ ipcMain.handle('window:front', (e) => {
 // passkeys for other sites). Without Chrome it opens in the person's default browser, which has passkeys too; then no
 // AppleScript to Chrome runs (a `tell application "Google Chrome"` without Chrome asks "Where is Google Chrome?").
 ipcMain.handle('approval:open', async (e, raw) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   const url = approval.approvalUrl(raw);
   if (!url) return false;
   const bounds = win && !win.isDestroyed() ? win.getBounds() : null;
@@ -446,7 +449,7 @@ ipcMain.handle('approval:open', async (e, raw) => {
   return true;
 });
 ipcMain.handle('approval:close', async (e, raw) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   const url = approval.approvalUrl(raw);
   const script = url && approval.closeScript(url);
   // Only Chrome's app window can be closed from here; a tab of the default browser stays for the person to close.
@@ -462,7 +465,7 @@ let oauthSeq = 0;
 let oauthPort = 0;
 const stopOauthWait = () => (oauthSeq++, oauthWait?.close(), (oauthWait = null));
 ipcMain.handle('oauth-callback:start', async (e, raw) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   const connector = String(raw || '');
   if (!MESH || !oauthListen.CONNECTOR_NAME.test(connector)) return null;
   stopOauthWait();
@@ -499,15 +502,114 @@ ipcMain.handle('oauth-callback:start', async (e, raw) => {
 });
 // The server started the sign-in with the listener's address: only the answer with its state counts.
 ipcMain.handle('oauth-callback:expect', (e, authorizeUrl) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   const state = oauthListen.stateOf(authorizeUrl);
   if (!oauthWait || !state) return false;
   oauthWait.expect(state);
   return true;
 });
 ipcMain.handle('oauth-callback:cancel', (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   stopOauthWait();
+});
+// One-click AI provider sign-in (Claude, Codex, Antigravity): a one-shot loopback listener on the user's computer
+// catches the provider's localhost redirect and hands the callback URL to the renderer, which finishes the sign-in
+// through the server's normal authenticated API (works on mesh, direct HTTPS and local servers alike).
+const LOOPBACK_PROVIDERS = {
+  claude: { label: 'Claude', path: '/callback', host: 'localhost', port: 54545, okText: 'Your Claude account is connected. You can close this tab and go back to Dreamshift.' },
+  codex: { label: 'ChatGPT', path: '/auth/callback', host: 'localhost', port: 1455, okText: 'Your ChatGPT account is connected. You can close this tab and go back to Dreamshift.' },
+  antigravity: { label: 'Google Gemini', path: '/oauth2callback', host: 'localhost', port: 51121, okText: 'Your Google account is connected. You can close this tab and go back to Dreamshift.' },
+};
+let loopbackWait = null;
+let loopbackSeq = 0;
+let loopbackReqSeq = 0;
+const loopbackPending = new Map();
+const stopLoopbackWait = () => {
+  loopbackSeq++;
+  loopbackWait?.close();
+  loopbackWait = null;
+  for (const [, p] of loopbackPending) p({ ok: false, error: 'Sign-in cancelled.' });
+  loopbackPending.clear();
+};
+ipcMain.handle('loopback-oauth:start', async (e, raw, rawPort, rawPath) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  const provider = String(raw || '');
+  const spec = Object.hasOwn(LOOPBACK_PROVIDERS, provider) ? LOOPBACK_PROVIDERS[provider] : null;
+  if (!spec) return null;
+  let reqPort = null;
+  if (rawPort !== undefined) {
+    if (typeof rawPort !== 'number' || !Number.isInteger(rawPort) || rawPort < 1024 || rawPort > 65535) return null;
+    reqPort = rawPort;
+  }
+  let reqPath = null;
+  if (rawPath !== undefined) {
+    if (typeof rawPath !== 'string' || !/^\/[A-Za-z0-9/_-]{1,64}$/.test(rawPath)) return null;
+    reqPath = rawPath;
+  }
+  stopLoopbackWait();
+  const seq = loopbackSeq;
+  const sender = e.sender;
+  let w;
+  try {
+    w = await oauthListen.listen({
+      connector: provider,
+      label: spec.label,
+      okText: spec.okText,
+      path: reqPath ?? spec.path,
+      host: spec.host,
+      port: reqPort ?? spec.port,
+      // When the provider's CLI already chose the port (Codex, Antigravity), bind that exact port or return null for paste fallback.
+      exactPort: reqPort !== null || provider === 'codex' || provider === 'antigravity',
+      finish: (url) =>
+        new Promise((resolve) => {
+          if (sender.isDestroyed() || !sameOrigin(sender.getURL())) return resolve({ ok: false, error: 'Dreamshift window closed.' });
+          const reqId = `lb-${++loopbackReqSeq}`;
+          const timer = setTimeout(() => {
+            loopbackPending.delete(reqId);
+            resolve({ ok: false, error: 'The sign-in took too long to finish.' });
+          }, 60_000);
+          timer.unref?.();
+          loopbackPending.set(reqId, (r) => {
+            clearTimeout(timer);
+            loopbackPending.delete(reqId);
+            resolve(r);
+          });
+          sender.send('loopback-oauth:callback', { reqId, provider, url });
+        }),
+      done: () => {
+        if (loopbackWait === w) loopbackWait = null;
+        if (!win || win.isDestroyed()) return;
+        if (win.isMinimized()) win.restore();
+        win.show();
+      },
+    });
+  } catch {
+    return null;
+  }
+  if (seq !== loopbackSeq) {
+    w.close();
+    return null;
+  }
+  loopbackWait = w;
+  return { redirect: w.redirect };
+});
+ipcMain.handle('loopback-oauth:expect', (e, authorizeUrl) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  const state = oauthListen.stateOf(authorizeUrl);
+  if (!loopbackWait || !state) return false;
+  loopbackWait.expect(state);
+  return true;
+});
+ipcMain.handle('loopback-oauth:reply', (e, reqId, result) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  const fn = loopbackPending.get(String(reqId || ''));
+  if (!fn) return false;
+  fn({ ok: result?.ok === true, error: typeof result?.error === 'string' ? result.error : '' });
+  return true;
+});
+ipcMain.handle('loopback-oauth:cancel', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  stopLoopbackWait();
 });
 // The drag helper next to System Settings (allowpanel.cjs, native/allowpanel.swift, built into the app as
 // taskdesk-allow): it opens the permission's pane and shows a small panel with the app to drag into the list. One at a
@@ -568,7 +670,7 @@ function onAllowEvent(ev, { name, cua }) {
 // The first-start screen "Allow Dreamshift on this Mac": the state of Dreamshift's own permissions, and a way to ask for one
 // (the macOS prompt where there is one, else the right pane of System Settings).
 ipcMain.handle('permissions:status', (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   if (process.platform !== 'darwin') return null;
   return perms.describe({
     accessibility: systemPreferences.isTrustedAccessibilityClient(false),
@@ -577,7 +679,14 @@ ipcMain.handle('permissions:status', (e) => {
   });
 });
 ipcMain.handle('permissions:ask', async (e, kind) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
+  if (process.platform === 'win32') {
+    if (kind === 'microphone') {
+      await shell.openExternal('ms-settings:privacy-microphone');
+      return true;
+    }
+    return false;
+  }
   if (process.platform !== 'darwin') return false;
   // Cua Driver's two switches (Accessibility, Screen Recording) belong to CuaDriver.app: the helper with that app to
   // drag. False when Cua Driver is not on this computer: the page then asks the service (cua-driver's own guide).
@@ -587,6 +696,9 @@ ipcMain.handle('permissions:ask', async (e, kind) => {
   }
   const url = perms.paneUrl(String(kind));
   if (!url) return false;
+  if (kind === 'microphone' && systemPreferences.getMediaAccessStatus('microphone') === 'not-determined') {
+    if (await systemPreferences.askForMediaAccess('microphone')) return true;
+  }
   if (allowPanel.SELF_KINDS.includes(kind) && startAllowHelper({ kinds: [kind], target: install.bundleOf(process.execPath), name: 'Dreamshift' })) return true;
   if (kind === 'accessibility') systemPreferences.isTrustedAccessibilityClient(true); // macOS' own prompt, once
   if (kind === 'inputMonitoring' && dict) {
@@ -594,36 +706,81 @@ ipcMain.handle('permissions:ask', async (e, kind) => {
     await new Promise((r) => setTimeout(r, 1500));
     if (dict.status().helper === 'ready') return true;
   }
-  if (kind === 'microphone' && systemPreferences.getMediaAccessStatus('microphone') === 'not-determined') {
-    if (await systemPreferences.askForMediaAccess('microphone')) return true;
-  }
   await shell.openExternal(url); // after a denial macOS asks no more: the person flips the switch in the pane
   return true;
+});
+
+// The welcome tour's permissions screen in the Mac app on a server (web/AllowMac.tsx): Cua Driver's state on this Mac,
+// its install now and its own permission guide. The service on a server is not the person's Mac, so the screen asks
+// the app here; on a Mac's own service it asks the service (GET /api/mac-permissions, POST /api/install). Reading the
+// status runs only an installed driver (read-only, never prompts); the install is the keeper's own (startCuaOnMac),
+// started by the person's click on the screen, never a second installer.
+let cuaInstall = null; // { state: 'running' | 'done' | 'failed', error? }
+ipcMain.handle('cua:status', async (e) => {
+  if (!fromOurPage(e)) throw new Error('not allowed');
+  if (!MAC) return null;
+  const bin = cuaDriverBin();
+  const extra = { install: cuaInstall?.state ?? null, ...(cuaInstall?.error ? { error: cuaInstall.error } : {}), canInstall: !!cua };
+  if (!bin) return { installed: false, accessibility: false, screenRecording: false, ...extra };
+  const out = await new Promise((resolve) => execFile(bin, ['permissions', 'status', '--json'], { timeout: 15_000, env: { ...process.env, ...cuaDriver.TELEMETRY_OFF } }, (_err, stdout) => resolve(String(stdout ?? ''))));
+  return { installed: true, ...cuaDriver.parsePermissions(out), ...extra };
+});
+ipcMain.handle('cua:install', (e) => {
+  if (!fromOurPage(e)) throw new Error('not allowed');
+  if (!MAC) return null;
+  if (cuaDriverBin()) return 'present';
+  if (!cua) return 'unavailable';
+  if (cuaInstall?.state === 'running') return 'running';
+  cuaInstall = { state: 'running' };
+  cua.request().then(
+    (r) => {
+      const ok = r?.did !== 'failed' && !!cuaDriverBin();
+      cuaInstall = ok ? { state: 'done' } : { state: 'failed', error: String(r?.error || r?.skipped || 'Cua Driver did not install.').slice(0, 300) };
+    },
+    (err) => {
+      cuaInstall = { state: 'failed', error: String(err?.message || err).slice(0, 300) };
+    },
+  );
+  return 'running';
+});
+// Cua Driver's own guide window for its two switches: the fallback when the drag helper (permissions:ask 'cua') cannot run.
+ipcMain.handle('cua:grant', (e) => {
+  if (!fromOurPage(e)) throw new Error('not allowed');
+  const bin = MAC ? cuaDriverBin() : null;
+  if (!bin) return false;
+  try {
+    const child = spawn(bin, ['permissions', 'grant'], { detached: true, stdio: 'ignore', env: { ...process.env, ...cuaDriver.TELEMETRY_OFF } });
+    child.on('error', (err) => console.log('[cua]', err?.message || err));
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
 });
 
 // Settings › Environments › Connection › Add server… (also File › Server › Add Server…): the start page with Cancel; a server
 // it connects to joins the saved ones and becomes the current one.
 ipcMain.handle('server:change', (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   changeServer();
   return true;
 });
 // The saved servers (servers.cjs): the list for the page's switcher ({list: [{id, name, host, current}], current}),
 // switch to one (the app starts again on it), remove one (after the person's yes), and the current one's own name.
 ipcMain.handle('servers:list', (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   return withNeeds(server.savedServers(SERVER_FILE, serversOpts()));
 });
 ipcMain.handle('servers:switch', (e, id) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   return switchServer(String(id || ''));
 });
 ipcMain.handle('servers:remove', (e, id) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   return removeSavedServer(String(id || ''));
 });
 ipcMain.handle('servers:name', (e, name) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   try {
     server.nameCurrent(SERVER_FILE, String(name || ''), serversOpts());
     menu();
@@ -648,6 +805,95 @@ ipcMain.handle('server:join', (e, code) => {
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
+});
+// The invite screen's "Connect from my phone" (web/ServerWizard.tsx, phonejoin.cjs, server/phonejoin.ts): a QR code
+// with a claim token made here and kept in memory only. The phone app on the person's server scans it, the server seals
+// a desktop invite link with the token's key and puts it on the setup relay; once it is there this computer asks once
+// (confirmJoin names the server) and joins. Start makes a new code (also when the old one ran out), stop drops it; every
+// change comes as 'phonejoin:state' {link, until, state: waiting | asking | joining, error}.
+let phonePair = null;
+function phonePairView() {
+  if (!phonePair) return null;
+  const { link, until, state, error } = phonePair;
+  return { link, until, state, error };
+}
+function sendPhonePair() {
+  if (win && !win.isDestroyed()) win.webContents.send('phonejoin:state', phonePairView());
+}
+// Each start gets a new generation: a start or stop that comes while an earlier start still makes its keys wins, and
+// every watch and timer belongs to its own pair (stopped with it, never left polling).
+let phoneGen = 0;
+function stopPhonePair() {
+  phoneGen++;
+  const p = phonePair;
+  phonePair = null;
+  if (p) {
+    p.watch.stop();
+    clearTimeout(p.timer);
+  }
+}
+async function startPhonePair() {
+  stopPhonePair();
+  const gen = phoneGen;
+  const { token, pub, privateKey } = await phoneJoin.makePair();
+  if (gen !== phoneGen) return phonePairView();
+  const until = Date.now() + phoneJoin.TTL_MS;
+  const me = { token, link: phoneJoin.qrLink(token, pub, os.hostname().replace(/\.local$/, '')), until, state: 'waiting', error: '' };
+  me.watch = phoneJoin.createPairWatch({
+    token,
+    pub,
+    privateKey,
+    onError: (error) => {
+      if (phonePair !== me || me.error === error) return;
+      me.error = error;
+      sendPhonePair();
+    },
+    onInvite: async ({ code, host }) => {
+      if (phonePair !== me) return;
+      console.log('[phonejoin] the invite from the phone is there:', host);
+      void phoneJoin.clearRelay(token);
+      clearTimeout(me.timer);
+      me.state = 'asking';
+      me.error = '';
+      sendPhonePair();
+      win?.show();
+      let yes = false;
+      try {
+        yes = await confirmJoin(code, { named: true, expect: L("A phone that scanned this computer's code sent this invite. If you did not just scan it with your own phone, click Cancel.") });
+      } catch (e) {
+        console.log('[phonejoin] the question failed:', e?.message || e);
+      }
+      if (phonePair !== me) return;
+      if (!yes) {
+        // A no: a new code, so a later scan works again.
+        void startPhonePair().then(sendPhonePair);
+        return;
+      }
+      stopPhonePair();
+      phonePair = { ...me, state: 'joining', watch: { stop() {} }, timer: null };
+      sendPhonePair();
+      setupOpen = false;
+      void joinServer(code);
+    },
+  }).start();
+  // A code that ran out stops; the page shows "Show a new code".
+  me.timer = setTimeout(() => {
+    me.watch.stop();
+    if (phonePair !== me) return;
+    me.state = 'expired';
+    sendPhonePair();
+  }, phoneJoin.TTL_MS);
+  phonePair = me;
+  return phonePairView();
+}
+ipcMain.handle('phonejoin:start', async (e) => {
+  if (!fromWizard(e)) throw new Error('not allowed');
+  return startPhonePair();
+});
+ipcMain.handle('phonejoin:stop', (e) => {
+  if (!fromWizard(e)) throw new Error('not allowed');
+  stopPhonePair();
+  return true;
 });
 // The same tour screen's "Set up a new server" (older pages): the tour's server wizard (openWizard).
 ipcMain.handle('server:setup', (e) => {
@@ -745,28 +991,28 @@ ipcMain.handle('create:open-url', (e, arg) => {
   return true;
 });
 // The window lost the server (web/App.tsx's bottom bar): is this computer offline, or only the server? netcheck.cjs.
-ipcMain.handle('net:check', (e) => (fromTaskdesk(e) ? netReport(true) : null));
+ipcMain.handle('net:check', (e) => (fromOurPage(e) ? netReport(true) : null));
 // SSH over the Dreamshift network: the local loopback forward the running mesh helper opened for port 22, or null.
 ipcMain.handle('mesh:ssh', (e) => {
-  if (!fromTaskdesk(e) || !MESH || !meshNode?.ssh) return null;
+  if (!fromOurPage(e) || !MESH || !meshNode?.ssh) return null;
   return { addr: meshNode.ssh, host: mesh.serverName(MESH.target), command: mesh.sshCommand(meshNode.ssh) };
 });
 // The page's language (web/i18n.ts, at start and on every change): the menus and dialogs follow it.
 ipcMain.on('app:lang', (e, lang) => {
-  if (!fromTaskdesk(e)) return;
+  if (!fromOurPage(e)) return;
   const next = i18n.langOf(lang);
   if (readPrefs().lang !== next) setPref('lang', next);
   if (i18n.setLang(next)) menu();
 });
 // The active v0.6.0 brand (web/App.tsx): Dock, window icon, About panel, and menus switch live after the reveal completes.
 ipcMain.on('app:brand', (e, next) => {
-  if (!fromTaskdesk(e)) return;
+  if (!fromOurPage(e)) return;
   if (next !== 'taskdesk' && next !== 'dreamshift') return;
   applyDesktopBrand(next, next === 'dreamshift');
 });
 // The person's own keys (web/keymap.ts, at start and on every change): default key text → their key, "" no key.
 ipcMain.on('app:keys', (e, map) => {
-  if (!fromTaskdesk(e) || !map || typeof map !== 'object') return;
+  if (!fromOurPage(e) || !map || typeof map !== 'object') return;
   const next = Object.fromEntries(Object.entries(map).filter(([k, v]) => typeof k === 'string' && k.length <= 40 && typeof v === 'string' && v.length <= 40).slice(0, 400));
   if (JSON.stringify(next) === JSON.stringify(ownKeys)) return;
   ownKeys = next;
@@ -775,28 +1021,28 @@ ipcMain.on('app:keys', (e, map) => {
 // SERVER = DESKTOP = MOBILE (server/track.ts): the page reads this app's channel and, with the server's, sets both together.
 // Read only: the web app asks at every start (the device's version and channel, #1099). Writing a missing channel file
 // here made it `stable` before the first update check could set a new Beta install to beta (firstChannel).
-ipcMain.handle('update:channel', (e) => (fromTaskdesk(e) ? ownChannel.get() : null));
+ipcMain.handle('update:channel', (e) => (fromOurPage(e) ? ownChannel.get() : null));
 // Settings shows this app's version next to the server's: { version, build, label } (appversion.cjs).
-ipcMain.handle('app:version', (e) => (fromTaskdesk(e) ? appVersion.readShown(app) : null));
+ipcMain.handle('app:version', (e) => (fromOurPage(e) ? appVersion.readShown(app) : null));
 ipcMain.handle('update:set-channel', (e, channel) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   return updater.setUpdateChannel(String(channel));
 });
 ipcMain.handle('update:now', (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   return new Promise((resolve) => updateNow(resolve));
 });
 // The welcome tour's "About you" step (and the end of the tour): start at login from now on. Only on the Mac does it
 // need the page: there macOS shows a notice when the item is added, and the tour says so right before. Windows (at
 // start, through Squirrel) and Linux (XDG autostart, linux.cjs) set it up quietly by themselves.
 ipcMain.handle('app:start-at-login', (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   if (!MAC || !app.getPath('exe').includes('/Applications/')) return false;
   if (!app.getLoginItemSettings().openAtLogin) app.setLoginItemSettings({ openAtLogin: true });
   return true;
 });
 // The window asks for the update's progress after a reload (the service restarts during an update on a Mac).
-ipcMain.handle('update:progress', (e) => (fromTaskdesk(e) ? updProgress : null));
+ipcMain.handle('update:progress', (e) => (fromOurPage(e) ? updProgress : null));
 // The app's own update, downloaded in the background (Windows, the Mac app, the Linux AppImage; updater.cjs): the page
 // shows that it is ready and is applied when the app restarts (web/App.tsx, #1180), as the File menu's "Restart to
 // Update" does. { version } while one waits, else null.
@@ -804,22 +1050,22 @@ function appUpdateState() {
   if (upd?.state() !== 'ready') return null;
   return { version: upd.shown?.() || upd.version() || null };
 }
-ipcMain.handle('update:app-state', (e) => (fromTaskdesk(e) ? appUpdateState() : null));
+ipcMain.handle('update:app-state', (e) => (fromOurPage(e) ? appUpdateState() : null));
 
 ipcMain.handle('dictation:toggle', (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   if (!dict) return false;
-  dict.toggle('taskdesk'); // the mic button in the page: the text goes into the page, also when the window was not active
+  dict.toggle('page'); // the mic button in the page: the text goes into the page, also when the window was not active
   return true;
 });
 // The reply box's recording pill (the same one as the mic): ✓ ends the hold, × deletes it.
 ipcMain.handle('dictation:stop', (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   dict?.stop();
   return true;
 });
 ipcMain.handle('dictation:cancel', (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   dict?.cancel();
   return true;
 });
@@ -827,23 +1073,23 @@ ipcMain.handle('dictation:cancel', (e) => {
 // Settings › Voice › "On this Mac: Apple Speech" (applespeech.cjs): this Mac makes the text of a dictation, also when
 // the app shows a server.
 ipcMain.handle('speech:apple', async (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   return dict ? dict.appleSpeech() : { available: false, why: 'mac-only', locales: [], on: false };
 });
 ipcMain.handle('speech:apple-set', (e, on) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   dict?.setAppleSpeech(on === true);
   return true;
 });
 
 ipcMain.handle('speech:apple-test', (e, wav) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   if (!dict || !(wav instanceof ArrayBuffer) || wav.byteLength > 30 * 1024 * 1024) throw new Error('no recording');
   return dict.appleTest(Buffer.from(wav));
 });
 
 ipcMain.handle('speech:apple-live-start', async (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   if (!dict?.appleLiveStart) return null;
   const sender = e.sender;
   return dict.appleLiveStart((id, text) => {
@@ -852,7 +1098,7 @@ ipcMain.handle('speech:apple-live-start', async (e) => {
 });
 
 ipcMain.on('speech:apple-live-chunk', (e, id, pcm) => {
-  if (!fromTaskdesk(e) || !dict?.appleLiveChunk || typeof id !== 'number') return;
+  if (!fromOurPage(e) || !dict?.appleLiveChunk || typeof id !== 'number') return;
   if (!(pcm instanceof ArrayBuffer) && !ArrayBuffer.isView(pcm)) return;
   const buf = ArrayBuffer.isView(pcm) ? Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength) : Buffer.from(pcm);
   if (buf.length > 2 * 1024 * 1024) return;
@@ -860,27 +1106,27 @@ ipcMain.on('speech:apple-live-chunk', (e, id, pcm) => {
 });
 
 ipcMain.handle('speech:apple-live-stop', async (e, id) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   await dict?.appleLiveStop?.(typeof id === 'number' ? id : undefined);
   return true;
 });
 
 // Settings › Voice › Shortcuts (dictation.cjs): the hold-to-talk and hands-free keys of this computer.
 ipcMain.handle('dictation:shortcuts', (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   return dict ? dict.shortcuts() : null;
 });
 ipcMain.handle('dictation:set-shortcuts', (e, patch) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   return dict ? dict.setShortcuts(patch && typeof patch === 'object' ? patch : {}) : false;
 });
 ipcMain.handle('dictation:learn', (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   return dict ? dict.learnKey() : null;
 });
 
 ipcMain.handle('speech:mics', (e, order) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   dict?.setMics(order);
   return true;
 });
@@ -888,7 +1134,7 @@ ipcMain.handle('speech:mics', (e, order) => {
 // The Needs you sound (web/sound.ts asks first): none on a Mac whose output device is also an input while the
 // microphone is not granted, since playing it there makes macOS ask for the microphone (soundgate.cjs, #1374).
 ipcMain.handle('sound:allowed', (e) => {
-  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  if (!fromOurPage(e)) throw new Error('not allowed');
   return soundGate.allowed({ micStatus: () => (MAC ? systemPreferences.getMediaAccessStatus('microphone') : 'granted') });
 });
 
@@ -1642,7 +1888,7 @@ function sendUpdate(p) {
   computer?.updateProgress?.(updProgress);
   if (MAC && BUNDLE) writeProgressFile(updProgress);
 }
-const PROGRESS_FILE = path.join(os.homedir(), '.taskdesk', 'update-progress.json');
+const PROGRESS_FILE = path.join(homeDataDir(), 'update-progress.json');
 function writeProgressFile(p) {
   try {
     const keep = Object.fromEntries(['where', 'phase', 'percent', 'received', 'total', 'version', 'message'].filter((k) => p[k] !== undefined).map((k) => [k, p[k]]));
@@ -1653,7 +1899,7 @@ function writeProgressFile(p) {
 }
 // Update now asked from the person's phone or the web (server/computerupdate.ts). The Mac app that carries the service:
 // its service leaves a request file (server/macagent.ts updateHere), taken here every 2 s.
-const REQUEST_FILE = path.join(os.homedir(), '.taskdesk', 'update-request.json');
+const REQUEST_FILE = path.join(homeDataDir(), 'update-request.json');
 function watchUpdateRequests() {
   // Started again after an update's restart: that update is done (its last step said "restarting").
   try {
@@ -1766,7 +2012,7 @@ function updateNow(done = () => {}) {
     );
     return;
   }
-  const script = path.join(os.homedir(), '.taskdesk', 'app', 'scripts', 'update-mac.sh');
+  const script = path.join(homeDataDir(), 'app', 'scripts', 'update-mac.sh');
   if (!fs.existsSync(script)) return done(false);
   const since = Date.now() - 3000;
   sendUpdate({ where: 'mac', phase: 'starting' });
@@ -1936,9 +2182,12 @@ function startCuaOnMac() {
   cua = cuaDriver.createKeeper({
     platform: 'mac',
     stateFile: path.join(app.getPath('userData'), 'cua-driver.json'),
-    requestDir: path.join(os.homedir(), '.taskdesk'),
+    requestDir: homeDataDir(),
     log: (...a) => console.log('[cua]', ...a),
     consent: async () => cuaDriver.consented(await settingsAt(LOCAL_URL)) || (!SELF_SERVICE && cuaDriver.consented(await settingsAt(URL, meshHeaders()))),
+    // A yes to computer use (Settings, the setup chat, the tour) installs a missing driver within half a minute, not at
+    // the next hourly check.
+    consentEvery: 30_000,
     // A service here that is not the app's (a checkout, a service run by hand) has its own installer.
     skip: async () => {
       try {
@@ -1967,6 +2216,7 @@ function startComputer() {
     // Like the Mac: a missing Cua Driver is installed only after the person's yes to computer use (the server's tour,
     // Settings › Your computer › Computer use), never unasked; an installed one is kept current.
     consent: async () => cuaDriver.consented(await settingsAt(URL, meshHeaders())),
+    consentEvery: 30_000,
     onChange: () => computer?.refresh(),
   });
   cua.start();
@@ -2030,7 +2280,7 @@ function menu() {
         { type: 'separator' },
         serverMenu(),
         { label: L('Set Up a New Server…'), click: () => openNewServer() },
-        ...taskdeskCloudItems(),
+        ...dreamshiftCloudItems(),
         ...cloudItems(),
         ...(computer ? [{ label: computerLabel(), enabled: false }, ...(computer.grants().size ? [{ label: L('Ask Again for Every Chat'), click: () => (computer.forgetGrants(), menu()) }] : [])] : []),
         ...(upd && upd.state() !== 'off' ? [{ type: 'separator' }, { label: updateLabel(), click: () => updateNow() }] : []),
@@ -2060,7 +2310,7 @@ function menu() {
         { type: 'separator' },
         serverMenu(),
         { label: L('Set Up a New Server…'), click: () => openNewServer() },
-        ...taskdeskCloudItems(),
+        ...dreamshiftCloudItems(),
         ...cloudItems(),
       ],
     }]),
@@ -2156,6 +2406,9 @@ function menu() {
 }
 
 if (!app.requestSingleInstanceLock()) app.exit(0);
+// Windows runs no service of its own: the person's folders move to their Dreamshift names right here, once, while only
+// this app (the single instance) uses them. A Mac and Linux move them before their service starts (localservice.cjs).
+else if (process.platform === 'win32') localService.moveFolders({ home: os.homedir(), log: (l) => console.log('[folders]', l) });
 // Linux: Electron picks a keyring by the desktop's name only, so on Hyprland, Sway, i3, an unset desktop and others it
 // would keep the device key without one. Before the app is ready (the switch is read once), the app asks D-Bus which
 // keyring answers and names it (devicekey.cjs pickPasswordStore; none: the key goes into a file only this user reads).
@@ -2286,7 +2539,7 @@ async function openProtocol(url) {
  * against what they expect (`expect`: the setup's IP and its network host); every server's network name is the same.
  * A code that does not even parse returns true: joinServer then shows why on the start page.
  */
-async function confirmJoin(code, { expect = '' } = {}) {
+async function confirmJoin(code, { expect = '', named = false } = {}) {
   let host = '';
   try {
     host = new globalThis.URL(mesh.parseJoin(code).control).host;
@@ -2297,10 +2550,13 @@ async function confirmJoin(code, { expect = '' } = {}) {
   const { response } = await dialog.showMessageBox(win, {
     type: 'question',
     // A short question and button; the server's address stays in the detail, so a strange invite link still shows.
-    message: L('Join your Dreamshift network?'),
-    detail: `${L('Server: {host}', { host })}\n\n${expect ? `${expect}\n\n` : ''}${current && current !== host ? L("This computer connects to that server's Dreamshift network, and Dreamshift opens on it instead of {current}.", { current }) : L("This computer connects to that server's Dreamshift network, and Dreamshift opens on it.")} ${L('Only connect to a server you set up yourself, with an invite link you made in Settings › Environments › Dreamshift network or a setup you started.')}`,
+    // `named` (an invite a phone sent, "Connect from my phone"): the server's address in the question itself, since
+    // anyone who saw this computer's QR code could have sent one of their own server.
+    message: named ? L('Join the Dreamshift network at {host}?', { host }) : L('Join your Dreamshift network?'),
+    detail: `${L('Server: {host}', { host })}\n\n${expect ? `${expect}\n\n` : ''}${current && current !== host ? L("This computer connects to that server's Dreamshift network, and Dreamshift opens on it instead of {current}.", { current }) : L("This computer connects to that server's Dreamshift network, and Dreamshift opens on it.")} ${L('Only connect to a server you set up yourself, with an invite link you made in Settings › Environments › Add › Add computer or a setup you started.')}`,
     buttons: [L('Join Dreamshift Network'), L('Cancel')],
-    defaultId: 0,
+    // An invite a phone sent may be someone else's (they saw the QR code): Enter does not accept it.
+    defaultId: named ? 1 : 0,
     cancelId: 1,
     noLink: true,
   });
@@ -2362,7 +2618,7 @@ function changeServer() {
   showingOffline = false;
   showOffline({
     ...connect.pageState({ url: URL, reason: { kind: 'starting' }, mac: MAC, selfService: SELF_SERVICE, changing: true }),
-    body: L('Paste the invite link of your Dreamshift server (taskdesk://join?…): the one its setup gave you, or a new one from Settings › Environments › Dreamshift network. Dreamshift starts again on it.'),
+    body: L('Paste the invite link of your Dreamshift server (taskdesk://join?…): the one its setup gave you, or a new one from Settings › Environments › Add › Add computer. Dreamshift starts again on it.'),
   });
 }
 
@@ -2381,7 +2637,7 @@ function serverMenu() {
     label: L('Server'),
     submenu: [
       ...withNeeds(saved).list.map((s, i) => ({
-        label: `${s.host && s.host !== s.name ? `${s.name} (${s.host})` : s.name}${s.needs ? ` · ${L('{n} need you', { n: s.needs })}` : ''}`,
+        label: `${s.host && s.host !== s.name ? `${s.name} (${s.host})` : s.name}${s.needs ? ` · ${s.needs === 1 ? L('1 needs you') : L('{n} need you', { n: s.needs })}` : ''}`,
         type: 'radio',
         checked: s.current,
         ...(i < 9 ? { accelerator: platform.accel(`Cmd+Alt+${i + 1}`) } : {}),
@@ -2976,7 +3232,7 @@ function cloudAction(action) {
   if (action === 'back') return leaveCloud();
 }
 /** File › Dreamshift Cloud (Hosted)… and, while signed in, its Sign Out. Edge only. */
-function taskdeskCloudItems() {
+function dreamshiftCloudItems() {
   if (!cloudOn()) return [];
   return [
     { label: L('Dreamshift Cloud (Hosted)…'), click: () => openCloud() },
@@ -3053,7 +3309,7 @@ function openCreate(preset = {}) {
 /** A server this app created and this computer did not join: open its console, or the person says it is deleted. */
 async function askCreated(e) {
   const name = cloudCreate.PROVIDERS[e.provider]?.name || e.provider;
-  const script = e.scriptId && !e.scriptDropped ? ` ${L('Its setup script “Taskdesk setup …” (it holds a setup token) may still be in your Hostinger account: delete it under VPS › Settings › Post-install scripts.')}` : '';
+  const script = e.scriptId && !e.scriptDropped ? ` ${L('Its setup script “Dreamshift setup …” (it holds a setup token) may still be in your Hostinger account: delete it under VPS › Settings › Post-install scripts.')}` : '';
   const r = await dialog.showMessageBox(win, {
     type: 'warning',
     buttons: [L('Open {provider}', { provider: name }), L('I deleted it'), L('Cancel')],
@@ -3122,7 +3378,7 @@ if (process.env.TASKDESK_SMOKE === '1') {
       console.log('[smoke] no page after 60 s');
       // The app's own service's log (localservice.cjs), so a service that ends at start shows why in CI.
       try {
-        const tail = fs.readFileSync(path.join(app.getPath('home'), '.taskdesk', 'service.log'), 'utf8').split('\n').slice(-60).join('\n');
+        const tail = fs.readFileSync(path.join(homeDataDir(app.getPath('home')), 'service.log'), 'utf8').split('\n').slice(-60).join('\n');
         console.log(`[smoke] service.log (end):\n${tail}`);
       } catch {}
       app.exit(1);
@@ -3362,7 +3618,7 @@ app.whenReady().then(async () => {
     log: (...a) => {
       console.log('[dictation]', ...a);
       try {
-        fs.appendFileSync(path.join(os.homedir(), '.taskdesk', 'dictation.log'), `${new Date().toISOString()} ${a.map(String).join(' ')}\n`);
+        fs.appendFileSync(path.join(homeDataDir(), 'dictation.log'), `${new Date().toISOString()} ${a.map(String).join(' ')}\n`);
       } catch {}
     },
     onChange: () => menu(),
@@ -3448,7 +3704,7 @@ app.whenReady().then(async () => {
     openProtocol(linux.protocolUrl(process.argv));
   }
 });
-app.on('before-quit', () => (quitGuard.begin('quit'), stopOauthWait(), dict?.quit(), cua?.stop(), computer?.stop(), setComputerAwake(false), stopMesh(), killWatchers(), local?.stop(), allowProc?.kill('SIGTERM')));
+app.on('before-quit', () => (quitGuard.begin('quit'), stopOauthWait(), stopLoopbackWait(), dict?.quit(), cua?.stop(), computer?.stop(), setComputerAwake(false), stopMesh(), killWatchers(), local?.stop(), allowProc?.kill('SIGTERM')));
 // app.exit() (a restart on the Mac and Windows: a join, a server switch, a new port; Linux's fallback) skips before-quit: the helper gets its SIGTERM here, so
 // it never outlives the app holding its port and node (the app that starts again needs both).
 process.on('exit', () => {

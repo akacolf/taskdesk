@@ -106,7 +106,7 @@ if [ -n "$B" ]; then
       mkdir -p "$srv"
       # The edge channel reads the rolling release desktop-edge (electron/updater.cjs); a list of its own holds it.
       curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
-        "https://api.github.com/repos/${GITHUB_REPOSITORY:-taskdeskdev/taskdesk}/releases/tags/desktop-edge" -o "$srv/edge.json" \
+        "https://api.github.com/repos/${GITHUB_REPOSITORY:-dreamshiftdev/dreamshift}/releases/tags/desktop-edge" -o "$srv/edge.json" \
         || fail "could not read GitHub's release desktop-edge"
       node -e 'const fs = require("fs"); fs.writeFileSync(process.argv[2], JSON.stringify([JSON.parse(fs.readFileSync(process.argv[1], "utf8"))]))' "$srv/edge.json" "$srv/releases.json"
       port=$((20000 + RANDOM % 20000))

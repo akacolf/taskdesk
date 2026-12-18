@@ -124,7 +124,7 @@ across Web, iOS and Android:
 
 - **iOS (`ios/TaskdeskTests/ChatScenarioTests.swift`, `ios/TaskdeskUITests/ChatScenarioUITests.swift`,
   `scripts/ios-shots.sh`):** unit tests check catalog coverage and model/card decoding (`TaskdeskTests`), while
-  `ChatScenarioUITests` drives the real iOS app in the simulator paired to a real local Taskdesk server (`-demoPair`)
+  `ChatScenarioUITests` drives the real iOS app in the simulator paired to a real local Dreamshift server (`-demoPair`)
   with real taps on every card type, `?` explain questions, `/media` image preview + full-screen `MediaViewer`, and
   exports screenshots to `ios-shots/chat-scenarios/` (run via `SHOTS_ONLY=chat-scenarios scripts/ios-shots.sh` and in
   `.github/workflows/ios.yml`).

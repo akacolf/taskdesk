@@ -40,4 +40,14 @@ final class AttachmentsTests: XCTestCase {
         XCTAssertEqual(chat.files.items.map(\.name), ["plan.png", "notes.pdf"])
         XCTAssertEqual(chat.files.compose(chat.draftBox.text), message)
     }
+
+    /// A failed upload is tried again (and offers Try again) only when another try can help (web/uploadfile.ts retryable).
+    func testUploadRetriesOnlyPassingFailures() {
+        for code in [500, 502, 503, 408, 429] { XCTAssertTrue(AttachmentDraft.retryable(APIError.http(code, "")), "\(code)") }
+        for code in [400, 403, 404, 413] { XCTAssertFalse(AttachmentDraft.retryable(APIError.http(code, "")), "\(code)") }
+        XCTAssertTrue(AttachmentDraft.retryable(APIError.offline("no answer")))
+        XCTAssertTrue(AttachmentDraft.retryable(URLError(.networkConnectionLost)))
+        XCTAssertFalse(AttachmentDraft.retryable(APIError.viewOnly))
+        XCTAssertFalse(AttachmentDraft.retryable(APIError.notPaired))
+    }
 }

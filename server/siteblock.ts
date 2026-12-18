@@ -92,7 +92,7 @@ function ownerAdmin(taskId: string): boolean {
 function cardOf(site: string, host: string, how: BlockHow, state: State, admin: boolean) {
   const who = hardSiteOf(site)?.who ?? host;
   const seen = `${host} showed ${HOW_WORDS[how]} instead of the page`;
-  const report = 'With Report to Dreamshift ticked, Dreamshift tells the Dreamshift team only the site\'s name, the kind of block and whether it came through the residential IP; sites many servers report go on Taskdesk\'s list of hard sites.';
+  const report = 'With Report to Dreamshift ticked, Dreamshift tells the Dreamshift team only the site\'s name, the kind of block and whether it came through the residential IP; sites many servers report go on Dreamshift\'s list of hard sites.';
   if (state === 'setup')
     return {
       question: `${host} blocked the server browser. Set up a residential IP?`,

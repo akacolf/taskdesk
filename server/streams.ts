@@ -16,6 +16,7 @@ import { type ChatEvent, type Proposal, type Task, DATA_DIR, addEvent, askEvents
 import { isMultiplayer, listPeople } from './people.ts';
 import { getSettings } from './settings.ts';
 import { computerWord } from './macchannel.ts';
+import { clip } from '../web/imagerefs.ts';
 
 /** One line of text (markdown marks and line breaks out), at most `max` characters. */
 export function oneLine(text: string | undefined, max = 160): string {
@@ -23,7 +24,8 @@ export function oneLine(text: string | undefined, max = 160): string {
     .split('\n')
     .map((l) => l.replace(/^[#>*\-\s]+/, '').replace(/[*_`]/g, '').trim())
     .find(Boolean) ?? '';
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+  // clip, not slice: the cut never leaves half an emoji before the "…".
+  return line.length > max ? `${clip(line, max - 1)}…` : line;
 }
 
 // ---- Where a task works (pure, tested) ----

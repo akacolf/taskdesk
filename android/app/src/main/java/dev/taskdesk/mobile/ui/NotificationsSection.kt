@@ -35,7 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.taskdesk.mobile.SettingsTree
-import dev.taskdesk.mobile.TaskdeskApp
+import dev.taskdesk.mobile.DreamshiftApp
 import dev.taskdesk.mobile.api.Api
 import dev.taskdesk.mobile.api.SharedSound
 import dev.taskdesk.mobile.push.NeedsYouSound
@@ -115,7 +115,7 @@ fun NotificationsSection(demo: Boolean, offline: Boolean = false, api: (() -> Ap
         if (now != osAllowed) { osAllowed = now; Push.register(ctx) }
         onPauseOrDispose {}
     }
-    val built = TaskdeskApp.pushBuilt
+    val built = DreamshiftApp.pushBuilt
     val on = enabled && osAllowed
     val sharedNames = remember(sharedSounds) { sharedSounds.associate { it.id to it.name } }
     val pickedShared = remember(sharedSounds, soundPick) { sharedSounds.firstOrNull { it.id == soundPick } }

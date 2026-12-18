@@ -94,6 +94,24 @@ class MessageActionsTest {
         assertEquals("Docs", links[2].label)
     }
 
+    /** A link in bold ends where the chat ends it, without its "**" (web/panellinks.test.ts, #4721). */
+    @Test
+    fun chatLinksEndWhereTheChatEndsThem() {
+        val evs = listOf(ChatEvent(id = "a1", at = 1.0, kind = "assistant", text = "Live at **http://localhost:5173**!"))
+        assertEquals(listOf("http://localhost:5173"), ChatLinks.extract(evs).map { it.url })
+    }
+
+    /** A bracket is part of a link only in pairs, as in the chat (web/panellinks.test.ts). */
+    @Test
+    fun chatLinksKeepPairedBrackets() {
+        val evs = listOf(ChatEvent(id = "a1", at = 1.0, kind = "assistant", text = "See https://en.wikipedia.org/wiki/Mercury_(planet), [Venus](https://en.wikipedia.org/wiki/Venus_(planet)) and (https://example.com/docs)."))
+        assertEquals(
+            listOf("https://en.wikipedia.org/wiki/Mercury_(planet)", "https://en.wikipedia.org/wiki/Venus_(planet)", "https://example.com/docs"),
+            ChatLinks.extract(evs).map { it.url },
+        )
+    }
+
+
     @Test
     fun queuedEditRestoreExtractsQuoteAndBody() {
         val evs = listOf(

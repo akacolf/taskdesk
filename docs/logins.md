@@ -223,6 +223,11 @@ through the residential IP, Always, and a Report to Dreamshift tickbox ([hard-si
   `/api/vault/grants/<id>/fail`, `{error}`): the request ends (`ended`, `endedBy: error`, `failedOn: phone`) with a
   readable reason (`server/vaulterrors.ts`, one mapping for the iPhone and the Mac) and the agent is told it may ask
   again. The popup shows the reason with Try again (`…/retry`: the same request once more, a new id) and Later.
+- The phone's popup never looks unchanged while a decision is under way: the moment Face ID, Touch ID or the
+  fingerprint passed (or Deny was tapped), it turns into "Approving…" ("Sending…" for an SMS code, "Denying…") with
+  a pulsing mark, until the outcome shows (Approved, Denied, or the failure with Try again). iPhone
+  `ApprovalCenter.working` (the `authed` callback of `ApproveActions`), Android `VaultModel.working` (`authed` of
+  `Approve`, `ApprovalWorkingDialog`).
 - A 1Password rate limit (on the iPhone, or the Mac's `items-cannot … limited`) pauses that vault for an hour on the
   server too (`paused` per person): `login_fill` and `card_fill` then say until when at once and ask no device.
 - Approve, deny and end exist only on the phone listener, not in the app's API (so neither the web app nor an agent's

@@ -30,8 +30,11 @@ export type UiCaps = {
   incognito: boolean;
   /** Bots (docs/bots.md) for this person: a feature flag while they are new (`TASKDESK_BOTS`, botsOn in bots.ts). */
   bots: boolean;
-  /** The Dreamshift network (mesh.ts, docs/mesh.md) is set up on this server: Settings › Environments › Dreamshift network. */
+  /** The Dreamshift network (mesh.ts, docs/mesh.md) is set up on this server: Settings › Environments › Add. */
   mesh: boolean;
+  /** Settings › Team: on a server for its admins; on a server for one person that person, who sees there how it becomes
+   *  a team server (routes/peopleadmin.ts `solo`). Never on a computer's own install. */
+  team: boolean;
 };
 
 export type CapsInput = {
@@ -75,5 +78,6 @@ export function uiCaps(i: CapsInput): UiCaps {
     incognito: !mac && i.incognito,
     bots: i.bots,
     mesh: !mac && i.mesh === true,
+    team: !mac && (i.multiplayer ? i.person?.admin === true : true),
   };
 }

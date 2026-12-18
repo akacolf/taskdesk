@@ -504,6 +504,7 @@ enum ArchiveWord {
     static func shown(_ label: String) -> String {
         switch label {
         case "Archive": return tr("Archive##verb")
+        case "Back to Bots": return tr("Back to Bots")
         // "Back to Workflows": the label before the page was named Scheduled (older servers' cards).
         case "Back to Scheduled", "Back to Workflows": return tr("Back to Scheduled")
         default: return label
@@ -532,6 +533,15 @@ struct FoldedCard: View {
     var owner: String? = nil
     var answeredBy: String? = nil
     let toggle: () -> Void
+
+    /// The question as one plain line (web/headline.ts `plainLine`): heading and quote marks at a line's start,
+    /// emphasis and backticks out, line breaks as spaces.
+    static func plainLine(_ md: String) -> String {
+        md.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { String($0).replacingOccurrences(of: #"^\s*(?:>\s*|#{1,6}(?:\s+|$))*"#, with: "", options: .regularExpression).noMarks.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
 
     var body: some View {
         if event.kind == "done" { doneLine } else { askCard }
@@ -596,7 +606,7 @@ struct FoldedCard: View {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "questionmark").font(.caption2.weight(.bold)).foregroundStyle(Palette.inkFaint)
-                        Text(event.question ?? "").font(.footnote.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1)
+                        Text(Self.plainLine(event.question ?? "")).font(.footnote.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1)
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Palette.inkFaint)
                     }

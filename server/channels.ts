@@ -280,22 +280,50 @@ export function claimCode(id: ChannelId, owner: string | null, text: string, now
 /** A heading's own bold marks (`## **Summary**`): the heading is bold already, and a bold inside it would close it. */
 export const unbold = (h: string) => h.replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1');
 
+/** Bare web addresses in the text, each replaced by `aside(url)`, so no mark rule (`__init__`, `*`, `~~`) runs inside
+ *  one: `…/pkg/__init__.py` stays a working address. As GitHub's autolinks: the address ends before a space or `<`,
+ *  and the punctuation that ends a sentence after it (`.`, `,`, `)` without its `(`, a closing `**`) is not part of it.
+ *  The `\u0000` of a part set aside already ends it too. */
+export function asideUrls(s: string, aside: (url: string) => string): string {
+  return s.replace(/https?:\/\/[^\s<>\u0000]+/g, (m) => {
+    let url = m;
+    for (;;) {
+      const end = /[.,:;!?*_~'"]+$/.exec(url);
+      if (/&(?:lt|gt);$/.test(url)) url = url.slice(0, -4);
+      else if (end) url = url.slice(0, end.index);
+      else if (url.endsWith(')') && url.split('(').length < url.split(')').length) url = url.slice(0, -1);
+      else break;
+    }
+    return /^https?:\/\/./.test(url) ? aside(url) + m.slice(url.length) : m;
+  });
+}
+
+/** The HTML tags an agent's Markdown may carry, opening or closing, with or without attributes. */
+const HTML_TAG = /<\/?(?:a|abbr|b|big|blockquote|br|center|code|dd|del|details|div|dl|dt|em|font|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|pre|s|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|tt|u|ul|var)\b[^<>]*>/gi;
+
 /** Markdown as plain chat text (WhatsApp style): **bold** → *bold*, headings bold, [label](url) → label (url).
- *  Fenced and inline code stay as written: nothing inside it is a mark, a link or a tag (set aside as `toSlack` does). */
+ *  Fenced and inline code stay as written: nothing inside it is a mark, a link or a tag (set aside as `toSlack` does);
+ *  nor is a link's address or a bare one (`asideUrls`). */
 export function toChatText(md: string): string {
   const code: string[] = [];
   const aside = (m: string) => `\u0000${code.push(m) - 1}\u0000`;
-  return md
+  const s = md
     .replace(/[\r\u0000]/g, '')
     .replace(/```[\s\S]*?```/g, aside)
     .replace(/`([^`\n]+)`/g, aside)
+    .replace(/!\[[^\]]*\]\(([^)]+)\)/g, (_m, url: string) => aside(url))
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, label: string, url: string) => (label === url ? aside(url) : `${label} (${aside(url)})`))
+    // Markdown's autolinks (`<https://…>`, `<ada@example.com>`) are the address itself, not a tag to drop.
+    .replace(/<((?:https?|mailto):[^\s<>]+)>/gi, (_m, url: string) => aside(url))
+    .replace(/<([^\s<>@]+@[^\s<>@]+\.[a-z]{2,})>/gi, (_m, mail: string) => aside(mail));
+  return asideUrls(s, aside)
     .replace(/^#{1,6}\s+(.+)$/gm, (_m, h: string) => `*${unbold(h)}*`)
     .replace(/\*\*(.+?)\*\*/g, '*$1*')
     .replace(/__(.+?)__/g, '*$1*')
     .replace(/~~(.+?)~~/g, '~$1~')
-    .replace(/!\[[^\]]*\]\(([^)]+)\)/g, '$1')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, label: string, url: string) => (label === url ? url : `${label} (${url})`))
-    .replace(/<\/?[a-z][^>]*>/gi, '')
+    // Only HTML's own tags go (`<b>`, `<details>`; `<br>` is a new line): `Promise<void>` or `Map<string, number>` is text.
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(HTML_TAG, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
     .replace(/\u0000(\d+)\u0000/g, (m, i: string) => code[Number(i)] ?? m);
@@ -310,10 +338,11 @@ export function toPlainText(md: string): string {
     .replace(/`([^`\n]+)`/g, '$1');
 }
 
-/** The language of a code block still open at the end of the text ('' for a plain ```), or null when none is. */
+/** The language of a code block still open at the end of the text ('' for a plain ```), or null when none is. A fence
+ *  may be indented, as under a list item (the converters read a fence anywhere in a line too). */
 function openFence(text: string): string | null {
   let open: string | null = null;
-  for (const m of text.matchAll(/^```(\S*)/gm)) open = open === null ? m[1] : null;
+  for (const m of text.matchAll(/^[ \t]*```(\S*)/gm)) open = open === null ? m[1] : null;
   return open;
 }
 
@@ -648,7 +677,8 @@ export async function inbound(person: string | null, ch: ChannelId, m: InMsg): P
   let text = own;
   if (m.quoted?.trim()) {
     const qt = m.quoted.trim();
-    text = `(Replying to: "${qt.length > 300 ? `${qt.slice(0, 299)}…` : qt}")\n${text}`;
+    // clip, not slice: a cut inside an emoji would leave half a surrogate in the agent's message.
+    text = `(Replying to: "${qt.length > 300 ? `${clip(qt, 299)}…` : qt}")\n${text}`;
   }
   if (m.files?.length) text = `${text}\n\nAttached files (open them with the Read tool):\n${m.files.map((f) => `- ${f}`).join('\n')}`.trim();
   const voice = m.audio ? saveVoice(await wavOf(m.audio), person).id : undefined;

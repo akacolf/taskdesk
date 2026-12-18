@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agoText } from "./ago.ts";
+import { agoText, dayMonth } from "./ago.ts";
 
 const SEC = 1000;
 const MIN = 60_000;
@@ -85,4 +85,13 @@ test("agoText date: a day of another year shows its year", () => {
   assert.equal(agoText(jan2026, jan2027, { date: true }), new Date(jan2026).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }));
   // The same year keeps the short date.
   assert.equal(agoText(NOW - 10 * DAY, NOW, { date: true }), new Date(NOW - 10 * DAY).toLocaleDateString(undefined, { day: "numeric", month: "short" }));
+});
+
+test("dayMonth: a day of this year without its year, another year's with it", () => {
+  // Noon on this computer's clock: dayMonth reads local days, and noon UTC is already the next day east of UTC+12.
+  const noon = (y: number, m: number, d: number) => new Date(y, m, d, 12).getTime();
+  assert.equal(dayMonth(noon(2026, 10, 21), noon(2026, 11, 18), "en-GB"), "21 Nov");
+  assert.equal(dayMonth(noon(2025, 11, 20), noon(2026, 11, 18), "en-GB"), "20 Dec 2025");
+  assert.equal(dayMonth(noon(2027, 0, 5), noon(2026, 11, 18), "en-GB"), "5 Jan 2027");
+  assert.equal(dayMonth(noon(2026, 11, 31), noon(2027, 0, 1), "en-GB"), "31 Dec 2026");
 });

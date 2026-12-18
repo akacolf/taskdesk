@@ -54,6 +54,7 @@ import { useModels } from "./Models.tsx";
 import { providerOf } from "./provideraccount.ts";
 import { creditBalance, isCreditOffer, limitOffers } from "./defaultModel.ts";
 import { Md, ago, duration, kTok, tildify } from "./md.tsx";
+import { dayMonth } from "./ago.ts";
 import { MacCmd, NotRun, SiteLoginRequests } from "./Mac.tsx";
 import { HANDOVER_EVENT, handoverShown, proposalShown } from "./takeover.ts";
 import { stickToEnd } from "./stickend.ts";
@@ -96,7 +97,7 @@ import { useHasStream, useStream } from "./streamstore.ts";
 import { StackRow } from "./Stack.tsx";
 import { QuestionThread } from "./CardQA.tsx";
 import { EmbeddedChat, owns, useOwns } from "./chatowner.ts";
-import { headline } from "./headline.ts";
+import { headline, plainLine } from "./headline.ts";
 
 /** An "Explain" click as a short message: only what it asks about, not the whole instruction to the agent. */
 function explainText(text: string): string {
@@ -747,7 +748,7 @@ export function AskCard({
           <span className="card-icon">
             <I.question />
           </span>
-          <span className="fold-q">{ev.question}</span>
+          <span className="fold-q">{plainLine(ev.question)}</span>
           {!ev.closed && by && <span className="card-by">{tr("Answered by {name}", { name: nameOrYou(by) })}</span>}
           {notRun > 0 && <Badge tone="warn" size="sm" className="not-run">{notRun === 1 && ev.commands.length === 1 ? tr("Command not run") : tr("{n} of {count} commands not run", { n: notRun, count: ev.commands.length })}</Badge>}
           <span className="chev">
@@ -1008,11 +1009,11 @@ const ACT_ICON: Record<ActIcon, () => ReactNode> = {
   priority: () => <span className="prio-zap" aria-hidden="true"><I.zap /></span>,
 };
 
-/** "14:05" today, else "21 Nov, 14:05". */
+/** "14:05" today, else "21 Nov, 14:05" ("21 Nov 2025, 14:05" in another year). */
 function actTime(at: number): string {
   const d = new Date(at);
   const t = d.toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" });
-  return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString(uiLocale(), { day: "numeric", month: "short" })}, ${t}`;
+  return d.toDateString() === new Date().toDateString() ? t : `${dayMonth(at, Date.now())}, ${t}`;
 }
 
 /** Something done to the task without a message (a split, a merge, a reminder, …): one quiet line, icon + text + time. */
@@ -2688,6 +2689,15 @@ export function Chat(props: {
   // A turn that ended with plain text and no card shows: a small Archive under that text, since the chat often just
   // ends there (also when the task waits for a card that is not on the screen: never a dead end; dock.ts).
   const replyArchiveId = live && canDo(task, "archive") ? replyArchiveOf(events ?? [], dock, task, openAsks.length) : null;
+  // When quiet automation runs or tool folds came after that text, render the button at the bottom of the stream so it
+  // stays visible without scrolling back up past earlier runs.
+  const lastShown = shown[shown.length - 1];
+  const replyArchiveInline = !!replyArchiveId && lastShown?.type === "event" && lastShown.ev.id === replyArchiveId;
+  const replyArchiveTip = task.bot && !task.channel
+    ? tr("Send this chat back to Bots; its wake-ups go on · E")
+    : task.workflow?.jobs.length
+      ? tr("Send this chat back to Scheduled; its runs go on · E")
+      : tr("Archive this chat · E");
   const focused = dock.asks[0] ?? null;
   // The open card folds to one line once the person sends something while it stays open (an Explain click, a question
   // the agent only answers): their message and the agent's answer show right above it (dock.ts sentAfterCard, docs/cards.md).
@@ -2732,17 +2742,12 @@ export function Chat(props: {
     props.onLetGoComposer?.();
     // Only on a card change: typing into the box must not close it.
   }, [openCardId]);
-  const writeOpen = useRef<string | null>(null);
+  // The card's "Write your answer": opens the reply box and puts the cursor in it, on every click (esc or a decision
+  // can close the box in between).
   const onWrite = useCallback(() => {
-    // Once per card (it opens the reply box when it shows), and again on a click.
     onOpenComposer();
     requestAnimationFrame(() => composerRef.current?.focus());
   }, [onOpenComposer, composerRef]);
-  const onWriteOnce = useCallback(() => {
-    if (!focused || writeOpen.current === focused.id) return;
-    writeOpen.current = focused.id;
-    onWrite();
-  }, [focused, onWrite]);
   const thinkingRunning = useMemo(() => {
     if (!task.busy || !events?.length) return false;
     const since = task.turnStartedAt ?? 0;
@@ -3034,8 +3039,8 @@ export function Chat(props: {
           <Md text={splitCite(ev.text).body} className="msg-agent" onRun={runBlock ? stable.runBlock : undefined} />
           <ArtifactCards items={artifactsIn([], ev.text)} />
           {after}
-          {ev.id === replyArchiveId && (
-            <Button size="sm" className="reply-archive" data-hint="archive" onClick={stable.onArchive} tip={task.workflow?.jobs.length ? tr("Send this chat back to Scheduled; its runs go on · E") : tr("Archive this chat · E")} icon={<I.archive />} kbd="E">
+          {replyArchiveInline && ev.id === replyArchiveId && (
+            <Button size="sm" className="reply-archive" data-hint="archive" onClick={stable.onArchive} tip={replyArchiveTip} icon={<I.archive />} kbd="E">
               {tr(archiveKey(task))}
             </Button>
           )}
@@ -3098,7 +3103,7 @@ export function Chat(props: {
   const rowsEl = useMemo(
     () =>
       cachedRows(rowCache.current, shown, withMark, {
-        slow: [task.id, markKey, props.setupSession, canReact, replyArchiveId, dock.asks[0]?.id, dock.proposal?.id, dock.stack?.id, dock.done?.id, tr, !!runBlock, !!props.onOpenTask],
+        slow: [task.id, markKey, props.setupSession, canReact, replyArchiveId, replyArchiveInline, dock.asks[0]?.id, dock.proposal?.id, dock.stack?.id, dock.done?.id, tr, !!runBlock, !!props.onOpenTask],
         keep: (it) => it.type !== "event" || (REUSABLE.has(it.ev.kind) && !(it.ev as { queued?: boolean }).queued && !(it.ev as { local?: boolean }).local && !replies[it.ev.id] && !byMsg.has(it.ev.id)),
         // A row reads whether its own message was a pick and whether it can be quoted: part of its stamp, so a new
         // message redraws only the rows whose state changed (a joined key of all ids threw the whole cache away).
@@ -3364,6 +3369,11 @@ export function Chat(props: {
             </>
           )}
           {liveRows}
+          {replyArchiveId && !replyArchiveInline && (
+            <Button size="sm" className="reply-archive" data-hint="archive" onClick={props.onArchive} tip={replyArchiveTip} icon={<I.archive />} kbd="E">
+              {tr(archiveKey(task))}
+            </Button>
+          )}
           {/* An approval this task waits for (1Password, a card, a protected account, an SMS code): Touch ID / iPhone. */}
           {task.id && <SiteLoginRequests taskId={task.id} />}
           {/* What needs the person: the open card, the last thing in the stream; folded to one line once the person
@@ -3412,7 +3422,7 @@ export function Chat(props: {
                 props.onNextMany(idx, note);
               }}
               onTodo={props.onTodo}
-              onWrite={onWriteOnce}
+              onWrite={onWrite}
             />
           )}
           {task.pending === "limit" && task.status === "input" && (

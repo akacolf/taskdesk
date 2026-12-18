@@ -84,6 +84,37 @@ final class PhoneConnectionTests: XCTestCase {
         XCTAssertEqual(snapshot.keys, ["new-task:task-retry-1", "new-task:task-retry-1"])
     }
 
+    @MainActor
+    func testStoreDeleteTodo() async throws {
+        typealias RequestRecord = (method: String, path: String)
+        let state = Locked<(deleteStatus: Int, requests: [RequestRecord])>((500, []))
+        let server = try LocalHTTPStub { req in
+            let status = state.withLock { state -> Int in
+                state.requests.append((req.method, req.path))
+                return req.method == "DELETE" ? state.deleteStatus : 500
+            }
+            return .reply(status: status, headers: [:], body: "")
+        }
+        defer { server.stop() }
+
+        let store = Store()
+        store.pairing = Pairing(host: "127.0.0.1", port: server.port, token: String(repeating: "c", count: 32))
+        let failed = await store.deleteTodo("todo-1")
+        XCTAssertFalse(failed)
+        XCTAssertNotNil(store.notice)
+        XCTAssertNil(store.error)
+        XCTAssertEqual(state.value.requests.map { $0.method }, ["DELETE"])
+
+        state.withLock { $0.deleteStatus = 200 }
+        store.notice = nil
+        let succeeded = await store.deleteTodo("todo-1")
+        XCTAssertTrue(succeeded)
+        XCTAssertEqual(state.value.requests.map { $0.method }, ["DELETE", "DELETE", "GET"])
+        XCTAssertEqual(state.value.requests.map { $0.path }, [
+            "/api/todos/todo-1", "/api/todos/todo-1", "/api/tasks?archived=none&for=phone"
+        ])
+    }
+
     /// #1002: Push.shared must implement the completion-handler UNUserNotificationCenterDelegate method (not the
     /// nonisolated async overload whose completion ran on a background thread and crashed UIKit).
     func testNotificationTapUsesCompletionHandlerDelegate() {

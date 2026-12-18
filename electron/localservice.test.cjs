@@ -456,3 +456,62 @@ test('start from an AppImage links the service and repairs old paths before the 
   const two = mount('TaskdeBBBBBB');
   assert.deepEqual(await launch(two), { linked: two, command: stable });
 });
+
+test('Dreamshift folders: moved after launchd let the old job go and before the new bootstrap; before a child starts', async () => {
+  const order = [];
+  const lc = fakeLaunchctl({ loaded: true, linger: 2 });
+  const execFile = (cmd, a, cb) => (order.push(a[0]), lc.execFile(cmd, a, cb));
+  const moveFolders = () => order.push(`move (job loaded: ${lc.st.loaded})`);
+  const plist = '/Users/alice/Library/LaunchAgents/dev.taskdesk.service.plist';
+  const env = L.serviceEnv({ bundle, home: '/Users/alice', version: '1.2.2', platform: 'darwin' });
+  const fsx = fakeFs({ [plist]: L.launchdPlist({ bundle, env, home: '/Users/alice' }) });
+  const r = L.start({ bundle, url: 'http://127.0.0.1:5270', version: '1.2.3', home: '/Users/alice', platform: 'darwin', appPath: '/Applications/Taskdesk.app', env: {}, uid: 501, deps: { execFile, wait: noWait, spawn: () => assert.fail('no child'), log: () => {}, fs: fsx, fetchOk: async () => false, canReplace: async () => true, moveFolders } });
+  for (let i = 0; i < 30 && r.busy(); i++) await new Promise((res) => setImmediate(res));
+  assert.deepEqual(order.slice(0, order.indexOf('bootstrap') + 1), ['bootout', 'print', 'print', 'print', 'move (job loaded: false)', 'bootstrap']);
+
+  // An existing job that is not swapped (the same plist) never moves anything: its service runs on the folders.
+  const seen = [];
+  const same = fakeFs({ [plist]: L.launchdPlist({ bundle, env: L.serviceEnv({ bundle, home: '/Users/alice', version: '1.2.3', platform: 'darwin' }), home: '/Users/alice' }) });
+  L.start({ bundle, url: 'http://127.0.0.1:5270', version: '1.2.3', home: '/Users/alice', platform: 'darwin', appPath: '/Applications/Taskdesk.app', env: {}, uid: 501, deps: { execFile: fakeLaunchctl({ loaded: true }).execFile, wait: noWait, spawn: () => assert.fail('no child'), log: () => {}, fs: same, fetchOk: async () => false, moveFolders: () => seen.push('move') } });
+  await new Promise((res) => setImmediate(res));
+  assert.deepEqual(seen, []);
+
+  // Linux child: moved before the spawn; not at all while another service answers on the port.
+  const steps = [];
+  const spawn = () => {
+    steps.push('spawn');
+    const c = new EventEmitter();
+    c.pid = 1;
+    c.kill = () => {};
+    return c;
+  };
+  const child = L.start({ bundle, url: 'http://127.0.0.1:5391', version: '1.2.3', home: '/home/alice', platform: 'linux', env: {}, deps: { spawn, execFile: () => assert.fail('no launchd'), log: () => {}, fs: fakeFs(), fetchOk: async () => false, moveFolders: () => steps.push('move') } });
+  await new Promise((res) => setImmediate(res));
+  assert.deepEqual(steps, ['move', 'spawn']);
+  child.stop();
+  const busy = [];
+  L.start({ bundle, url: 'http://127.0.0.1:5270', version: '1.2.3', home: '/home/alice', platform: 'linux', env: {}, deps: { spawn: () => busy.push('spawn'), execFile: () => {}, log: () => {}, fs: fakeFs(), fetchOk: async () => true, moveFolders: () => busy.push('move') } });
+  await new Promise((res) => setImmediate(res));
+  assert.deepEqual(busy, []);
+});
+
+test('moveFolders on a throwaway home: ~/.taskdesk becomes ~/.dreamshift, the old name a link; off with TASKDESK_MOVE_PATHS=0', () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ds-app-')));
+  fs.mkdirSync(path.join(home, '.taskdesk'));
+  fs.writeFileSync(path.join(home, '.taskdesk', 'service.log'), 'x');
+  const logged = [];
+  assert.deepEqual(L.moveFolders({ home, env: { TASKDESK_MOVE_PATHS: '0' }, log: (l) => logged.push(l) }), []);
+  assert.ok(!fs.lstatSync(path.join(home, '.taskdesk')).isSymbolicLink());
+  const lines = L.moveFolders({ home, env: {}, log: (l) => logged.push(l) });
+  assert.match(lines.join('\n'), /~\/\.taskdesk → ~\/\.dreamshift: moved/);
+  assert.ok(fs.lstatSync(path.join(home, '.taskdesk')).isSymbolicLink());
+  assert.equal(fs.readFileSync(path.join(home, '.taskdesk', 'service.log'), 'utf8'), 'x');
+  // The service link of the AppImage follows: ~/.local/share/taskdesk until that folder moved.
+  assert.equal(L.serviceLink(home), path.join(home, '.local', 'share', 'taskdesk', 'service'));
+  fs.mkdirSync(path.join(home, '.local', 'share', 'taskdesk'), { recursive: true });
+  L.moveFolders({ home, env: {} });
+  assert.equal(L.serviceLink(home), path.join(home, '.local', 'share', 'dreamshift', 'service'));
+  // A failing engine never throws into the app.
+  assert.match(L.moveFolders({ home, move: () => { throw new Error('boom'); } }).join('\n'), /not moved: boom/);
+  fs.rmSync(home, { recursive: true });
+});

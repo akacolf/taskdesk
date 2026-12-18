@@ -6,6 +6,7 @@
 // Pure apart from the shared `history` instance; tested in undo.test.ts.
 
 import { t as tr } from './i18n.ts';
+import { clip } from './imagerefs.ts';
 
 export const UNDO_MAX = 100;
 
@@ -135,5 +136,6 @@ export async function undoLast(h: History = history): Promise<UndoOutcome> {
 export function quote(s: string | undefined | null, max = 40): string {
   const t = (s ?? "").replace(/\s+/g, " ").trim();
   if (!t) return "it";
-  return `“${t.length > max ? `${t.slice(0, max - 1)}…` : t}”`;
+  // clip, not slice: the toast's quote never holds half an emoji.
+  return `“${t.length > max ? `${clip(t, max - 1)}…` : t}”`;
 }

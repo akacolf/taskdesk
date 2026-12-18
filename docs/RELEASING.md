@@ -1,6 +1,6 @@
 # Versions, releases and the public repository
 
-Dreamshift is developed here, in the public repository (`taskdeskdev/taskdesk`): every change of the maintainers and of contributors is a pull request on this repository, and every commit is public the moment it is pushed. Until December 2026 the maintainers worked in a private repository and exported to this one; that repository is archived and read only (`taskdeskdev/taskdesk-archive`). This repository was called `taskdesk-oss` until then; GitHub sends the old name here. A release (a version tag) needs the owner's OK.
+Dreamshift is developed here, in the public repository (`dreamshiftdev/dreamshift`): every change of the maintainers and of contributors is a pull request on this repository, and every commit is public the moment it is pushed. Until December 2026 the maintainers worked in a private repository and exported to this one; that repository is archived and read only (`taskdeskdev/taskdesk-archive`). This repository was called `taskdesk-oss` until then; GitHub sends the old name here. A release (a version tag) needs the owner's OK.
 
 ## Versions
 
@@ -99,7 +99,7 @@ The channel is read from `TASKDESK_UPDATE_CHANNEL`, else the channel file (`~/.t
 Server, desktop app and phone app belong on the same channel: SERVER = DESKTOP = MOBILE. The server's channel is the track.
 
 - **Desktop app.** Settings › Maintenance (a server: Server updates) switches the server and this desktop app together, never one alone (`askSrvUpdate` in `web/App.tsx`, the app's `setUpdateChannel` in `electron/preload.cjs`). A desktop app on another channel than its server takes the server's by itself; if the two still differ (an older app, `TASKDESK_UPDATE_CHANNEL` set), Server updates shows a warning with a "Match the server" button (`trackWarning` in `web/care.ts`).
-- **Phone apps.** The channel of a phone is the store it came from, so the phone only checks: it sends its platform and build to `GET /api/track` and the server (`server/track.ts`, tested) says whether that build can be on the server's channel. The builds of the channels come from the notes of the releases ("iPhone build: n. Android: X.Y.Z (n).", the versionName `package.json`'s since #1008, `1.0.<n>` before; `buildsLine` keeps that form so older servers read it too); a build up to the stable one is stable, above it up to the beta's is beta, above that edge. On a mismatch Settings › Maintenance › Versions shows a warning with: switch the server and the desktop app to the phone's channel (an admin), and the way to move the phone: the store (stable), the public TestFlight or Play opt-in page (beta), or asking us for an invitation to the internal test (edge: the Discussions, or a mail when `TASKDESK_INVITE_MAIL` names an address). The iPhone reports `testflight` when it has a sandbox receipt, which rules out stable; the iPhone's App Store link is `APP_STORE` in `web/phoneapp.ts` (`TASKDESK_APP_STORE_URL` overrides it). Tests `server/track.test.ts`.
+- **Phone apps.** The channel of a phone is the store it came from, so the phone only checks: it sends its platform and build to `GET /api/track` and the server (`server/track.ts`, tested) says whether that build can be on the server's channel. The builds of the channels come from the notes of the releases ("iPhone build: n. Android: X.Y.Z (n).", the versionName `package.json`'s since #1008, `1.0.<n>` before; `buildsLine` keeps that form so older servers read it too); a build up to the stable one is stable, above it up to the beta's is beta, above that edge. On a mismatch Settings › Maintenance › Versions shows a warning with: switch the server and the desktop app to the phone's channel (an admin), and the way to move the phone: the store (stable), the public TestFlight or Play opt-in page (beta), or asking us for an invitation to the internal test (edge: the Discussions, or a mail when `TASKDESK_INVITE_MAIL` names an address). While the Android app is not on Google Play for everyone (`PLAY_PUBLIC` in `web/phoneapp.ts`, false until `dev.dreamshift.mobile` passes Google's first review), Android gets that internal-test way for every channel, never a store or opt-in page that says the app does not exist. The iPhone reports `testflight` when it has a sandbox receipt, which rules out stable; the iPhone's App Store link is `APP_STORE` in `web/phoneapp.ts` (`TASKDESK_APP_STORE_URL` overrides it). Tests `server/track.test.ts`.
 
 ## Channels and promotion
 
@@ -375,7 +375,7 @@ Releases are verified in five layers so promoting a beta does not depend on one 
 Use a disposable Ubuntu 24.04 VM with systemd for the upgrade check in the release checklist. Install the previous stable service in single-user mode, with automatic updates off so the baseline stays pinned during the test. Use no real Dreamshift data or provider credentials.
 
 ```sh
-sudo git clone https://github.com/taskdeskdev/taskdesk.git /opt/taskdesk-deploy
+sudo git clone https://github.com/dreamshiftdev/dreamshift.git /opt/taskdesk-deploy
 sudo git -C /opt/taskdesk-deploy checkout --detach v0.3.2
 sudo env TASKDESK_AUTO_UPDATE=0 SKIP_DOCKER=1 SKIP_MESH_ENGINE=1 SKIP_TAILSCALE=1 WITH_DICTATION=0 \
   /opt/taskdesk-deploy/scripts/install-server.sh
@@ -417,13 +417,16 @@ A run by hand (Actions › Desktop release › Run workflow, `force`) builds eve
   (`desktop-files.mjs fetch`: the artifact, checked against `SHA256SUMS`) and puts them onto the service release
   itself, `vX.Y.Z-beta.N` or `vX.Y.Z`, with the line `<!-- desktop: desktop-v<version> -->` in its notes. The release
   people see is the one with the files: one version everywhere.
+  Its release calls (the bridge, the pointers, `desktop-beta`, `desktop`) run with the release app's token, as the
+  tag does: `GITHUB_TOKEN` may not make a release on a build whose `.github/workflows` differ from `master`'s (HTTP
+  403, v0.6.0-beta.2); a fork without the app falls back to `GITHUB_TOKEN`.
 - on `beta` also: the release `desktop-beta` gets the build's files under the same fixed names (Taskdesk-arm64.dmg,
   Taskdesk-x64.dmg, TaskdeskSetup.exe, the AppImages, .deb, .rpm, SHA256SUMS): the "Beta" download links of the
   website and README. No package repository follows beta: apt and dnf stay on stable. The website (`download.js`,
-  `app.sh`, `app.ps1` in taskdeskdev/website) reads it live from GitHub's API, so its Beta links follow without a deploy;
+  `app.sh`, `app.ps1` in dreamshiftdev/website) reads it live from GitHub's API, so its Beta links follow without a deploy;
 - on `stable` also: the release `desktop` gets the build's files under fixed names (the download links of the website,
   README and SETUP.md 6b2/6b3), its apt index, and `rpm-repodata.tar.gz`, which the website's deploy puts on
-  https://taskdesk.dev/rpm/ (asked for right away with `WEBSITE_DISPATCH_TOKEN`); both point into `vX.Y.Z`. Then
+  https://dreamshift.dev/rpm/ (asked for right away with the release app's token); both point into `vX.Y.Z`. Then
   "Package repositories (apt, dnf)" installs from both on clean Ubuntu and Fedora, updating the previous stable
   build's package. So new downloads and package managers get stable.
 
@@ -470,7 +473,7 @@ sharp's `.node` and dylibs, `bin/taskdesk-guard` and `bin/taskdesk-logins` (Touc
 `taskdesk-fn` in `Contents/Resources/app/electron`, each with `electron/entitlements.mac.plist`.
 
 **The public docs.** https://dreamshift.dev/docs/ is part of every release, with nothing to run: the website's deploy
-(repository `taskdeskdev/website`, every 10 minutes) builds `/docs/` from the newest stable tag `vX.Y.Z` of this repository
+(repository `dreamshiftdev/website`, every 10 minutes) builds `/docs/` from the newest stable tag `vX.Y.Z` of this repository
 and `/docs/beta/` from the newest beta tag `vX.Y.Z-beta.N` while it is newer than the stable one (`scripts/docs-release.sh`
 there, from `docs/` and `kit/docs/` at the tag). So a doc change goes live with the next beta (beta docs) and the next
 stable release (stable docs), not on merge. Which files are public is `docs-published.txt` in the website repository: a
@@ -481,14 +484,15 @@ site keeps its committed copy.
 apt's index and dnf's `repomd.xml`, all with one GPG key (`scripts/linux-repo.mjs`). apt's flat repository index
 (`InRelease`, `Release`, `Release.gpg`, `Packages`, `Packages.gz`) goes onto the release `desktop`, InRelease last;
 its `Filename:` lines point into the stable release `vX.Y.Z`. dnf's repodata goes there as `rpm-repodata.tar.gz` (every
-package's location has `vX.Y.Z` as its base); the website (repository `taskdeskdev/website`, its deploy
+package's location has `vX.Y.Z` as its base); the website (repository `dreamshiftdev/website`, its deploy
 checks every 10 minutes) puts it on https://dreamshift.dev under `/rpm/` next to the key and the repository files under `/linux/` (`deploy/linux`; the .deb
 and .rpm carry the same files, so an installed package updates with `apt upgrade` / `dnf upgrade`). The job
 "Package repositories (apt, dnf)" then waits for the website and installs from both on clean Ubuntu and Fedora containers,
 updating the previous release's package (`scripts/linux-repo-check.sh live`). GitHub runs the website's 10-minute schedule
-late or skips it for hours, so with the repository secret `WEBSITE_DISPATCH_TOKEN` (a fine-grained token: Contents read
-and write on the website repository only) that job asks the website for its deploy right away and every 10 minutes while
-it waits; without the secret it only waits. When it gave up after 45 minutes: run the website's Deploy workflow by hand,
+late or skips it for hours, so that job asks the website for its deploy right away and every 10 minutes while it waits,
+with the release app's token (the app is installed on every repository of the organization, so it reaches `website`);
+a fork without the app can set the repository secret `WEBSITE_DISPATCH_TOKEN` (a fine-grained token: Contents read and
+write on its website repository only). Without either it only waits. When it gave up after 45 minutes: run the website's Deploy workflow by hand,
 then re-run the failed job.
 
 The key: the armored private key without passphrase is the secret `LINUX_SIGNING_KEY` of the environment
@@ -512,7 +516,7 @@ leaked, and say so in the release notes.
 4. Microsoft Entra ID › App registrations › New (e.g. `taskdesk-desktop-release`), then its Certificates & secrets ›
    Federated credentials › GitHub Actions: organization and repository of this repo, entity type Environment,
    environment `desktop-release`. No client secret. The subject names the repository by its current name
-   (`repo:taskdeskdev/taskdesk:environment:desktop-release`): after a rename add a credential for the new name.
+   (`repo:dreamshiftdev/dreamshift:environment:desktop-release`): after a rename add a credential for the new name.
 5. On the certificate profile (Access control): role "Artifact Signing Certificate Profile Signer" for that app.
 6. GitHub › Settings › Environments › `desktop-release` › variables (not secrets; none of them is a key):
    `AZURE_CLIENT_ID` (the app's Application ID), `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`,

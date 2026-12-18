@@ -168,7 +168,8 @@ export function re2SafePattern(pattern: string): boolean {
       const next = pattern[i + 1] ?? '';
       if (!next) return false;
       if (!inClass && next >= '1' && next <= '9') return false;
-      if ('ZGKkCRXhHN'.includes(next)) return false;
+      // ECMAScript/Perl letter escapes Go's RE2 has no meaning for (\u, \c, \e, \g, \o, ...) are refused.
+      if (/[A-Za-z]/.test(next) && !'abdfnrstvwzABDQSWpPEx'.includes(next)) return false;
       i++;
       prev = '';
       classStart = false;

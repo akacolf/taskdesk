@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { until as pollUntil } from './testuntil.ts';
+import { answerText, pagesOf } from '../web/multiask.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -80,6 +81,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return;
   }
   if (JSON.stringify(m.message).includes('import fail')) { said('m1', 'Stripe says usage limit reached.'); return end('Stripe says usage limit reached.'); }
+  if (JSON.stringify(m.message).includes('open the PR')) { said('m1', 'Not logged in to GitHub here: run gh auth login, then I can open the PR.'); return end('Not logged in to GitHub here: run gh auth login, then I can open the PR.'); }
   out({ type: 'assistant', message: { id: 'm1', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: 'Because the cache was cold.' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } }, parent_tool_use_id: null, session_id: sid, uuid: 'a1' });
   out({ type: 'result', subtype: 'success', is_error: false, result: 'Because the cache was cold.', session_id: sid, total_cost_usd: 0, duration_ms: 1, duration_api_ms: 1, num_turns: 1, usage: {}, modelUsage: {}, permission_denials: [], uuid: 'r1' });
   process.exit(0);
@@ -120,6 +122,8 @@ fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify({ people: [perso
 fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ name: 'Server' }));
 
 const store = await import('./store.ts');
+const voice = await import('./voice.ts');
+const { benchWav } = await import('./speech/bench.ts');
 const { send, isRunning } = await import('./runner.ts');
 const { openDoneOf } = await import('../web/dock.ts');
 // The runner may still write its log while the process exits: a leftover tmp folder is fine, a crash is not.
@@ -223,12 +227,17 @@ test('a question only on a done task: the answer is stored once, no second done 
   assert.equal(store.getTask(task.id)?.status, 'input');
 });
 
-test("an answer that names another service's usage limit is an answer, not Claude at its limit (#3393)", async () => {
-  const task = newTask();
-  await send(task.id, 'Why did the import fail?', 'wait', 'person', undefined, { person: 'sam' });
-  await until('the turn ended', () => !isRunning(task.id));
-  assert.equal(store.getTask(task.id)?.pending, 'reply');
-  assert.ok(store.getEvents(task.id).some((e) => e.kind === 'assistant' && e.text === 'Stripe says usage limit reached.'));
+test("an answer that names another service's usage limit or login is an answer, not Claude at its limit or signed out (#3393)", async () => {
+  for (const [ask, answer] of [
+    ['Why did the import fail?', 'Stripe says usage limit reached.'],
+    ['Can you open the PR?', 'Not logged in to GitHub here: run gh auth login, then I can open the PR.'],
+  ]) {
+    const task = newTask();
+    await send(task.id, ask, 'wait', 'person', undefined, { person: 'sam' });
+    await until('the turn ended', () => !isRunning(task.id));
+    assert.equal(store.getTask(task.id)?.pending, 'reply', answer);
+    assert.ok(store.getEvents(task.id).some((e) => e.kind === 'assistant' && e.text === answer));
+  }
 });
 
 test('a message while the agent answers a question: an order is judged like any work, another question keeps the done card', async () => {
@@ -248,4 +257,28 @@ test('a message while the agent answers a question: an order is judged like any 
     assert.equal(store.getTask(task.id)?.pending, pending, text);
     assert.equal(openDoneOf(store.getEvents(task.id) as never)?.id, pending === 'done' ? d.id : undefined, text);
   }
+});
+
+test('Submit on a card with several questions answers it: no question turn, the orchestrator looks at the stop', async () => {
+  const task = newTask();
+  const ask = { kind: 'ask' as const, question: 'Which region should it run in?', options: [{ label: 'EU' }, { label: 'US' }], more: [{ question: 'Which database?', options: [{ label: 'Postgres' }, { label: 'SQLite' }] }], links: [], commands: [] };
+  const card = store.addEvent(task.id, ask);
+  store.updateTask(task.id, { status: 'input', pending: 'ask' });
+  const judged = () => fs.readdirSync(log).filter((f) => f.startsWith('td-judge-') && f.endsWith('.events')).length;
+  const before = judged();
+  await send(task.id, answerText(pagesOf(ask), [{ picked: [0] }, { picked: [0] }] as never), 'continue', 'person', card.id, { person: 'sam' });
+  assert.equal(isAnswered(task.id, card.id), true);
+  await until('the orchestrator looked at the stop', () => judged() > before);
+  assert.match(JSON.parse(turnInput('Which region should it run in?')).content, /answered your card "Which region should it run in\?" with this pick/);
+});
+
+test('a voice question after a done card: the chat goes back to the done card', async () => {
+  voice._resetVoice(async () => 'Why was the first run slow?');
+  const task = newTask();
+  store.addEvent(task.id, { kind: 'done', summary: 'Shipped.', links: [], nextSteps: [] });
+  store.updateTask(task.id, { status: 'input', pending: 'done' });
+  const v = voice.saveVoice(benchWav(2), 'sam');
+  await send(task.id, '', 'continue', 'person', undefined, { person: 'sam', voice: { id: v.id, seconds: v.seconds } });
+  await until('the turn settled', () => !isRunning(task.id) && store.getTask(task.id)?.pending != null);
+  assert.equal(store.getTask(task.id)?.pending, 'done');
 });

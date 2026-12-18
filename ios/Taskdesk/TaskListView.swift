@@ -239,7 +239,7 @@ struct TaskListView: View {
         // Keep the SF Symbols outlined even when selected. The Bots mascot supplies its own colors.
         TabView(selection: Binding(get: { tab }, set: { t in if t != tab { Haptics.selection() }; tab = t })) {
             tasksPage
-                .tabItem { Label { Text(tr("Chats")) } icon: { ChatTabIcon.image } }
+                .tabItem { Label(tr("Chats"), systemImage: "bubble.left").environment(\.symbolVariants, .none) }
                 .badge(store.needsInput.count)
                 .tag(MainTab.tasks)
             // Bots (docs/bots.md): the folder tree of the Bots, only while Bots are on for the person and not hidden on this device.
@@ -776,6 +776,13 @@ struct TaskListView: View {
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         }
+        if let note = store.shownMeshNotice {
+            MeshNoticeBanner(note: note, onClose: { withAnimation(.snappy) { store.closeMeshNotice() } })
+                .id("list-mesh-notice")
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
         if store.shadowing {
             // No list with a known viewer yet. A saved list stays visible while it updates.
             ForEach(0 ..< 8, id: \.self) { i in
@@ -1272,6 +1279,15 @@ struct TaskListView: View {
         .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 14))
     }
 
+    /// From a tile page (Later, Scheduled, Archived) back to Chats, at its tiles: the bar's back button and the edge swipe.
+    private func backToChats() {
+        guard onTilePage else { return }
+        Haptics.selection()
+        searchText = ""
+        backToTiles = true
+        withAnimation(.snappy) { section = .input }
+    }
+
     private func decorated(_ list: some View) -> some View {
         list
             .listStyle(.insetGrouped)
@@ -1293,16 +1309,13 @@ struct TaskListView: View {
             .refreshable { store.projectsDue(); await store.refresh() }
             .navigationTitle(pageTitle(section))
             .navigationBarTitleDisplayMode(onTilePage ? .inline : .large)
+            // A tile page swaps the list in place (no push), so iOS's own swipe from the left edge has nothing to pop.
+            .edgeSwipeBack(enabled: onTilePage) { backToChats() }
             .toolbar {
                 if onTilePage {
                     // A tile page (Later, Scheduled, Archived): back to Chats.
                     ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            Haptics.selection()
-                            searchText = ""
-                            backToTiles = true
-                            withAnimation(.snappy) { section = .input }
-                        } label: { Label(tr("Chats"), systemImage: "chevron.backward") }
+                        Button { backToChats() } label: { Label(tr("Chats"), systemImage: "chevron.backward") }
                     }
                 } else if store.servers.count > 1 {
                     // Two or more saved servers: the current one's name, a tap lists them all (switch, Add server…).
@@ -2078,31 +2091,20 @@ struct TaskRowSkeleton: View {
     }
 }
 
-/// A loading Bot row: the shape of `BotRow` (20pt face, status dot + name, metric line, level · spend, chevron).
+/// A loading Bot row: the shape of `BotRow` (round Bot face and name).
 struct BotRowSkeleton: View {
     let index: Int
     private static let names: [CGFloat] = [0.52, 0.66, 0.44, 0.60]
-    private static let subs: [CGFloat] = [0.78, 0.64, 0.72, 0.56]
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.surfaceStrong).frame(width: 20, height: 20)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Palette.surfaceStrong).frame(width: 7, height: 7)
-                    GeometryReader { g in
-                        RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.surfaceStrong)
-                            .frame(width: g.size.width * Self.names[index % Self.names.count], height: 14)
-                    }
-                    .frame(height: 14)
-                }
-                GeometryReader { g in
-                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Palette.surfaceStrong)
-                        .frame(width: g.size.width * Self.subs[index % Self.subs.count], height: 12)
-                }
-                .frame(height: 12)
-                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Palette.surfaceStrong).frame(width: 112, height: 10)
+        HStack(alignment: .center, spacing: 12) {
+            RoundedRectangle(cornerRadius: ChatIcon.size / 2, style: .continuous).fill(Palette.surfaceStrong)
+                .frame(width: ChatIcon.size, height: ChatIcon.size)
+            GeometryReader { g in
+                RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.surfaceStrong)
+                    .frame(width: g.size.width * Self.names[index % Self.names.count], height: 14)
             }
+            .frame(height: 14)
         }
         .padding(.vertical, 2)
         .shimmer()
@@ -2191,18 +2193,15 @@ struct SafariView: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: SFSafariViewController, context: Context) {}
 }
 
-/// One Bot in the list: round Bot face with on-Bot status, name, status line (its metric, else its state), and spend.
+/// One Bot in the list, like the desktop sidebar: round Bot face with on-Bot status and name.
 struct BotRow: View {
     let b: BotStats
     var searchQuery = ""
     var body: some View {
+        let name = b.bot.name.trimmingCharacters(in: .whitespacesAndNewlines)
         HStack(alignment: .center, spacing: 12) {
             BotFaceView(face: b.bot.face, size: ChatIcon.size, state: BotAvatarState.from(bot: b))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(b.bot.name, highlighting: searchQuery).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-                Text((b.isFixed && b.stuck != nil) ? b.stateText : b.bot.metric?.text ?? b.stateText).font(.footnote).foregroundStyle(Palette.inkMuted).lineLimit(1)
-                Text(b.isAssistant ? tr("In WhatsApp") : b.isInboxManager ? tr("In your Inbox · {n} waiting", ["n": b.ib?.waiting ?? 0]) : "\(b.levelText) · \(b.spendText)").font(.caption).foregroundStyle(Palette.inkFaint).lineLimit(1)
-            }
+            Text(name.isEmpty ? b.title : name, highlighting: searchQuery).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
@@ -2240,19 +2239,8 @@ struct RobotMark: View {
     }
 }
 
-/// Render the Chats tab at the shared phone size while retaining the system tint.
-@MainActor private enum ChatTabIcon {
-    static let image: Image = {
-        let view = Image(systemName: "bubble.left").resizable().scaledToFit()
-            .frame(width: ChatIcon.size, height: ChatIcon.size)
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 3
-        guard let icon = renderer.uiImage else { return Image(systemName: "bubble.left") }
-        return Image(uiImage: icon.withRenderingMode(.alwaysTemplate))
-    }()
-}
-
 /// A native tab item takes an image, so render the mascot's two blink frames once per appearance.
+/// The 64-unit canvas draws the head at ~77.5%, so 32 pt gives ~24.8 pt optical size matching the system tab symbols.
 @MainActor private enum BotTabIcon {
     private static let light = Frames(scheme: .light)
     private static let dark = Frames(scheme: .dark)
@@ -2553,6 +2541,35 @@ struct ArchiveSearchMore: View {
 
 /// Server health warning banner above the list (matches web/App.tsx `SystemLine`).
 /// Hides until the next calendar day via `onHide`; "Disk full: cannot save" never hides (`onHide == nil`).
+/// The admins' Dreamshift network notice on top of the list (ServerInfo.meshNotice, the web's banner): why the
+/// server has no network yet, with the command as a copy line, or once that it switched and devices pair again.
+private struct MeshNoticeBanner: View {
+    let note: ServerInfo.MeshNotice
+    let onClose: () -> Void
+
+    var body: some View {
+        let tint = note.command != nil ? Palette.warn : Palette.info
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(note.title).font(.footnote.weight(.semibold)).foregroundStyle(tint)
+                Text(note.text).font(.caption).foregroundStyle(Palette.inkMuted)
+                if let cmd = note.command { Markdown(text: "`\(cmd)`").padding(.top, 2) }
+            }
+            Spacer(minLength: 4)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.inkMuted)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(note.command != nil ? tr("Not now") : tr("Close"))
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(Palette.infoSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
 private struct SystemNoticeBanner: View {
     let sys: SystemStatus
     let fixTask: TaskItem?

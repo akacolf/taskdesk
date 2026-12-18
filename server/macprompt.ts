@@ -57,7 +57,7 @@ export function loginLine(o: { sites: string[]; items: { title: string; host: st
   const title =
     l === 'de' ? `Dreamshift: dich bei ${sites} anmelden?`
     : l === 'es' ? `Dreamshift: ¿iniciar sesión en ${sites}?`
-    : l === 'fr' ? `Taskdesk\u00a0: vous connecter à ${sites}\u202f?`
+    : l === 'fr' ? `Dreamshift\u00a0: vous connecter à ${sites}\u202f?`
     : `Dreamshift: sign you in to ${sites}?`;
   return {
     title,
@@ -76,7 +76,7 @@ export function cardLine(o: { sites: string[]; amount?: string; card: string; ta
   const title =
     l === 'de' ? `Dreamshift: ${o.amount ? `${o.amount} ` : ''}auf ${sites} bezahlen?`
     : l === 'es' ? `Dreamshift: ¿pagar ${o.amount ? `${o.amount} ` : ''}en ${sites}?`
-    : l === 'fr' ? `Taskdesk\u00a0: payer ${o.amount ? `${o.amount} ` : ''}sur ${sites}\u202f?`
+    : l === 'fr' ? `Dreamshift\u00a0: payer ${o.amount ? `${o.amount} ` : ''}sur ${sites}\u202f?`
     : `Dreamshift: pay ${o.amount ? `${o.amount} ` : ''}on ${sites}?`;
   return {
     title,
@@ -90,7 +90,7 @@ export function secretLine(o: { sites: string[]; taskTitle: string; minutes: num
   const title =
     l === 'de' ? `Dreamshift: einen Agenten ${sites} nutzen lassen?`
     : l === 'es' ? `Dreamshift: ¿dejar que un agente use ${sites}?`
-    : l === 'fr' ? `Taskdesk\u00a0: autoriser un agent à utiliser ${sites}\u202f?`
+    : l === 'fr' ? `Dreamshift\u00a0: autoriser un agent à utiliser ${sites}\u202f?`
     : `Dreamshift: let an agent use ${sites}?`;
   return { title, info: join([o.taskTitle, duration(o.minutes), o.source]) };
 }
@@ -100,7 +100,7 @@ export function changeLine(o: { lines: string[]; taskTitle: string }, l: Lang = 
   const title =
     l === 'de' ? 'Dreamshift: dein 1Password ändern?'
     : l === 'es' ? 'Dreamshift: ¿cambiar tu 1Password?'
-    : l === 'fr' ? 'Taskdesk\u00a0: modifier votre 1Password\u202f?'
+    : l === 'fr' ? 'Dreamshift\u00a0: modifier votre 1Password\u202f?'
     : 'Dreamshift: change your 1Password?';
   return { title, info: [o.lines.join('\n'), o.taskTitle].filter(Boolean).join('\n') };
 }

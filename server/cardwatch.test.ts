@@ -161,6 +161,32 @@ test('checkWatches: skips archived tasks and tasks without an open card', async 
   assert.equal(runs, 0);
 });
 
+test('checkWatches: archiving during a check leaves the card open until unarchive', async () => {
+  resetWatchState();
+  let status = 'input';
+  let start!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => { start = resolve; });
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const { d, done } = deps([ask()], {
+    tasks: () => [{ id: 't1', asking: true, status }],
+    run: async () => {
+      start();
+      await pending;
+      return { code: 0, out: '' };
+    },
+  });
+  const checking = checkWatches(d, 2_000);
+  await started;
+  status = 'archived';
+  release();
+  await checking;
+  assert.equal(done.length, 0);
+  status = 'input';
+  await checkWatches(d, 12_000);
+  assert.equal(done.length, 1);
+});
+
 test('checkWatches: a card the person answered while the check ran stays as it is', async () => {
   resetWatchState();
   const evs = [ask()];

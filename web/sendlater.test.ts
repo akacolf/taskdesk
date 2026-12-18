@@ -117,13 +117,15 @@ test('"No reply yet" conversations go to the top, newest reminder first', () => 
 
 test("send keys: one per attempt, kept after a lost answer, new after an answer or a changed text", async () => {
   const { attemptKey, endAttempt, isNetworkError } = await import("./sendlater.ts");
-  const a = attemptKey("reply:t1", "hello");
-  assert.equal(attemptKey("reply:t1", "hello"), a, "a retry after no answer sends the same key: the service returns the same send");
-  assert.notEqual(attemptKey("reply:t2", "hello"), a, "another conversation has its own");
-  const b = attemptKey("reply:t1", "hello, edited");
+  const reply = { kind: "reply" as const, body: { text: "hello" } };
+  const edited = { ...reply, body: { text: "hello, edited" } };
+  const a = attemptKey("reply:t1", reply);
+  assert.equal(attemptKey("reply:t1", reply), a, "a retry after no answer sends the same key: the service returns the same send");
+  assert.notEqual(attemptKey("reply:t2", reply), a, "another conversation has its own");
+  const b = attemptKey("reply:t1", edited);
   assert.notEqual(b, a, "a changed text is a new attempt");
   endAttempt("reply:t1");
-  assert.notEqual(attemptKey("reply:t1", "hello, edited"), b, "after an answer the next Send is a new attempt");
+  assert.notEqual(attemptKey("reply:t1", edited), b, "after an answer the next Send is a new attempt");
   // Only a lost answer keeps the key; an error the service gave ends it.
   assert.equal(isNetworkError(new TypeError("Failed to fetch")), true);
   assert.equal(isNetworkError(new DOMException("timed out", "TimeoutError")), true);
@@ -134,13 +136,29 @@ test("send keys: one per attempt, kept after a lost answer, new after an answer 
 
 test("a late answer for one mail leaves the next mail's retry key alone", async () => {
   const { attemptKey, endAttempt } = await import("./sendlater.ts");
-  const first = attemptKey("compose", "First mail");
-  const second = attemptKey("compose", "Second mail");
+  const first = attemptKey("compose", { kind: "compose", body: { text: "First mail" } });
+  const secondMail = { kind: "compose" as const, body: { text: "Second mail" } };
+  const second = attemptKey("compose", secondMail);
   endAttempt("compose", first);
-  assert.equal(attemptKey("compose", "Second mail"), second);
+  assert.equal(attemptKey("compose", secondMail), second);
   endAttempt("compose", second);
-  assert.notEqual(attemptKey("compose", "Second mail"), second);
+  assert.notEqual(attemptKey("compose", secondMail), second);
   endAttempt("compose");
+});
+
+test("a send retry key identifies its account, schedule and reminder as well as its text", async () => {
+  const { attemptKey, endAttempt } = await import("./sendlater.ts");
+  const scope = "compose:options";
+  const send = { kind: "compose" as const, source: "mail-a", body: { text: "Hello" } };
+  const first = attemptKey(scope, send);
+  assert.equal(attemptKey(scope, { ...send, body: { ...send.body } }), first);
+  const otherAccount = attemptKey(scope, { ...send, source: "mail-b" });
+  assert.notEqual(otherAccount, first);
+  const scheduled = attemptKey(scope, { ...send, source: "mail-b", sendAt: 600_000 });
+  assert.notEqual(scheduled, otherAccount);
+  const withReminder = attemptKey(scope, { ...send, source: "mail-b", sendAt: 600_000, remind: { after: DAY } });
+  assert.notEqual(withReminder, scheduled);
+  endAttempt(scope, withReminder);
 });
 
 test("givenBackText: a send's text back in the reply box keeps what is there now", () => {

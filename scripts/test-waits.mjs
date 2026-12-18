@@ -20,6 +20,7 @@ export const BASELINE = 'scripts/test-waits-baseline.json';
 
 const TEST_DIRS = [
   { dir: 'server', re: /\.test\.ts$/ },
+  { dir: 'server/auth', re: /\.test\.ts$/ },
   { dir: 'server/speech', re: /\.test\.ts$/ },
   { dir: 'web', re: /\.test\.ts$/ },
   { dir: 'web/ui', re: /\.test\.ts$/ },

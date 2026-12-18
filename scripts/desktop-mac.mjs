@@ -1,5 +1,5 @@
 // The macOS desktop app, made by scripts/build-desktop.mjs --mac on a Mac: a Taskdesk.app for one architecture (arm64
-// or x64: about half the size of a universal one) that carries the Taskdesk service (scripts/desktop-service.mjs),
+// or x64: about half the size of a universal one) that carries the Dreamshift service (scripts/desktop-service.mjs),
 // unsigned (ad hoc, so it starts on the Mac that built it). `universal` (both in one app) is only the bridge for
 // installed apps of the earlier universal releases (docs/RELEASING.md, "One build per architecture").
 // scripts/mac-sign.mjs signs it with Developer ID (hardened runtime, electron/entitlements.mac.plist), notarizes it and
@@ -317,7 +317,7 @@ export async function buildMac({ root, electronDir, outRoot, version, arch = hos
     fs.copyFileSync(path.join(root, 'assets', 'Taskdesk.icns'), path.join(C, 'Resources', 'Taskdesk.icns'));
     fs.rmSync(path.join(C, 'Resources', 'default_app.asar'), { force: true });
 
-    // 3. Our app files, the Taskdesk network's helper, the fn key helper (dictation) and the permissions' drag helper.
+    // 3. Our app files, the Dreamshift network's helper, the fn key helper (dictation) and the permissions' drag helper.
     const appDir = path.join(C, 'Resources', 'app');
     copyApp(appDir);
     const net = path.join(appDir, 'electron', 'taskdesk-net');
@@ -325,9 +325,9 @@ export async function buildMac({ root, electronDir, outRoot, version, arch = hos
     for (const c of cpus) fs.mkdirSync(path.join(netTmp, c), { recursive: true });
     if (cpus.map((c) => buildNet(path.join(netTmp, c), c)).every(Boolean)) {
       lipoJoin(cpus.map((c) => path.join(netTmp, c, 'taskdesk-net')), net);
-      log(`Built the Taskdesk network helper (taskdesk-net, ${arch}).`);
-    } else if (requireNet) throw new Error('No Go here: the Taskdesk network helper needs it (--require-net).');
-    else log('No Go here: this build has no Taskdesk network helper (invite links do not work).');
+      log(`Built the Dreamshift network helper (taskdesk-net, ${arch}).`);
+    } else if (requireNet) throw new Error('No Go here: the Dreamshift network helper needs it (--require-net).');
+    else log('No Go here: this build has no Dreamshift network helper (invite links do not work).');
     swiftBuild(path.join(root, 'native', 'fnkey.swift'), path.join(appDir, 'electron', 'taskdesk-fn'), cpus, log);
     // The drag helper next to System Settings (permissions; electron/allowpanel.cjs).
     swiftBuild(path.join(root, 'native', 'allowpanel.swift'), path.join(appDir, 'electron', 'taskdesk-allow'), cpus, log);

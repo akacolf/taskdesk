@@ -22,7 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 /** Dreamshift Cloud's own address. TASKDESK_CLOUD_URL overrides it for tests and local runs (http only on localhost). */
-const CLOUD_URL = 'https://app.taskdesk.dev';
+const CLOUD_URL = 'https://app.dreamshift.dev';
 /** How often the app asks for its server while it is prepared or installed. */
 const POLL_MS = 10_000;
 /** A sign-in link older than this is refused (the server's code lives 5 min; the browser part may take a while). */

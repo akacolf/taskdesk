@@ -7,6 +7,7 @@ import { claudeOptions, parseTraits, triggerDetail, type OptionDescriptor, type 
 import { projectChats } from '../projectcontext.ts';
 import { pinsAfter } from '../../web/pins.ts';
 import { tailParam } from '../../web/chattail.ts';
+import { forkedTitle } from '../../web/tasksync.ts';
 import { promptTitle } from '../firsttitle.ts';
 import { isAuto, ROUTE_MODES, ROUTE_START, type RouteMode } from '../modelroute.ts';
 import { dropStaleGrants } from '../vaultmcp.ts';
@@ -24,7 +25,7 @@ import { listAccounts } from '../accounts.ts';
 import { folders, gitInfoAs } from './system.ts';
 import { FileError, allFiles, changesOf, grepFiles, readPath, writePath } from '../taskfiles.ts';
 import { jobZone, personZone, timeLabel, zoneOrNull } from '../cronzone.ts';
-import { askSmall, nextCron, stateFileOf, cancelQueued, runJobNow, sendNow, setTaskRouteMode, forkAt, handoverNote, laterTitle, renameForLater, rewind, rewindPreview, retryVoiceMessage, cancelVoiceMessage, goOnAfterMove, send, startHeld, stop, takeUnread, isRunning, summarize, transcript, unseenConversation, HANDOVER_CHARS, backOf } from '../runner.ts';
+import { askSmall, nextCron, stateFileOf, cancelQueued, runJobNow, sendNow, setTaskRouteMode, forkAt, laterTitle, renameForLater, rewind, rewindPreview, retryVoiceMessage, cancelVoiceMessage, goOnAfterMove, send, startHeld, stop, takeUnread, isRunning, summarize, transcript, unseenConversation, HANDOVER_CHARS, backOf } from '../runner.ts';
 import { ownerName } from '../tools.ts';
 import { baseIdOf, elsewhereProblem, engineOf, getProvider, runsElsewhere, inferProvider, listProviders, providerModels, providerStatus, label as modelLabel } from '../providers.ts';
 import { hubName, isServer } from '../mode.ts';
@@ -980,7 +981,7 @@ function repeatOf(v: unknown): { cron: string; about?: string } | { error: strin
   if (!r || typeof r !== 'object' || typeof r.cron !== 'string') return { error: 'Repeat needs a cron.' };
   const c = checkCron(r.cron);
   if (!c.ok) return { error: c.why === 'invalid' ? 'Invalid cron. Use 5 fields: minute hour day-of-month month day-of-week.' : c.why === 'one-date' ? 'This cron fires on one date only. Set a reminder instead.' : 'A chat can repeat at most once an hour.' };
-  const about = typeof r.about === 'string' && r.about.trim() ? r.about.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined;
+  const about = typeof r.about === 'string' && r.about.trim() ? clip(r.about.replace(/\s+/g, ' ').trim(), 200) : undefined;
   return { cron: c.cron, ...(about ? { about } : {}) };
 }
 
@@ -1792,7 +1793,7 @@ export function register(router: Router) {
           if (isRunning(task.id)) return json(res, 409, { error: 'The agent is working: clear the conversation when it is done.' });
           if (!task.sessionId && !unseenConversation(task.id, [], '')) return json(res, 200, { ok: true, already: true });
           updateTask(task.id, { sessionId: null, lastUuid: null, resumeAt: null, lostSession: null, contextUsed: undefined, reportedContext: undefined });
-          activity(task.id, 'clear', 'Conversation cleared: the next message starts a new session', { by: byOf(ctx, task.id) });
+          activity(task.id, 'clear', 'Conversation cleared: the next message starts a new chat', { by: byOf(ctx, task.id) });
           return json(res, 200, { ok: true });
         }
         if (action === 'compact') {
@@ -1888,8 +1889,16 @@ export function register(router: Router) {
           const pending = stopped ? 'stopped' : PENDINGS.includes(String(body.pending)) ? (body.pending as Task['pending']) : null;
           const remindAt = Number.isFinite(Number(body.remindAt)) && Number(body.remindAt) > Date.now() ? Number(body.remindAt) : null;
           const rawThen = body.remindThen && typeof body.remindThen === 'object' ? (body.remindThen as { reply?: unknown; askId?: unknown }) : null;
+          const askId = typeof rawThen?.askId === 'string' && rawThen.askId ? rawThen.askId : undefined;
+          // Who set the follow-up (fireReminders names them, #3784) is never the request's word: any teammate of a Bot can
+          // call this. The ended reminder's own record when this puts that one back as it was (same reply, card and time:
+          // nobody moves another person's follow-up under their name), the reminder's own when it is still set as asked
+          // (an Undo sent twice, or of something that left it alone), else whoever restores.
+          const same = (r: Task['remindThen'], at?: number | null) => !!r && r.reply === rawThen?.reply && r.askId === askId && at === remindAt;
+          const ended = task.endedRemindThen;
+          const by = same(ended, ended?.at) ? ended?.by : same(task.remindThen, task.remindAt) ? task.remindThen?.by : ctx.person;
           const remindThen = remindAt !== null && rawThen && typeof rawThen.reply === 'string' && rawThen.reply
-            ? { reply: rawThen.reply, ...(typeof rawThen.askId === 'string' && rawThen.askId ? { askId: rawThen.askId } : {}) }
+            ? { reply: rawThen.reply, ...(askId ? { askId } : {}), ...(by ? { by } : {}) }
             : null;
           // The state before the undo, read before updateTask changes the task.
           const was = { status: task.status, remindAt: task.remindAt };
@@ -2118,7 +2127,7 @@ export function register(router: Router) {
           const patch: Partial<typeof job> = {};
           if (body.title !== undefined) patch.title = typeof body.title === 'string' && body.title.trim() ? clip(body.title.trim(), 48) : undefined;
           // One plain sentence on what the job checks or does (a Bot's work list shows it).
-          if (body.about !== undefined) patch.about = typeof body.about === 'string' && body.about.trim() ? body.about.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined;
+          if (body.about !== undefined) patch.about = typeof body.about === 'string' && body.about.trim() ? clip(body.about.replace(/\s+/g, ' ').trim(), 200) : undefined;
           if (body.gate !== undefined) {
             const gate = typeof body.gate === 'string' ? body.gate.trim() : '';
             if (gate.length > 2000 || /[\0\n]/.test(gate)) return json(res, 400, { error: 'The gate is one shell command line.' });
@@ -2228,14 +2237,15 @@ export function register(router: Router) {
           if (!ev || ev.kind !== 'user') return json(res, 400, { error: 'No such message.' });
           if (!fs.existsSync(task.cwd)) return json(res, 400, { error: 'The folder of this chat does not exist any more.' });
           const session = await forkAt(task.id, ev.id);
-          const next = createTask({ id: typeof body.id === 'string' ? body.id : undefined, prompt: task.prompt, cwd: task.cwd, provider: task.provider ?? 'claude', model: task.model, title: `${task.title} (fork)`.slice(0, 90), place: task.place, parentTaskId: task.id, ...origin(ctx, task.owner) });
+          const next = createTask({ id: typeof body.id === 'string' ? body.id : undefined, prompt: task.prompt, cwd: task.cwd, provider: task.provider ?? 'claude', model: task.model, title: forkedTitle(task.title), place: task.place, parentTaskId: task.id, ...origin(ctx, task.owner) });
           copyEvents(task.id, next.id, ev.id);
           addEvent(next.id, { kind: 'status', text: `Forked from “${task.title}” before “${ev.text.split('\n')[0].slice(0, 80)}”.` });
           updateTask(next.id, {
             status: 'input',
             pending: 'reply',
             brief: task.brief,
-            ...(session.sessionId ? { sessionId: session.sessionId, sessionProvider: task.provider ?? 'claude', sessionPlace: task.place ?? 'mac', lastUuid: session.lastUuid } : { notes: [handoverNote(next.id, task.title)] }),
+            // No session copy: its first turn starts a new session, which hears the conversation so far (runTurn).
+            ...(session.sessionId ? { sessionId: session.sessionId, sessionProvider: task.provider ?? 'claude', sessionPlace: task.place ?? 'mac', lastUuid: session.lastUuid } : {}),
           });
           return json(res, 200, { ok: true, newTaskId: next.id, text: ev.text });
         }

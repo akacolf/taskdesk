@@ -27,6 +27,8 @@ fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify({ people: [perso
 
 const store = await import('./store.ts');
 const o = await import('./overlap.ts');
+/** A text with its paths in "/" form: the notes name the platform paths (path.join), Windows ones with "\". */
+const posix = (s: string) => s.split(path.sep).join('/');
 const { taskdeskTools } = await import('./tools.ts');
 
 // One repository with two worktrees on their own branches (Ann's and Bob's), like two agents' worktrees.
@@ -136,12 +138,12 @@ test('two people change the same file on their own branches: both agents hear it
   assert.equal(o.checkOverlaps(), 1);
   // Ann's agent works: the note waits for its next tool call (the hook); Bob's is idle: it waits in his chat's notes.
   const forAnn = o.takePending(a.id);
-  assert.match(forAnn, new RegExp(`The chat ${b.id} “Vault token cleanup” \\(Bob's chat\\) also changed server/vault.ts in repo`));
+  assert.match(posix(forAnn), new RegExp(`The chat ${b.id} “Vault token cleanup” \\(Bob's chat\\) also changed server/vault.ts in repo`));
   assert.match(forAnn, /read_chat with taskId/);
   assert.equal(o.takePending(a.id), '', 'taken once');
-  assert.match(store.getTask(b.id)?.notes?.[0] ?? '', new RegExp(`The chat ${a.id} “Login crash fix” \\(Ann's chat\\) also changed server/vault.ts`));
+  assert.match(posix(store.getTask(b.id)?.notes?.[0] ?? ''), new RegExp(`The chat ${a.id} “Login crash fix” \\(Ann's chat\\) also changed server/vault.ts`));
   assert.equal(rows(a.id).length, 1);
-  assert.match(rows(a.id)[0].text, /^Changes the same files \(server\/vault.ts\) as$/);
+  assert.match(posix(rows(a.id)[0].text), /^Changes the same files \(server\/vault.ts\) as$/);
   assert.equal(rows(a.id)[0].ref?.id, b.id);
   assert.equal(rows(b.id)[0].ref?.id, a.id);
   // Once: the next checks say nothing new.
@@ -194,7 +196,7 @@ test('the start note of a new chat lists the other work; TASKDESK_OVERLAP=off: n
   const me = chat('Live view on Android', 'ann', annTree);
   const note = o.startNoteFor(store.getTask(me.id)!);
   assert.match(note, new RegExp(`- ${a.id} · Bob's chat · working now · “Android live view”`));
-  assert.match(note, /changed repo \(login-crash\): server\/browser.ts/);
+  assert.match(posix(note), /changed repo \(login-crash\): server\/browser.ts/);
   process.env.TASKDESK_OVERLAP = 'off';
   assert.equal(o.startNoteFor(store.getTask(me.id)!), '');
   assert.equal(o.checkOverlaps(), 0);

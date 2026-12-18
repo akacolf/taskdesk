@@ -8,7 +8,7 @@ import com.google.firebase.FirebaseApp
 import dev.taskdesk.mobile.push.NeedsYouSound
 import com.google.firebase.FirebaseOptions
 
-class TaskdeskApp : Application() {
+class DreamshiftApp : Application() {
     override fun onCreate() {
         super.onCreate()
         // Track previews from the first app start, even before anyone opens a chat.
@@ -44,7 +44,7 @@ class TaskdeskApp : Application() {
         SideHide.load(this)
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
             override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
-                MeshNode.setForeground(true, Pairing.load(this@TaskdeskApp)?.mesh)
+                MeshNode.setForeground(true, Pairing.load(this@DreamshiftApp)?.mesh)
             }
             override fun onStop(owner: androidx.lifecycle.LifecycleOwner) = MeshNode.setForeground(false, null)
         })

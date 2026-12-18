@@ -91,6 +91,8 @@ struct SetupWizardView: View {
             .id(flow.atId)
             .background(Palette.bg)
             .navigationBarTitleDisplayMode(.inline)
+            // The steps swap in place (no push): the swipe from the left edge goes back like the Back button.
+            .edgeSwipeBack(enabled: SetupFlow.canBack(flow) && !renting && !joining) { goBack() }
             .toolbar {
                 if SetupFlow.canBack(flow) {
                     ToolbarItem(placement: .topBarLeading) {
@@ -621,7 +623,7 @@ struct SetupWizardView: View {
                 .font(.subheadline.weight(.semibold))
                 .disabled(joining)
             if let joinError { Text(joinError).font(.footnote).foregroundStyle(Palette.danger).textSelection(.enabled) }
-            Text(tr("Where to find it: on a computer that already uses this server, open Settings › Environments › Dreamshift network › Add a computer. Or ask the person who set it up. On the server itself, {cmd} makes a new one.", ["cmd": "sudo taskdesk-join"]))
+            Text(tr("Where to find it: on a computer that already uses this server, open Settings › Environments › Add › Add computer. Or ask the person who set it up. On the server itself, {cmd} makes a new one.", ["cmd": "sudo taskdesk-join"]))
                 .font(.caption).foregroundStyle(Palette.inkFaint)
             SetupPrimaryButton(title: joining ? tr("Connecting…") : tr(SetupFlow.screen(.invite).primary),
                                disabled: invite.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, busy: joining) { joinInvite() }

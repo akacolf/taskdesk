@@ -21,8 +21,8 @@ final class AttachmentDraft: ObservableObject {
     }
 
     @Published private(set) var items: [Item] = []
-    /// Called with the 1-based image number when an image is added or removed (composer `[image #n]` chips).
-    var onImageAdded: ((Int) -> Void)?
+    /// Called with the 1-based image number when an image is removed, so `[image #n]` labels typed by hand
+    /// renumber. Adding an image never puts a label into the text on the phones: it only goes into the attachments.
     var onImageRemoved: ((Int) -> Void)?
     var uploading: Bool { items.contains { $0.path == nil && $0.error == nil } }
     var ready: [Item] { items.filter { $0.path != nil } }
@@ -86,9 +86,10 @@ final class AttachmentDraft: ObservableObject {
     func remove(_ id: UUID) {
         let imgNum = imageNumber(of: id)
         items.removeAll { $0.id == id }
+        held[id] = nil
         if let imgNum { onImageRemoved?(imgNum) }
     }
-    func clear() { items = [] }
+    func clear() { items = []; held = [:] }
     /// Takes these files out of the box at once when a message goes (the chat already shows it); the box's text was
     /// sent with their `[image #n]` labels, so the labels are not touched. `putBack` returns them when sending failed.
     func take(_ ids: [UUID]) -> [Item] {
@@ -104,25 +105,66 @@ final class AttachmentDraft: ObservableObject {
     func add(_ data: Data, name: String, thumbnail: UIImage?, api: API?) {
         let item = Item(name: name, size: data.count, thumbnail: thumbnail)
         items.append(item)
-        if thumbnail != nil, let n = imageNumber(of: item.id) { onImageAdded?(n) }
         upload(item.id, data, api: api)
+    }
+
+    /// The bytes of a failed upload that another try may fix (no connection, a passing server error): the chip's
+    /// Try again sends them without the file picked again (web/Attach.tsx, web/uploadfile.ts).
+    private var held: [UUID: Data] = [:]
+    private var lastAPI: API?
+    func canRetry(_ id: UUID) -> Bool { held[id] != nil }
+
+    /// Waits before the 2nd and 3rd try after a passing server error (web/uploadfile.ts RETRY_WAITS). A lost
+    /// connection is already tried again inside `API.perform`.
+    static let retryWaits: [UInt64] = [800, 2500]
+
+    /// Whether another try can help: no connection, or a passing server error (5xx, 408, 429); not a refusal (413, 403).
+    nonisolated static func retryable(_ error: Error) -> Bool {
+        switch error {
+        case let APIError.http(code, _): return code >= 500 || code == 408 || code == 429
+        case APIError.offline(_), APIError.mesh(_): return true
+        case is URLError: return true
+        default: return false
+        }
     }
 
     /// Uploads the data of an item that is already in the list (it shows "Uploading…" until then).
     private func upload(_ id: UUID, _ data: Data, api: API?) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         items[i].size = data.count
+        items[i].error = nil
         let name = items[i].name
         guard let api else { return fail(id, tr("Not connected.")) }
+        lastAPI = api
         if data.count > Self.limit { return fail(id, tr("Larger than 50 MB.")) }
+        held[id] = nil
         Task {
-            do {
-                let u = try await api.upload(data, name: name)
-                if let i = items.firstIndex(where: { $0.id == id }) { items[i].path = u.path }
-            } catch {
-                fail(id, error.localizedDescription)
+            var tries = 0
+            while true {
+                do {
+                    let u = try await api.upload(data, name: name)
+                    if let i = items.firstIndex(where: { $0.id == id }) { items[i].path = u.path }
+                    return
+                } catch {
+                    let again = Self.retryable(error)
+                    if again, tries < Self.retryWaits.count, items.contains(where: { $0.id == id }) {
+                        try? await Task.sleep(nanoseconds: Self.retryWaits[tries] * 1_000_000)
+                        tries += 1
+                        continue
+                    }
+                    ErrorLog.add("Upload failed (\(data.count) bytes): \(error.localizedDescription)") // i18n-ignore: log line
+                    if again, items.contains(where: { $0.id == id }) { held[id] = data }
+                    fail(id, error.localizedDescription)
+                    return
+                }
             }
         }
+    }
+
+    /// Try again for a failed file: the same chip and image number, the bytes kept from the first try.
+    func retry(_ id: UUID) {
+        guard let data = held[id] else { return }
+        upload(id, data, api: lastAPI)
     }
 
     /// A photo as JPEG (HEIC and large photos too: the agent reads JPEG, and a phone photo shrinks to a few hundred KB).
@@ -300,13 +342,22 @@ struct AttachmentChips: View {
                     Text(it.name).font(.caption.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
                 }
                 Group {
-                    if let e = it.error { Text(e).foregroundStyle(Palette.danger) }
+                    if let e = it.error { Text(e).foregroundStyle(Palette.danger).lineLimit(2) }
                     else if it.path == nil { Text(tr("Uploading…")).foregroundStyle(Palette.inkFaint) }
                     else if let size = it.size { Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)).foregroundStyle(Palette.inkFaint) }
                 }
                 .font(.caption).lineLimit(1)
             }
             .frame(maxWidth: 140, alignment: .leading)
+            if it.error != nil, files.canRetry(it.id) {
+                Button { files.retry(it.id) } label: {
+                    Image(systemName: "arrow.clockwise").font(.caption2.weight(.bold)).foregroundStyle(Palette.ink)
+                        .frame(width: 20, height: 20).background(Palette.surfaceStrong, in: Circle())
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .padding(.vertical, -6).padding(.horizontal, -6)
+                .accessibilityLabel(tr("Try again"))
+            }
             Button { withAnimation(.snappy) { files.remove(it.id) } } label: {
                 Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(Palette.inkMuted)
                     .frame(width: 20, height: 20).background(Palette.surfaceStrong, in: Circle())

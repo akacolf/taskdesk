@@ -8,8 +8,13 @@
 // the clean-up model still sees them. Per language, as "an" is also a German particle ("Ruf mich an neue Zeile").
 type Mark = { re: RegExp; to: string; named?: RegExp };
 
-// German and English names of marks. Each takes the space and a comma or period whisper put before it.
-const word = (names: string) => new RegExp(`[ \\t]*[,.]?[ \\t]*\\b(?:${names})\\b[ \\t]*[,.]?`, 'giu');
+// German and English names of marks. Each takes the space and a comma or period whisper put before and after it, except
+// what is the person's own: an opening bracket or quote keeps a period before it ("It was good. (Really)"), a closing one
+// keeps a period or comma after it ("tomorrow (maybe). Then").
+const word = (names: string, eat: { before: string; after: string } = { before: '[,.]?', after: '[,.]?' }) =>
+  new RegExp(`[ \\t]*${eat.before}[ \\t]*\\b(?:${names})\\b[ \\t]*${eat.after}`, 'giu');
+const OPENING = { before: ',?', after: '[,.]?' };
+const CLOSING = { before: '[,.]?', after: '' };
 const after = (words: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${words})[ \\t]*$`, 'iu');
 const EN_PHRASE = after('a|an|the|this|that|each|every|another|any');
 // Before a one-word mark only articles that never end a sentence: "this", "that", and the German "das" and "ein" do
@@ -29,12 +34,12 @@ const MARKS: Mark[] = [
   { re: word('Doppelpunkt'), to: ':' },
   { re: word('Semikolon'), to: ';' },
   { re: word('semicolon'), to: ';', named: EN_ONE },
-  { re: word('Klammer auf'), to: ' (' },
-  { re: word('open bracket|open parenthesis'), to: ' (', named: EN_ONE },
-  { re: word('Klammer zu'), to: ')' },
-  { re: word('close bracket|close parenthesis'), to: ')', named: EN_ONE },
-  { re: word('Anführungszeichen unten|Anführungszeichen auf'), to: ' „' },
-  { re: word('Anführungszeichen oben|Anführungszeichen zu'), to: '“' },
+  { re: word('Klammer auf', OPENING), to: ' (' },
+  { re: word('open bracket|open parenthesis', OPENING), to: ' (', named: EN_ONE },
+  { re: word('Klammer zu', CLOSING), to: ')' },
+  { re: word('close bracket|close parenthesis', CLOSING), to: ')', named: EN_ONE },
+  { re: word('Anführungszeichen unten|Anführungszeichen auf', OPENING), to: ' „' },
+  { re: word('Anführungszeichen oben|Anführungszeichen zu', CLOSING), to: '“' },
 ];
 
 /** Whether the text names a mark only the clean-up model can tell from a normal word. */
