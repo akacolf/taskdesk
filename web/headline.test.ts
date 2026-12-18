@@ -21,3 +21,9 @@ test("a numbered list ahead of the first sentence is not the sentence", () => {
   assert.equal(headline("+ Moved the files. Done."), "Moved the files.");
   assert.equal(headline("2026 was the year. More."), "2026 was the year.");
 });
+
+test("inline code keeps its signs, only its backticks go", () => {
+  assert.equal(noMarks("Fixed `__init__.py` and `**kwargs`"), "Fixed __init__.py and **kwargs");
+  assert.equal(headline("Moved `__main__.py` into `src/`. Then more."), "Moved __main__.py into src/.");
+  assert.equal(noMarks("**Shipped** `_private` and _this_"), "Shipped _private and this");
+});

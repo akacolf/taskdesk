@@ -2882,9 +2882,7 @@ struct DoneCard: View {
                 // A numbered list mark ("1. Fixed it.") is not the first sentence (web/headline.ts).
                 .replacingOccurrences(of: #"^\d{1,9}[.)]\s+"#, with: "", options: .regularExpression)
                 .replacingOccurrences(of: #"\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
-                // `_`/`__` only as emphasis: an underscore inside a name (`parse_date`) stays (web/headline.ts `noMarks`).
-                .replacingOccurrences(of: #"(^|[^\p{L}\p{N}_])(__?)(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}_])"#, with: "$1$3", options: .regularExpression)
-                .replacingOccurrences(of: #"[*`]"#, with: "", options: .regularExpression)
+                .noMarks
                 .trimmingCharacters(in: .whitespaces)
         }.first { !$0.isEmpty } ?? ""
         if let r = line.range(of: #"^.+?[.!?](?=\s|$)"#, options: .regularExpression) { return String(line[r]) }
@@ -3847,5 +3845,25 @@ private struct LinearIssuesSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("Close")) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+extension String {
+    /// Without `*`, backticks and `_`/`__` emphasis (web/headline.ts `noMarks`): an underscore inside a name
+    /// (`parse_date`) stays, and inline code keeps every sign it holds, only its backticks go (`__init__.py`, `**kwargs`).
+    var noMarks: String {
+        var out = ""
+        let parts = self.split(separator: "`", omittingEmptySubsequences: false)
+        for (i, part) in parts.enumerated() {
+            let p = String(part)
+            // Odd parts sit between two backticks: code. A last odd part has no closing backtick: plain text.
+            if i % 2 == 1 && i < parts.count - 1 && !p.contains("\n") {
+                out += p
+            } else {
+                out += p.replacingOccurrences(of: #"(^|[^\p{L}\p{N}_])(__?)(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}_])"#, with: "$1$3", options: .regularExpression)
+                    .replacingOccurrences(of: "*", with: "")
+            }
+        }
+        return out
     }
 }
