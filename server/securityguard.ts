@@ -131,7 +131,7 @@ export async function applyGuardSettings(patch: Partial<GuardSettings>, person: 
 
 /** The three choices: the setup's card (an agent asks, the person clicks; routes/tasks.ts applies it). */
 export const MODE_CHOICES: { mode: Mode; label: string; reply: string }[] = [
-  { mode: 'full', label: 'Taskdesk takes care of it (recommended)', reply: 'guard-full' },
+  { mode: 'full', label: 'Dreamshift takes care of it (recommended)', reply: 'guard-full' },
   { mode: 'basic', label: 'Base layer only', reply: 'guard-basic' },
   { mode: 'off', label: "I'll take care of it myself", reply: 'guard-off' },
 ];
@@ -142,9 +142,9 @@ export function proposeGuardMode(taskId: string): string {
   if (open) return 'Not asked again: the Server Security card is still open in this chat. Wait for the person.';
   addEvent(taskId, {
     kind: 'ask',
-    question: 'How should Taskdesk keep this server safe?',
+    question: 'How should Dreamshift keep this server safe?',
     context: [
-      `**Taskdesk takes care of it** (recommended): a firewall and SSH rules, Ubuntu's security updates at once, every other update after a ${DEFAULTS.delayDays}-day safety delay, reboots only in a quiet window at night, an hourly scan, and a Server Security bot that fixes what matters through a fixed list of allowed actions. It never gets root and runs only when the scan finds something new.`,
+      `**Dreamshift takes care of it** (recommended): a firewall and SSH rules, Ubuntu's security updates at once, every other update after a ${DEFAULTS.delayDays}-day safety delay, reboots only in a quiet window at night, an hourly scan, and a Server Security bot that fixes what matters through a fixed list of allowed actions. It never gets root and runs only when the scan finds something new.`,
       '**Base layer only**: the same without the bot.',
       "**I'll take care of it myself**: nothing changes.",
       '',
@@ -155,7 +155,7 @@ export function proposeGuardMode(taskId: string): string {
     commands: [],
     proposal: { kind: 'security-mode' },
   });
-  return 'Only the person chooses this: Taskdesk put its card with the three choices up in this chat (do not make one of your own). Taskdesk tells you the answer.';
+  return 'Only the person chooses this: Dreamshift put its card with the three choices up in this chat (do not make one of your own). Dreamshift tells you the answer.';
 }
 
 // ---- What root wrote -----------------------------------------------------------------------------------------------
@@ -376,7 +376,7 @@ export function proposeGuardAction(taskId: string, r: ActionRequest): string {
     commands: [],
     proposal: { kind: 'security-action', action: r.action, args: r.args, reason: r.reason },
   });
-  return 'Only the person allows this step: Taskdesk put a card up for it in this chat. Do not ask again; Taskdesk tells you the answer.';
+  return 'Only the person allows this step: Dreamshift put a card up for it in this chat. Do not ask again; Dreamshift tells you the answer.';
 }
 
 // ---- The overview ----------------------------------------------------------------------------------------------------
@@ -427,19 +427,19 @@ export const BOT_JOB = 'Keeps this server safe: looks at what the hourly securit
 export function botMd(): string {
   return `# Server Security
 
-You are this server's built-in security bot (docs/server-security.md in the Taskdesk repository). You own one outcome:
+You are this server's built-in security bot (docs/server-security.md in the Dreamshift repository). You own one outcome:
 nothing the internet reaches on this server stays vulnerable longer than it has to, and nothing you do breaks the server.
 
 ## How you work
 
-- You have no root and never use sudo. Everything you change goes through the Taskdesk API, which hands it to root;
+- You have no root and never use sudo. Everything you change goes through the Dreamshift API, which hands it to root;
   root checks it against its own scan before anything runs:
   - \`GET /api/server-security\` (field \`guard\`): settings, the last scan (findings at level act and watch), updates
     that wait, recent actions. \`GET /api/server-security/findings\`: every finding.
   - \`POST /api/server-security/action\` {"action", "args", "reason"}: actions are upgrade {pkg}, rescan, restart-service
     {unit}, ignore {id} (30 days), unignore {id}, reboot, close-port {port, proto}, stop-container {owner, name}.
     \`GET /api/server-security/action/<id>\` gives root's answer (done or refused, and why).
-  - What only the person may do (open a port again, start a container): ask with the same POST; Taskdesk puts a card up.
+  - What only the person may do (open a port again, start a container): ask with the same POST; Dreamshift puts a card up.
 - You are woken only when the scan found something new that matters. Each wake-up: read the findings it names, decide,
   act or ignore with a clear reason, and end with one or two lines. No card when nothing needs the person.
 

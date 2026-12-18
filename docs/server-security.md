@@ -1,6 +1,6 @@
 # Server Security
 
-Server Security keeps a Taskdesk server up to date and watches what the internet can reach. It is optional and recommended. You turn it on in the server's setup ("Server security": Taskdesk's card with the three choices) or in Settings › Maintenance › Server security, which shows the same on the phones' Server page.
+Server Security keeps a Dreamshift server up to date and watches what the internet can reach. It is optional and recommended. You turn it on in the server's setup ("Server security": Dreamshift's card with the three choices) or in Settings › Maintenance › Server security, which shows the same on the phones' Server page.
 
 > **No guarantee.** Server Security lowers the risk; it does not make a server secure. You stay responsible for your server and should check that what it does fits you. It never looks at your own projects, your keys or your cloud accounts.
 
@@ -15,7 +15,7 @@ The three choices in the setup:
 
 | Choice | Base layer | Bot |
 | --- | --- | --- |
-| Taskdesk takes care of it (recommended) | on | on |
+| Dreamshift takes care of it (recommended) | on | on |
 | Base layer only | on | off |
 | I'll take care of it myself | off | off |
 
@@ -52,12 +52,12 @@ Who signs and curates an update decides how long it waits:
 | --- | --- | --- |
 | Ubuntu's security pocket (`noble-security`) | none: unattended-upgrades installs it at once | Canonical builds and signs it; waiting is the bigger risk |
 | Everything else unattended-upgrades installs: Ubuntu's `-updates`, Docker, Tailscale, GitHub CLI, Node, Chrome | 3 days after the version first showed up (1 or 7 in Settings) | the window in which hijacked releases are usually found and pulled |
-| What Taskdesk itself installs from npm, PyPI or GitHub (Claude Code, connectors, Trivy) | pinned in this repository, at least 3 days old (CLAUDE.md, "Supply chain"; Trivy 7 days) | goes through review here |
+| What Dreamshift itself installs from npm, PyPI or GitHub (Claude Code, connectors, Trivy) | pinned in this repository, at least 3 days old (CLAUDE.md, "Supply chain"; Trivy 7 days) | goes through review here |
 | Your own projects, containers and images | never touched | they are yours: the scan only reports them |
 
 The server installer applies npm's `--before` cutoff to the pinned pnpm bootstrap. The app, Codex and shared Claude Code use the pnpm lockfile and repository release-age policy.
 
-How: each hourly run asks apt what a full upgrade would install without Taskdesk's pins, remembers when it first saw each new version (`/var/lib/taskdesk-security/first-seen.json`) and writes `/etc/apt/preferences.d/90-taskdesk-security-delay`: one pin per update that must still wait, holding the package at its installed version. The `apt-daily-upgrade.service` hook recalculates the pins immediately before unattended-upgrades. If that calculation fails, systemd skips the install and retries at the next scheduled run. Nothing new is ever added as a package source. What waits and what may go in: `/var/lib/taskdesk-security/updates.json`. With Server Security off, the pin file is removed and updates go in as before.
+How: each hourly run asks apt what a full upgrade would install without Dreamshift's pins, remembers when it first saw each new version (`/var/lib/taskdesk-security/first-seen.json`) and writes `/etc/apt/preferences.d/90-taskdesk-security-delay`: one pin per update that must still wait, holding the package at its installed version. The `apt-daily-upgrade.service` hook recalculates the pins immediately before unattended-upgrades. If that calculation fails, systemd skips the install and retries at the next scheduled run. Nothing new is ever added as a package source. What waits and what may go in: `/var/lib/taskdesk-security/updates.json`. With Server Security off, the pin file is removed and updates go in as before.
 
 **Reboots** happen only inside the reboot window (Settings, 03:00–05:00 by default), only when no chat works and nobody is logged in (`scripts/server/auto-reboot.sh`, set up by the first run). None while Server Security is paused.
 
@@ -83,10 +83,10 @@ The only way the Server Security bot, or the app, changes anything. The service 
 | --- | --- | --- | --- |
 | `upgrade` a package | yes | yes | installed, offered by the server's own sources, past the delay; within the delay only in an emergency |
 | `rescan` | yes | yes | none |
-| `restart-service` | yes | yes | only Taskdesk's own units |
+| `restart-service` | yes | yes | only Dreamshift's own units |
 | `ignore` a finding (30 days) | yes | yes | in the last scan, a reason, never a KEV finding |
 | `reboot` | only for a known exploited kernel (in 10 min) | when a reboot is pending (in 1 min) | a reboot is pending; else the window does it |
-| `close-port` | only in an emergency | yes | open to the internet; never SSH (22) or the Taskdesk network's ports |
+| `close-port` | only in an emergency | yes | open to the internet; never SSH (22) or the Dreamshift network's ports |
 | `stop-container` | only in an emergency | yes | running; system or rootless Docker |
 | `open-port`, `start-container`, `unignore` | no (except `unignore`) | yes | undo the broker's own steps |
 
@@ -98,7 +98,7 @@ Who asked (`by`) is set by the service from the caller. On a server with several
 
 ## The bot
 
-With "Taskdesk takes care of it" (mode `full`) Taskdesk makes one Bot, **Server Security**, owned by the admin who chose it. It runs on a cheap model and is never on a schedule: every few minutes the service compares the last scan with what the bot already saw, and wakes it only when there is something new that matters: a new `act` finding, a port newly open to the internet, new scan errors, or a scan older than 3 hours (once). Nothing new, no model call. Its instructions are `bot.md` in its folder; you can change them like any Bot's.
+With "Dreamshift takes care of it" (mode `full`) Dreamshift makes one Bot, **Server Security**, owned by the admin who chose it. It runs on a cheap model and is never on a schedule: every few minutes the service compares the last scan with what the bot already saw, and wakes it only when there is something new that matters: a new `act` finding, a port newly open to the internet, new scan errors, or a scan older than 3 hours (once). Nothing new, no model call. Its instructions are `bot.md` in its folder; you can change them like any Bot's.
 
 It works only through the API, as any admin's agent could:
 
@@ -108,7 +108,7 @@ It works only through the API, as any admin's agent could:
 | `GET /api/server-security/findings` | every finding |
 | `POST /api/server-security/action` `{action, args, reason}` | a request for the broker; from an agent it counts as the bot's (its narrower rules) |
 | `GET /api/server-security/action/<id>` | root's answer: done or refused, why, how to undo |
-| `POST /api/server-security/settings` `{mode, delayDays, rebootWindow, emergency, pauseHours}` | the person's own click only; from an agent it puts up Taskdesk's card with the three choices (the setup does this) |
+| `POST /api/server-security/settings` `{mode, delayDays, rebootWindow, emergency, pauseHours}` | the person's own click only; from an agent it puts up Dreamshift's card with the three choices (the setup does this) |
 
 `open-port` and `start-container` asked by an agent put a card up instead; the person's click sends them as the person's.
 

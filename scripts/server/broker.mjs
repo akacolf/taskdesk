@@ -105,7 +105,7 @@ export function decide(req, ctx) {
 
     case 'restart-service': {
       const unit = String(a.unit ?? '');
-      if (!UNIT.test(unit)) return refuse('only Taskdesk’s own services can be restarted');
+      if (!UNIT.test(unit)) return refuse('only Dreamshift’s own services can be restarted');
       return { ok: true, message: `${unit} restarted`, run: [['systemctl', 'restart', unit]] };
     }
 
@@ -145,7 +145,7 @@ export function decide(req, ctx) {
         if (bot) return refuse('opening a port again is the person’s choice');
         return { ok: true, message: `${key} no longer blocked by Server Security`, run: [['ufw', 'delete', 'deny', `${port}/${proto}`]] };
       }
-      if (KEEP_OPEN.has(key)) return refuse(`${key} is how people reach this server (SSH or the Taskdesk network): never closed by Server Security`);
+      if (KEEP_OPEN.has(key)) return refuse(`${key} is how people reach this server (SSH or the Dreamshift network): never closed by Server Security`);
       const open = (ctx.scan?.ports ?? []).some((p) => p.proto === proto && p.port === port && p.exposure === 'open');
       if (!open) return refuse(`${key} is not open to the internet`);
       let e = null;

@@ -10,11 +10,11 @@ import { ago } from "./md.tsx";
 import { Input } from "./components/ui/input.tsx";
 
 export const MODE_LABEL: Record<GuardMode, string> = {
-  full: "Taskdesk takes care of it (recommended)",
+  full: "Dreamshift takes care of it (recommended)",
   basic: "Base layer only",
   off: "I'll take care of it myself",
 };
-const STATE_LABEL: Record<GuardMode, string> = { full: "Taskdesk takes care of it", basic: "Base layer only", off: "Off" };
+const STATE_LABEL: Record<GuardMode, string> = { full: "Dreamshift takes care of it", basic: "Base layer only", off: "Off" };
 export const NO_GUARANTEE = "No guarantee: Server Security lowers the risk, it does not make a server secure. You stay responsible for your server.";
 
 /** The scan in one line ("checked 12 min ago · 2 need action · 14 to watch"). Pure. */
@@ -78,7 +78,7 @@ export function ServerSecurity({ openTask }: { openTask: (id: string) => void })
       <SetRow label={tr("This server")}>
         <Badge tone={st.mode === "off" ? "neutral" : paused ? "warn" : "ok"}>{paused ? tr("Paused until {time}", { time: new Date(st.pausedUntil).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) }) : tr(STATE_LABEL[st.mode])}</Badge>
       </SetRow>
-      <SetRow label={tr("Who takes care of it")} status={err ? <span className="bad">{err}</span> : undefined} tip={tr("Base layer: firewall and SSH rules, security updates, other updates after a safety delay, reboots only at night, an hourly scan. With Taskdesk taking care of it, a Server Security bot also fixes what matters. It never gets root")}>
+      <SetRow label={tr("Who takes care of it")} status={err ? <span className="bad">{err}</span> : undefined} tip={tr("Base layer: firewall and SSH rules, security updates, other updates after a safety delay, reboots only at night, an hourly scan. With Dreamshift taking care of it, a Server Security bot also fixes what matters. It never gets root")}>
         <Select ariaLabel={tr("Who takes care of it")} value={st.mode} onChange={(mode) => !busy && save({ mode: mode as GuardMode })} options={Object.entries(MODE_LABEL).map(([value, label]) => ({ value, label: tr(label), short: tr(STATE_LABEL[value as GuardMode]) }))} />
       </SetRow>
       {st.mode !== "off" && (

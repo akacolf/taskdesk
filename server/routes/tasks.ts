@@ -742,7 +742,7 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
       return { status: 200, body: { ok: true } };
     }
     await applyGuardSettings({ mode: c.mode }, ctx.person ?? null);
-    void send(task.id, `${userName()} chose: ${c.label}. ${c.mode === 'off' ? 'Nothing changes; mark the setup item security as declined.' : 'Taskdesk hardens the server first when it is not yet, then scans. Check `GET /api/server-security` between items and report in a few short lines when hardened (and how SSH is reached, and the ports open to the internet).'}`, 'continue', 'system');
+    void send(task.id, `${userName()} chose: ${c.label}. ${c.mode === 'off' ? 'Nothing changes; mark the setup item security as declined.' : 'Dreamshift hardens the server first when it is not yet, then scans. Check `GET /api/server-security` between items and report in a few short lines when hardened (and how SSH is reached, and the ports open to the internet).'}`, 'continue', 'system');
     return { status: 200, body: { ok: true } };
   }
   if (p.kind === 'security-action') {

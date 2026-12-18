@@ -58,7 +58,7 @@ final class ServerGuardTests: XCTestCase {
 
     func testWords() throws {
         let g = try XCTUnwrap(try decode(answer).guardInfo)
-        XCTAssertEqual(ServerGuard.status(g, now: now), "Taskdesk takes care of it")
+        XCTAssertEqual(ServerGuard.status(g, now: now), "Dreamshift takes care of it")
         var off = g
         off.settings.mode = "off"
         off.settings.pausedUntil = now + 1

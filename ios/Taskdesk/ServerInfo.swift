@@ -345,7 +345,7 @@ enum ServerGuard {
     /// The three choices of the setup, recommended first (server/securityguard.ts `MODE_CHOICES`).
     struct Mode: Equatable { var id: String; var label: String }
     static let modes: [Mode] = [
-        Mode(id: "full", label: "Taskdesk takes care of it (recommended)"), // i18n-ignore: tr() where shown
+        Mode(id: "full", label: "Dreamshift takes care of it (recommended)"), // i18n-ignore: tr() where shown
         Mode(id: "basic", label: "Base layer only"), // i18n-ignore: tr() where shown
         Mode(id: "off", label: "I'll take care of it myself"), // i18n-ignore: tr() where shown
     ]
@@ -355,12 +355,12 @@ enum ServerGuard {
 
     static func paused(_ s: ServerSecurity.Settings, now: Double = nowMs) -> Bool { s.pausedUntil > now }
 
-    /// "Off", "Base layer only", "Taskdesk takes care of it", or "Paused until <time>" while paused (not when off).
+    /// "Off", "Base layer only", "Dreamshift takes care of it", or "Paused until <time>" while paused (not when off).
     static func status(_ g: ServerSecurity.Guard, now: Double = nowMs, time: (Double) -> String = ServerGuard.dateTime) -> String {
         let s = g.settings
         if s.mode != "off", paused(s, now: now) { return tr("Paused until {time}", ["time": time(s.pausedUntil)]) }
         switch s.mode {
-        case "full": return tr("Taskdesk takes care of it")
+        case "full": return tr("Dreamshift takes care of it")
         case "basic": return tr("Base layer only")
         default: return tr("Off")
         }
