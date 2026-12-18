@@ -637,7 +637,7 @@
   "{name} deleted.": "Se ha eliminado {name}.",
   "The item": "El elemento",
   "No chat runs on your computer: close it whenever you like.": "No hay ningún chat ejecutándose en tu ordenador: ciérralo cuando quieras.",
-  "Moving 1 chat to the server: working ones finish their step, push and go on there (up to a minute).": "Moviendo 1 chat al servidor: los que están trabajando terminan su paso, suben los cambios y siguen allí (hasta un minuto).",
+  "Moving 1 chat to the server: the working one finishes its step, pushes and goes on there (up to a minute).": "Moviendo 1 chat al servidor: el que está trabajando termina su paso, sube los cambios y sigue allí (hasta un minuto).",
   "Moving {n} chats to the server: working ones finish their step, push and go on there (up to a minute).": "Moviendo {n} chats al servidor: los que están trabajando terminan su paso, suben los cambios y siguen allí (hasta un minuto).",
   "Moving 1 chat to the server.": "Moviendo 1 chat al servidor.",
   "Moving {n} chats to the server.": "Moviendo {n} chats al servidor.",

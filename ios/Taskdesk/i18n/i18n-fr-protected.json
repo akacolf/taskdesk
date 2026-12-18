@@ -275,7 +275,7 @@
   "no answer": "aucune réponse",
   "End the computer access now": "Mettre fin à l’accès à l’ordinateur maintenant",
   "No chat runs on your computer: close it whenever you like.": "Aucune discussion ne tourne sur votre ordinateur : vous pouvez le fermer quand vous voulez.",
-  "Moving 1 chat to the server: working ones finish their step, push and go on there (up to a minute).": "Transfert d’1 discussion vers le serveur : les discussions en cours terminent leur étape, poussent et continuent là-bas (jusqu’à une minute).",
+  "Moving 1 chat to the server: the working one finishes its step, pushes and goes on there (up to a minute).": "Transfert d’1 discussion vers le serveur : celle qui travaille termine son étape, pousse et continue là-bas (jusqu’à une minute).",
   "Moving {n} chats to the server: working ones finish their step, push and go on there (up to a minute).": "Transfert de {n} discussions vers le serveur : celles en cours terminent leur étape, poussent et continuent là-bas (jusqu’à une minute).",
   "Moving 1 chat to the server.": "Transfert d’1 discussion vers le serveur.",
   "Moving {n} chats to the server.": "Transfert de {n} discussions vers le serveur.",

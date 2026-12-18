@@ -637,7 +637,7 @@
   "{name} deleted.": "{name} gelöscht.",
   "The item": "Der Eintrag",
   "No chat runs on your computer: close it whenever you like.": "Auf deinem Computer läuft kein Chat: Klapp ihn zu, wann du willst.",
-  "Moving 1 chat to the server: working ones finish their step, push and go on there (up to a minute).": "Verschiebe 1 Chat auf den Server: Arbeitende beenden ihren Schritt, pushen und machen dort weiter (bis zu einer Minute).",
+  "Moving 1 chat to the server: the working one finishes its step, pushes and goes on there (up to a minute).": "Verschiebe 1 Chat auf den Server: Der arbeitende beendet seinen Schritt, pusht und macht dort weiter (bis zu einer Minute).",
   "Moving {n} chats to the server: working ones finish their step, push and go on there (up to a minute).": "Verschiebe {n} Chats auf den Server: Arbeitende beenden ihren Schritt, pushen und machen dort weiter (bis zu einer Minute).",
   "Moving 1 chat to the server.": "Verschiebe 1 Chat auf den Server.",
   "Moving {n} chats to the server.": "Verschiebe {n} Chats auf den Server.",

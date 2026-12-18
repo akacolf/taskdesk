@@ -447,7 +447,7 @@ export const FR_PAGES: Record<string, string> = {
   "{n} needs attention": "{n} requiert votre attention",
   "{n} note imported from the models' own memories.": "{n} note importée depuis la mémoire propre des modèles.",
   "{n} notes imported from the models' own memories.": "{n} notes importées depuis la mémoire propre des modèles.",
-  "{n} pair that look like duplicates": "{n} paire qui ressemble à un doublon",
+  "{n} pair that looks like duplicates": "{n} paire qui ressemble à un doublon",
   "{n} pairs that look like duplicates": "{n} paires qui ressemblent à des doublons",
   "{n} subagent running": "{n} sous-agent en cours",
   "{n} subagents running": "{n} sous-agents en cours",

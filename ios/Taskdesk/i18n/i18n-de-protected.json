@@ -275,7 +275,7 @@
   "no answer": "keine Antwort",
   "End the computer access now": "Den Computerzugriff jetzt beenden",
   "No chat runs on your computer: close it whenever you like.": "Auf deinem Computer läuft kein Chat: Klapp ihn zu, wann du willst.",
-  "Moving 1 chat to the server: working ones finish their step, push and go on there (up to a minute).": "1 Chat wird auf den Server verschoben: Laufende beenden ihren Schritt, pushen und machen dort weiter (bis zu einer Minute).",
+  "Moving 1 chat to the server: the working one finishes its step, pushes and goes on there (up to a minute).": "1 Chat wird auf den Server verschoben: Der arbeitende beendet seinen Schritt, pusht und macht dort weiter (bis zu einer Minute).",
   "Moving {n} chats to the server: working ones finish their step, push and go on there (up to a minute).": "{n} Chats werden auf den Server verschoben: Laufende beenden ihren Schritt, pushen und machen dort weiter (bis zu einer Minute).",
   "Moving 1 chat to the server.": "1 Chat wird auf den Server verschoben.",
   "Moving {n} chats to the server.": "{n} Chats werden auf den Server verschoben.",
