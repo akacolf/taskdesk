@@ -162,3 +162,15 @@ test('ask_user: the same question again while its card is open keeps that card (
   await tool('ask_user').handler({ question: 'What would you like help with first?', options: [{ label: 'Work on code' }] });
   assert.equal(card(t.id, first.id).closed, 'Replaced by a newer card.');
 });
+
+test('hasOpenCard: an open proposal card counts (until answered or rewound), so the card nudge never asks for a duplicate (#5194)', () => {
+  const task = newTask();
+  assert.equal(store.hasOpenCard(task.id), false);
+  const p = store.addEvent(task.id, { kind: 'ask', question: 'How should Dreamshift keep this server safe?', options: [], links: [], commands: [], proposal: { kind: 'security-mode' } }) as Ask;
+  assert.equal(openAsks(task.id).length, 0, 'openAsks still leaves proposal cards out');
+  assert.equal(store.hasOpenCard(task.id), true);
+  store.patchEvent(task.id, p.id, { hidden: true });
+  assert.equal(store.hasOpenCard(task.id), false, 'a rewound proposal card does not suppress the nudge');
+  store.patchEvent(task.id, p.id, { hidden: false, answered: true });
+  assert.equal(store.hasOpenCard(task.id), false);
+});
