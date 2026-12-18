@@ -362,3 +362,15 @@ test('fallbackUsage preserves recent non-expired windows when live usage is empt
   assert.deepEqual(out, [10, 20, 30, 40, 50, 60]);
   assert.ok(peak <= 2);
 });
+
+test('a provider hint that names the app has its German, Spanish and French text: the apps look it up by its English words', async () => {
+  const { KINDS } = await import('./providers.ts');
+  const { DE_SERVER } = await import('../web/i18n/de/server.ts');
+  const { ES_SERVER } = await import('../web/i18n/es/server.ts');
+  const { FR_SERVER } = await import('../web/i18n/fr/server.ts');
+  for (const [kind, info] of Object.entries(KINDS)) {
+    // The rename (#4736) changed the keys to Dreamshift but not three hints written as Taskdesk\'s: they showed in English.
+    if (!info.hint || !/Dreamshift|Taskdesk/.test(info.hint)) continue;
+    for (const [lang, table] of [['de', DE_SERVER], ['es', ES_SERVER], ['fr', FR_SERVER]] as const) assert.ok(table[info.hint], `${kind}: no ${lang} text for "${info.hint}"`);
+  }
+});

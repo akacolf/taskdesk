@@ -212,7 +212,7 @@ function once(fn: () => Promise<{ ok: boolean; error?: string }>) {
 export function setGuardHere(on: unknown): Promise<{ ok: boolean; error?: string }> {
   if (typeof on !== 'boolean') return Promise.resolve({ ok: false, error: 'on must be true or false.' });
   if (guardOn(load()) === on) return Promise.resolve({ ok: true });
-  if (confirmHere === helperConfirm && !hasHelper()) return Promise.resolve({ ok: false, error: 'The Touch ID helper is missing on this computer: run Taskdesk\'s install.sh there.' });
+  if (confirmHere === helperConfirm && !hasHelper()) return Promise.resolve({ ok: false, error: 'The Touch ID helper is missing on this computer: run Dreamshift\'s install.sh there.' });
   return once(async () => {
     const paired = !!load().key;
     const yes = await confirmHere(
@@ -232,7 +232,7 @@ export function setGuardHere(on: unknown): Promise<{ ok: boolean; error?: string
  *  as it is (on: approvals then only here). */
 export function forgetPhoneHere(): Promise<{ ok: boolean; error?: string }> {
   if (!load().key) return Promise.resolve({ ok: true });
-  if (confirmHere === helperConfirm && !hasHelper()) return Promise.resolve({ ok: false, error: 'The Touch ID helper is missing on this computer: run Taskdesk\'s install.sh there.' });
+  if (confirmHere === helperConfirm && !hasHelper()) return Promise.resolve({ ok: false, error: 'The Touch ID helper is missing on this computer: run Dreamshift\'s install.sh there.' });
   return once(async () => {
     const yes = await confirmHere({ title: 'Dreamshift: forget the paired phone?', info: 'This computer then no longer takes approvals from that phone, and website logins are no longer approved here. The Computer guard stays as it is; pair again on the phone any time.', button: 'Forget with Touch ID' });
     if (!yes) return { ok: false, error: 'Not confirmed on the computer.' };

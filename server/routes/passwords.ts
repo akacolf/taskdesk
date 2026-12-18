@@ -78,7 +78,7 @@ export async function readMacFile(person: string | null, taskId: string, macPath
   const p = typeof macPath === 'string' ? macPath.trim() : '';
   if (!p || p.length > 1024 || !(p.startsWith('/') || p.startsWith('~/') || WIN_FILE.test(p)) || /[\0\n\r]/.test(p)) throw new Error('macPath: an absolute path on the computer (or ~/…).');
   // Dreamshift's own files there (the guard and logins keys, tokens, its own tasks) are never read this way.
-  if (OWN_FILES.test(p)) throw new Error('Taskdesk\'s own files on the computer stay there.');
+  if (OWN_FILES.test(p)) throw new Error('Dreamshift\'s own files on the computer stay there.');
   const m = resolveMac(person, typeof mac === 'string' ? mac : null);
   if (!m.ok) throw new Error(m.error);
   if (!m.online) throw new Error(`${m.name} is not connected.`);
@@ -105,7 +105,7 @@ async function trashMacFile(person: string | null, taskId: string, macPath: stri
   const m = resolveMac(person, typeof mac === 'string' ? mac : null);
   if (!m.ok || !m.online) return 'the computer is not connected';
   const p = macPath.trim();
-  if (OWN_FILES.test(p)) return 'Taskdesk\'s own files stay on the computer';
+  if (OWN_FILES.test(p)) return 'Dreamshift\'s own files stay on the computer';
   if (computerPlatform(person, m.id) === 'windows') return recycleWindowsFile({ person, taskId, mac: m.id, by: `move ${p} to the Recycle Bin after the password import` }, p).catch((e) => (e as Error).message);
   const script = macTrashScript(p);
   const r = await execOnMac(person, { script, cwd: '~', taskId, label: `move ${p} to the Trash after the password import`, timeoutMs: 60_000, maxBytes: 4096, mac: m.id });

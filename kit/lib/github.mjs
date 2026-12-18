@@ -417,7 +417,7 @@ export async function githubCommand(sub, flags = {}) {
     // On a server (the service passes --only-app every 30 minutes) any GitHub login that did not come through the app
     // is signed out. The person's own computer keeps whatever login they chose there (gh auth login, VS Code, ...).
     const dropped = flags.onlyApp ? onlyAppLogin() : 'ok'
-    if (dropped === 'removed') console.log('Signed out a GitHub login that did not come through Taskdesk\'s GitHub App (only that way is allowed).')
+    if (dropped === 'removed') console.log('Signed out a GitHub login that did not come through Dreamshift\'s GitHub App (only that way is allowed).')
     const r = await refresh({ force: !!flags.force })
     const ended = r === 'expired' || r === 'other-app'
     if (!flags.quiet || ended) console.log(r === 'expired' ? 'The GitHub sign-in ended: sign in again (taskdesk github login).' : r === 'other-app' ? 'The GitHub sign-in ended: it was made with another GitHub App than the one set now. Sign in again (taskdesk github login).' : r)
