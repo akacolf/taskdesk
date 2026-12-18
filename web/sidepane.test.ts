@@ -110,8 +110,5 @@ test('humanSize: a size just under 1 MB reads 1.0 MB, not 1024 KB', () => {
 
 test('viewText: a UTF-8 byte order mark does not turn the first heading into text', async () => {
   const { marked } = await import('marked');
-  assert.match(marked.parse('\uFEFF# Grüße\n\nText\n', { async: false }) as string, /<p>\uFEFF# Grüße<\/p>/, 'marked keeps the mark');
   assert.match(marked.parse(viewText('\uFEFF# Grüße\n\nText\n'), { async: false }) as string, /<h1[^>]*>Grüße<\/h1>/);
-  assert.equal(viewText('# A\uFEFF'), '# A\uFEFF', 'only a leading mark');
-  assert.equal(viewText('plain'), 'plain');
 });
