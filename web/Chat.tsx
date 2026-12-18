@@ -97,7 +97,7 @@ import { useHasStream, useStream } from "./streamstore.ts";
 import { StackRow } from "./Stack.tsx";
 import { QuestionThread } from "./CardQA.tsx";
 import { EmbeddedChat, owns, useOwns } from "./chatowner.ts";
-import { headline } from "./headline.ts";
+import { headline, plainLine } from "./headline.ts";
 
 /** An "Explain" click as a short message: only what it asks about, not the whole instruction to the agent. */
 function explainText(text: string): string {
@@ -748,7 +748,7 @@ export function AskCard({
           <span className="card-icon">
             <I.question />
           </span>
-          <span className="fold-q">{ev.question}</span>
+          <span className="fold-q">{plainLine(ev.question)}</span>
           {!ev.closed && by && <span className="card-by">{tr("Answered by {name}", { name: nameOrYou(by) })}</span>}
           {notRun > 0 && <Badge tone="warn" size="sm" className="not-run">{notRun === 1 && ev.commands.length === 1 ? tr("Command not run") : tr("{n} of {count} commands not run", { n: notRun, count: ev.commands.length })}</Badge>}
           <span className="chev">

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { headline, noMarks } from "./headline.ts";
+import { headline, noMarks, plainLine } from "./headline.ts";
 
 test("a name with underscores keeps them", () => {
   assert.equal(headline("Fixed the `parse_date` helper in date_utils.ts. 3 tests fixed."), "Fixed the parse_date helper in date_utils.ts.");
@@ -27,4 +27,9 @@ test("inline code keeps its signs, only its backticks go", () => {
   assert.equal(headline("Moved `__main__.py` into `src/`. Then more."), "Moved __main__.py into src/.");
   assert.equal(noMarks("**Shipped** `_private` and _this_"), "Shipped _private and this");
   assert.equal(noMarks("a `b\nc `__init__.py` _x_"), "a b\nc __init__.py x");
+});
+
+test("plainLine: a folded card's question without its marks, on one line", () => {
+  assert.equal(plainLine("Ship **it** now?"), "Ship it now?");
+  assert.equal(plainLine("## Rename `user_id`?\n\n> in #4512"), "Rename user_id? in #4512");
 });

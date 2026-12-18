@@ -11,6 +11,16 @@ export function noMarks(text: string): string {
     .join("");
 }
 
+/** A Markdown text as one plain line, for a folded card: heading and quote marks at a line's start, emphasis and
+ *  backticks out (`noMarks`), line breaks as spaces. "## Ship **it**?" reads "Ship it?". */
+export function plainLine(md: string): string {
+  return md
+    .split("\n")
+    .map((l) => noMarks(l.replace(/^\s*(?:>\s*|#{1,6}(?:\s+|$))*/, "")).trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** The first sentence of a summary as plain text, for a one-line preview. A list mark ahead of it (`-`, `+`, `1.`, `2)`)
  *  goes with the heading and quote marks: "1. Fixed the bug." reads "Fixed the bug.", not "1.". */
 export function headline(md: string): string {
