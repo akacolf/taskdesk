@@ -14,7 +14,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { SECURITY_DIR, SECURITY_STATUS, requestSecurity, serverSecurity } from './serversecurity.ts';
+import { SECURITY_DIR, SECURITY_STATUS, requestSecurity, securityDone, serverSecurity } from './serversecurity.ts';
 import { addEvent, createTask, getEvents, getTask, updateTask, type Task } from './store.ts';
 import type { Bot } from './bots.ts';
 import { getPerson } from './people.ts';
@@ -156,6 +156,62 @@ export function proposeGuardMode(taskId: string): string {
     proposal: { kind: 'security-mode' },
   });
   return 'Only the person chooses this: Dreamshift put its card with the three choices up in this chat (do not make one of your own). Dreamshift tells you the answer.';
+}
+
+// ---- Servers from before Server Security -------------------------------------------------------------------------
+
+const offeredFile = (dir: string) => path.join(dir, 'offered.json');
+/** The chat the card goes into when the admin's setup chat is gone (not the bot's, which mode full makes). */
+export const OFFER_TITLE = 'Keep this server safe';
+
+/**
+ * Whether a server updated from before Server Security (0.5.x) should get the three choices now (#5178). Its setup
+ * item `security` is already done (the old hardening), so the setup never asks, and the mode stays off without
+ * anyone choosing it. Asked once: only while nobody chose a mode, the setup's step is done (hardened, or marked done)
+ * and no admin declined it, and never again once offered. Pure.
+ */
+export function wantsUpdateOffer(o: { installed: boolean; settings: GuardSettings; offered: boolean; setupDone: boolean; declined: boolean }): boolean {
+  return o.installed && !o.offered && o.settings.mode === 'off' && !o.settings.chosenAt && o.setupDone && !o.declined;
+}
+
+/**
+ * Put Server Security's card (proposeGuardMode) up once for a server updated from before it (wantsUpdateOffer): in the
+ * first admin's setup chat while it is still there, else in a chat of its own. Any answer, "Not now" too, ends it.
+ * Returns the chat's id, or null when there is nothing to ask.
+ */
+export async function offerToUpdatedServer(dir = SECURITY_DIR, now = Date.now()): Promise<string | null> {
+  if (fs.existsSync(offeredFile(dir))) return null;
+  const { listPeople } = await import('./people.ts');
+  const { loadStored } = await import('./setupitems.ts');
+  const admin = listPeople().find((p) => p.admin);
+  if (!admin) return null;
+  const admins = listPeople().filter((p) => p.admin).map((p) => loadStored(p.id));
+  const setupDone = securityDone(serverSecurity()) || admins.some((s) => !!s.done.security);
+  const declined = admins.some((s) => !!s.declined?.security);
+  if (!wantsUpdateOffer({ installed: guardInstalled(), settings: readGuardSettings(dir, now), offered: false, setupDone, declined })) return null;
+  const own = loadStored(admin.id).task;
+  const setup = own ? getTask(own) : undefined;
+  let taskId = setup && setup.status !== 'archived' && setup.owner === admin.id ? setup.id : null;
+  // Its agent is at work in it: the card waits for the next tick rather than cutting into the turn.
+  if (setup && taskId && (setup.busy || setup.status === 'working')) return null;
+  // Noted before the card goes up: a crash in between leaves it unasked rather than asked twice.
+  writeAtomic(offeredFile(dir), `${JSON.stringify({ at: now, person: admin.id })}\n`, 0o640);
+  if (!taskId) {
+    const { draftModel, homeFor } = await import('./inboxmanager.ts');
+    const model = await draftModel(admin.id);
+    const task = createTask({
+      prompt: `${BOT_NAME}: this server was set up before Server Security existed. Dreamshift asks the admin once how it should keep the server safe (the card in this chat); answer their choice briefly.`,
+      cwd: homeFor(admin.id),
+      provider: model.provider,
+      model: model.model,
+      title: OFFER_TITLE,
+      owner: admin.id,
+    });
+    taskId = task.id;
+  }
+  proposeGuardMode(taskId);
+  updateTask(taskId, { status: 'input', pending: null });
+  return taskId;
 }
 
 // ---- What root wrote -----------------------------------------------------------------------------------------------
