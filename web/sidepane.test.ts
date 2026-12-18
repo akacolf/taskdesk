@@ -108,6 +108,14 @@ test('humanSize: a size just under 1 MB reads 1.0 MB, not 1024 KB', () => {
   assert.equal(humanSize(1.5 * 1024 * 1024), '1.5 MB');
 });
 
+test('humanSize: from 1 GB on the size reads in GB, not thousands of MB', () => {
+  assert.equal(humanSize(1023.9 * 1024 * 1024), '1023.9 MB');
+  assert.equal(humanSize(1023.96 * 1024 * 1024), '1.0 GB');
+  assert.equal(humanSize(1024 ** 3), '1.0 GB');
+  assert.equal(humanSize(5 * 1024 ** 3), '5.0 GB');
+  assert.equal(humanSize(12.34 * 1024 ** 3), '12.3 GB');
+});
+
 test('viewText: a UTF-8 byte order mark does not turn the first heading into text', async () => {
   const { marked } = await import('marked');
   assert.match(marked.parse(viewText('\uFEFF# Grüße\n\nText\n'), { async: false }) as string, /<h1[^>]*>Grüße<\/h1>/);
