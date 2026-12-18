@@ -25,3 +25,5 @@ If the store cannot read a chat's history, `syncCardTodos` keeps its linked issu
 CSV import, ClickUp's dates (#4696): its date columns are Unix times, and ClickUp keeps a day without a time at 4:00 in the zone of the person who set it. `csvDate` reads such a time as the day in `tz`, the person's zone (`personZone`, Settings `timeZone`), which `importCsv` and `previewCsv` pass (the route gives the preview the person); without a known zone the service's own, as before. Test in `server/issueimport.test.ts` (the file runs in UTC, the person in India).
 
 See also (notes that name the same files; read them before you change shared rules): `http-server-routes`, `android-app`, `cards-iphone`.
+
+CSV import, year-first dates: `csvDate` reads a date that starts with a four-digit year as year, month, day, whatever the separator (ISO, unpadded `2026-1-5`, Excel's `2026/12/16` in Japan, China and Taiwan, Korean `2026. 12. 16.`, `2026年12月16日`); without it such a due or created date was dropped. Test in `server/issueimport.test.ts`.

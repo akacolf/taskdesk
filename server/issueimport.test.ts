@@ -165,6 +165,12 @@ test('CSV: separators, quotes, the columns of Jira, Asana and Trello, dates and 
   const leadingBlankLines = parseCsv('\uFEFF \r\n\r\nTitle;Description\r\nBuy milk, eggs and bread;For Friday\r\n');
   assert.deepEqual(fromCsv(leadingBlankLines, 'shopping.csv').items.map((i) => i.text), ['Buy milk, eggs and bread'], 'leading blank lines do not hide the CSV header');
   assert.deepEqual(['2026-12-16', '16/Dec/26 10:00 AM', '12/16/2026', '16.12.2026', 'Dec 16, 2026', 'soon'].map((d) => csvDate(d)), ['2026-12-16', '2026-12-16', '2026-12-16', '2026-12-16', '2026-12-16', null]);
+  // Year first is always year, month, day: Excel's short date in Japan, China and Taiwan, Korean, CJK, ISO unpadded.
+  assert.deepEqual(
+    ['2026/12/16', '2026/1/5 9:30', '2026. 12. 16.', '2026.12.16', '2026年12月16日', '2026-1-5'].map((d) => csvDate(d)),
+    ['2026-12-16', '2026-01-05', '2026-12-16', '2026-12-16', '2026-12-16', '2026-01-05'],
+  );
+  assert.equal(csvDate('2026/16/12'), null, 'no month 16: year first is never year, day, month');
   // Day first (UK, Europe, India): a column decides it by a first number over 12, as a spreadsheet does.
   assert.equal(csvDate('16/12/2026', true), '2026-12-16');
   assert.equal(dayFirstDates(['', '05/01/2026', '16/12/2026']), true);

@@ -419,7 +419,7 @@ export function dayFirstDates(cells: string[]): boolean {
   return slash.some((m) => +m[1] > 12) && !slash.some((m) => +m[2] > 12);
 }
 
-/** A date in the exports' forms as YYYY-MM-DD: ISO, Jira's 16/Dec/26, US 12/16/2026 (16/12/2026 with `dayFirst`, see
+/** A date in the exports' forms as YYYY-MM-DD: ISO and other year-first dates (2026/12/16, 2026. 12. 16.), Jira's 16/Dec/26, US 12/16/2026 (16/12/2026 with `dayFirst`, see
  *  dayFirstDates), German 16.12.2026, "Dec 16, 2026",
  *  and Unix time in milliseconds or seconds (ClickUp's Due Date and Date Created; the text is in its "… Text" columns),
  *  as the day it is in `tz` (the person's zone, personZone; the service's own without one). */
@@ -431,7 +431,9 @@ export function csvDate(s: string, dayFirst = false, tz?: string | null): string
     const d = new Date(wallOf(v.length === 10 ? +v * 1000 : +v, tz ?? undefined));
     return ymd(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
   }
-  let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
+  // The year first is always year, month, day: ISO, Excel's short date in Japan, China and Taiwan (2026/12/18),
+  // Korean (2026. 12. 18.) and the CJK one (2026年12月18日).
+  let m = /^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})(?!\d)/.exec(v);
   if (m) return ymd(+m[1], +m[2], +m[3]);
   m = /^(\d{1,2})\/([A-Za-z]{3})[a-z]*\/(\d{2,4})/.exec(v);
   if (m && MONTHS.includes(m[2].toLowerCase())) return ymd(+m[3], MONTHS.indexOf(m[2].toLowerCase()) + 1, +m[1]);
