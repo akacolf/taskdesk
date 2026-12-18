@@ -30,4 +30,14 @@ final class StaleListTests: XCTestCase {
         XCTAssertFalse(Store.shadowing(updating: true, fetched: true, offline: true))
         XCTAssertFalse(Store.shadowing(updating: false, fetched: false, offline: false))
     }
+
+    /// A copy weeks old names its date: with the weekday alone, three and four weeks back read the same ("Tue 01:24"),
+    /// as if from this week.
+    func testWeeksOldListNamesItsDate() {
+        let day: TimeInterval = 86_400
+        XCTAssertNotEqual(listTime(now.addingTimeInterval(-21 * day), now: now), listTime(now.addingTimeInterval(-28 * day), now: now))
+        let lastYear = now.addingTimeInterval(-400 * day)
+        XCTAssertTrue(listTime(lastYear, now: now).contains(String(Calendar.current.component(.year, from: lastYear))))
+        XCTAssertFalse(listTime(now.addingTimeInterval(-3 * day), now: now).contains(String(Calendar.current.component(.year, from: now))))
+    }
 }
