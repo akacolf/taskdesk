@@ -516,16 +516,27 @@ chown -R root:root "$KIT_DIR"
 chmod -R u+rwX,go+rX,go-w "$KIT_DIR"
 # The command on everyone's PATH: dreamshift, and its old name taskdesk until 2027-06-30 (CLI_COMPAT_UNTIL in
 # kit/lib/cliname.mjs); after that date the old link goes. A file at either path that is not our link stays.
-if { [ ! -e /usr/local/bin/dreamshift ] && [ ! -L /usr/local/bin/dreamshift ]; } || [ "$(readlink /usr/local/bin/dreamshift)" = "$KIT_DIR/bin/dreamshift" ]; then
-  ln -sfn "$KIT_DIR/bin/dreamshift" /usr/local/bin/dreamshift
+# dreamshift:cmd-links (scripts/install-server-move.test.mjs runs this block)
+# Our link points into the kit under either folder name: a link made before the folder move still points into
+# /opt/taskdesk/kit, now $KIT_DIR's old name, and is ours too (it is set to $KIT_DIR's own name below).
+CMD_BIN="${TASKDESK_TEST_ROOT:-}/usr/local/bin"
+our_cmd_link() {
+  local to
+  to="$(readlink "$CMD_BIN/$1" 2>/dev/null)" || return 1
+  [ "$to" = "$KIT_DIR/bin/$1" ] || [ "$to" = "${TASKDESK_TEST_ROOT:-}/opt/taskdesk/kit/bin/$1" ] \
+    || [ "$to" = "${TASKDESK_TEST_ROOT:-}/opt/dreamshift/kit/bin/$1" ]
+}
+if { [ ! -e "$CMD_BIN/dreamshift" ] && [ ! -L "$CMD_BIN/dreamshift" ]; } || our_cmd_link dreamshift; then
+  ln -sfn "$KIT_DIR/bin/dreamshift" "$CMD_BIN/dreamshift"
 else
-  warn "/usr/local/bin/dreamshift is not Dreamshift's: left as it is (run $KIT_DIR/bin/dreamshift)"
+  warn "$CMD_BIN/dreamshift is not Dreamshift's: left as it is (run $KIT_DIR/bin/dreamshift)"
 fi
 if [ "${TASKDESK_COMPAT_TODAY:-$(date -u +%Y%m%d)}" -le 20270630 ]; then
-  ln -sfn "$KIT_DIR/bin/taskdesk" /usr/local/bin/taskdesk
-elif [ "$(readlink /usr/local/bin/taskdesk 2>/dev/null)" = "$KIT_DIR/bin/taskdesk" ]; then
-  rm -f /usr/local/bin/taskdesk
+  ln -sfn "$KIT_DIR/bin/taskdesk" "$CMD_BIN/taskdesk"
+elif our_cmd_link taskdesk; then
+  rm -f "$CMD_BIN/taskdesk"
 fi
+# dreamshift:cmd-links end
 gw_unit_changed=0
 cmp -s "$APP/deploy/taskdesk-gateway@.service" /etc/systemd/system/taskdesk-gateway@.service || gw_unit_changed=1
 install -m 0644 "$APP/deploy/taskdesk-gateway@.service" /etc/systemd/system/taskdesk-gateway@.service
