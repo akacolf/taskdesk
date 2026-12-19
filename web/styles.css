@@ -1108,7 +1108,7 @@ div.out-row { cursor: default; }
 .rw-row { display: flex; align-items: center; gap: 12px; padding: 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); text-align: left; font-size: var(--fs-sm); }
 .rw-row.on { background: var(--surface-hover); }
 .rw-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rw-time { font-size: var(--fs-xs); color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.rw-time { flex-shrink: 0; white-space: nowrap; font-size: var(--fs-xs); color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .rw-empty, .rw-note { margin: 0; font-size: var(--fs-sm); color: var(--ink-muted); }
 .rw-facts { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); color: var(--ink-muted); }
 .rw-facts .diffstat { margin-left: 8px; }

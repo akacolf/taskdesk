@@ -1623,7 +1623,8 @@ function RewindDialog({ task, events, start, onClose, onRestored }: {
                     onClick={() => setPicked(m.id)}
                   >
                     <span className="rw-text">{short(m.text, 110)}</span>
-                    <span className="rw-time">{new Date(m.at).toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" })}</span>
+                    {/* A chat can run for days: an earlier day's message names its day, as the activity lines do. */}
+                    <span className="rw-time">{actTime(m.at)}</span>
                   </button>
                 ))}
               </div>
