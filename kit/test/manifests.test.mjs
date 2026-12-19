@@ -101,12 +101,12 @@ test('platforms: a thisMachine setup names the computers it runs on; runsOn leav
 
 test('a registry entry keeps prefixed key names; ours and a team file use UPPER_SNAKE names as they are', () => {
   const j = {
-    name: 'com.example/crm',
+    name: 'com.example/sales',
     description: 'CRM',
     version: '1.0.0',
     remotes: [{ type: 'streamable-http', url: 'https://mcp.example.com/mcp', headers: [{ name: 'X-Key', value: '{CRM_KEY}', isSecret: true, variables: { CRM_KEY: { isSecret: true, description: 'The key' } } }] }],
   }
-  assert.deepEqual(fromRegistry(j).auth.keys.map(k => k.name), ['EXAMPLE_CRM_KEY'])
+  assert.deepEqual(fromRegistry(j).auth.keys.map(k => k.name), ['SALES_CRM_KEY'])
   assert.deepEqual(fromRegistry(j, { origin: 'team' }).auth.keys.map(k => k.name), ['CRM_KEY'])
   // A registry entry's _meta is never read (a published entry cannot make itself a setup of ours).
   const sneaky = { ...j, _meta: { [META]: { thisMachine: true, auth: { kind: 'account', provider: 'google' }, category: 'money' } } }

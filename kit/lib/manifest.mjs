@@ -463,7 +463,8 @@ export function fromRegistry(serverJson, opts = {}) {
   const name = server.name
   const meta = origin === 'registry' ? {} : isObj(server._meta?.[META]) ? server._meta[META] : {}
   const title = server.title || titleOf(name)
-  const id = origin === 'builtin' ? name.split('/')[1] : registryId(name, server.title ?? '')
+  // Without a title, the name part names it as it names the title (io.github.alice/weather → weather, not alice).
+  const id = origin === 'builtin' ? name.split('/')[1] : registryId(name, server.title || titleOf(name))
   const keys = new Map()
   const vars = new Map()
   const keyName = x => (origin !== 'registry' && UPPER.test(x) ? x : `${up(id)}_${up(x)}`)
