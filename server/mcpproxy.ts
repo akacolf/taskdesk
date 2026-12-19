@@ -297,7 +297,8 @@ function oauthKey(item: Record<string, unknown> | null, name: string, url: strin
   return Object.keys(all).find((k) => k.split('|')[0] === name && norm(all[k].serverUrl) === norm(url)) ?? null;
 }
 
-/** OAuth for an HTTP connector with this Mac's login. A refresh is written back, so Claude Code here keeps working. */
+/** OAuth for an HTTP connector with this computer's Claude Code login (the Keychain on a Mac, ~/.claude/.credentials.json
+ *  elsewhere: readLive). A refresh is written back, so Claude Code here keeps working. */
 export function keychainAuth(name: string, url: string): OAuthClientProvider {
   let kept: OAuthEntry | null = null; // a refresh the Keychain did not take
   // The SDK reads redirectUrl and clientMetadata sync, after it awaited clientInformation(): the last read's value.
@@ -348,11 +349,11 @@ export function keychainAuth(name: string, url: string): OAuthClientProvider {
       }
     },
     redirectToAuthorization() {
-      throw new Error(isServer() ? `${name} needs a new login on the server: in Dreamshift ⇧M → Sign in to a connector, pick ${name}.` : `${name} needs a new login on the Mac: open Claude Code there, run /mcp and pick ${name}.`);
+      throw new Error(isServer() ? `${name} needs a new login on the server: in Dreamshift ⇧M → Sign in to a connector, pick ${name}.` : `${name} needs a new login on this computer: open Claude Code on it, run /mcp and pick ${name}.`);
     },
     saveCodeVerifier() {},
     codeVerifier() {
-      throw new Error(`${name} needs a new login on ${isServer() ? 'the server' : 'the Mac'}.`);
+      throw new Error(`${name} needs a new login on ${isServer() ? 'the server' : 'this computer'}.`);
     },
   };
 }

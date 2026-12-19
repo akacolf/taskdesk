@@ -260,3 +260,10 @@ test('rotating OAuth headers opens a fresh upstream connection while reusing the
     srv.close();
   }
 });
+
+test('a connector login that ran out names this computer, not a Mac (the same on Windows and Linux)', async () => {
+  const { keychainAuth } = await import('./mcpproxy.ts');
+  const auth = keychainAuth('notion', 'https://mcp.example.com/mcp');
+  assert.throws(() => auth.redirectToAuthorization(new URL('https://example.com/authorize')), /needs a new login on this computer: open Claude Code on it, run \/mcp and pick notion\./);
+  assert.throws(() => auth.codeVerifier(), /notion needs a new login on this computer\./);
+});
