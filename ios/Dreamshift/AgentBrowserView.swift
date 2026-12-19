@@ -91,10 +91,10 @@ struct AgentBrowserView: View {
         for x in (routes?.sites ?? [:]).values { counts[x, default: 0] += 1 }
         var parts: [String] = []
         if let homeIp {
-            parts.append(!homeIp.set ? tr("Not set up") : homeIp.always ? tr("On for every site") : tr("On for {n} sites", ["n": counts["careful"] ?? 0]))
+            parts.append(!homeIp.set ? tr("Not set up") : homeIp.always ? tr("On for every site") : counts["careful"] == 1 ? tr("On for 1 site") : tr("On for {n} sites", ["n": counts["careful"] ?? 0]))
         }
         parts += counts.filter { $0.key != "careful" }.sorted { $0.key < $1.key } // i18n-ignore: id
-            .map { tr("{n} sites through {exit}", ["n": $0.value, "exit": BrowserSites.exitName($0.key, short: true)]) }
+            .map { $0.value == 1 ? tr("1 site through {exit}", ["exit": BrowserSites.exitName($0.key, short: true)]) : tr("{n} sites through {exit}", ["n": $0.value, "exit": BrowserSites.exitName($0.key, short: true)]) }
         return parts.joined(separator: " · ")
     }
 
