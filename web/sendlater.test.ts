@@ -199,3 +199,16 @@ test("Undo needs a confirmed cancellation when the send response is lost", async
   }, Promise.reject(new Error("HTTP 504")));
   assert.equal(calls, 2);
 });
+
+test("outbox retention keeps recently finished sends regardless of when they were queued", () => {
+  const now = 30 * DAY;
+  const recent = item({ id: "recent", state: "sent", sentAt: now, createdAt: 1, sendAt: now });
+  const cancelled = item({ id: "cancelled", state: "cancelled", cancelledAt: now - 8 * DAY, sendAt: now + DAY });
+  const sending = item({ id: "sending", state: "sending" });
+  const old = Array.from({ length: 500 }, (_, i) => item({
+    id: `older-${i}`, state: "sent", sentAt: now - DAY + i,
+  }));
+  const ids = pruneItems([recent, cancelled, sending, ...old], now).map((entry) => entry.id);
+  assert.equal(ids.length, 501);
+  assert.deepEqual(ids.slice(0, 3), ["recent", "sending", "older-1"]);
+});
