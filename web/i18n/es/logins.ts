@@ -233,6 +233,7 @@ export const ES_LOGINS: Record<string, string> = {
   "Move to…": "Mover a…",
   "Move to": "Mover a",
   "Delete for good": "Eliminar definitivamente",
+  "1 older version kept": "1 versión anterior conservada",
   "{n} older versions kept": "{n} versiones anteriores conservadas",
   "Imported: {added} new, {updated} updated, {skipped} skipped (nothing to keep). Delete the export file now: it holds every password in the clear.": "Importado: {added} nuevos, {updated} actualizados, {skipped} omitidos (nada que conservar). Borra ahora el archivo de exportación: contiene todas las contraseñas en texto plano.",
   "Imported: {added} new, {updated} updated. Delete the export file now: it holds every password in the clear.": "Importado: {added} nuevos, {updated} actualizados. Borra ahora el archivo de exportación: contiene todas las contraseñas en texto plano.",

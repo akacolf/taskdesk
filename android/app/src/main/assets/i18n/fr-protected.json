@@ -953,5 +953,6 @@
   "{name} is added: 1 login.": "{name} est ajouté : 1 identifiant.",
   "{name} is added: 1 login, some not read yet.": "{name} est ajouté : 1 identifiant, certains pas encore lus.",
   "{vault}: 1 login, some not read yet ({error})": "{vault} : 1 identifiant, certains pas encore lus ({error})",
-  "{vault}: 1 login": "{vault} : 1 identifiant"
+  "{vault}: 1 login": "{vault} : 1 identifiant",
+  "1 item looks like banking, shopping or cards.": "1 élément ressemble à de la banque, des achats ou des cartes."
 }

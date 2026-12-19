@@ -434,7 +434,7 @@ struct PwVaultView: View {
                 if v.level == "free" && !suggestions.isEmpty {
                     Section {
                         Button(tr("Move to a protected vault…")) { splitting = true }
-                    } footer: { Text(tr("{n} items look like banking, shopping or cards.", ["n": suggestions.count])) }
+                    } footer: { Text(suggestions.count == 1 ? tr("1 item looks like banking, shopping or cards.") : tr("{n} items look like banking, shopping or cards.", ["n": suggestions.count])) }
                 }
                 let inArchive = v.items.filter(\.archived).count
                 if inArchive > 0 || archive {

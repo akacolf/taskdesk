@@ -221,7 +221,7 @@ fun PasswordVaultScreen(vm: VaultModel, slug: String, onBack: () -> Unit) {
                     }
                 }
                 if (v.level == "free" && suggestions.isNotEmpty()) {
-                    Text(tr("{n} items look like banking, shopping or cards.", "n" to suggestions.size), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                    Text(if (suggestions.size == 1) tr("1 item looks like banking, shopping or cards.") else tr("{n} items look like banking, shopping or cards.", "n" to suggestions.size), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                     OutlinedButton(onClick = { splitting = true }, enabled = busy == null) { Text(tr("Move to a protected vault…")) }
                 }
                 if (inArchive.isNotEmpty() || archive) TextButton(onClick = { archive = !archive; query = "" }) {

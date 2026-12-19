@@ -25,6 +25,9 @@ import { needsSwitch } from "./bindswitch.ts";
 import { BIND_SWITCH_CLOSED, openBindSwitch } from "./BindSwitch.tsx";
 import { t, uiLocale, useT, useTN } from "./i18n.ts";
 
+/** "1 older version kept" in the singular, as the phones' "1 earlier version kept in Dreamshift.". */
+const olderVersions = (tr: ReturnType<typeof useT>, n: number) => (n === 1 ? tr("1 older version kept") : tr("{n} older versions kept", { n }));
+
 // English here; translated where it shows (tr(LEVEL[l].label)).
 const LEVEL: Record<PwLevel, { label: string; tip: string }> = {
   // i18n-ignore: translated at render
@@ -568,7 +571,7 @@ export function VaultPage({ vault, all, flash, reload, onBack, phone }: { vault:
         </SetRow>
         {vault.level === "free" && suggestions.length > 0 && !splitting && (
           <div className="pw-actions">
-            <span className="small muted">{tr("{n} items look like banking, shopping or cards.", { n: suggestions.length })}</span>
+            <span className="small muted">{suggestions.length === 1 ? tr("1 item looks like banking, shopping or cards.") : tr("{n} items look like banking, shopping or cards.", { n: suggestions.length })}</span>
             <span className="mrow-fill" />
             <Button size="sm" onClick={() => setSplitting(true)}>
               {tr("Move to a protected vault…")}
@@ -739,7 +742,7 @@ function ItemDetail({ vault, item, onEdit, onRestore, flash }: { vault: Vault; i
         <Access level={vault.level} />
       </PwField>
       {!free && <div className="muted small pw-pad">{tr("Shown only in the phone app ({level})", { level: tr(LEVEL[vault.level].label).toLowerCase() })}</div>}
-      {item.versions > 0 && <div className="muted small pw-pad">{tr("{n} older versions kept", { n: item.versions })}</div>}
+      {item.versions > 0 && <div className="muted small pw-pad">{olderVersions(tr, item.versions)}</div>}
     </div>
   );
 }
@@ -927,7 +930,7 @@ function ItemEditor({ vault, item, all, onClose, flash }: { vault: Vault; item: 
           </Button>
         )}
         {confirmUi}
-        {item && item.versions > 0 && <span className="muted small">{tr("{n} older versions kept", { n: item.versions })}</span>}
+        {item && item.versions > 0 && <span className="muted small">{olderVersions(tr, item.versions)}</span>}
         <span className="mrow-fill" />
         <Button variant="ghost" size="sm" onClick={() => onClose(false)} kbd="Esc">
           {tr("Cancel")}

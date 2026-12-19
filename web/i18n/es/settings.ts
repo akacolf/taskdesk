@@ -765,6 +765,7 @@ export const ES_SETTINGS: Record<string, string> = {
   "Moving…": "Moviendo…",
   "Move {n} items": "Mover {n} elementos",
   "Moved {n} items to {name}.": "{n} elementos movidos a {name}.",
+  "1 item looks like banking, shopping or cards.": "1 elemento parece de banca, compras o tarjetas.",
   "{n} items look like banking, shopping or cards.": "{n} elementos parecen de banca, compras o tarjetas.",
   "Move to a protected vault…": "Mover a una bóveda protegida…",
   "Input": "Entrada",

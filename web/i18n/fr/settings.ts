@@ -763,6 +763,7 @@ export const FR_SETTINGS: Record<string, string> = {
   "Moving…": "Déplacement…",
   "Move {n} items": "Déplacer {n} éléments",
   "Moved {n} items to {name}.": "{n} éléments déplacés vers {name}.",
+  "1 item looks like banking, shopping or cards.": "1 élément ressemble à de la banque, des achats ou des cartes.",
   "{n} items look like banking, shopping or cards.": "{n} éléments ressemblent à de la banque, des achats ou des cartes.",
   "Move to a protected vault…": "Déplacer vers un coffre protégé…",
   "Input": "Saisie",

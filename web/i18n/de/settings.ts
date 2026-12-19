@@ -783,6 +783,7 @@ export const DE_SETTINGS: Record<string, string> = {
   "Moving…": "Wird verschoben…",
   "Move {n} items": "{n} Einträge verschieben",
   "Moved {n} items to {name}.": "{n} Einträge nach {name} verschoben.",
+  "1 item looks like banking, shopping or cards.": "1 Eintrag sieht nach Banking, Shopping oder Karten aus.",
   "{n} items look like banking, shopping or cards.": "{n} Einträge sehen nach Banking, Shopping oder Karten aus.",
   "Move to a protected vault…": "In einen geschützten Tresor verschieben…",
   "Input": "Eingabe",
