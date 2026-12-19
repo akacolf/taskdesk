@@ -462,7 +462,19 @@ function sectionText(section: string): string | null {
 export function formatNumber(v: number, code: string | undefined, date1904 = false): string {
   const general = () => (Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(11))));
   if (!code || /^general$/i.test(code) || code === '@') return general();
-  const sec = code.split(';');
+  const sec: string[] = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i];
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && (ch === '\\' || ch === '_' || ch === '*')) i++;
+    else if (!quoted && ch === ';') {
+      sec.push(code.slice(start, i));
+      start = i + 1;
+    }
+  }
+  sec.push(code.slice(start));
   // The section goes by how many there are, an empty one too: it shows nothing, so `0;-0;;@` (Microsoft's way to hide
   // zero values) hides a zero and `0;` a negative number.
   const pick = v < 0 && sec.length > 1 ? sec[1] : v === 0 && sec.length > 2 ? sec[2] : sec[0]!;

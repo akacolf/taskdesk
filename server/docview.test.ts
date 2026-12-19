@@ -171,6 +171,14 @@ test('number formats: text around the number stays (1.2K, 3 items, USD 1,234), s
   assert.equal(formatNumber(0.25, '0.0%'), '25.0%');
 });
 
+test('number formats keep quoted and escaped semicolons in the same section', () => {
+  const format = '"Gross; "0.0;[Red](0.0" kg; net");"none; n/a"';
+  assert.equal(formatNumber(3.5, format), 'Gross; 3.5');
+  assert.equal(formatNumber(-3.5, format), '(3.5 kg; net)');
+  assert.equal(formatNumber(0, format), 'none; n/a');
+  assert.equal(formatNumber(-3.5, '0.0\\;'), '-3.5;');
+});
+
 test('number formats: a section without digits shows its own text (Accounting zero is "$ -", not "0 $")', () => {
   const usd = '_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)';
   assert.equal(formatNumber(1234.5, usd), '$1,234.50');
