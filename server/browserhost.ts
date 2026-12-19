@@ -422,4 +422,4 @@ export function startHost(sockPath = hostSocket()) {
   return { server, browsers, proxy: () => proxy };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) startHost();
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) startHost();

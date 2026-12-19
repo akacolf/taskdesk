@@ -3,7 +3,7 @@ paths:
   - "server/vault.ts"
   - "server/vaultmcp.ts"
   - "kit/lib/protected.mjs"
-  - "ios/Taskdesk/VaultView.swift"
+  - "ios/Dreamshift/VaultView.swift"
   - "android/app/src/main/java/dev/taskdesk/mobile/ui/Protected.kt"
   - "server/vault.test.ts"
   - "server/vaultteam.test.ts"

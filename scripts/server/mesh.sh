@@ -144,6 +144,10 @@ if have ufw && ufw status 2>/dev/null | grep -q "Status: active"; then
   if [ "$SIGNIN_PORT" != off ]; then
     run ufw allow "$SIGNIN_PORT/tcp" comment 'Dreamshift sign-ins (connector sign-ins come back here)' >/dev/null && ok "ufw allows $SIGNIN_PORT/tcp"
   fi
+  shadow_rule="$(ufw_shadow_rules | head -1 || true)"
+  if [ -n "$shadow_rule" ]; then
+    warn "iptables INPUT has a rule ahead of ufw ($shadow_rule) that blocks inbound traffic even though ufw allows these ports; remove it or re-run scripts/server/harden.sh"
+  fi
   info "a firewall in front of the server (the provider's cloud firewall or security group) must let them in too; ufw cannot see it"
 else
   info "ufw is not active: make sure 443/tcp, 3478/udp, 41642/udp$([ "$SIGNIN_PORT" = off ] || printf ' and %s/tcp' "$SIGNIN_PORT") reach this server"

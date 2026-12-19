@@ -509,7 +509,7 @@ async function answer(key: string, cacheKey: string, name: string, cfg: Cfg, cwd
     }
     let init = entries[cacheKey]!.init!;
     // Cua Driver on the person's Mac: how to get through Open/Save panels in the background (macpointer.ts; macOS only).
-    if (macOs(cfg)) init = { ...init, instructions: `${init.instructions ?? ''}\n\nTaskdesk: ${PANEL_NOTE}`.trim() };
+    if (macOs(cfg)) init = { ...init, instructions: `${init.instructions ?? ''}\n\nDreamshift: ${PANEL_NOTE}`.trim() };
     return { result: { protocolVersion: (m.params?.protocolVersion as string) ?? '2025-06-18', ...init, ...(init.instructions ? {} : { instructions: undefined }) } };
   }
   const isList = m.method.endsWith('/list') && !m.params?.cursor;

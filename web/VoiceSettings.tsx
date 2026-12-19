@@ -51,7 +51,7 @@ type DesktopVoice = {
   askPermission?: (kind: string) => Promise<boolean>;
   permissions?: () => Promise<{ microphone?: boolean | null } | null>;
 };
-const desktop = (window as Window & { taskdeskApp?: DesktopVoice }).taskdeskApp;
+const desktop = (window as Window & { dreamshiftApp?: DesktopVoice }).dreamshiftApp;
 const APPLE = "Apple Speech"; // i18n-ignore (a product name)
 
 export function VoicePage({ flash, server, top }: { flash: (text: string) => void; server: boolean; /** the voice on/off switch, on top of the first block */ top?: ReactNode }) {

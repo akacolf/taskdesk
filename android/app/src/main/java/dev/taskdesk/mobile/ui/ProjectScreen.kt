@@ -98,6 +98,8 @@ fun ProjectScreen(
     var chats by remember(project.id) { mutableStateOf<List<TaskItem>?>(null) }
     var error by remember(project.id) { mutableStateOf<String?>(null) }
     var files by remember(project.id) { mutableStateOf<List<Api.ProjectFile>>(emptyList()) }
+    // The files' first answer came: until then a shimmer, and no Add before the 10-file limit is known (web/ProjectPage.tsx).
+    var filesLoaded by remember(project.id) { mutableStateOf(false) }
     var filesBusy by remember(project.id) { mutableStateOf(false) }
     var filesError by remember(project.id) { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -142,7 +144,7 @@ fun ProjectScreen(
     }
     LaunchedEffect(project.id) {
         runCatching { loadFiles() }
-            .onSuccess { files = it; filesError = null }
+            .onSuccess { files = it; filesLoaded = true; filesError = null }
             .onFailure { filesError = tr("Could not load project files.") }
     }
 
@@ -198,6 +200,9 @@ fun ProjectScreen(
                 }
             }
             head("files", tr("Project files"), files.size)
+            if (!filesLoaded && filesError == null) item(key = "files-loading") {
+                SkeletonRows(2, meta = false)
+            }
             items(files, key = { "file-${it.id}" }) { f ->
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -225,7 +230,7 @@ fun ProjectScreen(
             item(key = "files-add") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = 84.dp)) {
                     OutlinedButton(
-                        enabled = !filesBusy && !offline && files.size < 10,
+                        enabled = !filesBusy && !offline && (if (filesLoaded) files.size < 10 else filesError != null),
                         onClick = { picker.launch(arrayOf("text/*", "application/json", "application/yaml", "application/x-yaml", "*/*")) },
                     ) {
                         Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))

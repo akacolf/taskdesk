@@ -18,8 +18,9 @@ import { startPreviewWatch } from './previewwatch.ts';
 import { AVATAR_PATH, serveAvatar } from './avatars.ts';
 import './cltshim.ts';
 import { startOpenModelRefresh } from './openmodels.ts';
-import { startCodexFresh } from './codexfresh.ts';
-import { perPerson } from './providers.ts';
+import './codexfresh.ts';
+import './agyfresh.ts';
+import { refreshService } from './auth/refresh.ts';
 import { toWire } from './publictask.ts';
 import { toItem, type ItemEvent } from '../shared/items/chatitem.ts';
 import { handleMacUpgrade, macStatusOf } from './macchannel.ts';
@@ -99,7 +100,7 @@ import * as passwordRoutes from './routes/passwords.ts';
 import * as todosRoutes from './routes/todos.ts';
 import * as soundRoutes from './routes/sounds.ts';
 import * as inboxRoutes from './routes/inbox.ts';
-import { guardTick } from './securityguard.ts';
+import { guardTick, offerToUpdatedServer } from './securityguard.ts';
 import * as inboxSendRoutes from './routes/inboxsend.ts';
 import * as snippetRoutes from './routes/snippets.ts';
 import * as issuesRoutes from './routes/issues.ts';
@@ -136,8 +137,6 @@ import { startStreams } from './streams.ts';
 import { startOverlap } from './overlap.ts';
 import { ensureRetro } from './retro.ts';
 import { startTaskTmpSweep } from './tasktmp.ts';
-import { requestRelogin } from './relogin.ts';
-import { onAccountRejected, setReloginStarter } from './accounts.ts';
 import { send as sendToTask, chatContextFor, CHAT_CONTEXT } from './runner.ts';
 import { noteClient } from './setupitems.ts';
 import { dropWindow, noteWindow } from './desktopwindows.ts';
@@ -806,6 +805,10 @@ server.listen(PORT, '127.0.0.1', () => {
   // Server Security's bot wakes only when the hourly scan found something new (securityguard.ts guardTick).
   if (isServer() && !DEMO) {
     const tick = () => void guardTick((id, text) => sendToTask(id, text, 'continue', 'system', undefined, { origin: { kind: 'automation', jobId: 'server-security' } })).catch((e) => console.error(`[server-security] ${(e as Error).message}`));
+    // A server updated from before Server Security gets its three choices once (#5178, offerToUpdatedServer).
+    const offer = () => void offerToUpdatedServer().catch((e) => console.error(`[server-security] offer: ${(e as Error).message}`));
+    setTimeout(offer, 150_000).unref();
+    setInterval(offer, 5 * 60_000).unref();
     setTimeout(tick, 120_000).unref();
     setInterval(tick, 5 * 60_000).unref();
   }
@@ -816,7 +819,7 @@ server.listen(PORT, '127.0.0.1', () => {
   if (!DEMO) setTimeout(() => void speechFirstRun().catch((e) => console.error('[speech] first run failed', e)), 60_000).unref();
   startReportTimers();
   startOpenModelRefresh();
-  if (!DEMO && perPerson()) startCodexFresh(); // own Codex logins renewed before a shared copy would (codexfresh.ts)
+  if (!DEMO) refreshService.start(3_600_000, 60_000); // every provider's logins renewed on schedule (server/auth/refresh.ts)
   // Every person's nightly care task (retro.ts; new people too, so it checks again every hour).
   // Care (care.ts): stuck Bots go into their owner's failure log, checked every hour too.
   const retro = () => { try { ensureRetro(); } catch (e) { console.error('retro:', e); } try { careSweep(); } catch (e) { console.error('care:', e); } };
@@ -824,11 +827,6 @@ server.listen(PORT, '127.0.0.1', () => {
   setInterval(retro, 3_600_000).unref();
   // Shared server: the /tmp folders of archived and deleted tasks go (tasktmp.ts).
   startTaskTmpSweep();
-  // Claude rejected an account's login: sign it in again by itself (relogin.ts); the tasks already use the next account.
-  const relogin = (a: { id: string; email: string; owner: string }, person: string | null, force = false) =>
-    requestRelogin(a, (taskId, text) => sendToTask(taskId, text, 'continue', 'system'), { force, person });
-  onAccountRejected((a, person) => relogin(a, person));
-  setReloginStarter(relogin);
   // The server's own sign-in address on its Dreamshift network's public name (signinreturn.ts), when mesh.sh set it up.
   if (isServer() && !DEMO) startSigninReturn();
   startMobile(api, sendMedia, (req, socket, head, url, ctx) => browserWss.handleUpgrade(req, socket, head, (ws) => handleLiveView(ws, url, ctx)));
@@ -896,6 +894,7 @@ if (isServer()) {
     stopping = true;
     const secs = Number(process.env.TASKDESK_DRAIN_SECONDS ?? 30);
     console.log(`${sig}: ending sessions after their current tool call (at most ${secs}s)`);
+    refreshService.stop();
     void drain(Math.max(0, secs) * 1000)
       .then((r) => console.log(`Stopped: ${r.detached} session(s) keep running in their unit and are attached again after the start; ${r.parked} at a safe point, ${r.forced} in a tool call go on after the start.`))
       .catch((e) => console.error(`drain: ${(e as Error).message}`))

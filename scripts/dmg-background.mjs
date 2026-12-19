@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Renders the disk image's background (assets/dmg/background.svg) to background.png (660×400) and background@2x.png
 // (1320×800) with headless Chrome, so the art is plain files the release only copies (scripts/mac-sign.mjs joins the
-// two into one HiDPI TIFF on the Mac). Run it after a change to the SVG and commit the PNGs:
+// two into one HiDPI TIFF on the Mac). Run it after a change to the SVG and commit the PNGs with background.svg.sha256
+// (the SVG they were made from; scripts/mac-sign.test.mjs fails when the SVG changed and the PNGs did not, #5181):
 //
 //   node scripts/dmg-background.mjs [path/to/chrome]
 //
 // The font is Inter from Google Fonts when the network has it (the SVG falls back to the system's sans-serif).
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,6 +32,7 @@ try {
     if (r.status !== 0) throw new Error(`Chrome failed: ${r.stderr}`);
     console.log(`Wrote ${path.relative(root, out)}`);
   }
+  fs.writeFileSync(path.join(dir, 'background.svg.sha256'), `${createHash('sha256').update(svg).digest('hex')}\n`);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

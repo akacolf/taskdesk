@@ -128,3 +128,50 @@ test('install-server.sh: TASKDESK_MOVE_PATHS=0 moves and stops nothing', () => {
     fs.rmSync(t.tmp, { recursive: true, force: true });
   }
 });
+
+// #5175: the command links made before the folder move point into /opt/taskdesk/kit; after it $KIT_DIR is
+// /opt/dreamshift/kit. Such a link is still ours: set to the new name, no warning. A file of somebody else's stays.
+const cmdBlock = sh.slice(sh.indexOf('# dreamshift:cmd-links ('), sh.indexOf('# dreamshift:cmd-links end'));
+function runCmdLinks(r, { today = '20261219' } = {}) {
+  return spawnSync('bash', ['-c', `set -euo pipefail
+. "$ROOT/scripts/dreamshift-paths.sh"
+warn() { echo "warn $*"; }
+${roots}
+td_roots
+${cmdBlock}
+`], { encoding: 'utf8', env: { PATH: process.env.PATH, ROOT, TASKDESK_TEST_ROOT: r, TASKDESK_COMPAT_TODAY: today } });
+}
+
+test('install-server.sh: a command link from before the folder move is ours and points at the moved kit (#5175)', () => {
+  const t = setup({ moved: true });
+  try {
+    const bin = path.join(t.r, 'usr', 'local', 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    for (const c of ['dreamshift', 'taskdesk']) fs.symlinkSync(path.join(t.r, 'opt', 'taskdesk', 'kit', 'bin', c), path.join(bin, c));
+    const out = runCmdLinks(t.r);
+    assert.equal(out.status, 0, out.stderr + out.stdout);
+    assert.doesNotMatch(out.stdout, /warn/);
+    for (const c of ['dreamshift', 'taskdesk']) assert.equal(fs.readlinkSync(path.join(bin, c)), path.join(t.r, 'opt', 'dreamshift', 'kit', 'bin', c), c);
+    // After the compatibility date the old name's link goes, also when it still points into /opt/taskdesk/kit.
+    fs.unlinkSync(path.join(bin, 'taskdesk'));
+    fs.symlinkSync(path.join(t.r, 'opt', 'taskdesk', 'kit', 'bin', 'taskdesk'), path.join(bin, 'taskdesk'));
+    assert.equal(runCmdLinks(t.r, { today: '20270701' }).status, 0);
+    assert.equal(fs.lstatSync(path.join(bin, 'taskdesk'), { throwIfNoEntry: false }), undefined);
+  } finally { fs.rmSync(t.tmp, { recursive: true, force: true }); }
+});
+
+test('install-server.sh: a dreamshift command that is not our link stays, with a warning; a missing one is made', () => {
+  const t = setup({ moved: true });
+  try {
+    const bin = path.join(t.r, 'usr', 'local', 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'dreamshift'), '#!/bin/sh\n');
+    const out = runCmdLinks(t.r);
+    assert.equal(out.status, 0, out.stderr + out.stdout);
+    assert.match(out.stdout, /warn .*dreamshift is not Dreamshift's/);
+    assert.equal(fs.readFileSync(path.join(bin, 'dreamshift'), 'utf8'), '#!/bin/sh\n');
+    fs.unlinkSync(path.join(bin, 'dreamshift'));
+    assert.equal(runCmdLinks(t.r).status, 0);
+    assert.equal(fs.readlinkSync(path.join(bin, 'dreamshift')), path.join(t.r, 'opt', 'dreamshift', 'kit', 'bin', 'dreamshift'));
+  } finally { fs.rmSync(t.tmp, { recursive: true, force: true }); }
+});

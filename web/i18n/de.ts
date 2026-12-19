@@ -124,7 +124,7 @@ export const DE_CORE: Record<string, string> = {
   'Add an account by ID': 'Konto per ID hinzufügen',
   "Agent's folder for this chat": 'Ordner des Agenten für diesen Chat',
   'Automatic updates': 'Automatische Updates',
-  'Bring Taskdesk to the front when a chat needs you': 'Dreamshift nach vorne holen, wenn ein Chat dich braucht',
+  'Bring Dreamshift to the front when a chat needs you': 'Dreamshift nach vorne holen, wenn ein Chat dich braucht',
   'Channel': 'Kanal',
   'Releases only, the safest choice': 'Nur Releases, die sicherste Wahl',
   'Tested builds a few days before stable': 'Getestete Versionen, ein paar Tage vor Stable',

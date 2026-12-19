@@ -72,7 +72,7 @@ export function shimText(bin = BIN, until = COMPAT_UNTIL) {
   const q = `'${bin.replace(/'/g, `'\\''`)}'`
   return `#!/bin/sh
 # ${SHIM_MARK}: the command is called taskdesk now (renamed from ${OLD}). This shim keeps old scripts working
-# until ${until}; after that Taskdesk removes it. Change your scripts to call taskdesk.
+# until ${until}; after that Dreamshift removes it. Change your scripts to call taskdesk.
 d=$(dirname "$0")
 if [ -x "$d/taskdesk" ]; then exec "$d/taskdesk" "$@"; fi
 if command -v taskdesk >/dev/null 2>&1; then exec taskdesk "$@"; fi

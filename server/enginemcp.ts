@@ -103,9 +103,9 @@ const CALLER_TOOLS = [
 ];
 
 /** The taskdesk tools' own handler (handleMcp in runner.ts), set at startup; enginemcp.ts does not import runner.ts. */
-let taskdeskHandler: ((taskId: string, msg: Rpc) => Promise<unknown>) | null = null;
-export function setTaskdeskHandler(h: (taskId: string, msg: Rpc) => Promise<unknown>) {
-  taskdeskHandler = h;
+let dreamshiftHandler: ((taskId: string, msg: Rpc) => Promise<unknown>) | null = null;
+export function setDreamshiftHandler(h: (taskId: string, msg: Rpc) => Promise<unknown>) {
+  dreamshiftHandler = h;
 }
 
 async function callerAnswer(taskId: string, msg: Rpc): Promise<Answer> {
@@ -120,7 +120,7 @@ async function callerAnswer(taskId: string, msg: Rpc): Promise<Answer> {
   const a = p.arguments ?? {};
   const links = sets.get(taskId);
   // The taskdesk tools too: agy may not show ask_user or report_done (it shows only a few tools per server).
-  const own = a.server === 'taskdesk' && taskdeskHandler ? { request: (m: Rpc) => taskdeskHandler!(taskId, m) as Promise<Answer> } : null;
+  const own = a.server === 'taskdesk' && dreamshiftHandler ? { request: (m: Rpc) => dreamshiftHandler!(taskId, m) as Promise<Answer> } : null;
   const link = own ?? (a.server ? links?.get(a.server) : undefined);
   if (!link) return text(`No connector "${a.server ?? ''}" here. This chat's connectors: ${['taskdesk', ...(links?.keys() ?? [])].join(', ')}.`, true);
   if (p.name === 'list_tools' || (p.name === 'call_tool' && !a.tool)) {

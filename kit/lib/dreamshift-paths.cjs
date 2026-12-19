@@ -7,7 +7,7 @@
 // working. docs/dreamshift-paths.md and .claude/rules/dreamshift-paths.md describe when it runs and what stays.
 //
 // Rules this file keeps:
-// - It only moves while nothing of Taskdesk runs on those folders: the callers run it while the service is stopped
+// - It only moves while nothing of Dreamshift runs on those folders: the callers run it while the service is stopped
 //   (scripts/restart-service.sh on a Mac, electron/localservice.cjs for the desktop app's own service and Linux,
 //   electron/main.cjs on Windows, scripts/install-server.sh on a server).
 // - Never over anything: when the new name is there already with other content, the old folder stays where it is and

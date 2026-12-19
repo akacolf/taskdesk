@@ -36,8 +36,8 @@ test('the title comes later', () => {
 });
 
 test('every word must be in the address or the title; typed and recent pages rank first', () => {
-  const h = [e('https://docs.example.com/guide', 'User guide', 1, 0, 60), e('https://github.com/taskdeskdev/taskdesk', 'taskdesk repo', 3, 2, 1), e('https://news.example.com/', 'News', 9, 0, 0)];
-  assert.deepEqual(matches(h, 'git task', NOW).map((x) => x.url), ['https://github.com/taskdeskdev/taskdesk']);
+  const h = [e('https://docs.example.com/guide', 'User guide', 1, 0, 60), e('https://github.com/dreamshiftdev/dreamshift', 'taskdesk repo', 3, 2, 1), e('https://news.example.com/', 'News', 9, 0, 0)];
+  assert.deepEqual(matches(h, 'git task', NOW).map((x) => x.url), ['https://github.com/dreamshiftdev/dreamshift']);
   assert.deepEqual(matches(h, 'guide user', NOW).map((x) => x.url), ['https://docs.example.com/guide']);
   assert.deepEqual(matches(h, 'zzz', NOW), []);
   const two = [e('https://a.example.com/', 'Example A', 1, 0, 100), e('https://b.example.com/', 'Example B', 2, 3, 1)];
@@ -45,12 +45,12 @@ test('every word must be in the address or the title; typed and recent pages ran
 });
 
 test('the address that starts with the input completes inline; titles never do', () => {
-  const top = e('https://www.github.com/taskdeskdev', 'GitHub');
-  assert.equal(inlineFor(top, 'git'), 'github.com/taskdeskdev');
-  assert.equal(inlineFor(top, 'GIT'), 'GIThub.com/taskdeskdev', 'the typed letters keep their case');
+  const top = e('https://www.github.com/dreamshiftdev', 'GitHub');
+  assert.equal(inlineFor(top, 'git'), 'github.com/dreamshiftdev');
+  assert.equal(inlineFor(top, 'GIT'), 'GIThub.com/dreamshiftdev', 'the typed letters keep their case');
   assert.equal(inlineFor(top, 'hub'), '');
   assert.equal(inlineFor(top, 'git '), '', 'a space: words, no completion');
-  assert.equal(inlineFor(top, 'github.com/taskdeskdev'), '', 'nothing left to add');
+  assert.equal(inlineFor(top, 'github.com/dreamshiftdev'), '', 'nothing left to add');
   assert.equal(inlineFor(undefined, 'git'), '');
   assert.equal(bare('https://www.example.com/'), 'example.com');
 });

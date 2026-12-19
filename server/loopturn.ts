@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { KINDS, type Provider } from './providers.ts';
 import { dayOf } from '../web/inboxcalendar.ts';
+import { importRefs, importTarget } from '../kit/lib/claudeimports.mjs';
 import { homeData } from './datahome.ts';
 
 /** A function name chat completions accept (^[a-zA-Z0-9_-]{1,64}$) for an MCP tool, unique per server and tool. */
@@ -113,12 +114,13 @@ export const INSTRUCTIONS_MAX = { person: 24_000, project: 48_000 };
 const IMPORT_HOPS = 4;
 
 /**
- * A file with its `@path` imports, as Claude Code reads them: an `@` reference anywhere in the text (at the start or
- * after a space; `\ ` escapes a space in the path), relative to the file, `@~/…` in the home folder; none inside a code
- * span or a fenced code block, none in quotes, and only a file that exists. A line that is only an import is replaced by
- * the file; the files of imports inside a sentence ("See @README.md for …") follow the text. Up to IMPORT_HOPS deep.
+ * A file with its `@path` imports, as Claude Code reads them, by the rule `taskdesk doctor` counts them with
+ * (`importRefs` and `importTarget` in kit/lib/claudeimports.mjs): an `@` reference anywhere in the text, relative to the
+ * file, `@~/…` in the home folder; none in code or quotes, and only a file that exists. A line that is only an import
+ * is replaced by the file; the files of imports inside a sentence ("See @README.md for …") follow the text. Up to
+ * IMPORT_HOPS deep.
  */
-function withImports(file: string, depth = 0, seen = new Set<string>()): string {
+function withImports(file: string, home: string, depth = 0, seen = new Set<string>()): string {
   if (seen.has(file)) return '';
   seen.add(file);
   let text: string;
@@ -128,53 +130,22 @@ function withImports(file: string, depth = 0, seen = new Set<string>()): string 
     return '';
   }
   if (depth >= IMPORT_HOPS) return text;
+  const refs = importRefs(text);
+  if (!refs.length) return text;
   // The imported file's text, or null when the reference is no file (a handle, a decorator, a path that is gone).
-  const load = (ref: string): { p: string; inner: string } | null => {
-    const raw = ref.replace(/\\ /g, ' ');
-    if (/^["'`]/.test(raw)) return null;
-    // "See @README.md." : the sentence's own punctuation is no part of the path, unless a file has that name.
-    for (const r of new Set([raw, raw.replace(/[.,;:!?)\]]+$/, '')])) {
-      if (!r) continue;
-      const p = r.startsWith('~/') ? path.join(os.homedir(), r.slice(2)) : path.resolve(path.dirname(file), r);
-      let isFile = false;
-      try {
-        isFile = fs.statSync(p).isFile();
-      } catch {
-        /* not there */
-      }
-      if (!isFile) continue;
-      const inner = withImports(p, depth + 1, seen).trim();
-      return inner ? { p, inner } : null;
-    }
-    return null;
+  const load = (ref: string) => {
+    const p = importTarget(ref, file, home);
+    const inner = p ? withImports(p, home, depth + 1, seen).trim() : '';
+    return p && inner ? `Contents of ${p}:\n\n${inner}\n` : null;
   };
+  const lines = text.split('\n');
   const after: string[] = [];
-  let fence: string | null = null;
-  const lines = text.split('\n').map((line) => {
-    const f = line.match(/^ {0,3}(`{3,}|~{3,})/);
-    if (fence) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !line.slice(line.indexOf(f[1]) + f[1].length).trim()) fence = null;
-      return line;
-    }
-    if (f) {
-      fence = f[1];
-      return line;
-    }
-    // Code spans become blanks of the same length, so an `@x` in backticks is no import and the places stay right.
-    const masked = line.replace(/(`+)[\s\S]*?(?<!`)\1(?!`)/g, (m) => ' '.repeat(m.length));
-    const refs = [...masked.matchAll(/(^|\s)@((?:\\ |[^\s\\])+)/g)].map((m) => m[2]);
-    if (!refs.length) return line;
-    // A line that is only one import: the file takes its place.
-    if (refs.length === 1 && line.trim() === `@${refs[0]}`) {
-      const got = load(refs[0]);
-      return got ? `Contents of ${got.p}:\n\n${got.inner}\n` : line;
-    }
-    for (const ref of refs) {
-      const got = load(ref);
-      if (got) after.push(`Contents of ${got.p}:\n\n${got.inner}\n`);
-    }
-    return line;
-  });
+  for (const { ref, line, alone } of refs) {
+    const got = load(ref);
+    if (!got) continue;
+    if (alone) lines[line] = got;
+    else after.push(got);
+  }
   return [lines.join('\n'), ...after].join('\n\n');
 }
 
@@ -189,7 +160,7 @@ const capped = (file: string, text: string, max: number) =>
 export function loopInstructions(cwd: string, home = os.homedir()): string {
   const parts: string[] = [];
   for (const own of [path.join(homeData(home), 'AGENTS.md'), path.join(home, '.claude', 'CLAUDE.md')]) {
-    const mine = withImports(own).trim();
+    const mine = withImports(own, home).trim();
     if (mine) {
       parts.push(`Contents of ${own} (the person's own instructions for all projects):\n\n${capped(own, mine, INSTRUCTIONS_MAX.person)}`);
       break;
@@ -205,7 +176,7 @@ export function loopInstructions(cwd: string, home = os.homedir()): string {
     for (const name of ['CLAUDE.md', 'AGENTS.md']) {
       const f = path.join(d, name);
       if (left <= 0 || !fs.existsSync(f)) continue;
-      const text = withImports(f).trim();
+      const text = withImports(f, home).trim();
       if (!text) continue;
       const shown = capped(f, text, left);
       left -= Math.min(text.length, left);

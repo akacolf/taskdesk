@@ -174,7 +174,7 @@ export function popupFor(mark: string | null, name: string, now = Date.now()): b
  * sign-in takes the whole page, as before.
  */
 function openSignInWindow(): Window | null {
-  if ((window as Window & { taskdeskApp?: unknown }).taskdeskApp) return null;
+  if ((window as Window & { dreamshiftApp?: unknown }).dreamshiftApp) return null;
   const w = window.open('', 'td-connector-signin', 'popup,width=520,height=720');
   if (!w) return null;
   // No way back to this tab: the provider's page (from the connector's own metadata) must not be able to send it
@@ -202,7 +202,7 @@ type DesktopOAuth = {
 /** A connector added but not signed in yet that can sign in here: the catalog shows Connect (not Connected) for it,
  *  and Connect only starts its sign-in. */
 const waitsForSignIn = (c: LoginConnector) => c.state === 'needs-login' && c.canLogin;
-const desktopOAuth = () => (window as Window & { taskdeskApp?: DesktopOAuth }).taskdeskApp;
+const desktopOAuth = () => (window as Window & { dreamshiftApp?: DesktopOAuth }).dreamshiftApp;
 
 function secretSub(s: LoginSecret): string {
   const stored = s.updatedAt ? t('Stored {when}', { when: when(s.updatedAt) }) : t('Stored');

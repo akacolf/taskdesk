@@ -142,7 +142,8 @@ export function withGroupProjects<T extends { id: string }>(sidebar: Sidebar, gr
   const projects = [...sidebar.projects];
   const idOf = new Map(projects.map((p) => [p.name.toLowerCase(), p.id]));
   const add = (name: string) => {
-    const n = name.trim().slice(0, 40);
+    // clip like sidebarOf and addFolder above: half an emoji is invalid text for the phone apps.
+    const n = clip(name.trim(), 40);
     const k = n.toLowerCase();
     if (!n || k === NO_FOLDER.toLowerCase() || idOf.has(k)) return;
     const id = `group-${Array.from(n, (c) => c.codePointAt(0)!.toString(16)).join('-')}`;

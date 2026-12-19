@@ -3,7 +3,7 @@ package dev.taskdesk.mobile
 import dev.taskdesk.mobile.api.Issue
 
 /**
- * The To-dos tab's rules (web/issues.ts, the web's To-dos page web/Issues.tsx, ios/Taskdesk/Issues.swift): statuses,
+ * The To-dos tab's rules (web/issues.ts, the web's To-dos page web/Issues.tsx, ios/Dreamshift/Issues.swift): statuses,
  * the board's lanes, the list's order, the filters, the search and the simple checklist's sections. To-dos are things
  * people do: what agents do (each task's own issue) never shows (`forPeople`). Pure, tested in IssueRulesTest.
  */

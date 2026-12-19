@@ -100,7 +100,7 @@ The web UI and the desktop app can notify you too (⌘K → "Browser notificatio
   with the shared text, links and files attached; an existing chat opens with the files attached and the text in the
   reply box, so you write your message there (an archived chat or one in Later comes back when you send). The Android app's
   share target does the same (the search rule is `web/sharetargets.ts`). The share extension
-  (`ios/TaskdeskShare`) hands them to the app through an App Group (`group.<bundle id>`, `ios/Taskdesk/ShareInbox.swift`),
+  (`ios/DreamshiftShare`) hands them to the app through an App Group (`group.<bundle id>`, `ios/Dreamshift/ShareInbox.swift`),
   which the signed builds (TestFlight, `pnpm mobile:install` with push) register by themselves; a build without
   entitlements has no share target.
 

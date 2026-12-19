@@ -54,7 +54,7 @@ each architecture (`arch arm: "arm64", intel: "x64"`), so it needs `desktop-v0.3
 to Homebrew/homebrew-cask:
 
 - the repository 30 days old (from 2027-01-02);
-- notability for a self-submission: 225 stars, 90 forks or 90 watchers. Until then a tap (`taskdeskdev/homebrew-tap`)
+- notability for a self-submission: 225 stars, 90 forks or 90 watchers. Until then a tap (`dreamshiftdev/homebrew-tap`)
   can carry the same cask.
 
 Auto-bump: `livecheck` follows `desktop-v*` releases; `brew bump-cask-pr taskdesk --version <v>` updates version and

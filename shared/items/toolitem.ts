@@ -2,7 +2,7 @@
 // own loop): what kind of step it is (`act`), one short human line (`label`, past tense, never JSON, never a raw tool
 // id), an icon name and, for an integration, its pretty name (`source`). Pure: the server sets these on every tool event
 // when it is made and fills them in for old stored events when they are read (server/store.ts `withToolItem`); the
-// clients only render them (web/ToolSteps.tsx, ios/Taskdesk/ToolSteps.swift, android/…/ui/ToolSteps.kt).
+// clients only render them (web/ToolSteps.tsx, ios/Dreamshift/ToolSteps.swift, android/…/ui/ToolSteps.kt).
 //
 // The label is English; each client shows it in the person's language from `labelKey` + `labelVars` (+ `labelSub`, a
 // label inside a label, for cua_mac's run_steps). Every key is in TOOL_LABEL_KEYS and has German on every platform

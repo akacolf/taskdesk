@@ -10,7 +10,7 @@
 import { readFileSync, existsSync, statSync, globSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { availableParallelism } from 'node:os'
-import { dirname, resolve, join, isAbsolute } from 'node:path'
+import { dirname, resolve, join, isAbsolute, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -18,6 +18,12 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const testGlobs = (pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))) =>
   pkg.scripts.test.split(/\s+/).filter((t) => /\.test\.[a-z]+$/.test(t))
 const MODE_FILE = join(ROOT, 'server/mode.ts')
+/** Whether `f` is inside `root` (both resolved), on every OS: a Windows root ends with "\", so `root + "/"` never
+ *  matched there. Used here and by affected-tests.mjs for the files a test names by path. */
+export const inside = (root, f) => {
+  const r = relative(root, f)
+  return !!r && !r.startsWith('..') && !isAbsolute(r)
+}
 const EXT = ['', '.ts', '.tsx', '.mjs', '.cjs', '.js']
 const PATH_TOKEN = /[\w@.\/-]+\.(?:ts|tsx|mjs|cjs|js|json|sh|md|ps1|swift|kt)\b/g
 const READS_MODE = /\b(?:process\.env|env)\.TASKDESK_MODE\b/
@@ -125,7 +131,7 @@ export function modeTests(
       for (const tok of txt.match(PATH_TOKEN) || []) {
         for (const base of [dirname(f), baseRoot]) {
           const target = resolve(base, tok.replace(/^\.?\//, ''))
-          if (target !== f && target.startsWith(baseRoot + '/') && existsCached(target)) imps.add(target)
+          if (target !== f && inside(baseRoot, target) && existsCached(target)) imps.add(target)
         }
       }
     }

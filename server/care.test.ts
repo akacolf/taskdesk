@@ -42,6 +42,8 @@ test('the same failure counts up; a new one is a new row; old rows go', () => {
   assert.equal(b.count, 2);
   const c = care.addFailure(f, { kind: 'gate-error', task: 't1', title: 'Mail', job: 'j1', text: 'exit 2' }, T0 + H);
   assert.notEqual(c.id, a.id);
+  // A long failure text is cut at 2,000 without half an emoji.
+  assert.equal(care.addFailure(f, { kind: 'turn-error', task: 't9', title: 'Long', text: `${'e'.repeat(1999)}📅tail` }, T0).text.length, 1999);
   // Seven hours later the same text is a new row (the window is 6 h).
   const d = care.addFailure(f, { kind: 'run-failed', task: 't1', title: 'Mail', job: 'j1', text: 'Failed: login 401 at 18:00' }, T0 + 8 * H);
   assert.notEqual(d.id, a.id);

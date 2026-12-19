@@ -34,7 +34,8 @@ function qrLink(token, pub, name = '') {
     .replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g, '')
     .trim()
     .slice(0, 60);
-  if (n) q.set('name', n);
+  // The 60-character cut can end inside an emoji: its first half is invalid text (web/imagerefs.ts `clip`), so it goes.
+  if (n) q.set('name', /[\uD800-\uDBFF]$/.test(n) ? n.slice(0, -1) : n);
   return `${LINK}?${q}`;
 }
 

@@ -106,6 +106,7 @@ export const googleUsage = (list: UsageWindow[]): UsageWindow[] => list.filter((
 
 /** agy says it has no sign-in. */
 import { GOOGLE_VERIFICATION } from '../web/tourSignIn.ts';
+import { clip } from '../web/imagerefs.ts';
 import { quotaText } from './fallback.ts';
 export { GOOGLE_VERIFICATION };
 export const NOT_SIGNED_IN = /sign in|authentication required|not (logged|signed) in|log in to/i;
@@ -392,7 +393,8 @@ export type Sink = {
 const ALIVE_UPDATES = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan']);
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
-const oneLine = (s: string) => s.split('\n')[0].slice(0, 160);
+// clip, not slice: a tool summary cut at 160 never ends in half an emoji.
+const oneLine = (s: string) => clip(s.split('\n')[0], 160);
 
 /** The steps of agy's update_steps tool as Dreamshift's TodoWrite (the plan checklist). */
 function todos(input: Record<string, unknown>) {

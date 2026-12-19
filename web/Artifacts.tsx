@@ -24,7 +24,7 @@ type Output = (
 
 export type OutputFilter = 'all' | 'links' | 'media' | 'files';
 
-const URL_RE = /\[([^\]]+)\]\(((?:https?:\/\/|taskdesk:\/\/|file:\/\/|\/(?:local-browser|preview|s)\/)[^)\s]+)\)|((?:https?:\/\/|taskdesk:\/\/)[^\s)<>"'\x60\]]+)/g;
+const URL_RE = /\[([^\]]+)\]\(((?:https?:\/\/|taskdesk:\/\/|file:\/\/|\/(?:local-browser|preview|s)\/)(?:\([^()\s]*\)|[^)\s])+)\)|((?:https?:\/\/|taskdesk:\/\/)(?:\([^\s()<>"'\x60\]]*\)|[^\s)<>"'\x60\]])+)/g;
 const PR_RE = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
 const LOCAL_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/;
 const foundIn = perEvent((event: ChatEvent): Link[] => {

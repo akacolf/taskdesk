@@ -1201,3 +1201,10 @@ readline.createInterface({ input: process.stdin }).on('line', l => {
     await g.close()
   }
 })
+
+test('a login error saved for the status line is cut at 300 without half an emoji', () => {
+  const store = gw.storeAt(own({}), 'alice')
+  store.saveLogin('em', { serverUrl: 'https://example.com', clientId: 'c', accessToken: 'at', refreshToken: 'rt', expiresAt: Date.now() + 3600e3 })
+  gw.noteError(store, 'em', `${'e'.repeat(299)}📅tail`)
+  assert.equal(store.logins().em.error.length, 299)
+})

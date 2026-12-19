@@ -27,7 +27,7 @@ On a server every person's home (the service user `taskdesk` and each `td-*` per
 
 ## When it moves
 
-A folder moves only while nothing of Taskdesk runs on it:
+A folder moves only while nothing of Dreamshift runs on it:
 
 - **Mac, set up with `install.sh`:** at the next update that restarts the service (`scripts/restart-service.sh`, after launchd stopped the old service).
 - **Mac app (its own service):** at the next app update or start that loads the service again, once launchd stopped the old one.

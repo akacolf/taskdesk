@@ -73,7 +73,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "notifications", label: "Notifications", words: "browser notifications desktop alerts allow push" }, // i18n-ignore
   { section: "notifications", label: "This browser", words: "browser notifications desktop alerts allow", find: "This browser" }, // i18n-ignore
   { section: "notifications", label: "With no tab open", words: "web push notifications background closed tab phone android service worker test", find: "With no tab open" }, // i18n-ignore
-  { section: "notifications", label: "Bring Taskdesk to the front when a chat needs you", words: "focus raise window popup foreground", only: ["electron"] }, // i18n-ignore
+  { section: "notifications", label: "Bring Dreamshift to the front when a chat needs you", words: "focus raise window popup foreground", only: ["electron"] }, // i18n-ignore
   { section: "notifications", label: "Sound when a chat needs you", words: "sound chime audio ding beep alert ping own custom mp3 upload" }, // i18n-ignore
   { section: "notifications", label: "What reaches this device", words: "kinds types which notifications push filter mute some only questions done errors this browser web push" }, // i18n-ignore
   { section: "notifications", label: "Questions", group: "What reaches this device", words: "notification push question ask reply waits" }, // i18n-ignore
@@ -221,7 +221,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "places", label: "Use my computer for chats", group: "Where new chats run", words: "placement server busy prefer my computer offload", find: "for chats", only: ["server"] }, // i18n-ignore
   { section: "places", label: "Chats on my computer at once", group: "Where new chats run", words: "limit max maximum unlimited no limit how many tasks parallel computer placement", find: "at once", only: ["server"] }, // i18n-ignore
   { section: "places", label: "Shared links", words: "share links port local browser preview network" }, // i18n-ignore
-  { section: "places", label: "SSH over the Taskdesk network", words: "ssh port 22 lockdown mesh terminal" }, // i18n-ignore
+  { section: "places", label: "SSH over the Dreamshift network", words: "ssh port 22 lockdown mesh terminal" }, // i18n-ignore
   // Network
   // Memory
   { section: "memory", label: "Memory", words: "remember notes facts what agents know about me" }, // i18n-ignore
@@ -296,10 +296,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "mac", label: "Computer use", words: "cua driver apps mac computer click type accessibility screen recording permissions" }, // i18n-ignore
   { section: "mac", label: "Import from your computer", words: "import move bring setup connectors keys memory claude.md rules git export-to migrate copy", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Closing your computer? Move its chats here first", words: "closing lid move tasks to server leave", find: "Closing your", only: ["server"] }, // i18n-ignore
-  { section: "mac", label: "This computer", words: "this computer power sleep awake private" }, // i18n-ignore
-  { section: "mac", label: "Keep the computer awake while chats work", group: "This computer", words: "sleep awake caffeinate lid closed battery", only: ["mac"] }, // i18n-ignore
-  { section: "mac", label: "Also while the server runs chats here", group: "This computer", words: "keep awake sleep server sessions commands lid", only: ["mac"] }, // i18n-ignore
-  { section: "mac", label: "Also while an agent uses this computer", group: "This computer", words: "keep awake sleep computer use cua lock lease chrome", only: ["mac"] }, // i18n-ignore
+  { section: "mac", label: "Keep awake", words: "this computer power sleep awake private" }, // i18n-ignore
+  { section: "mac", label: "Keep the computer awake while chats work", group: "Keep awake", words: "sleep awake caffeinate lid closed battery" }, // i18n-ignore
+  { section: "mac", label: "Also while the server runs chats here", group: "Keep awake", words: "keep awake sleep server sessions commands lid", only: ["mac"] }, // i18n-ignore
+  { section: "mac", label: "Also while an agent uses this computer", group: "Keep awake", words: "keep awake sleep computer use cua lock lease chrome", only: ["mac"] }, // i18n-ignore
   { section: "mac", label: "Security", words: "security guard permissions approve without asking", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Run on my computer without asking", group: "Security", words: "auto approve commands run_on_mac without asking", find: "without asking", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Approve commands first", group: "Security", words: "computer guard guard touch id approval face id security mac guard", only: ["server"] }, // i18n-ignore

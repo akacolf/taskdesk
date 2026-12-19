@@ -8,7 +8,7 @@ app, with its own tools and checklist.
 ## The prompt
 
 ```text
-Set up Dreamshift for me: follow https://github.com/taskdeskdev/taskdesk/blob/master/docs/AGENTS-SETUP.md step by step.
+Set up Dreamshift for me: follow https://github.com/dreamshiftdev/dreamshift/blob/master/docs/AGENTS-SETUP.md step by step.
 Do every step you can yourself. Use saved logins or credentials when available. Ask me only for sign-ins or approvals that need me. Never ask me to put a key or password in this chat.
 ```
 
@@ -35,7 +35,7 @@ uname -s; uname -m
 dir=$(mktemp -d)
 # Apple silicon: arm64, Intel Macs: x64 (`uname -m` says arm64 or x86_64; under Rosetta use `sysctl -n hw.optional.arm64`)
 [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && arch=arm64 || arch=x64
-curl -fL --retry 3 -o "$dir/Taskdesk.dmg" "https://github.com/taskdeskdev/taskdesk/releases/download/desktop/Taskdesk-$arch.dmg"
+curl -fL --retry 3 -o "$dir/Taskdesk.dmg" "https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-$arch.dmg"
 mnt=$(hdiutil attach -nobrowse -readonly "$dir/Taskdesk.dmg" | awk -F'\t' '/\/Volumes\//{print $NF; exit}')
 ditto "$mnt/Taskdesk.app" /Applications/Taskdesk.app   # when this is refused: ~/Applications instead
 hdiutil detach "$mnt" -quiet; rm -rf "$dir"
@@ -51,16 +51,16 @@ The desktop app runs Dreamshift on this computer too. Pick by the system:
 - **Debian, Ubuntu** (amd64, arm64), with the signed apt repository (it updates with the system):
 
   ```bash
-  sudo curl -fsSLo /usr/share/keyrings/taskdesk-archive-keyring.asc https://taskdesk.dev/linux/taskdesk.asc
-  sudo curl -fsSLo /etc/apt/sources.list.d/taskdesk.sources https://taskdesk.dev/linux/taskdesk.sources
+  sudo curl -fsSLo /usr/share/keyrings/taskdesk-archive-keyring.asc https://dreamshift.dev/linux/taskdesk.asc
+  sudo curl -fsSLo /etc/apt/sources.list.d/taskdesk.sources https://dreamshift.dev/linux/taskdesk.sources
   sudo apt update && sudo apt install -y taskdesk
   ```
 
 - **Fedora, RHEL and the like** (x86_64, aarch64):
 
   ```bash
-  sudo curl -fsSLo /etc/yum.repos.d/taskdesk.repo https://taskdesk.dev/linux/taskdesk.repo
-  sudo curl -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-taskdesk https://taskdesk.dev/linux/taskdesk.asc
+  sudo curl -fsSLo /etc/yum.repos.d/taskdesk.repo https://dreamshift.dev/linux/taskdesk.repo
+  sudo curl -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-taskdesk https://dreamshift.dev/linux/taskdesk.asc
   sudo dnf install -y taskdesk
   ```
 
@@ -68,7 +68,7 @@ The desktop app runs Dreamshift on this computer too. Pick by the system:
 
   ```bash
   mkdir -p ~/Applications
-  curl -fL --retry 3 -o ~/Applications/Taskdesk.AppImage https://github.com/taskdeskdev/taskdesk/releases/download/desktop/Taskdesk-$(uname -m).AppImage
+  curl -fL --retry 3 -o ~/Applications/Taskdesk.AppImage https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-$(uname -m).AppImage
   chmod +x ~/Applications/Taskdesk.AppImage
   ```
 
@@ -80,7 +80,7 @@ Details: [SETUP.md](../SETUP.md), "Linux desktop app".
 
 ```powershell
 $f = "$env:TEMP\TaskdeskSetup.exe"
-Invoke-WebRequest https://github.com/taskdeskdev/taskdesk/releases/download/desktop/TaskdeskSetup.exe -OutFile $f
+Invoke-WebRequest https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/TaskdeskSetup.exe -OutFile $f
 Start-Process $f
 ```
 
@@ -179,7 +179,7 @@ For a person who already has a server, wants one from the start, or is on Window
 machine (4 vCPU and 8 GB RAM is a good start), reached through its own private network. Over root SSH:
 
 ```bash
-ssh -t root@<server> 'curl -fsSL https://taskdesk.dev/install.sh | bash'
+ssh -t root@<server> 'curl -fsSL https://dreamshift.dev/install.sh | bash'
 ```
 
 It takes 10 to 15 minutes and prints an invite link (`taskdesk://join?…`) at the end: the person pastes it into the

@@ -250,11 +250,19 @@ async function tokenRequest(endpoint, params, entry, f = fetch, { sleep } = {}) 
   throw Object.assign(new Error(`token endpoint ${why}`), { kind: got.kind ?? tokenFailure(got) })
 }
 
+/** `s` cut to `n` UTF-16 units, never between the two halves of an emoji (web/imagerefs.ts `clip` is the same rule). */
+const cutText = (s, n) => {
+  const text = String(s ?? '')
+  if (text.length <= n) return text
+  const c = text.charCodeAt(n - 1)
+  return text.slice(0, c >= 0xd800 && c <= 0xdbff ? n - 1 : n)
+}
+
 /** Keeps the last failure on the login (no token in it), so `gateway status` can show it until a login or renewal works. */
 export function noteError(store, name, error, now = Date.now()) {
   try {
     const e = store.logins()[name]
-    if (e) store.saveLogin(name, { ...e, error: String(error).slice(0, 300), errorAt: now })
+    if (e) store.saveLogin(name, { ...e, error: cutText(error, 300), errorAt: now })
   } catch {}
 }
 

@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { versionOf, newestTag, tagMessage, parseInfo, withBuildLine, feedsFor, uploadOrder, missing, LEGACY_UNTIL, WINDOWS, LINUX, MAC } from './desktop-files.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { versionOf, newestTag, tagMessage, parseInfo, withBuildLine, feedsFor, uploadOrder, missing, LEGACY_UNTIL, WINDOWS, LINUX, MAC, DOWNLOAD_NAMES, downloadNames, addDownloadNames } from './desktop-files.mjs';
 import updater from '../electron/updater.cjs';
 
 test('versionOf and newestTag read build tags as numbers', () => {
@@ -65,4 +68,37 @@ test('stale: a rolling release keeps only the new build, and the logins helper z
   const have = ['Taskdesk-darwin-arm64.zip', 'RELEASES-darwin-arm64.json', 'TaskdeskSetup.exe', 'taskdesk-0.5.199-full.nupkg', 'taskdesk-0.5.200-full.nupkg', 'TaskdeskLogins-abc-darwin-arm64.zip', 'RELEASES.json'];
   const now = new Set(['TaskdeskSetup.exe', 'taskdesk-0.5.200-full.nupkg', 'SHA256SUMS']);
   assert.deepEqual(stale(have, now), ['Taskdesk-darwin-arm64.zip', 'RELEASES-darwin-arm64.json', 'taskdesk-0.5.199-full.nupkg', 'RELEASES.json']);
+});
+
+test('the downloads also come under the name Dreamshift, next to the old names (#5182)', () => {
+  // Every installer a person downloads has a Dreamshift name; update-only files (zips, RELEASES, feeds) keep theirs.
+  for (const old of Object.keys(DOWNLOAD_NAMES)) assert.ok([...WINDOWS, ...LINUX, ...MAC].includes(old), `${old} is a file of the build`);
+  for (const name of Object.values(DOWNLOAD_NAMES)) assert.match(name, /^(Dreamshift|dreamshift)[-_A-Za-z0-9.]+$/);
+  for (const keep of ['Taskdesk-win32-x64.zip', 'RELEASES', 'Taskdesk-darwin-arm64.zip', 'Taskdesk-darwin-x64.zip']) assert.equal(DOWNLOAD_NAMES[keep], undefined, `${keep} is for updates only`);
+  assert.deepEqual(downloadNames(['TaskdeskSetup.exe', 'RELEASES', 'Taskdesk-arm64.dmg']), ['DreamshiftSetup.exe', 'Dreamshift-arm64.dmg']);
+  assert.deepEqual(downloadNames(LINUX), ['Dreamshift-x86_64.AppImage', 'Dreamshift-aarch64.AppImage', 'dreamshift_amd64.deb', 'dreamshift_arm64.deb', 'dreamshift-x86_64.rpm', 'dreamshift-aarch64.rpm']);
+  // A build without its macOS files gets no Dreamshift dmg either.
+  assert.ok(!downloadNames([...WINDOWS, ...LINUX]).some((n) => n.endsWith('.dmg')));
+});
+
+test('addDownloadNames links each download under its new name and keeps the old one', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-dl-names-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'TaskdeskSetup.exe'), 'exe');
+    fs.writeFileSync(path.join(dir, 'Taskdesk-x86_64.AppImage'), 'appimage');
+    fs.writeFileSync(path.join(dir, 'RELEASES'), 'r');
+    fs.writeFileSync(path.join(dir, 'DreamshiftSetup.exe'), 'stale copy of an older build');
+    assert.deepEqual(addDownloadNames(dir), ['DreamshiftSetup.exe', 'Dreamshift-x86_64.AppImage']);
+    assert.equal(fs.readFileSync(path.join(dir, 'DreamshiftSetup.exe'), 'utf8'), 'exe', 'an older copy is replaced');
+    assert.equal(fs.readFileSync(path.join(dir, 'Dreamshift-x86_64.AppImage'), 'utf8'), 'appimage');
+    assert.equal(fs.readFileSync(path.join(dir, 'TaskdeskSetup.exe'), 'utf8'), 'exe', 'the old name stays');
+    assert.deepEqual(addDownloadNames(dir), ['DreamshiftSetup.exe', 'Dreamshift-x86_64.AppImage'], 'a second run is the same');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the channel workflow puts the Dreamshift names on the fixed download links', () => {
+  const wf = fs.readFileSync(new URL('../.github/workflows/desktop-channel.yml', import.meta.url), 'utf8');
+  assert.equal((wf.match(/desktop-files\.mjs names --dir \./g) || []).length, 2, 'desktop-beta and desktop both get them');
 });

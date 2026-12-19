@@ -171,3 +171,58 @@ test('guardTick wakes the bot once per news, never while off or paused', async (
   fs.rmSync(path.join(data, 'security', 'bot-seen.json'), { force: true });
   assert.equal(await g.guardTick(wake), false, 'base layer only: no bot');
 });
+
+test('wantsUpdateOffer: a server from before Server Security is asked once, only while nobody chose (#5178)', () => {
+  const off = g.normalizeSettings({});
+  const base = { installed: true, settings: off, offered: false, setupDone: true, declined: false };
+  assert.equal(g.wantsUpdateOffer(base), true, 'updated from 0.5: the old hardening is done, nobody chose a mode');
+  assert.equal(g.wantsUpdateOffer({ ...base, offered: true }), false, 'once');
+  assert.equal(g.wantsUpdateOffer({ ...base, installed: false }), false, 'the root side is not there yet');
+  assert.equal(g.wantsUpdateOffer({ ...base, setupDone: false }), false, 'a server still in its setup: the setup asks');
+  assert.equal(g.wantsUpdateOffer({ ...base, declined: true }), false, 'an admin said they take care of it');
+  assert.equal(g.wantsUpdateOffer({ ...base, settings: g.normalizeSettings({ mode: 'off', chosenAt: NOW }) }), false, 'chose off');
+  assert.equal(g.wantsUpdateOffer({ ...base, settings: g.normalizeSettings({ mode: 'basic', chosenAt: NOW }) }), false, 'already on');
+});
+
+test('offerToUpdatedServer: the card goes into the admin\'s setup chat once, else into a chat of its own (#5178)', async () => {
+  fs.writeFileSync(UNIT, '');
+  const setupItems = path.join(data, 'people', 'ann', 'setup-items.json');
+  fs.mkdirSync(path.dirname(setupItems), { recursive: true });
+  const setup = store.createTask({ prompt: 'setup', cwd: dir, model: 'm', owner: 'ann' });
+  store.updateTask(setup.id, { status: 'input' });
+  fs.writeFileSync(setupItems, JSON.stringify({ skipped: {}, done: { security: { by: 'agent', at: 1 } }, task: setup.id }));
+  const sec = path.join(dir, 'offer-1');
+  store.updateTask(setup.id, { busy: true });
+  assert.equal(await g.offerToUpdatedServer(sec), null, 'its agent is at work: next tick');
+  assert.equal(fs.existsSync(path.join(sec, 'offered.json')), false);
+  store.updateTask(setup.id, { busy: false });
+  assert.equal(await g.offerToUpdatedServer(sec), setup.id);
+  const cards = store.getEvents(setup.id).filter((e) => e.kind === 'ask' && e.proposal?.kind === 'security-mode');
+  assert.equal(cards.length, 1);
+  assert.equal(store.getTask(setup.id)?.status, 'input', 'in Needs you');
+  assert.equal(await g.offerToUpdatedServer(sec), null, 'never twice');
+  const card = cards[0]!;
+  assert.equal((await callApi(ctx('ann'), 'POST', `/api/tasks/${setup.id}/reply`, { text: 'guard-no', askId: card.id })).status, 200, 'Not now ends it');
+  assert.equal(await g.offerToUpdatedServer(sec), null);
+
+  // The setup chat is gone: a chat of its own, owned by the admin.
+  store.updateTask(setup.id, { status: 'archived' });
+  const sec2 = path.join(dir, 'offer-2');
+  const id = await g.offerToUpdatedServer(sec2);
+  assert.ok(id && id !== setup.id);
+  assert.equal(store.getTask(id!)?.title, g.OFFER_TITLE);
+  assert.equal(store.getTask(id!)?.owner, 'ann');
+  const evs = store.getEvents(id!);
+  assert.ok(evs.some((e) => e.kind === 'ask' && e.proposal?.kind === 'security-mode'));
+  const intro = evs.findIndex((e) => e.kind === 'assistant' && e.text === g.OFFER_INTRO);
+  assert.ok(intro >= 0 && intro < evs.findIndex((e) => e.kind === 'ask'), 'a line above the card says why it is there');
+
+  // Declined in the setup, or a mode already chosen: nothing.
+  fs.writeFileSync(setupItems, JSON.stringify({ skipped: {}, done: { security: { by: 'agent', at: 1 } }, declined: { security: 1 } }));
+  assert.equal(await g.offerToUpdatedServer(path.join(dir, 'offer-3')), null);
+  fs.writeFileSync(setupItems, JSON.stringify({ skipped: {}, done: { security: { by: 'agent', at: 1 } } }));
+  const sec4 = path.join(dir, 'offer-4');
+  fs.mkdirSync(sec4, { recursive: true });
+  fs.writeFileSync(path.join(sec4, 'settings.json'), JSON.stringify({ mode: 'basic', chosenAt: Date.now() }));
+  assert.equal(await g.offerToUpdatedServer(sec4), null);
+});

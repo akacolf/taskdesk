@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DATA_DIR } from './store.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export type CareReports = 'issue' | 'off';
 // Accept issue+pr from older clients through at least June 2027, as issue-only.
@@ -75,7 +76,8 @@ const sig = (f: Pick<Failure, 'task' | 'job' | 'kind' | 'text'>) => `${f.task}|$
 
 /** Adds a failure (pure): the same one within its window counts up; old rows go. Returns the row. */
 export function addFailure(file: CareFile, input: FailureInput, now = Date.now()): Failure {
-  const text = input.text.trim().slice(0, 2000) || '(no text)';
+  // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+  const text = clip(input.text.trim(), 2000) || '(no text)';
   const s = sig({ ...input, text });
   const same = file.failures.find((f) => !f.fixedAt && sig(f) === s && now - f.last < DEDUPE_MS[input.kind]);
   if (same) {

@@ -6,6 +6,7 @@
 // progress (a setup being watched) or create (a rent under way); `provider` and `size` preset the rent; `cancel=1`
 // shows Back on the first screen, which returns to the server the app was on (leaveSetup). Connecting leaves this
 // page: the app opens the server, whose own page goes on at P1 with the server phase ticked.
+import './desktopbridge.ts';
 import { useCallback, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource/geist/400.css';

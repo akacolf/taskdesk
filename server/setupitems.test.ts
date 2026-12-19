@@ -39,7 +39,7 @@ test('items only show where they can exist', () => {
   const mac = itemsFor('mac', undefined, 'darwin').map((i) => i.id);
   const server = itemsFor('server').map((i) => i.id);
   assert.ok(mac.includes('cua') && mac.includes('chrome') && mac.includes('dictation') && mac.includes('awake') && !mac.includes('mac') && !mac.includes('logins'));
-  assert.ok(server.includes('mac') && server.includes('logins') && server.includes('import') && !mac.includes('import') && server.includes('cua') && !server.includes('chrome') && server.includes('dictation') && !server.includes('awake'));
+  assert.ok(server.includes('mac') && server.includes('logins') && server.includes('import') && !mac.includes('import') && server.includes('cua') && !server.includes('chrome') && server.includes('dictation') && server.includes('awake'));
   for (const id of ['model', 'github', 'place', 'desktop', 'folders', 'connectors', 'mail', 'iphone', 'whatsapp', 'notify']) assert.ok(mac.includes(id as never) && server.includes(id as never), id);
 });
 
@@ -89,7 +89,7 @@ test('the order on a local install: model, GitHub, then the server offer (securi
 });
 
 test('on a server: model, GitHub, its security, passwords and the phone first, then the rest in the list order', () => {
-  assert.deepEqual(itemsFor('server').map((i) => i.id), ['model', 'github', 'security', 'logins', 'iphone', 'place', 'desktop', 'folders', 'import', 'connectors', 'mail', 'dictation', 'mac', 'cua', 'whatsapp', 'notify']);
+  assert.deepEqual(itemsFor('server').map((i) => i.id), ['model', 'github', 'security', 'logins', 'iphone', 'place', 'desktop', 'folders', 'import', 'connectors', 'mail', 'dictation', 'mac', 'cua', 'awake', 'whatsapp', 'notify']);
   assert.deepEqual(itemsFor('mac').slice(0, 4).map((i) => i.id), ['model', 'place', 'github', 'mail'], 'a computer: the order of the setup session');
   assert.ok(SETUP_ITEMS.filter((i) => i.recommended).every((i) => i.optional));
 });
@@ -308,4 +308,33 @@ test('the setup agent writes in the app language until the person writes', async
   const { setupAgentPrompt } = await import('./setupPrompt.ts');
   assert.match(setupAgentPrompt({ platform: 'server', items: SETUP_ITEMS, name: 'Jan Example', language: 'de' }), /write in German, the language of Jan's Dreamshift app/);
   assert.match(setupAgentPrompt({ platform: 'server', items: SETUP_ITEMS, name: 'Jan Example' }), /write in English, the language of Jan's Dreamshift app/);
+});
+
+test('serverAwakeState: keep awake on a server is the person\'s computer\'s own', async () => {
+  const { serverAwakeState } = await import('./setupitems.ts');
+  assert.equal(serverAwakeState({ paired: false, computers: [] }).ok, false);
+  assert.equal(serverAwakeState({ paired: true, computers: [] }).detail, 'Your computer is offline');
+  const mac = (awake: { on: boolean; ready: boolean } | null) => ({ platform: 'mac' as const, awake });
+  assert.deepEqual(serverAwakeState({ paired: true, computers: [mac({ on: true, ready: true })] }), { ok: true, detail: 'On' });
+  // A Mac without the sudoers rule: the one-time step is still open.
+  assert.deepEqual(serverAwakeState({ paired: true, computers: [mac({ on: true, ready: false })] }), { ok: false, detail: 'Needs a one-time step on your computer' });
+  assert.deepEqual(serverAwakeState({ paired: true, computers: [mac({ on: false, ready: true })] }), { ok: false, detail: 'Turned off on your computer' });
+  // A Windows or Linux desktop app without an awake report (older app) holds itself awake while it works.
+  assert.equal(serverAwakeState({ paired: true, computers: [{ platform: 'windows', awake: null }] }).ok, true);
+  assert.equal(serverAwakeState({ paired: true, computers: [{ platform: 'linux', awake: null }] }).ok, true);
+  // A Windows or Linux desktop app that reports awake: on ticks, off shows turned off.
+  assert.deepEqual(serverAwakeState({ paired: true, computers: [{ platform: 'windows', awake: { on: true, ready: true } }] }), { ok: true, detail: 'On' });
+  assert.deepEqual(serverAwakeState({ paired: true, computers: [{ platform: 'windows', awake: { on: false, ready: true } }] }), { ok: false, detail: 'Turned off on your computer' });
+  assert.deepEqual(serverAwakeState({ paired: true, computers: [{ platform: 'linux', awake: { on: false, ready: true } }] }), { ok: false, detail: 'Turned off on your computer' });
+  // A Mac that says nothing runs an older service: no tick until it is updated.
+  assert.deepEqual(serverAwakeState({ paired: true, computers: [mac(null)] }), { ok: false, detail: 'Update Dreamshift on your computer' });
+  // The command asks for the password in macOS's own window (no terminal there) and checks the rule before it is live.
+  const cmd = itemsFor('server').find((i) => i.id === 'awake')!.agent.how;
+  assert.match(cmd, /with administrator privileges/);
+  assert.doesNotMatch(cmd, /sudo tee/);
+  assert.match(cmd, /visudo -cf \/etc\/sudoers\.d\/pmset-awake\.new && mv /);
+  // The server's own words for it: not the server's switch.
+  const item = itemsFor('server').find((i) => i.id === 'awake')!;
+  assert.match(item.agent.how, /not this server/);
+  assert.match(item.agent.how, /where: "mac"/);
 });

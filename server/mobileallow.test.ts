@@ -655,3 +655,9 @@ test('Settings › Keybindings on the phone reads and changes the person’s sho
   assert.equal(ok('DELETE', '/api/keybindings'), false);
   assert.equal(ok('GET', '/api/keybindings/extra'), false);
 });
+
+test('Settings › Your computer › Keep awake on the phone switches keep awake on a paired computer', () => {
+  assert.equal(ok('POST', '/api/mac/awake'), true);
+  assert.equal(ok('GET', '/api/mac/awake'), false);
+  assert.equal(ok('POST', '/api/mac/awake/extra'), false);
+});

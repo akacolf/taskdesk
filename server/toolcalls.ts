@@ -18,7 +18,7 @@ const SAFE_ID = /^[\w.-]{1,128}$/;
 
 /** Keys and tokens that must never be persisted to disk or shown in transcripts. */
 const SECRET_PATTERNS = /\b(sk-ant-[\w-]+|sk-or-[\w-]+|sk-[\w-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[\w]{20,}|xox[baprs]-[\w-]+|AIza[0-9A-Za-z_-]{30,})|(\bBearer\s+)[\w.~+/=-]{8,}/g;
-const SECRET_KEYS = /^(?:.*[_-])?(?:password|passwd|secret|token|api[-_]?key|authorization|cookie|credential|private[-_]?key)$/i;
+const SECRET_KEYS = /^(?:.*[_-])?(?:password|passwd|passphrase|secret|token|api[-_]?key|authorization|cookie|credential|private[-_]?key|otp|totp)$/i;
 
 const calls = new Map<string, ToolCall[]>();
 const lineCounts = new Map<string, number>();

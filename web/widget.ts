@@ -39,14 +39,14 @@ export function embedAspect(html: string, aspect?: string | null): Aspect | null
 // and comment mode: while the parent turns it on, a click on an element is not passed to the page; it gets a numbered
 // pin and its label (tag and first words, like `button "OK"`) goes to the parent with the click's place.
 const bridge = (id: string) => `<script>(function(){var id=${JSON.stringify(id)},pick=false,hov=null,pins={};
-function post(m){m.taskdeskWidget=id;parent.postMessage(m,'*');}
+function post(m){m.dreamshiftWidget=id;parent.postMessage(m,'*');}
 window.taskdesk={prompt:function(t){post({prompt:String(t).slice(0,4000)});}};
 function h(){if(document.body)post({height:Math.ceil(document.body.getBoundingClientRect().height)});}
 addEventListener('DOMContentLoaded',function(){new ResizeObserver(h).observe(document.body);h();});addEventListener('load',h);
 var st=document.createElement('style');st.textContent='.td-pick-hov{outline:2px solid #2f80ed!important;outline-offset:1px!important;cursor:crosshair!important}.td-pin{${pinBox};z-index:2147483647;background:#2f80ed}.td-pin>span{${pinValue}}';
 addEventListener('DOMContentLoaded',function(){document.head.appendChild(st);});
 function label(el){var t=(el.innerText||el.textContent||el.getAttribute('aria-label')||el.getAttribute('alt')||'').replace(/\\s+/g,' ').trim();if(t.length>40)t=t.slice(0,40)+'…';return el.tagName.toLowerCase()+(t?' "'+t+'"':'');}
-addEventListener('message',function(e){if(e.source!==parent||!e.data||e.data.taskdeskWidget!==id)return;var d=e.data;
+addEventListener('message',function(e){if(e.source!==parent||!e.data||e.data.dreamshiftWidget!==id)return;var d=e.data;
 if('pick' in d){pick=!!d.pick;if(!pick&&hov){hov.classList.remove('td-pick-hov');hov=null;}}
 if(d.unpin!=null&&pins[d.unpin]){pins[d.unpin].remove();delete pins[d.unpin];}
 if(d.unpinAll){for(var k in pins)pins[k].remove();pins={};}});
@@ -90,7 +90,7 @@ export type WidgetMsg = { height: number } | { prompt: string } | { picked: Pick
 export function readWidgetMsg(data: unknown, id: string): WidgetMsg | null {
   if (!data || typeof data !== 'object') return null;
   const d = data as Record<string, unknown>;
-  if (d.taskdeskWidget !== id) return null;
+  if (d.dreamshiftWidget !== id) return null;
   if (typeof d.height === 'number' && Number.isFinite(d.height)) return { height: Math.max(40, Math.min(WIDGET_MAX_H, Math.round(d.height))) };
   if (typeof d.prompt === 'string' && d.prompt.trim()) return { prompt: d.prompt.trim().slice(0, 4000) };
   const p = d.picked as Record<string, unknown> | undefined;

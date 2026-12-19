@@ -14,7 +14,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Host, port and token of the phone listener (server/mobile.ts), like `Pairing` in ios/Taskdesk/API.swift: on the
+ * Host, port and token of the phone listener (server/mobile.ts), like `Pairing` in ios/Dreamshift/API.swift: on the
  * Dreamshift network (`mesh`) host and port are the server's name there; only the demo has none. Host and
  * port live in the app's preferences; the token only in a file encrypted with an Android Keystore key that never
  * leaves the phone (no backup: data_extraction_rules.xml).
@@ -70,7 +70,7 @@ data class Pairing(val host: String, val port: Int, val token: String, val mesh:
         /**
          * An invite link opened from outside the app (a web page, another app, a preview): the Dreamshift it
          * would connect to, for "Connect to this Dreamshift?" (MainActivity), or null when it is no such link. Such a link
-         * never pairs by itself, like the iPhone (`Pairing.label` in ios/Taskdesk/API.swift).
+         * never pairs by itself, like the iPhone (`Pairing.label` in ios/Dreamshift/API.swift).
          */
         fun offer(link: String): String? =
             parseJoin(link)?.let { j -> "${URI(j.pairing.mesh!!.control).host} (Dreamshift network)" } // i18n-ignore: as the iPhone shows it

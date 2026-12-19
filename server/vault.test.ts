@@ -383,3 +383,32 @@ test('an old request approved after 200 newer ones stays live, and can be ended'
   ask('t-new');
   assert.equal(v.getGrant(old.id), undefined);
 });
+
+test('the vault route takes bodies over 16 KB, and past 1 MB answers 413 and closes the socket', async () => {
+  const { createECDH } = await import('node:crypto');
+  const sl = await import('./sitelogins.ts');
+  const sealed = await import('./sealed.ts');
+  const phone = createECDH('prime256v1');
+  phone.generateKeys();
+  const pub = phone.getPublicKey().toString('base64');
+  sl.setPhoneKey('', pub, undefined, true);
+  sl.setPhoneToken('', { name: 'Big Vault', account: 'my.1password.eu', sealed: sealed.seal(pub, 'ops_token', sealed.aadFor('keep', '', 'big-vault')) });
+  // 250 logins (about 25 KB): over the old 16 KB cap.
+  const index = Array.from({ length: 250 }, (_, i) => ({ id: `item${String(i).padStart(16, '0')}`, title: `Entry ${i}`, hosts: [`app-${i}.example.com`], user: `user-${i}@example.com` }));
+  const ok = await phonePost(['api', 'vault', 'logins', 'list'], { vault: 'big-vault', title: 'Big Vault', index, cards: [] });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  assert.equal(sl.vaultsOf('').find((x) => x.slug === 'big-vault')?.index?.length, 250);
+
+  // A chunked body (no Content-Length) that passes 1 MB and never ends: 413, then the server closes the socket.
+  const srv = http.createServer((req, r) => void vaultRoute({ person: null, actor: { kind: 'system' } }, req, r, 'POST', ['api', 'vault', 'logins', 'list']));
+  await new Promise<void>((done) => srv.listen(0, '127.0.0.1', done));
+  const got = await new Promise<{ status: number; connection?: string }>((resolve) => {
+    let r: http.IncomingMessage | undefined;
+    const req = http.request({ port: (srv.address() as { port: number }).port, method: 'POST', host: '127.0.0.1', agent: false, headers: { 'transfer-encoding': 'chunked' } }, (res) => (r = res).resume());
+    req.on('error', () => {});
+    req.on('socket', (s) => s.on('close', () => resolve({ status: r?.statusCode ?? 0, connection: r?.headers.connection })));
+    req.write('x'.repeat(1024 * 1024 + 1024));
+  });
+  srv.close();
+  assert.deepEqual(got, { status: 413, connection: 'close' });
+});

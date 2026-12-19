@@ -214,8 +214,8 @@ test("the agent's schedule tool: next run 9:00 in the person's zone (#1183)", as
   saveSettings({ timeZone: LA }); // the person's app reported Los Angeles
   const t = store.createTask({ prompt: 'x', cwd: dir, model: 'opus' });
   const outcome = { ask: null, done: null };
-  const { taskdeskTools } = await import('./tools.ts');
-  const schedule = taskdeskTools(t.id, () => outcome as never).find((x) => x.name === 'schedule')!;
+  const { dreamshiftTools } = await import('./tools.ts');
+  const schedule = dreamshiftTools(t.id, () => outcome as never).find((x) => x.name === 'schedule')!;
   const out = (await schedule.handler({ cron: '0 9 * * *', prompt: 'Daily check', title: 'Daily check' })) as { content: { text: string }[] };
   assert.match(out.content[0].text, /^Scheduled\. .*09:00 in America\/Los_Angeles/);
   const job = store.getTask(t.id)!.workflow!.jobs[0];
@@ -233,11 +233,11 @@ test("an agent turn gets the person's zone as TZ (#2864); none without a known z
 });
 
 test("schedule tool: the same cron keeps the job's zone, and a job without one still follows the person", async () => {
-  const { taskdeskTools } = await import('./tools.ts');
+  const { dreamshiftTools } = await import('./tools.ts');
   const NY = 'America/New_York', BERLIN = 'Europe/Berlin', cron = '0 9 * * *';
   const make = () => {
     const { id } = store.createTask({ prompt: 'x', cwd: dir, model: 'opus' });
-    const tool = taskdeskTools(id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'schedule')!;
+    const tool = dreamshiftTools(id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'schedule')!;
     return { job: () => store.getTask(id)!.workflow!.jobs[0], set: (prompt: string) => tool.handler({ cron, prompt, title: 'R' }) };
   };
   const zone = async (timeZone: string) => assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/settings', { timeZone })).status, 200);

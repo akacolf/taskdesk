@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * A wide screen (a tablet, an opened foldable, a phone turned sideways): the iPhone's split view
- * (ios/Taskdesk/TaskListView.swift `tasksPage`) as a list–detail layout. Pure rules, tested in WideTest.
+ * (ios/Dreamshift/TaskListView.swift `tasksPage`) as a list–detail layout. Pure rules, tested in WideTest.
  */
 object Wide {
     /** From this window width (dp) on: the navigation rail, and the list beside the chat. Material's "medium" width class. */

@@ -247,6 +247,7 @@
   "Hostinger does not offer plain Ubuntu 24.04 for this VPS right now. Set it up in hPanel instead, with the user data from the setup page.": "Hostinger ne propose pas d’image Ubuntu 24.04 standard pour ce VPS en ce moment. Configurez-le plutôt dans hPanel avec les données utilisateur de la page de configuration.",
   "Cannot connect: {error}": "Connexion impossible : {error}",
   "Invite links work once and for 30 minutes.": "Les liens d’invitation ne fonctionnent qu’une fois et pendant 30 minutes.",
+  "Connecting to Dreamshift": "Connexion à Dreamshift",
   "Connecting to your server…": "Connexion à votre serveur…",
   "Pick the hosting company again, then paste the key.": "Sélectionnez de nouveau l’hébergeur, puis collez la clé.",
   "Look around first": "Explorer d’abord",
@@ -414,5 +415,13 @@
   "Taskdesk is now": "Taskdesk devient",
   "Same chats, agents, and settings — a new name and mark.": "Les mêmes discussions, agents et réglages — un nouveau nom et une nouvelle marque.",
   "Continue to Dreamshift": "Continuer vers Dreamshift",
-  "Allow Accessibility and Screen Recording for Cua Driver on your computer": "Autorisez Accessibilité et Enregistrement de l’écran pour Cua Driver sur votre ordinateur"
+  "Allow Accessibility and Screen Recording for Cua Driver on your computer": "Autorisez Accessibilité et Enregistrement de l’écran pour Cua Driver sur votre ordinateur",
+  "Your computer does not sleep while this server runs chats or apps on it, also with the lid closed.": "Votre ordinateur ne se met pas en veille tant que ce serveur y exécute des discussions ou des apps, même écran rabattu.",
+  "On a Mac, keep awake needs a one-time rule: run this in Terminal on your computer and type your password once: f=$(mktemp) && echo \"$(whoami) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0\" > \"$f\" && osascript -e 'do shell script \"install -m 0440 -o root -g wheel '\"$f\"' /etc/sudoers.d/pmset-awake.new && visudo -cf /etc/sudoers.d/pmset-awake.new && mv /etc/sudoers.d/pmset-awake.new /etc/sudoers.d/pmset-awake || { rm -f /etc/sudoers.d/pmset-awake.new; exit 1; }\" with prompt \"Dreamshift: allow keep awake\" with administrator privileges' && rm -f \"$f\"": "Sur un Mac, le maintien en éveil nécessite une règle unique : exécutez ceci dans le Terminal de votre ordinateur et saisissez votre mot de passe une fois : f=$(mktemp) && echo \"$(whoami) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0\" > \"$f\" && osascript -e 'do shell script \"install -m 0440 -o root -g wheel '\"$f\"' /etc/sudoers.d/pmset-awake.new && visudo -cf /etc/sudoers.d/pmset-awake.new && mv /etc/sudoers.d/pmset-awake.new /etc/sudoers.d/pmset-awake || { rm -f /etc/sudoers.d/pmset-awake.new; exit 1; }\" with prompt \"Dreamshift: allow keep awake\" with administrator privileges' && rm -f \"$f\"",
+  "Windows and Linux need no step: the desktop app keeps the computer awake while it works.": "Windows et Linux ne demandent aucune étape : l’app de bureau garde l’ordinateur éveillé pendant qu’elle travaille.",
+  "Your computer is offline": "Votre ordinateur est hors ligne",
+  "Turned off on your computer": "Désactivé sur votre ordinateur",
+  "Needs a one-time step on your computer": "Nécessite une étape unique sur votre ordinateur",
+  "Update Dreamshift on your computer": "Mettez à jour Dreamshift sur votre ordinateur",
+  "Apple Speech on your computer": "Apple Speech sur votre ordinateur"
 }

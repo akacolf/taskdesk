@@ -30,7 +30,7 @@ object SendOrder {
 }
 
 /**
- * Voice messages on their way to Dreamshift, like ios/Taskdesk/VoiceOutbox.swift: the person taps Send and is done. The
+ * Voice messages on their way to Dreamshift, like ios/Dreamshift/VoiceOutbox.swift: the person taps Send and is done. The
  * recording uploads (POST /api/voice), then goes out as a reply or as a new task with its id; Dreamshift transcribes it
  * afterwards and the chat's voice bubble shows the text when it is ready (server voice.ts).
  * - Lives outside the task's screen: the upload goes on when the person leaves the chat.
@@ -166,7 +166,7 @@ object VoiceOutbox {
             // The chat normally shows it within seconds (settle); this is only for a screen that was closed.
             scope.launch { delay(30_000); update { l -> l.filterNot { x -> x.id == id && x.sent } } }
         } catch (e: Exception) {
-            if (e !is ApiException) Log.w("taskdesk", "Voice message not sent", e)
+            if (e !is ApiException) Log.w("dreamshift", "Voice message not sent", e)
             fail(id, e.message ?: tr("Not sent."), done)
         }
     }

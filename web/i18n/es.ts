@@ -297,7 +297,7 @@ export const ES_CORE: Record<string, string> = {
   "Press H on a chat to be reminded at a time. Then it comes back to Needs you.": "Pulsa H en un chat para recordártelo a una hora. Después vuelve a «Te necesita».",
   "Press E on a chat when you are done with it.": "Pulsa E en un chat cuando hayas terminado con él.",
   "No chat here matches “{q}”.": "Ningún chat coincide con «{q}».",
-  "Bring Taskdesk to the front when a chat needs you": "Traer Dreamshift al primer plano cuando un chat te necesite",
+  "Bring Dreamshift to the front when a chat needs you": "Traer Dreamshift al primer plano cuando un chat te necesite",
   "Keep the computer awake while chats work": "Mantener el ordenador activo mientras trabajan los chats",
   "Sound when a chat needs you": "Sonido cuando un chat te necesita",
   "Top chats": "Chats principales",

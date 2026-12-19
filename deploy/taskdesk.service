@@ -12,7 +12,7 @@
 
 [Unit]
 Description=Dreamshift (background Claude Code agents)
-Documentation=https://github.com/taskdeskdev/taskdesk/blob/master/SETUP.md
+Documentation=https://github.com/dreamshiftdev/dreamshift/blob/master/SETUP.md
 After=network-online.target docker.service taskdesk-browser.service
 Wants=network-online.target taskdesk-browser.service
 

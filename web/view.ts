@@ -1,6 +1,6 @@
 /**
  * The list a task shows in: one rule for the web and Mac app (App.tsx), the server's push and badge logic (push.ts),
- * and, written again, the iPhone app (`TaskItem.view` in ios/Taskdesk/API.swift) and the Android app (`ViewRule.kt`).
+ * and, written again, the iPhone app (`TaskItem.view` in ios/Dreamshift/API.swift) and the Android app (`ViewRule.kt`).
  * Change all of them together; the cases are in view.cases.json, run by view.test.ts, the iOS ViewTests and Android's
  * ViewRuleTest.
  */
@@ -45,7 +45,7 @@ export function viewOf(t: ViewTask, now = Date.now()): View {
 
 /**
  * A Bot between its runs is not listed: it lives in the Bots section and leaves Workflows (the web, the Mac app and the
- * iPhone, `TaskItem.botAway` in ios/Taskdesk/API.swift). Whenever it works or needs the person it shows in Working or
+ * iPhone, `TaskItem.botAway` in ios/Dreamshift/API.swift). Whenever it works or needs the person it shows in Working or
  * Needs you like every task. `botsOn`: Bots are on for the person (`caps.bots`). The web lists it again while a search
  * runs. Cases: view.cases.json (`bot: true`, view "bots").
  */

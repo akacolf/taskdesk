@@ -33,7 +33,7 @@ import java.security.MessageDigest
  * requests. The node opens a proxy on 127.0.0.1:<port> to the server's phone listener; every request there carries
  * the per-start secret in `X-Taskdesk-Net` (`Api`).
  *
- * The node runs while the app is in front (`foreground`, from the process lifecycle in TaskdeskApp) and stops in the
+ * The node runs while the app is in front (`foreground`, from the process lifecycle in DreamshiftApp) and stops in the
  * background, but not under a request on its way ([began]/[ended]: a send the person made right before leaving the
  * app finishes first). A call from the background (a notification's action, the push token) starts it for that call;
  * it stops again after [IDLE_MS] without a call. Every request that waits for the node waits for the same start

@@ -3,7 +3,7 @@
 // back link): Linear, GitHub Issues and a CSV file (Jira, Asana, Trello, ClickUp, Notion …) as rows, each opening its
 // own view with what to pick, a preview and its last runs. A run brings the open issues into shared groups; run again,
 // it adds the new ones and follows what was closed or moved there (server/issueimport.ts). The iPhone and Android have
-// the same pages (ios/Taskdesk/TodoSettings.swift, android/…/ui/TodoSettings.kt; web/settings.cases.json).
+// the same pages (ios/Dreamshift/TodoSettings.swift, android/…/ui/TodoSettings.kt; web/settings.cases.json).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type CsvPreview, type IssueGroup, type IssueImportResult, type IssueList } from "./api.ts";
 import { I } from "./icons.tsx";

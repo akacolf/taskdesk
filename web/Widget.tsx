@@ -62,7 +62,7 @@ function Frame({ html, id, taskId, fill, picking, onPick, frameRef }: FrameProps
     return () => window.removeEventListener("message", on);
   }, [id, taskId, ref]);
   useEffect(() => {
-    ref.current?.contentWindow?.postMessage({ taskdeskWidget: id, pick: !!picking }, "*");
+    ref.current?.contentWindow?.postMessage({ dreamshiftWidget: id, pick: !!picking }, "*");
   }, [picking, id, ref]);
   return (
     <iframe
@@ -98,7 +98,7 @@ export function FullView({ id: startId, taskId, title, versions, onClose }: { id
   const [open, setOpen] = useState<{ n: number; label: string; x: number; y: number } | null>(null);
   const [text, setText] = useState("");
   const frame = useRef<HTMLIFrameElement>(null);
-  const tell = (m: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ taskdeskWidget: id, ...m }, "*");
+  const tell = (m: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ dreamshiftWidget: id, ...m }, "*");
   const save = () => {
     if (!open) return;
     if (text.trim()) setComments((cs) => [...cs.filter((c) => c.n !== open.n), { n: open.n, label: open.label, text: text.trim() }]);

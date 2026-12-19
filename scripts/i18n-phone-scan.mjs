@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 export const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const APPS = {
-  ios: { dirs: ['ios/Taskdesk', 'ios/TaskdeskShare', 'ios/TaskdeskAutoFill', 'ios/TaskdeskNotify'], ext: '.swift', dict: 'ios/Taskdesk/i18n', prefix: 'i18n-de-' },
+  ios: { dirs: ['ios/Dreamshift', 'ios/DreamshiftShare', 'ios/DreamshiftAutoFill', 'ios/DreamshiftNotify'], ext: '.swift', dict: 'ios/Dreamshift/i18n', prefix: 'i18n-de-' },
   android: { dirs: ['android/app/src/main/java'], ext: '.kt', dict: 'android/app/src/main/assets/i18n', prefix: 'de-' },
 };
 

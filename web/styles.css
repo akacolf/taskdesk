@@ -526,10 +526,10 @@ textarea.polishing, input.polishing { color: var(--ink-faint); transition: color
 .media { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .media-item { margin: 0; }
 .media-item video { display: block; width: 100%; max-height: 46vh; object-fit: contain; border-radius: 10px; background: #000; border: 1px solid var(--line, rgba(0,0,0,.1)); }
-/* Previews: full card width, own aspect (no black bars), lift on hover with an expand chip. */
+/* Previews: full card width, own aspect (no black bars), a shadow on hover with an expand chip. */
 .media-thumb { position: relative; display: block; width: 100%; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface); cursor: zoom-in; transition: transform .18s cubic-bezier(.2,.8,.2,1), box-shadow .18s ease, border-color .18s ease; }
 .media-thumb img { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; object-position: top; transition: transform .35s cubic-bezier(.2,.8,.2,1); }
-.media-thumb:hover { transform: translateY(-2px); border-color: var(--line-soft); box-shadow: 0 10px 28px -12px rgb(var(--ink-rgb) / .35); }
+.media-thumb:hover { border-color: var(--line-soft); box-shadow: 0 10px 28px -12px rgb(var(--ink-rgb) / .35); }
 .media-thumb:hover img { transform: scale(1.012); }
 .media-thumb:active { transform: translateY(0) scale(.995); }
 .media-thumb:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -711,7 +711,7 @@ body.pane-dragging iframe, body.pane-dragging webview, body.pane-dragging .bp-st
 video.media-tile { width: 240px; height: 135px; object-fit: cover; background: #000; cursor: auto; }
 .media-tile img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: left top; }
 .media-tile.picked img { object-fit: contain; object-position: center; background: repeating-conic-gradient(var(--surface-hover) 0 25%, var(--surface) 0 50%) 0 0 / 12px 12px; }
-button.media-tile:hover { transform: translateY(-1px); border-color: var(--ink-faint); box-shadow: 0 8px 22px -12px rgb(var(--ink-rgb) / .4); }
+button.media-tile:hover { border-color: var(--ink-faint); box-shadow: 0 8px 22px -12px rgb(var(--ink-rgb) / .4); }
 button.media-tile:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .media-tile { transition: none; } button.media-tile:hover { transform: none; } }
 .msg-file { margin-top: 6px; font-size: var(--fs-xs); color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

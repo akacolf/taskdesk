@@ -13,7 +13,7 @@ test('every provider hint has its German, Spanish and French text on the web, th
   const tables: [string, Record<string, string>][] = [];
   for (const [lang, mod, name] of [['de', '../web/i18n/de/server.ts', 'DE_SERVER'], ['es', '../web/i18n/es/server.ts', 'ES_SERVER'], ['fr', '../web/i18n/fr/server.ts', 'FR_SERVER']] as const) {
     tables.push([`web ${lang}`, (await import(mod))[name]]);
-    tables.push([`iPhone ${lang}`, JSON.parse(fs.readFileSync(new URL(`../ios/Taskdesk/i18n/i18n-${lang}-server.json`, import.meta.url), 'utf8'))]);
+    tables.push([`iPhone ${lang}`, JSON.parse(fs.readFileSync(new URL(`../ios/Dreamshift/i18n/i18n-${lang}-server.json`, import.meta.url), 'utf8'))]);
     tables.push([`Android ${lang}`, JSON.parse(fs.readFileSync(new URL(`../android/app/src/main/assets/i18n/${lang}-server.json`, import.meta.url), 'utf8'))]);
   }
   for (const [kind, info] of Object.entries(KINDS)) {

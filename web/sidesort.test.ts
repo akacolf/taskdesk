@@ -95,3 +95,10 @@ test('projects deduplicate case-insensitively across sidebarOf, addFolder and wi
   assert.deepEqual(merged.projects.map((p) => p.name), ['Work', 'Personal']);
   assert.equal(merged.taskProjects.t1, 'p1');
 });
+
+test('withGroupProjects keeps a group name whole at its 40-character limit', async () => {
+  const { DEFAULT_SIDEBAR, withGroupProjects } = await import('./sidesort.ts');
+  const name = `${'g'.repeat(39)}📅`;
+  const merged = withGroupProjects(DEFAULT_SIDEBAR, [name], [], () => '');
+  assert.equal(merged.projects[0]?.name, 'g'.repeat(39));
+});

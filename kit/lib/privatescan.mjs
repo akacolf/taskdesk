@@ -569,5 +569,5 @@ function ci(root, opts, env) {
   return bad ? 1 : 0
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const isMain = process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
 if (isMain) process.exit(main())

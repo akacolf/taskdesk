@@ -14,7 +14,7 @@ process.env.TASKDESK_MOBILE = '0';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 
 const store = await import('./store.ts');
-const { taskdeskTools, matchAsks } = await import('./tools.ts');
+const { dreamshiftTools, matchAsks } = await import('./tools.ts');
 const { openAsks } = await import('./runner.ts');
 
 type Ask = Extract<ReturnType<typeof store.getEvents>[number], { kind: 'ask' }>;
@@ -28,7 +28,7 @@ const ask = (taskId: string, question: string, commands: Ask['commands'] = []) =
   store.addEvent(taskId, { kind: 'ask', question, options: [], links: [], commands }) as Ask;
 const tools = (taskId: string) => {
   const outcome = { ask: null, done: null } as { ask: Ask | null; done: unknown };
-  const all = taskdeskTools(taskId, () => outcome as never);
+  const all = dreamshiftTools(taskId, () => outcome as never);
   return { outcome, tool: (name: string) => all.find((t) => t.name === name)! };
 };
 // Also hidden cards (a card replaced in its own turn leaves the chat: asks.ts replacedUnseen).
@@ -161,4 +161,16 @@ test('ask_user: the same question again while its card is open keeps that card (
   // Other options make it a new card that replaces the first.
   await tool('ask_user').handler({ question: 'What would you like help with first?', options: [{ label: 'Work on code' }] });
   assert.equal(card(t.id, first.id).closed, 'Replaced by a newer card.');
+});
+
+test('hasOpenCard: an open proposal card counts (until answered or rewound), so the card nudge never asks for a duplicate (#5194)', () => {
+  const task = newTask();
+  assert.equal(store.hasOpenCard(task.id), false);
+  const p = store.addEvent(task.id, { kind: 'ask', question: 'How should Dreamshift keep this server safe?', options: [], links: [], commands: [], proposal: { kind: 'security-mode' } }) as Ask;
+  assert.equal(openAsks(task.id).length, 0, 'openAsks still leaves proposal cards out');
+  assert.equal(store.hasOpenCard(task.id), true);
+  store.patchEvent(task.id, p.id, { hidden: true });
+  assert.equal(store.hasOpenCard(task.id), false, 'a rewound proposal card does not suppress the nudge');
+  store.patchEvent(task.id, p.id, { hidden: false, answered: true });
+  assert.equal(store.hasOpenCard(task.id), false);
 });

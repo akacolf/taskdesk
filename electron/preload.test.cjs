@@ -9,10 +9,10 @@ const vm = require('node:vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, 'preload.cjs'), 'utf8');
 
-function exposed(platform) {
-  let api = null;
+function bridges(platform) {
+  const named = {};
   const electron = {
-    contextBridge: { exposeInMainWorld: (_name, value) => (api = value) },
+    contextBridge: { exposeInMainWorld: (name, value) => (named[name] = value) },
     ipcRenderer: { invoke: () => Promise.resolve(), send: () => {}, on: () => {}, removeListener: () => {} },
   };
   const sandbox = {
@@ -21,8 +21,20 @@ function exposed(platform) {
     process: { platform },
   };
   vm.runInNewContext(SRC, sandbox);
-  return Object.keys(api).sort();
+  return named;
 }
+
+function exposed(platform) {
+  return Object.keys(bridges(platform).dreamshiftApp).sort();
+}
+
+test('the calls are window.dreamshiftApp, and window.taskdeskApp too for pages of older servers (until 2027-06-30)', () => {
+  for (const platform of PLATFORMS) {
+    const b = bridges(platform);
+    assert.deepEqual(Object.keys(b).sort(), ['dreamshiftApp', 'taskdeskApp'], platform);
+    assert.equal(b.taskdeskApp, b.dreamshiftApp, platform);
+  }
+});
 
 const PLATFORMS = ['darwin', 'win32', 'linux'];
 // Calls allowed to differ, and where they exist. Keep it in step with ONLY_ON in preload.cjs: adding a line here is

@@ -1106,7 +1106,7 @@ function itemOf(token: string, id: string) {
 }
 
 /** Dreamshift's own vaults as a password manager: the token is the vault's key, the scope its name. */
-export const taskdeskManager: Manager = {
+export const dreamshiftManager: Manager = {
   id: 'taskdesk',
   label: 'Dreamshift',
   async listItems(token) {

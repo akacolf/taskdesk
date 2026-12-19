@@ -131,8 +131,9 @@ export function routineInfo(ev: UserEv, task?: Task): RoutineInfo | null {
     if (!jobId || jobId === 'setup') return null;
     const job = task?.workflow?.jobs.find((j) => j.id === jobId);
     // Only a real workflow job's scheduled prompt collapses. Inbox manager messages (jobId "inbox"), care repair
-    // prompts (which carry the failed job's id) and unknown automation notices stay verbatim in handovers.
-    if (!job || ev.text.startsWith('[Taskdesk care:')) return null;
+    // prompts (which carry the failed job's id; "[Taskdesk care:" in chats from before the rename) and unknown
+    // automation notices stay verbatim in handovers.
+    if (!job || /^\[(?:Dreamshift|Taskdesk) care:/.test(ev.text)) return null;
     const p = job.prompt?.trim() ?? '';
     if (p.length >= 20 && !ev.text.includes(p)) return null;
     const label = job.title?.trim() || jobId;

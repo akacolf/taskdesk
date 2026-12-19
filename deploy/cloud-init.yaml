@@ -7,7 +7,7 @@
 # Settings › Environments › Add › Add phone). A new code any time: `sudo taskdesk-join`. Progress meanwhile: `tail -f /var/log/taskdesk-bootstrap.log` over the same SSH.
 # Without SSH: add TASKDESK_CLAIM=tdc1_… (a setup token from the desktop app or https://dreamshift.dev/deploy.html) below;
 # the install then shows on that page and the invite link appears there (docs/deploy.md, "Without SSH").
-# The guide: https://github.com/taskdeskdev/taskdesk/blob/master/docs/deploy.md
+# The guide: https://github.com/dreamshiftdev/dreamshift/blob/master/docs/deploy.md
 write_files:
   - path: /root/.taskdesk-bootstrap.env
     permissions: '0600'

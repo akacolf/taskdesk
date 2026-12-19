@@ -1,6 +1,6 @@
 // The one piece of code that reads and writes the person's 1Password vaults through the official 1Password SDK
 // (@1password/sdk), on the Mac (Node, server/vaultsdk.ts) and on the iPhone (the same file runs in a WKWebView,
-// ios/Taskdesk/OnePassword.swift, bundled by ios/ci_scripts/onepassword-sdk.sh). Plain JavaScript without imports:
+// ios/Dreamshift/OnePassword.swift, bundled by ios/ci_scripts/onepassword-sdk.sh). Plain JavaScript without imports:
 // the caller hands in the SDK module and a client made with a service-account token.
 //
 //   vaults(client)                       the vaults a token reads (id, title), for a setup on the device

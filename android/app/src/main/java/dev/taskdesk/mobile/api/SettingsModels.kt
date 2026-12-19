@@ -8,7 +8,9 @@ import kotlinx.serialization.Serializable
 /** GET/POST /api/settings/personal: the part the module switches and Memory read (`features`: the person's own switches;
  *  `gitSeen`: Developer on by itself; `inboxUsed`: the Inbox on by itself; `memory`: how agents remember). */
 @Serializable data class FeatureSettingsView(
-    val features: Map<String, Boolean> = emptyMap(), val gitSeen: Boolean? = null, val inboxUsed: Boolean? = null, val memory: String? = null,
+    val features: Map<String, Boolean> = emptyMap(), val gitSeen: Boolean? = null, val inboxUsed: Boolean? = null,
+    /** Cua Driver is already there for agents (server `cuaUsed`): Computer use shows on by itself. */
+    val cuaUsed: Boolean? = null, val memory: String? = null,
 )
 
 /** Settings › Memory (GET /api/memory, server/memory.ts). */

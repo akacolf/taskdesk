@@ -1,5 +1,5 @@
 {
- "about": "The model picker rows (web/modelpicker.ts rowsFor, initialTab, kindTags). The same cases run in web/modelpicker.test.ts, ios/TaskdeskTests/ModelRowsTests.swift and android ModelRowsTest.kt: change them together. FAV is \"★\".",
+ "about": "The model picker rows (web/modelpicker.ts rowsFor, initialTab, kindTags). The same cases run in web/modelpicker.test.ts, ios/DreamshiftTests/ModelRowsTests.swift and android ModelRowsTest.kt: change them together. FAV is \"★\".",
  "rows": [
   {
    "name": "Favorites: Automatic, favourites in provider order, then last used and recommended per ready provider",

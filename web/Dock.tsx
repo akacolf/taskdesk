@@ -695,7 +695,7 @@ function RemindChips({ task, items, onRemind }: { task: Task; items: { at: strin
   );
 }
 
-const PROPOSAL_ICON: Partial<Record<NonNullable<AskEv["proposal"]>["kind"], typeof I.merge>> = { merge: I.merge, split: I.split, move: I.server, mac: I.server, bug: I.bug, takeover: I.user, "risky-login": I.warn, "hard-site": I.warn, "site-blocked": I.warn };
+const PROPOSAL_ICON: Partial<Record<NonNullable<AskEv["proposal"]>["kind"], typeof I.merge>> = { merge: I.merge, split: I.split, move: I.server, mac: I.server, bug: I.bug, takeover: I.user, "risky-login": I.warn, "hard-site": I.warn, "site-blocked": I.warn, "security-mode": I.shield };
 
 /** "Dreamshift suggests": the icon, the question and its first line of context, then the main choice, the others as
  *  plain buttons, the last one (Not now, Keep separate, …) quiet on the right and rare ones (`more`) in a ⋯ menu.
@@ -752,6 +752,8 @@ function DockProposal({ p, ask }: { p: DockProps; ask: AskEv }) {
         </span>
       </div>
       {why && <p className={`dock-suggest-why${ask.proposal?.kind === "takeover" || warns ? " full" : ""}`} title={why}>{why}</p>}
+      {/* Server Security's three choices (server/securityguard.ts proposeGuardMode): what each one does, in full. */}
+      {ask.proposal?.kind === "security-mode" && ask.context && <Md text={ask.context} className="dock-suggest-md" card />}
       {ask.commands.length > 0 && (
         <div className="dock-suggest-cmd">
           {ask.commands.map((c, i) => (

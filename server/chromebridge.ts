@@ -16,6 +16,7 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Ctx } from './ctx.ts';
 import { viaUnixSocket } from './identity.ts';
+import { clip } from '../web/imagerefs.ts';
 import { DATA_DIR, broadcast } from './store.ts';
 import { macAgentFilter } from './macrules.ts';
 import { TabClaims } from './tabclaims.ts';
@@ -684,7 +685,8 @@ export function handleChromeBridgeUpgrade(req: http.IncomingMessage, socket: Dup
 export function attachBridgeClient(person: string | null, ws: WebSocket, opts: { taskId?: string; label?: string } = {}) {
   const b = bridgeOf(person);
   const cid = b.nextCid++;
-  const label = (opts.label || opts.taskId || `agent #${cid}`).slice(0, 80);
+  // clip, not slice: the label the extension shows never ends in half an emoji.
+  const label = clip(opts.label || opts.taskId || `agent #${cid}`, 80);
   const entry: ClientEntry = { cid, ws, label, taskId: opts.taskId, pending: new Map(), sessions: new Map(), tops: new Map(), own: new Set(), via: new Map(), creating: 0, held: [] };
   b.clients.set(cid, entry);
   if (b.ext?.readyState === WebSocket.OPEN) {

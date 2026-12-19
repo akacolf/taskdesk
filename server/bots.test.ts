@@ -218,7 +218,7 @@ test('botsOn: on by default, off for everyone, or only the people named', () => 
 test('assistantStats: the WhatsApp chat as a read-only Bot (messages this week, routines, link state)', () => {
   const now = new Date(2026, 11, 3, 12).getTime();
   const t = store.createTask({ prompt: 'p', cwd: dir, model: 'sonnet' });
-  store.updateTask(t.id, { channel: 'whatsapp', workflow: { jobs: [{ id: 'w1', cron: '30 7 * * *', prompt: 'Morning summary\nmore', nextRunAt: now + 3600_000 }, { id: 'w2', cron: '0 9 * * 1', prompt: 'x', nextRunAt: now + 1, paused: now }] } });
+  store.updateTask(t.id, { channel: 'whatsapp', workflow: { jobs: [{ id: 'w1', cron: '30 7 * * *', prompt: 'Morning summary\nmore', nextRunAt: now + 3600_000 }, { id: 'w2', cron: '0 9 * * 1', prompt: 'x', nextRunAt: now + 1, paused: now }, { id: 'w3', cron: '0 8 * * *', prompt: `${'r'.repeat(89)}📅tail`, nextRunAt: now + 7200_000 }] } });
   const chat = [
     { at: now - 10 * 86_400_000, from: 'person' as const },
     { at: now - 3600_000, from: 'person' as const },
@@ -231,11 +231,12 @@ test('assistantStats: the WhatsApp chat as a read-only Bot (messages this week, 
   assert.equal(s.wa?.fromYou, 1);
   assert.equal(s.wa?.fromAssistant, 2);
   assert.equal(s.wa?.lastAt, now - 60_000);
-  assert.deepEqual(s.wa?.routines.map((r) => [r.what, r.paused]), [['Morning summary', false], ['x', true]]);
+  // The third routine's prompt line is cut at 90, keeping a whole emoji.
+  assert.deepEqual(s.wa?.routines.map((r) => [r.what, r.paused]), [['Morning summary', false], ['x', true], ['r'.repeat(89), false]]);
   assert.equal(s.nextWake, now + 3600_000, 'a paused routine does not count');
   assert.equal(s.needsYou, false, 'its cards are answered in WhatsApp');
   assert.equal(s.stuck, null);
-  assert.match(s.bot.metric?.text ?? '', /3 messages this week · 2 routines/);
+  assert.match(s.bot.metric?.text ?? '', /3 messages this week · 3 routines/);
   const off = bots.assistantStats(store.getTask(t.id)!, [], { linked: false, state: 'off', number: null, allowed: 0, guests: 0 }, 0, now);
   assert.equal(off.stuck?.why, 'No messenger is linked');
 });

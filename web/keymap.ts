@@ -131,7 +131,7 @@ export function setCustomKeys(map: CustomKeys | null | undefined) {
   custom = { ...(map ?? {}) };
   for (const l of listeners) l();
   // The desktop app's menu shows and uses the same keys (electron/main.cjs `item`).
-  const app = typeof window !== 'undefined' ? (window as Window & { taskdeskApp?: { setKeys?: (m: Record<string, string>) => void } }).taskdeskApp : undefined;
+  const app = typeof window !== 'undefined' ? (window as Window & { dreamshiftApp?: { setKeys?: (m: Record<string, string>) => void } }).dreamshiftApp : undefined;
   app?.setKeys?.(menuKeys(custom));
 }
 

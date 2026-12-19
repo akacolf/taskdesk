@@ -56,7 +56,7 @@ async function call<T = Record<string, unknown>>(token: string, method: string, 
   const form = body instanceof FormData;
   const r = await fetch(`${API()}${route}`, {
     method,
-    headers: { authorization: `Bot ${token}`, 'user-agent': 'DiscordBot (https://github.com/taskdeskdev/taskdesk, 1)', ...(body && !form ? { 'content-type': 'application/json' } : {}) },
+    headers: { authorization: `Bot ${token}`, 'user-agent': 'DiscordBot (https://github.com/dreamshiftdev/dreamshift, 1)', ...(body && !form ? { 'content-type': 'application/json' } : {}) },
     body: body === undefined ? undefined : form ? body : JSON.stringify(body),
   });
   if (r.status === 429 && !retried) {

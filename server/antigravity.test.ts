@@ -58,6 +58,9 @@ test('toolEvent maps shell, edits, the plan and MCP tools; the taskdesk tools ar
   assert.equal(shell?.summary, 'echo hi');
   assert.equal(shell?.result, 'hi\n');
   assert.equal(shell?.isError, false);
+  // The summary is cut at 160: never through an emoji.
+  const longShell = toolEvent({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: `${'a'.repeat(159)}📅tail` } });
+  assert.ok(!/[\uD800-\uDBFF]/.test(longShell?.summary ?? ''), 'no half of a surrogate pair');
   const failed = toolEvent({ name: 'run_command', kind: 'execute', status: 'completed', rawInput: { CommandLine: 'false' }, rawOutput: { output: '', exit_code: 1 } });
   assert.equal(failed?.isError, true);
   const running = toolEvent({ name: 'run_command', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: 'sleep 1' } });

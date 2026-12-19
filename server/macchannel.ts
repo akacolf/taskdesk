@@ -41,6 +41,7 @@ import { type ClaudeThere, claudeThereOf } from './claudethere.ts';
 import { type AgentsThere, agentsThereOf, computerBins } from './agentready.ts';
 import { getSettings, saveSettings, userName } from './settings.ts';
 import { computerUseOn } from '../web/features.ts';
+import { clip } from '../web/imagerefs.ts';
 import { noteDevice, seenDevices } from './devices.ts';
 import { type ComputerFeed, type UpdateAnswer, answerOf, cleanFeed, shownFeed } from './computerupdate.ts';
 
@@ -406,7 +407,7 @@ export function setAwayMs(ms: number) {
 const BEAT_MS = 25_000;
 const SILENT_MS = 75_000;
 /** What the Mac told about itself (hello, then every minute): what it can do, its home folder, memory and load. */
-export type MacInfo = { caps: string[]; home: string | null; /** Cua Driver installed on that Mac, with its two macOS switches (macagent.ts `cuaHere`); missing when it is not there. */ cua?: { accessibility: boolean; screenRecording: boolean }; /** When its CPU, memory and disk numbers last came (hello, stats): the apps say how old they are. */ statsAt?: number; /** Its own install's update channel (hello, stats): a Mac's service, or the Windows and Linux desktop app. */ channel?: 'stable' | 'beta' | 'edge'; /** The step of an update of its own install that runs or just ended (computerupdate.ts; hello, stats, update-progress). */ update?: ComputerFeed | null; /** A newer version of its channel is out (true), or it is up to date (false); missing when it cannot say. */ available?: boolean; /** Its service's port and Node (an agent's tool bridges there, cap mcp-relay). */ port?: number; node?: string; guard?: { on: boolean; paired: boolean; phone?: string; mac: string; grants?: string[]; /** minutes one approval there lasts (0: one step) */ window?: number }; memTotalMb?: number; memAvailableMb?: number; cpus?: number; load?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; /** Claude Code there (claudefromcomputer.ts `claudeOfConfig`): installed, signed in
+export type MacInfo = { caps: string[]; home: string | null; /** Cua Driver installed on that Mac, with its two macOS switches (macagent.ts `cuaHere`); missing when it is not there. */ cua?: { accessibility: boolean; screenRecording: boolean }; /** Keep awake on that computer (macagent.ts `awakeHere`): its switches hold it awake for the server's sessions (`on`), and it may (`ready`: the sudoers rule on macOS). Missing: a Windows or Linux desktop app (it holds itself awake while it works, no setup) or an older service. */ awake?: { on: boolean; ready: boolean }; /** Apple's on-device speech to text is there (macagent.ts `speechHere`, macOS 26): the Mac app dictates with it. */ appleSpeech?: boolean; /** When its CPU, memory and disk numbers last came (hello, stats): the apps say how old they are. */ statsAt?: number; /** Its own install's update channel (hello, stats): a Mac's service, or the Windows and Linux desktop app. */ channel?: 'stable' | 'beta' | 'edge'; /** The step of an update of its own install that runs or just ended (computerupdate.ts; hello, stats, update-progress). */ update?: ComputerFeed | null; /** A newer version of its channel is out (true), or it is up to date (false); missing when it cannot say. */ available?: boolean; /** Its service's port and Node (an agent's tool bridges there, cap mcp-relay). */ port?: number; node?: string; guard?: { on: boolean; paired: boolean; phone?: string; mac: string; grants?: string[]; /** minutes one approval there lasts (0: one step) */ window?: number }; memTotalMb?: number; memAvailableMb?: number; cpus?: number; load?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; /** Claude Code there (claudefromcomputer.ts `claudeOfConfig`): installed, signed in
  *  with a Claude account (its config names one; no secret is read), and that account's email. Sent with hello and stats. */ claude?: ClaudeThere; /** The agent commands
  *  installed there (and signed in, where a file tells it), of those the server named in `ready` (agentready.ts). */ agents?: AgentsThere; /** The loopback port of the desktop app's
  *  Chrome relay there on the Dreamshift network (electron/chromerelay.cjs), so the phone app can make a connect code
@@ -536,7 +537,7 @@ function rememberGuard(key: string, conn: Conn) {
   d.lastGuard = { ...d.lastGuard, [gk]: next, ...(isPrimary ? { [key]: next } : {}) };
   save(d);
 }
-type GuardAnswer = { ok: boolean; error?: string; channel?: string; code?: string; publicKey?: string; host?: string; bound?: boolean; store?: string; presence?: string; loginsKey?: string | null; macNonce?: string; boxes?: Record<string, unknown> };
+type GuardAnswer = { ok: boolean; error?: string; channel?: string; awake?: { on: boolean; ready: boolean }; code?: string; publicKey?: string; host?: string; bound?: boolean; store?: string; presence?: string; loginsKey?: string | null; macNonce?: string; boxes?: Record<string, unknown> };
 const guardWaits = new Map<string, (r: GuardAnswer) => void>();
 /** Sends a guard message (pair, grant, revoke) to the Mac and waits for its answer. */
 export function guardCall(person: string | null, msg: Record<string, unknown>, timeoutMs = 30_000, cap = 'guard', macId?: string | null): Promise<GuardAnswer> {
@@ -624,6 +625,24 @@ export async function setChannelOn(person: string | null, macId: string | null |
     noteDevice(person, { ...was, kind: 'computer', id: conn.node.id, name: computerLabel({ label: conn.label, hostName: conn.host, name: conn.node.name }), version: conn.version || was?.version, channel: now });
   }
   return { ok: true, channel: now };
+}
+
+/**
+ * Settings › Your computer › Keep awake (the web, the phone apps): whether a paired computer stays awake while this
+ * server runs chats or tools on it. The computer writes its own setting (a Mac's service: settings.json; Windows and
+ * Linux desktop apps: prefs.json) and updates its sleep lock at once. Not a job: no command runs, so no grant of the
+ * computer guard is asked.
+ */
+export async function setAwakeOn(person: string | null, macId: string | null | undefined, on: boolean): Promise<{ ok: true; awake: { on: boolean; ready: boolean } } | { ok: false; error: string; status: number }> {
+  const conn = connFor(person, macId);
+  if (!conn?.ready) return { ok: false, error: 'The computer is not connected: open Dreamshift there and try again.', status: 409 };
+  if (!conn.info.caps.includes('awake')) return { ok: false, error: 'Dreamshift on that computer is too old to switch keep awake from here: update it there first.', status: 409 };
+  const r = await guardCall(person, { t: 'awake', on }, 15_000, 'awake', conn.node.id);
+  if (!r.ok) return { ok: false, error: r.error ?? 'The computer did not change keep awake.', status: 400 };
+  const awake = r.awake ?? { on, ready: conn.info.awake?.ready ?? (conn.node.platform ?? 'mac') !== 'mac' };
+  conn.info = { ...conn.info, awake };
+  changed(person);
+  return { ok: true, awake };
 }
 
 /** Whether the person's connected Mac knows this (e.g. "guard-pair2": the one pairing that also binds its logins key). */
@@ -765,6 +784,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
       const before = conn.info.caps?.join(',');
       conn.info = { ...conn.info, ...macInfo(m), ...(typeof (m as { memTotalMb?: unknown }).memTotalMb === 'number' ? { statsAt: Date.now() } : {}) };
       if ('cua' in m && !cuaThereOf(m.cua)) delete conn.info.cua; // explicit null: Cua Driver gone or computer use off
+      if (m.appleSpeech !== true) delete conn.info.appleSpeech; // said with every hello and stats while it is there
       if (m.t === 'stats') rememberGuard(key, conn);
       // New caps on a live channel (a helper replaced without a service restart, macagent.ts capsHere): the apps read
       // the computer again, and what waits for a cap it now has is asked again (`onMacCaps`; not the ready hooks, which
@@ -917,7 +937,9 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
         conn.info = { ...conn.info, ...macInfo({ guard: r.guard }) };
         rememberGuard(key, conn);
       }
-      w?.({ ok: r.ok === true, ...(typeof r.error === 'string' ? { error: r.error.slice(0, 300) } : {}), ...(typeof r.code === 'string' ? { code: r.code.slice(0, 20) } : {}), ...(typeof r.publicKey === 'string' && r.publicKey.length < 200 ? { publicKey: r.publicKey, host: conn.host } : {}),
+      const awake = awakeThereOf((m as { awake?: unknown }).awake);
+      if (awake) conn.info = { ...conn.info, awake };
+      w?.({ ok: r.ok === true, ...(typeof r.error === 'string' ? { error: r.error.slice(0, 300) } : {}), ...(typeof (m as { channel?: unknown }).channel === 'string' ? { channel: String((m as { channel: string }).channel).slice(0, 20) } : {}), ...(awake ? { awake } : {}), ...(typeof r.code === 'string' ? { code: r.code.slice(0, 20) } : {}), ...(typeof r.publicKey === 'string' && r.publicKey.length < 200 ? { publicKey: r.publicKey, host: conn.host } : {}),
         // The computer's key (loginsmac.ts registerHere, devicekey.cjs register): bound to the Mac's signed helper, and on
         // Windows and Linux where it is kept and how the person says yes there.
         ...((m as { bound?: unknown }).bound === true ? { bound: true } : {}),
@@ -1280,7 +1302,8 @@ export function setPrimaryMac(person: string | null, macId: string) {
 
 /** Give a paired computer a name of the person's own (shown in Environments, the sidebar and Your computer). */
 export function renameMac(person: string | null, macId: string, name: string) {
-  const clean = name.trim().slice(0, 80);
+  // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+  const clean = clip(name.trim(), 80);
   if (!clean) throw new Error('The name is empty.');
   const d = load();
   const key = keyOf(person);
@@ -1922,6 +1945,9 @@ function macInfo(m: Partial<Record<keyof MacInfo, unknown>>): Partial<MacInfo> {
   if (Number.isInteger(m.chromePort) && (m.chromePort as number) >= 1024 && (m.chromePort as number) <= 65535) out.chromePort = m.chromePort as number;
   const cua = cuaThereOf(m.cua);
   if (cua) out.cua = cua;
+  const awake = awakeThereOf(m.awake);
+  if (awake) out.awake = awake;
+  if (m.appleSpeech === true) out.appleSpeech = true;
   return out;
 }
 
@@ -1931,6 +1957,13 @@ export function cuaThereOf(v: unknown): { accessibility: boolean; screenRecordin
   if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
   const o = v as { accessibility?: unknown; screenRecording?: unknown };
   return { accessibility: o.accessibility === true, screenRecording: o.screenRecording === true };
+}
+
+/** Keep awake on a computer (macagent.ts `awakeHere`), or undefined when it did not say. */
+export function awakeThereOf(v: unknown): { on: boolean; ready: boolean } | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const o = v as { on?: unknown; ready?: unknown };
+  return { on: o.on === true, ready: o.ready === true };
 }
 
 /** The Chrome relay port the person's computer (`macId`, else the default one) said, or null: offline, no relay

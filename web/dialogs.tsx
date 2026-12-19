@@ -1,5 +1,6 @@
 import { ProviderEmailForm } from './ProviderEmail.tsx';
 import { useAntigravitySignIn } from './AntigravitySignIn.tsx';
+import { useCodexSignIn } from './CodexSignIn.tsx';
 import { ariaKeys, keyText, modKey } from './keys.ts';
 import { paletteKeys } from './keymap.ts';
 import { fold, rankBy } from './search.ts';
@@ -435,8 +436,16 @@ export function AccountSwitch({
     onSwitched(tr('{name} connected.', { name: provider.email ?? provider.name }));
     load();
   });
+  const codexLogin = useCodexSignIn(
+    (provider) => {
+      onSwitched(tr('{name} connected.', { name: provider.email ?? provider.name }));
+      load();
+    },
+    (p) => openTerminal(tr('{name}: sign in', { name: p.name }), () => api.providerLogin(p.id, 'device')),
+  );
   const terminal = (p: ProviderStatus, what: 'key' | 'login') => {
     if (what === 'login' && p.kind === 'antigravity') return void googleLogin.start(p);
+    if (what === 'login' && p.kind === 'codex') return void codexLogin.start(p);
     if (what === 'key' && server && isMultiplayer()) {
       setKeyFor(p);
       setKeyValue('');
@@ -545,7 +554,7 @@ export function AccountSwitch({
   };
 
   useEffect(() => {
-    if (googleLogin.dialog || emailFor || choose || adding || keyFor || newEmail !== null) return;
+    if (googleLogin.dialog || codexLogin.dialog || emailFor || choose || adding || keyFor || newEmail !== null) return;
     const onKey = (e: KeyboardEvent) => {
       if (keyAway() || rowMenuOpen() || inOverlay(e)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -582,6 +591,7 @@ export function AccountSwitch({
   });
 
   if (googleLogin.dialog) return googleLogin.dialog;
+  if (codexLogin.dialog) return codexLogin.dialog;
   if (adding)
     return (
       <ProviderWizard

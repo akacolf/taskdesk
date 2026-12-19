@@ -193,11 +193,11 @@ function flagValue(words: string[], i: number, flag: string): string | undefined
 }
 
 /** The kit's command under either name (dreamshift, and taskdesk until kit/lib/cliname.mjs CLI_COMPAT_UNTIL and in old cards). */
-const isTaskdesk = (w: string | undefined) => !!w && /(^|\/)(?:taskdesk|dreamshift)$/.test(w);
+const isKitCommand = (w: string | undefined) => !!w && /(^|\/)(?:taskdesk|dreamshift)$/.test(w);
 
 /** The keys one shell part stores with `taskdesk secret set [--service S] NAME`, or null when it is no such part. */
 function secretSetOf(w: string[]): SecretRef | null {
-  const at = w.findIndex((x, i) => isTaskdesk(x) && w[i + 1] === 'secret' && w[i + 2] === 'set');
+  const at = w.findIndex((x, i) => isKitCommand(x) && w[i + 1] === 'secret' && w[i + 2] === 'set');
   if (at < 0) return null;
   const name = firstArg(w, at + 3);
   if (!name || !SECRET_NAME.test(name)) return null;
@@ -220,7 +220,7 @@ export function secretsSet(commands: { command: string; where?: string }[] = [])
       if (ref) {
         out.set(`${ref.service ?? 'taskdesk'}/${ref.name}`, ref);
         found = true;
-      } else if (!(isTaskdesk(w[0]) && w[1] === 'apply')) return [];
+      } else if (!(isKitCommand(w[0]) && w[1] === 'apply')) return [];
     }
     if (!found) return [];
   }
@@ -233,7 +233,7 @@ function connectorCommands(commands: { command: string; where?: string }[] = [])
   const out = new Set<string>();
   for (const c of commands.filter((c) => c.where !== 'mac'))
     for (const w of shellWords(c.command)) {
-      const at = w.findIndex(isTaskdesk);
+      const at = w.findIndex(isKitCommand);
       if (at < 0) continue;
       const [a, b] = [w[at + 1], w[at + 2]];
       const name = a === 'login' ? firstArg(w, at + 2) : a === 'gateway' && b === 'login' ? firstArg(w, at + 3) : a === 'add' ? firstArg(w, at + 2) : a === 'github' && b === 'login' ? 'github' : undefined;
@@ -271,7 +271,7 @@ export function deriveWatch(c: CardShape, opts: { server: boolean; /** connector
   else if (links.some((l) => CONNECTORS_LINK.test(l.url)) || words) out.connectors = [];
   // A provider's own sign-in command (matched against the providers' sign-in commands, not one of Dreamshift's), or a
   // link to Settings › AI providers (then by name).
-  const otherCommands = (c.commands ?? []).some((x) => x.where !== 'mac' && shellWords(x.command).some((w) => w.length && !isTaskdesk(w[0])));
+  const otherCommands = (c.commands ?? []).some((x) => x.where !== 'mac' && shellWords(x.command).some((w) => w.length && !isKitCommand(w[0])));
   if (links.some((l) => ACCOUNTS_LINK.test(l.url)) || otherCommands) out.providers = true;
   if (opts.server && !c.browser) {
     const page = links.find((l) => /^https:\/\//i.test(l.url) && signInPage(l.url));

@@ -31,7 +31,7 @@ export function publicKeyOf(x963b64: string): KeyObject {
  * (commit, then reveal) makes a short code safe: the phone first sends only `pairCommit(key, nonce)`; the Mac keeps it
  * and answers with its logins key and its own nonce; only then the phone reveals its key and nonce, which must fit the
  * commitment. So a server in between fixes everything it shows either side before it can know the other side's code:
- * one try in 2^64, no grinding. Format as keyCode (XXXX-XXXX-XXXX-XXXX); ios/Taskdesk/MacGuard.swift is the same.
+ * one try in 2^64, no grinding. Format as keyCode (XXXX-XXXX-XXXX-XXXX); ios/Dreamshift/MacGuard.swift is the same.
  */
 export function pairCode(phoneKey: string, loginsKey: string | null, nonce: string, macNonce: string): string {
   const h = createHash('sha256').update(`taskdesk-pair/v2\n${phoneKey}\n${loginsKey ?? ''}\n${nonce}\n${macNonce}`, 'utf8').digest('hex').toUpperCase();

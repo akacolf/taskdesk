@@ -31,7 +31,7 @@ fs.chmodSync(PEOPLE, 0o640);
 
 const store = await import('./store.ts');
 const { callApi } = await import('./tools.ts');
-const { getSettings } = await import('./settings.ts');
+const { getSettings, saveSettings } = await import('./settings.ts');
 const { loadTour } = await import('./onboarding.ts');
 const { loadStored } = await import('./setupitems.ts');
 const j = await import('./joinhandover.ts');
@@ -261,7 +261,7 @@ test('connectors, memory and CLAUDE.md go through the kit as the person; its rep
   }
 });
 
-test('pure: Taskdesk\'s own cards (a bug report offer) stay on the computer', () => {
+test('pure: Dreamshift\'s own cards (a bug report offer) stay on the computer', () => {
   const ev = j.movedEvents([{ kind: 'user', text: 'hi' }, { kind: 'ask', question: 'Report this error to the Dreamshift team?', options: [], proposal: { kind: 'bug', report: 'br_1' } }, { kind: 'ask', question: 'Create your server?', options: [] }] as never);
   assert.deepEqual(ev.map((e) => e.kind), ['user', 'ask']);
 });
@@ -416,4 +416,12 @@ test('a broken bundle is a 400, the same move twice at once is applied once, err
     assert.ok(!/abcdef123456|sk-secret-value|abcdefghijklmnop1234|9f8e7d6c5b4a39281/.test(out), `${leak} → ${out}`);
   }
   assert.ok(safeDetail('x'.repeat(500)).length <= 160);
+});
+
+test('fresh server person completing join handover with a finished tour sets brandRevealed to true (#5180)', async () => {
+  saveSettings({ onboardedAt: null, brandRevealed: false }, 'kim');
+  const r = await callApi(ctx('kim'), 'POST', '/api/join-handover', { bundle: bundle({ id: 'move-brand-reveal-01', onboardedAt: Date.now() }) });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(getSettings('kim').onboardedAt !== null);
+  assert.equal(getSettings('kim').brandRevealed, true);
 });

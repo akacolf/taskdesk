@@ -14,7 +14,7 @@ test('stepsub.cases.json: the meta line of each case', () => {
 
 test('every key of the meta line has German on the web, iOS and Android', () => {
   const phone = (dir: string, prefix: string) => Object.assign({}, ...readdirSync(new URL(`../../${dir}`, import.meta.url)).filter((f) => f.startsWith(prefix)).map((f) => JSON.parse(readFileSync(new URL(`../../${dir}/${f}`, import.meta.url), 'utf8')))) as Record<string, string>;
-  for (const [where, dict] of [['web', DE], ['ios', phone('ios/Taskdesk/i18n', 'i18n-de-')], ['android', phone('android/app/src/main/assets/i18n', 'de-')]] as const)
+  for (const [where, dict] of [['web', DE], ['ios', phone('ios/Dreamshift/i18n', 'i18n-de-')], ['android', phone('android/app/src/main/assets/i18n', 'de-')]] as const)
     for (const k of SUB_KEYS) {
       assert.ok(k in dict, `${where}: ${k}`);
       assert.equal(dict[k], DE[k], `${where}: the web's German for ${k}`);

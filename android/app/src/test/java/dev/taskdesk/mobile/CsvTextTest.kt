@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The to-do import's file text: every case of web/csvtext.cases.json (the test resources include web/), the cases
- *  web/csvtext.test.ts and ios/TaskdeskTests/CsvTextTests.swift run too. */
+ *  web/csvtext.test.ts and ios/DreamshiftTests/CsvTextTests.swift run too. */
 class CsvTextTest {
     private val cases = Json.parseToJsonElement(javaClass.classLoader!!.getResource("csvtext.cases.json")!!.readText()).jsonObject
 

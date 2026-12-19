@@ -9,7 +9,7 @@ import { uiLocale } from "./i18n.ts";
 type Approval = { url: string; label?: string; check?: string; done?: number; expires?: number; expired?: number };
 type DesktopApp = { openApproval?: (url: string) => Promise<boolean>; closeApproval?: (url: string) => Promise<boolean> };
 
-const desktop = () => (window as Window & { taskdeskApp?: DesktopApp }).taskdeskApp;
+const desktop = () => (window as Window & { dreamshiftApp?: DesktopApp }).dreamshiftApp;
 const popups = new Map<string, Window | null>();
 
 export const approvalOf = (ev: ChatEvent): Approval | undefined => (ev.kind === "ask" ? (ev as { approval?: Approval }).approval : undefined);

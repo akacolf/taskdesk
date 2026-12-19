@@ -64,7 +64,7 @@ import androidx.compose.ui.unit.isSpecified
 
 // The small shared parts of the phone (docs/ui.md, "The set"): StatusMark, the to-do tick, Dot, Badge, Count, Chip,
 // the icon sizes and the row that centres an icon on the first line of its text. The web's are in web/ui/parts.tsx,
-// the iPhone's in ios/Taskdesk. Draw a status, a dot, a badge, a count or a chip only with these.
+// the iPhone's in ios/Dreamshift. Draw a status, a dot, a badge, a count or a chip only with these.
 
 /** Standard icon sizes: 16 inside small text, chips and badges; 20 in rows and buttons; 24 in the app bar and the
  *  bottom bar (Material's default). Chat and Bot icons share one size in lists and headers; navigation bars keep IconSize.bar. */

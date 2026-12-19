@@ -1,5 +1,5 @@
 {
-  "about": "The decision stack on every client. web/stack.test.ts, ios/TaskdeskTests/StackTests.swift and android/app/src/test/java/dev/taskdesk/mobile/StackRuleTest.kt run every case. fn names the function of web/stack.ts; stack is the shared stack below unless a case has its own.",
+  "about": "The decision stack on every client. web/stack.test.ts, ios/DreamshiftTests/StackTests.swift and android/app/src/test/java/dev/taskdesk/mobile/StackRuleTest.kt run every case. fn names the function of web/stack.ts; stack is the shared stack below unless a case has its own.",
   "stack": {
     "title": "PR round 2",
     "cards": [

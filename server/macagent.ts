@@ -14,6 +14,7 @@
 // acknowledged the result, in a one-shot launchd job of its own (scripts/restart-service.sh --detached).
 import { claudeHere } from './claudethere.ts';
 import { cuaPermissions } from './macperms.ts';
+import { appleSpeechHelper } from './speech/apple.ts';
 import { displayNameHere } from './computername.ts';
 import { agentsCheck } from './agentready.ts';
 import fs from 'node:fs';
@@ -28,7 +29,8 @@ import { dismissAsk, onAsk, onChange, onRead, doneFile, onRun, setConfig, startI
 import { channelServer, meshChromePort, meshHeaders, refuseLocalData } from './linkedserver.ts';
 import { ACTIONS, OUTPUT_MAX, actionArgv, checkAction, outputMaxOf } from './macactions.ts';
 import { availableMb } from './places.ts';
-import { setChannelBusy } from './awake.ts';
+import { awakeReady, awakeSettingChanged, setChannelBusy } from './awake.ts';
+import { getSettings, saveSettings } from './settings.ts';
 import { isToolSpawn, Leases } from './awakelease.ts';
 import { lastSystem } from './system.ts';
 import { pkgVersion, running, versionInfo } from './serverversion.ts';
@@ -144,7 +146,7 @@ export async function updateHere(o: { env?: NodeJS.ProcessEnv; repo?: string; ho
 
 /** What this computer can do, in its hello and its stats ("spawn": it runs whole task sessions for the server; "logins-bind":
  *  the logins helper here is the signed bundle; "logins-mint": it opens a sealed connector's sign-in for its own use). */
-const capsHere = (): string[] => ['spawn', 'resume', 'mcp-relay', 'passkey', 'guard', 'guard-ask', 'guard-end', 'guard-pair2', 'guard-window', 'logins-ask', 'items', 'update-channel', 'macbrowser', 'chrome-store', ...(updateKind() ? ['update-now'] : []), ...(hasHelper() ? ['guard-set'] : []), ...(hasLoginsHelper() ? ['logins-key', 'logins-share'] : []), ...(canBindHere() ? ['logins-bind'] : []), ...(canMintHere() ? ['logins-mint'] : [])];
+const capsHere = (): string[] => ['spawn', 'resume', 'mcp-relay', 'passkey', 'guard', 'guard-ask', 'guard-end', 'guard-pair2', 'guard-window', 'logins-ask', 'items', 'update-channel', 'macbrowser', 'chrome-store', ...(process.platform === 'darwin' || process.platform === 'linux' ? ['awake'] : []), ...(updateKind() ? ['update-now'] : []), ...(hasHelper() ? ['guard-set'] : []), ...(hasLoginsHelper() ? ['logins-key', 'logins-share'] : []), ...(canBindHere() ? ['logins-bind'] : []), ...(canMintHere() ? ['logins-mint'] : [])];
 /** The update fields of the hello and the stats: the step of an update that runs, and whether a newer version is out. */
 const availableNow = () => {
   const a = availableHere();
@@ -362,6 +364,50 @@ async function cuaHere(): Promise<{ cua?: { accessibility: boolean; screenRecord
   return { cua: null };
 }
 
+/** Keep awake on this computer for the server's setup checklist (setupitems.ts `serverAwakeState`): `on` while this
+ *  computer's own switches hold it awake for the server's sessions (Settings › Your computer here: keep awake, and
+ *  "Also while the server runs chats here"), `ready` once it may (the pmset sudoers rule on macOS, polkit on Linux).
+ *  A ready one is asked again at most every 5 minutes (`sudo -n -l` runs each time otherwise). */
+let awakeLast: { at: number; ready: boolean } | null = null;
+function awakeHere(): { awake: { on: boolean; ready: boolean } } | Record<string, never> {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return {};
+  try {
+    const s = getSettings();
+    if (!awakeLast || Date.now() - awakeLast.at >= CUA_EVERY_MS) awakeLast = { at: Date.now(), ready: awakeReady() };
+    return { awake: { on: s.keepAwake && s.awakeServer, ready: awakeLast.ready } };
+  } catch {
+    return {};
+  }
+}
+
+/** Settings › Your computer › Keep awake on the server (POST /api/mac/awake): turns keep awake for server work on or off
+ *  here and updates the sleep lock at once. Turning on ensures keepAwake, awakeServer and awakeComputerUse are all on so
+ *  the computer actually stays awake; turning off stops server-triggered wake holds without affecting local-only chats. */
+function awakeSetHere(wanted: unknown): { ok: true; awake: { on: boolean; ready: boolean } } | { ok: false; error: string } {
+  if (typeof wanted !== 'boolean') return { ok: false, error: 'on must be true or false' };
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return { ok: false, error: 'Keep awake is not supported on this computer.' };
+  try {
+    // Only the server part: the Mac's own "while an agent uses apps" switch stays as the person set it there.
+    saveSettings(wanted ? { keepAwake: true, awakeServer: true } : { awakeServer: false });
+    awakeSettingChanged();
+    awakeLast = null;
+    const cur = awakeHere();
+    return { ok: true, awake: 'awake' in cur ? cur.awake : { on: wanted, ready: false } };
+  } catch {
+    return { ok: false, error: 'Keep awake could not be saved on this computer.' };
+  }
+}
+
+/** Apple's on-device speech to text on this Mac (macOS 26, speech/apple.ts): the Mac app dictates with it by itself
+ *  while it shows a server, so the server's checklist item `dictation` counts it (routes/setup.ts). A stat only. */
+function speechHere(): { appleSpeech?: true } {
+  try {
+    return appleSpeechHelper() ? { appleSpeech: true } : {};
+  } catch {
+    return {};
+  }
+}
+
 let sendStats: () => Promise<void> = async () => {};
 export const _sendStats = () => sendStats();
 export function _dropChannel() {
@@ -453,10 +499,10 @@ function connect(server: string) {
     status.error = null;
     // caps "spawn": this Mac runs whole task sessions for the server (procs below). "logins-bind": the logins helper
     // here is the signed bundle (asked first, at most 3 s).
-    void Promise.race([refreshBind().catch(() => false), new Promise((r) => setTimeout(r, 3_000))]).then(() => send({ t: 'hello', host: process.env.TASKDESK_MAC_NAME || os.hostname().replace(/\.local$/, ''), label: displayNameHere(), version: process.env.npm_package_version || pkgVersion() || '', commit: running()?.commit.slice(0, 7), channel: computerChannel() ?? 'edge', agent: AGENT, platform: process.platform, caps: capsHere(), guard: guardInfo(), home: os.homedir(), port: Number(process.env.TASKDESK_PORT ?? 5270), node: process.execPath, ...machine(), claude: claudeHere(), ...agentsNow(), ...chromePortHere(server), ...updateNow() }));
+    void Promise.race([refreshBind().catch(() => false), new Promise((r) => setTimeout(r, 3_000))]).then(() => send({ t: 'hello', ...awakeHere(), ...speechHere(), host: process.env.TASKDESK_MAC_NAME || os.hostname().replace(/\.local$/, ''), label: displayNameHere(), version: process.env.npm_package_version || pkgVersion() || '', commit: running()?.commit.slice(0, 7), channel: computerChannel() ?? 'edge', agent: AGENT, platform: process.platform, caps: capsHere(), guard: guardInfo(), home: os.homedir(), port: Number(process.env.TASKDESK_PORT ?? 5270), node: process.execPath, ...machine(), claude: claudeHere(), ...agentsNow(), ...chromePortHere(server), ...updateNow() }));
     // The stats carry the caps too: a helper replaced while the channel stays (install.sh swaps the signed logins helper
     // without a service restart) changes them, and the server must know (logins-mint: Touch ID for sealed sign-ins).
-    sendStats = () => refreshBindIfChanged().then(() => cuaHere()).then((cua) => void send({ t: 'stats', ...cua, ...machine(), caps: capsHere(), channel: computerChannel() ?? 'edge', claude: claudeHere(), ...agentsNow(), ...chromePortHere(server), ...updateNow() }));
+    sendStats = () => refreshBindIfChanged().then(() => cuaHere()).then((cua) => void send({ t: 'stats', ...cua, ...awakeHere(), ...speechHere(), ...machine(), caps: capsHere(), channel: computerChannel() ?? 'edge', claude: claudeHere(), ...agentsNow(), ...chromePortHere(server), ...updateNow() }));
     stats = setInterval(() => void sendStats(), 60_000);
     // An update's steps (started here, from the phone, or by the Mac's own Update Now) go to the server as they come.
     lastFeed = JSON.stringify(progressHere());
@@ -536,6 +582,8 @@ function connect(server: string) {
     // the file update-mac.sh follows, like POST /api/update-channel here. Not a job: no command runs, it only picks
     // which of the releases of this install's own origin comes next.
     else if (m.t === 'update-channel' && typeof m.id === 'string') send({ t: 'guard-result', id: m.id, ...channelHere((m as { channel?: unknown }).channel) });
+    // Settings › Your computer › Keep awake on the server (POST /api/mac/awake): switches keep awake for server work here.
+    else if (m.t === 'awake' && typeof m.id === 'string') send({ t: 'guard-result', id: m.id, ...awakeSetHere((m as { on?: unknown }).on) });
     // Asked here too (Touch ID): the open request, and its end when the iPhone answered first.
     else if (m.t === 'guard-ask') {
       askHere(m as Parameters<typeof askHere>[0], (a) => sendNow({ t: 'guard-local', ...a }));
@@ -749,7 +797,9 @@ export async function execute(m: { t?: string; command?: string; cwd?: string; n
     }
     if (m.t === 'run') {
       if (typeof m.command !== 'string' || !m.command.trim()) return { exitCode: null, output: '', ms: 0, error: 'empty command' };
-      return await run(process.env.SHELL || '/bin/zsh', ['-lc', m.command], cwdOf(m.cwd), timeoutMs, started);
+      const r = await run(process.env.SHELL || '/bin/zsh', ['-lc', m.command], cwdOf(m.cwd), timeoutMs, started);
+      awakeLast = null; // a command may just have added the keep awake rule (the setup card's): look again at the next stats
+      return r;
     }
     const checked = checkAction({ name: m.name, args: m.args });
     if ('error' in checked) return { exitCode: null, output: '', ms: 0, error: checked.error };

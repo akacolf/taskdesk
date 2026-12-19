@@ -29,4 +29,4 @@ paths:
 - Store items: `CHROME_STORE_ID`, `CHROME_BETA_ID` (servers point to it once it has a version live, `betaLive`), and `LEGACY_STORE_ID` (the first item, gone from
   the store): a connected legacy extension is `legacyExtension` in the bridge status and the Your Chrome row asks to
   install the new one. The repo's manifest says `1000.0.0` (a developer install has every feature).
-- Tests: `server/chromestore.test.ts` (also: the repo's manifest has every gated feature), `server/chromebridge.test.ts`.
+- Tests: `server/chromestore.test.ts` (also: the repo's manifest has every gated feature), `server/chromebridge.test.ts`, `scripts/chrome-store.test.mjs`.

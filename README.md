@@ -13,11 +13,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/taskdeskdev/taskdesk/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/taskdeskdev/taskdesk/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/dreamshiftdev/dreamshift/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dreamshiftdev/dreamshift/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
-  <a href="https://github.com/taskdeskdev/taskdesk/releases/latest"><img alt="Latest stable release" src="https://img.shields.io/github/v/release/taskdeskdev/taskdesk?label=stable&color=brightgreen"></a>
+  <a href="https://github.com/dreamshiftdev/dreamshift/releases/latest"><img alt="Latest stable release" src="https://img.shields.io/github/v/release/dreamshiftdev/dreamshift?label=stable&color=brightgreen"></a>
   <img alt="Runs on Linux, Windows, macOS, iOS and Android" src="https://img.shields.io/badge/runs%20on-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20iOS%20%7C%20Android-lightgrey">
-  <a href="https://github.com/taskdeskdev/taskdesk/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/taskdeskdev/taskdesk?style=flat&logo=github"></a>
+  <a href="https://github.com/dreamshiftdev/dreamshift/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/dreamshiftdev/dreamshift?style=flat&logo=github"></a>
   <a href="https://discord.gg/2MFMbFEd"><img alt="Join the Discord server" src="https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white"></a>
 </p>
 
@@ -26,11 +26,11 @@
   <a href="#get-started">Get started</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="docs/security-model.md">Security model</a> ·
-  <a href="https://github.com/taskdeskdev/taskdesk/discussions">Discussions</a>
+  <a href="https://github.com/dreamshiftdev/dreamshift/discussions">Discussions</a>
 </p>
 
 <p align="center">
-  <sub>Using Dreamshift, or just curious? <a href="https://github.com/taskdeskdev/taskdesk">A ⭐ on GitHub</a> helps other people find it.</sub>
+  <sub>Using Dreamshift, or just curious? <a href="https://github.com/dreamshiftdev/dreamshift">A ⭐ on GitHub</a> helps other people find it.</sub>
 </p>
 
 <picture>
@@ -57,14 +57,14 @@ of your own when you want agents that keep working while your computer sleeps.
 
 | System | Download |
 | --- | --- |
-| macOS | [Apple silicon](https://github.com/taskdeskdev/taskdesk/releases/download/desktop/Taskdesk-arm64.dmg) (M1 and newer) or [Intel](https://github.com/taskdeskdev/taskdesk/releases/download/desktop/Taskdesk-x64.dmg): open it and drag Dreamshift to Applications |
-| Linux | `sudo apt install taskdesk` or `sudo dnf install taskdesk` from our signed repositories ([taskdesk.dev/linux/](https://taskdesk.dev/linux/), set up as in [SETUP.md](SETUP.md)), or the [AppImage](https://github.com/taskdeskdev/taskdesk/releases/download/desktop/Taskdesk-x86_64.AppImage) ([arm64](https://github.com/taskdeskdev/taskdesk/releases/download/desktop/Taskdesk-aarch64.AppImage)) |
-| Windows | [TaskdeskSetup.exe](https://github.com/taskdeskdev/taskdesk/releases/download/desktop/TaskdeskSetup.exe): connects to a Dreamshift server for now ([3](#3-on-a-server)) |
+| macOS | [Apple silicon](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-arm64.dmg) (M1 and newer) or [Intel](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-x64.dmg): open it and drag Dreamshift to Applications |
+| Linux | `sudo apt install taskdesk` or `sudo dnf install taskdesk` from our signed repositories ([dreamshift.dev/linux/](https://dreamshift.dev/linux/), set up as in [SETUP.md](SETUP.md)), or the [AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-x86_64.AppImage) ([arm64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-aarch64.AppImage)) |
+| Windows | [TaskdeskSetup.exe](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/TaskdeskSetup.exe): connects to a Dreamshift server for now ([3](#3-on-a-server)) |
 
-These are the **stable** builds. The **beta** gets each release a few days earlier: [Apple silicon](https://github.com/taskdeskdev/taskdesk/releases/download/desktop-beta/Taskdesk-arm64.dmg) / [Intel](https://github.com/taskdeskdev/taskdesk/releases/download/desktop-beta/Taskdesk-x64.dmg),
-[TaskdeskSetup.exe](https://github.com/taskdeskdev/taskdesk/releases/download/desktop-beta/TaskdeskSetup.exe),
-[AppImage](https://github.com/taskdeskdev/taskdesk/releases/download/desktop-beta/Taskdesk-x86_64.AppImage)
-([arm64](https://github.com/taskdeskdev/taskdesk/releases/download/desktop-beta/Taskdesk-aarch64.AppImage)); an app
+These are the **stable** builds. The **beta** gets each release a few days earlier: [Apple silicon](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/Taskdesk-arm64.dmg) / [Intel](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/Taskdesk-x64.dmg),
+[TaskdeskSetup.exe](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/TaskdeskSetup.exe),
+[AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/Taskdesk-x86_64.AppImage)
+([arm64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/Taskdesk-aarch64.AppImage)); an app
 installed from them stays on beta. Switch any time in Settings › Maintenance › Channel: Stable, Beta, or Edge (every merge).
 
 ### 2. Or let your AI agent install it
@@ -73,7 +73,7 @@ Paste this into Claude Code, Codex or another agent with a shell. It installs an
 to Dreamshift's setup chat ([docs/AGENTS-SETUP.md](docs/AGENTS-SETUP.md)).
 
 ```text
-Set up Dreamshift for me: follow https://github.com/taskdeskdev/taskdesk/blob/master/docs/AGENTS-SETUP.md step by step.
+Set up Dreamshift for me: follow https://github.com/dreamshiftdev/dreamshift/blob/master/docs/AGENTS-SETUP.md step by step.
 Do every step yourself; stop only for my clicks, my sign-ins and my passwords. Never ask me for a key or password in this chat.
 ```
 
@@ -88,16 +88,16 @@ step by step, and the desktop app can create the machine for you (File › Set U
 On a fresh server, as root:
 
 ```bash
-curl -fsSL https://taskdesk.dev/install.sh | sudo bash
+curl -fsSL https://dreamshift.dev/install.sh | sudo bash
 ```
 
 That installs the newest stable release. To start on the beta instead:
-`curl -fsSL https://taskdesk.dev/install.sh | sudo env TASKDESK_UPDATE_CHANNEL=beta bash`.
+`curl -fsSL https://dreamshift.dev/install.sh | sudo env TASKDESK_UPDATE_CHANNEL=beta bash`.
 
 Or paste [deploy/cloud-init.yaml](deploy/cloud-init.yaml) into the "user data" field when you create the server, and
 it sets itself up on first boot. Then connect with the invite link it gives you; the same welcome tour and setup chat follow. Step by step, per hosting provider: [docs/deploy.md](docs/deploy.md).
 
-From source on a Mac: `git clone https://github.com/taskdeskdev/taskdesk.git && cd taskdesk && ./scripts/install.sh`
+From source on a Mac: `git clone https://github.com/dreamshiftdev/dreamshift.git && cd taskdesk && ./scripts/install.sh`
 (macOS, Node 22.18+, pnpm, Claude Code). Every step and option: [SETUP.md](SETUP.md).
 
 ### Apps
@@ -105,11 +105,11 @@ From source on a Mac: `git clone https://github.com/taskdeskdev/taskdesk.git && 
 | | |
 | --- | --- |
 | Web | Every Dreamshift service (a Linux server or a Mac) serves the full app in the browser, so any device can use it, Windows included. Only the service itself needs Linux or macOS. |
-| macOS | [Apple silicon](https://github.com/taskdeskdev/taskdesk/releases/download/desktop/Taskdesk-arm64.dmg) or [Intel](https://github.com/taskdeskdev/taskdesk/releases/download/desktop/Taskdesk-x64.dmg) (one download each, about 220 MB), updates itself. Carries Dreamshift itself: it runs on this computer with nothing else to install, or connects to your server. `./scripts/install.sh` builds the app of a checkout instead. |
-| Windows | [TaskdeskSetup.exe](https://github.com/taskdeskdev/taskdesk/releases/download/desktop/TaskdeskSetup.exe), updates itself. Connects to your server. |
-| Linux desktop | [Taskdesk-x86_64.AppImage](https://github.com/taskdeskdev/taskdesk/releases/download/desktop/Taskdesk-x86_64.AppImage) (also [arm64](https://github.com/taskdeskdev/taskdesk/releases/download/desktop/Taskdesk-aarch64.AppImage)), updates itself; or [.deb](https://github.com/taskdeskdev/taskdesk/releases/download/desktop/taskdesk_amd64.deb) / [.rpm](https://github.com/taskdeskdev/taskdesk/releases/download/desktop/taskdesk-x86_64.rpm). Carries Dreamshift itself (it runs while the app is open), or connects to your server. |
+| macOS | [Apple silicon](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-arm64.dmg) or [Intel](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-x64.dmg) (one download each, about 220 MB), updates itself. Carries Dreamshift itself: it runs on this computer with nothing else to install, or connects to your server. `./scripts/install.sh` builds the app of a checkout instead. |
+| Windows | [TaskdeskSetup.exe](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/TaskdeskSetup.exe), updates itself. Connects to your server. |
+| Linux desktop | [Taskdesk-x86_64.AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-x86_64.AppImage) (also [arm64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-aarch64.AppImage)), updates itself; or [.deb](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/taskdesk_amd64.deb) / [.rpm](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/taskdesk-x86_64.rpm). Carries Dreamshift itself (it runs while the app is open), or connects to your server. |
 | iPhone and iPad | [App Store](https://apps.apple.com/app/id6838464799) (plus a [beta on TestFlight](https://testflight.apple.com/join/5MjGPRa6)), with a demo to try it without a Dreamshift. Push notifications from your own Dreamshift come end-to-end encrypted through our [push relay](push-relay/README.md); or build it yourself with Xcode ([docs/iphone.md](docs/iphone.md)). |
-| Android | Google Play (coming soon): every feature of the iPhone app, the server browser's live view included. Until then testers get it through our internal test on Google Play (ask us in an [issue](https://github.com/taskdeskdev/taskdesk/issues)), or build it yourself ([SETUP.md](SETUP.md#6b1-android-app-optional), [docs/android.md](docs/android.md)). |
+| Android | Google Play (coming soon): every feature of the iPhone app, the server browser's live view included. Until then testers get it through our internal test on Google Play (ask us in an [issue](https://github.com/dreamshiftdev/dreamshift/issues)), or build it yourself ([SETUP.md](SETUP.md#6b1-android-app-optional), [docs/android.md](docs/android.md)). |
 
 ## What it does
 
@@ -177,11 +177,11 @@ apps (web, desktop, phone) ──► service (Node) ──► Claude Agent SDK /
 
 ## Contribute
 
-Found a bug or want a feature? Open an [issue](https://github.com/taskdeskdev/taskdesk/issues/new/choose): that is enough, the Dreamshift team fixes it. Pull requests are welcome too. In Dreamshift, Report a bug (⇧Q) › Take it to GitHub lets your agent write the issue.
+Found a bug or want a feature? Open an [issue](https://github.com/dreamshiftdev/dreamshift/issues/new/choose): that is enough, the Dreamshift team fixes it. Pull requests are welcome too. In Dreamshift, Report a bug (⇧Q) › Take it to GitHub lets your agent write the issue.
 
 `TASKDESK_INSTALL_HERE=1 ./scripts/install.sh` runs your checkout, `pnpm watch` rebuilds the UI on save,
 `pnpm typecheck && pnpm test` before you commit. See [CONTRIBUTING.md](CONTRIBUTING.md). Questions and ideas:
-[Discussions](https://github.com/taskdeskdev/taskdesk/discussions) or the [Discord server](https://discord.gg/2MFMbFEd). Security issues: [SECURITY.md](SECURITY.md).
+[Discussions](https://github.com/dreamshiftdev/dreamshift/discussions) or the [Discord server](https://discord.gg/2MFMbFEd). Security issues: [SECURITY.md](SECURITY.md).
 
 ## License
 
@@ -193,6 +193,6 @@ Dreamshift is not affiliated with Anthropic or OpenAI. It uses the Claude Agent 
 
 Also from the Dreamshift team: [Linedesk](https://github.com/linedesk/linedesk), the open-source AI receptionist.
 
-<sub>Psst, you made it to the end. If Dreamshift saved you some time, <a href="https://github.com/taskdeskdev/taskdesk">a star on GitHub</a> helps others find it.</sub>
+<sub>Psst, you made it to the end. If Dreamshift saved you some time, <a href="https://github.com/dreamshiftdev/dreamshift">a star on GitHub</a> helps others find it.</sub>
 
 <a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" width="216" height="16" alt="As seen on Open Source Alternatives"></a>

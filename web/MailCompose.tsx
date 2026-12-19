@@ -54,6 +54,10 @@ function Recipients({ field, label, value, onChange, contacts, taken, inputRef }
   const part = lastPart(value).part;
   const hits = useMemo(() => (focus ? matchContacts(contacts, part, taken) : []), [focus, contacts, part, taken]);
   useEffect(() => setActive(0), [part]);
+  // The rows the list last had: after a pick (the new last part matches nobody) or a blur it closes, and it keeps them
+  // while it fades out, not an empty box.
+  const shown = useRef<Contact[]>([]);
+  if (hits.length) shown.current = hits;
   const pick = (c: Contact) => onChange(pickInto(value, c));
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (!hits.length) return;
@@ -93,7 +97,7 @@ function Recipients({ field, label, value, onChange, contacts, taken, inputRef }
           </div>
         </PopoverAnchor>
         <PopoverContent className="mc-suggest" role="listbox" id={`${id}-list`} aria-label={label} alignOffset={-8} onOpenAutoFocus={(e) => e.preventDefault()} onEscapeKeyDown={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()} onInteractOutside={(e) => e.target === inputRef?.current && e.preventDefault()}>
-          {hits.map((c, i) => (
+          {shown.current.map((c, i) => (
             <div key={c.email} id={`${id}-o${i}`} role="option" aria-selected={i === active} className={`mc-opt ${i === active ? "on" : ""}`} onMouseDown={(e) => (e.preventDefault(), pick(c))} onMouseMove={() => setActive(i)}>
               <span className="mc-opt-name">{c.name || c.email}</span>
               {c.name && <span className="mc-opt-mail">{c.email}</span>}

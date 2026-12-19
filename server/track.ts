@@ -41,7 +41,7 @@ export { PLAY_OPT_IN, PLAY_STORE, TESTFLIGHT_PUBLIC };
 export const APP_STORE = process.env.TASKDESK_APP_STORE_URL || APP_STORE_PAGE;
 /** Edge on a phone is an internal test: the team invites by mail when `TASKDESK_INVITE_MAIL` names an address, else the people ask in the Discussions (SUPPORT.md). */
 export const INVITE_MAIL = process.env.TASKDESK_INVITE_MAIL || '';
-export const INVITE_DISCUSSIONS = 'https://github.com/taskdeskdev/taskdesk/discussions';
+export const INVITE_DISCUSSIONS = 'https://github.com/dreamshiftdev/dreamshift/discussions';
 
 const NAMES: Record<Channel, string> = { stable: 'Stable', beta: 'Beta', edge: 'Edge' };
 

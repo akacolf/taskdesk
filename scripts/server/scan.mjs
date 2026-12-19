@@ -391,4 +391,4 @@ function main() {
   console.log(`act ${c.act}, watch ${c.watch}, info ${c.info}; known exploited ${c.kev}; reachable ${c.exposed}${report.ok ? '' : `; problems: ${report.errors.join('; ')}`}`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main();
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();

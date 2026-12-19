@@ -5,7 +5,7 @@ import dev.taskdesk.mobile.vault.SmsCode
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The code inside an SMS: the iPhone's cases (ios/TaskdeskTests/SMSCodeTests.swift). Change them together. */
+/** The code inside an SMS: the iPhone's cases (ios/DreamshiftTests/SMSCodeTests.swift). Change them together. */
 class SmsCodeTest {
     @Test
     fun codes() {

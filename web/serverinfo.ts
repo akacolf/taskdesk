@@ -1,6 +1,6 @@
 // The server's state in a few words: the Server page of the phone apps (iPhone ServerView, Android ServerPage) and
 // the desktop app's Settings › Environments › Connection. One rule, the same cases everywhere (serverinfo.cases.json, run by
-// web/serverinfo.test.ts, ios/TaskdeskTests/ServerInfoTests.swift and Android's ServerInfoTest): change them together.
+// web/serverinfo.test.ts, ios/DreamshiftTests/ServerInfoTests.swift and Android's ServerInfoTest): change them together.
 
 /** What the phone and the web know of a server's updates (GET /api/server-update, the fields the words need). */
 export type UpdateFacts = { installed?: boolean; state?: string; pending?: boolean; auto?: boolean };

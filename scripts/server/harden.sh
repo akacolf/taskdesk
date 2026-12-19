@@ -101,6 +101,7 @@ firewall() {
   fi
   run ufw logging low >/dev/null
   run ufw --force enable >/dev/null
+  ufw_clear_shadow_reject
   locked_down || open="22/tcp${open:+, $open}"
   ok "ufw: deny inbound, allow ${open:-nothing}"
 

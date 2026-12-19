@@ -31,8 +31,8 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 # Both images pinned by digest (multi-arch: the same digest on x64 and arm64 runners).
 UBUNTU=ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 FEDORA=fedora:41@sha256:f1a3fab47bcb3c3ddf3135d5ee7ba8b7b25f2e809a47440936212a3a50957f3d
-REPO="${GITHUB_REPOSITORY:-taskdeskdev/taskdesk}"
-# The website that serves /linux/ and /rpm/ (repository taskdeskdev/website; a fork: its own).
+REPO="${GITHUB_REPOSITORY:-dreamshiftdev/dreamshift}"
+# The website that serves /linux/ and /rpm/ (repository dreamshiftdev/website; a fork: its own).
 SITE="${SITE_URL:-https://dreamshift.dev}"
 case "$(uname -m)" in aarch64|arm64) DEBARCH=arm64 RPMARCH=aarch64 ;; *) DEBARCH=amd64 RPMARCH=x86_64 ;; esac
 ok() { echo "ok: $*"; }

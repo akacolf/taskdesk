@@ -219,7 +219,7 @@ test('the phone reads and changes a vault itself: its keep copy opens the key, i
   assert.throws(() => pw.setLevel(P, v.slug, 'free'), /Only your phone/);
   assert.equal(pw.setLevel(P, v.slug, 'free', token).level, 'free');
   assert.equal(pw.revealItem(P, v.slug, it.id).password, NEW);
-  // The cases the iPhone's own tests open with CryptoKit (ios/TaskdeskTests/PasswordVaultTests.swift).
+  // The cases the iPhone's own tests open with CryptoKit (ios/DreamshiftTests/PasswordVaultTests.swift).
 });
 
 test('pwfield.cases.json (opened by the iPhone tests): the keep box gives the token, its key opens the field', () => {

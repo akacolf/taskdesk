@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 
-/** Help under a setting (docs/ui.md rule 3, like HelpText in ios/Taskdesk/Theme.swift): a short text shows whole; a
+/** Help under a setting (docs/ui.md rule 3, like HelpText in ios/Dreamshift/Theme.swift): a short text shows whole; a
  *  long one shows its first sentence and an ⓘ that opens the rest in a small card. */
 @Composable
 fun HelpText(text: String, modifier: Modifier = Modifier, color: Color = LocalPalette.current.inkFaint, style: TextStyle = MaterialTheme.typography.bodySmall) {

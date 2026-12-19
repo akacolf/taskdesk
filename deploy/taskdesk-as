@@ -574,6 +574,7 @@ rm -f -- "$2" && exec cat >"$2"' put "$b/home/uploads" "$1"
     elif [ "$secrets" = 0 ]; then
       die "agy: no Google sign-in for $person${account:+ ($account)} and no key"
     fi
+    envs+=(-E "GEMINI_HOME=/home/user/.gemini" -E "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" -E "AGY_ACP_FORCE_FILE_STORAGE=1")
   fi
   # The system files programs need. Not: machine-id, subuid, fstab, systemd, ssh, sudoers, cron, the server's own folders.
   for f in alternatives bash.bashrc bash_completion bash_completion.d ca-certificates ca-certificates.conf debian_version \
@@ -665,7 +666,7 @@ if [ -n "$shared_from" ] && [ "$mode" = agy ]; then
     /bin/sh -c 'umask 077; mkdir -p -- "$1/.gemini/antigravity-cli" && cat > "$1/.gemini/antigravity-cli/antigravity-oauth-token.tmp" && mv -f -- "$1/.gemini/antigravity-cli/antigravity-oauth-token.tmp" "$1/.gemini/antigravity-cli/antigravity-oauth-token"' \
     _ "$agy_home" || die "could not copy the shared Antigravity sign-in of $shared_from"
   [ "$sandbox" = 1 ] && run+=(-p "ReadWritePaths=$agy_home")
-  run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home" -E "HOME=$agy_home")
+  run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home" -E "HOME=$agy_home" -E "GEMINI_HOME=$agy_home/.gemini" -E "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" -E "AGY_ACP_FORCE_FILE_STORAGE=1")
 elif [ -n "$account" ] && { [ "$mode" = agy ] || { [ "$mode" = pty ] && [[ $account == antigravity-* ]]; }; }; then
   # Root-owned up to the account's home, so the person cannot swap it; root never writes inside it.
   install -d -m 0711 -o root -g root "$ACCOUNTS" "$ACCOUNTS/$person"
@@ -673,9 +674,11 @@ elif [ -n "$account" ] && { [ "$mode" = agy ] || { [ "$mode" = pty ] && [[ $acco
   [ -e "$agy_home" ] || [ -L "$agy_home" ] || install -d -m 0700 -o "$person" -g "$(id -g "$person")" "$agy_home"
   [ -d "$agy_home" ] && [ ! -L "$agy_home" ] && [ "$(stat -c %u -- "$agy_home")" = "$uid" ] || die "$agy_home must be the person's own folder"
   [ "$sandbox" = 1 ] && run+=(-p "ReadWritePaths=$agy_home")
-  run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home")
-  # agy: its HOME is the account's (Antigravity keeps its sign-in in $HOME/.gemini and has no setting for it).
+  run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home" -E "GEMINI_HOME=$agy_home/.gemini" -E "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" -E "AGY_ACP_FORCE_FILE_STORAGE=1")
+  # agy: its HOME is the account's (Antigravity keeps its sign-in in $HOME/.gemini).
   [ "$mode" = agy ] && run+=(-E "HOME=$agy_home")
+elif [ "$mode" = agy ]; then
+  run+=(-E "GEMINI_HOME=$home/.gemini" -E "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" -E "AGY_ACP_FORCE_FILE_STORAGE=1")
 fi
 if [ -n "$shared_from" ] && [ "$mode" = codex ]; then
   src_pw=$(getent passwd "$shared_from") || die "no such user: $shared_from"

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The merge queue for taskdeskdev/taskdesk (README.md next to this file).
+// The merge queue for dreamshiftdev/dreamshift (README.md next to this file).
 // Sessions no longer merge into the trunk (master) themselves: they label a ready PR `queue` (or `queue:hotfix`), and
 // this bot, one process on an always-on server, merges the labelled PRs one after the other and keeps the trunk green.
 // Builds and deploys are never cancelled for it: servers update themselves from master, the slow builds run after the
@@ -20,7 +20,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const REPO = process.env.MERGE_QUEUE_REPO || 'taskdeskdev/taskdesk';
+const REPO = process.env.MERGE_QUEUE_REPO || 'dreamshiftdev/dreamshift';
 const [OWNER, NAME] = REPO.split('/');
 const TRUNK = process.env.MERGE_QUEUE_TRUNK || 'master';
 export const L = { queue: 'queue', hotfix: 'queue:hotfix', blocked: 'queue:blocked' };

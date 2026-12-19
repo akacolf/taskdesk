@@ -30,7 +30,7 @@ type DesktopApple = {
   askPermission?: (kind: string) => Promise<boolean>;
   permissions?: () => Promise<{ microphone?: boolean | null } | null>;
 };
-const desktopApple = () => (window as Window & { taskdeskApp?: DesktopApple }).taskdeskApp;
+const desktopApple = () => (window as Window & { dreamshiftApp?: DesktopApple }).dreamshiftApp;
 const appleOn = () => {
   const d = desktopApple();
   return d?.appleSpeech ? d.appleSpeech().then((x) => !!x?.on, () => false) : Promise.resolve(false);
@@ -584,7 +584,7 @@ type DesktopHold = { dictateStop?: () => void; dictateCancel?: () => void };
 export function HoldBar({ started, levels }: { started: number; levels: number[] }) {
   const tr = useT();
   const s = useSeconds(started);
-  const app = (window as Window & { taskdeskApp?: DesktopHold }).taskdeskApp;
+  const app = (window as Window & { dreamshiftApp?: DesktopHold }).dreamshiftApp;
   return (
     <div className="voice-bar voice-pill" role="status" aria-label={tr("Dictating")}>
       <IconButton size="sm" className="voice-bin" onMouseDown={(e) => e.preventDefault()} onClick={() => app?.dictateCancel?.()} tip={tr("Delete the recording · esc")} label={tr("Delete the recording")}>

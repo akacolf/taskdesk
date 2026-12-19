@@ -169,8 +169,8 @@ const DE = {
   'A server Dreamshift created at {provider} is not connected yet: {server}': 'Ein Server, den Dreamshift bei {provider} erstellt hat, ist noch nicht verbunden: {server}',
   'Created {time}, id {id}. {provider} bills it until you delete it. Connect to it from File › Set Up a New Server…, or delete it in {provider}’s console.':
     'Erstellt {time}, ID {id}. {provider} berechnet ihn, bis du ihn löschst. Verbinde dich mit ihm über Datei › Neuen Server einrichten … oder lösche ihn in der Konsole von {provider}.',
-  'Its setup script “Taskdesk setup …” (it holds a setup token) may still be in your Hostinger account: delete it under VPS › Settings › Post-install scripts.':
-    'Sein Einrichtungsskript „Taskdesk setup …“ (es enthält ein Einrichtungs-Token) ist vielleicht noch in deinem Hostinger-Konto: Lösche es unter VPS › Settings › Post-install scripts.',
+  'Its setup script “Dreamshift setup …” (it holds a setup token) may still be in your Hostinger account: delete it under VPS › Settings › Post-install scripts.':
+    'Sein Einrichtungsskript „Dreamshift setup …“ (es enthält ein Einrichtungs-Token) ist vielleicht noch in deinem Hostinger-Konto: Lösche es unter VPS › Settings › Post-install scripts.',
   'Yes, it is deleted': 'Ja, er ist gelöscht',
   'Forget the server {server} at {provider}?': 'Den Server {server} bei {provider} vergessen?',
   'Only when you deleted it in the console: Dreamshift then stops reminding you of it.': 'Nur wenn du ihn in der Konsole gelöscht hast: Dreamshift erinnert dich dann nicht mehr daran.',
@@ -273,6 +273,7 @@ const DE = {
     'Die App zeigt, was auf dem Server läuft, also erscheinen neue Funktionen und Texte erst nach dem Update des Servers. Admins: Einstellungen › Wartung › Server-Updates › Jetzt aktualisieren (⇧U). Ein Server ohne diesen Bereich aktualisiert sich einmal mit diesem Befehl als root (er richtet auch automatische Updates ein):',
 
   // The start page (connect.cjs)
+  'Connecting to Dreamshift': 'Verbinde mit Dreamshift',
   'Connecting to Dreamshift…': 'Verbinde mit Dreamshift …',
   'Starting Dreamshift…': 'Dreamshift startet …',
   'The Dreamshift service on this computer is not up yet. This is normal right after you log in or on the first start.':
@@ -430,6 +431,11 @@ const DE = {
   'Dreamshift Cloud answered with something this app does not know. Update the app.': 'Dreamshift Cloud hat etwas geantwortet, das diese App nicht kennt. Aktualisiere die App.',
   'You were signed out of Dreamshift Cloud. Sign in again.': 'Du wurdest von Dreamshift Cloud abgemeldet. Melde dich erneut an.',
   'Dreamshift Cloud has a problem right now. Dreamshift tries again by itself.': 'Dreamshift Cloud hat gerade ein Problem. Dreamshift versucht es von selbst erneut.',
+  // A page with unsaved changes (main.cjs will-prevent-unload)
+  'Leave this page?': 'Diese Seite verlassen?',
+  'Changes you made may not be saved.': 'Deine Änderungen werden möglicherweise nicht gespeichert.',
+  Leave: 'Verlassen',
+  Stay: 'Bleiben',
 };
 
 const ES = {
@@ -582,7 +588,7 @@ const ES = {
   "I deleted it": "Ya lo he eliminado",
   "A server Dreamshift created at {provider} is not connected yet: {server}": "Un servidor que Dreamshift creó en {provider} aún no está conectado: {server}",
   "Created {time}, id {id}. {provider} bills it until you delete it. Connect to it from File › Set Up a New Server…, or delete it in {provider}’s console.": "Creado {time}, ID {id}. {provider} lo factura hasta que lo elimines. Conéctate desde Archivo › Configurar un nuevo servidor…, o elimínalo en la consola de {provider}.",
-  "Its setup script “Taskdesk setup …” (it holds a setup token) may still be in your Hostinger account: delete it under VPS › Settings › Post-install scripts.": "Es posible que su script de configuración «Taskdesk setup …» (que contiene un token de configuración) siga en tu cuenta de Hostinger: elimínalo en VPS › Settings › Post-install scripts.",
+  "Its setup script “Dreamshift setup …” (it holds a setup token) may still be in your Hostinger account: delete it under VPS › Settings › Post-install scripts.": "Es posible que su script de configuración «Dreamshift setup …» (que contiene un token de configuración) siga en tu cuenta de Hostinger: elimínalo en VPS › Settings › Post-install scripts.",
   "Yes, it is deleted": "Sí, está eliminado",
   "Forget the server {server} at {provider}?": "¿Olvidar el servidor {server} en {provider}?",
   "Only when you deleted it in the console: Dreamshift then stops reminding you of it.": "Solo si ya lo eliminaste en la consola: Dreamshift dejará de recordártelo.",
@@ -663,6 +669,7 @@ const ES = {
   "Its automatic update did not run. Dreamshift › Update Now (⇧U) fetches the newest version.": "Su actualización automática no se ejecutó. Dreamshift › Actualizar ahora (⇧U) descarga la versión más reciente.",
   "This server runs an older Dreamshift than this app.": "Este servidor ejecuta una versión de Dreamshift anterior a la de esta app.",
   "The app shows what the server runs, so new features and texts appear only after the server is updated. Admins: Settings › Maintenance › Server updates › Update now (⇧U). A server without that section updates once with this command as root (it also sets up automatic updates):": "La app muestra lo que ejecuta el servidor, así que las nuevas funciones y textos solo aparecen cuando se actualiza el servidor. Administradores: Ajustes › Mantenimiento › Actualizaciones del servidor › Actualizar ahora (⇧U). Un servidor sin esa sección se actualiza una vez con este comando como root (también configura las actualizaciones automáticas):",
+  "Connecting to Dreamshift": "Conectando con Dreamshift",
   "Connecting to Dreamshift…": "Conectando con Dreamshift…",
   "Starting Dreamshift…": "Iniciando Dreamshift…",
   "The Dreamshift service on this computer is not up yet. This is normal right after you log in or on the first start.": "El servicio de Dreamshift en este ordenador aún no está activo. Esto es normal justo después de iniciar sesión o en el primer arranque.",
@@ -805,6 +812,10 @@ const ES = {
   "Dreamshift Cloud answered with something this app does not know. Update the app.": "Dreamshift Cloud respondió con algo que esta app no reconoce. Actualiza la app.",
   "You were signed out of Dreamshift Cloud. Sign in again.": "Se cerró tu sesión de Dreamshift Cloud. Vuelve a iniciar sesión.",
   "Dreamshift Cloud has a problem right now. Dreamshift tries again by itself.": "Dreamshift Cloud tiene un problema en este momento. Dreamshift volverá a intentarlo solo.",
+  "Leave this page?": "¿Salir de esta página?",
+  "Changes you made may not be saved.": "Es posible que no se guarden los cambios que hiciste.",
+  "Leave": "Salir",
+  "Stay": "Quedarse",
 };
 
 
@@ -960,7 +971,7 @@ const FR = {
   "I deleted it": "Je l’ai supprimé",
   "A server Dreamshift created at {provider} is not connected yet: {server}": "Un serveur créé par Dreamshift chez {provider} n’est pas encore connecté : {server}",
   "Created {time}, id {id}. {provider} bills it until you delete it. Connect to it from File › Set Up a New Server…, or delete it in {provider}’s console.": "Créé {time}, ID {id}. {provider} le facture tant que vous ne le supprimez pas. Connectez-vous depuis Fichier › Configurer un nouveau serveur…, ou supprimez-le dans la console de {provider}.",
-  "Its setup script “Taskdesk setup …” (it holds a setup token) may still be in your Hostinger account: delete it under VPS › Settings › Post-install scripts.": "Son script de configuration « Taskdesk setup … » (qui contient un jeton de configuration) est peut-être encore dans votre compte Hostinger : supprimez-le sous VPS › Settings › Post-install scripts.",
+  "Its setup script “Dreamshift setup …” (it holds a setup token) may still be in your Hostinger account: delete it under VPS › Settings › Post-install scripts.": "Son script de configuration « Dreamshift setup … » (qui contient un jeton de configuration) est peut-être encore dans votre compte Hostinger : supprimez-le sous VPS › Settings › Post-install scripts.",
   "Yes, it is deleted": "Oui, il est supprimé",
   "Forget the server {server} at {provider}?": "Oublier le serveur {server} chez {provider} ?",
   "Only when you deleted it in the console: Dreamshift then stops reminding you of it.": "Uniquement si vous l’avez supprimé dans la console : Dreamshift cessera alors de vous le rappeler.",
@@ -1041,6 +1052,7 @@ const FR = {
   "Its automatic update did not run. Dreamshift › Update Now (⇧U) fetches the newest version.": "Sa mise à jour automatique ne s’est pas exécutée. Dreamshift › Mettre à jour maintenant (⇧U) télécharge la dernière version.",
   "This server runs an older Dreamshift than this app.": "Ce serveur exécute une version de Dreamshift plus ancienne que cette application.",
   "The app shows what the server runs, so new features and texts appear only after the server is updated. Admins: Settings › Maintenance › Server updates › Update now (⇧U). A server without that section updates once with this command as root (it also sets up automatic updates):": "L’application affiche ce que le serveur exécute ; les nouvelles fonctionnalités et les nouveaux textes n’apparaissent donc qu’après la mise à jour du serveur. Administrateurs : Paramètres › Maintenance › Mises à jour du serveur › Mettre à jour maintenant (⇧U). Un serveur sans cette section se met à jour une fois avec cette commande en root (cela configure aussi les mises à jour automatiques) :",
+  "Connecting to Dreamshift": "Connexion à Dreamshift",
   "Connecting to Dreamshift…": "Connexion à Dreamshift…",
   "Starting Dreamshift…": "Démarrage de Dreamshift…",
   "The Dreamshift service on this computer is not up yet. This is normal right after you log in or on the first start.": "Le service Dreamshift sur cet ordinateur n’est pas encore démarré. C’est normal juste après votre connexion ou au premier démarrage.",
@@ -1185,6 +1197,10 @@ const FR = {
   "Dreamshift Cloud answered with something this app does not know. Update the app.": "Dreamshift Cloud a renvoyé une réponse inconnue de cette application. Mettez l’application à jour.",
   "You were signed out of Dreamshift Cloud. Sign in again.": "Vous avez été déconnecté de Dreamshift Cloud. Reconnectez-vous.",
   "Dreamshift Cloud has a problem right now. Dreamshift tries again by itself.": "Dreamshift Cloud rencontre un problème en ce moment. Dreamshift réessaiera automatiquement.",
+  "Leave this page?": "Quitter cette page ?",
+  "Changes you made may not be saved.": "Les modifications que vous avez apportées ne seront peut-être pas enregistrées.",
+  "Leave": "Quitter",
+  "Stay": "Rester",
 };
 
 const DICTS = { en: {}, de: DE, es: ES, fr: FR };

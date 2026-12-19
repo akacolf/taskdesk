@@ -246,6 +246,7 @@
   "Hostinger does not offer plain Ubuntu 24.04 for this VPS right now. Set it up in hPanel instead, with the user data from the setup page.": "Hostinger bietet für diesen VPS gerade kein reines Ubuntu 24.04 an. Richte ihn stattdessen in hPanel ein, mit den Nutzerdaten von der Einrichtungsseite.",
   "Cannot connect: {error}": "Verbinden nicht möglich: {error}",
   "Invite links work once and for 30 minutes.": "Einladungslinks gelten einmal und 30 Minuten lang.",
+  "Connecting to Dreamshift": "Verbinde mit Dreamshift",
   "Connecting to your server…": "Verbinde mit deinem Server …",
   "Pick the hosting company again, then paste the key.": "Wähle den Hosting-Anbieter noch einmal und füge dann den Schlüssel ein.",
   "Look around first": "Erst umschauen",
@@ -412,5 +413,13 @@
   "Taskdesk is now Dreamshift": "Taskdesk heißt jetzt Dreamshift",
   "Taskdesk is now": "Taskdesk heißt jetzt",
   "Same chats, agents, and settings — a new name and mark.": "Dieselben Chats, Agenten und Einstellungen — ein neuer Name und ein neues Zeichen.",
-  "Continue to Dreamshift": "Weiter zu Dreamshift"
+  "Continue to Dreamshift": "Weiter zu Dreamshift",
+  "Your computer does not sleep while this server runs chats or apps on it, also with the lid closed.": "Dein Computer schläft nicht, solange dieser Server Chats oder Apps darauf ausführt, auch bei geschlossenem Deckel.",
+  "On a Mac, keep awake needs a one-time rule: run this in Terminal on your computer and type your password once: f=$(mktemp) && echo \"$(whoami) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0\" > \"$f\" && osascript -e 'do shell script \"install -m 0440 -o root -g wheel '\"$f\"' /etc/sudoers.d/pmset-awake.new && visudo -cf /etc/sudoers.d/pmset-awake.new && mv /etc/sudoers.d/pmset-awake.new /etc/sudoers.d/pmset-awake || { rm -f /etc/sudoers.d/pmset-awake.new; exit 1; }\" with prompt \"Dreamshift: allow keep awake\" with administrator privileges' && rm -f \"$f\"": "Auf einem Mac braucht Wach halten eine einmalige Regel: Führe dies im Terminal auf deinem Computer aus und gib einmal dein Passwort ein: f=$(mktemp) && echo \"$(whoami) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0\" > \"$f\" && osascript -e 'do shell script \"install -m 0440 -o root -g wheel '\"$f\"' /etc/sudoers.d/pmset-awake.new && visudo -cf /etc/sudoers.d/pmset-awake.new && mv /etc/sudoers.d/pmset-awake.new /etc/sudoers.d/pmset-awake || { rm -f /etc/sudoers.d/pmset-awake.new; exit 1; }\" with prompt \"Dreamshift: allow keep awake\" with administrator privileges' && rm -f \"$f\"",
+  "Windows and Linux need no step: the desktop app keeps the computer awake while it works.": "Windows und Linux brauchen keinen Schritt: Die Desktop-App hält den Computer wach, solange sie arbeitet.",
+  "Your computer is offline": "Dein Computer ist offline",
+  "Turned off on your computer": "Auf deinem Computer ausgeschaltet",
+  "Needs a one-time step on your computer": "Braucht einen einmaligen Schritt auf deinem Computer",
+  "Update Dreamshift on your computer": "Aktualisiere Dreamshift auf deinem Computer",
+  "Apple Speech on your computer": "Apple Speech auf deinem Computer"
 }

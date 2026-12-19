@@ -341,6 +341,25 @@ test('doctor budget: CLAUDE.md with imports, MEMORY.md, sessions that did not co
   fs.rmSync(home, { recursive: true, force: true })
 })
 
+test('doctor budget: CLAUDE.md imports inside a sentence count, none from code', () => {
+  const home = tmp()
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
+  for (const f of ['inline.md', 'list.md', 'end.md', 'span.md', 'fence.md', 'My Notes.md']) fs.writeFileSync(path.join(home, f), `${f}\n`)
+  fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), [
+    'See @~/inline.md for the rules.',
+    '- lists @~/list.md',
+    '- notes @~/My\\ Notes.md',
+    'Read @~/end.md.',
+    'Not `@~/span.md` in a code span, nor a mail a@~/span.md or a handle @someone.',
+    '```',
+    '@~/fence.md',
+    '```',
+  ].join('\n'))
+  assert.deepEqual(claudeMdFiles(home).map(f => path.basename(f.file)), ['CLAUDE.md', 'inline.md', 'list.md', 'My Notes.md', 'end.md'])
+  assert.deepEqual(claudeMdFiles(tmp()), [], 'no CLAUDE.md')
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
 test('recentTranscripts skips dangling links and directories', t => {
   const home = tmp()
   t.after(() => fs.rmSync(home, { recursive: true, force: true }))

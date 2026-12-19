@@ -73,7 +73,7 @@ import dev.taskdesk.mobile.setup.PhoneSetup
 import dev.taskdesk.mobile.setup.SetupChecklistButton
 import dev.taskdesk.mobile.setup.ServerWizard
 import dev.taskdesk.mobile.ui.TaskListScreen
-import dev.taskdesk.mobile.ui.TaskdeskTheme
+import dev.taskdesk.mobile.ui.DreamshiftTheme
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -123,7 +123,7 @@ class MainActivity : ComponentActivity() {
         // A server setup this phone started goes on (setup/PhoneSetupEngine.kt).
         PhoneSetup.resume()
         setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 val serverKey by store.currentServer.collectAsState()
                 // Another server is current: every screen starts fresh, nothing remembered of the last server shows.
                 androidx.compose.runtime.key(serverKey) {
@@ -185,7 +185,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 // The person's language from the server: the same setting the web uses.
-                LaunchedEffect(me?.language) { me?.language?.let { I18n.set(this@MainActivity, it); TaskdeskApp.createChannels(this@MainActivity) } }
+                LaunchedEffect(me?.language) { me?.language?.let { I18n.set(this@MainActivity, it); DreamshiftApp.createChannels(this@MainActivity) } }
                 val whoPick by store.who.collectAsState()
                 // The person's own list settings (PersonalPrefs.kt): Only my tasks keeps the list on Mine.
                 val personal by store.personal.collectAsState()
@@ -1209,7 +1209,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun askForNotifications() {
-        if (!TaskdeskApp.pushBuilt || Build.VERSION.SDK_INT < 33) return
+        if (!DreamshiftApp.pushBuilt || Build.VERSION.SDK_INT < 33) return
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }

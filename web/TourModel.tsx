@@ -68,7 +68,7 @@ export function ConnectModel({ server, shared, admin = false, claudeInstalled, o
   const [pick, setPick] = useState<Pick | null>(null);
   const [key, setKey] = useState('');
   const [term, setTerm] = useState<TermSpec | null>(null);
-  const [login, setLogin] = useState<{ provider: Exclude<BrowserProvider, 'github'>; spec: TermSpec; tab: Window | null } | null>(null);
+  const [login, setLogin] = useState<{ provider: Exclude<BrowserProvider, 'github'>; providerId?: string; spec: TermSpec; tab: Window | null } | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
   const [keyForm, setKeyForm] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -196,14 +196,16 @@ export function ConnectModel({ server, shared, admin = false, claudeInstalled, o
     setLogin({ provider, spec: { id: '', label }, tab });
     try {
       let result: { terminalId: string };
+      let providerId: string | undefined;
       if (provider === 'claude') {
         result = await api.loginAccount('', method);
       } else {
         const configured = await ensure(provider);
         if (!configured.loginCommand && /not installed/i.test(configured.status)) throw new Error(configured.status);
+        providerId = configured.id;
         result = await api.providerLogin(configured.id);
       }
-      setLogin({ provider, spec: { id: result.terminalId, label }, tab });
+      setLogin({ provider, providerId, spec: { id: result.terminalId, label }, tab });
     } catch (e) {
       tab?.close();
       setLogin(null);
@@ -380,6 +382,7 @@ export function ConnectModel({ server, shared, admin = false, claudeInstalled, o
           {login && (
             <TourSignIn
               provider={login.provider}
+              providerId={login.providerId}
               spec={login.spec}
               tab={login.tab}
               terminal={showTerminal}

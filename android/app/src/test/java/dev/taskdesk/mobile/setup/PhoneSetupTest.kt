@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** The pure parts of the phone's server setup (PhoneSetupRules, Checklist, Onboarding; docs/phone-setup.md). */
 class PhoneSetupTest {
@@ -81,5 +82,13 @@ class PhoneSetupTest {
         assertEquals("intro", Onboarding.screenOf("intro"))
         assertEquals(null, Onboarding.screenOf("install"))
         assertEquals(null, Onboarding.screenOf(null))
+    }
+
+    @Test fun theBridgeAnswersUnderTheNewAndTheOldName() {
+        // DreamshiftAndroid is the name; TaskdeskAndroid stays until 2027-06-30 for a page that still calls it.
+        assertEquals(listOf("DreamshiftAndroid", "TaskdeskAndroid"), SETUP_BRIDGES)
+        // The bundled page posts to one of them.
+        val bundle = listOf(File("src/main/assets/phonesetup.bundle.js"), File("app/src/main/assets/phonesetup.bundle.js")).first { it.isFile }.readText()
+        assertTrue(SETUP_BRIDGES.any { "root.$it" in bundle })
     }
 }

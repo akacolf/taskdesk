@@ -220,6 +220,26 @@ describe('payload parsing & untrusted framing', () => {
     assert.equal(own.ok && own.payload.text, 'my own text');
   });
 
+  test('any sender may name the links a delivery is about: one link, a list, or one per form field; https only', () => {
+    const one = webhooks.parseWebhookPayload(JSON.stringify({ text: 'Pipeline failed', links: 'https://gitlab.example.com/acme/app/-/merge_requests/12#note_1' }));
+    assert.deepEqual(one.ok && one.payload.links, ['https://gitlab.example.com/acme/app/-/merge_requests/12'], 'normalized as a chat\'s own links');
+    const list = webhooks.parseWebhookPayload(JSON.stringify({ text: 'x', links: ['https://ci.example.com/b/7', 'https://ci.example.com/b/7', 'https://example.com/PR/3'] }));
+    assert.deepEqual(list.ok && list.payload.links, ['https://ci.example.com/b/7', 'https://example.com/pr/3']);
+    const form = webhooks.parseWebhookPayload('text=x&links=https%3A%2F%2Fa.example.com%2F1&links=https%3A%2F%2Fb.example.com%2F2', 'application/x-www-form-urlencoded');
+    assert.deepEqual(form.ok && form.payload.links, ['https://a.example.com/1', 'https://b.example.com/2']);
+    const none = webhooks.parseWebhookPayload(JSON.stringify({ text: 'x', links: [] }));
+    assert.ok(none.ok && !('links' in none.payload));
+    for (const bad of [{ links: 'http://example.com/1' }, { links: 'javascript:alert(1)' }, { links: [1] }, { links: { a: 'https://example.com' } }]) {
+      const r = webhooks.parseWebhookPayload(JSON.stringify({ text: 'x', ...bad }));
+      assert.equal(r.ok, false, JSON.stringify(bad));
+      assert.match(!r.ok ? r.error : '', /Field "links"/);
+    }
+    const capped = webhooks.parseWebhookPayload(JSON.stringify({ text: 'x', links: Array.from({ length: 60 }, (_, i) => `https://example.com/${i}`) }));
+    assert.equal(capped.ok && capped.payload.links?.length, 50);
+    const prompt = webhooks.formatWebhookPrompt('CI', { title: 'Pipeline failed', text: 'log', links: ['https://ci.example.com/b/7'] });
+    assert.match(prompt, /Title: Pipeline failed\n\nLinks: https:\/\/ci\.example\.com\/b\/7\n\nlog/);
+  });
+
   test('frames webhook text as untrusted input with origin', () => {
     const prompt = webhooks.formatWebhookPrompt('Sentry', {
       title: 'TypeError in checkout',
@@ -416,6 +436,37 @@ describe('HTTP trigger & management routes', () => {
     );
   });
 
+  test('any sender: a retry with the same Idempotency-Key gets the first answer instead of a second task', async () => {
+    const started: string[] = [];
+    const { token } = webhooks.createWebhook(null, { name: 'CI' });
+    await withServer(
+      (req, res) => {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+        void routes.handleIncomingWebhook(req, res, url, {
+          startTask: async (_ctx, opts) => {
+            started.push(opts.title ?? '');
+            return { status: 201, body: { ok: true, taskId: `task-${started.length}`, created: true } };
+          },
+        });
+      },
+      async (baseUrl) => {
+        // What a GitLab custom webhook template (or any CI) sends: its own title, text and links; GitLab 17.4+ keeps
+        // the Idempotency-Key across the retries of one delivery.
+        const body = { title: 'Pipeline failed: Fix login', text: 'Job test failed', links: ['https://gitlab.example.com/acme/app/-/pipelines/7'] };
+        const send = (key: string) =>
+          fetch(`${baseUrl}/webhook/${token}`, { method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': key }, body: JSON.stringify(body) });
+        const first = await send('a0000000-0000-0000-0000-000000000001');
+        assert.equal(first.status, 201);
+        const again = await send('a0000000-0000-0000-0000-000000000001');
+        assert.equal(again.headers.get('idempotent-replay'), 'true');
+        assert.equal((await again.json()).taskId, 'task-1');
+        const other = await send('a0000000-0000-0000-0000-000000000002');
+        assert.equal((await other.json()).taskId, 'task-2');
+        assert.deepEqual(started, ['Pipeline failed: Fix login', 'Pipeline failed: Fix login']);
+      },
+    );
+  });
+
   test('management API blocks agents from creating or revoking webhooks and allows the person', async () => {
     const router = new Router();
     routes.register(router);
@@ -573,6 +624,19 @@ test('a delivery goes to the open task whose agent produced one of its links', a
     assert.deepEqual(ciLinks, ['https://github.com/acme/app/actions/runs/99', pr]);
     assert.deepEqual(webhooks.taskForLinks(null, ciLinks), { taskId: main, link: pr });
   }
+
+  // Links the sender names route the delivery even when its text has none of them, and come before the text's links.
+  const mrLink = 'https://gitlab.example.com/acme/app/-/merge_requests/5';
+  const mrTask = mk('opened the MR');
+  tool(mrTask, `View it on GitLab:\n  ${mrLink}\n`);
+  const named = webhooks.parseWebhookPayload(JSON.stringify({ text: 'Pipeline #99 failed', links: [mrLink] }));
+  assert.ok(named.ok);
+  if (named.ok) {
+    assert.deepEqual(webhooks.routeLinks(named.payload), [mrLink]);
+    assert.deepEqual(webhooks.taskForLinks(null, webhooks.routeLinks(named.payload)), { taskId: mrTask, link: mrLink });
+  }
+  assert.deepEqual(webhooks.routeLinks({ text: `see ${pr}`, links: [mrLink] }), [mrLink, pr]);
+  assert.deepEqual(webhooks.routeLinks({ text: `see ${mrLink}`, links: [mrLink] }), [mrLink], 'each link once');
 
   // A pull_request object that already carries `html_url` keeps dropping its API `url` so the link is not repeated.
   const prEv = {

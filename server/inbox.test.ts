@@ -87,6 +87,12 @@ test('a draft the person edited stays; Send on a channel without sending in code
   let full = (await api('GET', `/api/inbox/threads/${t.id}`)).body;
   assert.equal(full.draft.text, 'Sure, Friday 10:00?');
   assert.equal(full.draft.by, 'person');
+  // A long draft cut at 20,000 keeps a whole emoji: half a surrogate is invalid text for the apps.
+  await api('POST', `/api/inbox/threads/${t.id}`, { draft: `${'d'.repeat(19_999)}📅tail` });
+  full = (await api('GET', `/api/inbox/threads/${t.id}`)).body;
+  assert.equal(full.draft.text.length, 19_999);
+  assert.ok(!/[\uD800-\uDBFF]/.test(full.draft.text));
+  await api('POST', `/api/inbox/threads/${t.id}`, { draft: 'Sure, Friday 10:00?' });
   // An agent may never press Send itself. The person's Send goes to the Inbox manager (no session per conversation).
   assert.equal((await api('POST', `/api/inbox/threads/${t.id}/send`, {}, agentCtx)).status, 403);
   const sent = await api('POST', `/api/inbox/threads/${t.id}/send`, {});
@@ -110,6 +116,20 @@ test('a draft the person edited stays; Send on a channel without sending in code
   assert.equal(full.state, 'done');
   assert.equal(full.messages.at(-1).fromMe, true);
   assert.equal(full.messages.at(-1).text, 'Sure, Friday 10:00?');
+  // The agent's own message, without a draft: cut at 20,000 keeping a whole emoji.
+  await api('POST', `/api/inbox/threads/${t.id}/sent`, { text: `${'g'.repeat(19_999)}📅tail` }, agentCtx);
+  const sentLong = (await api('GET', `/api/inbox/threads/${t.id}`)).body.messages.at(-1);
+  assert.equal(sentLong.text.length, 19_999);
+  assert.ok(!/[\uD800-\uDBFF]/.test(sentLong.text));
+});
+
+test('a message cut at 20,000 keeps a whole emoji', async () => {
+  const src = (await api('POST', '/api/inbox/sources', { channel: 'email', account: 'long@example.com' })).body.source;
+  const text = `${'m'.repeat(19_999)}📅tail`;
+  const t = (await api('POST', '/api/inbox/threads', { source: src.id, ext: 'long1', messages: [{ id: 'm1', from: 'Bob', at: 5, text }] })).body;
+  const full = (await api('GET', `/api/inbox/threads/${t.id}`)).body;
+  assert.equal(full.messages[0].text.length, 19_999);
+  assert.ok(!/[\uD800-\uDBFF]/.test(full.messages[0].text));
 });
 
 test('the style profile: the agent saves it, the person edits it, the note carries it per channel', async () => {
@@ -131,6 +151,10 @@ test('the style profile: the agent saves it, the person edits it, the note carri
   const prompt = rules.styleStudyPrompt(src, 'Alex');
   for (const s of rules.STYLE_SECTIONS) assert.ok(prompt.includes(s));
   assert.match(prompt, new RegExp(`/api/inbox/sources/${src.id}/style`));
+  // A long style sample cut at 8,000 keeps a whole emoji.
+  r = await api('POST', `/api/inbox/sources/${src.id}/style`, { style: ` ${'s'.repeat(7999)}📅tail ` }, agentCtx);
+  assert.equal(r.body.style.text.length, 7999);
+  assert.ok(!/[\uD800-\uDBFF]/.test(r.body.style.text));
 });
 
 test('views, order, snooze and neighbours', () => {
@@ -763,3 +787,4 @@ test('a message that comes in while the manager\'s round runs brings the convers
   inbox.endBatch(null);
   assert.ok(rules.managerQueue(inbox.readInbox(null), Date.now(), Infinity).some((x) => x.id === t.id));
 });
+

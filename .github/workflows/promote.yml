@@ -277,7 +277,7 @@ jobs:
       release: ${{ needs.plan.outputs.tag }}
     secrets: inherit
 
-  # Without a new store package the release still carries the extension, built with its Taskdesk version
+  # Without a new store package the release still carries the extension, built with its Dreamshift version
   # (scripts/chrome-store.mjs attach), so every beta and stable release has the desktop files and it.
   chrome-file:
     needs: [plan, release]

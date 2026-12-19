@@ -122,7 +122,7 @@ else
   SSH_NOTE="as before: no SSH key for root, so passwords still work (add a key to /root/.ssh/authorized_keys, then sudo $DEPLOY_DIR/scripts/server/harden.sh)"
 fi
 motd "Dreamshift is on its own Dreamshift network (${CONTROL:-not set up}), nothing else of it is public." \
-  "  Open it:  the desktop app on a computer (https://github.com/taskdeskdev/taskdesk/releases/tag/desktop), with an invite link:" \
+  "  Open it:  the desktop app on a computer (https://github.com/dreamshiftdev/dreamshift/releases/tag/desktop), with an invite link:" \
   "            sudo taskdesk-join   (one computer, 30 minutes; for $OWNER_ID, the admin)" \
   "  Phone:    after that, on the computer: Settings › Environments › Add › Add phone, and scan that code" \
   "  SSH:      $SSH_NOTE" \
@@ -161,6 +161,6 @@ else
   JOIN_REF="invite link above"
 fi
 echo "SSH: $SSH_NOTE"
-echo "The $JOIN_REF is for a computer: install the desktop app (Mac, Windows, Linux: https://github.com/taskdeskdev/taskdesk/releases/tag/desktop) and paste it there (on a Mac also File › Server › Add Server…). Connecting also sets that computer up as yours."
+echo "The $JOIN_REF is for a computer: install the desktop app (Mac, Windows, Linux: https://github.com/dreamshiftdev/dreamshift/releases/tag/desktop) and paste it there (on a Mac also File › Server › Add Server…). Connecting also sets that computer up as yours."
 echo "Your phone: after that, open Settings › Environments › Add › Add phone on the computer and scan that code with the phone app."
 echo "The code works once, for 30 minutes. A new one: sudo taskdesk-join"

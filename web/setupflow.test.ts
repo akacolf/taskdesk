@@ -261,4 +261,10 @@ test('Welcome tour from the menu asks for Mac permissions in the Mac app, also o
   // The Windows or Linux app on a server (no macOS permissions): the yes goes on to the launch screen.
   const pc: Ctx = { app: false, onServer: true, canLocal: false, computer: true, mac: false, bring: true, keys: true };
   assert.equal(forward(begin(pc, 'computer'), pc, { computerUse: true }).flow.at, 'intro');
+  // ⌘K › Welcome tour in the Windows or Linux app on a server asks the computer-use question too.
+  const menuPc = menuTourContext(false, true, true);
+  assert.equal(isShown('computer', menuPc, {}), true);
+  assert.equal(forward(begin(menuPc, 'computer'), menuPc, { computerUse: true }).flow.at, 'intro');
+  // A browser on a server (no desktop app): never.
+  assert.equal(isShown('computer', menuTourContext(false, true, false), {}), false);
 });

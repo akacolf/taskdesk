@@ -17,7 +17,7 @@ what checks them.
 | Icons | `web/icons.tsx`, used by name: `<Icon name="archive" />` |
 | The app's own CSS | `web/styles.css` (base rules), one file per feature in `web/css/`; the old part classes (`.btn`, `.chip-btn`, `.badge`, `.seg`) sit in `@layer components` for the hook classes pages still restyle |
 | Every token and part in all its states | the gallery in the app: `#/design`, G D, ⌘K "Design system" |
-| iPhone and Android | `ios/Taskdesk/Theme.swift`, `android/…/ui/Theme.kt`: their values must match `design/tokens.json`. Both have the web's `Notice`, `Chip`, `Dot` and `Progress` with the same tones and sizes (Swift: `Notice`, `Chip`, `Dot`, `PartProgress`; Kotlin: `Notice`, `Chip`, `Dot`, `Progress`); `web/ui/parts.cases.json` is their spec, checked by `web/ui/parts.test.ts` (the CSS), `PartsTests` (iOS) and `PartsTest` (Android) |
+| iPhone and Android | `ios/Dreamshift/Theme.swift`, `android/…/ui/Theme.kt`: their values must match `design/tokens.json`. Both have the web's `Notice`, `Chip`, `Dot` and `Progress` with the same tones and sizes (Swift: `Notice`, `Chip`, `Dot`, `PartProgress`; Kotlin: `Notice`, `Chip`, `Dot`, `Progress`); `web/ui/parts.cases.json` is their spec, checked by `web/ui/parts.test.ts` (the CSS), `PartsTests` (iOS) and `PartsTest` (Android) |
 
 ## Building new UI
 
@@ -76,7 +76,7 @@ problem fails; a fixed one asks you to lower the baseline (`--update`), so it ca
   chats (`prio`, `prio-soft`), darker on the phones, because there the ⚡ and the time left are small text; `live`,
   the phones' green for a running chat; `action`, ink on the phones (no blue accent there).
 - On the phones the status dots, usage bars, error notes and loading states use the parts (loading:
-  `ios/Taskdesk/Loading.swift`, `android/…/ui/Loading.kt`, docs/ui.md "Loading and motion"). Still drawn by hand on
+  `ios/Dreamshift/Loading.swift`, `android/…/ui/Loading.kt`, docs/ui.md "Loading and motion"). Still drawn by hand on
   purpose: the animated dots of a working row, the voice recorder's light and player bar, and colour swatches of
   people, groups and labels (their colour is data, not a tone).
 - What is left in the baselines is the backlog: fix it file by file and lower the baseline in the same PR.

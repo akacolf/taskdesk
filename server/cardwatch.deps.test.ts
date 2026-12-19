@@ -15,7 +15,7 @@ process.env.TASKDESK_MOBILE = '0';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 
 const store = await import('./store.ts');
-const { taskdeskTools } = await import('./tools.ts');
+const { dreamshiftTools } = await import('./tools.ts');
 const { watchDeps } = await import('./runner.ts');
 const { putSecret } = await import('./secrets.ts');
 const { signedInQuiet } = await import('./providers.ts');
@@ -31,7 +31,7 @@ const newTask = (over: Partial<Parameters<typeof store.createTask>[0]> = {}) => 
 const askUser = async (taskId: string, args: Record<string, unknown>) => {
   // The chat names the command first (ask_user refuses a card whose command the person never saw).
   store.addEvent(taskId, { kind: 'text', role: 'assistant', text: `Run: ${JSON.stringify(args.commands ?? '')}` } as never);
-  const tool = taskdeskTools(taskId, () => ({}) as never).find((t) => t.name === 'ask_user')!;
+  const tool = dreamshiftTools(taskId, () => ({}) as never).find((t) => t.name === 'ask_user')!;
   let r = await tool.handler(args);
   if (r.isError) r = await tool.handler(args);
   const card = store.getEvents(taskId).filter((e): e is Ask => e.kind === 'ask').pop();

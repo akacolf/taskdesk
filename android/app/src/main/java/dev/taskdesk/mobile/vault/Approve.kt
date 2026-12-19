@@ -23,12 +23,13 @@ import java.text.DateFormat
 import java.util.Date
 
 /** What to tell the person after a decision. */
-data class Note(val ok: Boolean, val text: String, val retryable: Boolean = false)
+data class Note(val ok: Boolean, val text: String, val retryable: Boolean = false, val denied: Boolean = false)
 
 /**
  * What each kind of approval does on Approve and Deny, in one place (ios ApproveActions.swift): the approval popup
  * and the Protected and Your computer pages call the same code. Every approve returns what to tell the person, or null
- * when the person cancelled the prompt (nothing happened).
+ * when the person cancelled the prompt (nothing happened). `authed` runs the moment the fingerprint, face or screen lock
+ * passed, before the calls to Dreamshift: the popup then shows that it is being approved.
  */
 object Approve {
     private fun time(minutesFromNow: Int) = DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(System.currentTimeMillis() + minutesFromNow * 60_000L))
@@ -37,7 +38,7 @@ object Approve {
     // Protected connectors (server/vault.ts)
 
     /** The approval reads the sign-in; it mints an access token at the provider (read only, or with writing). */
-    suspend fun connector(api: Api, ctx: Context, g: VaultGrant, page: VaultPage): Note? {
+    suspend fun connector(api: Api, ctx: Context, g: VaultGrant, page: VaultPage, authed: () -> Unit = {}): Note? {
         val path = "/api/vault/grants/${g.id}"
         val acc = page.accounts.firstOrNull { it.id == g.account }
         // A connector whose key or sign-in stays on the server: the lock screen, then the approval alone (nothing to mint).
@@ -46,6 +47,7 @@ object Approve {
             return try {
                 val ok = Auth.confirm(if (g.mode == "write") tr("Read and write access to {name}", "name" to name) else tr("Read access to {name}", "name" to name), tr("{n} min for {task}: {reason}", "n" to g.minutes, "task" to g.taskTitle, "reason" to g.reason))
                 if (!ok) return null
+                authed()
                 api.call("$path/approve", "POST", emptyMap<String, Any?>())
                 Note(true, tr("Approved until {time}.", "time" to time(g.minutes)))
             } catch (e: Cancelled) {
@@ -62,6 +64,7 @@ object Approve {
         val write = g.mode == "write"
         return try {
             Auth.confirm(if (write) tr("Read and write access to {name}", "name" to (acc.connector ?: acc.email)) else tr("Read access to {name}", "name" to (acc.connector ?: acc.email)), tr("{n} min for {task}: {reason}", "n" to g.minutes, "task" to g.taskTitle, "reason" to g.reason))
+            authed()
             val refresh = SecretStore.read(ctx, acc.secretName) ?: throw IllegalStateException(tr("The sign-in is not on this phone. Remove the account and add it again."))
             // A read approval asks for this app's own read scopes, never the server's, and refuses a token with more.
             val scope = if (write) p.access?.get("write") ?: p.accessScope["read"].orEmpty() else OAuth.readScopes(p.id).joinToString(" ")
@@ -184,7 +187,7 @@ object Approve {
     }
 
     /** One approval, then each sealed token of the request opens here and goes to Dreamshift for this request only. */
-    suspend fun login(api: Api, ctx: Context, g: LoginGrant, page: LoginsPage): Note? {
+    suspend fun login(api: Api, ctx: Context, g: LoginGrant, page: LoginsPage, authed: () -> Unit = {}): Note? {
         val path = "/api/vault/logins/${g.id}"
         val shown = g.shown
         var sig: java.security.Signature? = null
@@ -208,6 +211,7 @@ object Approve {
         } catch (e: Exception) {
             return Note(false, e.message ?: tr("Failed."))
         }
+        authed()
         // The demo has no vault: the same prompt, then the demo's task goes on (nothing is read or paid).
         if (api.demo) return try {
             api.call("$path/approve", "POST", mapOf("rev" to (g.rev ?: 1)))
@@ -360,7 +364,7 @@ object Approve {
 
     // SMS codes (server/smscode.ts)
 
-    suspend fun sms(api: Api, r: SmsRequest, code: String, typed: Boolean, sender: String?): Note? {
+    suspend fun sms(api: Api, r: SmsRequest, code: String, typed: Boolean, sender: String?, authed: () -> Unit = {}): Note? {
         try {
             Auth.confirm(tr("Send the SMS code to {site}", "site" to r.site), r.reason)
         } catch (e: Cancelled) {
@@ -368,6 +372,7 @@ object Approve {
         } catch (e: Exception) {
             return Note(false, e.message ?: tr("Failed."))
         }
+        authed()
         return try {
             api.call("/api/vault/sms/${r.id}/approve", "POST", buildMap { put("code", code); put("via", if (typed) "typed" else "automation"); if (sender != null) put("sender", sender) })
             SmsConsent.remove(code)
@@ -379,10 +384,11 @@ object Approve {
 
     // Your computer (server/macguard.ts)
 
-    suspend fun mac(api: Api, g: MacGrant, window: Int): Note? = try {
+    suspend fun mac(api: Api, g: MacGrant, window: Int, authed: () -> Unit = {}): Note? = try {
         val text = Signed.grant(g.id, g.mac, g.reason, g.taskId, g.scopes, window)
         val signature = if (window == 0) GuardKey.sign(text, tr("Let the server use your computer"), tr("{scope}, this step", "scope" to g.scopeText), g.reason)
         else GuardKey.sign(text, tr("Open your computer to the server"), tr("Every kind of access, all chats, for {time}", "time" to Signed.windowText(window)), g.reason)
+        authed()
         api.call("/api/vault/mac/${g.id}/approve", "POST", mapOf("text" to text, "signature" to signature), long = true)
         Note(true, if (window == 0) tr("Approved for this step.") else tr("Your computer is open for all chats until {time}.", "time" to time(window)))
     } catch (e: Cancelled) {

@@ -14,7 +14,7 @@ process.env.TASKDESK_MOBILE = '0';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 
 const store = await import('./store.ts');
-const { callApi, resolveSelfPath, taskdeskTools } = await import('./tools.ts');
+const { callApi, resolveSelfPath, dreamshiftTools } = await import('./tools.ts');
 const { agentAppend } = await import('./prompts.ts');
 const { LOCAL_CTX } = await import('./ctx.ts');
 
@@ -126,7 +126,7 @@ test('a session can turn itself into a Bot through the api tool using /api/tasks
   assert.match(agentAppend('Ann'), /\/api\/tasks\/self\/bot/);
 
   const t = store.createTask({ prompt: 'make yourself a bot', cwd: dir, model: 'opus' });
-  const tools = taskdeskTools(t.id, () => ({ ask: null, done: null }));
+  const tools = dreamshiftTools(t.id, () => ({ ask: null, done: null }));
   const apiTool = tools.find((x) => x.name === 'api')!;
   const res = await apiTool.handler({
     method: 'POST',
@@ -144,7 +144,7 @@ test('a session can turn itself into a Bot through the api tool using /api/tasks
 
 test('a new Bot gets its folder on disk, and its agent reads it with GET /api/tasks/self/bot', async () => {
   const t = store.createTask({ prompt: 'hire', cwd: dir, model: 'opus' });
-  const apiTool = taskdeskTools(t.id, () => ({ ask: null, done: null })).find((x) => x.name === 'api')!;
+  const apiTool = dreamshiftTools(t.id, () => ({ ask: null, done: null })).find((x) => x.name === 'api')!;
   const none = await apiTool.handler({ method: 'GET', path: '/api/tasks/self/bot' });
   assert.equal(none.isError, undefined, none.content[0]?.text);
   assert.equal(JSON.parse(none.content[0].text.replace(/^200: /, '')).bot, null, 'not a Bot yet');

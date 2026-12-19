@@ -53,7 +53,7 @@ applyDom(current);
 // setLanguage): told once at boot and on every change. Nothing outside the desktop app.
 function tellDesktop(lang: Lang) {
   try {
-    const app = typeof window !== 'undefined' ? (window as Window & { taskdeskApp?: { setLanguage?: (l: string) => void } }).taskdeskApp : undefined;
+    const app = typeof window !== 'undefined' ? (window as Window & { dreamshiftApp?: { setLanguage?: (l: string) => void } }).dreamshiftApp : undefined;
     app?.setLanguage?.(lang);
   } catch {
     // an older desktop app without the call

@@ -41,8 +41,8 @@ export type SetupItem = {
 
 /** Where the desktop app comes from, per computer (the README's download table; the release `desktop` keeps the newest
  *  stable files under these fixed names). The one way in for people: git clone + install.sh is SETUP.md's developer path. */
-const REL = 'github.com/taskdeskdev/taskdesk/releases/download/desktop';
-export const DESKTOP_DOWNLOADS = `Mac: ${REL}/Taskdesk-arm64.dmg (Apple silicon) or ${REL}/Taskdesk-x64.dmg (Intel), open it and drag Dreamshift to Applications; Windows: ${REL}/TaskdeskSetup.exe; Linux: ${REL}/Taskdesk-x86_64.AppImage (arm64: ${REL}/Taskdesk-aarch64.AppImage), or the .deb / .rpm (github.com/taskdeskdev/taskdesk/releases/tag/desktop)`;
+const REL = 'github.com/dreamshiftdev/dreamshift/releases/download/desktop';
+export const DESKTOP_DOWNLOADS = `Mac: ${REL}/Taskdesk-arm64.dmg (Apple silicon) or ${REL}/Taskdesk-x64.dmg (Intel), open it and drag Dreamshift to Applications; Windows: ${REL}/TaskdeskSetup.exe; Linux: ${REL}/Taskdesk-x86_64.AppImage (arm64: ${REL}/Taskdesk-aarch64.AppImage), or the .deb / .rpm (github.com/dreamshiftdev/dreamshift/releases/tag/desktop)`;
 
 /** The checklist, in its order: on a local install (the desktop app's own service) the model, GitHub, then the offer
  *  of a server of the person's own early, then the rest. A server has its own order (SERVER_FIRST). */
@@ -306,9 +306,9 @@ export const SETUP_ITEMS: SetupItem[] = [
     title: 'Speech to text',
     about: 'Speak instead of typing: the mic in every app, and in the desktop app on a Mac hold fn to dictate into any app. On a Mac (macOS 26) and an iPhone (iOS 26) Apple\'s speech to text works on the device by itself; elsewhere a cloud service with your key, or a local model that fits this computer.',
     optional: true,
-    manual: { open: 'voice', label: 'Open Voice', steps: ['On a Mac or an iPhone: nothing to do, Apple\'s speech to text on the device is the default (Settings › Voice shows it).', 'Elsewhere: Settings › Voice, pick a cloud service (OpenAI, OpenRouter, Gemini, xAI, ElevenLabs or your own server) and paste its key. A Gemini key of a personal Google account is free to start.', 'Or a model on this computer: Settings › Voice lists only the models that are fast enough here.', 'On a Mac, for hold fn: System Settings › Keyboard › "Press 🌐 key to" → Do Nothing, and allow Accessibility, Input Monitoring and Microphone for Dreamshift (the welcome tour has a screen for it).'] },
+    manual: { open: 'voice', label: 'Open Voice', steps: ['On a Mac or an iPhone: nothing to do, Apple\'s speech to text on the device is the default (Settings › Voice shows it).', 'Elsewhere: Settings › Voice, pick a cloud service (OpenAI, OpenRouter, Gemini, xAI, ElevenLabs or your own server) and paste its key. A Gemini key of a personal Google account is free to start.', 'Or a model on this computer: Settings › Voice lists only the models that are fast enough here.', 'On a Mac, for hold fn: System Settings › Keyboard › "Press 🌐 key to" → Do Nothing; then in the desktop app View › Dictation › "Hold fn to dictate: allow Input Monitoring…", and allow the microphone when macOS asks.'] },
     agent: {
-      how: 'Never download a speech model without the person\'s pick: a model that is too big fills the CPU and voice messages break off. Read `GET /api/speech`: `status.installed` says whether speech to text works here; `models[]` lists only the local models that fit this machine, each with its `role`. On a Mac with the desktop app or an iPhone, Apple\'s speech to text on the device is the default and needs nothing. Otherwise ask once in one card: a cloud service with their key (Gemini is free to start with a personal Google account; OpenAI or Mistral-class models are cheap and best for German), or a local model from `models[]` (say its size and that it runs on this computer). Cloud: `POST /api/speech/prefs {engine: "cloud", cloud: {provider}}`; the key is the person\'s to type in Settings › Voice, never yours. Local: `POST /api/speech/models/<id>/use` with the picked model\'s id (url-encoded); poll `GET /api/speech` until its `state` is `installed`. On a shared server only admins download models. On a Mac, for hold fn, tell the person to set System Settings › Keyboard › "Press 🌐 key to" to Do Nothing; the permissions are the welcome tour\'s screen.',
+      how: 'Never download a speech model without the person\'s pick: a model that is too big fills the CPU and voice messages break off. Read `GET /api/speech`: `status.installed` says whether speech to text works here; `models[]` lists only the local models that fit this machine, each with its `role`. On a Mac with the desktop app or an iPhone, Apple\'s speech to text on the device is the default and needs nothing. Otherwise ask once in one card: a cloud service with their key (Gemini is free to start with a personal Google account; OpenAI or Mistral-class models are cheap and best for German), or a local model from `models[]` (say its size and that it runs on this computer). Cloud: `POST /api/speech/prefs {engine: "cloud", cloud: {provider}}`; the key is the person\'s to type in Settings › Voice, never yours. Local: `POST /api/speech/models/<id>/use` with the picked model\'s id (url-encoded); poll `GET /api/speech` until its `state` is `installed`. On a shared server only admins download models. On a Mac, for hold fn, tell the person to set System Settings › Keyboard › "Press 🌐 key to" to Do Nothing and to click View › Dictation › "Hold fn to dictate: allow Input Monitoring…" in the desktop app (it asks macOS for that permission; the microphone is asked at the first dictation). On a server the Mac app dictates with Apple\'s speech to text on that Mac (macOS 26) by itself: `GET /api/setup-items` then shows this item done, and nothing needs to be set up on the server for it.',
       you: 'Pick a cloud service or a model that fits; then say a sentence into the mic',
       check: '`GET /api/speech`: status.installed true (or Apple\'s speech on the device); `POST /api/speech/test` with a short WAV gives text',
     },
@@ -344,7 +344,7 @@ export const SETUP_ITEMS: SetupItem[] = [
     // it there (1. get the app from the App Store, 2. scan the code in it).
     manual: { open: 'add-phone', label: 'Set up the phone app', steps: [] },
     agent: {
-      how: `Two cards (\`ask_user\`), in this order. Card 1 "Set up the Dreamshift phone app?": iPhone (Recommended) / Android / Later / No, I don't need it. On iPhone or Android: open Settings › Environments › Add phone beside the chat for the person (\`ui\` open_local_browser with url "#/settings/add-phone"; they can also use ⌘K → Environments: Add phone). That page walks through it: step 1 the app (an App Store QR code for the iPhone, ${APP_STORE}, "Dreamshift: AI Agents"; the beta is on TestFlight, ${TESTFLIGHT_PUBLIC}), step 2 the code to scan in the app, which joins and pairs in one scan (it carries the phone key, so agents never fetch it and only the person can open it). Card 2 says in one line that Add phone is open beside the chat, install the app and scan the code there; do not repeat the page's steps, links or codes on the card. Its options: Done, phone paired / Back (put card 1 up again, unanswered, and follow the new pick) / Later / No, I don't need it. Android: Google Play is not live yet; say so on card 2 in one sentence: the Dreamshift team adds testers to its internal test on Google Play (the person asks in an issue on github.com/taskdeskdev/taskdesk), or it is built from android/ (docs/android.md). Never send them to Xcode or \`pnpm mobile:install\`: that is only for developers who build the app themselves (SETUP.md, "iPhone and iPad app").`,
+      how: `Two cards (\`ask_user\`), in this order. Card 1 "Set up the Dreamshift phone app?": iPhone (Recommended) / Android / Later / No, I don't need it. On iPhone or Android: open Settings › Environments › Add phone beside the chat for the person (\`ui\` open_local_browser with url "#/settings/add-phone"; they can also use ⌘K → Environments: Add phone). That page walks through it: step 1 the app (an App Store QR code for the iPhone, ${APP_STORE}, "Dreamshift: AI Agents"; the beta is on TestFlight, ${TESTFLIGHT_PUBLIC}), step 2 the code to scan in the app, which joins and pairs in one scan (it carries the phone key, so agents never fetch it and only the person can open it). Card 2 says in one line that Add phone is open beside the chat, install the app and scan the code there; do not repeat the page's steps, links or codes on the card. Its options: Done, phone paired / Back (put card 1 up again, unanswered, and follow the new pick) / Later / No, I don't need it. Android: Google Play is not live yet; say so on card 2 in one sentence: the Dreamshift team adds testers to its internal test on Google Play (the person asks in an issue on github.com/dreamshiftdev/dreamshift), or it is built from android/ (docs/android.md). Never send them to Xcode or \`pnpm mobile:install\`: that is only for developers who build the app themselves (SETUP.md, "iPhone and iPad app").`,
       you: 'Install the app (App Store on the iPhone; Android: the Google Play test), then scan the code on Settings › Environments › Add phone',
       check: 'The phone shows up (`GET /api/setup-items`: iphone done) and a test push arrives',
     },
@@ -366,13 +366,23 @@ export const SETUP_ITEMS: SetupItem[] = [
     phone: 'This keeps your computer awake: turn it on there.',
     title: 'Keep awake',
     about: 'This computer does not sleep while a chat works, also with the lid closed.',
-    only: 'mac',
     optional: true,
     manual: { open: 'mac', label: 'Open settings', steps: ['Settings › Your computer: turn on Keep the computer awake (⇧W).'] },
     agent: {
       how: 'Turn on keep awake (`POST /api/settings` with keepAwake: true); if `GET /api/awake` returns a `command` (the sudoers rule on macOS or the polkit rule on Linux), put that one command on a card for the person (it needs their password). Windows needs no one-time command.',
       you: 'Type your computer password once',
       check: '`GET /api/settings`: keepAwake true; `GET /api/awake` ready',
+    },
+    // On a server keep awake is the person's computer's own: its service holds it awake while the server runs chats
+    // there (on by default), and reports whether it may (macagent.ts `awakeHere`, `serverAwakeState`).
+    server: {
+      about: 'Your computer does not sleep while this server runs chats or apps on it, also with the lid closed.',
+      manual: { label: 'Show steps', steps: ['On a Mac, keep awake needs a one-time rule: run this in Terminal on your computer and type your password once: f=$(mktemp) && echo "$(whoami) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0" > "$f" && osascript -e \'do shell script "install -m 0440 -o root -g wheel \'"$f"\' /etc/sudoers.d/pmset-awake.new && visudo -cf /etc/sudoers.d/pmset-awake.new && mv /etc/sudoers.d/pmset-awake.new /etc/sudoers.d/pmset-awake || { rm -f /etc/sudoers.d/pmset-awake.new; exit 1; }" with prompt "Dreamshift: allow keep awake" with administrator privileges\' && rm -f "$f"', 'Windows and Linux need no step: the desktop app keeps the computer awake while it works.'] },
+      agent: {
+        how: 'Keep awake is the person\'s computer\'s own here, not this server\'s (`POST /api/settings` keepAwake on the server does nothing for it). `GET /api/setup-items` says what the computer reports. A Mac needs the one-time sudoers rule for `pmset disablesleep`: check with `run_on_mac` `sudo -n -l /usr/bin/pmset -a disablesleep 1` (exit 0: ready). When it is missing, put this one command on a card as a command that runs on the computer (`commands` with `where: "mac"`: macOS asks for the person\'s password in its own window, since a command there has no terminal for a plain `sudo`; it writes the rule to a file sudo skips, checks it with `visudo -cf`, and only then puts it in place): `f=$(mktemp) && echo "$(whoami) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0" > "$f" && osascript -e \'do shell script "install -m 0440 -o root -g wheel \'"$f"\' /etc/sudoers.d/pmset-awake.new && visudo -cf /etc/sudoers.d/pmset-awake.new && mv /etc/sudoers.d/pmset-awake.new /etc/sudoers.d/pmset-awake || { rm -f /etc/sudoers.d/pmset-awake.new; exit 1; }" with prompt "Dreamshift: allow keep awake" with administrator privileges\' && rm -f "$f"`. When the computer says keep awake is off, turn it on with `POST /api/mac/awake` `{"on": true}` (or the person switches it in Settings › Your computer › Keep awake). Windows and Linux desktop apps hold the computer awake by themselves while they work: nothing to do unless it was turned off.',
+        you: 'On a Mac: type your computer password once',
+        check: '`GET /api/setup-items`: awake done (the computer reports keep awake on and allowed)',
+      },
     },
   },
   {
@@ -399,7 +409,8 @@ export const itemsFor = (platform: Platform, list: SetupItem[] = SETUP_ITEMS, os
   // the session ticks from the top down.
   const ordered = orderBy(here, platform === 'server' ? SERVER_FIRST : ['model', ...COMPUTER_FIRST]);
   // On a server computer use is about the person's computer: right after the step that connects it.
-  return platform === 'server' ? after(ordered, 'cua', 'mac') : ordered;
+  // Keep awake there is that computer's too: right after computer use.
+  return platform === 'server' ? after(after(ordered, 'cua', 'mac'), 'awake', 'cua') : ordered;
 };
 const after = (list: SetupItem[], id: ItemId, anchor: ItemId) => {
   const it = list.find((i) => i.id === id);
@@ -486,6 +497,19 @@ export function serverCuaState(o: { allowed: boolean; computer: boolean; cua: bo
   // A Mac says it has Cua Driver with its two macOS switches (macagent.ts `cuaHere`), not as a cap.
   if (o.mac) return o.mac.accessibility && o.mac.screenRecording ? { ok: true, detail: 'Ready on your computer' } : { ok: false, detail: 'Allow Accessibility and Screen Recording for Cua Driver on your computer' };
   return { ok: false, detail: 'Install and allow it on your computer' };
+}
+
+/** Keep awake on a server (the item `awake`): the person's computer holds itself awake while the server runs chats there.
+ *  `computers`: each online computer, its platform and its report (macagent.ts `awakeHere`). A Windows or Linux desktop
+ *  app holds itself awake while it works and reports nothing: done. A Mac without a report runs an older service: it
+ *  says nothing until it is updated, so that is no tick. Fixed texts only. */
+export function serverAwakeState(o: { paired: boolean; computers: { platform: 'mac' | 'windows' | 'linux'; awake: { on: boolean; ready: boolean } | null }[] }): Detected {
+  if (!o.paired) return { ok: false, detail: 'Needs your computer: connect it to this server with the desktop app' };
+  if (!o.computers.length) return { ok: false, detail: 'Your computer is offline' };
+  if (o.computers.some((c) => (c.awake ? c.awake.on && c.awake.ready : c.platform !== 'mac'))) return { ok: true, detail: 'On' };
+  if (o.computers.some((c) => c.awake && !c.awake.on)) return { ok: false, detail: 'Turned off on your computer' };
+  if (o.computers.every((c) => !c.awake)) return { ok: false, detail: 'Update Dreamshift on your computer' };
+  return { ok: false, detail: 'Needs a one-time step on your computer' };
 }
 
 /** The passwords item's done text: the password managers the person's website-login vaults really come from

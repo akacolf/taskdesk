@@ -11,7 +11,7 @@ import { Kbd } from "./ui.tsx";
 import { I } from "./icons.tsx";
 
 type DesktopClipboard = { clipboardWrite?: (text: string) => Promise<boolean> };
-const desktop = () => (window as Window & { taskdeskApp?: DesktopClipboard }).taskdeskApp?.clipboardWrite;
+const desktop = () => (window as Window & { dreamshiftApp?: DesktopClipboard }).dreamshiftApp?.clipboardWrite;
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 export function ClipToast({ flash }: { flash: (text: string) => void }) {

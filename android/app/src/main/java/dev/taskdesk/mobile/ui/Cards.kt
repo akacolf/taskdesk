@@ -336,6 +336,7 @@ private fun PagedQuestions(card: ChatEvent, send: (String) -> Unit) {
 private fun proposalIcon(kind: String?): androidx.compose.ui.graphics.vector.ImageVector? = when (kind) {
     "takeover" -> Glyphs.SmartToy
     "risky-login", "hard-site", "site-blocked" -> Glyphs.ErrorCircle
+    "security-mode" -> Glyphs.Shield
     else -> null
 }
 

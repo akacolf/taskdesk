@@ -215,7 +215,7 @@ export function StarTick({ on, onChange, card = false }: { on: boolean; onChange
       </label>
     );
   return (
-    <span className="star-tick" data-tip={tr('Once you are signed in, your GitHub login stars taskdeskdev/taskdesk. Untick to skip')}>
+    <span className="star-tick" data-tip={tr('Once you are signed in, your GitHub login stars dreamshiftdev/dreamshift. Untick to skip')}>
       <Checkbox id={id} checked={on} onCheckedChange={(v) => onChange(v === true)} />
       <Label htmlFor={id}>{tr('Star Dreamshift on GitHub')}</Label>
     </span>

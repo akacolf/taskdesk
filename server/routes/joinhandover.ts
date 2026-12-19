@@ -185,7 +185,7 @@ export async function applyBundle(ctx: Ctx, person: string | null, b: Bundle): P
   // The computer's answer to "How will you use Dreamshift?" is the Developer switch here too (when none is set yet).
   const dev = tourDeveloper(movedTour);
   if (dev !== undefined && typeof getSettings(person).features.developer !== 'boolean') saveSettings({ features: { ...getSettings(person).features, developer: dev } }, person);
-  if (fresh && toured) saveSettings({ onboardedAt: Date.now() }, person);
+  if (fresh && toured) saveSettings({ onboardedAt: Date.now(), brandRevealed: true }, person);
   saveStored(person, mergedItems(loadStored(person), b.items));
   moved.push(toured ? 'the welcome tour and the setup checklist' : 'the setup checklist');
   const input = kitImport(b);

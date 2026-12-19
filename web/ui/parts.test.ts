@@ -1,6 +1,6 @@
 // The shared parts' spec (web/ui/parts.cases.json) against the web: the variant names of web/ui/classes.ts, the sizes
 // and colours the CSS gives them, and the two rules every platform runs (a Progress value, a Notice's role). The
-// iPhone (ios/TaskdeskTests/PartsTests.swift) and Android (PartsTest.kt) check their Theme against the same file.
+// iPhone (ios/DreamshiftTests/PartsTests.swift) and Android (PartsTest.kt) check their Theme against the same file.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

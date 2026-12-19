@@ -14,14 +14,14 @@ process.env.TASKDESK_MOBILE = '0';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 
 const store = await import('./store.ts');
-const { taskdeskTools, callApi } = await import('./tools.ts');
+const { dreamshiftTools, callApi } = await import('./tools.ts');
 const { LOCAL_CTX } = await import('./ctx.ts');
 
 const doneTask = async (steps: { label: string; kind: 'here' | 'new'; prompt?: string; reply?: string }[]) => {
   const t = store.createTask({ prompt: 'x', cwd: dir, model: 'opus' });
   store.updateTask(t.id, { lastMode: 'wait', status: 'input', pending: 'done' });
   const outcome = { ask: null, done: null };
-  const report = taskdeskTools(t.id, () => outcome as never).find((x) => x.name === 'report_done')!;
+  const report = dreamshiftTools(t.id, () => outcome as never).find((x) => x.name === 'report_done')!;
   await report.handler({ summary: 'Done', next_steps: steps.map((s) => ({ ...s, description: 'd' })) });
   return t;
 };

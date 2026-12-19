@@ -334,7 +334,8 @@ test('taskdesk-backup: a restore to / puts the dump back as Headscale\'s databas
     fs.mkdirSync(bin);
     const me = [process.getuid(), process.getgid()];
     fs.writeFileSync(path.join(bin, 'id'), `#!/usr/bin/env bash\ncase "$*" in "-u headscale") echo ${me[0]} ;; "-g headscale") echo ${me[1]} ;; -u|"") echo 0 ;; *) exit 1 ;; esac\n`, { mode: 0o755 });
-    fs.writeFileSync(path.join(bin, 'restic'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+    // Like a full restore: restic writes the snapshot's dump.
+    fs.writeFileSync(path.join(bin, 'restic'), '#!/usr/bin/env bash\nd="$TASKDESK_STATE_ROOT/var/backups/taskdesk/headscale"\nmkdir -p "$d"\nprintf dump > "$d/db.sqlite"\n', { mode: 0o755 });
     const envFile = path.join(tmp, 'backup.env');
     fs.writeFileSync(envFile, 'RESTIC_REPOSITORY=/tmp/fake-repo\n');
     const r = spawnSync('bash', [SCRIPT, 'restore', 'latest', '/'], {
@@ -347,6 +348,54 @@ test('taskdesk-backup: a restore to / puts the dump back as Headscale\'s databas
     assert.ok(!fs.existsSync(path.join(hs, 'db.sqlite-wal')));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// Every nightly run leaves its dump in /var/backups/taskdesk/headscale: a restore to / puts a dump over the live database
+// only when it brought one. The fake restic writes the snapshot's dump only when the restore asks for it (--include,
+// or no include at all), or fails before it writes anything.
+function restoreNetwork(includes, fail) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-restore-net-'));
+  try {
+    const live = path.join(tmp, 'root/var/lib/headscale/db.sqlite');
+    const dumpDir = path.join(tmp, 'root/var/backups/taskdesk/headscale');
+    fs.mkdirSync(path.dirname(live), { recursive: true });
+    fs.mkdirSync(dumpDir, { recursive: true });
+    fs.writeFileSync(live, 'live');
+    fs.writeFileSync(path.join(dumpDir, 'db.sqlite'), 'nightly');
+    const bin = path.join(tmp, 'bin');
+    fs.mkdirSync(bin);
+    const me = [process.getuid(), process.getgid()];
+    fs.writeFileSync(path.join(bin, 'id'), `#!/usr/bin/env bash\ncase "$*" in "-u headscale") echo ${me[0]} ;; "-g headscale") echo ${me[1]} ;; -u|"") echo 0 ;; *) exit 1 ;; esac\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'restic'), `#!/usr/bin/env bash\n${fail ? 'exit 1' : ''}
+d="$TASKDESK_STATE_ROOT/var/backups/taskdesk/headscale" inc=0 hit=0
+while [ $# -gt 0 ]; do [ "$1" != --include ] || { inc=1; case /var/backups/taskdesk/headscale/db.sqlite in "$2" | "$2"/*) hit=1 ;; esac; shift; }; shift; done
+[ $inc = 1 ] && [ $hit = 0 ] || printf snapshot > "$d/db.sqlite"\n`, { mode: 0o755 });
+    const envFile = path.join(tmp, 'backup.env');
+    fs.writeFileSync(envFile, 'RESTIC_REPOSITORY=/tmp/fake-repo\n');
+    const r = spawnSync('bash', [SCRIPT, 'restore', 'latest', '/', ...includes.flatMap((i) => ['--include', i])], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TASKDESK_BACKUP_ENV: envFile, TASKDESK_STATE_ROOT: path.join(tmp, 'root'), TASKDESK_SECRETS_DIR: '/srv/taskdesk/secrets' },
+      encoding: 'utf8',
+    });
+    const dump = fs.existsSync(path.join(dumpDir, 'db.sqlite')) ? fs.readFileSync(path.join(dumpDir, 'db.sqlite'), 'utf8') : null;
+    return { status: r.status, out: r.stdout + r.stderr, live: fs.readFileSync(live, 'utf8'), dump, files: fs.readdirSync(dumpDir) };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test('taskdesk-backup: a restore to / puts back only a dump it brought, and a failed one keeps the nightly dump', () => {
+  for (const [includes, fail, live, dump] of [
+    [['/srv/taskdesk/data'], false, 'live', 'nightly'],
+    [['/etc/taskdesk'], false, 'live', 'nightly'],
+    [['/var/lib/headscale', '/var/backups/taskdesk/headscale'], false, 'snapshot', 'snapshot'],
+    [[], false, 'snapshot', 'snapshot'],
+    [['/srv/taskdesk/data'], true, 'live', 'nightly'],
+  ]) {
+    const r = restoreNetwork(includes, fail);
+    const row = `${includes.join(' ') || 'everything'}${fail ? ' (restic fails)' : ''}: ${r.out}`;
+    assert.equal(r.status !== 0, fail, row);
+    assert.deepEqual([r.live, r.dump, r.files], [live, dump, ['db.sqlite']], row);
   }
 });
 

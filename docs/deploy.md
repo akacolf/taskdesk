@@ -10,7 +10,7 @@ You need:
 
 - A cloud account (DigitalOcean, AWS, Google Cloud, Vultr, Akamai (Linode), ... any provider with Ubuntu 24.04).
 - The Dreamshift desktop app (Mac, Windows or Linux: the downloads in the [README](../README.md), all on the release
-  [desktop](https://github.com/taskdeskdev/taskdesk/releases/tag/desktop)) or the phone app, on the device you open
+  [desktop](https://github.com/dreamshiftdev/dreamshift/releases/tag/desktop)) or the phone app, on the device you open
   Dreamshift on. Connecting to the server from the desktop app also sets that computer up as yours: nothing to install
   or allow on top.
 - A model account for the agents: a Claude subscription (recommended), or Codex, OpenRouter, ... The welcome tour
@@ -24,7 +24,7 @@ the app creates the server for you with an API key from that provider (**Create 
 as below); at the others it opens their create page with the user data on your clipboard (or copies one prompt for
 your coding agent to do it). Either way it shows the install live and connects by itself. Later:
 the start page › **Set up a new server** (File › Set Up a New Server… on every computer, or
-[taskdesk.dev/setup/](https://taskdesk.dev/setup/)). It gives you the user data for step 1
+[dreamshift.dev/setup/](https://dreamshift.dev/setup/)). It gives you the user data for step 1
 with a setup token inside, shows the install live and ends with your **invite link** (`taskdesk://join?…`), which the app
 connects by itself ([Without SSH](#without-ssh)). That link is all your other devices need too: no `root@` or host name
 to type anywhere. The plain user data below works as well; then you fetch the invite link over SSH
@@ -44,7 +44,7 @@ write_files:
     content: |
       TASKDESK_NETWORK=mesh
 runcmd:
-  - [bash, -c, 'set -a; . /root/.taskdesk-bootstrap.env; set +a; curl -fsSL https://taskdesk.dev/install.sh | bash; rm -f /root/.taskdesk-bootstrap.env']
+  - [bash, -c, 'set -a; . /root/.taskdesk-bootstrap.env; set +a; curl -fsSL https://dreamshift.dev/install.sh | bash; rm -f /root/.taskdesk-bootstrap.env']
 ```
 
 | Provider | Where | Size (4 vCPU, 8 GB) | About |
@@ -88,7 +88,7 @@ The recommended way: no SSH at all. You watch the install live and connect from 
 1. Make a setup token: the desktop app's welcome tour (No, set one up for me › a provider with steps: it makes the token by itself and
    copies the user data for the provider you pick, with that provider's steps; the list is `CREATE` in
    [electron/setupclaim.cjs](../electron/setupclaim.cjs)), its start page › **Set up a new server** › Make a setup
-   token (also File › Set Up a New Server…), or [taskdesk.dev/setup/](https://taskdesk.dev/setup/) › Make a setup token (a page with no
+   token (also File › Set Up a New Server…), or [dreamshift.dev/setup/](https://dreamshift.dev/setup/) › Make a setup token (a page with no
    analytics and a strict content policy). Both make it on your device and print the user data with the token inside:
 
    ```yaml
@@ -100,14 +100,14 @@ The recommended way: no SSH at all. You watch the install live and connect from 
          TASKDESK_NETWORK=mesh
          TASKDESK_CLAIM=tdc1_…
    runcmd:
-     - [bash, -c, 'set -a; . /root/.taskdesk-bootstrap.env; set +a; curl -fsSL https://taskdesk.dev/install.sh | bash; rm -f /root/.taskdesk-bootstrap.env']
+     - [bash, -c, 'set -a; . /root/.taskdesk-bootstrap.env; set +a; curl -fsSL https://dreamshift.dev/install.sh | bash; rm -f /root/.taskdesk-bootstrap.env']
    ```
 
    The desktop app adds its own update channel (`TASKDESK_UPDATE_CHANNEL=beta` from a beta app), so the server installs
    and follows the same channel as the app; the website's page leaves it out (stable).
 
    Where only a shell script fits (any `#!` field): the bash variant:
-   `curl -fsSL https://taskdesk.dev/install.sh | TASKDESK_NETWORK=mesh TASKDESK_CLAIM=tdc1_… bash` (under
+   `curl -fsSL https://dreamshift.dev/install.sh | TASKDESK_NETWORK=mesh TASKDESK_CLAIM=tdc1_… bash` (under
    `#!/bin/bash`). Without a user data field (Hostinger VPS, Contabo): paste that one line into the provider's browser
    terminal of a fresh Ubuntu 24.04 machine.
 2. Create the machine with it (step 1 above). The page shows each step as the server reports it, checks from your
@@ -115,7 +115,7 @@ The recommended way: no SSH at all. You watch the install live and connect from 
    firewall (Hostinger, AWS, Lightsail, Google Cloud, Azure, Hetzner, Contabo, OVHcloud, Scaleway, IONOS, UpCloud,
    Vultr, DigitalOcean, Akamai).
 3. At the end the invite link appears there. The desktop app asks once, naming the server's address and network name
-   ("Connect to h.example.com?"); the website's page (`https://taskdesk.dev/setup/#tdc1_…`, the token only after `#`) shows
+   ("Connect to h.example.com?"); the website's page (`https://dreamshift.dev/setup/#tdc1_…`, the token only after `#`) shows
    it as text, a QR code and an "Open in the desktop app" link; the code is for a computer (a phone gets its own code
    there afterwards: Settings › Environments › Add › Add phone). Until your first device is connected, the
    server puts a fresh code there before the last one runs out (`taskdesk-claim.timer`, every 2 minutes).
@@ -247,7 +247,7 @@ client gets the implicit flow (a 2-hour token, no refresh). Hetzner, Vultr and H
 On a fresh Ubuntu 24.04 machine, over SSH:
 
 ```bash
-curl -fsSL https://taskdesk.dev/install.sh | sudo bash
+curl -fsSL https://dreamshift.dev/install.sh | sudo bash
 ```
 
 It asks nothing, installs, and prints your invite link with a QR code at the end.

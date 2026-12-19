@@ -141,7 +141,7 @@ class ChatScenarioUiTest {
     fun textScenarioRendersMarkdownCodeAndDoneCard() {
         val done = ChatEvent(id = "ct3", kind = "done", summary = "text ok", nextSteps = emptyList())
         compose.setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 Column {
                     Markdown("CANARY-TEXT-41\n\n```sh\necho canary\n```")
                     OpenDoneCard(done, noopActions())
@@ -163,7 +163,7 @@ class ChatScenarioUiTest {
 
         val done = ChatEvent(id = "ca2", kind = "done", summary = "Color: red · Word: ZEBRA-4417")
         compose.setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 Column {
                     RefText(body, refs, files, LocalPalette.current.ink)
                     OpenDoneCard(done, noopActions())
@@ -188,7 +188,7 @@ class ChatScenarioUiTest {
             ),
         )
         compose.setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 OpenAskCard(ask, noopActions(pick = { _, indices -> picked = indices }))
             }
         }
@@ -212,7 +212,7 @@ class ChatScenarioUiTest {
             ),
         )
         compose.setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 OpenAskCard(ask, noopActions(pick = { _, indices -> picked = indices }))
             }
         }
@@ -232,7 +232,7 @@ class ChatScenarioUiTest {
             options = emptyList(),
         )
         compose.setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 OpenAskCard(askInput, noopActions())
             }
         }
@@ -253,7 +253,7 @@ class ChatScenarioUiTest {
             options = emptyList(),
         )
         compose.setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 OpenAskCard(askForm, noopActions(answer = { _, text -> sentAnswer = text }))
             }
         }
@@ -276,7 +276,7 @@ class ChatScenarioUiTest {
             commands = listOf(Command(label = "Echo canary", command = "echo CMD-OK-8412")),
         )
         compose.setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 OpenAskCard(askCmd, noopActions(run = { ev, idx -> ran = ev.id to idx }))
             }
         }
@@ -353,7 +353,7 @@ class ChatScenarioUiTest {
             },
         )
         compose.setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 StackDockCard(stackState, actions)
             }
         }
@@ -388,7 +388,7 @@ class ChatScenarioUiTest {
             ),
         )
         compose.setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 OpenAskCard(
                     ask,
                     noopActions(
@@ -423,7 +423,7 @@ class ChatScenarioUiTest {
             nextSteps = listOf(NextStep(label = "Send the code", kind = "here", reply = "NEXT-STEP-5521")),
         )
         compose.setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 OpenDoneCard(done, noopActions(next = { _, indices -> nextPicked = indices }))
             }
         }
@@ -445,7 +445,7 @@ class ChatScenarioUiTest {
                 media = listOf("/tmp/canary/canary.png"),
             )
             compose.setContent {
-                TaskdeskTheme {
+                DreamshiftTheme {
                     CompositionLocalProvider(LocalMedia provides loader) {
                         Column {
                             MediaList(Media.of(done))
@@ -471,7 +471,7 @@ class ChatScenarioUiTest {
         val pastDone = ChatEvent(id = "ch2", kind = "done", summary = "noted")
         val finalDone = ChatEvent(id = "ch5", kind = "done", summary = "The code word is ORCA-5150.")
         compose.setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 Column {
                     PastDoneCard(pastDone, null)
                     OpenDoneCard(finalDone, noopActions())

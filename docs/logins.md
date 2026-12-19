@@ -11,7 +11,7 @@ way to give agents website logins (the server browser loads no password manager 
 Code: `server/sitelogins.ts` (tiers, approvals, the in-memory secrets), `server/loginflow.ts` (what the tools do),
 `server/loginfill.ts` (the fill over CDP), `server/onepass.ts` (the `op` CLI, TOTP), `server/sealed.ts` (sealed
 tokens), `server/routes/sitelogins.ts` (setup API), the phone half in `server/mobile.ts` (`/api/vault/logins/…`) and
-`ios/Taskdesk/WebLogins.swift`, approvals on the Mac in `server/loginsonmac.ts` (server) + `server/loginsmac.ts` and
+`ios/Dreamshift/WebLogins.swift`, approvals on the Mac in `server/loginsonmac.ts` (server) + `server/loginsmac.ts` and
 `native/loginskey.swift` (Mac), the setup in `scripts/logins-setup.ts`, `op` on the server from
 `scripts/install-op.sh`. Bitwarden and KeePassXC: "Other password managers" below. Tests: `server/sitelogins.test.ts`,
 `server/loginsmac.test.ts`, `server/pwmanagers.test.ts`.
@@ -223,6 +223,11 @@ through the residential IP, Always, and a Report to Dreamshift tickbox ([hard-si
   `/api/vault/grants/<id>/fail`, `{error}`): the request ends (`ended`, `endedBy: error`, `failedOn: phone`) with a
   readable reason (`server/vaulterrors.ts`, one mapping for the iPhone and the Mac) and the agent is told it may ask
   again. The popup shows the reason with Try again (`…/retry`: the same request once more, a new id) and Later.
+- The phone's popup never looks unchanged while a decision is under way: the moment Face ID, Touch ID or the
+  fingerprint passed (or Deny was tapped), it turns into "Approving…" ("Sending…" for an SMS code, "Denying…") with
+  a pulsing mark, until the outcome shows (Approved, Denied, or the failure with Try again). iPhone
+  `ApprovalCenter.working` (the `authed` callback of `ApproveActions`), Android `VaultModel.working` (`authed` of
+  `Approve`, `ApprovalWorkingDialog`).
 - A 1Password rate limit (on the iPhone, or the Mac's `items-cannot … limited`) pauses that vault for an hour on the
   server too (`paused` per person): `login_fill` and `card_fill` then say until when at once and ask no device.
 - Approve, deny and end exist only on the phone listener, not in the app's API (so neither the web app nor an agent's
@@ -231,7 +236,7 @@ through the residential IP, Always, and a Report to Dreamshift tickbox ([hard-si
 ## Sealed tokens
 
 Every vault token that is stored on the server for a device (never in the clear) is sealed with the same ECIES on
-every end: `server/sealed.ts` (server, Mac setup, the Mac's companion share), `ios/Taskdesk/Sealing.swift` (iPhone),
+every end: `server/sealed.ts` (server, Mac setup, the Mac's companion share), `ios/Dreamshift/Sealing.swift` (iPhone),
 `android/.../secure/Crypto.kt` (Android) and `native/loginskey.swift` (the Mac's Touch ID helper, opens only).
 
 - Ephemeral P-256 key → ECDH with the recipient's key (iPhone/Android Keystore or Secure Enclave, the Mac's Secure
@@ -253,7 +258,7 @@ every end: `server/sealed.ts` (server, Mac setup, the Mac's companion share), `i
   device opens an approval's boxes only as `release` and its own tokens only as `keep`; a box sealed for the other
   purpose fails its GCM tag. This holds also for a vault the phone has never seen (a new phone, a reinstall), where
   the phones' memory of item vaults (`ItemVaults`, "One item per approval") cannot help. The Mac opens only `release` boxes (it keeps its item tokens in its Keychain, unsealed).
-- Tests: `server/sealed.test.ts`, `ios/TaskdeskTests/SealingTests.swift` and `android/.../CryptoTest.kt` open the
+- Tests: `server/sealed.test.ts`, `ios/DreamshiftTests/SealingTests.swift` and `android/.../CryptoTest.kt` open the
   same boxes, `server/sealed.cases.json` (made once by `scripts/sealed-cases.ts` with a throwaway key), each for its
   own purpose only, and refuse a box of before.
 - Boxes of before (v 1, AAD `taskdesk-logins/v1/<person>/<vault>`, from older builds) are not read any
@@ -587,7 +592,7 @@ There is no step of its own: the one pairing covers both (the older "Add this Ma
   either, any agent could run commands on the Mac and replace the helper with one that holds a plain key and approves
   without Touch ID. Such a Mac is neither asked nor can it approve, and unpairing (Turn Mac guard off on the iPhone)
   removes the Mac's logins key and its sealed copies on the server.
-- The pairing (`server/macguardsig.ts` `pairCode`/`pairCommit`, the same in `ios/Taskdesk/MacGuard.swift`), commit
+- The pairing (`server/macguardsig.ts` `pairCode`/`pairCommit`, the same in `ios/Dreamshift/MacGuard.swift`), commit
   then reveal:
   1. The phone makes a fresh 16-byte nonce and sends only a commitment, `SHA-256("taskdesk-pair/v2/commit\n" + phone
      key + "\n" + nonce)` (`POST /api/vault/mac/pair/begin` → `guard-pair-begin`). The Mac keeps it (one at a time,
@@ -637,7 +642,7 @@ There is no step of its own: the one pairing covers both (the older "Add this Ma
 Code: `server/itemlogins.ts` (the shared texts and checks), `server/itemsonmac.ts` (the server's half),
 `server/macitemlogins.ts` (the Mac's half), `server/vaultops.cjs` (reading and writing 1Password through the official
 SDK, the one piece of code the Mac and the iPhone both run), `server/vaultsdk.ts` (the Mac's SDK clients), the iPhone
-in `ios/Taskdesk/WebLogins.swift` and `ios/Taskdesk/OnePassword.swift`, the helper's `confirm` and `token-*` commands in
+in `ios/Dreamshift/WebLogins.swift` and `ios/Dreamshift/OnePassword.swift`, the helper's `confirm` and `token-*` commands in
 `native/loginskey.swift`. Tests `server/itemlogins.test.ts`.
 
 The problem it solves: an on-request vault hands the server the whole vault's token for the seconds of an approval, so

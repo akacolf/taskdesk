@@ -31,6 +31,9 @@ const real = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const u = new URL(String(input instanceof Request ? input.url : input));
   if (u.hostname === 'slack.com' && u.pathname.endsWith('/search.messages')) {
+    if (u.searchParams.get('query') === 'scopecheck') {
+      return Response.json({ ok: true, messages: { matches: ['100.1', '101.1', '102.1', '103.1'].map((ts) => ({ ts, channel: { id: 'C2', name: 'test' }, text: 'scopecheck' })) } });
+    }
     return Response.json({ ok: true, messages: { matches: [{ ts: '123.4', channel: { id: 'C1', name: 'sales' }, text: 'invoice' }] } });
   }
   if (u.hostname !== 'gmail.googleapis.com') return real(input, init);
@@ -144,4 +147,24 @@ test('search: a Gmail quota error leaves Slack available and a recovered search 
   assert.equal(asked.length, calls, 'a complete search is cached');
   assert.equal(interrupted.errors[0]?.source, gmail.id);
   assert.deepEqual(recovered.errors, []);
+});
+
+test('remote Slack matches respect the Inbox, Archive and Later scopes', async () => {
+  const src = (await api('POST', '/api/inbox/sources', { channel: 'slack', account: 'Scope', connector: 'slack-acme' })).body.source;
+  const add = async (ts: string) => (await api('POST', '/api/inbox/threads', {
+    source: src.id, ext: `C2:${ts}`, subject: 'Discussion', messages: [{ id: ts, from: 'Taylor', at: 100, text: 'Recent update' }],
+  })).body.id;
+  const inbox = await add('100.1');
+  const archived = await add('101.1');
+  const later = await add('102.1');
+  updateThread(null, archived, { state: 'done' }, 'person');
+  updateThread(null, later, { snoozeUntil: Date.now() + 60_000 }, 'person');
+  for (const [scope, expected] of [
+    ['in:inbox', [inbox]], ['in:archive', [archived]], ['in:later', [later]],
+    ['-in:later', [null, archived, inbox]], ['', [null, later, archived, inbox]],
+  ] as const) {
+    const { body } = await api('GET', '/api/inbox/search?q=' + encodeURIComponent(`scopecheck ${scope}`));
+    assert.deepEqual(body.local, [], 'only Slack knows about the message matching scopecheck');
+    assert.deepEqual(body.remote.filter((h: { source: string }) => h.source === src.id).map((h: { known?: string }) => h.known ?? null), expected, scope);
+  }
 });

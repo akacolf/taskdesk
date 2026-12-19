@@ -54,7 +54,7 @@ object Previews {
      * request to it itself (`shouldInterceptRequest` in ui/PreviewScreen.kt) through the app's connection (Api
      * `previewFile`), with the bearer token and, on the Dreamshift network, the node's secret, which a WebView could not
      * add to the page's own requests. Relative links and a page's pictures, scripts and styles stay on it. The iPhone
-     * does the same with its own scheme (ios/Taskdesk/Previews.swift `PreviewScheme`).
+     * does the same with its own scheme (ios/Dreamshift/Previews.swift `PreviewScheme`).
      */
     const val ORIGIN = "https://preview.taskdesk.invalid"
     private const val HOST = "preview.taskdesk.invalid"
@@ -188,7 +188,7 @@ object Previews {
  * Which of a task's pages the person has not opened yet on this phone (#1413): the agent's newest page, until it is
  * opened (the chat's "Open preview" row, the Preview button, a link or beside the chat). Kept on this device per task
  * as the time of the newest page opened; pages from before this app version count as seen (`since`), so old tasks do
- * not all light up at once. The iPhone does the same (ios/Taskdesk/Previews.swift `PreviewSeen`). Pure parts tested in PreviewsTest.
+ * not all light up at once. The iPhone does the same (ios/Dreamshift/Previews.swift `PreviewSeen`). Pure parts tested in PreviewsTest.
  */
 object PreviewSeen {
     /** The newest page when it is newer than the one opened last (and than `since`), else null. */
@@ -205,7 +205,7 @@ object PreviewSeen {
         if (!pr.contains("since")) pr.edit().putLong("since", System.currentTimeMillis()).apply()
     }
 
-    /** Read the baseline that TaskdeskApp sets before any chat opens. */
+    /** Read the baseline that DreamshiftApp sets before any chat opens. */
     fun since(ctx: android.content.Context): Double = prefs(ctx).getLong("since", 0L).toDouble()
 
     fun seen(ctx: android.content.Context, task: String): Double? = prefs(ctx).let { if (it.contains("t.$task")) it.getLong("t.$task", 0L).toDouble() else null }
@@ -221,7 +221,7 @@ object PreviewSeen {
  * A link tapped in the chat or on a card (#1413). A path on the server (`/home/…/index.html`, `file://…`, `~/…`) does
  * not open on the phone: when it is one of the task's previews (same path, the folder's index.html, else the same file
  * name) that preview opens, else a short note says so ([NOTE]). Anything else goes the usual way. The iPhone does the
- * same (ios/Taskdesk/Previews.swift `PreviewTap`). Tested in PreviewsTest.
+ * same (ios/Dreamshift/Previews.swift `PreviewTap`). Tested in PreviewsTest.
  */
 object PreviewTap {
     sealed interface Result {

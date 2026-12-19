@@ -237,7 +237,7 @@ test('Hostinger: only VPS waiting for setup, no purchase, the script removed aft
   const routes = {
     'GET /api/vps/v1/virtual-machines': [{ id: 1, hostname: 'srv1.example.com', state: 'running', plan: 'KVM 2' }, { id: 2, hostname: 'srv2.example.com', state: 'initial', plan: 'KVM 4', cpus: 4, memory: 16384, disk: 204800, data_center_id: 17, ipv4: [{ address: '192.0.2.50' }] }],
     'GET /api/vps/v1/templates': [{ id: 1001, name: 'Ubuntu 24.04 with CUDA' }, { id: 1002, name: 'Ubuntu 24.04 LTS' }, { id: 1003, name: 'Ubuntu 24.04 with cPanel' }],
-    'POST /api/vps/v1/post-install-scripts': { id: 555, name: 'Taskdesk setup' },
+    'POST /api/vps/v1/post-install-scripts': { id: 555, name: 'Dreamshift setup' },
     'POST /api/vps/v1/virtual-machines/2/setup': { id: 2 },
     'DELETE /api/vps/v1/post-install-scripts/555': { message: 'Request accepted' },
   };
@@ -302,7 +302,7 @@ test('Hostinger: a retry of a VPS already being set up takes it and its script, 
   const http = async (method, p, body) => {
     calls.push({ method, path: p, body });
     if (p === '/api/vps/v1/virtual-machines/2') return { state, ipv4: [{ address: '192.0.2.50' }] };
-    if (method === 'GET' && p === '/api/vps/v1/post-install-scripts') return { data: [{ id: 555, name: `Taskdesk setup ${id}`, content: 'UD' }] };
+    if (method === 'GET' && p === '/api/vps/v1/post-install-scripts') return { data: [{ id: 555, name: `Dreamshift setup ${id}`, content: 'UD' }] };
     if (p === '/api/vps/v1/templates') return [{ id: 7, name: 'Ubuntu 24.04' }];
     if (method === 'POST' && p.endsWith('/setup')) throw new cc.ProviderError('other', 'refused', 422);
     if (method === 'DELETE') return {};
@@ -338,7 +338,7 @@ test('Hostinger: a retry replaces a stale post-install script with the fresh use
   const r = await cc.createServer({ provider: 'hostinger', http, vps, userData: 'NEW_UD', requestId: id, retry: true, wait: async () => {} });
   assert.equal(r.scriptId, '556');
   assert.ok(calls.some((c) => c.method === 'DELETE' && c.path === '/api/vps/v1/post-install-scripts/555'), 'stale script removed');
-  assert.deepEqual(calls.find((c) => c.method === 'POST' && c.path === '/api/vps/v1/post-install-scripts').body, { name: `Taskdesk setup ${id}`, content: 'NEW_UD' });
+  assert.deepEqual(calls.find((c) => c.method === 'POST' && c.path === '/api/vps/v1/post-install-scripts').body, { name: `Dreamshift setup ${id}`, content: 'NEW_UD' }, 'a script from before the rename is found and replaced under the new name');
   assert.equal(calls.find((c) => c.method === 'POST' && c.path.endsWith('/setup')).body.post_install_script_id, 556);
 });
 

@@ -124,8 +124,8 @@ fun PairScreen(onPair: (String) -> Boolean, onBack: (() -> Unit)? = null, joinin
         // Once a code is read and the phone joins, the camera gives way to a loading view of the same size.
         if (joining) Box(frame.background(p.inkMuted.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                ShimmerText(tr("Connecting to your server…"), style = MaterialTheme.typography.titleMedium)
-                Text(tr("This can take up to a minute."), color = p.inkMuted, style = MaterialTheme.typography.bodySmall)
+                EclipseMark(Modifier.padding(bottom = 54.dp), size = 64.dp)
+                ShimmerText(tr("Connecting to Dreamshift"), style = MaterialTheme.typography.titleMedium, durationMillis = 3200)
             }
         } else when (cam) {
             Cam.Granted -> Box(frame) {

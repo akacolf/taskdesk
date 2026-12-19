@@ -2,7 +2,7 @@ package dev.taskdesk.mobile
 
 import dev.taskdesk.mobile.api.ChatEvent
 
-/** Images and videos in the chat, like `Media` in ios/Taskdesk/TaskDetailView.swift. Pure, tested. */
+/** Images and videos in the chat, like `Media` in ios/Dreamshift/TaskDetailView.swift. Pure, tested. */
 object Media {
     private val EXTS = setOf("mp4", "webm", "mov", "png", "jpg", "jpeg", "gif", "webp")
     private val IMAGES = setOf("png", "jpg", "jpeg", "gif", "webp")

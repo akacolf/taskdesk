@@ -115,3 +115,11 @@ test('the demo’s ways in and out: D, ⇧⌘L (Ctrl on Windows and Linux), and 
   assert.ok(demoHere('taskdesk-app:'));
   assert.ok(!demoHere('https:') && !demoHere('http:'));
 });
+
+test('the demo and practice start directly as Dreamshift without showing the rebrand reveal (#5180)', () => {
+  const s = seed(NOW);
+  const settings = get(s, '/api/settings') as { onboardedAt?: number | null; brandRevealed?: boolean };
+  const me = get(s, '/api/me') as { brandRevealed?: boolean };
+  assert.equal(settings.brandRevealed, true);
+  assert.equal(me.brandRevealed, true);
+});

@@ -349,13 +349,24 @@ test('withItems: computes keep on finished turns, keeps running subagents, skips
   // Fold on demand: wire stub replaces held rows, keeps sub1/s1/a2, carries deduplicated files, and foldSlice returns only held rows.
   const folded = foldEventsForWire(out, { live: true, liveSince: 5000 });
   assert.deepEqual(folded.map((e) => e.id), ['u1', 'fold-a1', 'sub1', 's1', 'a2', 'u2', 't2']);
-  const stub = folded[1] as { kind: string; foldId: string; count: number; files?: string[] };
+  const stub = folded[1] as { kind: string; start: number; end: number; foldId: string; count: number; files?: string[] };
   assert.equal(stub.kind, 'fold');
   assert.equal(stub.foldId, 'a1');
   assert.equal(stub.count, 2);
+  assert.deepEqual([stub.start, stub.end], [2000, 3000], 'the time its steps lie in');
+  const back = foldEventsForWire(withItems(events.map((e) => (e.id === 't1' ? { ...e, at: 1500 } : e)), { live: false }), { live: false });
+  assert.deepEqual([back[1]].map((e) => [(e as { start: number }).start, (e as { end: number }).end]), [[1500, 2000]], 'a clock that went back');
   assert.deepEqual(stub.files, ['src/a.ts']);
   const slice = foldSliceForWire(out, 'fold-a1', { live: true, liveSince: 5000 });
   assert.deepEqual(slice.map((e) => e.id), ['a1', 't1']);
+});
+
+test('foldEventsForWire: a turn of 200,000 steps folds into one row', () => {
+  const steps = Array.from({ length: 200_000 }, (_, i): ItemEvent => ({ id: `s${i}`, at: 2 + i, kind: 'tool', name: 'Bash', summary: 's', input: '{}', result: 'ok' }));
+  const turn: ItemEvent[] = [{ id: 'q', at: 1, kind: 'user', text: 'Go', by: 'person', mode: 'continue' }, ...steps, { id: 'a', at: 300_000, kind: 'assistant', text: 'Done.' }];
+  const folded = foldEventsForWire(turn, { live: false });
+  assert.deepEqual(folded.map((e) => e.id), ['q', 'fold-s0', 'a']);
+  assert.deepEqual([(folded[1] as { start: number }).start, (folded[1] as { end: number }).end], [2, 200_001]);
 });
 
 test('Waiting for room status notice attaches prioritize action', () => {
@@ -421,7 +432,7 @@ test('short activity labels leave file overlap and cards to their dedicated rows
 
 test('all collapsed info labels have matching web and phone translations', () => {
   for (const [lang, web] of [['de', DE], ['es', ES]] as const) {
-    const ios = JSON.parse(readFileSync(new URL(`../../ios/Taskdesk/i18n/i18n-${lang}-chat.json`, import.meta.url), 'utf8'));
+    const ios = JSON.parse(readFileSync(new URL(`../../ios/Dreamshift/i18n/i18n-${lang}-chat.json`, import.meta.url), 'utf8'));
     const android = JSON.parse(readFileSync(new URL(`../../android/app/src/main/assets/i18n/${lang}-chat.json`, import.meta.url), 'utf8'));
     for (const key of INFO_SUMMARY_KEYS) {
       assert.ok(web[key], `${lang}: ${key}`);

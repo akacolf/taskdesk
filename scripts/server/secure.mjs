@@ -151,4 +151,4 @@ function main() {
   console.log(`firewall ${status.firewall ? 'on' : 'off'}, updates ${status.updates ? 'on' : 'off'}, fail2ban ${status.fail2ban ? 'on' : 'off'}; open to the internet: ${open.map((p) => `${p.port}/${p.proto}${p.what ? ` (${p.what})` : ''}`).join(', ') || 'nothing'}`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main();
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();

@@ -17,6 +17,7 @@ import type { CardQuestion } from '../cardqa.ts';
 import { homeData } from '../datahome.ts';
 
 const UPLOAD_LIMIT = 50 * 1024 * 1024;
+const TOO_LARGE = 'The file is larger than 50 MB.';
 
 /** Writes `buf` as `dir/name`, or `dir/2-name`, `dir/3-name`... when that name is taken: two files of one name that
  *  arrive in the same millisecond (two attachments of one email, two pasted screenshots) must not overwrite each other. */
@@ -38,7 +39,7 @@ async function saveUpload(req: http.IncomingMessage, name: string, person: strin
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > UPLOAD_LIMIT) throw new Error('The file is larger than 50 MB.');
+    if (size > UPLOAD_LIMIT) throw new Error(TOO_LARGE);
     chunks.push(chunk as Buffer);
   }
   const safe = safeFileName(name, 'file');
@@ -56,7 +57,10 @@ export function register(router: Router) {
       try {
         return json(res, 200, await saveUpload(req, url.searchParams.get('name') ?? 'file', ctx.person));
       } catch (e) {
-        return json(res, 413, { error: (e as Error).message });
+        // Only a file over the limit is 413; anything else (the connection dropped mid-file, a full disk) is the
+        // server's, so the app tries again (web/uploadfile.ts).
+        const tooLarge = (e as Error).message === TOO_LARGE;
+        return json(res, tooLarge ? 413 : 500, { error: tooLarge ? TOO_LARGE : `Could not save the file: ${(e as Error).message}` });
       }
     }
     return false;

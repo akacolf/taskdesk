@@ -450,7 +450,7 @@ export const FR_APP: Record<string, string> = {
   "Show · ?": "Afficher · ?",
   "Set by you": "Défini par vous",
   "On by itself: a chat ran in a git folder": "Activé automatiquement : une discussion s’est exécutée dans un dossier Git",
-  "On until you turn it off": "Activé jusqu’à ce que vous le désactiviez",
+  "Off until you turn it on": "Désactivé jusqu’à ce que vous l’activiez",
   "On by itself: in use": "Activé automatiquement : en cours d’utilisation",
   "Off until a chat runs in a git folder": "Désactivé jusqu’à ce qu’une discussion s’exécute dans un dossier Git",
   "Off until you use it": "Désactivé jusqu’à votre prochaine utilisation",

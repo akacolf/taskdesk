@@ -16,3 +16,9 @@ test("named phone differences show on their row", () => {
   const g = groupTokens({ theme: { ink: { light: "#000", dark: "#fff" } }, static: {}, mobile: { ink: { light: "#111", dark: "#eee", why: "x" } } });
   assert.equal(g.colors[0].phone, "#111 / #eee");
 });
+
+test("popovers open above dialogs and below menus", () => {
+  const z = Object.fromEntries(groupTokens().layers.map((r) => [r.name, Number(r.light)]));
+  assert.ok(z["z-popover"] > z["z-overlay"] && z["z-popover"] > z["z-dialog"]);
+  assert.ok(z["z-popover"] < z["z-menu"]);
+});

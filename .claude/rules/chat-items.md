@@ -4,13 +4,13 @@ paths:
   - "scripts/gen-contracts.ts"
   - "shared/items/chatitem.ts"
   - "shared/items/chatitem.test.ts"
-  - "ios/Taskdesk/Gen/**"
+  - "ios/Dreamshift/Gen/**"
   - "android/app/src/main/java/dev/taskdesk/mobile/gen/**"
 ---
 
 # Chat items: one typed contract for every chat row
 
-- **The contract** is `shared/contracts/chatitem.schema.json` (JSON Schema, the subset `scripts/gen-contracts.ts` reads). One union `ChatItem` by `type`; every item has `id`, `type`, `at`, `status` and the label fields (`labelKey`, `vars`, `subs`, `icon`, `act`). Change the schema, then run `node scripts/gen-contracts.ts`: it writes `shared/contracts/chatitem.gen.ts`, `ios/Taskdesk/Gen/ChatItem.swift` and `android/.../mobile/gen/ChatItem.kt`. Never edit those by hand; `shared/contracts/contracts.test.ts` fails when they are stale (or run `node scripts/gen-contracts.ts --check`).
+- **The contract** is `shared/contracts/chatitem.schema.json` (JSON Schema, the subset `scripts/gen-contracts.ts` reads). One union `ChatItem` by `type`; every item has `id`, `type`, `at`, `status` and the label fields (`labelKey`, `vars`, `subs`, `icon`, `act`). Change the schema, then run `node scripts/gen-contracts.ts`: it writes `shared/contracts/chatitem.gen.ts`, `ios/Dreamshift/Gen/ChatItem.swift` and `android/.../mobile/gen/ChatItem.kt`. Never edit those by hand; `shared/contracts/contracts.test.ts` fails when they are stale (or run `node scripts/gen-contracts.ts --check`).
 - **Readers are lenient.** An unknown `type` reads as `UnknownItem` / `.unknown` and the app skips it; an unknown enum value reads as `UNKNOWN` (required) or missing (optional); a broken field reads as its default. A new item type or value never breaks an older app. Shared cases for all three: `shared/contracts/chatitem.cases.json`.
 - **One converter.** `toItem(event)` in `shared/items/chatitem.ts` turns every stored `ChatEvent` kind (server/store.ts, also old shapes and the phone's slim events) into an item. Pure, never throws, null for a kind no app shows. A new event kind or field: add it there and a case in `chatitem.test.ts` (a test fails when a stored kind has no case; a fuzz run checks every item against the schema).
 - **Dual-write on the wire, not on disk.** The server adds `item` next to the older fields when it serves an event: `GET /api/tasks/:id/events` (all forms), the phone's `slimEvents` (outputs cut to the phone's size) and the live `event` messages (server/index.ts). Stored events stay as they are. A served `status: running` means "no result yet": the apps still show a step of a turn that is over as stopped.

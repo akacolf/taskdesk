@@ -4,6 +4,8 @@
 .bot-form .bot-field input { height: auto; }
 /* A Bot takeover card says in full what taking it over means (no line clamp). */
 .dock-suggest-why.full { display: block; -webkit-line-clamp: unset; }
+/* A suggestion card whose choices need their explanation (Server Security's three modes): the context in full. */
+.dock-suggest-md { margin: 0; font-size: var(--fs-sm); line-height: 1.45; color: var(--ink-muted); overflow-wrap: anywhere; }
 
 /* Bot stat tiles fold by the chat's own width, not the window's (the sidebar and side panel take their share). */
 .bot-tiles-wrap { container-type: inline-size; container-name: bottiles; }
@@ -481,7 +483,6 @@
   .bento-tile.btn.bento-nav:hover {
     background: var(--surface);
     border-color: var(--line-soft);
-    transform: translateY(-2px);
     box-shadow: var(--bento-lift);
   }
   .bento-tile.bento-nav:hover .bento-go {
@@ -978,7 +979,7 @@
 .bento-tile.bento-toggle[aria-checked="true"] .bento-t-label { color: color-mix(in srgb, var(--on-action) 70%, transparent); }
 .bento-tile.bento-toggle[aria-checked="true"] .bento-ico { background: color-mix(in srgb, var(--on-action) 14%, transparent); color: var(--on-action); }
 @media (hover: hover) {
-  .bento-tile.btn.bento-toggle:hover { transform: translateY(-2px); border-color: var(--line-soft); box-shadow: var(--bento-lift); background: var(--surface); }
+  .bento-tile.btn.bento-toggle:hover { border-color: var(--line-soft); box-shadow: var(--bento-lift); background: var(--surface); }
   .bento-tile.btn.bento-toggle[aria-checked="true"]:hover {
     background: var(--action);
     border-color: var(--action);
@@ -1149,7 +1150,7 @@
   place-items: center;
   transition: background 150ms, box-shadow 150ms, transform 200ms var(--bento-spring);
 }
-.bento-th.btn:hover { transform: translateY(-2px); background: var(--surface-hover); }
+.bento-th.btn:hover { background: var(--surface-hover); }
 .bento-th.btn.on { background: var(--surface); box-shadow: 0 0 0 2px var(--ink); }
 
 .bento-levels { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -1370,7 +1371,6 @@
   .bento-top-tile.btn:hover {
     background: var(--surface);
     border-color: var(--line-soft);
-    transform: translateY(-1px);
     box-shadow: 0 6px 14px -8px rgb(var(--ink-rgb) / 0.2);
   }
 }
@@ -1567,7 +1567,6 @@
     background: var(--surface-hover);
     border-color: var(--line-soft);
     box-shadow: none;
-    transform: translateY(-1px);
   }
 }
 .bento-hire-inline .bento-hire-foot {

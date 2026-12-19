@@ -86,7 +86,7 @@ scripts/merge-queue/setup.sh --off    # stop
 journalctl --user -u taskdesk-merge-queue -f
 ```
 
-The user needs lingering (`loginctl enable-linger <user>`) so the service runs without a login. Repository and trunk: `MERGE_QUEUE_REPO` (default `taskdeskdev/taskdesk`) and `MERGE_QUEUE_TRUNK` (`master`), in the environment of `setup.sh`; it writes them into the service. The status issue and the queue's PR comments are public. Run `setup.sh` again after a change to the bot.
+The user needs lingering (`loginctl enable-linger <user>`) so the service runs without a login. Repository and trunk: `MERGE_QUEUE_REPO` (default `dreamshiftdev/dreamshift`) and `MERGE_QUEUE_TRUNK` (`master`), in the environment of `setup.sh`; it writes them into the service. The status issue and the queue's PR comments are public. Run `setup.sh` again after a change to the bot.
 
 State (its clone, runs already re-run, blocked PRs, the status issue) is in `~/.local/state/taskdesk-merge-queue/state.json`. Deleting it is safe. Only one merging process runs at a time (a lock file there).
 

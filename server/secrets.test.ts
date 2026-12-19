@@ -309,7 +309,7 @@ test('the same name in an older store and the vaults: the server\'s copy goes fi
   assert.deepEqual(kitsec.guardsOf([{ service: 'taskdesk', name: 'A', level: 'free', conflict: true }]), { 'taskdesk/A': 'conflict' });
 });
 
-test('Taskdesk\'s own services never become secrets; ones an earlier move put there are removed at the start', async () => {
+test('Dreamshift\'s own services never become secrets; ones an earlier move put there are removed at the start', async () => {
   assert.throws(() => s.putSecret('ann', { name: 'ann@example.com', service: 'taskdesk-claude-tokens', value: 'tok' }), /Dreamshift's own/);
   assert.equal(kl.importSecrets('ann', [{ service: 'taskdesk-claude-tokens', name: 'ann@example.com', value: 'tok' }], 'kit')[0].status, 'error');
   // Nor an item from the Passwords API (pwstore.ts reservedSecret).

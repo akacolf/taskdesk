@@ -14,7 +14,7 @@ data class Quote(val who: String, val excerpt: String) {
 }
 
 /**
- * Reply to one earlier message, like WhatsApp's reply: web/quote.ts written again here (`ios/Taskdesk/Quote.swift` too).
+ * Reply to one earlier message, like WhatsApp's reply: web/quote.ts written again here (`ios/Dreamshift/Quote.swift` too).
  * The quote is part of the message's text:
  *
  *     [Replying to the agent's message]

@@ -98,7 +98,9 @@ test("rows of a section or a mode not shown here stay out", () => {
   assert.ok(!mac.some((r) => r.section === "passwords"));
   assert.ok(!mac.some((r) => r.label === "Only my chats"));
   assert.ok(mac.some((r) => r.label === "Keep the computer awake while chats work"));
-  assert.ok(!rows.some((r) => r.label === "Keep the computer awake while chats work"));
+  assert.ok(rows.some((r) => r.label === "Keep the computer awake while chats work"));
+  assert.ok(mac.some((r) => r.label === "Also while the server runs chats here"));
+  assert.ok(!rows.some((r) => r.label === "Also while the server runs chats here"));
 });
 
 test("markParts marks what was typed, at a word's start first", () => {

@@ -70,7 +70,7 @@ const changed = () => watchers.forEach((w) => w());
 export const draftKey = (box: string) => (box === "new" ? "new-draft" : `draft:${box}`);
 
 type DesktopSpeech = { appleSpeech?: () => Promise<{ on: boolean }>; appleSpeechTest?: (wav: ArrayBuffer) => Promise<{ raw: string; text: string }> };
-const desktop = () => (typeof window === "undefined" ? undefined : (window as Window & { taskdeskApp?: DesktopSpeech }).taskdeskApp);
+const desktop = () => (typeof window === "undefined" ? undefined : (window as Window & { dreamshiftApp?: DesktopSpeech }).dreamshiftApp);
 
 /** Apple Speech on this Mac is on (Settings › Voice, the desktop app showing a server): asked once per recording. */
 async function appleHere(): Promise<boolean> {

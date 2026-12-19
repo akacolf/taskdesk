@@ -68,7 +68,8 @@ export function TaskdeskMark({ className = 'side-logo', tile = false }: { classN
 }
 
 /** The official Dreamshift mark (00j Obsidian Corona v6, Rising 3/4 squircle). Uses per-instance IDs so multiple marks never collide. */
-export function DreamshiftMark({ className = 'side-logo', square = false }: { className?: string; square?: boolean }) {
+/** `animate` puts the classes Eclipse Rising (web/css/eclipse.css) moves: the planet rises, the light and the rim open. */
+export function DreamshiftMark({ className = 'side-logo', square = false, animate = false }: { className?: string; square?: boolean; animate?: boolean }) {
   const uid = useId().replace(/:/g, '');
   const sq = `${uid}_sq`;
   const bg = `${uid}_bg`;
@@ -119,13 +120,15 @@ export function DreamshiftMark({ className = 'side-logo', square = false }: { cl
       <g clipPath={square ? undefined : `url(#${sq})`}>
         <rect width="100" height="100" fill={`url(#${bg})`} />
         <g transform="translate(-33 5) scale(1.38)">
-          <circle cx="68" cy="29" r="32" fill={`url(#${sun})`} filter={`url(#${blur})`} />
-          <circle cx="49" cy="51" r="36.6" fill="none" stroke="#FFDC82" strokeWidth="3.6" opacity="0.68" filter={`url(#${blur})`} />
-          <g clipPath={`url(#${pclip})`}>
-            <circle cx="48" cy="52" r="35" fill={`url(#${planet})`} />
-            <circle cx="48" cy="52" r="35" fill={`url(#${bleed})`} />
+          <circle className={animate ? 'ds-lt' : undefined} cx="68" cy="29" r="32" fill={`url(#${sun})`} filter={`url(#${blur})`} />
+          <circle className={animate ? 'ds-lt' : undefined} cx="49" cy="51" r="36.6" fill="none" stroke="#FFDC82" strokeWidth="3.6" opacity="0.68" filter={`url(#${blur})`} />
+          <g className={animate ? 'ds-pl' : undefined}>
+            <g clipPath={`url(#${pclip})`}>
+              <circle cx="48" cy="52" r="35" fill={`url(#${planet})`} />
+              <circle cx="48" cy="52" r="35" fill={`url(#${bleed})`} />
+            </g>
+            <circle className={animate ? 'ds-rm' : undefined} cx="48" cy="52" r="34.6" fill="none" stroke={`url(#${rim})`} strokeWidth="1.8" />
           </g>
-          <circle cx="48" cy="52" r="34.6" fill="none" stroke={`url(#${rim})`} strokeWidth="1.8" />
         </g>
       </g>
       {!square && <rect x="0.5" y="0.5" width="99" height="99" rx="22" ry="22" fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth="0.9" />}

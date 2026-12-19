@@ -37,7 +37,7 @@ const flag = (name, def = '') => {
 };
 const CHANNEL = flag('--channel', 'beta');
 const EXPLICIT_TAG = flag('--tag', '');
-const REPO = flag('--repo', process.env.GITHUB_REPOSITORY || 'taskdeskdev/taskdesk');
+const REPO = flag('--repo', process.env.GITHUB_REPOSITORY || 'dreamshiftdev/dreamshift');
 const SKIP_UPDATE = args.includes('--skip-update');
 const RESOLVE_ONLY = args.includes('--resolve-only');
 const PLATFORM = flag('--platform', process.platform);

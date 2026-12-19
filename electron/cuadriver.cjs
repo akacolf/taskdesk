@@ -365,7 +365,7 @@ function createKeeper({ platform, arch = process.arch, env = process.env, stateF
     if (!root) throw new Error('no LOCALAPPDATA');
     const zip = await fetchChecked(pick, name);
     // A folder of its own for the checked zip; the driver goes into a fresh folder, renamed into place once checked.
-    const tmp = fs.mkdtempSync(path.join(tmpRoot, 'taskdesk-cua-'));
+    const tmp = fs.mkdtempSync(path.join(tmpRoot, 'dreamshift-cua-'));
     fs.mkdirSync(root, { recursive: true });
     const stage = fs.mkdtempSync(path.join(root, `.stage-${pick.version}-`));
     const dest = path.join(root, pick.version);
@@ -486,7 +486,7 @@ function createKeeper({ platform, arch = process.arch, env = process.env, stateF
       if (!(await signedByCua(dest))) throw new Error(`${dest} is not Cua AI's signed release: left as it is`);
     }
     const tar = await fetchChecked(pick, name);
-    const tmp = fs.mkdtempSync(path.join(tmpRoot, 'taskdesk-cua-'));
+    const tmp = fs.mkdtempSync(path.join(tmpRoot, 'dreamshift-cua-'));
     const backup = macBackup();
     let moved = false;
     try {

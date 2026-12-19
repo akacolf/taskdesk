@@ -117,7 +117,7 @@ export function register(router: Router) {
       }
       if (method !== 'POST') return false;
       if (parts[2] === 'settings') {
-        // The person's own choice (Settings, or Taskdesk's card): an agent only puts that card up (202).
+        // The person's own choice (Settings, or Dreamshift's card): an agent only puts that card up (202).
         if (agentTask) {
           if (!canPropose) return json(res, 403, { error: 'Only the person changes Server Security.' });
           return json(res, 202, { asked: true, note: proposeGuardMode(task.id) });

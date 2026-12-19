@@ -4,7 +4,7 @@ paths:
   - "web/exportmd.test.ts"
   - "server/routes/tasks.ts"
   - "server/mobile.ts"
-  - "ios/Taskdesk/TaskDetailView.swift"
+  - "ios/Dreamshift/TaskDetailView.swift"
   - "android/app/src/main/java/dev/taskdesk/mobile/ui/ChatScreen.kt"
 ---
 

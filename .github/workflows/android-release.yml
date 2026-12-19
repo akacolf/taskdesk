@@ -106,7 +106,7 @@ jobs:
           # Play's "What's new" (at most 500 characters): the android/ commits since the last release.
           mkdir -p "$RUNNER_TEMP/whatsnew"
           { if [ -n "$last" ]; then git log --format='- %s' "$last"..HEAD -- android/; else echo "- First release"; fi; } \
-            | sed -E 's/ \(#[0-9]+\)$//; s/^- Android: /- /' | head -c 490 > "$RUNNER_TEMP/whatsnew/whatsnew-en-US"
+            | sed -E 's/ \(#[0-9]+\)$//; s/^- Android: /- /' | node -e 'process.stdout.write(require("node:fs").readFileSync(0, "utf8").slice(0, 490).replace(/\p{Surrogate}$/u, ""))' > "$RUNNER_TEMP/whatsnew/whatsnew-en-US"
           [ -s "$RUNNER_TEMP/whatsnew/whatsnew-en-US" ] || echo "- Small fixes" > "$RUNNER_TEMP/whatsnew/whatsnew-en-US"
           cat "$RUNNER_TEMP/whatsnew/whatsnew-en-US" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -116,7 +116,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         if: steps.new.outputs.go == 'true'
-      - name: Taskdesk network (gomobile .aar)
+      - name: Dreamshift network (gomobile .aar)
         if: steps.new.outputs.go == 'true'
         # mesh/mobile for the app (MeshNode.kt): the Go of mesh/go.mod (SHA-256 checked) and its gomobile, the NDK pinned in the script.
         run: ../scripts/mesh-android.sh
@@ -140,7 +140,7 @@ jobs:
           FCM_PROJECT_ID: ${{ vars.FCM_PROJECT_ID }}
           FCM_SENDER_ID: ${{ vars.FCM_SENDER_ID }}
           # Protected connectors: a Google iOS client id of your own (public; it gives the app its sign-in redirect
-          # scheme). The Taskdesk Cloud's for the Play build; never in the repository (Google's API terms). Empty:
+          # scheme). The Dreamshift Cloud's for the Play build; never in the repository (Google's API terms). Empty:
           # Google is left out of the build.
           VAULT_GOOGLE_CLIENT_ID: ${{ vars.VAULT_GOOGLE_CLIENT_ID }}
         run: |
