@@ -3,10 +3,11 @@
 // Server page (ios/Dreamshift/ServerView.swift, android ServerPage.kt). Admins of a server only; the API answers 403 else.
 import { useCallback, useEffect, useState } from "react";
 import { api, type GuardMode, type ServerSecurityState } from "./api.ts";
-import { uiLocale, useT } from "./i18n.ts";
+import { useT } from "./i18n.ts";
 import { SetGroup, SetRow, SetSwitch } from "./Settings.tsx";
 import { Badge, Button, Segmented, Select, SetRowsSkeleton } from "./ui.tsx";
 import { ago } from "./md.tsx";
+import { dayAndTime } from "./ago.ts";
 import { Input } from "./components/ui/input.tsx";
 
 export const MODE_LABEL: Record<GuardMode, string> = {
@@ -76,7 +77,7 @@ export function ServerSecurity({ openTask }: { openTask: (id: string) => void })
   return (
     <SetGroup title={tr("Server security")} foot={<span>{tr(NO_GUARANTEE)}</span>}>
       <SetRow label={tr("This server")}>
-        <Badge tone={st.mode === "off" ? "neutral" : paused ? "warn" : "ok"}>{paused ? tr("Paused until {time}", { time: new Date(st.pausedUntil).toLocaleString(uiLocale(), { weekday: "short", hour: "2-digit", minute: "2-digit" }) }) : tr(STATE_LABEL[st.mode])}</Badge>
+        <Badge tone={st.mode === "off" ? "neutral" : paused ? "warn" : "ok"}>{paused ? tr("Paused until {time}", { time: dayAndTime(st.pausedUntil) }) : tr(STATE_LABEL[st.mode])}</Badge>
       </SetRow>
       <SetRow label={tr("Who takes care of it")} status={err ? <span className="bad">{err}</span> : undefined} tip={tr("Base layer: firewall and SSH rules, security updates, other updates after a safety delay, reboots only at night, an hourly scan. With Dreamshift taking care of it, a Server Security bot also fixes what matters. It never gets root")}>
         <Select ariaLabel={tr("Who takes care of it")} value={st.mode} onChange={(mode) => !busy && save({ mode: mode as GuardMode })} options={Object.entries(MODE_LABEL).map(([value, label]) => ({ value, label: tr(label), short: tr(STATE_LABEL[value as GuardMode]) }))} />

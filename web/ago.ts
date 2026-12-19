@@ -40,3 +40,9 @@ export function dayMonth(at: number, now: number, locale: string | string[] | un
   const year = new Date(at).getFullYear() !== new Date(now).getFullYear();
   return new Date(at).toLocaleDateString(locale, { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}) });
 }
+
+/** A time days away with its day ("Fri 25 Dec, 15:00"): a weekday alone reads as today for a time a week away
+ *  (Server Security's "Pause for 7 days"). The phones show the date with the time too (ServerGuard.dateTime). */
+export function dayAndTime(at: number, locale: string | string[] | undefined = uiLocale()): string {
+  return new Date(at).toLocaleString(locale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}

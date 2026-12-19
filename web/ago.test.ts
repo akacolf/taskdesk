@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agoText, dayMonth } from "./ago.ts";
+import { agoText, dayAndTime, dayMonth } from "./ago.ts";
 
 const SEC = 1000;
 const MIN = 60_000;
@@ -94,4 +94,12 @@ test("dayMonth: a day of this year without its year, another year's with it", ()
   assert.equal(dayMonth(noon(2025, 11, 20), noon(2026, 11, 18), "en-GB"), "20 Dec 2025");
   assert.equal(dayMonth(noon(2027, 0, 5), noon(2026, 11, 18), "en-GB"), "5 Jan 2027");
   assert.equal(dayMonth(noon(2026, 11, 31), noon(2027, 0, 1), "en-GB"), "31 Dec 2026");
+});
+
+test("dayAndTime: a pause of 7 days names its day, not only the weekday it shares with today", () => {
+  const now = new Date(2026, 11, 18, 15, 0).getTime(); // a Friday
+  const until = now + 7 * 24 * 3_600_000;
+  const text = dayAndTime(until, "en-GB");
+  assert.match(text, /25 Dec/);
+  assert.match(text, /15:00/);
 });
