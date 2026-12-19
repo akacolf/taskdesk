@@ -18,6 +18,7 @@ import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { decodeWindows1252 } from '../web/csvtext.ts';
 import { child, find, findAll, kids, parseXml, rels, Zip, type XmlNode } from './officezip.ts';
 import { chartSvg, readChart } from './pptxchart.ts';
 
@@ -1133,10 +1134,12 @@ export async function documentPage(kind: string, name: string, buf: Buffer, shim
       // each). Decided once for the whole file; the preview never writes it back.
       const encoding = buf[0] === 0xff && buf[1] === 0xfe ? 'utf-16le'
         : buf[0] === 0xfe && buf[1] === 0xff ? 'utf-16be' : isUtf8(buf) ? 'utf-8' : 'windows-1252';
-      const decoder = new TextDecoder(encoding, { ignoreBOM: true }); // guessSep and delimitedPage already strip the mark.
+      // guessSep and delimitedPage already strip the mark.
+      const decoder = encoding === 'windows-1252' ? null : new TextDecoder(encoding, { ignoreBOM: true });
+      const decode = (bytes: Uint8Array) => decoder ? decoder.decode(bytes) : decodeWindows1252(bytes);
       const sample = buf.subarray(0, 4096);
-      const sep = kind === 'tsv' ? '\t' : guessSep(decoder.decode(sample), sample.length < buf.length);
-      html = delimitedPage(name, decoder.decode(buf), sep, shim);
+      const sep = kind === 'tsv' ? '\t' : guessSep(decode(sample), sample.length < buf.length);
+      html = delimitedPage(name, decode(buf), sep, shim);
     } else html = legacyPage(name, shim);
   } catch (e) {
     html = failedPage(name, (e as Error).message || String(e), shim);
