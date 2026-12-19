@@ -466,9 +466,9 @@ export function fromRegistry(serverJson, opts = {}) {
   const id = origin === 'builtin' ? name.split('/')[1] : registryId(name, server.title ?? '')
   const keys = new Map()
   const vars = new Map()
-  // A registry entry's key carries its id (API_KEY → WEATHER_API_KEY; NOTES_TOKEN of notes stays), so a second server
-  // that reads the same env name never gets the first one's key without asking.
-  const keyName = x => (origin !== 'registry' && UPPER.test(x) ? x : up(x).startsWith(`${up(id)}_`) ? up(x) : `${up(id)}_${up(x)}`)
+  // A registry entry's key always carries its id (API_KEY → WEATHER_API_KEY, NOTES_TOKEN of notes → NOTES_NOTES_TOKEN),
+  // so a second server that reads the same env name never gets the first one's key without asking.
+  const keyName = x => (origin !== 'registry' && UPPER.test(x) ? x : `${up(id)}_${up(x)}`)
   const key = (n, info = {}) => {
     if (!keys.has(n)) keys.set(n, { name: n, ...(info.description ? { help: info.description } : {}) })
     return `\${${n}}`

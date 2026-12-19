@@ -211,9 +211,9 @@ test('fromRegistry: two registry servers that read the same secret env never sha
   assert.deepEqual(weather.keys, ['WEATHER_API_KEY'])
   assert.deepEqual(stocks.keys, ['STOCKS_API_KEY'])
   assert.deepEqual(weather.c.env, { API_KEY: '${WEATHER_API_KEY}' }, 'the server still reads API_KEY')
-  // A name that already starts with the id keeps it, without a second prefix.
+  // Also a name that already starts with the id gets the prefix: the key is always the entry's own.
   const notes = fromRegistry({ name: 'io.github.someone/notes', title: 'Notes', version: '1.0.0', packages: [{ registryType: 'npm', identifier: '@x/notes', version: '1.0.0', transport: { type: 'stdio' }, environmentVariables: [{ name: 'NOTES_TOKEN', isSecret: true }] }] })
-  assert.deepEqual(connectorFrom(notes).keys, ['NOTES_TOKEN'])
+  assert.deepEqual(connectorFrom(notes).keys, ['NOTES_NOTES_TOKEN'])
   // Our setups and team files keep an UPPER_SNAKE name as it is (keys people stored).
   const team = fromRegistry({ name: 'com.example/weather', title: 'Weather', version: '1.0.0', packages: [{ registryType: 'npm', identifier: '@x/w', version: '1.0.0', transport: { type: 'stdio' }, environmentVariables: [{ name: 'API_KEY', isSecret: true }] }] }, { origin: 'team' })
   assert.deepEqual(connectorFrom(team).keys, ['API_KEY'])
