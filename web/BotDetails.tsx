@@ -412,7 +412,7 @@ function GoalDetailView({
           )}
           <span className="bento-badge bento-outline">
             <I.history />
-            {tr("{n} readings", { n: valid.length })}
+            {valid.length === 1 ? tr("1 reading") : tr("{n} readings", { n: valid.length })}
           </span>
         </div>
         <GoalDetailChart goal={goal} />
