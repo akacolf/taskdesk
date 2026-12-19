@@ -131,10 +131,13 @@ export const DE_LOGINS: Record<string, string> = {
   'Not running': 'Läuft nicht',
   'Site to send': 'Zu sendende Seite',
   '{n} cookies': '{n} Cookies',
+  '1 cookie': '1 Cookie',
   'No cookies for this site in the Dreamshift Chrome.': 'Keine Cookies für diese Seite im Dreamshift-Chrome.',
   'Values are never shown or logged.': 'Werte werden nie gezeigt oder protokolliert.',
   'Sent {n} cookies for {site} to the server, but the site still shows a sign-in page there.': '{n} Cookies für {site} an den Server gesendet, aber die Seite zeigt dort noch eine Anmeldeseite.',
+  'Sent 1 cookie for {site} to the server, but the site still shows a sign-in page there.': '1 Cookie für {site} an den Server gesendet, aber die Seite zeigt dort noch eine Anmeldeseite.',
   'Sent {n} cookies for {site} to the server.': '{n} Cookies für {site} an den Server gesendet.',
+  'Sent 1 cookie for {site} to the server.': '1 Cookie für {site} an den Server gesendet.',
   'Send login to server': 'Login an den Server senden',
   'Share with the server’s agents': 'Mit den Agenten des Servers teilen',
   'Off by default. While on, agents on the server can use this Dreamshift Chrome on your computer (the computer must stay awake). It ends by itself after 2 hours.':

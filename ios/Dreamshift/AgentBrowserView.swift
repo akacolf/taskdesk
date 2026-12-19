@@ -585,13 +585,13 @@ struct DreamshiftChromeSection: View {
                 if !sites.isEmpty && site.isEmpty {
                     ForEach(sites.prefix(8)) { s in
                         Button { site = s.site } label: {
-                            HStack { Text(verbatim: s.site); Spacer(); Text(tr("{n} cookies", ["n": s.cookies])).font(.caption).foregroundStyle(.secondary) }
+                            HStack { Text(verbatim: s.site); Spacer(); Text(Self.cookiesText(s.cookies)).font(.caption).foregroundStyle(.secondary) }
                         }
                     }
                 }
                 if let blocked { Text(blocked).font(.caption).foregroundStyle(.red) }
                 if let names, blocked == nil, !site.isEmpty {
-                    Text((names.isEmpty ? tr("No cookies for this site in the Dreamshift Chrome.") : "\(tr("{n} cookies", ["n": names.count])): \(names.prefix(12).joined(separator: ", "))\(names.count > 12 ? ", …" : "")") + " " + tr("Values are never shown or logged.")) // i18n-ignore: parts go through tr()
+                    Text((names.isEmpty ? tr("No cookies for this site in the Dreamshift Chrome.") : "\(Self.cookiesText(names.count)): \(names.prefix(12).joined(separator: ", "))\(names.count > 12 ? ", …" : "")") + " " + tr("Values are never shown or logged.")) // i18n-ignore: parts go through tr()
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Button(tr("Send login to server")) { Task { await sendLogin() } }
@@ -659,13 +659,19 @@ struct DreamshiftChromeSection: View {
         } catch { note = (false, error.localizedDescription) }
     }
 
+    /// "1 cookie" or "{n} cookies" (a site in the list, its cookie names).
+    static func cookiesText(_ n: Int) -> String { n == 1 ? tr("1 cookie") : tr("{n} cookies", ["n": n]) }
+
     private func sendLogin() async {
         guard let api = store.api else { return }
         busy = true
         defer { busy = false }
         do {
             let r = try await api.macBrowserSend(site.trimmingCharacters(in: .whitespaces))
-            note = (true, tr(r.check?.signedOut == true ? "Sent {n} cookies for {site} to the server, but the site still shows a sign-in page there." : "Sent {n} cookies for {site} to the server.", ["n": r.cookies, "site": r.site]))
+            let out = r.check?.signedOut == true
+                ? (r.cookies == 1 ? tr("Sent 1 cookie for {site} to the server, but the site still shows a sign-in page there.", ["site": r.site]) : tr("Sent {n} cookies for {site} to the server, but the site still shows a sign-in page there.", ["n": r.cookies, "site": r.site]))
+                : (r.cookies == 1 ? tr("Sent 1 cookie for {site} to the server.", ["site": r.site]) : tr("Sent {n} cookies for {site} to the server.", ["n": r.cookies, "site": r.site]))
+            note = (true, out)
         } catch { note = (false, error.localizedDescription) }
     }
 

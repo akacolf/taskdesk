@@ -382,19 +382,24 @@ internal fun DreamshiftChromeRows(call: SettingsCall, offline: Boolean) {
             if (site.isEmpty()) sites.take(8).forEach { x ->
                 Row(Modifier.fillMaxWidth().clickable { site = x.site }.padding(vertical = 6.dp)) {
                     Text(x.site, color = p.ink, modifier = Modifier.weight(1f))
-                    Text(tr("{n} cookies", "n" to x.cookies), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                    Text(cookiesText(x.cookies), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                 }
             }
             if (blocked != null) Text(blocked, style = MaterialTheme.typography.bodySmall, color = p.danger)
             val n = names
             if (n != null && blocked == null && site.isNotBlank()) {
-                val head = if (n.isEmpty()) tr("No cookies for this site in the Dreamshift Chrome.") else tr("{n} cookies", "n" to n.size) + ": " + n.take(12).joinToString(", ") + (if (n.size > 12) ", …" else "") // i18n-ignore: parts go through tr()
+                val head = if (n.isEmpty()) tr("No cookies for this site in the Dreamshift Chrome.") else cookiesText(n.size) + ": " + n.take(12).joinToString(", ") + (if (n.size > 12) ", …" else "") // i18n-ignore: parts go through tr()
                 Text(head + " " + tr("Values are never shown or logged."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
             }
             OutlinedButton(onClick = {
                 act {
                     val r = json.decodeFromString<MacBrowserSent>(call("/api/macbrowser/send", "POST", mapOf("site" to site.trim())))
-                    note = Note(true, tr(if (r.check?.signedOut == true) "Sent {n} cookies for {site} to the server, but the site still shows a sign-in page there." else "Sent {n} cookies for {site} to the server.", "n" to r.cookies, "site" to r.site))
+                    val out = if (r.check?.signedOut == true) {
+                        if (r.cookies == 1) tr("Sent 1 cookie for {site} to the server, but the site still shows a sign-in page there.", "site" to r.site)
+                        else tr("Sent {n} cookies for {site} to the server, but the site still shows a sign-in page there.", "n" to r.cookies, "site" to r.site)
+                    } else if (r.cookies == 1) tr("Sent 1 cookie for {site} to the server.", "site" to r.site)
+                    else tr("Sent {n} cookies for {site} to the server.", "n" to r.cookies, "site" to r.site)
+                    note = Note(true, out)
                 }
             }, enabled = !busy && !offline && site.isNotBlank() && blocked == null) { Text(tr("Send login to server")) }
         }
@@ -910,3 +915,6 @@ private fun SetUpComputer(vm: VaultModel, t: PwWeb.ToSetUp, reload: () -> Unit) 
         }
     }
 }
+
+/** "1 cookie" or "{n} cookies" (Send login to server: a site in the list, its cookie names). */
+internal fun cookiesText(n: Int): String = if (n == 1) tr("1 cookie") else tr("{n} cookies", "n" to n)
