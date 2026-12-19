@@ -4591,7 +4591,7 @@ export function App() {
       if (!steps.length) return;
       const allNew = steps.every((x) => x.kind === "new");
       const nNew = steps.filter((x) => x.kind === "new").length;
-      decided(task, allNew ? tr("{n} new chats started", { n: nNew }) : tr("Sent"), false);
+      decided(task, !allNew ? tr("Sent") : nNew === 1 ? tr("New chat started") : tr("{n} new chats started", { n: nNew }), false);
       await mutate(task.id, allNew ? {} : patches.reply("continue"), () => api.nextMany(task.id, indices, note)).catch((e) => {
         keepDraft(task.id, note);
         flash((e as Error).message);
