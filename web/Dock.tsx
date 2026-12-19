@@ -33,7 +33,7 @@ import {
   type CardRef,
 } from "./Chat.tsx";
 import { doneSteps, foldLineText, proposalButtons, wantsText, withNoteLabel, type AskEv, type Dock, type DoneEv } from "./dock.ts";
-import { approvalGone, clock, openApproval, useMinuteTick } from "./approval.ts";
+import { approvalGone, clock, isSameDay, openApproval, useMinuteTick } from "./approval.ts";
 import { I } from "./icons.tsx";
 import { MacCmd } from "./Mac.tsx";
 import { Md } from "./md.tsx";
@@ -285,9 +285,19 @@ function DockAsk({ p, ask }: { p: DockProps; ask: AskEv }) {
               {tr("Approve with passkey")}
             </Button>
             <div className={`approval-hint${gone ? " expired" : ""}`}>
-              {gone
-                ? tr("The request on {host} expired at {time}. Pick New request below for a fresh one.", { host: hostOf(approval.url), time: clock(approval.expires ?? approval.expired ?? 0) })
-                : `${hostOf(approval.url)}${approval.expires ? ` · ${tr("valid until {time}", { time: clock(approval.expires) })}` : ""} · ${approval.check ? tr("this card closes by itself once you approved") : tr("tap Approved below when you are done")}`}
+              {(() => {
+                const now = Date.now();
+                if (gone) {
+                  const at = approval.expires ?? approval.expired ?? 0;
+                  return isSameDay(at, now)
+                    ? tr("The request on {host} expired at {time}. Pick New request below for a fresh one.", { host: hostOf(approval.url), time: clock(at, now) })
+                    : tr("The request on {host} expired ({when}). Pick New request below for a fresh one.", { host: hostOf(approval.url), when: clock(at, now) });
+                }
+                const until = approval.expires
+                  ? ` · ${isSameDay(approval.expires, now) ? tr("valid until {time}", { time: clock(approval.expires, now) }) : tr("valid until {when}", { when: clock(approval.expires, now) })}`
+                  : "";
+                return `${hostOf(approval.url)}${until} · ${approval.check ? tr("this card closes by itself once you approved") : tr("tap Approved below when you are done")}`;
+              })()}
             </div>
           </div>
         )}

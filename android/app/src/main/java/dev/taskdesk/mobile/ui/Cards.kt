@@ -236,11 +236,23 @@ fun OpenAskCard(card: ChatEvent, a: CardActions, runSecret: ((Int) -> Unit)? = n
         card.approval?.takeIf { it.done == null }?.let { ap ->
             // "9:00" today, else with its day ("tomorrow 9:00", "Wed 9:00", "8 Dec 9:00"): a request may stay valid for days,
             // and "Valid until 9:00" for tomorrow morning read as already over (web/approval.ts clock).
-            val clock = { ms: Double -> RemindTimes.text(ms.toLong()) }
-            if (ap.gone()) Text(tr("The request expired at {time}. Pick New request below for a fresh one.", "time" to clock(ap.expires ?: ap.expired ?: 0.0)), style = MaterialTheme.typography.bodySmall, color = p.warn)
-            else {
+            val now = System.currentTimeMillis()
+            val clock = { ms: Double -> RemindTimes.text(ms.toLong(), now) }
+            if (ap.gone()) {
+                val at = ap.expires ?: ap.expired ?: 0.0
+                val msg = if (RemindTimes.isToday(at.toLong(), now)) {
+                    tr("The request expired at {time}. Pick New request below for a fresh one.", "time" to clock(at))
+                } else {
+                    tr("The request expired ({when}). Pick New request below for a fresh one.", "when" to clock(at))
+                }
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = p.warn)
+            } else {
                 Button(onClick = { a.openApproval(card) }) { Text(ap.label?.let { tr("Approve: {label}", "label" to it) } ?: tr("Open the approval page")) }
-                ap.expires?.let { Text(tr("Valid until {time}.", "time" to clock(it)), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
+                ap.expires?.let {
+                    val msg = if (RemindTimes.isToday(it.toLong(), now)) tr("Valid until {time}.", "time" to clock(it))
+                    else tr("Valid until {when}.", "when" to clock(it))
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                }
             }
         }
         card.tick?.let { t ->

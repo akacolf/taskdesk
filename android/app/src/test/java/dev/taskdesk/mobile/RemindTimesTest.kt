@@ -66,4 +66,11 @@ class RemindTimesTest {
         val now = ms(2026, 12, 4, 15, 30)
         assertEquals("24. Dez. 9:00", RemindTimes.text(ms(2026, 12, 24, 9), now, zone, Lang.DE))
     }
+
+    @Test fun isToday() {
+        val now = ms(2026, 12, 4, 15, 30)
+        assertEquals(true, RemindTimes.isToday(ms(2026, 12, 4, 23, 59), now, zone))
+        assertEquals(false, RemindTimes.isToday(ms(2026, 12, 5, 0, 0), now, zone))
+        assertEquals(false, RemindTimes.isToday(ms(2026, 12, 3, 23, 59), now, zone))
+    }
 }

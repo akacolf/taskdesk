@@ -17,11 +17,14 @@ export const approvalOf = (ev: ChatEvent): Approval | undefined => (ev.kind === 
 /** Whether the site's request ended: Dreamshift saw it (`expired`), or its time passed before the server's next round. */
 export const approvalGone = (a: Approval, now: number) => !a.done && (!!a.expired || (!!a.expires && a.expires <= now));
 
+/** Whether `ms` falls on the same local calendar day as `now`. */
+export const isSameDay = (ms: number, now = Date.now()) => new Date(ms).toDateString() === new Date(now).toDateString();
+
 /** A time on this device: "09:00" today, else with its day ("tomorrow 9:00", "Wed 14:00", "Mon, 21 Dec, 09:00"). A request
  *  may stay valid for up to a week (server/approval.ts), and an old card's request ran out days ago: "valid until 09:00"
  *  for tomorrow morning read as already over. */
 export const clock = (ms: number, now = Date.now()) =>
-  new Date(ms).toDateString() === new Date(now).toDateString() ? new Date(ms).toLocaleTimeString(uiLocale() ?? [], { hour: "2-digit", minute: "2-digit" }) : whenAt(ms, now);
+  isSameDay(ms, now) ? new Date(ms).toLocaleTimeString(uiLocale() ?? [], { hour: "2-digit", minute: "2-digit" }) : whenAt(ms, now);
 
 /** Draws the card again every minute while `on`, so a request that runs out shows as expired without a server round. */
 export function useMinuteTick(on: boolean) {

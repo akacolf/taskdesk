@@ -62,6 +62,11 @@ object RemindTimes {
         }
     }
 
+    /** Whether `at` falls on the same local calendar day as `now`. */
+    fun isToday(at: Long, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): Boolean =
+        ZonedDateTime.ofInstant(Instant.ofEpochMilli(at), zone).toLocalDate() ==
+            ZonedDateTime.ofInstant(Instant.ofEpochMilli(now), zone).toLocalDate()
+
     /** "At…": the date picker's day (UTC midnight, as Material's DatePicker gives it) at `hour`:`minute` in this phone's
      *  time zone. Pure, tested. */
     fun at(dateUtcMillis: Long, hour: Int, minute: Int, zone: ZoneId = ZoneId.systemDefault()): Long {
