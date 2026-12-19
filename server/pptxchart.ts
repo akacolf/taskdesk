@@ -70,7 +70,7 @@ export function readChart(tree: XmlNode, color: (n: XmlNode | undefined) => stri
   const t = child(find(tree, 'chart'), 'title');
   const deleted = child(find(tree, 'chart'), 'autoTitleDeleted')?.attrs.val;
   const all = groups.flatMap((g) => g.series);
-  let title = t ? text(t) || (all.length === 1 ? all[0]!.name : undefined) : undefined;
+  let title = t ? cache(child(t, 'tx')).pts.get(0) || text(t) || (all.length === 1 ? all[0]!.name : undefined) : undefined;
   if (!t && deleted !== '1' && deleted !== 'true' && all.length === 1) title = all[0]!.name;
   const lg = child(find(tree, 'chart'), 'legend');
   return { title: title?.trim() || undefined, groups, legend: lg ? (child(lg, 'legendPos')?.attrs.val ?? 'r') : undefined };

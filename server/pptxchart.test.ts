@@ -20,6 +20,13 @@ test('readChart: series names, categories, values, kinds, colours and the legend
   assert.equal(readChart(parseXml(`<c:chartSpace ${C}><c:chart><c:plotArea/></c:chart></c:chartSpace>`), noColor), undefined);
 });
 
+test('a chart title linked to a cell uses its cached text', () => {
+  const tree = parseXml(`<c:chartSpace ${C}><c:chart><c:title><c:tx><c:strRef><c:f>Sheet1!$A$1</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>Revenue &amp; costs</c:v></c:pt></c:strCache></c:strRef></c:tx></c:title><c:plotArea><c:barChart>${ser('Revenue', [10])}${ser('Costs', [6])}</c:barChart></c:plotArea></c:chart></c:chartSpace>`);
+  const chart = readChart(tree, noColor)!;
+  assert.equal(chart.title, 'Revenue & costs');
+  assert.match(chartSvg(chart, 16, 9, []), />Revenue &amp; costs<\/text>/);
+});
+
 test('chartSvg: columns, a pie, and the file’s text only escaped', () => {
   const tree = parseXml(`<c:chartSpace ${C}><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>&lt;script&gt;x</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart><c:barDir val="col"/>${ser('A', [1, 2, 3])}</c:barChart></c:plotArea></c:chart></c:chartSpace>`);
   const svg = chartSvg(readChart(tree, noColor)!, 16, 9, ['#112233']);
