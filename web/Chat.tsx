@@ -1865,7 +1865,7 @@ export const Chat = memo(function Chat(props: {
 }) {
   const tr = useT();
   // Who I am and the people (team.ts) decide what this chat offers: draw again when they change.
-  useMe();
+  const { person } = useMe();
   const { task, events, composerRef } = props;
   // The side chat in the side panel (`embedded`) and the main chat can both be on screen: the app's chat keys and
   // events reach the one that has the input now (chatowner.ts).
@@ -1973,10 +1973,8 @@ export const Chat = memo(function Chat(props: {
   const turnFiles = useMemo(() => turnFilesOf(rawItems, items, { live: liveTurn, liveSince: task.turnStartedAt }), [rawItems, items, liveTurn, task.turnStartedAt]);
   // The "New" divider (web/newmark.ts): fixed at what was new when the chat opened; the time is saved on leaving.
   const [seenAtOpen] = useState(() => readSeen(task.id));
-  const markKey = useMemo(() => {
-    const i = newMarkIndex(items, seenAtOpen);
-    return i < 0 ? null : itemKey(items[i]);
-  }, [items, seenAtOpen]);
+  const markIndex = useMemo(() => newMarkIndex(items, seenAtOpen, (e) => !person || authorOf(e as Parameters<typeof authorOf>[0], { owner: task.owner }) === person), [items, seenAtOpen, person, task.owner]);
+  const markKey = markIndex < 0 ? null : itemKey(items[markIndex]);
   const eventsRef = useRef(events);
   eventsRef.current = events;
   useEffect(() => {
@@ -2241,7 +2239,7 @@ export const Chat = memo(function Chat(props: {
       () =>
         (t = window.setTimeout(() => {
           opened.current = true;
-          setCount((c) => Math.max(c, openCount(items.length, newMarkIndex(items, seenAtOpen))));
+          setCount((c) => Math.max(c, openCount(items.length, markIndex)));
         }, 30)),
     );
     return () => {
