@@ -2,7 +2,7 @@
 // `path`). A file's address (`/preview/<token>/<file>`) stays the same when the agent writes the file again, so the
 // clients had no reason to load it again and kept the version they loaded first. Here every file a task shows is
 // watched (a stat once a second, which also sees a file replaced by a rename); when it changes, its preview entry gets
-// the file's new time as `rev` and comes first again (`bumpPreview` in store.ts). The task's update reaches every
+// a newer `rev` and comes first again (`bumpLocalBrowserPage` in store.ts). The task's update reaches every
 // client: the web reloads an open preview whose rev grew (ArtifactPane), the phone apps offer the page again.
 // Not on other places (a copy of the file is shown there: the agent's next open_artifact copies it again).
 // `TASKDESK_PREVIEW_WATCH=off` turns it off.
@@ -26,14 +26,15 @@ const keyOf = (task: string, url: string) => `${task}\0${url}`;
 let poll: NodeJS.Timeout | undefined;
 
 function tickWatch(w: Watch) {
-  const m = Math.round(safeMtime(w.file) ?? 0);
-  // Deleted (mtime 0) or the same: nothing new to show. A file written again shows once it settled.
-  if (!m || m <= (w.pending ?? w.mtime)) return;
+  const m = safeMtime(w.file);
+  // A replacement file can carry an older timestamp, for example when extracted from an archive.
+  if (m === undefined || m === (w.pending ?? w.mtime)) return;
   w.pending = m;
   clearTimeout(w.timer);
   w.timer = setTimeout(() => {
     w.pending = undefined;
-    changed(w, Math.round(safeMtime(w.file) ?? m));
+    const latest = safeMtime(w.file);
+    if (latest !== undefined && latest !== w.mtime) changed(w, latest);
   }, SETTLE_MS);
   w.timer.unref?.();
 }
@@ -81,15 +82,16 @@ function unwatch(key: string) {
   }
 }
 
-/** The file changed: the task's preview entry gets its time as rev (once the write settled). */
+/** Each settled file change advances the revision, independently of the file's timestamp. */
 function changed(w: Watch, mtime: number) {
   const task = getTask(w.task);
   if (!task || task.status === 'archived') return unwatch(keyOf(w.task, w.url));
   w.mtime = mtime;
-  const next = bumpLocalBrowserPage(task.localBrowserPages, w.url, mtime);
-  if (next && next !== task.localBrowserPages) updateTask(task.id, { localBrowserPages: next });
+  const entry = task.localBrowserPages?.find((p) => p.url === w.url);
   // The entry is gone (more than MAX_PREVIEWS pages since): nothing shows it any more.
-  if (!task.localBrowserPages?.some((p) => p.url === w.url)) unwatch(keyOf(w.task, w.url));
+  if (!entry) return unwatch(keyOf(w.task, w.url));
+  const next = bumpLocalBrowserPage(task.localBrowserPages, w.url, Math.max(mtime, (entry.rev ?? 0) + 1));
+  if (next && next !== task.localBrowserPages) updateTask(task.id, { localBrowserPages: next });
 }
 
 /** Watches the file behind a task's preview address (the agent opened it, or it is one of the newest at startup).
@@ -101,7 +103,9 @@ export function watchPreview(taskId: string, url: string, now = Date.now()): num
   const key = keyOf(taskId, url);
   const had = watched.get(key);
   if (had && had.file === f.file) {
-    had.mtime = Math.max(had.mtime, f.mtime);
+    clearTimeout(had.timer);
+    had.pending = undefined;
+    had.mtime = f.mtime;
     had.since = now;
   } else {
     unwatch(key);
@@ -121,7 +125,7 @@ export function watchPreview(taskId: string, url: string, now = Date.now()): num
 
 function safeMtime(file: string): number | undefined {
   try {
-    return fs.statSync(file).mtimeMs;
+    return Math.round(fs.statSync(file).mtimeMs);
   } catch {
     return undefined;
   }

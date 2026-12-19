@@ -20,6 +20,7 @@ const { until } = await import('./testuntil.ts');
 
 after(() => {
   watch.stopPreviewWatch();
+  store.flushTasks();
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -95,4 +96,28 @@ test('only the newest PER_TASK files of a task are watched; a folder watches its
   assert.ok(!mine.includes('f0.html'));
   // Not a file preview: nothing to watch.
   assert.equal(watch.watchPreview(t.id, 'http://localhost:5173/'), undefined);
+});
+
+test('replacing a watched file with an older timestamp still advances its preview revision', async () => {
+  const site = path.join(dir, 'backdated');
+  fs.mkdirSync(site);
+  const file = path.join(site, 'index.html');
+  fs.writeFileSync(file, '<h1>Current</h1>');
+  const task = store.createTask({ prompt: 'p', cwd: site, model: 'sonnet' });
+  const url = pv.localBrowserUrlFor({ id: task.id, cwd: site }, file);
+  const mtime = watch.watchPreview(task.id, url)!;
+  const first = store.addLocalBrowserPage(undefined, url, '', Date.now(), file, mtime);
+  const reopened = store.addLocalBrowserPage(first, url, '', Date.now(), file, mtime);
+  store.updateTask(task.id, { localBrowserPages: reopened });
+
+  const replacement = file + '.tmp';
+  fs.writeFileSync(replacement, '<h1>Restored</h1>');
+  const earlier = mtime / 1000 - 10;
+  fs.utimesSync(replacement, earlier, earlier);
+  fs.renameSync(replacement, file);
+  await until('the restored file bumps the revision past the reopened preview', () =>
+    (store.getTask(task.id)?.localBrowserPages?.[0]?.rev ?? 0) > reopened[0].rev!);
+
+  // The older file time must not move the public revision backwards.
+  assert.equal(store.getTask(task.id)?.localBrowserPages?.[0]?.rev, reopened[0].rev! + 1);
 });
