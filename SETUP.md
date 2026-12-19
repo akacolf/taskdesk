@@ -204,9 +204,11 @@ newest stable release that is out for 3 days (`electron/cuadriver.cjs`: the rele
 against the release's `SHA256SUMS` and GitHub's digests, used only when every program in it is signed by Cua AI, Inc.;
 no script of trycua runs). A driver you installed with trycua's own installer is used too. When you turn on "Run on my computer without
 asking" (Settings › Your computer), your agents get `cua_pc`: they use the apps on this PC in the background, never your
-mouse, keyboard focus or window order. `TASKDESK_CUA=0` turns it off, `TASKDESK_CUA_UPDATE=0` only the updates. On a
-Linux desktop nothing is installed; a `cua-driver` you installed yourself (on the PATH or in `~/.local/bin`) is offered
-the same way.
+mouse, keyboard focus or window order. `TASKDESK_CUA=0` turns it off, `TASKDESK_CUA_UPDATE=0` only the updates. The
+Linux app does the same after your yes to computer use, with the release's Linux tarball (checked against `SHA256SUMS`
+and GitHub's digests) into `~/.local/share/taskdesk/cua-driver`; a `cua-driver` you installed yourself (on the PATH or
+in `~/.local/bin`) is used instead and never touched. On a Wayland desktop Cua Driver sees and uses only apps that run
+under X11 (XWayland).
 
 **Build it yourself** on a Windows PC with Node 22.18+ and pnpm:
 

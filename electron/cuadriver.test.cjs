@@ -93,8 +93,8 @@ test('find: the installed .exe on Windows, a cua-driver on the PATH or in ~/.loc
   assert.equal(c.find({ platform: 'windows', env, exists: () => true, read: () => 'C:\\Evil\\cua-driver.exe', paths: path.win32 }), exe, 'current never points outside its folder');
   assert.equal(c.find({ platform: 'windows', env, exists: () => true, read: () => 'C:\\L\\Taskdesk\\cua-driver\\0.73.0\\calc.exe', paths: path.win32 }), exe);
   assert.equal(c.find({ platform: 'windows', env: { ...env, TASKDESK_CUA: '0' }, exists: () => true }), null);
-  assert.equal(c.find({ platform: 'linux', env: { PATH: '/usr/bin:/opt/x' }, home: '/home/ann', exists: (p) => p === '/opt/x/cua-driver' }), '/opt/x/cua-driver');
-  assert.equal(c.find({ platform: 'linux', env: { PATH: '/usr/bin' }, home: '/home/ann', exists: (p) => p === '/home/ann/.local/bin/cua-driver' }), '/home/ann/.local/bin/cua-driver');
+  assert.equal(c.find({ platform: 'linux', env: { PATH: '/usr/bin:/opt/x' }, home: '/home/ann', exists: () => false, runnable: (p) => p === '/opt/x/cua-driver' }), '/opt/x/cua-driver');
+  assert.equal(c.find({ platform: 'linux', env: { PATH: '/usr/bin' }, home: '/home/ann', exists: () => false, runnable: (p) => p === '/home/ann/.local/bin/cua-driver' }), '/home/ann/.local/bin/cua-driver');
   const P = path.posix;
   const macBin = '/Users/ann/.local/bin/cua-driver';
   assert.equal(c.find({ platform: 'mac', env: {}, home: '/Users/ann', paths: P, exists: (p) => p === macBin || p === '/Applications/CuaDriver.app' }), macBin);
@@ -567,7 +567,7 @@ function linuxTarball(dir, v, { extra } = {}) {
 }
 
 /** A fake GitHub with the given releases ({version: tarball}), the real tar, and the driver's --version from its file. */
-function linuxWorld({ versions = { '0.73.0': null }, env: extraEnv = {}, consent = true, tamper = false } = {}) {
+function linuxWorld({ versions = { '0.73.0': null }, env: extraEnv = {}, consent = true, tamper = false, tarWarns = false, versionFails = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-cua-linux-'));
   const home = path.join(dir, 'home');
   fs.mkdirSync(home);
@@ -592,22 +592,26 @@ function linuxWorld({ versions = { '0.73.0': null }, env: extraEnv = {}, consent
   const run = async (bin, args) => {
     ran.push([bin, ...args]);
     if (args[0] === '--version') {
+      if (versionFails) return { code: 127, out: 'cua-driver: error while loading shared libraries: libXtst.so.6: cannot open shared object file\n', stdout: '' };
       const m = fs.existsSync(bin) ? /cua-driver (\S+)/.exec(fs.readFileSync(bin, 'utf8')) : null;
-      return m ? { code: 0, out: `cua-driver ${m[1]}\n` } : { code: 1, out: '' };
+      return m ? { code: 0, out: `cua-driver ${m[1]}\n`, stdout: `cua-driver ${m[1]}\n` } : { code: 1, out: '', stdout: '' };
     }
     assert.match(bin, /^(\/usr)?\/bin\/tar$/, 'the system\'s tar by its path');
+    // Like runFile: `out` both streams, `stdout` alone. `tarWarns`: a harmless warning on stderr with exit 0.
     try {
-      return { code: 0, out: execFileSync('tar', args, { encoding: 'utf8' }) };
+      const stdout = execFileSync('tar', args, { encoding: 'utf8' });
+      return { code: 0, out: `${stdout}${tarWarns ? 'tar: Ignoring unknown extended header keyword \'LIBARCHIVE.xattr.x\'\n' : ''}`, stdout };
     } catch (e) {
-      return { code: e.status ?? 1, out: `${e.stdout ?? ''}${e.stderr ?? ''}` };
+      return { code: e.status ?? 1, out: `${e.stdout ?? ''}${e.stderr ?? ''}`, stdout: e.stdout ?? '' };
     }
   };
   // Only the temp folder counts for the driver (never a real cua-driver of the machine running the test); tar is real.
   const exists = (p) => (p.startsWith(dir) || /^(\/usr)?\/bin\/tar$/.test(p)) && fs.existsSync(p);
+  const runnable = (p) => p.startsWith(dir) && c.isRunnable(p);
   const logs = [];
   let changed = 0;
   let clock = NOW;
-  const keeper = c.createKeeper({ platform: 'linux', arch: 'x64', env, home, stateFile: path.join(dir, 'state.json'), tmpRoot: dir, fetchImpl, run, exists, log: (m) => logs.push(m), onChange: () => changed++, now: () => clock, consent: async () => consent });
+  const keeper = c.createKeeper({ platform: 'linux', arch: 'x64', env, home, stateFile: path.join(dir, 'state.json'), tmpRoot: dir, fetchImpl, run, exists, runnable, log: (m) => logs.push(m), onChange: () => changed++, now: () => clock, consent: async () => consent });
   return {
     keeper, dir, env, home, fetched, ran, logs, root: c.linuxRoot(env, home),
     get changed() { return changed; },
@@ -637,11 +641,12 @@ test('find: Linux takes the person\'s own cua-driver first, else the one Dreamsh
   const env = { PATH: '/usr/bin', XDG_DATA_HOME: '/d' };
   const own = '/d/taskdesk/cua-driver/0.73.0/cua-driver';
   const read = (p) => (p === '/d/taskdesk/cua-driver/current' ? `${own}\n` : null);
-  assert.equal(c.find({ platform: 'linux', env, home: '/home/ann', read, exists: (p) => p === own }), own);
-  assert.equal(c.find({ platform: 'linux', env, home: '/home/ann', read, exists: (p) => p === own || p === '/usr/bin/cua-driver' }), '/usr/bin/cua-driver', 'the person\'s own first');
-  assert.equal(c.find({ platform: 'linux', env, home: '/home/ann', read: () => '/tmp/cua-driver', exists: () => false }), null);
-  assert.equal(c.find({ platform: 'linux', env, home: '/home/ann', read: () => '/tmp/cua-driver', exists: (p) => p === '/tmp/cua-driver' }), null, 'current never points outside its folder');
-  assert.equal(c.find({ platform: 'linux', env: { ...env, TASKDESK_CUA: '0' }, home: '/home/ann', read, exists: () => true }), null);
+  const nobody = () => false;
+  assert.equal(c.find({ platform: 'linux', env, home: '/home/ann', read, exists: (p) => p === own, runnable: nobody }), own);
+  assert.equal(c.find({ platform: 'linux', env, home: '/home/ann', read, exists: (p) => p === own, runnable: (p) => p === '/usr/bin/cua-driver' }), '/usr/bin/cua-driver', 'the person\'s own first');
+  assert.equal(c.find({ platform: 'linux', env, home: '/home/ann', read: () => '/tmp/cua-driver', exists: () => false, runnable: nobody }), null);
+  assert.equal(c.find({ platform: 'linux', env, home: '/home/ann', read: () => '/tmp/cua-driver', exists: (p) => p === '/tmp/cua-driver', runnable: nobody }), null, 'current never points outside its folder');
+  assert.equal(c.find({ platform: 'linux', env: { ...env, TASKDESK_CUA: '0' }, home: '/home/ann', read, exists: () => true, runnable: () => true }), null);
 });
 
 test('Linux: after the yes to computer use the driver goes into Dreamshift\'s own folder; the agent hears of it', { skip: LINUX_ONLY_POSIX }, async () => {
@@ -666,9 +671,17 @@ test('Linux: no yes to computer use, no install; a cua-driver of the person\'s o
   assert.deepEqual(await w.keeper.check(), { did: 'nothing', skipped: 'no yes to computer use yet' });
   assert.equal(w.fetched.length, 0);
 
+  // A folder or a file without x named cua-driver is no driver of the person's: the app installs its own.
+  const folder = linuxWorld();
+  fs.mkdirSync(path.join(folder.dir, 'bin', 'cua-driver'), { recursive: true });
+  fs.mkdirSync(path.join(folder.home, '.local', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(folder.home, '.local', 'bin', 'cua-driver'), 'notes', { mode: 0o644 });
+  assert.deepEqual(await folder.keeper.check(), { did: 'installed', version: '0.73.0' });
+  assert.equal(folder.keeper.path(), path.join(folder.root, '0.73.0', 'cua-driver'));
+
   const mine = linuxWorld();
   fs.mkdirSync(path.join(mine.dir, 'bin'));
-  fs.writeFileSync(path.join(mine.dir, 'bin', 'cua-driver'), '#!/bin/sh\necho cua-driver 0.1.0\n');
+  fs.writeFileSync(path.join(mine.dir, 'bin', 'cua-driver'), '#!/bin/sh\necho cua-driver 0.1.0\n', { mode: 0o755 });
   const r = await mine.keeper.check();
   assert.equal(r.did, 'nothing');
   assert.match(r.skipped, /your own/);
@@ -699,6 +712,20 @@ test('Linux: a tampered tarball, a link inside it or an entry outside its folder
   assert.equal(or.did, 'failed');
   assert.match(or.error, /unexpected entry/);
   assert.deepEqual(fs.existsSync(o.root) ? fs.readdirSync(o.root) : [], [], 'nothing stays');
+});
+
+test('Linux: a harmless tar warning on stderr does not refuse a good tarball', { skip: LINUX_ONLY_POSIX }, async () => {
+  const w = linuxWorld({ tarWarns: true });
+  assert.deepEqual(await w.keeper.check(), { did: 'installed', version: '0.73.0' });
+});
+
+test('Linux: a driver that cannot run here (a missing library) leaves nothing behind, and the error says why', { skip: LINUX_ONLY_POSIX }, async () => {
+  const w = linuxWorld({ versionFails: true });
+  const r = await w.keeper.check();
+  assert.equal(r.did, 'failed');
+  assert.match(r.error, /reports nothing instead of 0\.73\.0.*libXtst\.so\.6/);
+  assert.deepEqual(fs.readdirSync(w.root), [], 'no version folder, no stage, no current');
+  assert.equal(w.keeper.path(), null);
 });
 
 test('Linux: updates once a day to a newer release, the old version goes; TASKDESK_CUA_UPDATE=0 keeps it', { skip: LINUX_ONLY_POSIX }, async () => {

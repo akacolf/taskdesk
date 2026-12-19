@@ -315,11 +315,22 @@ function ownCurrent(root, { read = readText, exists = fs.existsSync, paths = pat
   return rel && !rel.startsWith('..') && !paths.isAbsolute(rel) && paths.basename(cur).toLowerCase() === file && exists(cur) ? cur : null;
 }
 
-/** Linux: a `cua-driver` the person installed themselves (on the PATH or in ~/.local/bin), or null. */
-function linuxOwn({ env = process.env, home = os.homedir(), exists = fs.existsSync } = {}) {
+/** A plain file (or a link to one) this account may run: a folder or a file without x named `cua-driver` is no driver. */
+function isRunnable(p) {
+  try {
+    if (!fs.statSync(p).isFile()) return false;
+    fs.accessSync(p, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Linux: a `cua-driver` the person installed themselves (on the PATH or in ~/.local/bin, one that runs), or null. */
+function linuxOwn({ env = process.env, home = os.homedir(), runnable = isRunnable } = {}) {
   for (const dir of [...String(env.PATH || '').split(':').filter(Boolean), path.posix.join(home, '.local', 'bin')]) {
     const p = path.posix.join(dir, 'cua-driver');
-    if (exists(p)) return p;
+    if (runnable(p)) return p;
   }
   return null;
 }
@@ -330,7 +341,7 @@ function linuxOwn({ env = process.env, home = os.homedir(), exists = fs.existsSy
  * server/installer.ts counts it); Linux a `cua-driver` of the person's own on the PATH or in ~/.local/bin first, else
  * the one Dreamshift keeps. null when none.
  */
-function find({ platform, env = process.env, home = os.homedir(), exists = fs.existsSync, read = readText, paths = path, appsDir = '/Applications' } = {}) {
+function find({ platform, env = process.env, home = os.homedir(), exists = fs.existsSync, runnable = isRunnable, read = readText, paths = path, appsDir = '/Applications' } = {}) {
   if (!wanted(env).on) return null;
   if (platform === 'mac') {
     if (!exists(paths.join(appsDir, MAC_APP))) return null;
@@ -343,13 +354,14 @@ function find({ platform, env = process.env, home = os.homedir(), exists = fs.ex
     return p && exists(p) ? p : null;
   }
   if (platform !== 'linux') return null;
-  return linuxOwn({ env, home, exists }) ?? ownCurrent(linuxRoot(env, home), { read, exists, paths: path.posix });
+  return linuxOwn({ env, home, runnable }) ?? ownCurrent(linuxRoot(env, home), { read, exists, paths: path.posix });
 }
 
 function runFile(bin, args, { env, timeout }) {
   return new Promise((resolve) => {
     execFile(bin, args, { env: { ...process.env, ...env }, timeout, windowsHide: true, maxBuffer: 8 << 20 }, (err, stdout, stderr) => {
-      resolve({ code: err ? (typeof err.code === 'number' ? err.code : null) : 0, out: `${stdout || ''}${stderr || ''}`, error: err && typeof err.code !== 'number' ? err.message : null });
+      // `out` both streams, for the logs; `stdout` alone for what is parsed (a tar warning on stderr is no entry).
+      resolve({ code: err ? (typeof err.code === 'number' ? err.code : null) : 0, out: `${stdout || ''}${stderr || ''}`, stdout: stdout || '', error: err && typeof err.code !== 'number' ? err.message : null });
     });
   });
 }
@@ -359,6 +371,9 @@ async function download(fetchImpl, url) {
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   return Buffer.from(await res.arrayBuffer());
 }
+
+/** Where a Linux system keeps its tar: the usual places, then NixOS's and Guix's system profile (root's, never a user's). */
+const LINUX_TARS = ['/usr/bin/tar', '/bin/tar', '/run/current-system/sw/bin/tar', '/run/current-system/profile/bin/tar'];
 
 /** The platforms where the app installs the driver itself. */
 const INSTALLS = new Set(['windows', 'mac', 'linux']);
@@ -370,7 +385,7 @@ const INSTALLS = new Set(['windows', 'mac', 'linux']);
  * installed one keeps its updates). `skip()`: a reason not to run now (the Mac: the service here is not the app's).
  * `requestDir`: where the welcome tour's install request comes in (the Mac's ~/.taskdesk).
  */
-function createKeeper({ platform, arch = process.arch, env = process.env, stateFile, tmpRoot = os.tmpdir(), fetchImpl = globalThis.fetch, run = runFile, exists = fs.existsSync, read = readText, log = () => {}, onChange = () => {}, now = Date.now, firstAfter = 60_000, every = 3600_000, appsDir = '/Applications', home = os.homedir(), uid = process.getuid?.(), consent = async () => true, skip = async () => null, requestDir = null, consentEvery = 0 } = {}) {
+function createKeeper({ platform, arch = process.arch, env = process.env, stateFile, tmpRoot = os.tmpdir(), fetchImpl = globalThis.fetch, run = runFile, exists = fs.existsSync, runnable = isRunnable, read = readText, log = () => {}, onChange = () => {}, now = Date.now, firstAfter = 60_000, every = 3600_000, appsDir = '/Applications', home = os.homedir(), uid = process.getuid?.(), consent = async () => true, skip = async () => null, requestDir = null, consentEvery = 0 } = {}) {
   let busy = null;
   let timer = null;
   let first = null;
@@ -391,11 +406,16 @@ function createKeeper({ platform, arch = process.arch, env = process.env, stateF
       // next time
     }
   };
-  const bin = () => find({ platform, env, exists, read, home, appsDir });
+  const bin = () => find({ platform, env, exists, runnable, read, home, appsDir });
 
   async function installedVersion(p) {
+    return (await versionRun(p)).version;
+  }
+  /** The driver's `--version`, and what it printed when it said none (a missing library, a noexec mount). */
+  async function versionRun(p) {
     const r = await run(p, ['--version'], { env: TELEMETRY_OFF, timeout: 20_000 });
-    return r.code === 0 ? versionOf(r.out) : null;
+    const version = r.code === 0 ? versionOf(r.out) : null;
+    return { version, why: version ? '' : `${r.error ?? `exit ${r.code ?? 'none'}`}: ${String(r.out ?? '').trim().split(/\r?\n/).slice(-3).join(' | ')}` };
   }
 
   /** The release's file for this computer, downloaded and checked (SHA256SUMS and both GitHub digests). */
@@ -452,8 +472,9 @@ function createKeeper({ platform, arch = process.arch, env = process.env, stateF
     return got;
   }
 
-  /** The system's tar by its path (no program of the PATH stands in for it): /usr/bin/tar, else /bin/tar. */
-  const linuxTar = () => (exists('/usr/bin/tar') ? '/usr/bin/tar' : '/bin/tar');
+  /** The system's tar by its path (no program of the PATH stands in for it): /usr/bin/tar or /bin/tar, NixOS's and Guix's
+   *  system profile; else /usr/bin/tar, whose ENOENT then says why. */
+  const linuxTar = () => LINUX_TARS.find((p) => exists(p)) ?? LINUX_TARS[0];
 
   /** Linux: the checked tarball, only plain files and folders inside its own folder, into Dreamshift's own folder. */
   async function installLinux(pick) {
@@ -474,7 +495,7 @@ function createKeeper({ platform, arch = process.arch, env = process.env, stateF
       if (list.code !== 0) throw failed('tar -t', list);
       const verbose = await run(linuxTar(), ['-tvzf', file], { timeout: INSTALL_TIMEOUT_MS });
       if (verbose.code !== 0) throw failed('tar -tv', verbose);
-      const bad = checkEntries(list.out, top, 'cua-driver') ?? checkKinds(verbose.out);
+      const bad = checkEntries(list.stdout ?? list.out, top, 'cua-driver') ?? checkKinds(verbose.stdout ?? verbose.out);
       if (bad) throw new Error(`refused: ${bad}`);
       // Not as root: the files get this account as owner, never the archive's.
       const x = await run(linuxTar(), ['-xzf', file, '-C', stage, '--no-same-owner', '--no-same-permissions'], { timeout: INSTALL_TIMEOUT_MS });
@@ -482,6 +503,10 @@ function createKeeper({ platform, arch = process.arch, env = process.env, stateF
       const st = fs.lstatSync(path.join(stage, top, 'cua-driver'));
       if (!st.isFile()) throw new Error('refused: cua-driver is not a plain file');
       fs.chmodSync(path.join(stage, top, 'cua-driver'), 0o755);
+      // It must run here before it moves in: one that cannot (a missing library, an older glibc, a noexec mount) leaves
+      // nothing behind, and the error says why.
+      const v = await versionRun(path.join(stage, top, 'cua-driver'));
+      if (v.version !== pick.version) throw new Error(`unpacked, but cua-driver reports ${v.version ?? 'nothing'} instead of ${pick.version}${v.version ? '' : ` (${v.why})`}`);
       fs.rmSync(dest, { recursive: true, force: true });
       fs.renameSync(path.join(stage, top), dest);
       exe = path.join(dest, 'cua-driver');
@@ -489,8 +514,7 @@ function createKeeper({ platform, arch = process.arch, env = process.env, stateF
       fs.rmSync(tmp, { recursive: true, force: true });
       fs.rmSync(stage, { recursive: true, force: true });
     }
-    const got = await installedVersion(exe);
-    if (got !== pick.version) throw new Error(`unpacked, but cua-driver reports ${got ?? 'nothing'} instead of ${pick.version}`);
+    const got = pick.version;
     fs.writeFileSync(path.join(root, 'current'), exe);
     // Older versions go: a running `cua-driver mcp` keeps its open file (Linux removes only the name).
     for (const d of fs.readdirSync(root)) {
@@ -661,7 +685,7 @@ function createKeeper({ platform, arch = process.arch, env = process.env, stateF
     restoreBackup();
     // Linux: a driver of the person's own is theirs to keep; the app installs and updates only its own.
     if (platform === 'linux') {
-      const theirs = linuxOwn({ env, home, exists });
+      const theirs = linuxOwn({ env, home, runnable });
       if (theirs) return { did: 'nothing', skipped: `a cua-driver of your own is used (${theirs})` };
     }
     const have = platform === 'mac' ? (exists(macAppBin()) ? macAppBin() : null) : platform === 'linux' ? ownCurrent(linuxRoot(env, home), { read, exists, paths: path.posix }) : bin();
@@ -802,4 +826,4 @@ function createKeeper({ platform, arch = process.arch, env = process.env, stateF
   };
 }
 
-module.exports = { linuxTarName, linuxTop, checkKinds, linuxRoot, linuxOwn, ownCurrent, plistVersion, updateBlocked, BLOCKED_WAIT_MS, MIN_AGE_MS, newer, pickRelease, versionOf, parseSums, zipName, checkDownloads, windowsBin, ownRoot, powershellPath, unpackCommand, UNPACK, wanted, due, find, createKeeper, TELEMETRY_OFF, MAC_APP, MAC_REQUIREMENT, macTarName, macTop, checkEntries, macVerifyArgs, linkAction, consented, parsePermissions, REQUEST_FILE, RESULT_FILE };
+module.exports = { linuxTarName, linuxTop, checkKinds, linuxRoot, linuxOwn, isRunnable, LINUX_TARS, ownCurrent, plistVersion, updateBlocked, BLOCKED_WAIT_MS, MIN_AGE_MS, newer, pickRelease, versionOf, parseSums, zipName, checkDownloads, windowsBin, ownRoot, powershellPath, unpackCommand, UNPACK, wanted, due, find, createKeeper, TELEMETRY_OFF, MAC_APP, MAC_REQUIREMENT, macTarName, macTop, checkEntries, macVerifyArgs, linkAction, consented, parsePermissions, REQUEST_FILE, RESULT_FILE };

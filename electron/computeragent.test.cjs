@@ -73,6 +73,35 @@ test('Windows starts one process for the server: Cua Driver\'s MCP server, by it
   assert.equal(a.toolSpawn({ script: 'cua-driver mcp' }, exe), null);
 });
 
+test('Linux starts Cua Driver by the path the app found, with no login shell; everything else through the shell', () => {
+  const exe = '/home/alice/.local/share/taskdesk/cua-driver/0.76.3/cua-driver';
+  const fish = '/usr/bin/fish';
+  // No shell: a login profile that prints would break the MCP server's JSON-RPC on stdout, and fish has no `c=$(…)`.
+  assert.deepEqual(a.procSpawn({ argv: ['cua-driver', 'mcp'], cuaPath: exe, shell: fish }), { bin: exe, args: ['mcp'] });
+  assert.deepEqual(a.procSpawn({ argv: ['cua-driver', '--version'], cuaPath: exe, shell: fish }), { bin: exe, args: ['--version'] });
+  // No driver found: the shell looks for one on the PATH, as before.
+  const none = a.procSpawn({ argv: ['cua-driver', 'mcp'], cuaPath: null, shell: '/bin/bash' });
+  assert.equal(none.bin, '/bin/bash');
+  assert.deepEqual(none.args.slice(-3), ['taskdesk', 'cua-driver', 'mcp']);
+  assert.deepEqual(a.procSpawn({ script: 'cua-driver mcp', argv: [], cuaPath: exe, shell: '/bin/bash' }), { bin: '/bin/bash', args: ['-lc', 'cua-driver mcp'] });
+  assert.equal(a.procSpawn({ argv: ['claude', '-p'], cuaPath: exe, shell: '/bin/bash' }).bin, '/bin/bash');
+});
+
+test('Linux: a login profile that prints never reaches Cua Driver\'s stdout', { skip: process.platform === 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-cua-spawn-'));
+  try {
+    const exe = path.join(dir, 'cua-driver');
+    fs.writeFileSync(exe, '#!/bin/sh\nprintf \'{"jsonrpc":"2.0"}\\n\'\n', { mode: 0o755 });
+    const noisy = path.join(dir, 'noisy-shell');
+    fs.writeFileSync(noisy, '#!/bin/sh\necho "Welcome back!"\nexec /bin/sh "$@"\n', { mode: 0o755 });
+    const how = a.procSpawn({ argv: ['cua-driver', 'mcp'], cuaPath: exe, shell: noisy });
+    const r = require('node:child_process').spawnSync(how.bin, how.args, { encoding: 'utf8' });
+    assert.equal(r.stdout, '{"jsonrpc":"2.0"}\n');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('file actions only; the kit\'s actions need the Mac', () => {
   assert.match(a.checkFileAction('kit.doctor', {}).error, /needs Dreamshift on a Mac/);
   assert.match(a.checkFileAction('file.write', { path: '/x' }).error, /content/);
