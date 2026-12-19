@@ -139,6 +139,7 @@ import { GithubSettings } from "./GithubSettings.tsx";
 import { vaultAction } from "./PasswordVaults.tsx";
 import { LiveAccesses, endLive, useLiveAccesses } from "./LiveAccess.tsx";
 import { liveLine, liveName } from "./liveaccess.ts";
+import { clock as approvalClock } from "./approval.ts";
 import { SETUP_ITEMS_EVENT, progress, setupBoxShown, showSetup } from "./setupItems.ts";
 import { connectPrompt, type CatalogEntry } from "./connectorCatalog.ts";
 import { NEW_TODO, TODOS_EVENT, YourTodos } from "./Todos.tsx";
@@ -6570,7 +6571,7 @@ export function App() {
         id: `live-end-${a.id}`,
         label: tr("End now: {what}", { what: liveName(a, tr) }),
         group: "Dreamshift",
-        hint: liveLine(a, tr, (ms) => new Date(ms).toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" })),
+        hint: liveLine(a, tr, (ms) => approvalClock(ms)),
         run: () => void endLive(a).then(() => flash(tr("Ended."))).catch((e) => flash((e as Error).message)),
       })),
       // "Steps in the chat" (Settings › App): one command per mode, the one in effect marked.

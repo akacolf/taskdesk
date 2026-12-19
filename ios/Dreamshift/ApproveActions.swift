@@ -8,6 +8,15 @@ import SwiftUI
 /// moment Face ID or Touch ID passed, before the calls to Dreamshift: the popup then shows that it is being approved.
 @MainActor
 enum ApproveActions {
+    /// The end of an approval made now: "09:30" today, else with its day ("tomorrow 09:30", "Wed 17 Dec 09:30"). Your
+    /// computer can be opened for up to 24 h (MacGuardKey windows), and "until 09:30" for tomorrow morning read as an
+    /// approval that was already over (web/approval.ts clock, Android Approve.time).
+    static func untilText(minutes: Int, now: Date = Date()) -> String {
+        let end = now.addingTimeInterval(Double(minutes * 60))
+        guard Calendar.current.isDate(end, inSameDayAs: now) else { return RemindTime.text(end.timeIntervalSince1970 * 1000) }
+        return end.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))
+    }
+
     typealias Note = (ok: Bool, text: String)
 
     // MARK: Protected connectors (server/vault.ts)
@@ -24,7 +33,7 @@ enum ApproveActions {
             authed()
             do {
                 _ = try await api.send("/api/vault/grants/\(g.id)/approve", method: "POST", body: [:], timeout: 20)
-                return (true, tr("Approved until {time}.", ["time": Date().addingTimeInterval(Double(g.minutes * 60)).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))]))
+                return (true, tr("Approved until {time}.", ["time": untilText(minutes: g.minutes)]))
             } catch { return await failed(api: api, path: "/api/vault/grants/\(g.id)", error) }
         }
         guard let acc = page.accounts.first(where: { $0.id == g.account }), let p = page.providers.first(where: { $0.id == acc.provider }) else {
@@ -51,7 +60,7 @@ enum ApproveActions {
             if let rotated = t.refresh_token, rotated != refresh { try? VaultKeychain.save(rotated, for: acc) }
             guard let access = t.access_token else { throw APIError.http(0, tr("The provider gave no access token.")) }
             _ = try await api.send("/api/vault/grants/\(g.id)/approve", method: "POST", body: ["accessToken": access, "expiresIn": t.expires_in ?? 3600, "scope": t.scope ?? scope], timeout: 20)
-            return (true, tr("Approved until {time}.", ["time": Date().addingTimeInterval(Double(g.minutes * 60)).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))]))
+            return (true, tr("Approved until {time}.", ["time": untilText(minutes: g.minutes)]))
         } catch VaultKeychain.Failure.cancelled {
             return nil
         } catch { return await failed(api: api, path: "/api/vault/grants/\(g.id)", error) }
@@ -256,7 +265,7 @@ enum ApproveActions {
             let signature = try await MacGuardKey.sign(text, reason: reason)
             authed()
             _ = try await api.send("/api/vault/mac/\(g.id)/approve", method: "POST", body: ["text": text, "signature": signature], timeout: 40)
-            return (true, window == 0 ? tr("Approved for this step.") : tr("Your computer is open for all chats until {time}.", ["time": Date().addingTimeInterval(Double(window * 60)).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))]))
+            return (true, window == 0 ? tr("Approved for this step.") : tr("Your computer is open for all chats until {time}.", ["time": untilText(minutes: window)]))
         } catch MacGuardKey.Failure.cancelled {
             return nil
         } catch { return (false, error.localizedDescription) }

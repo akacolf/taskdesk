@@ -32,7 +32,15 @@ data class Note(val ok: Boolean, val text: String, val retryable: Boolean = fals
  * passed, before the calls to Dreamshift: the popup then shows that it is being approved.
  */
 object Approve {
-    private fun time(minutesFromNow: Int) = DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(System.currentTimeMillis() + minutesFromNow * 60_000L))
+    /** The end of an approval made now: "9:30" today, else with its day ("tomorrow 9:30", "Wed 9:30", "8 Dec 9:30"). Your
+     *  computer can be opened for up to 24 h, and "until 9:30" for tomorrow morning read as an approval that was already
+     *  over (web/approval.ts clock, iOS ApproveActions.untilText). */
+    private fun time(minutesFromNow: Int): String {
+        val now = System.currentTimeMillis()
+        val end = now + minutesFromNow * 60_000L
+        return if (dev.taskdesk.mobile.RemindTimes.isToday(end, now)) DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(end))
+        else dev.taskdesk.mobile.RemindTimes.text(end, now)
+    }
     private fun obj(text: String): JsonObject = runCatching { json.parseToJsonElement(text).jsonObject }.getOrDefault(JsonObject(emptyMap()))
 
     // Protected connectors (server/vault.ts)
