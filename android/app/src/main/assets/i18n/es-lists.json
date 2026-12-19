@@ -509,6 +509,7 @@
   "The file is larger than 8 MB.": "El archivo supera los 8 MB.",
   "CSV file": "Archivo CSV",
   "{open} open of {rows} rows, into {groups}.": "{open} abiertas de {rows} filas, en {groups}.",
+  "{open} open of 1 row, into {groups}.": "{open} abierta de 1 fila, en {groups}.",
   "Reading the file…": "Leyendo el archivo…",
   "Other file": "Otro archivo",
   "Choose a CSV file": "Elegir un archivo CSV",

@@ -597,7 +597,7 @@ private fun CsvImport(call: SettingsCall, offline: Boolean, ran: (Note) -> Unit,
     TwoLineRow(
         f?.first ?: tr("CSV file"),
         when {
-            pv != null -> tr("{open} open of {rows} rows, into {groups}.", "open" to pv.open, "rows" to pv.rows, "groups" to (pv.groups.joinToString(", ").ifEmpty { "—" }))
+            pv != null -> tr(if (pv.rows == 1) "{open} open of 1 row, into {groups}." else "{open} open of {rows} rows, into {groups}.", "open" to pv.open, "rows" to pv.rows, "groups" to (pv.groups.joinToString(", ").ifEmpty { "—" }))
             f != null -> tr("Reading the file…")
             else -> null
         },

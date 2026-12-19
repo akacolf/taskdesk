@@ -612,6 +612,7 @@
   "Jira, Asana, Trello, ClickUp, Notion": "Jira, Asana, Trello, ClickUp, Notion",
   "Remove the group “{name}”?": "Gruppe „{name}“ entfernen?",
   "{open} open of {rows} rows, into {groups}.": "{open} offen von {rows} Zeilen, in {groups}.",
+  "{open} open of 1 row, into {groups}.": "{open} offen von 1 Zeile, in {groups}.",
   "Show in the sidebar": "In der Seitenleiste zeigen",
   "Sort and filter chats": "Chats sortieren und filtern",
   "Sort into": "Sortieren nach",

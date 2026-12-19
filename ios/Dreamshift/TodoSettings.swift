@@ -545,7 +545,7 @@ struct TodoImportSourceView: View {
                 } label: {
                     Text(file?.name ?? tr("CSV file")).foregroundStyle(.primary)
                     if let p = preview {
-                        Text(tr("{open} open of {rows} rows, into {groups}.", ["open": p.open, "rows": p.rows, "groups": p.groups.isEmpty ? "—" : p.groups.joined(separator: ", ")]))
+                        Text(tr(p.rows == 1 ? "{open} open of 1 row, into {groups}." : "{open} open of {rows} rows, into {groups}.", ["open": p.open, "rows": p.rows, "groups": p.groups.isEmpty ? "—" : p.groups.joined(separator: ", ")]))
                     } else if file != nil {
                         Text(tr("Reading the file…")).shimmer()
                     }
