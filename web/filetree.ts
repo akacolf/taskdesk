@@ -43,13 +43,21 @@ export function foldersTo(path: string): string[] {
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
 }
 
-/** One task's open files: their paths in tab order, the one on screen, and a line to scroll to once. */
-export type OpenFiles = { open: string[]; active: string | null; line?: number };
+/** Each click creates a new request, including repeated clicks on the same line. */
+export type FileLineTarget = { number: number };
+
+/** One task's open files: their paths in tab order, the one on screen, and a pending line jump. */
+export type OpenFiles = { open: string[]; active: string | null; line?: FileLineTarget };
 export const NO_FILES: OpenFiles = { open: [], active: null };
 
 export function openFile(s: OpenFiles, path: string, line?: number): OpenFiles {
   const open = s.open.includes(path) ? s.open : [...s.open, path];
-  return line ? { open, active: path, line } : { open, active: path };
+  return line ? { open, active: path, line: { number: line } } : { open, active: path };
+}
+
+/** Clear a jump once the viewer takes it. An older jump can never clear a newer click. */
+export function takeFileLine(s: OpenFiles, target: FileLineTarget): OpenFiles {
+  return s.line === target ? { open: s.open, active: s.active } : s;
 }
 
 /** Close one; when it showed, its right neighbour shows, else its left one. */
