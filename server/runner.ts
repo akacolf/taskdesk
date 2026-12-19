@@ -2213,6 +2213,11 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
       runJobs.set(task.id, on.jobId);
       if (on.prior) run.prior = on.prior;
     }
+    // While a scheduled run works in the task's own session, the task says which job it is: a restart that cuts the
+    // run off (no relay to attach to again) goes on with it as that job's run too (resumeAfterRestart, #3778).
+    // settleTurn takes it off again, or keeps it when Dreamshift goes on with the run.
+    const jobId = scheduledRuns.has(task.id) ? runJobs.get(task.id) : undefined;
+    if (jobId) updateTask(task.id, { runOn: { jobId, ...(run.prior ? { prior: run.prior } : {}) } });
     // Messages no engine read (no usable account, or a session that failed before it read them; settleTurn): the agent
     // reads them first, e.g. a message queued before a crash, before "Continue where you stopped". One cancelled or
     // rewound meanwhile (its events hidden) is left out. A slash command or Explain reads none: they wait, still
@@ -5848,6 +5853,8 @@ async function settleTurn(taskId: string, run: Run) {
   const scheduled = scheduledRuns.delete(taskId);
   const jobId = runJobs.get(taskId);
   runJobs.delete(taskId);
+  // The run that carried the job (runTurn) is over: goOn below puts it back when Dreamshift goes on with it.
+  if (task.runOn) updateTask(taskId, { runOn: null });
   // Dreamshift goes on with the run by itself below (a retry, another account or provider, the end of a limit): the turn
   // that goes on is still the job's run, also after a restart (Task.runOn, read in runTurn). A fresh run keeps its job
   // in Task.freshRun (#2852).
