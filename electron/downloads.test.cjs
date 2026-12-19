@@ -4,6 +4,12 @@ const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const { safeName, freePath, attach } = require('./downloads.cjs');
 
+test('download name collisions past 999 still find an unused path', () => {
+  const dir = path.resolve('downloads');
+  const free = path.join(dir, 'chat (1001).md');
+  assert.equal(freePath(dir, 'chat.md', (candidate) => candidate !== free), free);
+});
+
 test('a download name stays a plain file name', () => {
   assert.equal(safeName('taskdesk-oss-manager.md'), 'taskdesk-oss-manager.md');
   assert.equal(safeName('../../etc/passwd'), 'passwd');
