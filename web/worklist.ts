@@ -81,12 +81,14 @@ export function applyWork(list: WorkItem[], body: Record<string, unknown>, now =
   const open = list.filter((w) => w.status !== 'done' && w.id !== item.id).length + (status === 'done' ? 0 : 1);
   if (open > OPEN_MAX) return { error: `The list has ${OPEN_MAX} open items already: move finished ones to done or remove stale ones first.` };
   const next = prev ? list.map((w) => (w.id === item.id ? item : w)) : [...list, item];
-  return { list: trimDone(next), item };
+  const justCompleted = status === 'done' && prev?.status !== 'done' ? item : undefined;
+  return { list: trimDone(next, justCompleted), item };
 }
 
-/** Keeps the newest DONE_KEEP done items. */
-export function trimDone(list: WorkItem[]): WorkItem[] {
-  const done = list.filter((w) => w.status === 'done').sort((a, b) => (b.doneAt ?? b.updatedAt) - (a.doneAt ?? a.updatedAt));
+/** Keeps the newest DONE_KEEP done items, favoring the latest completion when timestamps tie. */
+export function trimDone(list: WorkItem[], justCompleted?: WorkItem): WorkItem[] {
+  const done = list.filter((w) => w.status === 'done').sort((a, b) =>
+    (b.doneAt ?? b.updatedAt) - (a.doneAt ?? a.updatedAt) || Number(b === justCompleted) - Number(a === justCompleted));
   if (done.length <= DONE_KEEP) return list;
   const keep = new Set(done.slice(0, DONE_KEEP).map((w) => w.id));
   return list.filter((w) => w.status !== 'done' || keep.has(w.id));

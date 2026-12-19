@@ -98,3 +98,17 @@ test("a routine's last run: quiet, failed or a report, without the marker", () =
   assert.equal(long.text.length, 160);
   assert.ok(long.text.startsWith('Found 3 new issues. x'));
 });
+
+test('a newly completed item survives the retention limit when completion times tie', () => {
+  const now = 1000;
+  const done: WorkItem[] = Array.from({ length: DONE_KEEP }, (_, i) => ({
+    id: `done-${i}`, title: `Done ${i}`, status: 'done', createdAt: i, updatedAt: now, doneAt: now,
+  }));
+  const backlog = ok(applyWork([], { title: 'Ready' }, 1)).item!;
+  const moved = ok(applyWork([...done, backlog], { id: backlog.id, status: 'done' }, now));
+  const added = ok(applyWork(done, { title: 'Just finished', status: 'done' }, now));
+  for (const result of [moved, added]) {
+    assert.equal(result.list.length, DONE_KEEP);
+    assert.ok(result.list.some((item) => item.id === result.item!.id));
+  }
+});
