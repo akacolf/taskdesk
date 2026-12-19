@@ -323,15 +323,28 @@ export async function login({ log = console.log, fetchImpl = fetch, file = TOKEN
   return t
 }
 
-/** The repositories the token reaches (through the installations the person can see). */
-export async function reachableRepos(token, fetchImpl = fetch) {
-  const inst = await api(token, '/user/installations?per_page=100', fetchImpl)
-  const repos = []
-  for (const i of inst.installations ?? []) {
-    const r = await api(token, `/user/installations/${i.id}/repositories?per_page=100`, fetchImpl)
-    repos.push(...(r.repositories ?? []).map(x => x.full_name))
+/** Every page of a GitHub list (`key` holds the page's items): 100 a page, until a short page or `total_count`. */
+async function allPages(token, route, key, fetchImpl, maxPages = 50) {
+  const all = []
+  for (let page = 1; page <= maxPages; page++) {
+    const r = await api(token, `${route}${route.includes('?') ? '&' : '?'}per_page=100&page=${page}`, fetchImpl)
+    const items = Array.isArray(r?.[key]) ? r[key] : []
+    all.push(...items)
+    if (items.length < 100 || (typeof r.total_count === 'number' && all.length >= r.total_count)) break
   }
-  return { installations: inst.installations ?? [], repos }
+  return all
+}
+
+/** The repositories the token reaches (through the installations the person can see), every page of both lists: an
+ *  app installed on all of an organization's repositories reaches more than the 100 of one page. */
+export async function reachableRepos(token, fetchImpl = fetch) {
+  const installations = await allPages(token, '/user/installations', 'installations', fetchImpl)
+  const repos = []
+  for (const i of installations) {
+    const r = await allPages(token, `/user/installations/${i.id}/repositories`, 'repositories', fetchImpl)
+    repos.push(...r.map(x => x.full_name))
+  }
+  return { installations, repos }
 }
 
 /** After the sign-in: when the app is installed nowhere yet, the person picks the repositories on GitHub; waits for it. */
