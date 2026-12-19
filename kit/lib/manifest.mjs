@@ -424,17 +424,18 @@ export function publisherOf(registryName) {
  */
 const CATEGORY_WORDS = [
   ['money', /\b(payments?|invoices?|invoicing|accounting|bank(ing)?|stripe|paypal|finance|financial|expenses?|billing|crypto|wallet|ledger)\b/],
-  ['sales', /\b(crm|sales|leads?|hubspot|salesforce|pipedrive|marketing|email campaigns?|newsletter|ads|advertising|seo)\b/],
-  ['code', /\b(github|gitlab|bitbucket|git|code|coding|repository|repositories|pull requests?|ci|cd|devops|sentry|debug(ging)?|ide|npm|pypi|compiler|lint)\b/],
+  ['sales', /\b(crm|sales|leads?|hubspot|salesforce|pipedrive|marketing|email campaigns?|newsletter|ads|advertising|seo|customer support|customer service|support tickets?|help ?desk)\b/],
+  ['code', /\b(github|gitlab|bitbucket|git|code|coding|repos?|repository|repositories|pull requests?|ci|cd|devops|sentry|debug(ging)?|ide|npm|pypi|compiler|lint)\b/],
   ['cloud', /\b(aws|azure|gcp|google cloud|cloudflare|vercel|netlify|kubernetes|k8s|docker|terraform|serverless|hosting|deploy(ments?)?|infrastructure|dns)\b/],
-  ['data', /\b(database|sql|postgres(ql)?|mysql|mongodb|redis|supabase|bigquery|snowflake|analytics|data warehouse|spreadsheets?|csv|metrics|vector)\b/],
+  ['data', /\b(databases?|sql|postgres(ql)?|mysql|mongodb|redis|supabase|bigquery|snowflake|analytics|data warehouse|spreadsheets?|csv|metrics|vector|monitoring|observability|logs|logging|dashboards?|traces|tracing)\b/],
   ['tasks', /\b(tasks?|todos?|issues?|tickets?|projects?|jira|linear|asana|trello|clickup|kanban|sprints?)\b/],
-  ['design', /\b(design|figma|canva|images?|photos?|video|graphics|ui|ux|diagrams?|illustrations?)\b/],
+  ['design', /\b(design|figma|canva|images?|photos?|videos?|graphics|ui|ux|diagrams?|illustrations?)\b/],
   ['web', /\b(browser|web search|search engine|scrap(e|ing|er)|crawl(er|ing)?|websites?|urls?|news|weather|maps?)\b/],
-  ['auto', /\b(automation|workflows?|zapier|n8n|make\.com|ifttt|integrations?|webhooks?)\b/],
+  ['auto', /\b(automation|workflows?|zapier|n8n|make com|ifttt|integrations?|webhooks?)\b/],
   ['work', /\b(email|mail|calendar|meetings?|notes?|docs?|documents?|notion|slack|teams|chat|messages?|drive|files?|wiki|knowledge)\b/],
 ]
 export function categoryOf(text) {
+  // Dots, dashes and slashes become spaces before the words above are matched: make.com is matched as "make com".
   const t = String(text).toLowerCase().replace(/[-_/.]+/g, ' ')
   return CATEGORY_WORDS.find(([, re]) => re.test(t))?.[0] ?? 'other'
 }

@@ -245,6 +245,16 @@ test('fromRegistry: a readable title and a category for entries that name neithe
   assert.equal(categoryOf('Query your Postgres database'), 'data')
   assert.equal(categoryOf('Deploy to Vercel'), 'cloud')
   assert.equal(categoryOf('Something unrelated'), 'other')
+  // The words of the filter's own labels: "Analytics and monitoring", "Sales, marketing and support", "Automation".
+  assert.equal(categoryOf('Datadog monitoring and logs'), 'data')
+  assert.equal(categoryOf('Grafana dashboards'), 'data')
+  assert.equal(categoryOf('Zendesk support tickets'), 'sales')
+  assert.equal(categoryOf('Intercom customer support'), 'sales')
+  assert.equal(categoryOf('Run your make.com scenarios'), 'auto')
+  assert.equal(categoryOf('Supabase databases and auth'), 'data')
+  assert.equal(categoryOf('YouTube videos'), 'design')
+  assert.equal(categoryOf('Your GitHub repos'), 'code')
+  assert.equal(categoryOf('Supports many languages'), 'other', 'support alone is no help desk')
 })
 
 test('sameServer: the same remote address or package, nothing else', () => {
