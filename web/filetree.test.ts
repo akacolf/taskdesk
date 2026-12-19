@@ -87,3 +87,9 @@ test("shortUrl: folder files, preview files and web pages", async () => {
   assert.equal(shortUrl("/preview/abc-1/docs/a%20b.md", "/home/u/p"), "docs/a b.md");
   assert.equal(shortUrl("http://localhost:5173/x", "/home/u/p"), "localhost:5173/x");
 });
+
+test("closing a background file preserves the active file's line target", () => {
+  const files = openFile(openFile(NO_FILES, "background.ts"), "active.ts", 42);
+  assert.deepEqual(closeFile(files, "background.ts"), { open: ["active.ts"], active: "active.ts", line: 42 });
+  assert.deepEqual(closeFile(files, "active.ts"), { open: ["background.ts"], active: "background.ts" });
+});

@@ -57,8 +57,8 @@ export function closeFile(s: OpenFiles, path: string): OpenFiles {
   const at = s.open.indexOf(path);
   if (at < 0) return s;
   const open = s.open.filter((p) => p !== path);
-  const active = s.active === path ? open[Math.min(at, open.length - 1)] ?? null : s.active;
-  return { open, active };
+  if (s.active !== path) return { ...s, open };
+  return { open, active: open[Math.min(at, open.length - 1)] ?? null };
 }
 
 /** A kept value from local storage; anything broken is no files, never thrown. */
