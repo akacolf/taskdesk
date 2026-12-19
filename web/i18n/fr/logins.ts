@@ -279,6 +279,7 @@ export const FR_LOGINS: Record<string, string> = {
   "{field} is missing.": "{field} est manquant.",
   "A password or a key file is needed.": "Un mot de passe ou un fichier clé est requis.",
   "{name} added: {n} logins agents can use.": "{name} ajouté : {n} identifiants utilisables par les agents.",
+  "{name} added: 1 login agents can use.": "{name} ajouté : 1 identifiant utilisable par les agents.",
   "{name} removed. Delete its service account in 1Password too.": "{name} supprimé. Supprimez aussi son compte de service dans 1Password.",
   "{name} removed. Rotate the API key in Bitwarden too.": "{name} supprimé. Renouvelez aussi la clé API dans Bitwarden.",
   "Asks you each time": "Vous demande à chaque fois",

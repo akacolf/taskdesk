@@ -793,7 +793,7 @@ struct OtherManagerSheet: View {
         do {
             let r = try await api.siteLoginsAddFreeOther(manager: manager, name: val("name"), account: account, fields: sent)
             vals = [:]
-            done((true, tr("{name} added: {n} logins agents can use.", ["name": r.name, "n": r.items])))
+            done((true, r.items == 1 ? tr("{name} added: 1 login agents can use.", ["name": r.name]) : tr("{name} added: {n} logins agents can use.", ["name": r.name, "n": r.items])))
         } catch { self.error = error.localizedDescription }
     }
 }

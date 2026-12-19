@@ -654,7 +654,8 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         val r = kotlinx.serialization.json.Json.parseToJsonElement(a.call("/api/site-logins/vault", "POST", mapOf("name" to name, "account" to account, "tier" to "free", "manager" to manager, "fields" to fields), long = true)).jsonObject["vault"]?.jsonObject
         val shown = r?.get("name")?.jsonPrimitive?.contentOrNull ?: name
         load()
-        return Note(true, tr("{name} added: {n} logins agents can use.", "name" to shown, "n" to (r?.get("items")?.jsonPrimitive?.intOrNull ?: 0)))
+        val n = r?.get("items")?.jsonPrimitive?.intOrNull ?: 0
+        return Note(true, if (n == 1) tr("{name} added: 1 login agents can use.", "name" to shown) else tr("{name} added: {n} logins agents can use.", "name" to shown, "n" to n))
     }
 
     /** Adds a vault on this phone (no computer paired): the token sealed to this phone's key; for a free vault also a

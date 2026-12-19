@@ -300,6 +300,7 @@ export const DE_LOGINS: Record<string, string> = {
   '{field} is missing.': '{field} fehlt.',
   'A password or a key file is needed.': 'Ein Passwort oder eine Schlüsseldatei wird gebraucht.',
   '{name} added: {n} logins agents can use.': '{name} hinzugefügt: {n} Logins, die Agenten nutzen können.',
+  '{name} added: 1 login agents can use.': '{name} hinzugefügt: 1 Login, den Agenten nutzen können.',
   '{name} removed. Delete its service account in 1Password too.': '{name} entfernt. Lösche auch sein Dienstkonto in 1Password.',
   '{name} removed. Rotate the API key in Bitwarden too.': '{name} entfernt. Erneuere auch den API-Schlüssel in Bitwarden.',
   'Asks you each time': 'Fragt dich jedes Mal',

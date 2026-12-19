@@ -490,6 +490,7 @@
   "{name} removed. Rotate the API key in Bitwarden too.": "{name} supprimé. Renouvelez aussi la clé API dans Bitwarden.",
   "{name} removed.": "{name} supprimé.",
   "{name} added: {n} logins agents can use.": "{name} ajouté : {n} identifiants utilisables par les agents.",
+  "{name} added: 1 login agents can use.": "{name} ajouté : 1 identifiant utilisable par les agents.",
   "Open the 1Password app on your computer.": "Ouvrez l’application 1Password sur votre ordinateur.",
   "File › Export › choose the account.": "Fichier › Exporter › choisissez le compte.",
   "Pick 1PUX (keeps cards and notes too; CSV also works) and save the file.": "Choisissez 1PUX (conserve aussi les cartes et les notes ; le format CSV fonctionne aussi) et enregistrez le fichier.",

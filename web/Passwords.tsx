@@ -141,7 +141,7 @@ export function PasswordsPage({ flash, top }: { flash: (text: string) => void; /
       .then((r) => {
         setVals({});
         for (const k of Object.keys(refs.current)) if (refs.current[k]) refs.current[k]!.value = "";
-        flash(tr("{name} added: {n} logins agents can use.", { name: r.vault.name, n: r.vault.items ?? 0 }));
+        flash(r.vault.items === 1 ? tr("{name} added: 1 login agents can use.", { name: r.vault.name }) : tr("{name} added: {n} logins agents can use.", { name: r.vault.name, n: r.vault.items ?? 0 }));
         setAdd(null);
         reload();
       })
