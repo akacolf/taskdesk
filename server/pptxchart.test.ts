@@ -69,3 +69,13 @@ test('chartSvg: a line chart’s axis labels keep the tick step, so each label i
   assert.deepEqual(labels([12100, 12600, 12900, 13200]), ['12k', '12.25k', '12.5k', '12.75k', '13k', '13.25k']);
   assert.deepEqual(labels([998100, 998600, 999000, 999200]), ['998k', '998.25k', '998.5k', '998.75k', '999k', '999.25k']);
 });
+
+test('scatter charts do not invent an x coordinate for an uncached point', () => {
+  const tree = parseXml('<c:chartSpace><c:chart><c:plotArea><c:scatterChart><c:ser>'
+    + '<c:xVal><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="2"><c:v>30</c:v></c:pt></c:numLit></c:xVal>'
+    + '<c:yVal><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt><c:pt idx="2"><c:v>3</c:v></c:pt></c:numLit></c:yVal>'
+    + '</c:ser></c:scatterChart></c:plotArea></c:chart></c:chartSpace>');
+  const chart = readChart(tree, noColor)!;
+  assert.deepEqual(chart.groups[0]?.series[0]?.xs, [10, null, 30]);
+  assert.equal([...chartSvg(chart, 16, 9, []).matchAll(/<circle /g)].length, 2);
+});

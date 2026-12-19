@@ -60,7 +60,8 @@ export function readChart(tree: XmlNode, color: (n: XmlNode | undefined) => stri
       // No line: an outline without fill (a scatter of dots), or the scatter style "marker"; no dots: marker symbol none.
       const noLine = !!child(child(sp, 'ln'), 'noFill') || child(g, 'scatterStyle')?.attrs.val === 'marker';
       const noMarker = child(child(s, 'marker'), 'symbol')?.attrs.val === 'none';
-      series.push({ name, cats, vals, xs: g.name === 'scatterChart' || g.name === 'bubbleChart' ? cats.map((x) => num(x)) : undefined, color: col, points, noLine, noMarker });
+      const xs = kind === 'scatter' ? cats.map((_, i) => catN ? num(c.pts.get(i)) : i + 1) : undefined;
+      series.push({ name, cats, vals, xs, color: col, points, noLine, noMarker });
     }
     if (!series.length) continue;
     const grouping = child(g, 'grouping')?.attrs.val ?? (kind === 'bar' ? 'clustered' : 'standard');
@@ -303,7 +304,12 @@ export function chartSvg(chart: Chart, w: number, h: number, palette: string[]):
         return;
       }
       const pts = d
-        .map((v, i) => (v ? [scatter && xTicks && s.xs?.[i] != null ? xPos(s.xs[i]!) : cPos(i), vPos(v.hi)] : null))
+        .map((v, i) => {
+          if (!v) return null;
+          const x = s.xs?.[i];
+          if (scatter && xTicks && x == null) return null;
+          return [scatter && xTicks && x != null ? xPos(x) : cPos(i), vPos(v.hi)];
+        })
         .filter((p): p is number[] => !!p);
       if (!pts.length) return;
       const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0]!.toFixed(2)} ${p[1]!.toFixed(2)}`).join(' ');
