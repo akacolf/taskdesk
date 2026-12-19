@@ -108,3 +108,11 @@ test('withGroupProjects keeps a group name whole at its 40-character limit', asy
   const merged = withGroupProjects(DEFAULT_SIDEBAR, [name], [], () => '');
   assert.equal(merged.projects[0]?.name, 'g'.repeat(39));
 });
+
+test('a task stays in its group project when the group name is clipped before an emoji', async () => {
+  const { withGroupProjects } = await import('./sidesort.ts');
+  const group = 'a'.repeat(39) + '🚀';
+  const sidebar = withGroupProjects(DEFAULT_SIDEBAR, [group], [{ id: 'chat' }], () => group);
+  assert.equal(sidebar.projects[0]?.name, 'a'.repeat(39));
+  assert.equal(sidebar.taskProjects.chat, sidebar.projects[0]?.id);
+});
