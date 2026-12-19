@@ -1040,6 +1040,7 @@ internal fun SecretsPage(call: SettingsCall, offline: Boolean, onBack: () -> Uni
         val failedMoves = p.move?.failed.orEmpty()
         val moveError = p.move?.error
         if (moveError != null) NoteRow(Note(false, tr("Moving your keys into the vaults did not run yet: {why}. Dreamshift tries again at its next start.", "why" to moveError)))
+        else if (failedMoves.size == 1) NoteRow(Note(false, tr("The key {name} could not move into the vaults yet. Dreamshift tries again at its next start; until then it works from where it was.", "name" to failedMoves[0].name)))
         else if (failedMoves.isNotEmpty()) NoteRow(Note(false, tr("{n} keys could not move into the vaults yet ({names}). Dreamshift tries again at its next start; until then they work from where they were.", "n" to failedMoves.size, "names" to failedMoves.joinToString(", ") { it.name })))
         Field(q, { q = it }, tr("Filter {n} keys", "n" to p.secrets.size))
         if (p.secrets.isEmpty() && !creating) Plain(tr("No keys yet. Agents store keys here with “taskdesk secret set”, and connectors ask for theirs."))

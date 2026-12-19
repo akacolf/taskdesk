@@ -172,7 +172,7 @@ export function SecretsPage({ flash, onSection }: { flash: (text: string) => voi
       {error && <Notice tone="danger" inline>{error}</Notice>}
       {(failed.length > 0 || page?.move?.error) && (
         <Notice tone="warn" inline>
-          {page?.move?.error ? tr("Moving your keys into the vaults did not run yet: {why}. Dreamshift tries again at its next start.", { why: page.move.error }) : tr("{n} keys could not move into the vaults yet ({names}). Dreamshift tries again at its next start; until then they work from where they were.", { n: failed.length, names: failed.map((f) => f.name).join(", ") })}
+          {page?.move?.error ? tr("Moving your keys into the vaults did not run yet: {why}. Dreamshift tries again at its next start.", { why: page.move.error }) : failed.length === 1 ? tr("The key {name} could not move into the vaults yet. Dreamshift tries again at its next start; until then it works from where it was.", { name: failed[0].name }) : tr("{n} keys could not move into the vaults yet ({names}). Dreamshift tries again at its next start; until then they work from where they were.", { n: failed.length, names: failed.map((f) => f.name).join(", ") })}
         </Notice>
       )}
       <div className={`sec-split ${wide && detail ? "with-detail" : ""}`}>

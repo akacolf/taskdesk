@@ -308,6 +308,7 @@
   "{new} starts a fresh chat, {stop} stops the agent, {help} lists them": "{new} démarre une nouvelle discussion, {stop} arrête l’agent, {help} les liste",
   "{new} starts a fresh chat, {stop} stops the agent, {help} lists them (or {slash} …)": "{new} démarre une nouvelle discussion, {stop} arrête l’agent, {help} les liste (ou {slash} …)",
   "{n} keys could not move into the vaults yet ({names}). Dreamshift tries again at its next start; until then they work from where they were.": "{n} clés n’ont pas encore pu être déplacées dans les coffres ({names}). Dreamshift réessaiera au prochain démarrage ; d’ici là, elles continuent de fonctionner depuis leur emplacement actuel.",
+  "The key {name} could not move into the vaults yet. Dreamshift tries again at its next start; until then it works from where it was.": "La clé {name} n’a pas encore pu être déplacée dans les coffres. Dreamshift réessaiera au prochain démarrage ; d’ici là, elle continue de fonctionner depuis son emplacement actuel.",
   "{n} linked": "{n} lié(s)",
   "{n} note imported from the models' own memories.": "{n} note importée depuis la mémoire propre des modèles.",
   "{n} notes imported from the models' own memories.": "{n} notes importées depuis la mémoire propre des modèles.",

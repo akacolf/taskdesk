@@ -203,7 +203,7 @@ struct SecretsView: View {
                 }
                 if let move = page.move, move.error != nil || !move.failed.isEmpty {
                     Section {
-                        Text(move.error.map { tr("Moving your keys into the vaults did not run yet: {why}. Dreamshift tries again at its next start.", ["why": $0]) } ?? tr("{n} keys could not move into the vaults yet ({names}). Dreamshift tries again at its next start; until then they work from where they were.", ["n": move.failed.count, "names": move.failed.map(\.name).joined(separator: ", ")]))
+                        Text(move.error.map { tr("Moving your keys into the vaults did not run yet: {why}. Dreamshift tries again at its next start.", ["why": $0]) } ?? (move.failed.count == 1 ? tr("The key {name} could not move into the vaults yet. Dreamshift tries again at its next start; until then it works from where it was.", ["name": move.failed[0].name]) : tr("{n} keys could not move into the vaults yet ({names}). Dreamshift tries again at its next start; until then they work from where they were.", ["n": move.failed.count, "names": move.failed.map(\.name).joined(separator: ", ")])))
                             .foregroundStyle(.orange)
                     }
                 }
