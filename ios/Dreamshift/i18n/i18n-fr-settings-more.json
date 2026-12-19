@@ -74,6 +74,7 @@
   "Exit for {site}": "Sortie pour {site}",
   "Filter keys": "Filtrer les clés",
   "Filter {n} keys": "Filtrer {n} clés",
+  "Filter 1 key": "Filtrer 1 clé",
   "Folders and branches on New chat, the terminal, code changes, places, the machine list and model details": "Dossiers et branches dans Nouvelle discussion, le terminal, les modifications de code, les emplacements, la liste des machines et les détails des modèles",
   "Forgot “{name}”.": "« {name} » oublié.",
   "Forgotten notes: bring one back with Restore. The trash keeps the last 200 for 180 days.": "Notes oubliées : récupérez-en une avec Restaurer. La corbeille conserve les 200 dernières pendant 180 jours.",

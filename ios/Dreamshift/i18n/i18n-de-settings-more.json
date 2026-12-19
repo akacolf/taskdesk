@@ -72,6 +72,7 @@
   "Exit for {site}": "Ausgang für {site}",
   "Filter keys": "Schlüssel filtern",
   "Filter {n} keys": "{n} Schlüssel filtern",
+  "Filter 1 key": "1 Schlüssel filtern",
   "Folders and branches on New chat, the terminal, code changes, places, the machine list and model details": "Ordner und Branches bei Neuer Chat, das Terminal, Code-Änderungen, Orte, die Rechnerliste und Modelldetails",
   "Forgot “{name}”.": "„{name}“ vergessen.",
   "Forgotten notes: bring one back with Restore. The trash keeps the last 200 for 180 days.": "Vergessene Notizen: Hol eine mit Wiederherstellen zurück. Der Papierkorb behält die letzten 200 für 180 Tage.",

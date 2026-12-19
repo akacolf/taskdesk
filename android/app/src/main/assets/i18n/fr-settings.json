@@ -172,6 +172,7 @@
   "{n} keys could not move into the vaults yet ({names}). Dreamshift tries again at its next start; until then they work from where they were.": "{n} clés n’ont pas encore pu être déplacées dans les coffres ({names}). Dreamshift réessaiera au prochain démarrage ; d’ici là, elles continuent de fonctionner depuis leur emplacement actuel.",
   "The key {name} could not move into the vaults yet. Dreamshift tries again at its next start; until then it works from where it was.": "La clé {name} n’a pas encore pu être déplacée dans les coffres. Dreamshift réessaiera au prochain démarrage ; d’ici là, elle continue de fonctionner depuis son emplacement actuel.",
   "Filter {n} keys": "Filtrer {n} clés",
+  "Filter 1 key": "Filtrer 1 clé",
   "No keys yet. Agents store keys here with “taskdesk secret set”, and connectors ask for theirs.": "Aucune clé pour le moment. Les agents enregistrent les clés ici avec « taskdesk secret set », et les connecteurs demandent les leurs.",
   "Nothing matches “{q}”.": "Aucun résultat pour « {q} ».",
   "Agents and scripts": "Agents et scripts",
