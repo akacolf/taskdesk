@@ -466,7 +466,9 @@ export function fromRegistry(serverJson, opts = {}) {
   const id = origin === 'builtin' ? name.split('/')[1] : registryId(name, server.title ?? '')
   const keys = new Map()
   const vars = new Map()
-  const keyName = x => (origin !== 'registry' && UPPER.test(x) ? x : `${up(id)}_${up(x)}`)
+  // A registry entry's key carries its id (API_KEY → WEATHER_API_KEY; NOTES_TOKEN of notes stays), so a second server
+  // that reads the same env name never gets the first one's key without asking.
+  const keyName = x => (origin !== 'registry' && UPPER.test(x) ? x : up(x).startsWith(`${up(id)}_`) ? up(x) : `${up(id)}_${up(x)}`)
   const key = (n, info = {}) => {
     if (!keys.has(n)) keys.set(n, { name: n, ...(info.description ? { help: info.description } : {}) })
     return `\${${n}}`
@@ -562,7 +564,7 @@ export function fromRegistry(serverJson, opts = {}) {
         const v = template(e.value, e.variables, { secret: !!e.isSecret, optional: !e.isRequired && !e.isSecret })
         if (v != null) env[e.name] = v
       } else if (e.value != null && !e.isSecret) env[e.name] = String(e.value)
-      else if (e.isSecret) env[e.name] = key(own, e)
+      else if (e.isSecret) env[e.name] = key(keyName(e.name), e)
       else if (e.isRequired || e.default != null) env[e.name] = variable(own, e)
     }
     if (Object.keys(env).length) s.env = env

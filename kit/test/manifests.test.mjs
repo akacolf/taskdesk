@@ -204,6 +204,21 @@ test('fromRegistry: an npm package with a secret env and a positional argument',
   assert.deepEqual(m.publisher, { name: 'someone' }, 'no domain for io.github.*: the registry never verified one')
 })
 
+test('fromRegistry: two registry servers that read the same secret env never share its key', () => {
+  const entry = (name, title) => fromRegistry({ name, title, version: '1.0.0', packages: [{ registryType: 'npm', identifier: `@x/${title.toLowerCase()}`, version: '1.0.0', transport: { type: 'stdio' }, environmentVariables: [{ name: 'API_KEY', isSecret: true }] }] })
+  const weather = connectorFrom(entry('io.github.a/weather', 'Weather'))
+  const stocks = connectorFrom(entry('io.github.b/stocks', 'Stocks'))
+  assert.deepEqual(weather.keys, ['WEATHER_API_KEY'])
+  assert.deepEqual(stocks.keys, ['STOCKS_API_KEY'])
+  assert.deepEqual(weather.c.env, { API_KEY: '${WEATHER_API_KEY}' }, 'the server still reads API_KEY')
+  // A name that already starts with the id keeps it, without a second prefix.
+  const notes = fromRegistry({ name: 'io.github.someone/notes', title: 'Notes', version: '1.0.0', packages: [{ registryType: 'npm', identifier: '@x/notes', version: '1.0.0', transport: { type: 'stdio' }, environmentVariables: [{ name: 'NOTES_TOKEN', isSecret: true }] }] })
+  assert.deepEqual(connectorFrom(notes).keys, ['NOTES_TOKEN'])
+  // Our setups and team files keep an UPPER_SNAKE name as it is (keys people stored).
+  const team = fromRegistry({ name: 'com.example/weather', title: 'Weather', version: '1.0.0', packages: [{ registryType: 'npm', identifier: '@x/w', version: '1.0.0', transport: { type: 'stdio' }, environmentVariables: [{ name: 'API_KEY', isSecret: true }] }] }, { origin: 'team' })
+  assert.deepEqual(connectorFrom(team).keys, ['API_KEY'])
+})
+
 test('fromRegistry: a server Dreamshift cannot run says so', () => {
   const m = fromRegistry({ name: 'io.github.someone/box', version: '1.0.0', packages: [{ registryType: 'oci', identifier: 'docker.io/someone/box', version: '1.0.0', transport: { type: 'stdio' } }] })
   assert.ok(m.unsupported)
